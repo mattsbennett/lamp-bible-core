@@ -466,6 +466,13 @@
     "Sources/LampModuleKit/LampSyncFilePlan.swift": {
       "rules": [
         "filePlanAction",
+        "probeWorkHolds",
+        "probeStartsAPass",
+        "anOwnUploadIsNoWork",
+        "aRecordedFileGoneIsWork",
+        "unactedWorkStartsAPass",
+        "actedOnWorkStartsNoPass",
+        "noWorkStartsNoPass",
         "changeAction",
         "changeActionNeverDeletes",
         "deletingNeedsATombstone",
@@ -492,6 +499,8 @@
         "anUnaskedDeletionReapsItsCopyAndSettles"
       ],
       "conformance": [
+        "probeWorkHolds",
+        "probeStartsAPass",
         "filePlanAction",
         "listedRevision"
       ],

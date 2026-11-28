@@ -420,6 +420,38 @@ extension LampSyncFilePlan {
         for path in recorded.keys where listing[path] == nil { changed.insert(path) }
         return changed
     }
+
+    /// What a folder probe found to act on: each listed change
+    /// (`remoteChanges`), and each path the caller asks to be looked at
+    /// again, with what the listing says of it now — its revision, or nil
+    /// where it holds no file there.
+    public static func probeWork(
+        listing: [String: String],
+        recorded: [String: String],
+        lookAgain: Set<String> = []
+    ) -> [String: String?] {
+        var work: [String: String?] = [:]
+        for path in remoteChanges(listing: listing, recorded: recorded).union(lookAgain) {
+            work[path] = .some(listing[path])
+        }
+        return work
+    }
+
+    /// Whether a probe starts a pass: work it has not already acted on.
+    ///
+    /// The work is remembered rather than the whole listing. A change a pass
+    /// cannot settle — a file recorded here that the server no longer holds,
+    /// which is marked and never deleted — stays work after every pass, and
+    /// this client's own uploads move the listing without being work at all.
+    /// Remembering the listing, such a library started a pass, and a refresh
+    /// of the whole library, every time the writer paused (owner,
+    /// 2026-11-28). (`Verification/SyncMerge.lean`: `probeStartsAPass`.)
+    public static func probeStartsAPass(
+        work: [String: String?],
+        actedOn: [String: String?]?
+    ) -> Bool {
+        !work.isEmpty && work != actedOn
+    }
 }
 
 extension LampSyncFilePlan.Plan {

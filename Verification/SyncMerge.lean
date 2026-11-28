@@ -3652,6 +3652,43 @@ theorem anOldDeletionIsNotAskedAbout (held otherSpelling : Bool) :
     asksRevision false false false .deletion held otherSpelling false = false := by
   simp [asksRevision]
 
+/-! A folder probe, between passes, starts one when the listing holds work it
+has not acted on. A path is work where the listing says something other than
+the record — a revision moved, a file with no record, a recorded file gone —
+or where the client asks for it to be looked at again (a marked file).
+What is remembered is the work, as each path with what the listing says of
+it: not the whole listing. A recorded file the server no longer holds is
+marked, never deleted, so it stays work after every pass; and this client's
+own uploads move the listing without being work. Remembering the listing,
+those two together started a pass after every burst of writing. -/
+
+-- A path's place in the work: the listing's revision against the record,
+-- none for no file or no record.
+def probeWorkHolds (listed recorded : Option Nat) (lookAgain : Bool) : Bool :=
+  lookAgain || listed != recorded
+
+def probeStartsAPass (workEmpty sameAsActedOn : Bool) : Bool :=
+  !workEmpty && !sameAsActedOn
+
+-- This client's own upload, listed at the revision it recorded, is no work.
+theorem anOwnUploadIsNoWork (r : Nat) : probeWorkHolds (some r) (some r) false = false := by
+  simp [probeWorkHolds]
+
+-- A recorded file the listing no longer holds is work, whatever else.
+theorem aRecordedFileGoneIsWork (r : Nat) (lookAgain : Bool) :
+    probeWorkHolds none (some r) lookAgain = true := by
+  cases lookAgain <;> simp [probeWorkHolds]
+
+-- Work not yet acted on always starts a pass;
+theorem unactedWorkStartsAPass : probeStartsAPass false false = true := rfl
+
+-- the work last acted on, unchanged, never does, nor does no work.
+theorem actedOnWorkStartsNoPass (workEmpty : Bool) : probeStartsAPass workEmpty true = false := by
+  cases workEmpty <;> rfl
+
+theorem noWorkStartsNoPass (same : Bool) : probeStartsAPass true same = false := by
+  cases same <;> rfl
+
 -- Unasked, an upload not shown back is sent "if absent" on every pass, and
 -- refused, since it is there;
 theorem anUnaskedUploadIsSentIfAbsent (s : Option Nat) :
@@ -6259,6 +6296,19 @@ def probeEntryName : ProbeEntry → String
         IO.println <| conformanceLine "mergedRecord"
           [toString takenTogether, toString reconciled, toString treeIn,
            toString (mergedRecord takenTogether reconciled treeIn)]
+
+#eval show IO Unit from do
+  -- The listing's revision and the record's, none for none.
+  for listed in [none, some 1, some 2] do
+    for recorded in [none, some 1, some 2] do
+      for lookAgain in [false, true] do
+        IO.println <| conformanceLine "probeWorkHolds"
+          [listed.map toString |>.getD "none", recorded.map toString |>.getD "none",
+           toString lookAgain, toString (probeWorkHolds listed recorded lookAgain)]
+  for workEmpty in [false, true] do
+    for same in [false, true] do
+      IO.println <| conformanceLine "probeStartsAPass"
+        [toString workEmpty, toString same, toString (probeStartsAPass workEmpty same)]
 
 #eval show IO Unit from do
   for listedKind in [false, true] do

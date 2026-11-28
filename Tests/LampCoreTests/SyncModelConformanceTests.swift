@@ -113,6 +113,7 @@ struct SyncModelConformanceTests {
         "planMark", "planStamp", "planApply", "planVersionMerge", "planContribution",
         "readingPosition", "readingStamp", "readingVersionMerge", "readingContribution",
         "reviewMerge", "reviewFollow", "documentMerge", "documentDeletion", "mergedRecord", "asksRevision",
+        "probeWorkHolds", "probeStartsAPass",
         "documentSwept", "documentDeletionStamp", "queuedDeletionStamp", "defersDeletion",
     ]
 
@@ -1114,6 +1115,33 @@ struct SyncModelConformanceTests {
             String(LampSyncBundlePass.recordsMergedInstall(
                 takenTogether: f[0] == "true", reconciled: f[1] == "true", treeIn: f[2] == "true"
             )) == f[3]
+        }
+    }
+
+    /// Whether a path is a folder probe's work: the listing's revision
+    /// against the record, none for none, and whether it is looked at again.
+    @Test func probeWorkHolds() throws {
+        try conform("probeWorkHolds") { f in
+            let revision = { (n: String) in n == "none" ? nil : "\"r\(n)\"" }
+            var listing: [String: String] = [:]
+            var recorded: [String: String] = [:]
+            listing["Translations/a.lamp"] = revision(f[0])
+            recorded["Translations/a.lamp"] = revision(f[1])
+            let work = LampSyncFilePlan.probeWork(
+                listing: listing, recorded: recorded,
+                lookAgain: f[2] == "true" ? ["Translations/a.lamp"] : []
+            )
+            return String(work["Translations/a.lamp"] != nil) == f[3]
+        }
+    }
+
+    /// Whether a probe starts a pass, by whether it has work and whether it
+    /// is the work last acted on.
+    @Test func probeStartsAPass() throws {
+        try conform("probeStartsAPass") { f in
+            let work: [String: String?] = f[0] == "true" ? [:] : ["Translations/a.lamp": nil]
+            let actedOn: [String: String?]? = f[1] == "true" ? work : ["Translations/b.lamp": "\"r1\""]
+            return String(LampSyncFilePlan.probeStartsAPass(work: work, actedOn: actedOn)) == f[2]
         }
     }
 
