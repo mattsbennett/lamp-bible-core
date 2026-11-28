@@ -1,0 +1,256 @@
+import CoreGraphics
+import Foundation
+import SwiftUI
+import Testing
+@testable import LampCore
+@testable import LampPresentationUI
+
+/// A slide's own theme (record 0065) and type tokens (record 0066) drawn:
+/// the defaults draw exactly what Lamp drew before them, a passage is never
+/// set in capitals, a word slide's word is set as spelled, and a frame
+/// measures its words as it draws them.
+@MainActor
+struct LampSlideTypeRenderTests {
+    private func pixels(
+        _ slide: LampPresentationSlide, theme: LampPresentationTheme = .lampDark,
+        reportsFrames: (([LampPresentationFrameFit]) -> Void)? = nil
+    ) throws -> [UInt8] {
+        let deck = LampPresentationDeck(title: "D", theme: theme, slides: [slide])
+        let renderer = ImageRenderer(
+            content: LampPresentationSlideCanvas(slide: slide, style: .init(deck: deck), reportsFrames: reportsFrames)
+                .frame(width: 1_600, height: 900)
+        )
+        renderer.scale = 1
+        let image = try #require(renderer.cgImage)
+        let bytesPerRow = image.width * 4
+        var pixels = [UInt8](repeating: 0, count: image.height * bytesPerRow)
+        let context = try #require(CGContext(
+            data: &pixels, width: image.width, height: image.height, bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return pixels
+    }
+
+    private static func typed(_ type: LampPresentationTypeTokens?) -> LampPresentationTheme {
+        var theme = LampPresentationTheme.lampDark
+        theme.type = type
+        return theme
+    }
+
+    /// Every layer of type Lamp has, as plain layouts and frames set it.
+    static let layoutSlides: [LampPresentationSlide] = [
+        .init(layout: .titleAndBody, blocks: [
+            .init(kind: .title, text: "Saved by Grace"),
+            .init(kind: .body, text: "For by grace you have been saved through faith.", emphasis: [.init(text: "grace")]),
+            .init(kind: .citation, text: "Ephesians 2:8"),
+        ]),
+        .init(layout: .scripture, blocks: [
+            .init(kind: .scripture, text: "The LORD is my shepherd; I shall not want.", emphasis: [.init(text: "shepherd")]),
+            .init(kind: .citation, text: "Psalm 23:1 (ESV)"),
+        ]),
+        .init(layout: .twoColumn, blocks: [
+            .init(kind: .title, text: "Two Accounts"),
+            .init(kind: .subtitle, text: "Matthew"),
+            .init(kind: .body, text: "Blessed are the poor in spirit"),
+            .init(kind: .citation, text: "Matthew 5:3"),
+            .init(kind: .subtitle, text: "Luke"),
+            .init(kind: .body, text: "Blessed are you who are poor"),
+            .init(kind: .citation, text: "Luke 6:20"),
+        ]),
+        .init(layout: .title, blocks: [
+            .init(kind: .title, text: "It is finished", emphasis: [.init(text: "finished")]),
+            .init(kind: .subtitle, text: "John 19"),
+        ], variant: .statement),
+        .init(layout: .title, blocks: [
+            .init(kind: .title, text: "ἀγάπη"),
+            .init(kind: .subtitle, text: "agapē"),
+            .init(kind: .body, text: "love"),
+        ], variant: .word),
+        .init(layout: .title, blocks: [
+            .init(kind: .title, text: "Wisdom"),
+            .init(kind: .subtitle, text: "A talk"),
+            .init(kind: .scripture, text: "But where shall wisdom be found?"),
+            .init(kind: .citation, text: "Job 28:12 (ESV)"),
+        ]),
+        .init(layout: .blank, blocks: [
+            .init(kind: .body, text: "Faith\nHope\nLove", listStyle: .ordered, emphasis: [.init(text: "Love")]),
+            .init(kind: .citation, text: "1 Corinthians 13:13"),
+        ]),
+        .init(layout: .titleAndBody, blocks: [
+            .init(kind: .title, text: "Grace", frame: "top"),
+            .init(kind: .subtitle, text: "Undeserved"),
+            .init(kind: .body, text: "By grace you have been saved.", emphasis: [.init(text: "saved")], frame: "low"),
+            .init(kind: .citation, text: "Ephesians 2:8"),
+            .init(kind: .caption, text: "A note"),
+        ], composition: .init(frames: [
+            .init(name: "top", x: 0.06, y: 0.08, width: 0.5, height: 0.3),
+            .init(name: "low", x: 0.4, y: 0.5, width: 0.5, height: 0.4, align: "trailing"),
+        ])),
+    ]
+
+    /// No type, an empty one, a slide theme that gives nothing, and the
+    /// defaults written out all draw today's slide: titles bold (a statement
+    /// heavy, a word medium), subtitles and passages regular, citations
+    /// medium, emphasis bold, lines 0.12 of the size apart.
+    @Test(arguments: layoutSlides.indices)
+    func theDefaultsDrawExactlyWhatLampDrewBefore(index: Int) throws {
+        let slide = Self.layoutSlides[index]
+        let none = try pixels(slide)
+        #expect(try pixels(slide, theme: Self.typed(.init())) == none)
+        #expect(try pixels(slide, theme: Self.typed(.init(heading: .init(), body: .init(), citation: .init()))) == none)
+        var themed = slide
+        themed.theme = .init()
+        #expect(try pixels(themed) == none)
+        themed.theme = .init(type: .init())
+        #expect(try pixels(themed) == none)
+        let written = LampPresentationTypeTokens(
+            heading: .init(textCase: "none", tracking: 0),
+            body: .init(weight: "regular", leading: 0.12),
+            citation: .init(weight: "medium", textCase: "none", tracking: 0)
+        )
+        #expect(try pixels(slide, theme: Self.typed(written)) == none)
+        // A frame's title is bold, and 1.6 times its prose.
+        if slide.composition != nil {
+            var framed = written
+            framed.heading?.weight = "bold"
+            framed.scale = 1.6
+            #expect(try pixels(slide, theme: Self.typed(framed)) == none)
+        }
+    }
+
+    /// Every case, on every role, and the passage is drawn as it was:
+    /// uppercase would erase the difference between LORD and Lord.
+    @Test func scriptureIsNeverSetInCapitals() throws {
+        let everything = LampPresentationTypeTokens(
+            heading: .init(textCase: "uppercase", tracking: 0.2),
+            body: .init(textCase: "uppercase", tracking: 0.2),
+            citation: .init(textCase: "small-caps", tracking: 0.2)
+        )
+        let passage = LampPresentationBlock(kind: .scripture, text: "The LORD is my shepherd; I shall not want.")
+        let laidOut = LampPresentationSlide(layout: .scripture, blocks: [passage])
+        #expect(try pixels(laidOut, theme: Self.typed(everything)) == pixels(laidOut))
+        for kind in [LampPresentationBlockKind.quotation, .body] {
+            var other = passage
+            other.kind = kind
+            let slide = LampPresentationSlide(layout: kind == .body ? .blank : .quotation, blocks: [other])
+            #expect(try pixels(slide, theme: Self.typed(everything)) == pixels(slide))
+        }
+        var framed = LampPresentationSlide(layout: .scripture, blocks: [passage], composition: .init(frames: [
+            .init(name: "f", x: 0.1, y: 0.1, width: 0.6, height: 0.5, type: everything),
+        ]))
+        #expect(try pixels(framed, theme: Self.typed(everything)) == pixels({ var f = framed; f.composition?.frames[0].type = nil; return f }()))
+        framed.theme = .init(type: everything)
+        #expect(try pixels(framed) == pixels({ var f = framed; f.theme = nil; f.composition?.frames[0].type = nil; return f }()))
+
+        // And a heading is: the tokens are drawn where they may be.
+        let titled = LampPresentationSlide(layout: .titleAndBody, blocks: [.init(kind: .title, text: "The Lord")])
+        #expect(try pixels(titled, theme: Self.typed(everything)) != pixels(titled))
+    }
+
+    /// A word slide's word is Hebrew or Greek, set as it is spelled: no
+    /// heading's case or spacing reaches it.
+    @Test func aWordSlidesWordIsSetAsSpelled() throws {
+        let slide = LampPresentationSlide(layout: .title, blocks: [
+            .init(kind: .title, text: "ἀγάπη"),
+            .init(kind: .subtitle, text: "agapē"),
+            .init(kind: .body, text: "love"),
+        ], variant: .word)
+        let heading = LampPresentationTypeTokens(heading: .init(weight: "heavy", textCase: "uppercase", tracking: 0.2))
+        #expect(try pixels(slide, theme: Self.typed(heading)) == pixels(slide))
+        // The same words as a statement are a heading.
+        var statement = slide
+        statement.variant = .statement
+        #expect(try pixels(statement, theme: Self.typed(heading)) != pixels(statement))
+    }
+
+    /// A frame's tracked, uppercase heading is measured as it is drawn: in
+    /// a frame as wide as the measure says its word is, it fits at the
+    /// frame's own size on one line; a little narrower, and the measure
+    /// steps it down before the drawing would break it.
+    @Test(arguments: ["uppercase", "small-caps"])
+    func aTrackedHeadingIsMeasuredAsItIsDrawn(textCase: String) throws {
+        let type = LampPresentationTypeTokens(heading: .init(weight: "semibold", textCase: textCase, tracking: 0.2))
+        let block = LampPresentationBlock(kind: .title, text: "Wilderness", frame: "f")
+        func frame(width: Double) -> LampPresentationFrame {
+            // Room for one line of the title at the frame's size, not two.
+            .init(name: "f", x: 0.05, y: 0.1, width: width, height: 0.14, size: 48, type: type)
+        }
+        let placed = LampPresentationComposedPlan.Placed(frame: frame(width: 0.5), blocks: [block])
+        let measured = LampPresentationSlideCanvas.widestWord(of: placed, at: 48, theme: .lampDark)
+        // Wider than the untracked word in the deck's own case, or the test
+        // would hold of a measure that ignored both.
+        let plain = LampPresentationSlideCanvas.widestWord(
+            of: .init(frame: .init(name: "f", x: 0, y: 0, width: 0.5, height: 0.14), blocks: [block]), at: 48, theme: .lampDark
+        )
+        #expect(measured > plain * 1.1)
+
+        func fit(width: Double) throws -> LampPresentationFrameFit? {
+            var fits: [LampPresentationFrameFit] = []
+            let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [block], composition: .init(frames: [frame(width: width)]))
+            _ = try pixels(slide, reportsFrames: { fits = $0 })
+            return fits.first
+        }
+        let exact = try #require(try fit(width: (measured + 1) / 1_600))
+        #expect(exact.size == 48 && !exact.overflows)
+        let narrow = try #require(try fit(width: (measured - 2) / 1_600))
+        #expect(narrow.size < 48 && !narrow.overflows)
+    }
+
+    @Test func aFramesTypeOverridesTheThemesAndAnySlides() throws {
+        let theme = Self.typed(.init(heading: .init(textCase: "uppercase", tracking: 0.1)))
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [.init(kind: .title, text: "Grace", frame: "f")], composition: .init(frames: [
+            .init(name: "f", x: 0.1, y: 0.1, width: 0.6, height: 0.4, type: .init(heading: .init(textCase: "none", tracking: 0))),
+        ]))
+        #expect(try pixels(slide, theme: theme) == pixels(slide))
+        var themed = slide
+        themed.theme = .init(type: .init(heading: .init(textCase: "uppercase", tracking: 0.1)))
+        #expect(try pixels(themed) == pixels(slide))
+        let placed = try #require(themed.composedPlan?.frames.first)
+        let drawn = LampPresentationSlideCanvas.type(of: placed, theme: themed.drawnTheme(over: theme))
+        #expect(drawn.heading.textCase == .none && drawn.heading.tracking == 0)
+        // Without the frame's, the theme's is drawn.
+        var unframed = slide
+        unframed.composition?.frames[0].type = nil
+        #expect(try pixels(unframed, theme: theme) != pixels(unframed))
+    }
+
+    /// The heading scale sets a frame's title, and no layout's.
+    @Test func theScaleSetsAFramesTitleAndNoLayouts() throws {
+        for slide in Self.layoutSlides where slide.composition == nil {
+            #expect(try pixels(slide, theme: Self.typed(.init(scale: 2.5))) == pixels(slide))
+        }
+        let block = LampPresentationBlock(kind: .title, text: "Grace", frame: "f")
+        let frame = LampPresentationFrame(name: "f", x: 0.1, y: 0.1, width: 0.8, height: 0.8, size: 40)
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [block], composition: .init(frames: [frame]))
+        #expect(try pixels(slide, theme: Self.typed(.init(scale: 2.5))) != pixels(slide))
+        let placed = LampPresentationComposedPlan.Placed(frame: frame, blocks: [block])
+        let scaled = LampPresentationSlideCanvas.widestWord(of: placed, at: 40, theme: Self.typed(.init(scale: 2.5)))
+        let standard = LampPresentationSlideCanvas.widestWord(of: placed, at: 40, theme: .lampDark)
+        #expect(scaled > standard * 1.4)
+    }
+
+    /// The canvas lays the slide's own theme over the deck's once, and
+    /// everything it draws sees it: the words in the slide's colour.
+    @Test func theCanvasDrawsTheSlidesOwnColours() throws {
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
+            .init(kind: .title, text: "Grace"),
+            .init(kind: .body, text: "By grace you have been saved."),
+        ])
+        func red(_ pixels: [UInt8]) -> Int {
+            stride(from: 0, to: pixels.count, by: 4).filter { pixels[$0] > 200 && pixels[$0 + 1] < 60 && pixels[$0 + 2] < 60 }.count
+        }
+        #expect(red(try pixels(slide)) == 0)
+        var themed = slide
+        themed.theme = .init(foregroundColor: "#FF2020")
+        #expect(red(try pixels(themed)) > 500)
+        // On the slide's own ground too, where its colour reads better.
+        themed.backgroundColor = "#FFFFFF"
+        themed.theme = .init(foregroundColor: "#D00000")
+        let onGround = try pixels(themed)
+        #expect(stride(from: 0, to: onGround.count, by: 4).filter {
+            onGround[$0] > 180 && onGround[$0 + 1] < 40 && onGround[$0 + 2] < 40
+        }.count > 500)
+    }
+}

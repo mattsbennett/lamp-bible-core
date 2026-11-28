@@ -168,6 +168,11 @@ public struct LampPresentationTheme: Codable, Equatable, Sendable {
     /// one for each idea, person or side a deck sets apart. A block's
     /// `emphasis` names one; emphasis that names none takes the accent.
     public var highlights: [String: String]?
+    /// How the deck sets its words by role: weight, case, letter and line
+    /// spacing, and a frame's heading scale; see `LampPresentationTypeTokens`.
+    /// Absent means Lamp's own type. Read as absent where it isn't of the
+    /// shape Lamp knows (record 0066).
+    @LampPresentationLenient public var type: LampPresentationTypeTokens?
 
     public init(
         id: String,
@@ -176,7 +181,8 @@ public struct LampPresentationTheme: Codable, Equatable, Sendable {
         accentColor: String,
         typeface: String? = nil,
         headingTypeface: String? = nil,
-        highlights: [String: String]? = nil
+        highlights: [String: String]? = nil,
+        type: LampPresentationTypeTokens? = nil
     ) {
         self.id = id
         self.backgroundColor = backgroundColor
@@ -185,6 +191,7 @@ public struct LampPresentationTheme: Codable, Equatable, Sendable {
         self.typeface = typeface
         self.headingTypeface = headingTypeface
         self.highlights = highlights
+        self.type = type
     }
 
     public static let lampDark = LampPresentationTheme(
@@ -259,6 +266,11 @@ public struct LampPresentationSlide: Codable, Equatable, Identifiable, Sendable 
     /// of the layout's own arrangement; see `LampPresentationComposition`.
     /// Absent, or with no frame Lamp draws, means the layout's.
     public var composition: LampPresentationComposition?
+    /// This slide's own colours, typefaces, highlights and type, laid over
+    /// the deck's theme; see `LampPresentationSlideTheme`. Its ground stays
+    /// `backgroundColor`. Absent, or not of the shape Lamp knows, means the
+    /// deck's (record 0065).
+    @LampPresentationLenient public var theme: LampPresentationSlideTheme?
 
     public init(
         id: String = UUID().uuidString.lowercased(),
@@ -271,7 +283,8 @@ public struct LampPresentationSlide: Codable, Equatable, Identifiable, Sendable 
         revealsEmphasis: Bool? = nil,
         backgroundColor: String? = nil,
         variant: LampPresentationSlideVariant? = nil,
-        composition: LampPresentationComposition? = nil
+        composition: LampPresentationComposition? = nil,
+        theme: LampPresentationSlideTheme? = nil
     ) {
         self.id = id
         self.layout = layout
@@ -282,6 +295,7 @@ public struct LampPresentationSlide: Codable, Equatable, Identifiable, Sendable 
         self.backgroundColor = backgroundColor
         self.variant = variant
         self.composition = composition
+        self.theme = theme
         self.speakerNotes = speakerNotes
         self.isHidden = isHidden
     }
@@ -616,6 +630,15 @@ public enum LampPresentationDeckValidator {
             }
         }
 
+        // The deck's type (record 0066): nothing in it stops a deck opening,
+        // so every fault is a warning.
+        if deck.theme.$type.isUnreadable {
+            issue(.warning, "theme.type", Self.unreadableTypeMessage)
+        }
+        if let type = deck.theme.type {
+            typeIssues(type, path: "theme.type").forEach { issue($0.0, $0.1, $0.2) }
+        }
+
         if deck.followsManuscript {
             if let kind = deck.source?.kind, kind != .devotional, kind != .writing {
                 issue(
@@ -755,6 +778,21 @@ public enum LampPresentationDeckValidator {
                             + "contrast at only \(formattedRatio(ink.contrast)):1; aim for 4.5:1 or more."
                     )
                 }
+            }
+
+            // A slide's own theme (record 0065) is laid over the deck's and
+            // never stops a deck opening, so every fault is a warning.
+            if slide.$theme.isUnreadable {
+                issue(
+                    .warning,
+                    "\(slidePath).theme",
+                    "A slide's theme is an object of colours, typefaces, highlights and type; this one isn't, "
+                        + "so the slide takes the deck's."
+                )
+            }
+            if let override = slide.theme {
+                let ground = slide.backgroundColor.flatMap { isHexColor($0) ? $0 : nil } ?? deck.theme.backgroundColor
+                slideThemeIssues(override, ground: ground, path: "\(slidePath).theme").forEach { issue($0.0, $0.1, $0.2) }
             }
 
             // A reveal with nothing to bring in a part at a time leaves the
@@ -991,7 +1029,7 @@ public enum LampPresentationDeckValidator {
                         )
                     }
                 }
-                for (path, message) in emphasisIssues(in: block, theme: deck.theme) {
+                for (path, message) in emphasisIssues(in: block, theme: slide.drawnTheme(over: deck.theme)) {
                     issue(.warning, "\(blockPath).\(path)", message)
                 }
                 if block.kind == .title && block.text.count > 90 {
@@ -1003,6 +1041,164 @@ public enum LampPresentationDeckValidator {
             }
         }
         return issues
+    }
+
+    static let unreadableTypeMessage = "Type is an object of heading, body and citation, and a scale; "
+        + "this one isn't, so it is read as if absent."
+
+    /// What Lamp won't draw of a slide's own theme at `path`, on the slide's
+    /// `ground` (record 0065). Held to the deck theme's floors: words 4.5:1,
+    /// the accent and each highlight 3:1.
+    static func slideThemeIssues(
+        _ theme: LampPresentationSlideTheme, ground: String, path: String
+    ) -> [(LampPresentationDeckIssue.Severity, String, String)] {
+        var issues: [(LampPresentationDeckIssue.Severity, String, String)] = []
+        if theme.namesGround {
+            issues.append((
+                .warning,
+                "\(path).backgroundColor",
+                "A slide's ground is its own backgroundColor, beside its theme, so a Lamp that doesn't know "
+                    + "slide themes draws it too; this one is ignored."
+            ))
+        }
+        for (key, value, floor, role) in [
+            ("foregroundColor", theme.foregroundColor, 4.5, "Body text"),
+            ("accentColor", theme.accentColor, 3.0, "Accent text"),
+        ] {
+            guard let value else {
+                if theme.unreadable.contains(key) {
+                    issues.append((.warning, "\(path).\(key)", Self.slideColourMessage))
+                }
+                continue
+            }
+            if !isHexColor(value) {
+                issues.append((.warning, "\(path).\(key)", Self.slideColourMessage))
+            } else if let ratio = contrastRatio(value, ground), ratio < floor {
+                issues.append((
+                    .warning,
+                    "\(path).\(key)",
+                    "\(role) contrasts with this slide's background at only \(formattedRatio(ratio)):1; "
+                        + "aim for \(formattedRatio(floor)):1 or more."
+                ))
+            }
+        }
+        for key in ["typeface", "headingTypeface"] {
+            let value = key == "typeface" ? theme.typeface : theme.headingTypeface
+            let blank = value.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? false
+            if blank || theme.unreadable.contains(key) {
+                issues.append((
+                    .warning,
+                    "\(path).\(key)",
+                    "A typeface names a font family or system style; this slide takes the deck's."
+                ))
+            }
+        }
+        if theme.unreadable.contains("highlights") {
+            issues.append((
+                .warning,
+                "\(path).highlights",
+                "A slide's highlights are an object of names and colours; these are read as if absent."
+            ))
+        }
+        for name in theme.unreadable.compactMap({ $0.hasPrefix("highlights.") ? String($0.dropFirst(11)) : nil }) {
+            issues.append((.warning, "\(path).highlights.\(name)", Self.slideColourMessage))
+        }
+        for (name, value) in (theme.highlights ?? [:]).sorted(by: { $0.key < $1.key }) {
+            if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                issues.append((
+                    .warning,
+                    "\(path).highlights",
+                    "A highlight needs a name for emphasis to give; this one is left out."
+                ))
+            } else if !isHexColor(value) {
+                issues.append((.warning, "\(path).highlights.\(name)", Self.slideColourMessage))
+            } else if let ratio = contrastRatio(value, ground), ratio < 3.0 {
+                issues.append((
+                    .warning,
+                    "\(path).highlights.\(name)",
+                    "Highlighted words contrast with this slide's background at only "
+                        + "\(formattedRatio(ratio)):1; aim for 3.0:1 or more."
+                ))
+            }
+        }
+        if theme.unreadable.contains("type") {
+            issues.append((.warning, "\(path).type", Self.unreadableTypeMessage))
+        }
+        if let type = theme.type {
+            issues.append(contentsOf: typeIssues(type, path: "\(path).type"))
+        }
+        return issues
+    }
+
+    private static let slideColourMessage =
+        "Use a six-digit hexadecimal colour such as #111827; this slide takes the deck's."
+
+    /// What Lamp won't draw, or draws other than written, of type tokens at
+    /// `path` (record 0066). A value Lamp doesn't draw is read as absent,
+    /// so the layer before gives it; a number out of range is clamped.
+    static func typeIssues(
+        _ type: LampPresentationTypeTokens, path: String
+    ) -> [(LampPresentationDeckIssue.Severity, String, String)] {
+        var issues: [(LampPresentationDeckIssue.Severity, String, String)] = []
+        func warn(_ at: String, _ message: String) { issues.append((.warning, "\(path).\(at)", message)) }
+        for role in LampPresentationTypeRole.allCases {
+            let key = role.rawValue
+            if type.unreadable.contains(key) {
+                warn(key, "A role's type is an object of weight, case, tracking and leading; this one isn't, "
+                    + "so it is read as if absent.")
+            }
+            guard let style = type[role] else { continue }
+            let names = role.weights.map(\.rawValue)
+            let allowed = names.dropLast().joined(separator: ", ") + " or " + names.last!
+            if style.unreadable.contains("weight") {
+                warn("\(key).weight", "A weight is a word: \(allowed). This one is read as if absent.")
+            } else if let weight = style.weight, style.drawnWeight(as: role) == nil {
+                warn(
+                    "\(key).weight",
+                    LampPresentationTypeWeight(rawValue: weight) != nil
+                        ? "A \(key) is set \(allowed), so its emphasis, drawn bold, is heavier than the words "
+                            + "around it; '\(weight)' is read as if absent."
+                        : "'\(weight)' is not a weight Lamp sets; use \(allowed). It is read as if absent."
+                )
+            }
+            if !role.takesCase, style.textCase != nil || style.unreadable.contains("case") {
+                warn("\(key).case", "Body text is never set in capitals or small capitals: uppercase would "
+                    + "erase the difference between LORD and Lord. This case is read as if absent.")
+            } else if style.unreadable.contains("case")
+                || style.textCase.map({ LampPresentationTypeCase(rawValue: $0) == nil }) == true {
+                warn("\(key).case", "A case is none, uppercase or small-caps; this one is read as if absent.")
+            }
+            if !role.takesTracking, style.tracking != nil || style.unreadable.contains("tracking") {
+                warn("\(key).tracking", "Tracking is drawn on headings and citations; body text keeps its "
+                    + "spacing, and this is read as if absent.")
+            } else if style.unreadable.contains("tracking") {
+                warn("\(key).tracking", "Tracking is a number of em from -0.02 to 0.25; this one is read as if absent.")
+            } else if let tracking = style.tracking, !LampPresentationResolvedType.trackings.contains(tracking) {
+                warn("\(key).tracking", "Tracking runs from -0.02 to 0.25 em; this is set at "
+                    + "\(Self.formattedNumber(style.drawnTracking(as: role) ?? 0)).")
+            }
+            if !role.takesLeading, style.leading != nil || style.unreadable.contains("leading") {
+                warn("\(key).leading", "Leading is set on body text; a \(key) keeps Lamp's, and this is read "
+                    + "as if absent.")
+            } else if style.unreadable.contains("leading") {
+                warn("\(key).leading", "Leading is a fraction of the size from 0 to 0.5; this one is read as if absent.")
+            } else if let leading = style.leading, !LampPresentationResolvedType.leadings.contains(leading) {
+                warn("\(key).leading", "Leading runs from 0 to 0.5 of the size; this is set at "
+                    + "\(Self.formattedNumber(style.drawnLeading(as: role) ?? 0)).")
+            }
+        }
+        if type.unreadable.contains("scale") {
+            warn("scale", "A heading's scale is a number from 1 to 2.5; this one is read as if absent.")
+        } else if let scale = type.scale, !LampPresentationResolvedType.scales.contains(scale) {
+            let clamped = min(max(scale, LampPresentationResolvedType.scales.lowerBound), LampPresentationResolvedType.scales.upperBound)
+            warn("scale", "A heading's scale, its size over the frame's prose, runs from 1 to 2.5; this is set at "
+                + "\(Self.formattedNumber(clamped)).")
+        }
+        return issues
+    }
+
+    private static func formattedNumber(_ value: Double) -> String {
+        String(format: "%g", value)
     }
 
     /// What is wrong with a slide's composition, at `path`, the slide's.
@@ -1085,6 +1281,14 @@ public enum LampPresentationDeckValidator {
                     "'\(align)' is not an alignment Lamp draws; use leading, center or trailing. This frame is aligned leading."
                 ))
             }
+            // Type tokens (record 0066).
+            if frame.unreadable.contains("type") {
+                issues.append((.warning, "\(framePath).type", Self.unreadableTypeMessage))
+            }
+            if let type = frame.type {
+                issues.append(contentsOf: typeIssues(type, path: "\(framePath).type"))
+            }
+            // End of type tokens.
             if let anchor = frame.anchor, LampPresentationFrame.Anchor(rawValue: anchor) == nil {
                 issues.append((
                     .warning,

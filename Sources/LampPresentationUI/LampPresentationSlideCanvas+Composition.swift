@@ -97,9 +97,10 @@ extension LampPresentationSlideCanvas {
     /// The frame's blocks at one size, at their natural height.
     private func framedBlocks(_ placed: LampPresentationComposedPlan.Placed, size: CGFloat, unit: CGFloat) -> some View {
         let align = placed.frame.drawnAlign
+        let type = Self.type(of: placed, theme: style.theme)
         return VStack(alignment: Self.horizontal(of: align), spacing: 0) {
             ForEach(Array(placed.blocks.enumerated()), id: \.element.id) { index, block in
-                framedBlock(block, size: size, unit: unit, align: align)
+                framedBlock(block, size: size, unit: unit, align: align, type: type)
                     .padding(
                         .top,
                         index == 0 ? 0 : Self.gap(before: block, after: placed.blocks[index - 1], size: size) * unit
@@ -171,10 +172,17 @@ extension LampPresentationSlideCanvas {
         FrameWords(placed, theme: theme).widest(at: size, unit: unit)
     }
 
+    /// The type a frame sets its words in: the theme's, the slide's own
+    /// laid over it there, then the frame's (record 0066).
+    static func type(of placed: LampPresentationComposedPlan.Placed, theme: LampPresentationTheme) -> LampPresentationResolvedType {
+        LampPresentationResolvedType(theme.type, placed.frame.type)
+    }
+
     /// A frame's words made ready once for the width check, which asks of
     /// every size it might set them at: each block's runs as the frame draws
-    /// them, with the quotation marks and ellipses Lamp adds and bold only
-    /// where it is, a list's rows each with its own marker, and the face.
+    /// them, with the quotation marks and ellipses Lamp adds, in the weight,
+    /// case and spacing of its role's type and emphasis where it is, a
+    /// list's rows each with its own marker, and the face.
     struct FrameWords {
         struct Row {
             var marker: (text: String, least: Double)?
@@ -184,21 +192,28 @@ extension LampPresentationSlideCanvas {
         struct Block {
             var kind: LampPresentationBlockKind
             var face: String?
-            var bold: Bool
+            var setting: LampTypeSetting
             var rows: [Row]
         }
 
         var blocks: [Block]
+        /// The frame's title size over its prose.
+        var scale: Double
 
         init(_ placed: LampPresentationComposedPlan.Placed, theme: LampPresentationTheme) {
+            let type = LampPresentationSlideCanvas.type(of: placed, theme: theme)
+            scale = type.scale
             blocks = placed.blocks.map { block in
+                let setting = LampTypeSetting(
+                    block, weight: LampPresentationSlideCanvas.framedWeight(of: block.kind), as: .kind, in: type
+                )
                 let heading = block.kind == .title || block.kind == .subtitle
                 let face = heading && theme.headingTypeface?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
                     ? theme.headingTypeface : theme.typeface
                 if block.kind == .body, let style = block.listStyle {
                     let items = block.listItemRuns
                     if !items.isEmpty {
-                        return Block(kind: block.kind, face: face, bold: false, rows: items.enumerated().map { index, row in
+                        return Block(kind: block.kind, face: face, setting: setting, rows: items.enumerated().map { index, row in
                             // At least the room the canvas keeps for a marker
                             // (`listRows`), and as wide as its own number.
                             Row(
@@ -208,12 +223,12 @@ extension LampPresentationSlideCanvas {
                         })
                     }
                 }
-                // A citation is drawn at medium weight, which the measure has
-                // no face for; bold is wider, so what fits bold fits.
-                return Block(
-                    kind: block.kind, face: face, bold: block.kind == .title || block.kind == .citation,
-                    rows: [Row(marker: nil, runs: block.drawnRuns(on: placed.layout))]
-                )
+                // Each in its own weight, a citation's medium included, and in
+                // the case it is shown in.
+                let runs = block.drawnRuns(on: placed.layout).map {
+                    LampPresentationTextRun(text: setting.textCase.shown($0.text), mark: $0.mark)
+                }
+                return Block(kind: block.kind, face: face, setting: setting, rows: [Row(marker: nil, runs: runs)])
             }
         }
 
@@ -223,16 +238,20 @@ extension LampPresentationSlideCanvas {
         func widest(at size: Double, unit: CGFloat) -> Double {
             let unit = max(unit, 0.000_1)
             return blocks.map { block in
-                let points = LampPresentationSlideCanvas.roleSize(of: block.kind, at: CGFloat(size)) * unit
+                let points = LampPresentationSlideCanvas.roleSize(of: block.kind, at: CGFloat(size), scale: scale) * unit
                 return block.rows.map { row in
                     var marker: CGFloat = 0
                     if let (text, least) = row.marker {
+                        // The marker in the list's weight, as it is drawn.
+                        var plain = block.setting
+                        plain.tracking = 0
+                        plain.textCase = .none
                         let measured = LampFrameWordWidths.widest(
-                            of: [.init(text: text, mark: nil)], family: block.face, bold: false, size: points
+                            of: [.init(text: text, mark: nil)], family: block.face, setting: plain, size: points
                         )
                         marker = max(points * least, measured) + points * 0.28
                     }
-                    let words = LampFrameWordWidths.widest(of: row.runs, family: block.face, bold: block.bold, size: points)
+                    let words = LampFrameWordWidths.widest(of: row.runs, family: block.face, setting: block.setting, size: points)
                     return Double((marker + words) / unit)
                 }.max() ?? 0
             }.max() ?? 0
@@ -241,9 +260,11 @@ extension LampPresentationSlideCanvas {
 
     /// A block's type size at the frame's prose `size`: a title larger, a
     /// citation following it as everywhere else, a caption smaller.
-    static func roleSize(of kind: LampPresentationBlockKind, at size: CGFloat) -> CGFloat {
+    static func roleSize(
+        of kind: LampPresentationBlockKind, at size: CGFloat, scale: Double = LampPresentationComposition.headingScale
+    ) -> CGFloat {
         switch kind {
-        case .title: size * LampPresentationComposition.headingScale
+        case .title: size * CGFloat(scale)
         case .citation: citationSize(beside: size)
         case .caption: max(size * 0.6, 14)
         default: size
@@ -278,22 +299,29 @@ extension LampPresentationSlideCanvas {
         _ block: LampPresentationBlock,
         size: CGFloat,
         unit: CGFloat,
-        align: LampPresentationFrame.Align
+        align: LampPresentationFrame.Align,
+        type: LampPresentationResolvedType
     ) -> some View {
-        let role: (weight: Font.Weight, accented: Bool) = switch block.kind {
-        case .title: (.bold, false)
-        case .subtitle: (.regular, true)
-        case .citation: (.medium, true)
-        default: (.regular, false)
-        }
+        let accented = block.kind == .subtitle || block.kind == .citation
         return slideBlockText(
             block,
-            size: Self.roleSize(of: block.kind, at: size) * unit,
-            weight: role.weight,
+            size: Self.roleSize(of: block.kind, at: size, scale: type.scale) * unit,
+            weight: Self.framedWeight(of: block.kind),
             alignment: Self.text(of: align),
-            color: role.accented ? accent : nil,
-            stepsDown: false
+            color: accented ? accent : nil,
+            stepsDown: false,
+            type: type
         )
+    }
+
+    /// The weight a frame sets a block in where its type gives none: a
+    /// title bold, a citation medium, the rest regular.
+    static func framedWeight(of kind: LampPresentationBlockKind) -> Font.Weight {
+        switch kind {
+        case .title: .bold
+        case .citation: .medium
+        default: .regular
+        }
     }
 
     /// The room above `block`, under `previous`, in design units at `size`:
@@ -377,8 +405,19 @@ enum LampFrameWordWidths {
     nonisolated(unsafe) private static var widths: [String: CGFloat] = [:]
 
     static func widest(of runs: [LampPresentationTextRun], family: String?, bold: Bool, size: CGFloat) -> CGFloat {
+        widest(of: runs, family: family, setting: LampTypeSetting(weight: bold ? .bold : .regular), size: size)
+    }
+
+    /// As `widest(of:family:bold:size:)`, in a role's weight, emphasis,
+    /// small capitals and letter spacing, as the frame draws it (record
+    /// 0066). Case is the caller's: `runs` are measured as they are shown.
+    static func widest(
+        of runs: [LampPresentationTextRun], family: String?, setting: LampTypeSetting, size: CGFloat
+    ) -> CGFloat {
         guard size > 0 else { return 0 }
-        let key = "\(family ?? "")\u{1}\(bold)\u{1}\(size.bitPattern)\u{1}"
+        let smallCaps = setting.textCase == .smallCaps
+        let key = "\(family ?? "")\u{1}\(setting.measuredWeight.rawValue)\u{1}\(setting.measuredEmphasis.rawValue)"
+            + "\u{1}\(smallCaps)\u{1}\(setting.tracking.bitPattern)\u{1}\(size.bitPattern)\u{1}"
             + runs.map { "\($0.mark == nil ? 0 : 1)\($0.text)" }.joined(separator: "\u{2}")
         lock.lock()
         if let known = widths[key] {
@@ -387,7 +426,12 @@ enum LampFrameWordWidths {
         }
         lock.unlock()
         let widest = pieces(of: runs)
-            .map { LampPresentationTextMeasure.size($0, family: family, size: size, bold: bold, floor: 0, rounded: false).width }
+            .map {
+                LampPresentationTextMeasure.size(
+                    $0, family: family, size: size, weight: setting.measuredWeight, emphasis: setting.measuredEmphasis,
+                    tracking: setting.tracking * size, smallCaps: smallCaps, floor: 0, rounded: false
+                ).width
+            }
             .max() ?? 0
         lock.lock()
         if widths.count > 8_192 { widths.removeAll() }

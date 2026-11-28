@@ -91,6 +91,8 @@ extension LampPresentationTheme {
         var theme = self
         theme.typeface = current.typeface
         theme.headingTypeface = current.headingTypeface
+        // The deck's type is the author's, as its typefaces are.
+        theme.type = current.type
         let palette = Self.highlightPalette(of: id)
         guard let highlights = current.highlights, !highlights.isEmpty else {
             theme.highlights = current.highlights
@@ -133,11 +135,21 @@ extension LampPresentationTheme {
     /// reach 3:1 on it and take the words' colour where they do not, as over
     /// a picture.
     public func ink(on background: String) -> LampPresentationInk? {
+        ink(on: background, preferring: nil)
+    }
+
+    /// As `ink(on:)`, on a slide whose own theme is `slide` (record 0065):
+    /// its words' colour where it gives one that reaches 4.5:1 on
+    /// `background`, which the author chose for it, and otherwise as
+    /// `ink(on:)` chooses.
+    public func ink(on background: String, preferring slide: LampPresentationSlideTheme?) -> LampPresentationInk? {
         guard let ground = LampPresentationColor(hex: background) else { return nil }
         func contrast(_ hex: String) -> Double {
             LampPresentationColor(hex: hex).map { LampPresentationColor.contrast($0, ground) } ?? 0
         }
-        let text = contrast(foregroundColor) >= contrast(backgroundColor) ? foregroundColor : backgroundColor
+        let chosen = slide?.foregroundColor.flatMap { Self.isHexColor($0) && contrast($0) >= 4.5 ? $0 : nil }
+        let text = chosen
+            ?? (contrast(foregroundColor) >= contrast(backgroundColor) ? foregroundColor : backgroundColor)
         func kept(_ hex: String) -> String { contrast(hex) >= 3 ? hex : text }
         return LampPresentationInk(
             text: text,

@@ -87,8 +87,12 @@ public struct LampPresentationFrame: Codable, Equatable, Sendable {
     public var backing: LampPresentationFrameBacking?
     /// A bar beside the words; absent, none.
     public var rule: LampPresentationFrameRule?
-    /// Of `align`, `anchor`, `size`, `ink`, `backing` and `rule`, those
-    /// given as something Lamp can't read, such as a number for an
+    // Type tokens (record 0066).
+    /// How this frame sets its words, laid over the slide's and the deck's
+    /// type; see `LampPresentationTypeTokens`. Absent means theirs.
+    public var type: LampPresentationTypeTokens?
+    /// Of `align`, `anchor`, `size`, `ink`, `backing`, `rule` and `type`,
+    /// those given as something Lamp can't read, such as a number for an
     /// alignment: drawn as if absent, and kept only so the validator can say
     /// so. Never written back.
     public var unreadable: Set<String> = []
@@ -116,8 +120,10 @@ public struct LampPresentationFrame: Codable, Equatable, Sendable {
         size: Double? = nil,
         ink: String? = nil,
         backing: LampPresentationFrameBacking? = nil,
-        rule: LampPresentationFrameRule? = nil
+        rule: LampPresentationFrameRule? = nil,
+        type: LampPresentationTypeTokens? = nil
     ) {
+        self.type = type // Type tokens (record 0066).
         self.name = name
         self.x = x
         self.y = y
@@ -134,6 +140,7 @@ public struct LampPresentationFrame: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case name, x, y, width, height, align, anchor, size
         case ink, backing, rule
+        case type
     }
 
     public init(from decoder: Decoder) throws {
@@ -168,9 +175,14 @@ public struct LampPresentationFrame: Codable, Equatable, Sendable {
         ink = text(.ink)
         backing = container.lampLenientObject(LampPresentationFrameBacking.self, .backing, unreadable: &unreadable)
         rule = container.lampLenientObject(LampPresentationFrameRule.self, .rule, unreadable: &unreadable)
+        // Type tokens (record 0066): a type that isn't an object reads as none.
+        if given(.type) {
+            type = try? container.decode(LampPresentationTypeTokens.self, forKey: .type)
+            if type == nil { unreadable.insert("type") }
+        }
         // Only these are drawn as if absent; a name or a place that can't be
         // read is an error of its own.
-        self.unreadable = unreadable.intersection(["align", "anchor", "size", "ink", "backing", "rule"])
+        self.unreadable = unreadable.intersection(["align", "anchor", "size", "ink", "backing", "rule", "type"])
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -186,6 +198,7 @@ public struct LampPresentationFrame: Codable, Equatable, Sendable {
         try container.encodeIfPresent(ink, forKey: .ink)
         try container.encodeIfPresent(backing, forKey: .backing)
         try container.encodeIfPresent(rule, forKey: .rule)
+        try container.encodeIfPresent(type, forKey: .type) // Type tokens (record 0066).
     }
 
     public var trimmedName: String? {

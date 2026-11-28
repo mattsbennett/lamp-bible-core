@@ -32,7 +32,14 @@ public struct LampPresentationSlideStyle: Equatable, Sendable {
 
 public struct LampPresentationSlideCanvas: View {
     public let slide: LampPresentationSlide
+    /// The deck's style with the slide's own theme laid over it, worked out
+    /// once here so its words, tint, charts and maps see one theme
+    /// (record 0065).
     public let style: LampPresentationSlideStyle
+
+    /// The type the theme sets a laid-out slide's words in (record 0066).
+    /// A frame lays its own over it.
+    let type: LampPresentationResolvedType
 
     /// Thumbnail rendering: clamps type to a legible floor and truncates long
     /// bodies instead of shrinking them past readability.
@@ -162,7 +169,10 @@ public struct LampPresentationSlideCanvas: View {
         // added here, once, for everything that draws from the slide.
         self.slide = slide.markingComparison()
         self.composed = self.slide.composedPlan
+        var style = style
+        style.theme = self.slide.drawnTheme(over: style.theme)
         self.style = style
+        self.type = LampPresentationResolvedType(style.theme.type)
         self.compact = compact
         self.assetURL = assetURL
         self.reportsBackdrop = reportsBackdrop
@@ -231,7 +241,9 @@ public struct LampPresentationSlideCanvas: View {
 
     /// The words' colours on this slide's own ground.
     var groundInk: Ink? {
-        guard let ground = slide.backgroundColor, let chosen = style.theme.ink(on: ground) else { return nil }
+        // The slide's own words' colour where it reads there (record 0065).
+        guard let ground = slide.backgroundColor,
+              let chosen = style.theme.ink(on: ground, preferring: slide.theme) else { return nil }
         return Ink(
             text: Color(lampDeckHex: chosen.text) ?? .white,
             accent: Color(lampDeckHex: chosen.accent) ?? .orange,
@@ -862,7 +874,9 @@ public struct LampPresentationSlideCanvas: View {
             if let word = plan.title {
                 ViewThatFits(in: .vertical) {
                     ForEach([150, 128, 108, 92, 76] as [CGFloat], id: \.self) { size in
-                        slideBlockText(word, size: size * unit, weight: .medium, alignment: .center, stepsDown: false)
+                        // A Hebrew or Greek word, set as it is spelled:
+                        // no case or spacing of the deck's (record 0066).
+                        slideBlockText(word, size: size * unit, weight: .medium, alignment: .center, stepsDown: false, setAs: .exempt)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -1016,7 +1030,7 @@ public struct LampPresentationSlideCanvas: View {
         let grouped = column.groups.count > 1
         return VStack(alignment: .leading, spacing: (grouped ? 0.62 : 0.44) * size * unit) {
             if let heading = column.heading {
-                slideBlockText(heading, size: size * unit, weight: .bold, stepsDown: false)
+                slideBlockText(heading, size: size * unit, weight: .bold, stepsDown: false, setAs: .role(.heading))
             }
             ForEach(column.groups) { group in
                 VStack(alignment: .leading, spacing: 0.26 * size * unit) {
@@ -1443,7 +1457,9 @@ public struct LampPresentationSlideCanvas: View {
         weight: Font.Weight,
         alignment: TextAlignment = .leading,
         color: Color? = nil,
-        stepsDown: Bool = true
+        stepsDown: Bool = true,
+        setAs: LampTypeSetting.Role = .kind,
+        type: LampPresentationResolvedType? = nil
     ) -> some View {
         blockText(
             block,
@@ -1451,7 +1467,8 @@ public struct LampPresentationSlideCanvas: View {
             weight: weight,
             alignment: alignment,
             color: color,
-            stepsDown: stepsDown
+            stepsDown: stepsDown,
+            setting: LampTypeSetting(block, weight: weight, as: setAs, in: type ?? self.type)
         )
         .opacity(isShown(.block(block.id)) ? 1 : 0)
         // A list whose items arrive one at a time says where each item is
@@ -1471,7 +1488,8 @@ public struct LampPresentationSlideCanvas: View {
         weight: Font.Weight,
         alignment: TextAlignment,
         color: Color?,
-        stepsDown: Bool
+        stepsDown: Bool,
+        setting: LampTypeSetting
     ) -> some View {
         if composed == nil, block.drawnFigure(on: slide.layout) != .none {
             // Type-erased, as the layouts are: a figure's nested views took
@@ -1497,7 +1515,7 @@ public struct LampPresentationSlideCanvas: View {
                 of: block.id,
                 listStyle: listStyle,
                 size: size,
-                weight: weight,
+                setting: setting,
                 alignment: alignment,
                 color: color ?? foreground
             )
@@ -1520,7 +1538,7 @@ public struct LampPresentationSlideCanvas: View {
                         of: block.id,
                         listStyle: listStyle,
                         size: size * scale,
-                        weight: weight,
+                        setting: setting,
                         alignment: alignment,
                         color: color ?? foreground
                     )
@@ -1534,13 +1552,14 @@ public struct LampPresentationSlideCanvas: View {
             styledText(
                 block.drawnRuns(on: slide.layout),
                 size: size,
-                weight: weight,
+                weight: setting.weight,
                 alignment: alignment,
                 color: color ?? foreground,
                 scalesToFit: stepsDown,
                 // A title or subtitle, or a column's heading, which is a
                 // subtitle, is set in the heading typeface.
-                heading: block.kind == .title || block.kind == .subtitle
+                heading: block.kind == .title || block.kind == .subtitle,
+                setting: setting
             )
             // A listener hears the words, not the marks Lamp drew around them.
             .accessibilityLabel(block.text)
@@ -1816,11 +1835,12 @@ public struct LampPresentationSlideCanvas: View {
         of blockID: String,
         listStyle: LampPresentationListStyle,
         size: CGFloat,
-        weight: Font.Weight,
+        setting: LampTypeSetting,
         alignment: TextAlignment,
         color: Color
     ) -> some View {
-        VStack(alignment: .leading, spacing: size * 0.22) {
+        let weight = setting.weight
+        return VStack(alignment: .leading, spacing: size * 0.22) {
             ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                 HStack(alignment: .firstTextBaseline, spacing: size * 0.28) {
                     Text(listMarker(for: listStyle, index: index))
@@ -1835,7 +1855,8 @@ public struct LampPresentationSlideCanvas: View {
                         weight: weight,
                         alignment: alignment,
                         color: color,
-                        scalesToFit: false
+                        scalesToFit: false,
+                        setting: setting
                     )
                 }
                 .opacity(isShown(.listItem(block: blockID, index: index)) ? 1 : 0)
@@ -1876,13 +1897,27 @@ public struct LampPresentationSlideCanvas: View {
         alignment: TextAlignment,
         color: Color,
         scalesToFit: Bool = true,
-        heading: Bool = false
+        heading: Bool = false,
+        setting: LampTypeSetting? = nil
     ) -> some View {
-        Text(attributed(runs, size: size, heading: heading))
-            .font(presentationFont(size: size, weight: weight, heading: heading))
+        // Set by its role's type where it has one (record 0066): its case
+        // drawn, not stored, so what is read aloud and checked is the
+        // block's own text.
+        let setting = setting ?? LampTypeSetting(weight: weight)
+        let shown = setting.textCase == .uppercase
+            ? runs.map { LampPresentationTextRun(text: setting.textCase.shown($0.text), mark: $0.mark) }
+            : runs
+        let smallCaps = setting.textCase == .smallCaps
+        let points = exactType ? size : max(size, compact ? 4 : 10)
+        var text = Text(attributed(shown, size: size, heading: heading, emphasis: setting.emphasis, smallCaps: smallCaps))
+            .font(presentationFont(size: size, weight: weight, heading: heading, smallCaps: smallCaps))
+        // Only where spacing is asked for, so a deck that asks for none is
+        // drawn exactly as before.
+        if setting.tracking != 0 { text = text.tracking(setting.tracking * points) }
+        return text
             .foregroundStyle(color)
             .multilineTextAlignment(alignment)
-            .lineSpacing(size * 0.12)
+            .lineSpacing(size * setting.leading)
             .minimumScaleFactor(scalesToFit ? 0.45 : 1)
             // Text the slide has already sized is not cut short in a thumbnail:
             // a truncated passage measures shorter, and the thumbnail would
@@ -1895,12 +1930,16 @@ public struct LampPresentationSlideCanvas: View {
     private func attributed(
         _ runs: [LampPresentationTextRun],
         size: CGFloat,
-        heading: Bool = false
+        heading: Bool = false,
+        emphasis: Font.Weight = .bold,
+        smallCaps: Bool = false
     ) -> AttributedString {
         runs.reduce(into: AttributedString()) { result, run in
             var piece = AttributedString(run.text)
             if let mark = run.mark {
-                piece.font = presentationFont(size: size, weight: .bold, heading: heading)
+                // A step heavier than the words around it, so emphasis never
+                // rests on colour alone (record 0066).
+                piece.font = presentationFont(size: size, weight: emphasis, heading: heading, smallCaps: smallCaps)
                 // Unlit, emphasised words keep their weight and take the plain
                 // text colour, so lighting them changes colour and nothing
                 // moves. The plain colour by name, not the block's: in a
@@ -1916,7 +1955,12 @@ public struct LampPresentationSlideCanvas: View {
 
     /// The deck's type at `size`: its heading typeface for a heading where it
     /// names one, its typeface otherwise.
-    private func presentationFont(size: CGFloat, weight: Font.Weight, heading: Bool = false) -> Font {
+    private func presentationFont(size: CGFloat, weight: Font.Weight, heading: Bool = false, smallCaps: Bool = false) -> Font {
+        let font = deckFont(size: size, weight: weight, heading: heading)
+        return smallCaps ? font.lowercaseSmallCaps() : font
+    }
+
+    private func deckFont(size: CGFloat, weight: Font.Weight, heading: Bool) -> Font {
         let resolvedSize = exactType ? size : max(size, compact ? 4 : 10)
         let headingFace = style.theme.headingTypeface?.trimmingCharacters(in: .whitespacesAndNewlines)
         let face = heading && headingFace?.isEmpty == false ? headingFace : style.theme.typeface
@@ -2023,4 +2067,75 @@ extension VerticalAlignment {
     }
 
     static let lampTimelineAxis = VerticalAlignment(LampTimelineAxis.self)
+}
+
+/// How one block's words are set by the type of their role (record 0066):
+/// the weight the layout gives them unless the type gives another, their
+/// emphasis a step heavier, and a heading's or citation's case and spacing.
+struct LampTypeSetting: Equatable {
+    /// Which role's type a block is set by.
+    enum Role: Equatable {
+        /// By its kind: a title a heading, a citation a citation, the rest
+        /// passages.
+        case kind
+        case role(LampPresentationTypeRole)
+        /// As the layout sets it, whatever the type: a word slide's Hebrew
+        /// or Greek word.
+        case exempt
+    }
+
+    var weight: Font.Weight
+    var emphasis: Font.Weight = .bold
+    var textCase: LampPresentationTypeCase = .none
+    /// Letter spacing, in em.
+    var tracking: CGFloat = 0
+    /// Line spacing, as a fraction of the size.
+    var leading: CGFloat = CGFloat(LampPresentationResolvedType.standardLeading)
+    /// The weights as the measure takes them.
+    var measuredWeight: LampPresentationTypeWeight = .regular
+    var measuredEmphasis: LampPresentationTypeWeight = .bold
+
+    init(weight: Font.Weight) {
+        self.weight = weight
+        measuredWeight = Self.weight(of: weight)
+    }
+
+    init(_ block: LampPresentationBlock, weight: Font.Weight, as role: Role, in type: LampPresentationResolvedType) {
+        let role: LampPresentationTypeRole? = switch role {
+        case .kind: LampPresentationTypeRole(block.kind)
+        case .role(let role): role
+        case .exempt: nil
+        }
+        self.init(weight: weight)
+        guard let role else { return }
+        let style = type[role]
+        let drawn = style.weight ?? Self.weight(of: weight)
+        self.weight = style.weight.map(Self.font(of:)) ?? weight
+        measuredWeight = drawn
+        measuredEmphasis = drawn.emphasis(as: role)
+        emphasis = Self.font(of: measuredEmphasis)
+        textCase = style.textCase
+        tracking = CGFloat(style.tracking)
+        leading = CGFloat(style.leading)
+    }
+
+    static func font(of weight: LampPresentationTypeWeight) -> Font.Weight {
+        switch weight {
+        case .regular: .regular
+        case .medium: .medium
+        case .semibold: .semibold
+        case .bold: .bold
+        case .heavy: .heavy
+        }
+    }
+
+    static func weight(of font: Font.Weight) -> LampPresentationTypeWeight {
+        switch font {
+        case .medium: .medium
+        case .semibold: .semibold
+        case .bold: .bold
+        case .heavy, .black: .heavy
+        default: .regular
+        }
+    }
 }

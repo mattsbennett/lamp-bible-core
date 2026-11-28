@@ -202,12 +202,17 @@ struct LampSlideCompositionRenderTests {
         let tiny = LampPresentationSlideCanvas.widestWord(of: placed(.init(kind: .body, text: "still")), at: 14, theme: theme, unit: 0.25)
         let exact = Double(LampPresentationTextMeasure.size("still", family: theme.typeface, size: 3.5, bold: false, floor: 0, rounded: false).width) / 0.25
         #expect(tiny == exact)
-        // A citation, drawn at medium, is measured no narrower than bold.
+        // A citation is measured at medium, as it is drawn (record 0066),
+        // which is narrower than bold.
         let cite = LampPresentationSlideCanvas.widestWord(of: placed(.init(kind: .citation, text: "Philippians")), at: 30, theme: theme)
+        let medium = Double(LampPresentationTextMeasure.size(
+            [.init(text: "Philippians", mark: nil)], family: theme.typeface, size: LampPresentationSlideCanvas.citationSize(beside: 30),
+            weight: .medium, emphasis: .bold, floor: 0, rounded: false
+        ).width)
         let bold = Double(LampPresentationTextMeasure.size(
             "Philippians", family: theme.typeface, size: LampPresentationSlideCanvas.citationSize(beside: 30), bold: true, floor: 0, rounded: false
         ).width)
-        #expect(cite == bold)
+        #expect(cite == medium && medium < bold)
         // A line breaks after a hyphen, so each half is a word of its own.
         let hyphened = LampPresentationSlideCanvas.widestWord(of: placed(.init(kind: .body, text: "God-given")), at: 48, theme: theme)
         let whole = LampPresentationSlideCanvas.widestWord(of: placed(.init(kind: .body, text: "Godgiven")), at: 48, theme: theme)

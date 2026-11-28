@@ -20,21 +20,69 @@ enum LampPresentationTextMeasure {
     /// same system design for Lamp's own styles, and the same smallest size
     /// (`floor`), or what is measured is not what is drawn.
     static func font(family: String?, size: CGFloat, bold: Bool, floor: CGFloat = 10) -> CTFont {
-        let size = max(size, floor)
-        let named = family?.trimmingCharacters(in: .whitespacesAndNewlines)
-        switch named {
-        case nil, "", "system-sans", "system-serif", "system-rounded":
-            return systemFont(size: size, bold: bold, design: named ?? "system-rounded")
-        case .some(let name):
-            let base = CTFontCreateWithName(name as CFString, size, nil)
-            guard bold else { return base }
-            return CTFontCreateCopyWithSymbolicTraits(base, size, nil, .traitBold, .traitBold) ?? base
-        }
+        font(family: family, size: size, weight: bold ? .bold : .regular, floor: floor)
     }
 
-    private static func systemFont(size: CGFloat, bold: Bool, design: String) -> CTFont {
+    /// The font the canvas draws `family` in at `size` and `weight`, in its
+    /// small capitals where `smallCaps` (record 0066).
+    static func font(
+        family: String?, size: CGFloat, weight: LampPresentationTypeWeight, smallCaps: Bool = false, floor: CGFloat = 10
+    ) -> CTFont {
+        let size = max(size, floor)
+        let named = family?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let font: CTFont
+        switch named {
+        case nil, "", "system-sans", "system-serif", "system-rounded":
+            font = systemFont(size: size, weight: weight, design: named ?? "system-rounded")
+        case .some(let name):
+            let base = CTFontCreateWithName(name as CFString, size, nil)
+            switch weight {
+            case .regular:
+                font = base
+            case .bold:
+                font = CTFontCreateCopyWithSymbolicTraits(base, size, nil, .traitBold, .traitBold) ?? base
+            default:
+                // The face of the family nearest the weight, as a custom
+                // font given a weight is drawn.
+                let descriptor = CTFontDescriptorCreateWithAttributes([
+                    kCTFontFamilyNameAttribute: CTFontCopyFamilyName(base),
+                    kCTFontTraitsAttribute: [kCTFontWeightTrait: Self.weightTrait(weight)],
+                ] as CFDictionary)
+                font = CTFontCreateWithFontDescriptor(descriptor, size, nil)
+            }
+        }
+        guard smallCaps else { return font }
+        // Lowercase letters as small capitals, the face's own, as SwiftUI's
+        // `lowercaseSmallCaps()` draws them.
+        let descriptor = CTFontDescriptorCreateCopyWithFeature(
+            CTFontCopyFontDescriptor(font), kLowerCaseType as CFNumber, kLowerCaseSmallCapsSelector as CFNumber
+        )
+        return CTFontCreateCopyWithAttributes(font, size, nil, descriptor)
+    }
+
+    private static func weightTrait(_ weight: LampPresentationTypeWeight) -> CGFloat {
         #if canImport(AppKit)
-        let base = NSFont.systemFont(ofSize: size, weight: bold ? .bold : .regular)
+        typealias Weight = NSFont.Weight
+        #elseif canImport(UIKit)
+        typealias Weight = UIFont.Weight
+        #endif
+        #if canImport(AppKit) || canImport(UIKit)
+        let value: Weight = switch weight {
+        case .regular: .regular
+        case .medium: .medium
+        case .semibold: .semibold
+        case .bold: .bold
+        case .heavy: .heavy
+        }
+        return value.rawValue
+        #else
+        return 0
+        #endif
+    }
+
+    private static func systemFont(size: CGFloat, weight: LampPresentationTypeWeight, design: String) -> CTFont {
+        #if canImport(AppKit)
+        let base = NSFont.systemFont(ofSize: size, weight: NSFont.Weight(rawValue: weightTrait(weight)))
         let wanted: NSFontDescriptor.SystemDesign = switch design {
         case "system-serif": .serif
         case "system-sans": .default
@@ -43,7 +91,7 @@ enum LampPresentationTextMeasure {
         let descriptor = base.fontDescriptor.withDesign(wanted) ?? base.fontDescriptor
         return (NSFont(descriptor: descriptor, size: size) ?? base) as CTFont
         #elseif canImport(UIKit)
-        let base = UIFont.systemFont(ofSize: size, weight: bold ? .bold : .regular)
+        let base = UIFont.systemFont(ofSize: size, weight: UIFont.Weight(rawValue: weightTrait(weight)))
         let wanted: UIFontDescriptor.SystemDesign = switch design {
         case "system-serif": .serif
         case "system-sans": .default
@@ -52,7 +100,7 @@ enum LampPresentationTextMeasure {
         let descriptor = base.fontDescriptor.withDesign(wanted) ?? base.fontDescriptor
         return UIFont(descriptor: descriptor, size: size) as CTFont
         #else
-        return CTFontCreateUIFontForLanguage(bold ? .emphasizedSystem : .system, size, nil)!
+        return CTFontCreateUIFontForLanguage(weight >= .bold ? .emphasizedSystem : .system, size, nil)!
         #endif
     }
 
@@ -64,6 +112,29 @@ enum LampPresentationTextMeasure {
         family: String?,
         size: CGFloat,
         bold: Bool,
+        width: CGFloat? = nil,
+        lineSpacing: CGFloat = 0,
+        floor: CGFloat = 10,
+        rounded: Bool = true
+    ) -> CGSize {
+        Self.size(
+            runs, family: family, size: size, weight: bold ? .bold : .regular, emphasis: .bold,
+            width: width, lineSpacing: lineSpacing, floor: floor, rounded: rounded
+        )
+    }
+
+    /// The size `runs` draw at in `weight`, each marked run in `emphasis`,
+    /// with `tracking` points after each letter and in small capitals where
+    /// `smallCaps`, as the slide sets type by its role (record 0066); wrapped
+    /// to `width` where one is given, with `lineSpacing` between lines.
+    static func size(
+        _ runs: [LampPresentationTextRun],
+        family: String?,
+        size: CGFloat,
+        weight: LampPresentationTypeWeight,
+        emphasis: LampPresentationTypeWeight,
+        tracking: CGFloat = 0,
+        smallCaps: Bool = false,
         width: CGFloat? = nil,
         lineSpacing: CGFloat = 0,
         floor: CGFloat = 10,
@@ -84,9 +155,14 @@ enum LampPresentationTextMeasure {
             let start = CFAttributedStringGetLength(string)
             CFAttributedStringReplaceString(string, CFRange(location: start, length: 0), run.text as CFString)
             let range = CFRange(location: start, length: CFAttributedStringGetLength(string) - start)
-            let font = font(family: family, size: size, bold: bold || run.mark != nil, floor: floor)
+            let font = font(
+                family: family, size: size, weight: run.mark != nil ? emphasis : weight, smallCaps: smallCaps, floor: floor
+            )
             CFAttributedStringSetAttribute(string, range, kCTFontAttributeName, font)
             CFAttributedStringSetAttribute(string, range, kCTParagraphStyleAttributeName, paragraph)
+            if tracking != 0 {
+                CFAttributedStringSetAttribute(string, range, kCTTrackingAttributeName, tracking as CFNumber)
+            }
         }
         let setter = CTFramesetterCreateWithAttributedString(string)
         let fitted = CTFramesetterSuggestFrameSizeWithConstraints(
