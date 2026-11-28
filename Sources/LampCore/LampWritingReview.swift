@@ -544,8 +544,10 @@ public struct LampWritingReview: Codable, Equatable, Sendable {
         Self.markedMarkdown(text, ranges: highlightedRanges(in: text))
     }
 
-    /// `markedMarkdown(in:)` from the ranges already drawn.
-    static func markedMarkdown(_ text: String, ranges: [NSRange]) -> String? {
+    /// `markedMarkdown(in:)` from the ranges already drawn, or from any
+    /// ranges of `text`: a place a writing's chat links to is marked the same
+    /// way for the page to find (`WritingChatLinksPlan.md`).
+    public static func markedMarkdown(_ text: String, ranges: [NSRange]) -> String? {
         guard !ranges.isEmpty else { return nil }
         let source = text as NSString
         var result = ""
