@@ -3,7 +3,7 @@ import LampCore
 import SwiftUI
 
 /// A composed slide: each frame where its author put it, holding the blocks
-/// that name it (`LampPresentationComposition`, record 0057).
+/// that name it (`LampPresentationComposition`, record 0058).
 ///
 /// Kept apart from the layouts and type-erased, as they are: one more nest
 /// of views in the layouts' switch took the compiler past its limit on
@@ -335,7 +335,7 @@ extension LampPresentationSlideCanvas {
 
 /// How a composed slide's frame fitted its words: the size, in design
 /// units, its prose was set at, and whether even the smallest ran past it
-/// and was cut (record 0057).
+/// and was cut (record 0058).
 public struct LampPresentationFrameFit: Equatable, Sendable {
     public var name: String
     public var size: Double

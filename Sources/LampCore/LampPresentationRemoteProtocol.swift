@@ -175,7 +175,7 @@ public struct LampPresentationRemoteState: Codable, Equatable, Sendable {
     /// the room sees (`LampPresentationSlideCanvas.revealed(atStep:)`). Nil
     /// from a presenter that does not reveal, which shows the whole slide.
     public var currentRevealStep: Int?
-    /// An arranged current slide (record 0057), for a remote that draws
+    /// An arranged current slide (record 0058), for a remote that draws
     /// composition; `currentSlide` is then its layout projection, for one
     /// that doesn't. See `sent(_:at:)`. Nil for any other slide.
     public var composedSlide: LampPresentationSlide?

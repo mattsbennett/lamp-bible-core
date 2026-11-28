@@ -377,7 +377,7 @@ public struct LampPresentationSlideCanvas: View {
                         // colours chosen hold for the whole reveal; but the
                         // picture is covered only behind words already there.
                         // Words a frame cuts off are not read under
-                        // (record 0057).
+                        // (record 0058).
                         let kept = bounds.compactMap { bound -> (frame: CGRect, isShown: Bool)? in
                             let rect = proxy[bound.anchor]
                             guard let clip = bound.clip else { return (rect, bound.isShown) }

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import LampCore
 
-/// A slide arranged by its author (record 0057): which frame each block is
+/// A slide arranged by its author (record 0058): which frame each block is
 /// drawn in, what a composed slide leaves out, how it is revealed, what the
 /// validator says of it, and that a phone which knows none of it still
 /// opens the deck.

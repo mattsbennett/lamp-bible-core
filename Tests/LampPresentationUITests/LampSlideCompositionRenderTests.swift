@@ -7,7 +7,7 @@ import Testing
 @testable import LampCore
 @testable import LampPresentationUI
 
-/// A composed slide drawn (record 0057): its words where its frames are, at
+/// A composed slide drawn (record 0058): its words where its frames are, at
 /// both ratios, stepped down to fit rather than spilling out, and the same
 /// after a duplicate renews every block's id.
 @MainActor

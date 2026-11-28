@@ -7,7 +7,7 @@ e.g. video/image backgrounds with intelligently placed text and dynamic
 contrast rules for readability"). Fable planned it in three rounds. Each item
 is reviewed by Codex under the change workflow's loop
 (`.claude/skills/lamp-change-workflow/SKILL.md`, step 4), and its record is
-written, and numbered, as it lands: item 1's is 0057.
+written, and numbered, as it lands: item 1's is 0058.
 
 ## The shape
 
@@ -59,7 +59,7 @@ picture or video behind the slide.**
 
 ## Order
 
-1. **Frames (record 0057).**
+1. **Frames (record 0058).**
    - Slide `composition` with named frames, and block `frame`.
    - The canvas path for a composed slide.
    - Both validators, in agreement.
@@ -101,7 +101,7 @@ picture or video behind the slide.**
    - Dragging frames is deferred until the owner has seen agent-built slides.
 
 8. **A frame holds a picture or chart** (new, unscheduled). Until it does, a
-   composed slide carries only words and one picture behind them (0057's
+   composed slide carries only words and one picture behind them (0058's
    content parity, from Fable's third round), which is what keeps its layout
    and its arrangement from drawing different things.
 

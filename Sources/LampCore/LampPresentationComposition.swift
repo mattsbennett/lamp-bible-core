@@ -7,7 +7,7 @@ import Foundation
 /// not know composition draws, so an author chooses one that reads well
 /// plain. Words stay blocks with their roles; only where they stand, and how
 /// large, is the author's. Lamp still chooses their colour over a picture
-/// and covers it as far as reading needs (record 0057).
+/// and covers it as far as reading needs (record 0058).
 ///
 /// Decoded leniently, so a later addition to the shape cannot stop a deck
 /// opening: an unknown key is ignored and a malformed value reads as absent.
@@ -219,7 +219,7 @@ public struct LampPresentationFrame: Codable, Equatable, Sendable {
 
 /// A block's `frame`, decoded so that something other than a name reads as
 /// none rather than stopping the deck opening, and remembered as unreadable
-/// so the validator can say so (record 0057).
+/// so the validator can say so (record 0058).
 @propertyWrapper
 public struct LampPresentationFrameName: Codable, Equatable, Sendable {
     /// Set anew, it is a name or none, never unreadable.
@@ -393,7 +393,7 @@ extension LampPresentationSlide {
 /// What a slide draws, asked in one place: whether it is arranged in frames
 /// or laid out, for every tool that adds to it, replaces what is on it or
 /// sends it on, so none chooses between the two plans for itself (record
-/// 0057).
+/// 0058).
 extension LampPresentationSlide {
     /// The picture drawn behind the slide.
     public var pictureBehind: LampPresentationBlock? { plan.background }
