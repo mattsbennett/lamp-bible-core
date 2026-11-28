@@ -41,7 +41,8 @@ by its layout keeps its bands, unchanged.
   `opacity` is a floor under the measure for every form. `fit: text` hugs the
   words, measured over every part of a revealing slide so the plate is one
   size from the first step and grows when Studio lengthens the words;
-  `fit: frame` fills the frame.
+  `fit: frame` fills the frame, with the padding laid outside it so the
+  words don't touch its edge.
 - **A named colour is checked, never trusted.** A frame's `ink`, and its
   backing's `color`, are a `Preference` beside the treatment's own two
   options. The scrim is the backing colour where one is named, else the
@@ -89,6 +90,10 @@ by its layout keeps its bands, unchanged.
 - **A rule may stand outside its frame**, beside the words; at the slide's
   very edge it can run off it. The drawing shows it.
 - **The credit** is covered as `auto`, with the default padding.
+- **A plate's accent is checked at the least cover**, as every accent is,
+  not at the plate's own: over a busy picture a rule or citation on a dark
+  plate can fall back to the words' colour though the accent would read on
+  the plate itself.
 - **Studio's controls** for backing, rule and ink, and its "Not readable
   here" line, are the plan's item 7.
 

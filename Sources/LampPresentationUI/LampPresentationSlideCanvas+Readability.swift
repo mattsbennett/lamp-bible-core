@@ -320,7 +320,8 @@ extension LampPresentationSlideCanvas {
     /// Where a frame's cover lies on the page: around its words with the
     /// backing's padding, those shown so far for a shade, every part of a
     /// revealing slide for a plate fitted to its text, so it is one size
-    /// from the first step; or the frame itself for a plate that fills it.
+    /// from the first step; or the frame itself, with the padding around
+    /// it, for a plate that fills it.
     private func coverRect(
         form: LampPresentationFrameBacking.Form,
         backing: LampPresentationFrameBacking?,
@@ -330,7 +331,9 @@ extension LampPresentationSlideCanvas {
     ) -> CGRect? {
         let padding = CGFloat(backing?.drawnPadding ?? LampPresentationFrameBacking.defaultPadding) * unit
         if form == .plate {
-            if backing?.drawnFit == .frame, let frameRect { return frameRect }
+            // The frame and its padding, so its words don't touch the
+            // plate's edge.
+            if backing?.drawnFit == .frame, let frameRect { return frameRect.insetBy(dx: -padding, dy: -padding) }
             return Self.union(parts.map(\.rect))?.insetBy(dx: -padding, dy: -padding)
         }
         return Self.union(parts.filter(\.isShown).map(\.rect))?.insetBy(dx: -padding, dy: -padding)
