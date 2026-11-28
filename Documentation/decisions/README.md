@@ -51,7 +51,8 @@ Records 0001–0017 come out of the scalability pass of 2026-11-24, and 0018–0
 (`../SyncControllerHarnessPlan.md`).
 0056 is the writing editor fixes of 2026-11-28, and 0057 and 0061 come out
 of the writing editor performance pass (`../WritingEditorPerformancePlan.md`).
-0058 to 0060 come out of the writing chat links pass of 2026-11-28
-(`../WritingChatLinksPlan.md`).
-0058 also comes out of the slide composition pass of 2026-11-28
-(`../SlideCompositionPlan.md`): two records took the number at once.
+0058 comes out of the slide composition pass of 2026-11-28
+(`../SlideCompositionPlan.md`).
+0059, 0060 and 0063 come out of the writing chat links pass of 2026-11-28
+(`../WritingChatLinksPlan.md`); its first record took 0058 at the same
+moment as the slides record and was renumbered 0063.

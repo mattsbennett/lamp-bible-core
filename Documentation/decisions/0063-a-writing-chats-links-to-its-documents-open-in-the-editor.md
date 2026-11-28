@@ -1,4 +1,4 @@
-# 0058. A writing chat's links to its documents open in the editor
+# 0063. A writing chat's links to its documents open in the editor
 
 Status: Accepted, 2026-11-28. The Mac's `WritingChatDocuments.place(linkedBy:)`
 and `DevotionalEditorView.showChatPlace`, held by `WritingChatLinkSupportTests`.

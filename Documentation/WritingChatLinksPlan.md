@@ -5,7 +5,7 @@ coordinator checked the load-bearing claims against the code the same day.
 The owner approved it the same day: ¶ for a line link, small as it is, and
 "Main Prose" for the writing, as its tab is named.
 
-Built 2026-11-28 (decision records 0058–0060): steps 1 to 5, 7 and 8. Step 6
+Built 2026-11-28 (decision records 0059, 0060 and 0063): steps 1 to 5, 7 and 8. Step 6
 is not built; see its item. Step 5's four-provider measurement has not been
 run: the instruction is in, and what agents do with it is unmeasured. On the
 phone (step 7) a link to the writing's documents is drawn as on the Mac and
