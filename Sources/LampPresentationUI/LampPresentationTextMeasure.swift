@@ -66,7 +66,8 @@ enum LampPresentationTextMeasure {
         bold: Bool,
         width: CGFloat? = nil,
         lineSpacing: CGFloat = 0,
-        floor: CGFloat = 10
+        floor: CGFloat = 10,
+        rounded: Bool = true
     ) -> CGSize {
         guard runs.contains(where: { !$0.text.isEmpty }), size > 0 else { return .zero }
         var spacing = lineSpacing
@@ -95,7 +96,9 @@ enum LampPresentationTextMeasure {
             CGSize(width: width ?? .greatestFiniteMagnitude, height: .greatestFiniteMagnitude),
             nil
         )
-        return CGSize(width: ceil(fitted.width), height: ceil(fitted.height))
+        // Up to a whole point for a frame reserved in whole points; as it is
+        // for a check against a frame that may be a fraction of one.
+        return rounded ? CGSize(width: ceil(fitted.width), height: ceil(fitted.height)) : fitted
     }
 
     /// The size plain `text` draws at.
@@ -106,11 +109,12 @@ enum LampPresentationTextMeasure {
         bold: Bool,
         width: CGFloat? = nil,
         lineSpacing: CGFloat = 0,
-        floor: CGFloat = 10
+        floor: CGFloat = 10,
+        rounded: Bool = true
     ) -> CGSize {
         Self.size(
             [LampPresentationTextRun(text: text, mark: nil)], family: family, size: size, bold: bold,
-            width: width, lineSpacing: lineSpacing, floor: floor
+            width: width, lineSpacing: lineSpacing, floor: floor, rounded: rounded
         )
     }
 

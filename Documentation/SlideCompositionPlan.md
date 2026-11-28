@@ -1,0 +1,168 @@
+# Slide composition plan
+
+Agents may design a slide of their own: where its words go, how they are set,
+and what lies under them, beyond the built-in layouts. The owner asked for it
+on 2026-11-28 ("completely free to build custom layouts and design schemes,
+e.g. video/image backgrounds with intelligently placed text and dynamic
+contrast rules for readability"). Fable planned it in three rounds. Each item
+is reviewed by Codex under the change workflow's loop
+(`.claude/skills/lamp-change-workflow/SKILL.md`, step 4), and its record is
+written, and numbered, as it lands: item 1's is 0058.
+
+## The shape
+
+**Whatever follows the words, Lamp draws from fields: type, colour, panels,
+rules and ink. Whatever doesn't depend on the words, the agent bakes into the
+picture or video behind the slide.**
+
+- **The words stay blocks** with their roles. Slide Studio keeps editing them,
+  and reveals, emphasis, manuscript checks and VoiceOver work as before.
+- **A composed slide still names an ordinary layout.** A phone that doesn't
+  know composition draws that layout, so the agent chooses one that reads well
+  plain.
+- **The agent places; Lamp measures.** An agent may name a frame's ink and
+  backing. Lamp checks them against what is under the words, covers the picture
+  as far as reading needs, and overrules an ink that can't be read, saying so.
+- **Panels, gradients, masks, textures and shapes** are pixels in the
+  background still or video, made with `render_animation` or any tool and
+  brought in with `prepare_video`. Lamp has no vocabulary for them.
+
+## Facts the plan rests on (checked against the code)
+
+- The format was closed to geometry by design: "Authors choose layouts and
+  content roles while platform renderers own typography and geometry"
+  (`LampPresentationDeck.swift:6-7`). The deck skill told agents not to invent
+  coordinates or font sizes, and not to choose text colours or add a darkening
+  layer.
+- `layout`, block `kind` and `placement` are plain Codable enums. A value a
+  shipped phone doesn't know fails the whole deck there, so composition is a
+  new optional key, never a new layout. A `variant` decodes leniently
+  (`LampPresentationVariant.swift:45-47`).
+- Readability today is measured, not a plain scrim. Each block gets the least
+  cover that reads, and drift is judged across moments
+  (`LampPresentationBackdrop.swift:270-373`). But:
+  - the cover is a band across the whole width of the slide
+    (`LampPresentationSlideCanvas.swift:448-460`);
+  - one ink serves the whole slide;
+  - a video is judged against every grey (`LampPresentationBackdrop.swift:283-292`).
+- Slide Studio's edit tracking compares whole slides
+  (`PresentationStudioEditsSupport.swift:113-114`), so any new field is
+  tracked once it is on the slide or theme.
+- Studio's Duplicate gives every block a new id
+  (`SlideStudioView.swift:1576-1587`). So blocks name their frame, rather than
+  frames listing block ids.
+- A schema version change makes shipped apps refuse the deck
+  (`LampPresentationDeck.swift:523-529`), so the version stays.
+- **Older Macs are not a concern** (owner, 2026-11-28: the only Mac user so
+  far). Shipped iPhones are: they read synced decks and store their bytes
+  verbatim.
+
+## Order
+
+1. **Frames (record 0058).**
+   - Slide `composition` with named frames, and block `frame`.
+   - The canvas path for a composed slide.
+   - Both validators, in agreement.
+   - The deck skill and the format reference rewritten, including the stale
+     lines on video readability.
+   - `render_deck` can draw a slide as a phone that doesn't know composition
+     shows it.
+   - Readability uses today's bands until item 2.
+2. **Readability per frame.**
+   - Cover local to each frame, and an ink per frame.
+   - The frame's `backing` (`auto`, `shade` or `plate`, with fit, padding,
+     radius, colour, and an opacity floor) and `rule`.
+   - An `ink` the agent names, used only where it reaches 4.5:1 with the cover
+     Lamp adds. The result says when Lamp overruled.
+   - Plain-layout slides keep their bands.
+3. **Type tokens.** Theme `type` by role (heading, body, citation): weight,
+   case, letter spacing, line spacing, and the heading scale inside frames. A
+   frame's `type` overrides it.
+   - Case is for headings and citations only, never scripture, quotation or
+     body: uppercase erases LORD/Lord. The `word` heading is exempt.
+   - Applied where text is drawn and where it is measured, which must agree.
+4. **A slide's own theme.** A partial theme on the slide: colours,
+   typefaces, highlights and type. Its ground stays `backgroundColor`, so a
+   shipped phone keeps it.
+5. **`survey_backdrop`.** Where a picture is busy or calm, and the cover each ink
+   needs there, from the renderer's own measure. A pure function in core,
+   exposed as a deck tool.
+6. **A video's tones.** `videoRange`, written by `render_animation`,
+   `prepare_video` and Studio's Choose Video, replaces judging a video against
+   every grey. Also a still-only `render_animation`.
+7. **Studio.**
+   - Frame outlines on the preview.
+   - A Frame menu on each block.
+   - Backing, rule and ink controls; when Lamp overrules an ink, Studio says
+     "Not readable here; Lamp is using …".
+   - Type controls in the look pane and per frame.
+   - Deck's, Inverted or Custom for a slide's theme.
+   - (Remove Arrangement moved into item 1.)
+   - Dragging frames is deferred until the owner has seen agent-built slides.
+
+8. **A frame holds a picture or chart** (new, unscheduled). Until it does, a
+   composed slide carries only words and one picture behind them (0058's
+   content parity, from Fable's third round), which is what keeps its layout
+   and its arrangement from drawing different things.
+
+Two more records go with these: one that what follows the words is drawn and
+what does not is baked, and one that older-Mac rewrites aren't designed for
+while there is one Mac.
+
+## Item 1 in detail
+
+```json
+"composition": { "frames": [
+  { "name": "verse", "x": 0.06, "y": 0.56, "width": 0.42, "height": 0.36,
+    "align": "leading", "anchor": "top", "size": 48 } ] }
+```
+
+- **Geometry.** Fractions of the slide from its top left, as `focus` is, so one
+  composition serves 16:9 and 4:3. A frame must lie on the slide.
+- **`align` and `anchor`.** `align` is `leading`, `center` or `trailing`;
+  `anchor` is `top`, `middle` or `bottom`. An unknown value draws the default
+  (`leading`, `top`) and is warned of.
+- **`size`.** The frame's prose size in design units (14 to 160, default 48).
+  The frame steps its type down until its words fit. A title is set at 1.6
+  times the step, which item 3 makes the theme's `scale`; a citation follows
+  its passage as everywhere else.
+- **Which blocks go where.**
+  - A block names its frame with `frame`.
+  - A text block that names no frame, or one the slide doesn't draw, joins the
+    frame of the block before it, else the first.
+  - A caption with no frame, under a picture behind the slide, stays that
+    picture's credit at the foot.
+- **What a composed slide draws.** Words in frames and one picture behind
+  them. A chart or a picture beside the words is not drawn, and is warned of. A
+  figure is drawn as its lines.
+- **Revealed** frame by frame in the order the frames are listed, passage by
+  passage and list item by list item, with headings there from the start.
+- **No usable frame** means the slide is drawn by its layout.
+- **Decoding is lenient,** so a later addition can't stop this build opening a
+  deck: an unknown key is ignored, and a malformed value reads as absent.
+
+**Tests that must bite**
+- A deck using every new key decodes through a frozen copy of today's shapes
+  (the shipped phone's).
+- With the new keys deleted, it validates with no errors or "does not draw"
+  warnings.
+- Duplicating a composed slide, with every block id regenerated, draws the
+  same frames.
+- Words stay inside their frame at both ratios, and a body twice too long steps
+  down.
+- An unnamed block joins the frame before it.
+- Both validators warn at the same places.
+
+## Rejected
+
+- **A `custom` layout:** every shipped app fails to open the deck.
+- **The agent baking whole slides, words included:** it already exists, as a
+  blank slide over a baked picture. Studio can't edit those words, and nothing
+  reveals, lights or is checked.
+- **The renderer placing words in a picture's calm region by itself:** a stored
+  arrangement can be seen, edited and reviewed. A video can't be read before it
+  plays, and two devices could disagree.
+- **An open-ended design vocabulary** (gradients, masks, textures, shapes,
+  blend modes): it would be endless in Studio and in both validators, and it
+  bakes perfectly well.
+- **Frames listing block ids:** Duplicate renews every id.

@@ -72,17 +72,36 @@ struct LampBareLinksTests {
         #expect(found("😀https://example.com") == ["https://example.com"])
     }
 
+    /// The seconds of this thread's own work `body` takes: not the time it
+    /// waits while other work has the machine, which a wall clock counts and
+    /// a loaded machine stretched past the bound.
+    private func workSeconds(_ body: () -> Void) -> Double {
+        var start = timespec()
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &start)
+        body()
+        var end = timespec()
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &end)
+        return Double(end.tv_sec - start.tv_sec) + Double(end.tv_nsec - start.tv_nsec) / 1e9
+    }
+
+    /// Read in time linear in the text: a reading that went back over a
+    /// run for each of its characters would take minutes here, not the
+    /// quarter of a second it does.
     @Test("a long run with no address in it is read quickly")
     func longRunsAreQuick() {
         let run = String(repeating: "a.b-c_d+", count: 10_000) + " " + String(repeating: ")", count: 20_000)
             + " " + String(repeating: ";", count: 20_000) + " " + String(repeating: "(", count: 40_000)
-        let began = Date()
-        #expect(LampBareLinks.addresses(in: run + " https://example.com" + String(repeating: ")", count: 20_000)).count == 1)
-        #expect(Date().timeIntervalSince(began) < 1)
+        var found: [LampBareLinks.Address] = []
+        let reading = workSeconds {
+            found = LampBareLinks.addresses(in: run + " https://example.com" + String(repeating: ")", count: 20_000))
+        }
+        #expect(found.count == 1)
+        #expect(reading < 1)
         let words = String(repeating: "plain words here and there ", count: 3_000)
-        let wordsBegan = Date()
-        #expect(LampBareLinks.addresses(in: words).isEmpty)
-        #expect(Date().timeIntervalSince(wordsBegan) < 1)
+        var none: [LampBareLinks.Address] = [.init(range: NSRange(), url: URL(string: "https://example.com")!)]
+        let wordsReading = workSeconds { none = LampBareLinks.addresses(in: words) }
+        #expect(none.isEmpty)
+        #expect(wordsReading < 1)
     }
 
     @Test("a name with a dot that isn't an address is words")

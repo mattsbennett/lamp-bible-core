@@ -49,6 +49,16 @@ public struct LampPresentationSlideCanvas: View {
     /// tool that reports on what it drew. Called while the slide is drawn.
     public var reportsBackdrop: ((LampPresentationBackdrop.Treatment) -> Void)?
 
+    /// Told how each of a composed slide's frames fitted its words: the size
+    /// it set them at, and whether even the smallest ran past it, for a tool
+    /// that reports on what it drew. Called while the slide is drawn.
+    public var reportsFrames: (([LampPresentationFrameFit]) -> Void)?
+
+    /// Where the slide's author placed its words, when the slide is
+    /// composed (`LampPresentationComposition`); nil leaves it to the layout.
+    /// Worked out once, since every block asks.
+    let composed: LampPresentationComposedPlan?
+
     /// The colours chosen for the words over a picture, in place of the
     /// theme's own.
     private var ink: Ink?
@@ -77,6 +87,11 @@ public struct LampPresentationSlideCanvas: View {
     /// fall: it draws nothing seen, and must start nothing heard.
     private var isMeasuring = false
 
+    /// Whether type is drawn at exactly the size asked, with no floor: a
+    /// composed slide's frames are sized to fit their words in design
+    /// units, which a floor would break on a small canvas.
+    var exactType = false
+
     private func measuring() -> Self {
         var copy = self
         copy.isMeasuring = true
@@ -96,6 +111,9 @@ public struct LampPresentationSlideCanvas: View {
     /// the presenter is then, not where they were when it began.
     @State private var clipRuns = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The reading direction around the slide, kept inside a composed
+    /// slide's frames though they are placed from its left.
+    @Environment(\.layoutDirection) var layoutDirection
 
     private func scaled(_ unit: CGFloat) -> Self {
         var copy = self
@@ -126,15 +144,18 @@ public struct LampPresentationSlideCanvas: View {
         style: LampPresentationSlideStyle,
         compact: Bool = false,
         assetURL: @escaping (LampPresentationBlock) -> URL? = { _ in nil },
-        reportsBackdrop: ((LampPresentationBackdrop.Treatment) -> Void)? = nil
+        reportsBackdrop: ((LampPresentationBackdrop.Treatment) -> Void)? = nil,
+        reportsFrames: (([LampPresentationFrameFit]) -> Void)? = nil
     ) {
         // A comparison's differences are drawn as emphasis, so they are
         // added here, once, for everything that draws from the slide.
         self.slide = slide.markingComparison()
+        self.composed = self.slide.composedPlan
         self.style = style
         self.compact = compact
         self.assetURL = assetURL
         self.reportsBackdrop = reportsBackdrop
+        self.reportsFrames = reportsFrames
     }
 
     /// Resolves images against the library the deck was read from.
@@ -209,7 +230,7 @@ public struct LampPresentationSlideCanvas: View {
     private var foreground: Color {
         effectiveInk?.text ?? Color(lampDeckHex: style.theme.foregroundColor) ?? .white
     }
-    private var accent: Color {
+    var accent: Color {
         effectiveInk?.accent ?? Color(lampDeckHex: style.theme.accentColor) ?? .orange
     }
     /// The slide's own ground where it sets one, else the theme's.
@@ -310,7 +331,17 @@ public struct LampPresentationSlideCanvas: View {
     }
 
     /// Everything on the slide but the picture behind it.
+    @ViewBuilder
     private func page(unit: CGFloat) -> some View {
+        if let composed {
+            scaled(unit).composedPage(composed, unit: unit)
+        } else {
+            layoutPage(unit: unit)
+        }
+    }
+
+    /// The slide's words as its layout arranges them.
+    private func layoutPage(unit: CGFloat) -> some View {
         scaled(unit).slideContent(unit: unit)
             .padding(.horizontal, 96 * unit)
             .padding(.vertical, 72 * unit)
@@ -345,7 +376,15 @@ public struct LampPresentationSlideCanvas: View {
                         // Every part's place, shown or still to come, so the
                         // colours chosen hold for the whole reveal; but the
                         // picture is covered only behind words already there.
-                        let frames = bounds.map { proxy[$0.anchor] }
+                        // Words a frame cuts off are not read under
+                        // (record 0058).
+                        let kept = bounds.compactMap { bound -> (frame: CGRect, isShown: Bool)? in
+                            let rect = proxy[bound.anchor]
+                            guard let clip = bound.clip else { return (rect, bound.isShown) }
+                            let visible = rect.intersection(proxy[clip])
+                            return visible.isNull || visible.isEmpty ? nil : (visible, bound.isShown)
+                        }
+                        let frames = kept.map(\.frame)
                         let regions = frames.map { Self.fraction($0, of: proxy.size) }
                         let sampled = sampled(regions, over: backdrop, in: proxy.size)
                         if let treatment = LampPresentationAssetImageCache.treatment(
@@ -364,7 +403,7 @@ public struct LampPresentationSlideCanvas: View {
                                 scrim(
                                     treatment,
                                     behind: frames,
-                                    shown: bounds.map(\.isShown),
+                                    shown: kept.map(\.isShown),
                                     in: proxy.size,
                                     unit: unit,
                                     softening: backgroundStreams ? nil : backdropPicture(at: backdrop).map { ($0, backdrop) }
@@ -576,19 +615,29 @@ public struct LampPresentationSlideCanvas: View {
 
     /// Spoken as the slide reads: its title, then the content beneath it, so a
     /// VoiceOver listener follows the same thread as the room.
+    /// The blocks in the order VoiceOver reads them: a composed slide's
+    /// frame by frame, as it is read and revealed, and only what it draws.
+    var spokenOrder: [LampPresentationBlock] {
+        composed.map { composed in
+            (composed.background.map { [$0] } ?? []) + composed.frames.flatMap(\.blocks)
+                + (composed.credit.map { [$0] } ?? [])
+        } ?? slide.blocks
+    }
+
     private var accessibilityDescription: String {
-        let spoken = slide.blocks.compactMap { block -> String? in
+        let spoken = spokenOrder.compactMap { block -> String? in
             // What the room can see so far, and no more.
             guard isShown(.block(block.id)) else { return nil }
-            // A map says the places it draws, as they arrive.
-            if block.drawnFigure(on: slide.layout) == .map {
+            // A map says the places it draws, as they arrive. In a frame a
+            // figure is drawn as its lines, and said as them.
+            if composed == nil, block.drawnFigure(on: slide.layout) == .map {
                 let places = block.mapStops.enumerated()
                     .filter { $0.element.place != nil && isShown(.listItem(block: block.id, index: $0.offset)) }
                     .map(\.element.label)
                 return places.isEmpty ? nil : "Map: " + places.joined(separator: ", ")
             }
             // A zoomed timeline says which events are in view.
-            let views = block.timelineViews(on: slide.layout)
+            let views = composed == nil ? block.timelineViews(on: slide.layout) : []
             if !views.isEmpty {
                 let index = revealPlan.view(of: block.id, count: views.count, atStep: revealStep)
                 return block.spokenTimeline(views[min(index, views.count - 1)], on: slide.layout)
@@ -1226,7 +1275,9 @@ public struct LampPresentationSlideCanvas: View {
     private var playing: LampPresentationPlayingVideo? {
         guard isPresenting, !reduceMotion else { return nil }
         // A picture with a clip plays its clip instead.
-        for block in [plan.background, plan.image].compactMap({ $0 }) where block.kind == .image && block.clip == nil {
+        // A composed slide draws no picture beside its words, so plays none.
+        let pictures = composed == nil ? [plan.background, plan.image] : [plan.background]
+        for block in pictures.compactMap({ $0 }) where block.kind == .image && block.clip == nil {
             guard let video = block.video, LampPresentationVideo.isPlayable(video) else { continue }
             // The resolver reads a block's `assetPath`, so it is asked about
             // the video as if it were the picture: the same rules, the same
@@ -1362,7 +1413,7 @@ public struct LampPresentationSlideCanvas: View {
     }
 
     /// One block's words, which also say where on the slide they landed.
-    private func slideBlockText(
+    func slideBlockText(
         _ block: LampPresentationBlock,
         size: CGFloat,
         weight: Font.Weight,
@@ -1398,7 +1449,7 @@ public struct LampPresentationSlideCanvas: View {
         color: Color?,
         stepsDown: Bool
     ) -> some View {
-        if block.drawnFigure(on: slide.layout) != .none {
+        if composed == nil, block.drawnFigure(on: slide.layout) != .none {
             // Type-erased, as the layouts are: a figure's nested views took
             // the compiler past its limit on opaque types.
             if stepsDown {
@@ -1842,7 +1893,7 @@ public struct LampPresentationSlideCanvas: View {
     /// The deck's type at `size`: its heading typeface for a heading where it
     /// names one, its typeface otherwise.
     private func presentationFont(size: CGFloat, weight: Font.Weight, heading: Bool = false) -> Font {
-        let resolvedSize = max(size, compact ? 4 : 10)
+        let resolvedSize = exactType ? size : max(size, compact ? 4 : 10)
         let headingFace = style.theme.headingTypeface?.trimmingCharacters(in: .whitespacesAndNewlines)
         let face = heading && headingFace?.isEmpty == false ? headingFace : style.theme.typeface
         switch face?.trimmingCharacters(in: .whitespacesAndNewlines) {
@@ -1854,7 +1905,11 @@ public struct LampPresentationSlideCanvas: View {
         case "system-rounded":
             return .system(size: resolvedSize, weight: weight, design: .rounded)
         case .some(let family) where !family.isEmpty:
-            return .custom(family, size: resolvedSize).weight(weight)
+            // A frame's type is its design size exactly; `.custom(_:size:)`
+            // would follow Dynamic Type on iOS.
+            return exactType
+                ? .custom(family, fixedSize: resolvedSize).weight(weight)
+                : .custom(family, size: resolvedSize).weight(weight)
         default:
             return .system(size: resolvedSize, weight: weight, design: .rounded)
         }
@@ -1883,6 +1938,8 @@ struct LampSlideTextBounds: PreferenceKey {
 struct LampSlideTextBound {
     var anchor: Anchor<CGRect>
     var isShown: Bool
+    /// The frame the words are cut to, on a composed slide.
+    var clip: Anchor<CGRect>? = nil
 }
 
 extension Color {

@@ -155,6 +155,7 @@ extension LampPresentationSlide {
     /// What this slide reveals and in what order, read from what its layout
     /// draws, so a block the layout leaves out never becomes a step.
     public var revealPlan: LampPresentationRevealPlan {
+        if let composed = composedPlan { return revealPlan(composed: composed) }
         let plan = self.plan
         var units: [[LampPresentationRevealPlan.Part]] = []
         // A zoomed timeline moves its view a step at a time whether or not
@@ -226,9 +227,69 @@ extension LampPresentationSlide {
     /// renderer and the validator choose the same way.
     public var playedClip: LampPresentationBlock? {
         let plan = self.plan
-        return [plan.background, plan.image].compactMap { $0 }.first { block in
+        // A composed slide draws no picture beside its words.
+        let pictures = composedPlan == nil ? [plan.background, plan.image] : [plan.background]
+        return pictures.compactMap { $0 }.first { block in
             block.kind == .image && block.clip.map { $0.origin != .unplayable } == true
         }
+    }
+
+    /// A composed slide's reveal: frame by frame in the order the
+    /// composition lists them, each a passage at a time and a list an item
+    /// at a time, with a passage's citation arriving with its last part.
+    /// Headings, and a citation with no passage before it in its frame, are
+    /// there from the start, as on a layout; a caption in a frame arrives as
+    /// a passage, and the credit of the picture behind is there throughout. A figure is drawn as its lines,
+    /// as text, so it arrives whole unless it is also a list.
+    private func revealPlan(composed: LampPresentationComposedPlan) -> LampPresentationRevealPlan {
+        var units: [[LampPresentationRevealPlan.Part]] = []
+        if reveal == .stepwise {
+            for placed in composed.frames {
+                var pending: [[LampPresentationRevealPlan.Part]] = []
+                func close(with citation: LampPresentationBlock?) {
+                    if let citation, !pending.isEmpty {
+                        pending[pending.count - 1].append(.block(citation.id))
+                    }
+                    units.append(contentsOf: pending)
+                    pending = []
+                }
+                for block in placed.blocks {
+                    switch block.kind {
+                    case .title, .subtitle:
+                        continue
+                    case .citation:
+                        close(with: block)
+                    default:
+                        let count = block.listItemRuns.count
+                        if block.kind == .body, block.listStyle != nil, count > 1 {
+                            pending.append(contentsOf: (0..<count).map { index in
+                                index == 0
+                                    ? [.block(block.id), .listItem(block: block.id, index: 0)]
+                                    : [.listItem(block: block.id, index: index)]
+                            })
+                        } else {
+                            pending.append([.block(block.id)])
+                        }
+                    }
+                }
+                close(with: nil)
+            }
+        }
+        let compared = markingComparison()
+        let comparedBlocks = Dictionary(
+            compared.blocks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
+        )
+        let hasEmphasis = composed.drawn.map { comparedBlocks[$0.id] ?? $0 }.contains { block in
+            block.kind != .image && block.drawnRuns(on: layout).contains { $0.mark != nil }
+        }
+        if let player = playedClip, player.clip?.starts != .arrival {
+            if units.isEmpty { units.append([]) }
+            units.append([.play(player.id)])
+        }
+        return LampPresentationRevealPlan(
+            units: units.count > 1 ? units : [],
+            emphasisStep: revealsEmphasis == true && hasEmphasis
+        )
     }
 
     /// A passage arrives a block at a time, a list an item at a time, and its
