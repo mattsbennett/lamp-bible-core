@@ -134,7 +134,7 @@ enum LampPresentationTextMeasure {
         return longest
     }
 
-    private static func breaksAround(_ scalar: Unicode.Scalar) -> Bool {
+    static func breaksAround(_ scalar: Unicode.Scalar) -> Bool {
         scalar.properties.isIdeographic
             || (0x3040...0x30FF).contains(scalar.value)  // Hiragana and Katakana
             || (0x3000...0x303F).contains(scalar.value)  // CJK punctuation

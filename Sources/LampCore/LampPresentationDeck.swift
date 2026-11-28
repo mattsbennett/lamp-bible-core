@@ -497,6 +497,11 @@ public struct LampPresentationBlock: Codable, Equatable, Identifiable, Sendable 
     /// An image that fills the slide behind everything else.
     public var isBackground: Bool { kind == .image && placement == .background }
 
+    /// No frame named, and none remembered as unreadable.
+    public mutating func removeFrame() {
+        _frame = LampPresentationFrameName(wrappedValue: nil)
+    }
+
     /// Every file this block names: its picture, its video, and its clip
     /// where that is a file.
     public var assetPaths: [String] { [assetPath, video, clip?.assetPath].compactMap { $0 } }

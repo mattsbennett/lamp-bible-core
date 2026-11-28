@@ -7,7 +7,7 @@ import Foundation
 /// not know composition draws, so an author chooses one that reads well
 /// plain. Words stay blocks with their roles; only where they stand, and how
 /// large, is the author's. Lamp still chooses their colour over a picture
-/// and covers it as far as reading needs (record 0054).
+/// and covers it as far as reading needs (record 0057).
 ///
 /// Decoded leniently, so a later addition to the shape cannot stop a deck
 /// opening: an unknown key is ignored and a malformed value reads as absent.
@@ -219,7 +219,7 @@ public struct LampPresentationFrame: Codable, Equatable, Sendable {
 
 /// A block's `frame`, decoded so that something other than a name reads as
 /// none rather than stopping the deck opening, and remembered as unreadable
-/// so the validator can say so (record 0054).
+/// so the validator can say so (record 0057).
 @propertyWrapper
 public struct LampPresentationFrameName: Codable, Equatable, Sendable {
     public var wrappedValue: String?
@@ -280,12 +280,17 @@ public struct LampPresentationComposedPlan: Equatable, Sendable {
         public var frame: LampPresentationFrame
         /// The frame's blocks, in the order the slide lists them.
         public var blocks: [LampPresentationBlock]
+        /// The slide's layout, by which a block's quotation marks are drawn.
+        public var layout: LampPresentationSlideLayout
 
         public var id: String { frame.trimmedName ?? "" }
 
-        public init(frame: LampPresentationFrame, blocks: [LampPresentationBlock]) {
+        public init(
+            frame: LampPresentationFrame, blocks: [LampPresentationBlock], layout: LampPresentationSlideLayout = .blank
+        ) {
             self.frame = frame
             self.blocks = blocks
+            self.layout = layout
         }
     }
 
@@ -373,7 +378,7 @@ extension LampPresentationSlide {
             previous = home
         }
         return LampPresentationComposedPlan(
-            frames: frames.map { .init(frame: $0, blocks: placed[$0.trimmedName ?? ""] ?? []) },
+            frames: frames.map { .init(frame: $0, blocks: placed[$0.trimmedName ?? ""] ?? [], layout: layout) },
             background: plan.background,
             credit: credit,
             ignored: ignored,
@@ -385,7 +390,7 @@ extension LampPresentationSlide {
 /// What a slide draws, asked in one place: whether it is arranged in frames
 /// or laid out, for every tool that adds to it, replaces what is on it or
 /// sends it on, so none chooses between the two plans for itself (record
-/// 0054).
+/// 0057).
 extension LampPresentationSlide {
     /// The picture drawn behind the slide.
     public var pictureBehind: LampPresentationBlock? { plan.background }
@@ -434,7 +439,7 @@ extension LampPresentationSlide {
     public func removingArrangement() -> Self {
         var slide = self
         slide.composition = nil
-        for index in slide.blocks.indices { slide.blocks[index].frame = nil }
+        for index in slide.blocks.indices { slide.blocks[index].removeFrame() }
         return slide
     }
 
@@ -447,6 +452,14 @@ extension LampPresentationSlide {
         let left = Set(composed.ignored.map(\.id))
         var slide = removingArrangement()
         slide.blocks.removeAll { left.contains($0.id) }
+        // The layout credits the first caption; the arranged slide's credit
+        // is put there, so a note framed before it isn't taken for it.
+        if let credit = composed.credit,
+           let at = slide.blocks.firstIndex(where: { $0.id == credit.id }),
+           let first = slide.blocks.firstIndex(where: { $0.kind == .caption }), first < at {
+            let moved = slide.blocks.remove(at: at)
+            slide.blocks.insert(moved, at: first)
+        }
         return slide
     }
 }

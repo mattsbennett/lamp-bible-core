@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import LampCore
 
-/// A slide arranged by its author (record 0054): which frame each block is
+/// A slide arranged by its author (record 0057): which frame each block is
 /// drawn in, what a composed slide leaves out, how it is revealed, what the
 /// validator says of it, and that a phone which knows none of it still
 /// opens the deck.
@@ -230,6 +230,30 @@ struct LampPresentationCompositionTests {
             }}}}
         }
         #expect(checked > 1_000)
+    }
+
+    /// The projection is the same slide to a phone: its id, so the phone's
+    /// pane is kept or rebuilt as for any slide, and its speaker notes; and
+    /// the arranged slide's credit, not a note framed before it.
+    @Test func theProjectionKeepsTheSlideAndItsCredit() throws {
+        var slide = Self.composed([
+            .init(id: "bg", kind: .image, assetPath: "Assets/b.jpg", altText: "B", placement: .background),
+            .init(id: "note", kind: .caption, text: "A note", frame: "f"),
+            .init(id: "credit", kind: .caption, text: "Photo: someone"),
+            .init(kind: .body, text: "Words", frame: "f"),
+        ], frames: [Self.frame("f")])
+        slide.speakerNotes = "Say this."
+        let projected = slide.layoutProjection
+        #expect(projected.id == slide.id && projected.speakerNotes == "Say this.")
+        #expect(slide.composedPlan?.credit?.id == "credit")
+        #expect(projected.plan.caption?.id == "credit")
+    }
+
+    @Test func removingAnArrangementForgetsAFrameItCouldNotRead() throws {
+        let json = #"{"id":"s","layout":"title","speakerNotes":"","isHidden":false,"blocks":[{"id":"b","kind":"body","text":"Hi","frame":5}],"composition":{"frames":[]}}"#
+        let slide = try JSONDecoder().decode(LampPresentationSlide.self, from: Data(json.utf8))
+        #expect(slide.blocks[0].$frame.isUnreadable)
+        #expect(!slide.removingArrangement().blocks[0].$frame.isUnreadable)
     }
 
     /// Round 8's: a clip only on a side picture, which the arranged slide

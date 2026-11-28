@@ -1,4 +1,4 @@
-# 0054. A slide's arrangement is carried beside its layout
+# 0057. A slide's arrangement is carried beside its layout
 
 Status: Accepted, 2026-11-28. Built (core: `LampPresentationComposition`,
 `LampPresentationSlide.composedPlan`, the canvas's `composedPage`, the

@@ -7,7 +7,7 @@ import Testing
 @testable import LampCore
 @testable import LampPresentationUI
 
-/// A composed slide drawn (record 0054): its words where its frames are, at
+/// A composed slide drawn (record 0057): its words where its frames are, at
 /// both ratios, stepped down to fit rather than spilling out, and the same
 /// after a duplicate renews every block's id.
 @MainActor
@@ -161,6 +161,35 @@ struct LampSlideCompositionRenderTests {
             .init(kind: .body, text: "Unsearchable", frame: "narrow"),
         ], composition: .init(frames: [.init(name: "narrow", x: 0.1, y: 0.1, width: 0.02, height: 0.8)]))
         #expect(try drawing(slide).overflowing == ["narrow"])
+    }
+
+    /// What the width check measures is what the frame draws: Chinese
+    /// broken where it may break, the quotation marks Lamp adds, bold only
+    /// where a word is, and a list's widest number.
+    @Test func aFramesWidestWordIsMeasuredAsItIsDrawn() {
+        let theme = LampPresentationTheme.lampDark
+        func placed(_ block: LampPresentationBlock, layout: LampPresentationSlideLayout = .blank) -> LampPresentationComposedPlan.Placed {
+            .init(frame: .init(name: "f", x: 0, y: 0, width: 0.5, height: 0.5), blocks: [block], layout: layout)
+        }
+        let chinese = placed(.init(kind: .body, text: "神愛世人甚至將他的獨生子賜給他們"))
+        #expect(LampPresentationSlideCanvas.widestWord(of: chinese, at: 48, theme: theme) < 48 * 1.5)
+
+        let bare = LampPresentationSlideCanvas.widestWord(of: placed(.init(kind: .scripture, text: "Amen")), at: 48, theme: theme)
+        let quoted = LampPresentationSlideCanvas.widestWord(
+            of: placed(.init(kind: .scripture, text: "Amen"), layout: .scripture), at: 48, theme: theme
+        )
+        #expect(quoted > bare)
+
+        let plain = LampPresentationBlock(kind: .body, text: "unsearchable riches")
+        var marked = plain
+        marked.emphasis = [.init(text: "riches")]
+        #expect(LampPresentationSlideCanvas.widestWord(of: placed(marked), at: 48, theme: theme)
+            == LampPresentationSlideCanvas.widestWord(of: placed(plain), at: 48, theme: theme))
+
+        let two = placed(.init(kind: .body, text: "a\nb", listStyle: .ordered))
+        let ten = placed(.init(kind: .body, text: (1...10).map { _ in "a" }.joined(separator: "\n"), listStyle: .ordered))
+        #expect(LampPresentationSlideCanvas.widestWord(of: ten, at: 48, theme: theme)
+            > LampPresentationSlideCanvas.widestWord(of: two, at: 48, theme: theme))
     }
 
     @Test func aFrameWithNoWordsReportsNoFit() throws {
