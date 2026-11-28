@@ -5,6 +5,12 @@ coordinator checked the load-bearing claims against the code the same day.
 The owner approved it the same day: ¶ for a line link, small as it is, and
 "Main Prose" for the writing, as its tab is named.
 
+Built 2026-11-28 (decision records 0058–0060): steps 1 to 5, 7 and 8. Step 6
+is not built; see its item. Step 5's four-provider measurement has not been
+run: the instruction is in, and what agents do with it is unmeasured. On the
+phone (step 7) a link to the writing's documents is drawn as on the Mac and
+opens nothing, rather than opening the writing's files sheet.
+
 ## What was asked
 
 In a writing's assistant chat, agents link file names and line numbers:
@@ -84,7 +90,8 @@ whether Antigravity follows AGENTS.md, and how far a keystroke moves lines.
    bundles rebuilt, and `TipTapEditorCoordinator.reveal`.
 5. The instruction, then the four-provider measurement.
 6. For a line-only link in an older reply, the words of that line found
-   through the turn's own `afterMarkdown`.
+   through the turn's own `afterMarkdown`. **Not built.** Such a link finds
+   the cited line as the text now stands, which may have moved (0060).
 7. The phone.
 8. Decision records and docs.
 
