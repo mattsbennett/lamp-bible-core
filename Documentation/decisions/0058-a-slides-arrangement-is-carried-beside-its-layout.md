@@ -167,7 +167,12 @@ that doesn't know composition draws.
 - **A frame's type is its design size exactly,** with no floor and no Dynamic
   Type. Layouts raise type to a floor on a small canvas, but a frame sized for
   its words in design units would then cut them off on a phone. On a small
-  canvas a composed slide is the same slide, smaller.
+  canvas a composed slide is the same slide, smaller. So too in the phone
+  remote's preview of the current slide: a frame at its default 48 units
+  reads there about as a laid-out slide's floored type does, and one set at
+  the smallest, 14, is about 3 points across a phone. Left so (asked by the
+  iOS session): the preview is of what the room sees, a floor would overrun
+  the frames it was sized for, and the presenter reads their notes.
 - **Media is what the slide draws.** A composed slide plays and is validated
   for the picture behind it alone. Slide Studio adds a new picture or video to
   a composed slide behind it, where it is seen; a still added where a still
