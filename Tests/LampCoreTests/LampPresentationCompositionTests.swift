@@ -245,6 +245,12 @@ struct LampPresentationCompositionTests {
         slide.speakerNotes = "Say this."
         let projected = slide.layoutProjection
         #expect(projected.id == slide.id && projected.speakerNotes == "Say this.")
+        // A figure in a frame is drawn as its lines, and goes to the layout so.
+        var figured = slide
+        figured.blocks.append(.init(id: "tl", kind: .body, text: "1000 BC: David\n960 BC: Temple",
+                                    figure: .timeline, zoom: .init(span: 2), frame: "f"))
+        let lines = try #require(figured.layoutProjection.blocks.first { $0.id == "tl" })
+        #expect(lines.figure == nil && lines.zoom == nil)
         #expect(slide.composedPlan?.credit?.id == "credit")
         #expect(projected.plan.caption?.id == "credit")
     }

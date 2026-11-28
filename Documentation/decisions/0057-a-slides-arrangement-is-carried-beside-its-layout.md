@@ -127,6 +127,21 @@ that doesn't know composition draws.
   cut off by its frames alone (a frame may stand at the slide's edge). It
   takes a credit of many lines; the drawing shows it. Raised by Codex as a P3
   in its tenth round.
+- **Left, edge cases from the thirteenth round, where the loop closed:**
+  - **A citation is measured bold**, which is wider than the medium it is
+    drawn at, so a frame within a few letters of a long reference may set its
+    words a step smaller than it needs. Measuring medium needs a weight the
+    text measure doesn't take. (P2)
+  - **The first picture added behind an arranged slide with none**, where
+    an unframed caption stood in a frame as words, makes that caption the new
+    picture's credit, at the slide's foot. It takes a caption used as words on
+    a slide with no picture; the caption can be given a frame. (P2)
+  - **`render_deck`'s `plain`** refuses a deck whose JSON holds a number too
+    large for a double, such as a frame's `x` of `1e400`, which a plain
+    drawing would discard anyway. Nobody writes such a number. (P3)
+  - **The deck skill's Python validator** stops on a lone escaped surrogate
+    (`"\ud800"`) in a frame's string, where Lamp reads it as unreadable. It
+    takes JSON no writer of text produces. (P3)
 - **Left: on a shipped phone, a caption framed over a picture behind the
   slide** is drawn as that picture's credit, at its foot, since the layout
   takes it so. `render_deck`'s `plain` shows it.

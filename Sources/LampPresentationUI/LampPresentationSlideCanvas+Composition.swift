@@ -371,7 +371,7 @@ enum LampFrameWordWidths {
 
     static func widest(of runs: [LampPresentationTextRun], family: String?, bold: Bool, size: CGFloat) -> CGFloat {
         guard size > 0 else { return 0 }
-        let key = "\(family ?? "")\u{1}\(bold)\u{1}\((size * 100).rounded())\u{1}"
+        let key = "\(family ?? "")\u{1}\(bold)\u{1}\(size.bitPattern)\u{1}"
             + runs.map { "\($0.mark == nil ? 0 : 1)\($0.text)" }.joined(separator: "\u{2}")
         lock.lock()
         if let known = widths[key] {

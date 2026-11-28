@@ -455,6 +455,13 @@ extension LampPresentationSlide {
         let left = Set(composed.ignored.map(\.id))
         var slide = removingArrangement()
         slide.blocks.removeAll { left.contains($0.id) }
+        // A figure in a frame is drawn as its lines, so the layout is given
+        // them as lines too, not a timeline to zoom or a map to draw.
+        for index in slide.blocks.indices where slide.blocks[index].figure != nil {
+            slide.blocks[index].figure = nil
+            slide.blocks[index].zoom = nil
+            slide.blocks[index].map = nil
+        }
         // The layout credits the first caption; the arranged slide's credit
         // is put there, so a note framed before it isn't taken for it.
         if let credit = composed.credit,
