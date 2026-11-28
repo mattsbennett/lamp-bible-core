@@ -137,6 +137,30 @@ public enum LampWritingChatLink {
         ) != nil
     }
 
+    // MARK: Read without the workspace
+
+    /// The writing's own document a link names, read from a path the Mac
+    /// wrote by its layout alone, `…/AgentWorkspaces/Writing/<folder>/<file>`,
+    /// as a device that holds no workspace has to read it: the phone. Only
+    /// a document beside the writing, `draft.md` or a Markdown or text file;
+    /// a source in `context/`, a hidden file or anything deeper is nil.
+    public static func writingDocument(of target: Target) -> String? {
+        let parts = target.path.split(separator: "/").map(String.init)
+        guard let at = parts.lastIndex(where: { $0 == "AgentWorkspaces" }),
+              parts.count == at + 4, parts[at + 1] == "Writing"
+        else { return nil }
+        let file = parts[at + 3]
+        let ext = (file as NSString).pathExtension.lowercased()
+        guard !file.hasPrefix("."), ["md", "markdown", "txt"].contains(ext) else { return nil }
+        return file
+    }
+
+    /// The name a writing's document is shown by: "Main Prose" for the
+    /// writing itself, its tab's title for the rest.
+    public static func tabName(of relativePath: String) -> String {
+        relativePath == "draft.md" ? "Main Prose" : LampWorkspaceDocumentTitle.formatted(relativePath)
+    }
+
     // MARK: Places
 
     /// Where a linked place is in `text`: the label's words, found as the

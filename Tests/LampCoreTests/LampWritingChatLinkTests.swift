@@ -82,6 +82,22 @@ struct LampWritingChatLinkTests {
         #expect(at("nowhere to be found", nil) == nil)
     }
 
+    /// The phone holds no workspace, so it knows the writing's documents
+    /// by the layout of the Mac's path alone.
+    @Test func aWritingsDocumentIsKnownByTheMacsLayout() throws {
+        let draft = try #require(LampWritingChatLink.target(of: "file://\(workspace.replacingOccurrences(of: " ", with: "%20"))/draft.md#L3"))
+        #expect(LampWritingChatLink.writingDocument(of: draft) == "draft.md")
+        let outline = try #require(LampWritingChatLink.target(of: workspace + "/outline.md:4"))
+        #expect(LampWritingChatLink.writingDocument(of: outline) == "outline.md")
+        for elsewhere in [workspace + "/context/a.md", workspace + "/.lamp/editor.md", workspace + "/picture.png",
+                          "/Users/someone/elsewhere/draft.md", "draft.md"] {
+            let target = try #require(LampWritingChatLink.target(of: elsewhere))
+            #expect(LampWritingChatLink.writingDocument(of: target) == nil, "\(elsewhere)")
+        }
+        #expect(LampWritingChatLink.tabName(of: "draft.md") == "Main Prose")
+        #expect(LampWritingChatLink.tabName(of: "deck-format.md") == "Deck Format")
+    }
+
     @Test func linesBecomeARangeOfTheText() {
         let text = "one\ntwo\r\nthree\rfour"
         let range = { (lines: ClosedRange<Int>) in LampWritingChatLink.range(ofLines: lines, in: text) }
