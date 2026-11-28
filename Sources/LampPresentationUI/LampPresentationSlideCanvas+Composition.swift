@@ -66,7 +66,7 @@ extension LampPresentationSlideCanvas {
             // placed against; within it, the words keep that direction.
             .environment(\.layoutDirection, .leftToRight)
             .overlayPreferenceValue(LampFrameFitProbes.self) { probes in
-                let _ = reportsFrames?(Self.fits(from: probes, in: composed, across: width / unit, theme: style.theme))
+                let _ = reportsFrames?(Self.fits(from: probes, in: composed, across: width / unit, theme: style.theme, unit: unit))
                 Color.clear
             }
             .overlay(alignment: .bottomTrailing) {
@@ -86,7 +86,7 @@ extension LampPresentationSlideCanvas {
     /// fits, the smallest is drawn and cut at the frame (`fit(of:)`).
     private func framed(_ placed: LampPresentationComposedPlan.Placed, unit: CGFloat, across: CGFloat) -> some View {
         ViewThatFits(in: .vertical) {
-            ForEach(Self.sizes(for: placed, across: across, theme: style.theme), id: \.self) { size in
+            ForEach(Self.sizes(for: placed, across: across, theme: style.theme, unit: unit), id: \.self) { size in
                 framedBlocks(placed, size: CGFloat(size), unit: unit)
             }
         }
@@ -121,7 +121,7 @@ extension LampPresentationSlideCanvas {
         height: CGFloat
     ) -> some View {
         ZStack(alignment: .topLeading) {
-            ForEach(Self.sizes(for: placed, across: width / unit, theme: style.theme), id: \.self) { size in
+            ForEach(Self.sizes(for: placed, across: width / unit, theme: style.theme, unit: unit), id: \.self) { size in
                 framedBlocks(placed, size: CGFloat(size), unit: unit)
                     .frame(width: width, alignment: .topLeading)
                     .background {
@@ -145,42 +145,89 @@ extension LampPresentationSlideCanvas {
     /// `ViewThatFits` judging height alone can't see; and the smallest
     /// always, so the frame draws something.
     static func sizes(
-        for placed: LampPresentationComposedPlan.Placed, across: CGFloat, theme: LampPresentationTheme
+        for placed: LampPresentationComposedPlan.Placed, across: CGFloat, theme: LampPresentationTheme,
+        unit: CGFloat = 1
     ) -> [Double] {
         let all = placed.frame.steppedSizes
-        let fitting = all.filter { widestWord(of: placed, at: $0, theme: theme) <= Double(across) }
+        let words = FrameWords(placed, theme: theme)
+        let fitting = all.filter { words.widest(at: $0, unit: unit) <= Double(across) }
         return fitting.isEmpty ? Array(all.suffix(1)) : fitting
     }
 
-    /// How wide, in design units, the frame's widest unbroken word is drawn
-    /// with its prose at `size`, a list's marker before it: each word
-    /// measured in the face it is set in, bold where a title is or emphasis
-    /// may make it (`LampFrameWordWidths`).
+    /// How wide, in design units, the frame's widest unbroken run of
+    /// letters is drawn with its prose at `size` on a slide drawn `unit`
+    /// points a design unit, a list's marker before it.
     static func widestWord(
-        of placed: LampPresentationComposedPlan.Placed, at size: Double, theme: LampPresentationTheme
+        of placed: LampPresentationComposedPlan.Placed, at size: Double, theme: LampPresentationTheme,
+        unit: CGFloat = 1
     ) -> Double {
-        placed.blocks.map { block in
-            let role = Double(roleSize(of: block.kind, at: CGFloat(size)))
-            let heading = block.kind == .title || block.kind == .subtitle
-            let face = heading && theme.headingTypeface?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-                ? theme.headingTypeface : theme.typeface
-            let items = block.listItemRuns
-            // A list: each row's marker before that row's words, the marker
-            // at least the room the canvas keeps for it (`listRows`) and as
-            // wide as its own number.
-            if block.kind == .body, let style = block.listStyle, !items.isEmpty {
-                return items.enumerated().map { index, row in
-                    let number = style == .ordered ? "\(index + 1)." : "•"
-                    let measured = LampFrameWordWidths.widest(of: [.init(text: number, mark: nil)], family: face, bold: false)
-                    let marker = max(style == .ordered ? 1.05 : 0.55, measured) + 0.28
-                    return role * (marker + LampFrameWordWidths.widest(of: row, family: face, bold: false))
-                }.max() ?? 0
+        FrameWords(placed, theme: theme).widest(at: size, unit: unit)
+    }
+
+    /// A frame's words made ready once for the width check, which asks of
+    /// every size it might set them at: each block's runs as the frame draws
+    /// them, with the quotation marks and ellipses Lamp adds and bold only
+    /// where it is, a list's rows each with its own marker, and the face.
+    struct FrameWords {
+        struct Row {
+            var marker: (text: String, least: Double)?
+            var runs: [LampPresentationTextRun]
+        }
+
+        struct Block {
+            var kind: LampPresentationBlockKind
+            var face: String?
+            var bold: Bool
+            var rows: [Row]
+        }
+
+        var blocks: [Block]
+
+        init(_ placed: LampPresentationComposedPlan.Placed, theme: LampPresentationTheme) {
+            blocks = placed.blocks.map { block in
+                let heading = block.kind == .title || block.kind == .subtitle
+                let face = heading && theme.headingTypeface?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                    ? theme.headingTypeface : theme.typeface
+                if block.kind == .body, let style = block.listStyle {
+                    let items = block.listItemRuns
+                    if !items.isEmpty {
+                        return Block(kind: block.kind, face: face, bold: false, rows: items.enumerated().map { index, row in
+                            // At least the room the canvas keeps for a marker
+                            // (`listRows`), and as wide as its own number.
+                            Row(
+                                marker: (style == .ordered ? "\(index + 1)." : "•", style == .ordered ? 1.05 : 0.55),
+                                runs: row
+                            )
+                        })
+                    }
+                }
+                return Block(
+                    kind: block.kind, face: face, bold: block.kind == .title,
+                    rows: [Row(marker: nil, runs: block.drawnRuns(on: placed.layout))]
+                )
             }
-            // The runs the frame draws: with the quotation marks and
-            // ellipses Lamp adds, and bold only where they are.
-            let runs = block.drawnRuns(on: placed.layout)
-            return role * LampFrameWordWidths.widest(of: runs, family: face, bold: block.kind == .title)
-        }.max() ?? 0
+        }
+
+        /// The widest, in design units, at prose `size`, measured at the
+        /// points it is drawn at, since a face's widths don't scale evenly
+        /// with its size.
+        func widest(at size: Double, unit: CGFloat) -> Double {
+            let unit = max(unit, 0.000_1)
+            return blocks.map { block in
+                let points = LampPresentationSlideCanvas.roleSize(of: block.kind, at: CGFloat(size)) * unit
+                return block.rows.map { row in
+                    var marker: CGFloat = 0
+                    if let (text, least) = row.marker {
+                        let measured = LampFrameWordWidths.widest(
+                            of: [.init(text: text, mark: nil)], family: block.face, bold: false, size: points
+                        )
+                        marker = max(points * least, measured) + points * 0.28
+                    }
+                    let words = LampFrameWordWidths.widest(of: row.runs, family: block.face, bold: block.bold, size: points)
+                    return Double((marker + words) / unit)
+                }.max() ?? 0
+            }.max() ?? 0
+        }
     }
 
     /// A block's type size at the frame's prose `size`: a title larger, a
@@ -199,7 +246,7 @@ extension LampPresentationSlideCanvas {
     /// where a word is wider than the frame even at the smallest.
     static func fits(
         from probes: [LampFrameFitProbes.Probe], in composed: LampPresentationComposedPlan, across slideWidth: CGFloat,
-        theme: LampPresentationTheme
+        theme: LampPresentationTheme, unit: CGFloat = 1
     ) -> [LampPresentationFrameFit] {
         composed.frames.compactMap { placed in
             // A frame with no words has nothing to fit.
@@ -208,7 +255,7 @@ extension LampPresentationSlideCanvas {
             guard !measured.isEmpty else { return nil }
             let across = Double(slideWidth) * (placed.frame.width ?? 0)
             if let fitting = measured.filter(\.fits).map(\.size).max(),
-               widestWord(of: placed, at: fitting, theme: theme) <= across {
+               widestWord(of: placed, at: fitting, theme: theme, unit: unit) <= across {
                 return .init(name: placed.id, size: fitting, overflows: false)
             }
             return .init(name: placed.id, size: measured.map(\.size).min() ?? 0, overflows: true)
@@ -309,21 +356,20 @@ struct LampFrameFitProbes: PreferenceKey {
     }
 }
 
-/// The width of a passage's widest unbroken run of letters, per point of
-/// type, in a face: measured once with CoreText
+/// The width, in points at `size`, of a passage's widest run of letters a
+/// line can't break inside, measured with CoreText
 /// (`LampPresentationTextMeasure`) and kept, since a frame asks of every size
-/// it might set its words at. A run breaks at a space and around each
-/// Chinese or Japanese character, where a line may break, and a letter is
-/// bold where its run is marked or `bold` says.
+/// it might set its words at. Where a line may break is the system's own
+/// line-break rule (`kCFStringTokenizerUnitLineBreak`): at spaces and after
+/// hyphens, around Chinese and Japanese characters, at a zero-width space.
+/// A letter is bold where its run is marked or `bold` says.
 enum LampFrameWordWidths {
-    /// Where a line may break after the letter: a hyphen, a dash, a slash.
-    static let breaksAfter: Set<Character> = ["-", "\u{2010}", "\u{2013}", "\u{2014}", "/"]
-
     private static let lock = NSLock()
-    nonisolated(unsafe) private static var widths: [String: Double] = [:]
+    nonisolated(unsafe) private static var widths: [String: CGFloat] = [:]
 
-    static func widest(of runs: [LampPresentationTextRun], family: String?, bold: Bool) -> Double {
-        let key = "\(family ?? "")\u{1}\(bold)\u{1}"
+    static func widest(of runs: [LampPresentationTextRun], family: String?, bold: Bool, size: CGFloat) -> CGFloat {
+        guard size > 0 else { return 0 }
+        let key = "\(family ?? "")\u{1}\(bold)\u{1}\((size * 100).rounded())\u{1}"
             + runs.map { "\($0.mark == nil ? 0 : 1)\($0.text)" }.joined(separator: "\u{2}")
         lock.lock()
         if let known = widths[key] {
@@ -331,48 +377,50 @@ enum LampFrameWordWidths {
             return known
         }
         lock.unlock()
-        // Each word as the letters it is drawn in, each with its weight.
-        var words: [[LampPresentationTextRun]] = []
-        var current: [LampPresentationTextRun] = []
-        func end() {
-            if !current.isEmpty { words.append(current) }
-            current = []
-        }
-        for run in runs {
-            for character in run.text {
-                if character.isWhitespace || character.isNewline {
-                    end()
-                } else if Self.breaksAfter.contains(character) {
-                    // A line may break after a hyphen or a dash, so the
-                    // word ends with it.
-                    if let last = current.last, last.mark == run.mark {
-                        current[current.count - 1].text.append(character)
-                    } else {
-                        current.append(.init(text: String(character), mark: run.mark))
-                    }
-                    end()
-                } else if character.unicodeScalars.contains(where: LampPresentationTextMeasure.breaksAround) {
-                    end()
-                    words.append([.init(text: String(character), mark: run.mark)])
-                } else if let last = current.last, last.mark == run.mark {
-                    current[current.count - 1].text.append(character)
-                } else {
-                    current.append(.init(text: String(character), mark: run.mark))
-                }
-            }
-        }
-        end()
-        let reference: CGFloat = 100
-        let widest = words
-            .map { word in
-                Double(LampPresentationTextMeasure.size(word, family: family, size: reference, bold: bold, floor: 0).width)
-                    / Double(reference)
-            }
+        let widest = pieces(of: runs)
+            .map { LampPresentationTextMeasure.size($0, family: family, size: size, bold: bold, floor: 0).width }
             .max() ?? 0
         lock.lock()
-        if widths.count > 4_096 { widths.removeAll() }
+        if widths.count > 8_192 { widths.removeAll() }
         widths[key] = widest
         lock.unlock()
         return widest
+    }
+
+    /// `runs` cut where a line may break, each piece's spaces trimmed and
+    /// its letters keeping their marks.
+    static func pieces(of runs: [LampPresentationTextRun]) -> [[LampPresentationTextRun]] {
+        let text = runs.map(\.text).joined() as NSString
+        guard text.length > 0 else { return [] }
+        var spans: [(start: Int, end: Int, run: LampPresentationTextRun)] = []
+        var offset = 0
+        for run in runs {
+            let length = (run.text as NSString).length
+            spans.append((offset, offset + length, run))
+            offset += length
+        }
+        let tokenizer = CFStringTokenizerCreate(
+            nil, text, CFRange(location: 0, length: text.length), kCFStringTokenizerUnitLineBreak, nil
+        )
+        var pieces: [[LampPresentationTextRun]] = []
+        while CFStringTokenizerAdvanceToNextToken(tokenizer) != [] {
+            let range = CFStringTokenizerGetCurrentTokenRange(tokenizer)
+            let low = range.location, high = range.location + range.length
+            var piece: [LampPresentationTextRun] = []
+            for span in spans where span.end > low && span.start < high {
+                let from = max(low, span.start) - span.start
+                let to = min(high, span.end) - span.start
+                let part = (span.run.text as NSString).substring(with: NSRange(location: from, length: to - from))
+                piece.append(.init(text: part, mark: span.run.mark))
+            }
+            // A piece ends with the spaces after its word; they hang past
+            // the line, so they take no room in it.
+            while let last = piece.last {
+                let trimmed = String(last.text.reversed().drop(while: { $0.isWhitespace || $0.isNewline }).reversed())
+                if trimmed.isEmpty { piece.removeLast() } else { piece[piece.count - 1].text = trimmed; break }
+            }
+            if !piece.isEmpty { pieces.append(piece) }
+        }
+        return pieces
     }
 }

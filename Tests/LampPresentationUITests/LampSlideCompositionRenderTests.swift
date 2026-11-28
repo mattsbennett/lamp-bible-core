@@ -186,6 +186,15 @@ struct LampSlideCompositionRenderTests {
         #expect(LampPresentationSlideCanvas.widestWord(of: placed(marked), at: 48, theme: theme)
             == LampPresentationSlideCanvas.widestWord(of: placed(plain), at: 48, theme: theme))
 
+        // A line may break at a zero-width space too, as the system breaks
+        // lines; and each word is measured at the size it is drawn, since a
+        // face's widths don't scale evenly.
+        let spaced = LampPresentationSlideCanvas.widestWord(of: placed(.init(kind: .body, text: "un\u{200B}searchable")), at: 48, theme: theme)
+        let unspaced = LampPresentationSlideCanvas.widestWord(of: placed(.init(kind: .body, text: "unsearchable")), at: 48, theme: theme)
+        let half = LampPresentationSlideCanvas.widestWord(of: placed(.init(kind: .body, text: "searchable")), at: 48, theme: theme)
+        #expect(spaced == half && half < unspaced)
+        let small = LampPresentationSlideCanvas.widestWord(of: placed(.init(kind: .body, text: "unsearchable")), at: 14, theme: theme)
+        #expect(small == Double(LampPresentationTextMeasure.size("unsearchable", family: theme.typeface, size: 14, bold: false, floor: 0).width))
         // A line breaks after a hyphen, so each half is a word of its own.
         let hyphened = LampPresentationSlideCanvas.widestWord(of: placed(.init(kind: .body, text: "God-given")), at: 48, theme: theme)
         let whole = LampPresentationSlideCanvas.widestWord(of: placed(.init(kind: .body, text: "Godgiven")), at: 48, theme: theme)
