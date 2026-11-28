@@ -137,6 +137,65 @@ public enum LampWritingChatLink {
         ) != nil
     }
 
+    // MARK: Places
+
+    /// Where a linked place is in `text`: the label's words, found as the
+    /// writer would read them, at the copy nearest the cited line; failing
+    /// that, the cited line as the text now stands; failing that, nil.
+    ///
+    /// Words before lines, because lines move: the reply was written about
+    /// the document as it was, and the writer has typed since. A label of
+    /// fewer than four letters, or only a line, is no words to look for.
+    public static func place(words: String?, lines: ClosedRange<Int>?, in text: String) -> NSRange? {
+        let cited = lines.flatMap { range(ofLines: $0, in: text) }
+        if let words = searchable(words) {
+            let haystack = comparable(text) as NSString
+            var found: [NSRange] = []
+            var from = 0
+            while from < haystack.length {
+                let match = haystack.range(
+                    of: words, options: [.caseInsensitive, .diacriticInsensitive],
+                    range: NSRange(location: from, length: haystack.length - from)
+                )
+                guard match.location != NSNotFound else { break }
+                found.append(match)
+                from = match.location + max(1, match.length)
+            }
+            if let anchor = cited?.location ?? found.first?.location,
+               let nearest = found.min(by: { abs($0.location - anchor) < abs($1.location - anchor) }) {
+                return nearest
+            }
+        }
+        return cited
+    }
+
+    /// The label as words to find: emphasis marks and a trailing ellipsis
+    /// gone, quotes made plain, spaces collapsed; nil if too little is left.
+    static func searchable(_ words: String?) -> String? {
+        guard let words, !isLineLabel(words), words != placeMark else { return nil }
+        var text = comparable(words)
+            .replacingOccurrences(of: #"[*_`]"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        // Quotes around it first, then an ellipsis it ends on: `“The …”`.
+        if text.hasPrefix("\""), text.hasSuffix("\""), text.count > 2 { text = String(text.dropFirst().dropLast()) }
+        text = text.replacingOccurrences(of: #"(\.\.\.|…)\s*$"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        return text.filter(\.isLetter).count >= 4 ? text : nil
+    }
+
+    /// Curly quotes as straight ones, one UTF-16 unit for one, so offsets in
+    /// the result are offsets in what it came from.
+    static func comparable(_ text: String) -> String {
+        String(String.UnicodeScalarView(text.unicodeScalars.map { scalar -> Unicode.Scalar in
+            switch scalar {
+            case "\u{2018}", "\u{2019}", "\u{201B}": "'"
+            case "\u{201C}", "\u{201D}", "\u{201F}": "\""
+            default: scalar
+            }
+        }))
+    }
+
     // MARK: Lines
 
     /// The range of `text`, in UTF-16 units, that `lines` cover, counted

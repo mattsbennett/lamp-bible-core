@@ -57,6 +57,31 @@ struct LampWritingChatLinkTests {
             == .documentName("Outline"))
     }
 
+    /// A place is found by its words, at the copy nearest the cited line,
+    /// so a reply about lines that have since moved still lands; and by the
+    /// line when there are no words.
+    @Test func aPlaceIsFoundByItsWordsNearTheCitedLine() {
+        let text = "Intro.\nThe 72-elders legend says one thing.\nMiddle.\nThe 72-elders legend again.\nEnd."
+        let at = { (words: String?, lines: ClosedRange<Int>?) -> String? in
+            LampWritingChatLink.place(words: words, lines: lines, in: text)
+                .map { (text as NSString).substring(with: $0) }
+        }
+        let second = LampWritingChatLink.place(words: "the 72-elders legend", lines: 4...4, in: text)
+        #expect(second?.location == (text as NSString).range(of: "The 72-elders legend again").location)
+        let first = LampWritingChatLink.place(words: "*The 72‑elders legend*", lines: 1...1, in: text)
+        #expect(first == nil || first?.location != second?.location)
+        #expect(at("“The 72-elders legend…”", 2...2) == "The 72-elders legend")
+        // The lines moved since: three lines were added above.
+        let moved = "A\nB\nC\n" + text
+        let found = LampWritingChatLink.place(words: "legend again", lines: 4...4, in: moved)
+        #expect(found.map { (moved as NSString).substring(with: $0) } == "legend again")
+        // No words: the line as the text now stands.
+        #expect(at("L3", 3...3) == "Middle.")
+        #expect(at(nil, 3...3) == "Middle.")
+        #expect(at("nowhere to be found", 3...3) == "Middle.")
+        #expect(at("nowhere to be found", nil) == nil)
+    }
+
     @Test func linesBecomeARangeOfTheText() {
         let text = "one\ntwo\r\nthree\rfour"
         let range = { (lines: ClosedRange<Int>) in LampWritingChatLink.range(ofLines: lines, in: text) }
