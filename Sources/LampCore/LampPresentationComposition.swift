@@ -452,9 +452,24 @@ extension LampPresentationSlide {
     /// arranged is sent as it is.
     public var layoutProjection: Self {
         guard let composed = composedPlan else { return self }
-        let left = Set(composed.ignored.map(\.id))
         var slide = removingArrangement()
-        slide.blocks.removeAll { left.contains($0.id) }
+        // What the arranged slide draws, in the order it draws it: frame by
+        // frame, so each passage keeps the citation its frame pairs it with
+        // once the frames are gone. A caption in a frame is words there, and
+        // goes as words; the credit of the picture behind is the only caption.
+        var words = composed.frames.flatMap(\.blocks).map { block -> LampPresentationBlock in
+            var block = block
+            block.removeFrame()
+            if block.kind == .caption { block.kind = .body }
+            return block
+        }
+        if let background = composed.background { words.insert(background, at: 0) }
+        if let credit = composed.credit {
+            var credit = credit
+            credit.removeFrame()
+            words.append(credit)
+        }
+        slide.blocks = words
         // Where the layout would leave words out that the frames draw (a
         // title slide draws one line under its heading), the projection is
         // drawn freely ordered, as a blank slide draws every passage, so a
@@ -469,14 +484,6 @@ extension LampPresentationSlide {
             slide.blocks[index].figure = nil
             slide.blocks[index].zoom = nil
             slide.blocks[index].map = nil
-        }
-        // The layout credits the first caption; the arranged slide's credit
-        // is put there, so a note framed before it isn't taken for it.
-        if let credit = composed.credit,
-           let at = slide.blocks.firstIndex(where: { $0.id == credit.id }),
-           let first = slide.blocks.firstIndex(where: { $0.kind == .caption }), first < at {
-            let moved = slide.blocks.remove(at: at)
-            slide.blocks.insert(moved, at: first)
         }
         return slide
     }

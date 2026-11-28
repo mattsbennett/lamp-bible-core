@@ -258,6 +258,23 @@ struct LampPresentationCompositionTests {
         #expect(lines.figure == nil && lines.zoom == nil)
         #expect(slide.composedPlan?.credit?.id == "credit")
         #expect(projected.plan.caption?.id == "credit")
+        // The note framed as words goes as words, and is drawn.
+        #expect(projected.blocks.first { $0.id == "note" }?.kind == .body)
+        #expect(projected.plan.drawn.contains { $0.id == "note" })
+    }
+
+    /// Flattened, an arranged slide keeps each passage with the citation its
+    /// frame pairs it with, though they were stored apart.
+    @Test func theProjectionKeepsEachPassageWithItsFramesCitation() throws {
+        let slide = Self.composed([
+            .init(id: "a", kind: .quotation, text: "First passage", frame: "left"),
+            .init(id: "b", kind: .quotation, text: "Second passage", frame: "right"),
+            .init(id: "ca", kind: .citation, text: "Source A", frame: "left"),
+            .init(id: "cb", kind: .citation, text: "Source B", frame: "right"),
+        ], frames: [Self.frame("left"), Self.frame("right", x: 0.55)])
+        let groups = slide.layoutProjection.plan.quoteGroups
+        #expect(groups.map { $0.quotations.map(\.id) } == [["a"], ["b"]])
+        #expect(groups.map { $0.citation?.id } == ["ca", "cb"])
     }
 
     @Test func removingAnArrangementForgetsAFrameItCouldNotRead() throws {
