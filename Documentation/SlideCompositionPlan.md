@@ -75,13 +75,13 @@ picture or video behind the slide.**
    - An `ink` the agent names, used only where it reaches 4.5:1 with the cover
      Lamp adds. The result says when Lamp overruled.
    - Plain-layout slides keep their bands.
-3. **Type tokens.** Theme `type` by role (heading, body, citation): weight,
+3. **Type tokens (record 0066, built).** Theme `type` by role (heading, body, citation): weight,
    case, letter spacing, line spacing, and the heading scale inside frames. A
    frame's `type` overrides it.
    - Case is for headings and citations only, never scripture, quotation or
      body: uppercase erases LORD/Lord. The `word` heading is exempt.
    - Applied where text is drawn and where it is measured, which must agree.
-4. **A slide's own theme.** A partial theme on the slide: colours,
+4. **A slide's own theme (record 0065, built).** A partial theme on the slide: colours,
    typefaces, highlights and type. Its ground stays `backgroundColor`, so a
    shipped phone keeps it.
 5. **`survey_backdrop`.** Where a picture is busy or calm, and the cover each ink

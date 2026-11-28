@@ -129,10 +129,11 @@ that doesn't know composition draws.
   takes a credit of many lines; the drawing shows it. Raised by Codex as a P3
   in its tenth round.
 - **Left, edge cases from the thirteenth round, where the loop closed:**
-  - **A citation is measured bold**, which is wider than the medium it is
-    drawn at, so a frame within a few letters of a long reference may set its
-    words a step smaller than it needs. Measuring medium needs a weight the
-    text measure doesn't take. (P2)
+  - **A citation was measured bold**, wider than the medium it is drawn at,
+    so a frame within a few letters of a long reference could set its words
+    a step smaller than it needed. Fixed with type tokens (record 0066): the
+    text measure takes a weight, and a citation is measured medium, or in
+    the weight its type gives it. (P2)
   - **The first picture added behind an arranged slide with none**, where
     an unframed caption stood in a frame as words, makes that caption the new
     picture's credit, at the slide's foot. It takes a caption used as words on
