@@ -1,0 +1,288 @@
+import Foundation
+
+/// A slide arranged by its author: named frames on the slide, each holding
+/// the blocks that name it, in place of the layout's own arrangement.
+///
+/// The slide still names an ordinary layout, which is what an app that does
+/// not know composition draws, so an author chooses one that reads well
+/// plain. Words stay blocks with their roles; only where they stand, and how
+/// large, is the author's. Lamp still chooses their colour over a picture
+/// and covers it as far as reading needs (record 0054).
+///
+/// Decoded leniently, so a later addition to the shape cannot stop a deck
+/// opening: an unknown key is ignored and a malformed value reads as absent.
+public struct LampPresentationComposition: Codable, Equatable, Sendable {
+    public var frames: [LampPresentationFrame]
+
+    public init(frames: [LampPresentationFrame] = []) {
+        self.frames = frames
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case frames
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try? decoder.container(keyedBy: CodingKeys.self)
+        let list = try? container?.nestedUnkeyedContainer(forKey: .frames)
+        var frames: [LampPresentationFrame] = []
+        if var list {
+            while !list.isAtEnd {
+                // One frame that is not an object still takes its place, so
+                // the validator's paths count as the file does.
+                if let frame = try? list.decode(LampPresentationFrame.self) {
+                    frames.append(frame)
+                } else {
+                    _ = try? list.decode(LampPresentationIgnoredValue.self)
+                    frames.append(LampPresentationFrame())
+                }
+            }
+        }
+        self.frames = frames
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(frames, forKey: .frames)
+    }
+
+    /// The frames Lamp draws: named, the first of each name, and lying on the
+    /// slide. The rest are reported by the validator and left out.
+    public var drawnFrames: [LampPresentationFrame] {
+        var seen = Set<String>()
+        return frames.filter { frame in
+            guard let name = frame.trimmedName, seen.insert(name).inserted else { return false }
+            return frame.isDrawable
+        }
+    }
+
+    /// How much larger than its frame's prose a title is set.
+    public static let headingScale = 1.6
+}
+
+/// One place on a composed slide, as fractions of the slide from its top
+/// left, so one composition serves widescreen and standard slides alike.
+public struct LampPresentationFrame: Codable, Equatable, Sendable {
+    /// What blocks give as their `frame` to be drawn here.
+    public var name: String?
+    public var x: Double?
+    public var y: Double?
+    public var width: Double?
+    public var height: Double?
+    /// `leading`, `center` or `trailing`, kept as written so an unknown one
+    /// can be reported; see `drawnAlign`.
+    public var align: String?
+    /// `top`, `middle` or `bottom`, kept as written; see `drawnAnchor`.
+    public var anchor: String?
+    /// The frame's prose size in design units on the 900-high grid; see
+    /// `drawnSize`.
+    public var size: Double?
+
+    public enum Align: String, CaseIterable, Sendable {
+        case leading
+        case center
+        case trailing
+    }
+
+    public enum Anchor: String, CaseIterable, Sendable {
+        case top
+        case middle
+        case bottom
+    }
+
+    public init(
+        name: String? = nil,
+        x: Double? = nil,
+        y: Double? = nil,
+        width: Double? = nil,
+        height: Double? = nil,
+        align: String? = nil,
+        anchor: String? = nil,
+        size: Double? = nil
+    ) {
+        self.name = name
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.align = align
+        self.anchor = anchor
+        self.size = size
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case name, x, y, width, height, align, anchor, size
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        func number(_ key: CodingKeys) -> Double? {
+            // A true or false is not a number, though JSON would hand it to
+            // a Double as one.
+            if (try? container.decode(Bool.self, forKey: key)) != nil { return nil }
+            return (try? container.decodeIfPresent(Double.self, forKey: key)) ?? nil
+        }
+        name = (try? container.decodeIfPresent(String.self, forKey: .name)) ?? nil
+        x = number(.x)
+        y = number(.y)
+        width = number(.width)
+        height = number(.height)
+        align = (try? container.decodeIfPresent(String.self, forKey: .align)) ?? nil
+        anchor = (try? container.decodeIfPresent(String.self, forKey: .anchor)) ?? nil
+        size = number(.size)
+    }
+
+    public var trimmedName: String? {
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// Each of x, y, width and height given, from 0 to 1, width and height
+    /// above 0.
+    public var hasValidGeometry: Bool {
+        guard let x, let y, let width, let height else { return false }
+        return (0...1).contains(x) && (0...1).contains(y)
+            && width > 0 && width <= 1 && height > 0 && height <= 1
+    }
+
+    /// Lying wholly on the slide, give or take rounding.
+    public var liesOnSlide: Bool {
+        guard hasValidGeometry, let x, let y, let width, let height else { return false }
+        return x + width <= 1 + Self.tolerance && y + height <= 1 + Self.tolerance
+    }
+
+    public var isDrawable: Bool { trimmedName != nil && liesOnSlide }
+
+    /// How far past the slide's edge a frame may run, for fractions an author
+    /// rounded.
+    public static let tolerance = 0.000_1
+
+    public var drawnAlign: Align { align.flatMap(Align.init(rawValue:)) ?? .leading }
+    public var drawnAnchor: Anchor { anchor.flatMap(Anchor.init(rawValue:)) ?? .top }
+
+    public static let defaultSize = 48.0
+    public static let sizes: ClosedRange<Double> = 14...160
+
+    /// The size the frame's prose starts from, before stepping down to fit.
+    public var drawnSize: Double {
+        min(max(size ?? Self.defaultSize, Self.sizes.lowerBound), Self.sizes.upperBound)
+    }
+
+    /// Every size the frame's prose may be set at, largest first: its own
+    /// size, then smaller by an eighth at a time to the smallest Lamp sets.
+    public var steppedSizes: [Double] {
+        var sizes: [Double] = []
+        var size = drawnSize
+        while size > Self.sizes.lowerBound {
+            sizes.append(size)
+            size *= 0.88
+        }
+        sizes.append(Self.sizes.lowerBound)
+        return sizes
+    }
+}
+
+/// Anything at all, decoded only to step past it.
+struct LampPresentationIgnoredValue: Decodable {
+    init(from decoder: Decoder) throws {}
+}
+
+/// What a composed slide draws, and what it leaves out.
+public struct LampPresentationComposedPlan: Equatable, Sendable {
+    public struct Placed: Equatable, Sendable, Identifiable {
+        public var frame: LampPresentationFrame
+        /// The frame's blocks, in the order the slide lists them.
+        public var blocks: [LampPresentationBlock]
+
+        public var id: String { frame.trimmedName ?? "" }
+
+        public init(frame: LampPresentationFrame, blocks: [LampPresentationBlock]) {
+            self.frame = frame
+            self.blocks = blocks
+        }
+    }
+
+    /// Every drawn frame, in the order the composition lists them, empty
+    /// ones included.
+    public var frames: [Placed]
+    /// The picture behind the slide.
+    public var background: LampPresentationBlock?
+    /// A caption that names no frame, kept as the credit of the picture
+    /// behind the slide.
+    public var credit: LampPresentationBlock?
+    /// Blocks a composed slide does not draw: a chart, a picture beside the
+    /// words, a second picture behind them.
+    public var ignored: [LampPresentationBlock]
+    /// Blocks naming a frame the slide does not draw, which joined another.
+    public var strays: [LampPresentationBlock]
+
+    /// Everything that reaches the slide.
+    public var drawn: [LampPresentationBlock] {
+        (background.map { [$0] } ?? []) + frames.flatMap(\.blocks) + (credit.map { [$0] } ?? [])
+    }
+
+    /// The blocks of the frame named `name`.
+    public func blocks(in name: String) -> [LampPresentationBlock] {
+        frames.first { $0.id == name }?.blocks ?? []
+    }
+}
+
+extension LampPresentationBlockKind {
+    /// Words, which a composed slide places in its frames.
+    public var isFramed: Bool {
+        switch self {
+        case .title, .subtitle, .body, .scripture, .quotation, .citation, .caption: true
+        case .image, .chart: false
+        }
+    }
+}
+
+extension LampPresentationSlide {
+    /// How this slide's composition places its blocks, or nil where it has
+    /// no frame Lamp draws, which leaves the slide to its layout.
+    public var composedPlan: LampPresentationComposedPlan? {
+        guard let composition else { return nil }
+        let frames = composition.drawnFrames
+        guard !frames.isEmpty else { return nil }
+        let plan = self.plan
+        let names = frames.compactMap(\.trimmedName)
+        var placed = Dictionary(uniqueKeysWithValues: names.map { ($0, [LampPresentationBlock]()) })
+        var credit: LampPresentationBlock?
+        var ignored: [LampPresentationBlock] = []
+        var strays: [LampPresentationBlock] = []
+        var previous: String?
+        for block in blocks {
+            if block.isBackground {
+                if block.id != plan.background?.id { ignored.append(block) }
+                continue
+            }
+            guard block.kind.isFramed else {
+                ignored.append(block)
+                continue
+            }
+            guard !block.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            let named = block.frame?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let named, placed[named] != nil {
+                placed[named, default: []].append(block)
+                previous = named
+                continue
+            }
+            // A credit under the picture behind the slide stays at its foot.
+            if named == nil, block.kind == .caption, plan.background != nil, credit == nil {
+                credit = block
+                continue
+            }
+            if named != nil { strays.append(block) }
+            let home = previous ?? names[0]
+            placed[home, default: []].append(block)
+            previous = home
+        }
+        return LampPresentationComposedPlan(
+            frames: frames.map { .init(frame: $0, blocks: placed[$0.trimmedName ?? ""] ?? []) },
+            background: plan.background,
+            credit: credit,
+            ignored: ignored,
+            strays: strays
+        )
+    }
+}

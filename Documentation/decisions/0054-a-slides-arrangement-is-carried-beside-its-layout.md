@@ -1,0 +1,93 @@
+# 0054. A slide's arrangement is carried beside its layout
+
+Status: Accepted, 2026-11-28. Built (core: `LampPresentationComposition`,
+`LampPresentationSlide.composedPlan`, the canvas's `composedPage`, the
+validator's `compositionIssues`, held by `LampPresentationCompositionTests` and
+`LampSlideCompositionRenderTests`; `lamp-bible-macos`: the deck skill's
+`validate_deck.py`, `render_deck`'s `plain`, held by
+`DeckValidatorAgreementTests` and `DeckToolTests`). The owner asked for agents
+"completely free to build custom layouts and design schemes"; planned by Fable
+(`../SlideCompositionPlan.md`, item 1).
+
+## Context
+
+The deck format named content roles and left all geometry to the renderer
+(`LampPresentationDeck.swift:6-7`), and the deck skill told agents not to
+invent coordinates or font sizes. An agent could choose from eight layouts and
+their variants, and no more. The one way to a slide of its own was to bake the
+whole slide, words included, into a background picture. Studio can't edit
+words baked that way, nor can they be revealed, lit or checked.
+
+Shipped iPhones read synced decks. A `layout`, block `kind` or `placement` they
+don't know fails the whole deck there, which is why a layout's forms were added
+as `variant`. A new schema version fails it as well (the validator's version
+check).
+
+## Decision
+
+A slide may carry a `composition`: named frames, each a rectangle in fractions
+of the slide, with an alignment, an anchor and a prose size. Each block names
+its `frame`. The slide still names an ordinary layout, which is what a phone
+that doesn't know composition draws.
+
+- **Blocks name their frame, not the other way round.** Studio's Duplicate
+  gives every block a new id (`SlideStudioView.swift:1576-1587`). Frames
+  listing block ids would dangle on every copy, and the copy would fall back to
+  its layout without a word.
+- **Tolerant placement.** A text block naming no frame, or one the slide doesn't
+  draw, joins the frame of the block before it, else the first. A slide edited
+  in Studio, where new blocks name nothing, therefore keeps drawing. A caption
+  that names no frame, under a picture behind the slide, stays its credit.
+- **Words only.** Frames hold titles, subtitles, prose, citations and captions.
+  A composed slide draws those and one picture behind them. It doesn't draw a
+  chart or a picture beside the words. It draws a figure as its lines.
+- **Sizes step down to fit.** A frame starts at its size (14 to 160, default
+  48) and steps down by an eighth until its words fit, so it never spills. A
+  title is set at 1.6 times the step.
+- **Lamp still colours the words.** It reads the picture under them, as on any
+  slide. Until readability per frame (the plan's item 2), the cover is today's
+  band across the slide.
+- **Lenient decoding.** An unknown key is ignored, a malformed value reads as
+  absent, an unknown `align` or `anchor` draws the default, and a frame that
+  isn't an object keeps its place in the list. A later addition therefore can't
+  stop this build opening a deck. A frame Lamp can't draw (unnamed, a second of
+  its name, off the slide) is left out. With none left, the slide is drawn by
+  its layout.
+- **One rule, two validators.** The Swift validator reports what the drawing
+  does, and the deck skill's Python validator mirrors it, held by
+  `DeckValidatorAgreementTests`. A composed slide is not warned of what only its
+  layout would leave out.
+- **`render_deck`'s `plain`** draws every slide by its layout, so an agent can
+  see what a phone not yet updated shows.
+- **Reveals** go frame by frame in the order the frames are listed, then passage
+  by passage and list item by list item. Headings are there from the start.
+
+## What follows
+
+- **Readability is still the band.** One ink for the slide, and a cover the
+  full width of the slide behind each passage. Per-frame cover, a backing that
+  follows the words, and an ink the agent may name are the plan's item 2.
+- **Type is the role's.** Weight, case, spacing and the heading scale are
+  fixed until the plan's type tokens. A frame sets only where its words go and
+  how large.
+- **Studio shows composed slides but can't change their frames.** Its edits
+  keep the arrangement, since edit tracking compares whole slides and a new
+  block joins the frame before it. Frame outlines, a Frame menu and Remove
+  Arrangement are the plan's item 7.
+- **A figure in a frame is drawn as text.** A timeline's widths are worked out
+  against a layout's page, not a frame's.
+- **Positions are fractions of the slide, and sizes are design units on its
+  900-unit height.** So a composition made for 16:9 is drawn on 4:3 with its
+  frames narrower and the same type re-wrapped, stepping down where it no
+  longer fits. It is the author's to check.
+
+## Rejected
+
+- **A `custom` layout:** every shipped app fails to open the deck.
+- **Coordinates on blocks:** each block would carry its own rectangle, and two
+  blocks meant to read as one passage would be placed and sized apart.
+- **Frames listing block ids:** see Duplicate above.
+- **New `placement` values:** an enum a shipped phone fails on.
+- **The renderer placing words where a picture is calm, by itself:** an
+  arrangement on the slide can be seen, edited and reviewed. A video can't be
+  read before it plays, and two devices could place the same words apart.

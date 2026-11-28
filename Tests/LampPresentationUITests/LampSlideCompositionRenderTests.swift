@@ -1,0 +1,117 @@
+import CoreGraphics
+import Foundation
+import SwiftUI
+import Testing
+@testable import LampCore
+@testable import LampPresentationUI
+
+/// A composed slide drawn (record 0054): its words where its frames are, at
+/// both ratios, stepped down to fit rather than spilling out, and the same
+/// after a duplicate renews every block's id.
+@MainActor
+struct LampSlideCompositionRenderTests {
+    private func render(
+        _ slide: LampPresentationSlide, aspectRatio: LampPresentationAspectRatio = .widescreen
+    ) throws -> (image: CGImage, pixels: [UInt8]) {
+        var deck = LampPresentationDeck(title: "D", slides: [slide])
+        deck.aspectRatio = aspectRatio
+        let width = aspectRatio == .widescreen ? 1_600.0 : 1_200.0
+        let renderer = ImageRenderer(
+            content: LampPresentationSlideCanvas(slide: slide, deck: deck).frame(width: width, height: 900)
+        )
+        renderer.scale = 1
+        let image = try #require(renderer.cgImage)
+        let bytesPerRow = image.width * 4
+        var pixels = [UInt8](repeating: 0, count: image.height * bytesPerRow)
+        let context = try #require(CGContext(
+            data: &pixels, width: image.width, height: image.height, bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return (image, pixels)
+    }
+
+    /// How many pixels inside, and outside, `rect` (fractions of the slide)
+    /// differ from the deck's ground, #111827.
+    private func ink(
+        _ rendered: (image: CGImage, pixels: [UInt8]), inside rect: CGRect
+    ) -> (inside: Int, outside: Int) {
+        let image = rendered.image
+        var inside = 0
+        var outside = 0
+        for y in stride(from: 0, to: image.height, by: 2) {
+            for x in stride(from: 0, to: image.width, by: 2) {
+                let offset = (y * image.width + x) * 4
+                let distance = abs(Int(rendered.pixels[offset]) - 0x11)
+                    + abs(Int(rendered.pixels[offset + 1]) - 0x18)
+                    + abs(Int(rendered.pixels[offset + 2]) - 0x27)
+                guard distance > 30 else { continue }
+                let point = CGPoint(x: Double(x) / Double(image.width), y: Double(y) / Double(image.height))
+                if rect.contains(point) { inside += 1 } else { outside += 1 }
+            }
+        }
+        return (inside, outside)
+    }
+
+    private static let corner = CGRect(x: 0.55, y: 0.55, width: 0.4, height: 0.4)
+
+    private static func cornered(_ blocks: [LampPresentationBlock], size: Double? = nil) -> LampPresentationSlide {
+        LampPresentationSlide(layout: .titleAndBody, blocks: blocks, composition: .init(frames: [
+            .init(name: "corner", x: corner.minX, y: corner.minY, width: corner.width, height: corner.height, size: size),
+        ]))
+    }
+
+    @Test(arguments: [LampPresentationAspectRatio.widescreen, .standard])
+    func theWordsAreDrawnInTheirFrame(aspectRatio: LampPresentationAspectRatio) throws {
+        let slide = Self.cornered([
+            .init(kind: .title, text: "Grace"),
+            .init(kind: .body, text: "Saved through faith, and that not of yourselves."),
+        ])
+        let drawn = ink(try render(slide, aspectRatio: aspectRatio), inside: Self.corner)
+        #expect(drawn.inside > 200)
+        #expect(drawn.outside == 0)
+
+        // Plain, the layout sets its heading at the top left.
+        var plain = slide
+        plain.composition = nil
+        let layout = ink(try render(plain, aspectRatio: aspectRatio), inside: Self.corner)
+        #expect(layout.outside > 200)
+    }
+
+    @Test func aBodyTooLongForItsFrameStepsDownAndStaysInside() throws {
+        let long = String(repeating: "By grace you have been saved through faith. ", count: 14)
+        let slide = Self.cornered([.init(kind: .body, text: long)], size: 60)
+        let drawn = ink(try render(slide), inside: Self.corner)
+        #expect(drawn.inside > 200)
+        #expect(drawn.outside == 0)
+    }
+
+    @Test func anchoredAtTheBottomTheWordsSitInTheFramesLowerPart() throws {
+        let frame = CGRect(x: 0.1, y: 0.1, width: 0.5, height: 0.8)
+        func slide(anchor: String) -> LampPresentationSlide {
+            LampPresentationSlide(layout: .titleAndBody, blocks: [.init(kind: .body, text: "Grace")], composition: .init(frames: [
+                .init(name: "f", x: frame.minX, y: frame.minY, width: frame.width, height: frame.height, anchor: anchor, size: 40),
+            ]))
+        }
+        let lowerHalf = CGRect(x: frame.minX, y: frame.midY, width: frame.width, height: frame.height / 2)
+        let bottom = ink(try render(slide(anchor: "bottom")), inside: lowerHalf)
+        #expect(bottom.inside > 50 && bottom.outside == 0)
+        let top = ink(try render(slide(anchor: "top")), inside: lowerHalf)
+        #expect(top.inside == 0 && top.outside > 50)
+    }
+
+    @Test func aDuplicatedSlideDrawsTheSameFrames() throws {
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
+            .init(kind: .title, text: "Grace", frame: "top"),
+            .init(kind: .body, text: "Saved through faith.", frame: "low"),
+        ], composition: .init(frames: [
+            .init(name: "low", x: 0.5, y: 0.6, width: 0.45, height: 0.3),
+            .init(name: "top", x: 0.05, y: 0.05, width: 0.6, height: 0.25),
+        ]))
+        var copy = slide
+        copy.id = UUID().uuidString.lowercased()
+        copy.blocks = copy.blocks.map { var block = $0; block.id = UUID().uuidString.lowercased(); return block }
+        #expect(try render(slide).pixels == render(copy).pixels)
+    }
+}

@@ -1,0 +1,134 @@
+import LampCore
+import SwiftUI
+
+/// A composed slide: each frame where its author put it, holding the blocks
+/// that name it (`LampPresentationComposition`, record 0054).
+///
+/// Kept apart from the layouts and type-erased, as they are: one more nest
+/// of views in the layouts' switch took the compiler past its limit on
+/// opaque types.
+extension LampPresentationSlideCanvas {
+    /// Every frame on the slide's design grid, and the credit of a picture
+    /// behind the slide at its foot, as a layout sets it.
+    func composedPage(_ composed: LampPresentationComposedPlan, unit: CGFloat) -> AnyView {
+        let width = (style.aspectRatio == .widescreen ? 1_600 : 1_200) * unit
+        let height = 900 * unit
+        return AnyView(
+            ZStack(alignment: .topLeading) {
+                ForEach(composed.frames) { placed in
+                    if let x = placed.frame.x, let y = placed.frame.y,
+                       let frameWidth = placed.frame.width, let frameHeight = placed.frame.height {
+                        framed(placed, unit: unit)
+                            .frame(
+                                width: frameWidth * width,
+                                height: frameHeight * height,
+                                alignment: Self.alignment(of: placed.frame)
+                            )
+                            // Placed by padding, not an offset, so the words'
+                            // bounds, which the picture is read under, are
+                            // where they are drawn.
+                            .padding(.leading, x * width)
+                            .padding(.top, y * height)
+                    }
+                }
+            }
+            .frame(width: width, height: height, alignment: .topLeading)
+            .overlay(alignment: .bottomTrailing) {
+                if let credit = composed.credit {
+                    slideBlockText(credit, size: 18 * unit, weight: .regular, alignment: .trailing)
+                        .frame(maxWidth: 1_000 * unit, alignment: .trailing)
+                        .padding(.trailing, 40 * unit)
+                        .padding(.bottom, 26 * unit)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        )
+    }
+
+    /// One frame's blocks at the largest of its sizes that fits it, every
+    /// block at that one step so the frame reads as one passage.
+    private func framed(_ placed: LampPresentationComposedPlan.Placed, unit: CGFloat) -> some View {
+        let align = placed.frame.drawnAlign
+        return ViewThatFits(in: .vertical) {
+            ForEach(placed.frame.steppedSizes, id: \.self) { size in
+                VStack(alignment: Self.horizontal(of: align), spacing: 0) {
+                    ForEach(Array(placed.blocks.enumerated()), id: \.element.id) { index, block in
+                        framedBlock(block, size: CGFloat(size), unit: unit, align: align)
+                            .padding(
+                                .top,
+                                index == 0 ? 0 : Self.gap(before: block, after: placed.blocks[index - 1], size: CGFloat(size)) * unit
+                            )
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: Alignment(horizontal: Self.horizontal(of: align), vertical: .center))
+                // Measured at its natural height, so `ViewThatFits` can tell
+                // which size fits instead of being handed a crushed one.
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// One block at its role's size beside the frame's prose `size`: a title
+    /// larger, a citation following it as everywhere else, a caption
+    /// smaller; a subtitle and a citation in the accent.
+    private func framedBlock(
+        _ block: LampPresentationBlock,
+        size: CGFloat,
+        unit: CGFloat,
+        align: LampPresentationFrame.Align
+    ) -> some View {
+        let role: (size: CGFloat, weight: Font.Weight, accented: Bool) = switch block.kind {
+        case .title: (size * LampPresentationComposition.headingScale, .bold, false)
+        case .subtitle: (size, .regular, true)
+        case .citation: (Self.citationSize(beside: size), .medium, true)
+        case .caption: (max(size * 0.6, 14), .regular, false)
+        default: (size, .regular, false)
+        }
+        return slideBlockText(
+            block,
+            size: role.size * unit,
+            weight: role.weight,
+            alignment: Self.text(of: align),
+            color: role.accented ? accent : nil,
+            stepsDown: false
+        )
+    }
+
+    /// The room above `block`, under `previous`, in design units at `size`:
+    /// a citation held close to its passage, more under a heading, and a
+    /// clear gap between passages.
+    static func gap(
+        before block: LampPresentationBlock,
+        after previous: LampPresentationBlock,
+        size: CGFloat
+    ) -> CGFloat {
+        if block.kind == .citation { return 0.3 * size }
+        if previous.kind == .title || previous.kind == .subtitle { return 0.45 * size }
+        return 0.6 * size
+    }
+
+    static func alignment(of frame: LampPresentationFrame) -> Alignment {
+        let vertical: VerticalAlignment = switch frame.drawnAnchor {
+        case .top: .top
+        case .middle: .center
+        case .bottom: .bottom
+        }
+        return Alignment(horizontal: horizontal(of: frame.drawnAlign), vertical: vertical)
+    }
+
+    static func horizontal(of align: LampPresentationFrame.Align) -> HorizontalAlignment {
+        switch align {
+        case .leading: .leading
+        case .center: .center
+        case .trailing: .trailing
+        }
+    }
+
+    static func text(of align: LampPresentationFrame.Align) -> TextAlignment {
+        switch align {
+        case .leading: .leading
+        case .center: .center
+        case .trailing: .trailing
+        }
+    }
+}

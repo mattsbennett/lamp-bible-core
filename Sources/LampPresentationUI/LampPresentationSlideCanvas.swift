@@ -49,6 +49,11 @@ public struct LampPresentationSlideCanvas: View {
     /// tool that reports on what it drew. Called while the slide is drawn.
     public var reportsBackdrop: ((LampPresentationBackdrop.Treatment) -> Void)?
 
+    /// Where the slide's author placed its words, when the slide is
+    /// composed (`LampPresentationComposition`); nil leaves it to the layout.
+    /// Worked out once, since every block asks.
+    let composed: LampPresentationComposedPlan?
+
     /// The colours chosen for the words over a picture, in place of the
     /// theme's own.
     private var ink: Ink?
@@ -131,6 +136,7 @@ public struct LampPresentationSlideCanvas: View {
         // A comparison's differences are drawn as emphasis, so they are
         // added here, once, for everything that draws from the slide.
         self.slide = slide.markingComparison()
+        self.composed = self.slide.composedPlan
         self.style = style
         self.compact = compact
         self.assetURL = assetURL
@@ -209,7 +215,7 @@ public struct LampPresentationSlideCanvas: View {
     private var foreground: Color {
         effectiveInk?.text ?? Color(lampDeckHex: style.theme.foregroundColor) ?? .white
     }
-    private var accent: Color {
+    var accent: Color {
         effectiveInk?.accent ?? Color(lampDeckHex: style.theme.accentColor) ?? .orange
     }
     /// The slide's own ground where it sets one, else the theme's.
@@ -310,7 +316,17 @@ public struct LampPresentationSlideCanvas: View {
     }
 
     /// Everything on the slide but the picture behind it.
+    @ViewBuilder
     private func page(unit: CGFloat) -> some View {
+        if let composed {
+            scaled(unit).composedPage(composed, unit: unit)
+        } else {
+            layoutPage(unit: unit)
+        }
+    }
+
+    /// The slide's words as its layout arranges them.
+    private func layoutPage(unit: CGFloat) -> some View {
         scaled(unit).slideContent(unit: unit)
             .padding(.horizontal, 96 * unit)
             .padding(.vertical, 72 * unit)
@@ -580,15 +596,18 @@ public struct LampPresentationSlideCanvas: View {
         let spoken = slide.blocks.compactMap { block -> String? in
             // What the room can see so far, and no more.
             guard isShown(.block(block.id)) else { return nil }
-            // A map says the places it draws, as they arrive.
-            if block.drawnFigure(on: slide.layout) == .map {
+            // A composed slide speaks only what it draws.
+            if let composed, !composed.drawn.contains(where: { $0.id == block.id }) { return nil }
+            // A map says the places it draws, as they arrive. In a frame a
+            // figure is drawn as its lines, and said as them.
+            if composed == nil, block.drawnFigure(on: slide.layout) == .map {
                 let places = block.mapStops.enumerated()
                     .filter { $0.element.place != nil && isShown(.listItem(block: block.id, index: $0.offset)) }
                     .map(\.element.label)
                 return places.isEmpty ? nil : "Map: " + places.joined(separator: ", ")
             }
             // A zoomed timeline says which events are in view.
-            let views = block.timelineViews(on: slide.layout)
+            let views = composed == nil ? block.timelineViews(on: slide.layout) : []
             if !views.isEmpty {
                 let index = revealPlan.view(of: block.id, count: views.count, atStep: revealStep)
                 return block.spokenTimeline(views[min(index, views.count - 1)], on: slide.layout)
@@ -1362,7 +1381,7 @@ public struct LampPresentationSlideCanvas: View {
     }
 
     /// One block's words, which also say where on the slide they landed.
-    private func slideBlockText(
+    func slideBlockText(
         _ block: LampPresentationBlock,
         size: CGFloat,
         weight: Font.Weight,
@@ -1398,7 +1417,7 @@ public struct LampPresentationSlideCanvas: View {
         color: Color?,
         stepsDown: Bool
     ) -> some View {
-        if block.drawnFigure(on: slide.layout) != .none {
+        if composed == nil, block.drawnFigure(on: slide.layout) != .none {
             // Type-erased, as the layouts are: a figure's nested views took
             // the compiler past its limit on opaque types.
             if stepsDown {

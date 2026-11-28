@@ -255,6 +255,10 @@ public struct LampPresentationSlide: Codable, Equatable, Identifiable, Sendable 
     /// comparison on columns; see `LampPresentationSlideVariant`. Absent
     /// means the plain layout.
     public var variant: LampPresentationSlideVariant?
+    /// The slide arranged by its author, in frames its blocks name, in place
+    /// of the layout's own arrangement; see `LampPresentationComposition`.
+    /// Absent, or with no frame Lamp draws, means the layout's.
+    public var composition: LampPresentationComposition?
 
     public init(
         id: String = UUID().uuidString.lowercased(),
@@ -266,7 +270,8 @@ public struct LampPresentationSlide: Codable, Equatable, Identifiable, Sendable 
         reveal: LampPresentationReveal? = nil,
         revealsEmphasis: Bool? = nil,
         backgroundColor: String? = nil,
-        variant: LampPresentationSlideVariant? = nil
+        variant: LampPresentationSlideVariant? = nil,
+        composition: LampPresentationComposition? = nil
     ) {
         self.id = id
         self.layout = layout
@@ -276,6 +281,7 @@ public struct LampPresentationSlide: Codable, Equatable, Identifiable, Sendable 
         self.revealsEmphasis = revealsEmphasis
         self.backgroundColor = backgroundColor
         self.variant = variant
+        self.composition = composition
         self.speakerNotes = speakerNotes
         self.isHidden = isHidden
     }
@@ -437,6 +443,10 @@ public struct LampPresentationBlock: Codable, Equatable, Identifiable, Sendable 
     /// How a map figure is drawn: whether it joins its places as a route;
     /// see `LampPresentationMapOptions`. Absent means places alone.
     public var map: LampPresentationMapOptions?
+    /// The frame of the slide's composition this block is drawn in, by name;
+    /// see `LampPresentationComposition`. Absent means the frame of the
+    /// block before it.
+    public var frame: String?
 
     public init(
         id: String = UUID().uuidString.lowercased(),
@@ -458,7 +468,8 @@ public struct LampPresentationBlock: Codable, Equatable, Identifiable, Sendable 
         clip: LampPresentationClip? = nil,
         figure: LampPresentationFigure? = nil,
         zoom: LampPresentationTimelineZoom? = nil,
-        map: LampPresentationMapOptions? = nil
+        map: LampPresentationMapOptions? = nil,
+        frame: String? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -480,6 +491,7 @@ public struct LampPresentationBlock: Codable, Equatable, Identifiable, Sendable 
         self.figure = figure
         self.zoom = zoom
         self.map = map
+        self.frame = frame
     }
 
     /// An image that fills the slide behind everything else.
@@ -648,7 +660,23 @@ public enum LampPresentationDeckValidator {
             // something the slide cannot show, and silence here is what sent
             // deck authors reading the renderer to find out.
             let plan = slide.plan
-            for ignored in plan.ignored {
+            let composed = slide.composedPlan
+            if let composition = slide.composition {
+                compositionIssues(composition, composed: composed, path: slidePath).forEach { issue($0.0, $0.1, $0.2) }
+            }
+            // A composed slide draws its words in frames and one picture
+            // behind them, whatever its layout would leave out.
+            for ignored in composed?.ignored ?? [] {
+                let index = slide.blocks.firstIndex(of: ignored).map(String.init) ?? "?"
+                issue(
+                    .warning,
+                    "\(slidePath).blocks[\(index)]",
+                    "A composed slide draws words in its frames and one picture behind them; this "
+                        + "\(ignored.kind.rawValue) is not drawn. Move it to another slide, or remove the "
+                        + "slide's composition."
+                )
+            }
+            for ignored in composed == nil ? plan.ignored : [] {
                 let index = slide.blocks.firstIndex(of: ignored).map(String.init) ?? "?"
                 issue(
                     .warning,
@@ -668,7 +696,8 @@ public enum LampPresentationDeckValidator {
                     group.quotations.filter { $0.kind == .quotation || $0.kind == .scripture }
                 }
                 .filter { !$0.isEmpty }
-            if quoted.count == 1,
+            if composed == nil,
+               quoted.count == 1,
                let only = quoted.first,
                only.count > 1,
                plan.quoteGroups.contains(where: { $0.citation != nil }),
@@ -686,7 +715,7 @@ public enum LampPresentationDeckValidator {
 
             // Text scales down to 45% before it is clipped, so an over-full
             // slide passes every other check and simply becomes unreadable.
-            if let crowding = crowdingMessage(for: plan, layout: slide.layout) {
+            if composed == nil, let crowding = crowdingMessage(for: plan, layout: slide.layout) {
                 issue(.warning, "\(slidePath).blocks", crowding)
             }
 
@@ -800,12 +829,40 @@ public enum LampPresentationDeckValidator {
                 }
                 if let figure = block.figure, figure != .none {
                     figureIssues(figure, block: block, path: blockPath).forEach { issue($0.0, $0.1, $0.2) }
-                    if block.kind == .body, !LampPresentationFigure.isDrawn(on: slide.layout) {
+                    if block.kind == .body, composed?.drawn.contains(where: { $0.id == block.id }) == true {
+                        issue(
+                            .warning,
+                            "\(blockPath).figure",
+                            "In a frame a figure's lines are drawn as text; give the figure a slide of its own to draw it."
+                        )
+                    } else if block.kind == .body, !LampPresentationFigure.isDrawn(on: slide.layout) {
                         issue(
                             .warning,
                             "\(blockPath).figure",
                             "A \(slide.layout.rawValue) slide draws a figure's lines as a list; "
                                 + "a figure is drawn on title-and-body, blank, scripture and quotation slides."
+                        )
+                    }
+                }
+                if let name = block.frame {
+                    if !block.kind.isFramed || block.isBackground {
+                        issue(
+                            .warning,
+                            "\(blockPath).frame",
+                            "Only words are placed in a frame; this \(block.kind.rawValue) block's frame is not read."
+                        )
+                    } else if composed == nil {
+                        issue(
+                            .warning,
+                            "\(blockPath).frame",
+                            "This slide has no frame Lamp draws, so the block is drawn by its layout."
+                        )
+                    } else if composed?.strays.contains(where: { $0.id == block.id }) == true {
+                        issue(
+                            .warning,
+                            "\(blockPath).frame",
+                            "This slide draws no frame named '\(name)'; the block is drawn in the frame of the "
+                                + "block before it, or the first."
                         )
                     }
                 }
@@ -930,6 +987,84 @@ public enum LampPresentationDeckValidator {
                     issue(.warning, "\(blockPath).text", "This body may be too dense for a slide.")
                 }
             }
+        }
+        return issues
+    }
+
+    /// What is wrong with a slide's composition, at `path`, the slide's.
+    static func compositionIssues(
+        _ composition: LampPresentationComposition,
+        composed: LampPresentationComposedPlan?,
+        path: String
+    ) -> [(LampPresentationDeckIssue.Severity, String, String)] {
+        var issues: [(LampPresentationDeckIssue.Severity, String, String)] = []
+        let base = "\(path).composition"
+        var named = Set<String>()
+        var drawnIndex: [String: Int] = [:]
+        for (index, frame) in composition.frames.enumerated() {
+            let framePath = "\(base).frames[\(index)]"
+            if let name = frame.trimmedName {
+                if !named.insert(name).inserted {
+                    issues.append((.error, "\(framePath).name", "Frame name '\(name)' is duplicated; the first is drawn."))
+                } else if frame.isDrawable {
+                    drawnIndex[name] = index
+                }
+            } else {
+                issues.append((.error, "\(framePath).name", "A frame needs a name, for its blocks to give as their frame."))
+            }
+            for (key, value, isPosition) in [
+                ("x", frame.x, true), ("y", frame.y, true),
+                ("width", frame.width, false), ("height", frame.height, false),
+            ] {
+                let fits = value.map { isPosition ? (0...1).contains($0) : $0 > 0 && $0 <= 1 } ?? false
+                if !fits {
+                    issues.append((
+                        .error,
+                        "\(framePath).\(key)",
+                        "A frame's x, y, width and height are fractions of the slide from 0 to 1, its width and height more than 0."
+                    ))
+                }
+            }
+            if frame.hasValidGeometry, !frame.liesOnSlide {
+                issues.append((
+                    .error,
+                    framePath,
+                    "This frame runs off the slide: its x plus its width, and its y plus its height, are at most 1."
+                ))
+            }
+            if let size = frame.size, !LampPresentationFrame.sizes.contains(size) {
+                issues.append((
+                    .warning,
+                    "\(framePath).size",
+                    "A frame's size runs from 14 to 160 design units; this frame starts at \(Int(frame.drawnSize))."
+                ))
+            }
+            if let align = frame.align, LampPresentationFrame.Align(rawValue: align) == nil {
+                issues.append((
+                    .warning,
+                    "\(framePath).align",
+                    "'\(align)' is not an alignment Lamp draws; use leading, center or trailing. This frame is aligned leading."
+                ))
+            }
+            if let anchor = frame.anchor, LampPresentationFrame.Anchor(rawValue: anchor) == nil {
+                issues.append((
+                    .warning,
+                    "\(framePath).anchor",
+                    "'\(anchor)' is not an anchor Lamp draws; use top, middle or bottom. This frame's words start at the top."
+                ))
+            }
+        }
+        if let composed {
+            for placed in composed.frames where placed.blocks.isEmpty {
+                guard let index = drawnIndex[placed.id] else { continue }
+                issues.append((.warning, "\(base).frames[\(index)]", "No block is drawn in this frame."))
+            }
+        } else {
+            issues.append((
+                .warning,
+                base,
+                "This composition has no frame Lamp can draw, so the slide is drawn by its layout."
+            ))
         }
         return issues
     }
