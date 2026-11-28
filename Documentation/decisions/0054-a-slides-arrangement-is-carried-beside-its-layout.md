@@ -75,10 +75,11 @@ that doesn't know composition draws.
   behind is there throughout.
 - **A presentation remote** is sent the composed slide's step apart, as
   `composedRevealStep`. `currentRevealStep` carries it only where the layout
-  reveals as the composition does, and is otherwise nil, which a remote
-  that draws only the layout (every shipped phone) shows whole rather than
-  at a step of a different plan. A remote that draws composition shows
-  `shownRevealStep`.
+  reveals as the composition does, and is otherwise the layout's last step.
+  A remote that draws only the layout (every shipped phone) therefore shows
+  the slide whole, and keeps its clip's controls, rather than showing a step
+  of a different plan. A remote that draws composition shows
+  `shownRevealStep`; the iOS remote's adopting it is the iOS session's.
 
 ## What follows
 
@@ -101,7 +102,10 @@ that doesn't know composition draws.
 - **Media is what the slide draws.** A composed slide plays and is validated
   for the picture behind it alone. Slide Studio adds a new picture or video to
   a composed slide behind it, where it is seen; a still added where a still
-  is already drawn takes its place, on any slide.
+  is already drawn takes its place, on any slide, with its own description,
+  and Studio shows the author the old picture's credit to check. A missing
+  file the composed slide leaves out is said to matter only where the layout
+  draws the picture.
 - **Left, an edge case: a still added behind a slide whose picture plays a
   video or clip** is added as a second picture, and not drawn. Replacing the
   still would leave it out of step with its video, and replacing both would

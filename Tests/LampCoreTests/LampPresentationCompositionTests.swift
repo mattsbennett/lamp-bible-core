@@ -131,8 +131,9 @@ struct LampPresentationCompositionTests {
             .init(id: "b", kind: .body, text: "Two", frame: "g"),
         ], frames: [Self.frame("g"), Self.frame("f", y: 0.6)])
         differ.reveal = .stepwise
-        let apart = LampPresentationRemoteState.revealSteps(for: differ, at: 1)
-        #expect(apart.current == nil && apart.composed == 1)
+        // Apart, the layout's remote is shown its last step: all of it.
+        let apart = LampPresentationRemoteState.revealSteps(for: differ, at: 0)
+        #expect(apart.current == 1 && apart.composed == 0)
         var agree = differ
         agree.composition = .init(frames: [Self.frame("f"), Self.frame("g", y: 0.6)])
         #expect(LampPresentationRemoteState.revealSteps(for: agree, at: 1) == (1, 1))
@@ -144,7 +145,7 @@ struct LampPresentationCompositionTests {
             isBlackout: false, canGoPrevious: false, canGoNext: false,
             currentRevealStep: apart.current, composedRevealStep: apart.composed
         )
-        #expect(state.shownRevealStep == 1)
+        #expect(state.shownRevealStep == 0)
     }
 
     @Test func aMissingPictureTheCompositionLeavesOutIsSaidToBeLeftOut() {
@@ -154,7 +155,13 @@ struct LampPresentationCompositionTests {
         ], frames: [Self.frame("f")])
         let issue = LampPresentationDeckValidator.validate(Self.deck(slide), assetExists: { _ in false })
             .first { $0.path == "slides[0].blocks[0].assetPath" }
-        #expect(issue?.message.contains("doesn't draw this picture") == true)
+        #expect(issue?.message.contains("shows a placeholder for it") == true)
+        // A title layout draws no picture beside its words either.
+        var title = slide
+        title.layout = .title
+        let neither = LampPresentationDeckValidator.validate(Self.deck(title), assetExists: { _ in false })
+            .first { $0.path == "slides[0].blocks[0].assetPath" }
+        #expect(neither?.message.contains("Neither the composed slide nor its layout") == true)
     }
 
     @Test func decodingIsLenientSoALaterShapeStillOpens() throws {

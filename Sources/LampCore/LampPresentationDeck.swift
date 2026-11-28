@@ -1130,17 +1130,28 @@ public enum LampPresentationDeckValidator {
         var issues = validate(deck)
         for (slideIndex, slide) in deck.slides.enumerated() {
             // A composed slide draws only the picture behind it; another
-            // picture's file still matters to a Lamp that draws the layout.
+            // picture's file still matters to a Lamp that draws the layout,
+            // where the layout draws it.
             let undrawn = Set(slide.composedPlan?.ignored.map(\.id) ?? [])
+            let layoutDraws: Set<String> = {
+                var plain = slide
+                plain.composition = nil
+                return Set(plain.plan.drawn.map(\.id))
+            }()
+            func leftOut(_ block: LampPresentationBlock, _ file: String, what: String) -> String? {
+                guard undrawn.contains(block.id) else { return nil }
+                return layoutDraws.contains(block.id)
+                    ? "No file at '\(file)'. The composed slide doesn't draw this picture, but a Lamp "
+                        + "that draws its layout \(what)."
+                    : "No file at '\(file)'. Neither the composed slide nor its layout draws this picture."
+            }
             for (blockIndex, block) in slide.blocks.enumerated() where block.kind == .image {
                 if let assetPath = block.assetPath, isSafeAssetPath(assetPath), !assetExists(assetPath) {
                     issues.append(.init(
                         severity: .warning,
                         path: "slides[\(slideIndex)].blocks[\(blockIndex)].assetPath",
-                        message: undrawn.contains(block.id)
-                            ? "No file at '\(assetPath)'. The composed slide doesn't draw this picture, "
-                                + "but a Lamp that draws its layout shows a placeholder for it."
-                            : "No file at '\(assetPath)'. The slide renders a placeholder "
+                        message: leftOut(block, assetPath, what: "shows a placeholder for it")
+                            ?? "No file at '\(assetPath)'. The slide renders a placeholder "
                                 + "until the image is delivered beside the deck."
                     ))
                 }
@@ -1148,16 +1159,18 @@ public enum LampPresentationDeckValidator {
                     issues.append(.init(
                         severity: .warning,
                         path: "slides[\(slideIndex)].blocks[\(blockIndex)].clip",
-                        message: "No file at '\(path)'. The picture is shown still "
-                            + "until the clip is delivered beside the deck."
+                        message: leftOut(block, path, what: "shows it still")
+                            ?? "No file at '\(path)'. The picture is shown still "
+                                + "until the clip is delivered beside the deck."
                     ))
                 }
                 if let video = block.video, isSafeAssetPath(video), !assetExists(video) {
                     issues.append(.init(
                         severity: .warning,
                         path: "slides[\(slideIndex)].blocks[\(blockIndex)].video",
-                        message: "No file at '\(video)'. The picture is shown still "
-                            + "until the video is delivered beside the deck."
+                        message: leftOut(block, video, what: "shows it still")
+                            ?? "No file at '\(video)'. The picture is shown still "
+                                + "until the video is delivered beside the deck."
                     ))
                 }
                 let named: [(field: String, path: String?, limit: Int64, use: String)] = [
