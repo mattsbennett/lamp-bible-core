@@ -1129,13 +1129,19 @@ public enum LampPresentationDeckValidator {
     ) -> [LampPresentationDeckIssue] {
         var issues = validate(deck)
         for (slideIndex, slide) in deck.slides.enumerated() {
+            // A composed slide draws only the picture behind it; another
+            // picture's file still matters to a Lamp that draws the layout.
+            let undrawn = Set(slide.composedPlan?.ignored.map(\.id) ?? [])
             for (blockIndex, block) in slide.blocks.enumerated() where block.kind == .image {
                 if let assetPath = block.assetPath, isSafeAssetPath(assetPath), !assetExists(assetPath) {
                     issues.append(.init(
                         severity: .warning,
                         path: "slides[\(slideIndex)].blocks[\(blockIndex)].assetPath",
-                        message: "No file at '\(assetPath)'. The slide renders a placeholder "
-                            + "until the image is delivered beside the deck."
+                        message: undrawn.contains(block.id)
+                            ? "No file at '\(assetPath)'. The composed slide doesn't draw this picture, "
+                                + "but a Lamp that draws its layout shows a placeholder for it."
+                            : "No file at '\(assetPath)'. The slide renders a placeholder "
+                                + "until the image is delivered beside the deck."
                     ))
                 }
                 if let path = block.clip?.assetPath, !assetExists(path) {

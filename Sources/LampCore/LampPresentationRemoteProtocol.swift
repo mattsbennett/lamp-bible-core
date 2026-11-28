@@ -175,6 +175,12 @@ public struct LampPresentationRemoteState: Codable, Equatable, Sendable {
     /// the room sees (`LampPresentationSlideCanvas.revealed(atStep:)`). Nil
     /// from a presenter that does not reveal, which shows the whole slide.
     public var currentRevealStep: Int?
+    /// The reveal step of a composed current slide (record 0054), for a
+    /// remote that draws composition. A remote that doesn't draws the
+    /// slide's layout, whose steps may differ, so on such a slide
+    /// `currentRevealStep` is nil and shows it whole; see
+    /// `revealSteps(for:at:)`. Nil on any other slide.
+    public var composedRevealStep: Int?
     /// Whether the presenter has paused the current slide's clip; nil from a
     /// presenter that does not play clips.
     public var isClipPaused: Bool?
@@ -194,6 +200,7 @@ public struct LampPresentationRemoteState: Codable, Equatable, Sendable {
         canGoPrevious: Bool,
         canGoNext: Bool,
         currentRevealStep: Int? = nil,
+        composedRevealStep: Int? = nil,
         isClipPaused: Bool? = nil
     ) {
         self.deckID = deckID
@@ -210,7 +217,24 @@ public struct LampPresentationRemoteState: Codable, Equatable, Sendable {
         self.canGoPrevious = canGoPrevious
         self.canGoNext = canGoNext
         self.currentRevealStep = currentRevealStep
+        self.composedRevealStep = composedRevealStep
         self.isClipPaused = isClipPaused
+    }
+
+    /// The step a remote shows the current slide at: the composed slide's
+    /// own where it has one, else the presenter's.
+    public var shownRevealStep: Int? { composedRevealStep ?? currentRevealStep }
+
+    /// The two steps a presenter sends for `slide` at `step`: the step for
+    /// a remote drawing the slide's layout, only where that reveals as the
+    /// composed slide does, and the composed slide's own.
+    public static func revealSteps(
+        for slide: LampPresentationSlide?, at step: Int
+    ) -> (current: Int?, composed: Int?) {
+        guard let slide, slide.composedPlan != nil else { return (step, nil) }
+        var plain = slide
+        plain.composition = nil
+        return (plain.revealPlan == slide.revealPlan ? step : nil, step)
     }
 }
 

@@ -238,7 +238,8 @@ extension LampPresentationSlide {
     /// composition lists them, each a passage at a time and a list an item
     /// at a time, with a passage's citation arriving with its last part.
     /// Headings, and a citation with no passage before it in its frame, are
-    /// there from the start, as on a layout. A figure is drawn as its lines,
+    /// there from the start, as on a layout; a caption in a frame arrives as
+    /// a passage, and the credit of the picture behind is there throughout. A figure is drawn as its lines,
     /// as text, so it arrives whole unless it is also a list.
     private func revealPlan(composed: LampPresentationComposedPlan) -> LampPresentationRevealPlan {
         var units: [[LampPresentationRevealPlan.Part]] = []
@@ -254,7 +255,7 @@ extension LampPresentationSlide {
                 }
                 for block in placed.blocks {
                     switch block.kind {
-                    case .title, .subtitle, .caption:
+                    case .title, .subtitle:
                         continue
                     case .citation:
                         close(with: block)

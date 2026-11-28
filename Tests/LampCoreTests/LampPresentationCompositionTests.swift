@@ -108,6 +108,55 @@ struct LampPresentationCompositionTests {
         #expect(plan.isShown(.block("t"), atStep: 0))
     }
 
+    @Test func aCaptionInAFrameArrivesWithItAndTheCreditIsThereThroughout() {
+        var slide = Self.composed([
+            .init(id: "bg", kind: .image, assetPath: "Assets/a.jpg", placement: .background),
+            .init(id: "credit", kind: .caption, text: "Photo: someone"),
+            .init(id: "p", kind: .body, text: "First", frame: "first"),
+            .init(id: "note", kind: .caption, text: "A note", frame: "second"),
+        ], frames: [Self.frame("first"), Self.frame("second", y: 0.6)])
+        slide.reveal = .stepwise
+        let plan = slide.revealPlan
+        #expect(plan.units == [[.block("p")], [.block("note")]])
+        #expect(plan.isShown(.block("credit"), atStep: 0))
+        #expect(!plan.isShown(.block("note"), atStep: 0))
+    }
+
+    /// A remote that draws only a slide's layout is handed a composed
+    /// slide's step only where the layout reveals as the composition does;
+    /// elsewhere none, which shows it whole, and the composed step apart.
+    @Test func aRemoteDrawingTheLayoutIsHandedAStepOnlyWhereTheyAgree() {
+        var differ = Self.composed([
+            .init(id: "a", kind: .body, text: "One", frame: "f"),
+            .init(id: "b", kind: .body, text: "Two", frame: "g"),
+        ], frames: [Self.frame("g"), Self.frame("f", y: 0.6)])
+        differ.reveal = .stepwise
+        let apart = LampPresentationRemoteState.revealSteps(for: differ, at: 1)
+        #expect(apart.current == nil && apart.composed == 1)
+        var agree = differ
+        agree.composition = .init(frames: [Self.frame("f"), Self.frame("g", y: 0.6)])
+        #expect(LampPresentationRemoteState.revealSteps(for: agree, at: 1) == (1, 1))
+        let plain = LampPresentationSlide(layout: .titleAndBody, blocks: [.init(kind: .body, text: "One")])
+        #expect(LampPresentationRemoteState.revealSteps(for: plain, at: 2) == (2, nil))
+        let state = LampPresentationRemoteState(
+            deckID: "d", deckTitle: "D", aspectRatio: .widescreen, theme: .lampDark, currentSlideIndex: 0,
+            slideCount: 1, slideReferences: [], currentSlide: differ, nextSlide: nil, elapsedSeconds: 0,
+            isBlackout: false, canGoPrevious: false, canGoNext: false,
+            currentRevealStep: apart.current, composedRevealStep: apart.composed
+        )
+        #expect(state.shownRevealStep == 1)
+    }
+
+    @Test func aMissingPictureTheCompositionLeavesOutIsSaidToBeLeftOut() {
+        let slide = Self.composed([
+            .init(kind: .image, assetPath: "Assets/side.jpg", altText: "Side"),
+            .init(kind: .body, text: "Words"),
+        ], frames: [Self.frame("f")])
+        let issue = LampPresentationDeckValidator.validate(Self.deck(slide), assetExists: { _ in false })
+            .first { $0.path == "slides[0].blocks[0].assetPath" }
+        #expect(issue?.message.contains("doesn't draw this picture") == true)
+    }
+
     @Test func decodingIsLenientSoALaterShapeStillOpens() throws {
         let json = #"""
         {"id":"s","layout":"title","speakerNotes":"","isHidden":false,

@@ -70,7 +70,15 @@ that doesn't know composition draws.
 - **`render_deck`'s `plain`** draws every slide by its layout, so an agent can
   see what a phone not yet updated shows.
 - **Reveals** go frame by frame in the order the frames are listed, then passage
-  by passage and list item by list item. Headings are there from the start.
+  by passage and list item by list item. Headings are there from the start; a
+  caption in a frame arrives as a passage, and the credit of the picture
+  behind is there throughout.
+- **A presentation remote** is sent the composed slide's step apart, as
+  `composedRevealStep`. `currentRevealStep` carries it only where the layout
+  reveals as the composition does, and is otherwise nil, which a remote
+  that draws only the layout (every shipped phone) shows whole rather than
+  at a step of a different plan. A remote that draws composition shows
+  `shownRevealStep`.
 
 ## What follows
 
