@@ -95,6 +95,10 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         /// The contrast every block of words keeps over at least `coverage`
         /// of what lies behind it, once the scrim is laid: the least of them.
         public var contrast: Double
+        /// Whether the colours are the ones a `Preference` asked for. False
+        /// where none was asked, and where Lamp overruled one that would not
+        /// read (record 0064).
+        public var usedPreferred: Bool
 
         public init(
             text: String,
@@ -103,7 +107,8 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
             scrim: String,
             scrimOpacity: Double,
             scrimOpacities: [Double] = [],
-            contrast: Double
+            contrast: Double,
+            usedPreferred: Bool = false
         ) {
             self.text = text
             self.accent = accent
@@ -112,8 +117,50 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
             self.scrimOpacity = scrimOpacity
             self.scrimOpacities = scrimOpacities
             self.contrast = contrast
+            self.usedPreferred = usedPreferred
         }
 
+    }
+
+    /// Colours an author asks for, which Lamp uses only where they read
+    /// (record 0064): a composed slide's frame's `ink` and its backing's
+    /// `color`, each `#RRGGBB`.
+    public struct Preference: Equatable, Hashable, Sendable {
+        /// The words' colour. Absent, the theme's ground that reads more on
+        /// `scrim`.
+        public var ink: String?
+        /// What the picture is covered with. Absent, the theme's ground that
+        /// contrasts more with `ink`.
+        public var scrim: String?
+        /// A plate, which may cover the picture wholly.
+        public var solid: Bool
+
+        public init(ink: String? = nil, scrim: String? = nil, solid: Bool = false) {
+            self.ink = ink
+            self.scrim = scrim
+            self.solid = solid
+        }
+
+        /// The ink and scrim asked for, each settled against the theme, or
+        /// nil where neither is a colour.
+        func resolved(in theme: LampPresentationTheme) -> (ink: String, scrim: String)? {
+            let foreground = theme.foregroundColor
+            let background = theme.backgroundColor
+            func contrast(_ a: String, _ b: String) -> Double {
+                guard let a = LampPresentationColor(hex: a), let b = LampPresentationColor(hex: b) else { return 0 }
+                return LampPresentationColor.contrast(a, b)
+            }
+            let ink = ink.flatMap { LampPresentationColor(hex: $0) != nil ? $0 : nil }
+            let scrim = scrim.flatMap { LampPresentationColor(hex: $0) != nil ? $0 : nil }
+            switch (ink, scrim) {
+            case let (ink?, scrim?): return (ink, scrim)
+            case let (ink?, nil):
+                return (ink, contrast(ink, foreground) > contrast(ink, background) ? foreground : background)
+            case let (nil, scrim?):
+                return (contrast(foreground, scrim) >= contrast(background, scrim) ? foreground : background, scrim)
+            case (nil, nil): return nil
+            }
+        }
     }
 
     /// What every word on a slide is held to: WCAG's level for body text,
@@ -267,11 +314,18 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
     /// lies behind it, every grey from black to white in steps fine enough
     /// that none between is far from one judged, so the words read whatever
     /// a frame shows and never change colour as it plays.
+    ///
+    /// `preferred` is an author's ink and scrim (record 0064). They are used
+    /// where the ink reaches the target against the scrim itself and the
+    /// words reach it at a cover short of hiding the picture, or with a
+    /// plate (`solid`) at any cover; otherwise Lamp's own choice stands, and
+    /// `usedPreferred` says so.
     public func treatment(
         for regions: [CGRect],
         theme: LampPresentationTheme,
         moments: Int = 1,
-        overAnything: Bool = false
+        overAnything: Bool = false,
+        preferred: Preference? = nil
     ) -> Treatment {
         let moments = moments > 0 && regions.count % moments == 0 ? moments : 1
         let blockCount = regions.count / moments
@@ -301,10 +355,9 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
             var most: Double { opacities.max() ?? 0 }
             var total: Double { opacities.reduce(0, +) }
         }
-        let options = [
-            (foreground, theme.foregroundColor, ground, theme.backgroundColor),
-            (ground, theme.backgroundColor, foreground, theme.foregroundColor),
-        ].map { ink, inkHex, scrim, scrimHex in
+        func option(
+            _ ink: LampPresentationColor, _ inkHex: String, _ scrim: LampPresentationColor, _ scrimHex: String
+        ) -> Option {
             let each = blocks.map { Self.leastScrim(for: ink, over: $0, scrim: scrim) }
             // A block's cover is laid at every moment, so it must read at
             // every one: at least the worst moment's own, and raised from
@@ -336,17 +389,33 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
                 contrast: contrasts.min() ?? .infinity
             )
         }
+        let options = [
+            option(foreground, theme.foregroundColor, ground, theme.backgroundColor),
+            option(ground, theme.backgroundColor, foreground, theme.foregroundColor),
+        ]
         // Less covered wins — first where it is covered most, then over all;
         // where both leave the picture alone, the one that reads more clearly.
         // The theme's own foreground wins a tie, so a slide looks like the
         // rest of its deck when it can.
-        let chosen = options.dropFirst().reduce(options[0]) { best, next in
+        let lamps = options.dropFirst().reduce(options[0]) { best, next in
             if next.most < best.most { return next }
             if next.most == best.most && next.total < best.total { return next }
             if next.most == best.most && next.total == best.total
                 && next.contrast > best.contrast + 0.5 { return next }
             return best
         }
+        // An author's colours are checked, never trusted: the ink must read
+        // on the scrim itself, and the words over the picture short of
+        // hiding it, unless the author asked for a plate.
+        let asked = preferred?.resolved(in: theme).flatMap { asked -> Option? in
+            guard let ink = LampPresentationColor(hex: asked.ink),
+                  let scrim = LampPresentationColor(hex: asked.scrim),
+                  LampPresentationColor.contrast(ink, scrim) >= Self.targetContrast
+            else { return nil }
+            let candidate = option(ink, asked.ink, scrim, asked.scrim)
+            return preferred?.solid == true || candidate.most < 1 ? candidate : nil
+        }
+        let chosen = asked ?? lamps
 
         // A colour stays itself only while every block it may be used in
         // still reads in it.
@@ -368,7 +437,8 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
             scrim: chosen.scrimHex,
             scrimOpacity: chosen.most,
             scrimOpacities: chosen.opacities,
-            contrast: chosen.contrast.isFinite ? chosen.contrast : LampPresentationColor.contrast(chosen.ink, chosen.scrim)
+            contrast: chosen.contrast.isFinite ? chosen.contrast : LampPresentationColor.contrast(chosen.ink, chosen.scrim),
+            usedPreferred: asked != nil
         )
     }
 }

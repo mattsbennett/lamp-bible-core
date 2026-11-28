@@ -27,7 +27,8 @@ extension LampPresentationSlideCanvas {
                 ForEach(composed.frames) { placed in
                     if let x = placed.frame.x, let y = placed.frame.y,
                        let frameWidth = placed.frame.width, let frameHeight = placed.frame.height {
-                        framed(placed, unit: unit, across: frameWidth * width / unit)
+                        // In the frame's own colours (record 0064).
+                        inked(frame: placed.id).framed(placed, unit: unit, across: frameWidth * width / unit)
                             .frame(
                                 width: frameWidth * width,
                                 height: frameHeight * height,
@@ -45,6 +46,7 @@ extension LampPresentationSlideCanvas {
                             .transformAnchorPreference(key: LampSlideTextBounds.self, value: .bounds) { bounds, frame in
                                 for index in bounds.indices where bounds[index].clip == nil {
                                     bounds[index].clip = frame
+                                    bounds[index].frame = placed.id
                                 }
                             }
                             .background(alignment: .topLeading) {
@@ -71,7 +73,7 @@ extension LampPresentationSlideCanvas {
             }
             .overlay(alignment: .bottomTrailing) {
                 if let credit = composed.credit {
-                    slideBlockText(credit, size: 18 * unit, weight: .regular, alignment: .trailing)
+                    inked(frame: nil).slideBlockText(credit, size: 18 * unit, weight: .regular, alignment: .trailing)
                         .frame(maxWidth: 1_000 * unit, alignment: .trailing)
                         .padding(.trailing, 40 * unit)
                         .padding(.bottom, 26 * unit)

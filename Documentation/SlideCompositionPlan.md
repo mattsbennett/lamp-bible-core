@@ -7,7 +7,7 @@ e.g. video/image backgrounds with intelligently placed text and dynamic
 contrast rules for readability"). Fable planned it in three rounds. Each item
 is reviewed by Codex under the change workflow's loop
 (`.claude/skills/lamp-change-workflow/SKILL.md`, step 4), and its record is
-written, and numbered, as it lands: item 1's is 0058.
+written, and numbered, as it lands: item 1's is 0058, item 2's 0064.
 
 ## The shape
 
@@ -67,8 +67,8 @@ picture or video behind the slide.**
      lines on video readability.
    - `render_deck` can draw a slide as a phone that doesn't know composition
      shows it.
-   - Readability uses today's bands until item 2.
-2. **Readability per frame.**
+   - Readability used today's bands until item 2.
+2. **Readability per frame (record 0064).** Built.
    - Cover local to each frame, and an ink per frame.
    - The frame's `backing` (`auto`, `shade` or `plate`, with fit, padding,
      radius, colour, and an opacity floor) and `rule`.

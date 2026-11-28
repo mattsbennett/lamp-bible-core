@@ -667,7 +667,7 @@ public enum LampPresentationDeckValidator {
             let plan = slide.plan
             let composed = slide.composedPlan
             if let composition = slide.composition {
-                compositionIssues(composition, composed: composed, path: slidePath).forEach { issue($0.0, $0.1, $0.2) }
+                compositionIssues(composition, composed: composed, theme: deck.theme, path: slidePath).forEach { issue($0.0, $0.1, $0.2) }
             }
             // A composed slide draws its words in frames and one picture
             // behind them, whatever its layout would leave out.
@@ -1009,6 +1009,7 @@ public enum LampPresentationDeckValidator {
     static func compositionIssues(
         _ composition: LampPresentationComposition,
         composed: LampPresentationComposedPlan?,
+        theme: LampPresentationTheme,
         path: String
     ) -> [(LampPresentationDeckIssue.Severity, String, String)] {
         var issues: [(LampPresentationDeckIssue.Severity, String, String)] = []
@@ -1091,6 +1092,8 @@ public enum LampPresentationDeckValidator {
                     "'\(anchor)' is not an anchor Lamp draws; use top, middle or bottom. This frame's words start at the top."
                 ))
             }
+            // Readability (record 0064).
+            issues += readabilityIssues(frame, theme: theme, path: framePath)
         }
         if let composed {
             for placed in composed.frames where placed.blocks.isEmpty {
@@ -1105,6 +1108,95 @@ public enum LampPresentationDeckValidator {
             ))
         }
         return issues
+    }
+
+    /// What is wrong with a frame's ink, backing and rule (record 0064), at
+    /// `path`, the frame's. Warnings all: Lamp draws a default for each.
+    static func readabilityIssues(
+        _ frame: LampPresentationFrame,
+        theme: LampPresentationTheme,
+        path: String
+    ) -> [(LampPresentationDeckIssue.Severity, String, String)] {
+        var issues: [(LampPresentationDeckIssue.Severity, String, String)] = []
+        func warn(_ at: String, _ message: String) { issues.append((.warning, "\(path).\(at)", message)) }
+        let colours = "name foreground, background, accent or one of the theme's highlights, or give #RRGGBB"
+        func colour(_ at: String, _ value: String?, unreadable: Bool, what: String, otherwise: String) {
+            if unreadable {
+                warn(at, "This frame's \(what) isn't a colour Lamp can read; \(colours). \(otherwise)")
+            } else if let value, theme.frameColor(value) == nil {
+                warn(at, "'\(value)' is not a colour Lamp knows; \(colours). \(otherwise)")
+            }
+        }
+        func word(_ at: String, _ value: String?, unreadable: Bool, known: [String], what: String, otherwise: String) {
+            let choices = known.dropLast().joined(separator: ", ") + " or " + (known.last ?? "")
+            if unreadable {
+                warn(at, "This frame's \(what) isn't a word Lamp can read; use \(choices). \(otherwise)")
+            } else if let value, !known.contains(value) {
+                warn(at, "'\(value)' is not a \(what) Lamp draws; use \(choices). \(otherwise)")
+            }
+        }
+        func number(_ at: String, _ value: Double?, unreadable: Bool, range: ClosedRange<Double>, what: String, drawn: String) {
+            let span = "\(Self.plain(range.lowerBound)) to \(Self.plain(range.upperBound))"
+            if unreadable {
+                warn(at, "This frame's \(what) isn't a number Lamp can read; it runs from \(span). \(drawn)")
+            } else if let value, !value.isFinite || !range.contains(value) {
+                warn(at, "A frame's \(what) runs from \(span). \(drawn)")
+            }
+        }
+
+        colour("ink", frame.ink, unreadable: frame.unreadable.contains("ink"), what: "ink",
+               otherwise: "Lamp chooses this frame's ink.")
+        if let named = theme.frameColor(frame.ink), let ink = LampPresentationColor(hex: named) {
+            let grounds = [theme.foregroundColor, theme.backgroundColor].compactMap { LampPresentationColor(hex: $0) }
+            if !grounds.isEmpty, grounds.allSatisfy({ LampPresentationColor.contrast(ink, $0) < LampPresentationBackdrop.targetContrast }) {
+                warn("ink", "This frame's ink reaches 4.5:1 on neither of the theme's grounds, so Lamp will "
+                    + "use its own wherever the ink doesn't read; give an ink that does, or a backing color it reads on.")
+            }
+        }
+
+        if frame.unreadable.contains("backing") {
+            warn("backing", "This frame's backing isn't an object Lamp can read; give form, fit, padding, radius, "
+                + "color and opacity in one. Lamp covers the picture as reading needs.")
+        }
+        if let backing = frame.backing {
+            let bad = backing.unreadable
+            word("backing.form", backing.form, unreadable: bad.contains("form"),
+                 known: LampPresentationFrameBacking.Form.allCases.map(\.rawValue), what: "backing form",
+                 otherwise: "This frame's backing is auto.")
+            word("backing.fit", backing.fit, unreadable: bad.contains("fit"),
+                 known: LampPresentationFrameBacking.Fit.allCases.map(\.rawValue), what: "backing fit",
+                 otherwise: "This frame's backing fits its text.")
+            number("backing.padding", backing.padding, unreadable: bad.contains("padding"),
+                   range: LampPresentationFrameBacking.paddings, what: "backing padding",
+                   drawn: "This frame's is drawn at \(Self.plain(backing.drawnPadding)) design units.")
+            number("backing.radius", backing.radius, unreadable: bad.contains("radius"),
+                   range: LampPresentationFrameBacking.radii, what: "backing radius",
+                   drawn: "This frame's is drawn at \(Self.plain(backing.drawnRadius)) design units.")
+            colour("backing.color", backing.color, unreadable: bad.contains("color"), what: "backing color",
+                   otherwise: "Lamp chooses the backing's colour.")
+            number("backing.opacity", backing.opacity, unreadable: bad.contains("opacity"),
+                   range: LampPresentationFrameBacking.opacities, what: "backing opacity",
+                   drawn: "It is the least cover Lamp lays, never the most.")
+        }
+
+        if frame.unreadable.contains("rule") {
+            warn("rule", "This frame's rule isn't an object Lamp can read; give its edge and weight in one. "
+                + "This frame has no rule.")
+        }
+        if let rule = frame.rule {
+            word("rule.edge", rule.edge, unreadable: rule.unreadable.contains("edge"),
+                 known: LampPresentationFrameRule.Edge.allCases.map(\.rawValue), what: "rule edge",
+                 otherwise: "This frame's rule stands at its leading edge.")
+            number("rule.weight", rule.weight, unreadable: rule.unreadable.contains("weight"),
+                   range: LampPresentationFrameRule.weights, what: "rule weight",
+                   drawn: "This frame's is drawn at \(Self.plain(rule.drawnWeight)) design units.")
+        }
+        return issues
+    }
+
+    /// A number as a person writes it: no ".0" on a whole one.
+    static func plain(_ value: Double) -> String {
+        value == value.rounded() && abs(value) < 1e15 ? String(Int(value)) : String(value)
     }
 
     /// Validates a deck and additionally checks that every image and video it

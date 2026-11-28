@@ -77,9 +77,20 @@ public struct LampPresentationFrame: Codable, Equatable, Sendable {
     /// The frame's prose size in design units on the 900-high grid; see
     /// `drawnSize`.
     public var size: Double?
-    /// Of `align`, `anchor` and `size`, those given as something Lamp can't
-    /// read, such as a number for an alignment: drawn as if absent, and kept
-    /// only so the validator can say so. Never written back.
+    // Readability (record 0064): the frame's ink, backing and rule.
+    /// The words' colour: a theme colour's name or `#RRGGBB`, used only
+    /// where it reads (`readabilityPreference(theme:)`). Absent, Lamp
+    /// chooses.
+    public var ink: String?
+    /// What lies behind the words; see `LampPresentationFrameBacking`.
+    /// Absent, the picture is covered as reading needs.
+    public var backing: LampPresentationFrameBacking?
+    /// A bar beside the words; absent, none.
+    public var rule: LampPresentationFrameRule?
+    /// Of `align`, `anchor`, `size`, `ink`, `backing` and `rule`, those
+    /// given as something Lamp can't read, such as a number for an
+    /// alignment: drawn as if absent, and kept only so the validator can say
+    /// so. Never written back.
     public var unreadable: Set<String> = []
 
     public enum Align: String, CaseIterable, Sendable {
@@ -102,7 +113,10 @@ public struct LampPresentationFrame: Codable, Equatable, Sendable {
         height: Double? = nil,
         align: String? = nil,
         anchor: String? = nil,
-        size: Double? = nil
+        size: Double? = nil,
+        ink: String? = nil,
+        backing: LampPresentationFrameBacking? = nil,
+        rule: LampPresentationFrameRule? = nil
     ) {
         self.name = name
         self.x = x
@@ -112,10 +126,14 @@ public struct LampPresentationFrame: Codable, Equatable, Sendable {
         self.align = align
         self.anchor = anchor
         self.size = size
+        self.ink = ink
+        self.backing = backing
+        self.rule = rule
     }
 
     private enum CodingKeys: String, CodingKey {
         case name, x, y, width, height, align, anchor, size
+        case ink, backing, rule
     }
 
     public init(from decoder: Decoder) throws {
@@ -147,9 +165,12 @@ public struct LampPresentationFrame: Codable, Equatable, Sendable {
         align = text(.align)
         anchor = text(.anchor)
         size = number(.size)
+        ink = text(.ink)
+        backing = container.lampLenientObject(LampPresentationFrameBacking.self, .backing, unreadable: &unreadable)
+        rule = container.lampLenientObject(LampPresentationFrameRule.self, .rule, unreadable: &unreadable)
         // Only these are drawn as if absent; a name or a place that can't be
         // read is an error of its own.
-        self.unreadable = unreadable.intersection(["align", "anchor", "size"])
+        self.unreadable = unreadable.intersection(["align", "anchor", "size", "ink", "backing", "rule"])
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -162,6 +183,9 @@ public struct LampPresentationFrame: Codable, Equatable, Sendable {
         try container.encodeIfPresent(align, forKey: .align)
         try container.encodeIfPresent(anchor, forKey: .anchor)
         try container.encodeIfPresent(size, forKey: .size)
+        try container.encodeIfPresent(ink, forKey: .ink)
+        try container.encodeIfPresent(backing, forKey: .backing)
+        try container.encodeIfPresent(rule, forKey: .rule)
     }
 
     public var trimmedName: String? {

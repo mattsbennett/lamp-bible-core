@@ -60,8 +60,7 @@ that doesn't know composition draws.
   past it), and `render_deck` names a frame that was overrun, or that set its
   words small, frame by frame rather than by the slide's median line.
 - **Lamp still colours the words.** It reads the picture under them, as on any
-  slide. Until readability per frame (the plan's item 2), the cover is today's
-  band across the slide.
+  slide. Frame by frame, with a cover behind each frame's words, since 0064.
 - **Lenient decoding.** An unknown key is ignored, and a malformed value reads
   as absent, a block's `frame` included. An unknown `align` or `anchor` draws
   the default, and a frame that isn't an object keeps its place in the list. A
@@ -109,9 +108,8 @@ that doesn't know composition draws.
 
 ## What follows
 
-- **Readability is still the band.** One ink for the slide, and a cover the
-  full width of the slide behind each passage. Per-frame cover, a backing that
-  follows the words, and an ink the agent may name are the plan's item 2.
+- **Readability is per frame:** an ink and a cover for each frame's words,
+  and a backing, a rule and an ink the agent may name (0064).
 - **Type is the role's.** Weight, case, spacing and the heading scale are
   fixed until the plan's type tokens. A frame sets only where its words go and
   how large.

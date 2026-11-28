@@ -54,6 +54,11 @@ public struct LampPresentationSlideCanvas: View {
     /// that reports on what it drew. Called while the slide is drawn.
     public var reportsFrames: (([LampPresentationFrameFit]) -> Void)?
 
+    /// Told how each of a composed slide's frames set its words to be read:
+    /// its ink, its cover, and whether an ink its author named was used or
+    /// overruled (record 0064). Called while the slide is drawn.
+    public var reportsFrameTreatments: (([LampPresentationFrameTreatment]) -> Void)?
+
     /// Where the slide's author placed its words, when the slide is
     /// composed (`LampPresentationComposition`); nil leaves it to the layout.
     /// Worked out once, since every block asks.
@@ -61,7 +66,12 @@ public struct LampPresentationSlideCanvas: View {
 
     /// The colours chosen for the words over a picture, in place of the
     /// theme's own.
-    private var ink: Ink?
+    var ink: Ink?
+    /// A composed slide's colours frame by frame, by name, each chosen for
+    /// what lies under that frame's words alone (record 0064), and the
+    /// credit's at the slide's foot.
+    var frameInks: [String: Ink] = [:]
+    var creditInk: Ink?
 
     /// The presenter's step through a slide that reveals its content, and
     /// what that slide reveals. Nil everywhere else, which draws the whole
@@ -92,7 +102,7 @@ public struct LampPresentationSlideCanvas: View {
     /// units, which a floor would break on a small canvas.
     var exactType = false
 
-    private func measuring() -> Self {
+    func measuring() -> Self {
         var copy = self
         copy.isMeasuring = true
         return copy
@@ -133,7 +143,7 @@ public struct LampPresentationSlideCanvas: View {
         var closesPassage: Bool
     }
 
-    private struct Ink {
+    struct Ink {
         var text: Color
         var accent: Color
         var highlights: [String: Color]
@@ -145,7 +155,8 @@ public struct LampPresentationSlideCanvas: View {
         compact: Bool = false,
         assetURL: @escaping (LampPresentationBlock) -> URL? = { _ in nil },
         reportsBackdrop: ((LampPresentationBackdrop.Treatment) -> Void)? = nil,
-        reportsFrames: (([LampPresentationFrameFit]) -> Void)? = nil
+        reportsFrames: (([LampPresentationFrameFit]) -> Void)? = nil,
+        reportsFrameTreatments: (([LampPresentationFrameTreatment]) -> Void)? = nil
     ) {
         // A comparison's differences are drawn as emphasis, so they are
         // added here, once, for everything that draws from the slide.
@@ -156,6 +167,7 @@ public struct LampPresentationSlideCanvas: View {
         self.assetURL = assetURL
         self.reportsBackdrop = reportsBackdrop
         self.reportsFrames = reportsFrames
+        self.reportsFrameTreatments = reportsFrameTreatments
     }
 
     /// Resolves images against the library the deck was read from.
@@ -215,10 +227,10 @@ public struct LampPresentationSlideCanvas: View {
 
     /// The colours over a picture where there is one, else on the slide's own
     /// ground where it has one, else the theme's.
-    private var effectiveInk: Ink? { ink ?? groundInk }
+    var effectiveInk: Ink? { ink ?? groundInk }
 
     /// The words' colours on this slide's own ground.
-    private var groundInk: Ink? {
+    var groundInk: Ink? {
         guard let ground = slide.backgroundColor, let chosen = style.theme.ink(on: ground) else { return nil }
         return Ink(
             text: Color(lampDeckHex: chosen.text) ?? .white,
@@ -227,14 +239,14 @@ public struct LampPresentationSlideCanvas: View {
         )
     }
 
-    private var foreground: Color {
+    var foreground: Color {
         effectiveInk?.text ?? Color(lampDeckHex: style.theme.foregroundColor) ?? .white
     }
     var accent: Color {
         effectiveInk?.accent ?? Color(lampDeckHex: style.theme.accentColor) ?? .orange
     }
     /// The slide's own ground where it sets one, else the theme's.
-    private var background: Color {
+    var background: Color {
         slide.backgroundColor.flatMap { Color(lampDeckHex: $0) }
             ?? Color(lampDeckHex: style.theme.backgroundColor) ?? .black
     }
@@ -332,7 +344,7 @@ public struct LampPresentationSlideCanvas: View {
 
     /// Everything on the slide but the picture behind it.
     @ViewBuilder
-    private func page(unit: CGFloat) -> some View {
+    func page(unit: CGFloat) -> some View {
         if let composed {
             scaled(unit).composedPage(composed, unit: unit)
         } else {
@@ -368,7 +380,10 @@ public struct LampPresentationSlideCanvas: View {
     /// reading chose. Colour never changes layout, so the two agree.
     @ViewBuilder
     private func words(unit: CGFloat, over backdrop: URL?) -> some View {
-        if let backdrop {
+        if let composed {
+            // Frame by frame, each with its own ink and cover (record 0064).
+            composedWords(composed, unit: unit, over: backdrop)
+        } else if let backdrop {
             measuring().page(unit: unit)
                 .hidden()
                 .overlayPreferenceValue(LampSlideTextBounds.self) { bounds in
@@ -418,6 +433,15 @@ public struct LampPresentationSlideCanvas: View {
         } else {
             page(unit: unit)
         }
+    }
+
+    /// This canvas drawing the words of the frame `name` in the colours
+    /// chosen for them, or the credit's where `name` is nil.
+    func inked(frame name: String?) -> Self {
+        var copy = self
+        let chosen = if let name { frameInks[name] } else { creditInk }
+        if let chosen { copy.ink = chosen }
+        return copy
     }
 
     /// This canvas drawing its words in the colours `treatment` chose.
@@ -603,7 +627,7 @@ public struct LampPresentationSlideCanvas: View {
     }
 
     /// `rect` as a fraction of `size`, from its top left.
-    private static func fraction(_ rect: CGRect, of size: CGSize) -> CGRect {
+    static func fraction(_ rect: CGRect, of size: CGSize) -> CGRect {
         guard size.width > 0, size.height > 0 else { return .null }
         return CGRect(
             x: rect.minX / size.width,
@@ -666,7 +690,7 @@ public struct LampPresentationSlideCanvas: View {
     /// What this slide's layout will draw. The canvas renders the plan rather
     /// than reaching into `blocks`, so the validator's account of what a layout
     /// leaves out stays true of what actually happens here.
-    private var plan: LampPresentationSlidePlan { slide.plan }
+    var plan: LampPresentationSlidePlan { slide.plan }
 
     @ViewBuilder
     private func slideContent(unit: CGFloat) -> some View {
@@ -1214,19 +1238,19 @@ public struct LampPresentationSlideCanvas: View {
     private var imageBlock: LampPresentationBlock? { plan.image }
 
     /// How the picture behind the slide is shown: its focus and its tint.
-    private var backdropLook: LampPresentationAssetImageCache.BackdropLook {
+    var backdropLook: LampPresentationAssetImageCache.BackdropLook {
         .init(focus: plan.background?.focus, tint: plan.background?.tint, theme: style.theme)
     }
 
     /// The picture behind the slide, in its tint.
-    private func backdropPicture(at url: URL) -> Image? {
+    func backdropPicture(at url: URL) -> Image? {
         LampPresentationAssetImageCache.swiftUIImage(at: url, tint: plan.background?.tint, theme: style.theme)
     }
 
     /// `image` filling `size`, cropped around the picture's focus as the
     /// sampler crops it (`LampPresentationFocus.shown`), so the words are
     /// coloured for the part of the picture they are set over.
-    private func focusedFill(_ image: Image, at url: URL, size: CGSize, pictureSize: CGSize? = nil) -> some View {
+    func focusedFill(_ image: Image, at url: URL, size: CGSize, pictureSize: CGSize? = nil) -> some View {
         let picture = pictureSize ?? LampPresentationAssetImageCache.size(at: url) ?? size
         let shown = LampPresentationFocus.shown(
             in: picture,
@@ -1254,7 +1278,7 @@ public struct LampPresentationSlideCanvas: View {
     /// next (`LampPresentationImageMotion.driftViews`), for the treatment to
     /// judge as moments. Read so wherever the slide is drawn,
     /// still or not, so the words keep one colour.
-    private func sampled(_ regions: [CGRect], over url: URL, in size: CGSize) -> [CGRect] {
+    func sampled(_ regions: [CGRect], over url: URL, in size: CGSize) -> [CGRect] {
         guard plan.background?.motion == .drift,
               let picture = LampPresentationAssetImageCache.size(at: url) else { return regions }
         let anchor = LampPresentationImageMotion.driftAnchor(
@@ -1319,7 +1343,7 @@ public struct LampPresentationSlideCanvas: View {
 
     /// The playback drawing `block`'s picture, if it is the one playing: its
     /// clip from a file, else its looping video.
-    private func playback(of block: LampPresentationBlock?) -> LampPresentationVideoPlayback? {
+    func playback(of block: LampPresentationBlock?) -> LampPresentationVideoPlayback? {
         guard let block else { return nil }
         if let clip = clipToPlay, clip.blockID == block.id {
             return clipReached ? clipPlayback : nil
@@ -1341,7 +1365,7 @@ public struct LampPresentationSlideCanvas: View {
 
     /// Whether the picture behind the slide streams a clip, which no blur of
     /// Lamp's can soften behind the words.
-    private var backgroundStreams: Bool {
+    var backgroundStreams: Bool {
         guard let clip = clipToPlay, clip.blockID == plan.background?.id else { return false }
         if case .streamed = clip.origin { return true }
         return false
@@ -1940,6 +1964,9 @@ struct LampSlideTextBound {
     var isShown: Bool
     /// The frame the words are cut to, on a composed slide.
     var clip: Anchor<CGRect>? = nil
+    /// The name of that frame, whose ink and cover the words take (record
+    /// 0064).
+    var frame: String? = nil
 }
 
 extension Color {
