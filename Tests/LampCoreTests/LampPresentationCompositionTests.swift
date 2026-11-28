@@ -254,6 +254,10 @@ struct LampPresentationCompositionTests {
         let slide = try JSONDecoder().decode(LampPresentationSlide.self, from: Data(json.utf8))
         #expect(slide.blocks[0].$frame.isUnreadable)
         #expect(!slide.removingArrangement().blocks[0].$frame.isUnreadable)
+        // Named afresh, it is read as named.
+        var repaired = slide
+        repaired.blocks[0].frame = "main"
+        #expect(!repaired.blocks[0].$frame.isUnreadable)
     }
 
     /// Round 8's: a clip only on a side picture, which the arranged slide

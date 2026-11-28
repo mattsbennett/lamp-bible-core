@@ -121,6 +121,12 @@ that doesn't know composition draws.
   is behind it, Add Chart is unavailable, and a side picture or chart already
   there is said not to be shown. Frame outlines and a Frame menu are the
   plan's item 7.
+- **Left, an edge case: a credit long enough to run off the slide.** The
+  credit of the picture behind an arranged slide is drawn outside its frames,
+  so their fit doesn't measure it, and `render_deck` judges an arranged slide
+  cut off by its frames alone (a frame may stand at the slide's edge). It
+  takes a credit of many lines; the drawing shows it. Raised by Codex as a P3
+  in its tenth round.
 - **Left: on a shipped phone, a caption framed over a picture behind the
   slide** is drawn as that picture's credit, at its foot, since the layout
   takes it so. `render_deck`'s `plain` shows it.

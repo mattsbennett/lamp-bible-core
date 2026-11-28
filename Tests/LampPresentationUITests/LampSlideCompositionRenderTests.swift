@@ -186,6 +186,17 @@ struct LampSlideCompositionRenderTests {
         #expect(LampPresentationSlideCanvas.widestWord(of: placed(marked), at: 48, theme: theme)
             == LampPresentationSlideCanvas.widestWord(of: placed(plain), at: 48, theme: theme))
 
+        // A line breaks after a hyphen, so each half is a word of its own.
+        let hyphened = LampPresentationSlideCanvas.widestWord(of: placed(.init(kind: .body, text: "God-given")), at: 48, theme: theme)
+        let whole = LampPresentationSlideCanvas.widestWord(of: placed(.init(kind: .body, text: "Godgiven")), at: 48, theme: theme)
+        #expect(hyphened < whole * 0.8)
+        // Each row's marker with its own words: a long first word beside
+        // "1." and a short tenth beside "10." are not added together.
+        let rows = ["unsearchable"] + Array(repeating: "a", count: 9)
+        let list = placed(.init(kind: .body, text: rows.joined(separator: "\n"), listStyle: .ordered))
+        let firstRow = placed(.init(kind: .body, text: "unsearchable", listStyle: .ordered))
+        #expect(LampPresentationSlideCanvas.widestWord(of: list, at: 48, theme: theme)
+            == LampPresentationSlideCanvas.widestWord(of: firstRow, at: 48, theme: theme))
         let two = placed(.init(kind: .body, text: "a\nb", listStyle: .ordered))
         let ten = placed(.init(kind: .body, text: (1...10).map { _ in "a" }.joined(separator: "\n"), listStyle: .ordered))
         #expect(LampPresentationSlideCanvas.widestWord(of: ten, at: 48, theme: theme)

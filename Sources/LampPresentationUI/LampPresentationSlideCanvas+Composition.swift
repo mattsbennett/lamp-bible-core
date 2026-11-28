@@ -165,20 +165,21 @@ extension LampPresentationSlideCanvas {
             let face = heading && theme.headingTypeface?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
                 ? theme.headingTypeface : theme.typeface
             let items = block.listItemRuns
-            // A list's marker before its words: at least the room the canvas
-            // keeps for it (`listRows`), and as wide as its widest number.
-            var marker = 0.0
+            // A list: each row's marker before that row's words, the marker
+            // at least the room the canvas keeps for it (`listRows`) and as
+            // wide as its own number.
             if block.kind == .body, let style = block.listStyle, !items.isEmpty {
-                let widest = style == .ordered ? "\(items.count)." : "•"
-                let measured = LampFrameWordWidths.widest(
-                    of: [.init(text: widest, mark: nil)], family: face, bold: false
-                )
-                marker = role * (max(style == .ordered ? 1.05 : 0.55, measured) + 0.28)
+                return items.enumerated().map { index, row in
+                    let number = style == .ordered ? "\(index + 1)." : "•"
+                    let measured = LampFrameWordWidths.widest(of: [.init(text: number, mark: nil)], family: face, bold: false)
+                    let marker = max(style == .ordered ? 1.05 : 0.55, measured) + 0.28
+                    return role * (marker + LampFrameWordWidths.widest(of: row, family: face, bold: false))
+                }.max() ?? 0
             }
             // The runs the frame draws: with the quotation marks and
             // ellipses Lamp adds, and bold only where they are.
             let runs = block.drawnRuns(on: placed.layout)
-            return marker + role * LampFrameWordWidths.widest(of: runs, family: face, bold: block.kind == .title)
+            return role * LampFrameWordWidths.widest(of: runs, family: face, bold: block.kind == .title)
         }.max() ?? 0
     }
 
@@ -315,6 +316,9 @@ struct LampFrameFitProbes: PreferenceKey {
 /// Chinese or Japanese character, where a line may break, and a letter is
 /// bold where its run is marked or `bold` says.
 enum LampFrameWordWidths {
+    /// Where a line may break after the letter: a hyphen, a dash, a slash.
+    static let breaksAfter: Set<Character> = ["-", "\u{2010}", "\u{2013}", "\u{2014}", "/"]
+
     private static let lock = NSLock()
     nonisolated(unsafe) private static var widths: [String: Double] = [:]
 
@@ -337,6 +341,15 @@ enum LampFrameWordWidths {
         for run in runs {
             for character in run.text {
                 if character.isWhitespace || character.isNewline {
+                    end()
+                } else if Self.breaksAfter.contains(character) {
+                    // A line may break after a hyphen or a dash, so the
+                    // word ends with it.
+                    if let last = current.last, last.mark == run.mark {
+                        current[current.count - 1].text.append(character)
+                    } else {
+                        current.append(.init(text: String(character), mark: run.mark))
+                    }
                     end()
                 } else if character.unicodeScalars.contains(where: LampPresentationTextMeasure.breaksAround) {
                     end()

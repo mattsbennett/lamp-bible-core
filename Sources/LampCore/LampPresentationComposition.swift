@@ -222,7 +222,10 @@ public struct LampPresentationFrame: Codable, Equatable, Sendable {
 /// so the validator can say so (record 0057).
 @propertyWrapper
 public struct LampPresentationFrameName: Codable, Equatable, Sendable {
-    public var wrappedValue: String?
+    /// Set anew, it is a name or none, never unreadable.
+    public var wrappedValue: String? {
+        didSet { isUnreadable = false }
+    }
     /// Whether the deck gave something other than a name here.
     public var isUnreadable: Bool
 
