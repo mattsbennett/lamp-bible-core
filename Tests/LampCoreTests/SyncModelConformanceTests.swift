@@ -1135,13 +1135,26 @@ struct SyncModelConformanceTests {
         }
     }
 
+    /// The same revision spelled another way is the same work; a new one
+    /// is not.
+    @Test func probeWorkIsSpelledOnce() {
+        let recorded = ["Translations/a.lamp": "\"r1\""]
+        let quoted = LampSyncFilePlan.probeWork(listing: ["Translations/a.lamp": "\"r2\""], recorded: recorded)
+        let weak = LampSyncFilePlan.probeWork(listing: ["Translations/a.lamp": "W/\"r2\""], recorded: recorded)
+        let newer = LampSyncFilePlan.probeWork(listing: ["Translations/a.lamp": "\"r3\""], recorded: recorded)
+        #expect(quoted == weak)
+        #expect(quoted != newer)
+    }
+
     /// Whether a probe starts a pass, by whether it has work and whether it
     /// is the work last acted on.
     @Test func probeStartsAPass() throws {
         try conform("probeStartsAPass") { f in
             let work: [String: String?] = f[0] == "true" ? [:] : ["Translations/a.lamp": nil]
             let actedOn: [String: String?]? = f[1] == "true" ? work : ["Translations/b.lamp": "\"r1\""]
-            return String(LampSyncFilePlan.probeStartsAPass(work: work, actedOn: actedOn)) == f[2]
+            return String(LampSyncFilePlan.probeStartsAPass(
+                work: work, actedOn: actedOn, actedLongAgo: f[2] == "true"
+            )) == f[3]
         }
     }
 

@@ -32,14 +32,36 @@ differs from the work last acted on.
   - a file dropped in, replaced or removed by hand;
   - a marked file returning, at any revision;
   - any change to the work itself.
+- **What starts a pass again for the same work:**
+  - a pass started for it that did not run, which forgets it;
+  - 30 minutes passing (`probeRetryInterval`). A pass that ran can still
+    leave work unsettled, such as a download that failed while the rest of
+    the pass went through. The old probe retried such work only because
+    this Mac's own uploads happened to move the listing.
+- **Revisions are held in one spelling**, so `"r2"` and `W/"r2"` are the
+  same work.
 - **Proved in the model:**
   - an own upload listed at its recorded revision is never work;
   - a recorded file gone is always work;
   - unacted work always starts a pass;
-  - the work last acted on, unchanged, never does.
+  - the work last acted on, unchanged and recent, never does;
+  - work left unsettled is tried again once it has waited.
 
 ## Rejected
 
 - **Ignoring marked files in the probe altogether.** One coming back at the
   exact revision recorded here must still be looked at, and no comparison of
   revisions sees that.
+
+## Review
+
+Codex's first review of this found the following.
+
+- **P2: work a pass did not settle was never tried again.** The retry
+  above answers it.
+- **P3: a file returning a second time at the same revision.** The retry
+  settles it within 30 minutes.
+- **P3: ETag spellings.** They are now held in one spelling.
+- **P3: the Mac test could pass for the wrong reason.** It now detects a
+  pass by its bundle read, which only a pass makes, and brings back a valid
+  file.

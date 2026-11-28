@@ -3667,8 +3667,10 @@ those two together started a pass after every burst of writing. -/
 def probeWorkHolds (listed recorded : Option Nat) (lookAgain : Bool) : Bool :=
   lookAgain || listed != recorded
 
-def probeStartsAPass (workEmpty sameAsActedOn : Bool) : Bool :=
-  !workEmpty && !sameAsActedOn
+-- Work acted on that the pass did not settle is tried again once it has
+-- waited long enough: neither lost for good nor chased on every probe.
+def probeStartsAPass (workEmpty sameAsActedOn actedLongAgo : Bool) : Bool :=
+  !workEmpty && (!sameAsActedOn || actedLongAgo)
 
 -- This client's own upload, listed at the revision it recorded, is no work.
 theorem anOwnUploadIsNoWork (r : Nat) : probeWorkHolds (some r) (some r) false = false := by
@@ -3680,14 +3682,18 @@ theorem aRecordedFileGoneIsWork (r : Nat) (lookAgain : Bool) :
   cases lookAgain <;> simp [probeWorkHolds]
 
 -- Work not yet acted on always starts a pass;
-theorem unactedWorkStartsAPass : probeStartsAPass false false = true := rfl
+theorem unactedWorkStartsAPass (longAgo : Bool) : probeStartsAPass false false longAgo = true := by
+  cases longAgo <;> rfl
 
--- the work last acted on, unchanged, never does, nor does no work.
-theorem actedOnWorkStartsNoPass (workEmpty : Bool) : probeStartsAPass workEmpty true = false := by
+-- the work last acted on, unchanged and recent, never does, nor does no work;
+theorem actedOnWorkStartsNoPass (workEmpty : Bool) : probeStartsAPass workEmpty true false = false := by
   cases workEmpty <;> rfl
 
-theorem noWorkStartsNoPass (same : Bool) : probeStartsAPass true same = false := by
-  cases same <;> rfl
+theorem noWorkStartsNoPass (same longAgo : Bool) : probeStartsAPass true same longAgo = false := by
+  cases same <;> cases longAgo <;> rfl
+
+-- and work left unsettled is tried again once it has waited.
+theorem unsettledWorkIsTriedAgain : probeStartsAPass false true true = true := rfl
 
 -- Unasked, an upload not shown back is sent "if absent" on every pass, and
 -- refused, since it is there;
@@ -6307,8 +6313,10 @@ def probeEntryName : ProbeEntry → String
            toString lookAgain, toString (probeWorkHolds listed recorded lookAgain)]
   for workEmpty in [false, true] do
     for same in [false, true] do
-      IO.println <| conformanceLine "probeStartsAPass"
-        [toString workEmpty, toString same, toString (probeStartsAPass workEmpty same)]
+      for longAgo in [false, true] do
+        IO.println <| conformanceLine "probeStartsAPass"
+          [toString workEmpty, toString same, toString longAgo,
+           toString (probeStartsAPass workEmpty same longAgo)]
 
 #eval show IO Unit from do
   for listedKind in [false, true] do

@@ -432,10 +432,24 @@ extension LampSyncFilePlan {
     ) -> [String: String?] {
         var work: [String: String?] = [:]
         for path in remoteChanges(listing: listing, recorded: recorded).union(lookAgain) {
-            work[path] = .some(listing[path])
+            // In one spelling: a server can give the same revision quoted,
+            // bare or weak, which is no new work.
+            work[path] = .some(listing[path].map(spelledOnce))
         }
         return work
     }
+
+    private static func spelledOnce(_ revision: String) -> String {
+        var token = Substring(revision)
+        if token.hasPrefix("W/") { token = token.dropFirst(2) }
+        while token.first == "\"" { token = token.dropFirst() }
+        while token.last == "\"" { token = token.dropLast() }
+        return String(token)
+    }
+
+    /// How long work a pass was started for, and did not settle, waits
+    /// before a probe starts another pass for it.
+    public static let probeRetryInterval: Double = 30 * 60
 
     /// Whether a probe starts a pass: work it has not already acted on.
     ///
@@ -446,11 +460,17 @@ extension LampSyncFilePlan {
     /// Remembering the listing, such a library started a pass, and a refresh
     /// of the whole library, every time the writer paused (owner,
     /// 2026-11-28). (`Verification/SyncMerge.lean`: `probeStartsAPass`.)
+    ///
+    /// Work acted on that a pass did not settle — a download that failed in
+    /// a pass that otherwise went through — is tried again once it has
+    /// waited `probeRetryInterval`, so it is neither lost for good nor
+    /// chased on every probe.
     public static func probeStartsAPass(
         work: [String: String?],
-        actedOn: [String: String?]?
+        actedOn: [String: String?]?,
+        actedLongAgo: Bool = false
     ) -> Bool {
-        !work.isEmpty && work != actedOn
+        !work.isEmpty && (work != actedOn || actedLongAgo)
     }
 }
 

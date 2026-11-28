@@ -473,6 +473,7 @@
         "unactedWorkStartsAPass",
         "actedOnWorkStartsNoPass",
         "noWorkStartsNoPass",
+        "unsettledWorkIsTriedAgain",
         "changeAction",
         "changeActionNeverDeletes",
         "deletingNeedsATombstone",
