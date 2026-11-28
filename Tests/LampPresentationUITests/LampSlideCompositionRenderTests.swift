@@ -145,9 +145,17 @@ struct LampSlideCompositionRenderTests {
             frame: .init(name: "list", x: 0, y: 0, width: 0.1, height: 0.56, size: 160),
             blocks: [.init(kind: .body, text: "Go", listStyle: .ordered)]
         )
-        let sizes = LampPresentationSlideCanvas.sizes(for: list, across: 160)
+        let theme = LampPresentationTheme.lampDark
+        let sizes = LampPresentationSlideCanvas.sizes(for: list, across: 160, theme: theme)
         #expect(sizes.first.map { $0 < 160 } == true)
-        #expect(sizes.allSatisfy { LampPresentationSlideCanvas.widestWord(of: list, at: $0) <= 160 })
+        #expect(sizes.allSatisfy { LampPresentationSlideCanvas.widestWord(of: list, at: $0, theme: theme) <= 160 })
+        // Measured, not guessed: a short word fits a frame a little wider
+        // than it at the smallest size, which a half-em a letter did not.
+        let still = LampPresentationComposedPlan.Placed(
+            frame: .init(name: "still", x: 0, y: 0, width: 0.03, height: 0.5),
+            blocks: [.init(kind: .body, text: "still")]
+        )
+        #expect(LampPresentationSlideCanvas.widestWord(of: still, at: 14, theme: theme) < 32)
 
         let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
             .init(kind: .body, text: "Unsearchable", frame: "narrow"),

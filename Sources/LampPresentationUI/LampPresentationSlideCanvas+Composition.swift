@@ -1,3 +1,4 @@
+import Foundation
 import LampCore
 import SwiftUI
 
@@ -65,7 +66,7 @@ extension LampPresentationSlideCanvas {
             // placed against; within it, the words keep that direction.
             .environment(\.layoutDirection, .leftToRight)
             .overlayPreferenceValue(LampFrameFitProbes.self) { probes in
-                let _ = reportsFrames?(Self.fits(from: probes, in: composed, across: width / unit))
+                let _ = reportsFrames?(Self.fits(from: probes, in: composed, across: width / unit, theme: style.theme))
                 Color.clear
             }
             .overlay(alignment: .bottomTrailing) {
@@ -85,7 +86,7 @@ extension LampPresentationSlideCanvas {
     /// fits, the smallest is drawn and cut at the frame (`fit(of:)`).
     private func framed(_ placed: LampPresentationComposedPlan.Placed, unit: CGFloat, across: CGFloat) -> some View {
         ViewThatFits(in: .vertical) {
-            ForEach(Self.sizes(for: placed, across: across), id: \.self) { size in
+            ForEach(Self.sizes(for: placed, across: across, theme: style.theme), id: \.self) { size in
                 framedBlocks(placed, size: CGFloat(size), unit: unit)
             }
         }
@@ -120,7 +121,7 @@ extension LampPresentationSlideCanvas {
         height: CGFloat
     ) -> some View {
         ZStack(alignment: .topLeading) {
-            ForEach(Self.sizes(for: placed, across: width / unit), id: \.self) { size in
+            ForEach(Self.sizes(for: placed, across: width / unit, theme: style.theme), id: \.self) { size in
                 framedBlocks(placed, size: CGFloat(size), unit: unit)
                     .frame(width: width, alignment: .topLeading)
                     .background {
@@ -143,22 +144,31 @@ extension LampPresentationSlideCanvas {
     /// which its widest word, and a list's marker, fit across it, which
     /// `ViewThatFits` judging height alone can't see; and the smallest
     /// always, so the frame draws something.
-    static func sizes(for placed: LampPresentationComposedPlan.Placed, across: CGFloat) -> [Double] {
+    static func sizes(
+        for placed: LampPresentationComposedPlan.Placed, across: CGFloat, theme: LampPresentationTheme
+    ) -> [Double] {
         let all = placed.frame.steppedSizes
-        let fitting = all.filter { widestWord(of: placed, at: $0) <= Double(across) }
+        let fitting = all.filter { widestWord(of: placed, at: $0, theme: theme) <= Double(across) }
         return fitting.isEmpty ? Array(all.suffix(1)) : fitting
     }
 
-    /// About how wide, in design units, the frame's widest unbroken word is
-    /// drawn with its prose at `size`, a list's marker before it: by the
-    /// half-em a letter takes, as a timeline's columns are sized.
-    static func widestWord(of placed: LampPresentationComposedPlan.Placed, at size: Double) -> Double {
+    /// How wide, in design units, the frame's widest unbroken word is drawn
+    /// with its prose at `size`, a list's marker before it: each word
+    /// measured in the face it is set in, bold where a title is or emphasis
+    /// may make it (`LampFrameWordWidths`).
+    static func widestWord(
+        of placed: LampPresentationComposedPlan.Placed, at size: Double, theme: LampPresentationTheme
+    ) -> Double {
         placed.blocks.map { block in
             let role = Double(roleSize(of: block.kind, at: CGFloat(size)))
             let marker = block.kind == .body && block.listStyle != nil && !block.listItemRuns.isEmpty
                 ? role * ((block.listStyle == .ordered ? 1.05 : 0.55) + 0.28)
                 : 0
-            return marker + 0.52 * role * Double(LampPresentationTextMeasure.longestUnbreakable(block.text))
+            let heading = block.kind == .title || block.kind == .subtitle
+            let face = heading && theme.headingTypeface?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                ? theme.headingTypeface : theme.typeface
+            let bold = block.kind == .title || !(block.emphasis ?? []).isEmpty
+            return marker + role * LampFrameWordWidths.widest(in: block.text, family: face, bold: bold)
         }.max() ?? 0
     }
 
@@ -177,7 +187,8 @@ extension LampPresentationSlideCanvas {
     /// largest that fits, or the smallest, which then overflows, as it does
     /// where a word is wider than the frame even at the smallest.
     static func fits(
-        from probes: [LampFrameFitProbes.Probe], in composed: LampPresentationComposedPlan, across slideWidth: CGFloat
+        from probes: [LampFrameFitProbes.Probe], in composed: LampPresentationComposedPlan, across slideWidth: CGFloat,
+        theme: LampPresentationTheme
     ) -> [LampPresentationFrameFit] {
         composed.frames.compactMap { placed in
             // A frame with no words has nothing to fit.
@@ -186,7 +197,7 @@ extension LampPresentationSlideCanvas {
             guard !measured.isEmpty else { return nil }
             let across = Double(slideWidth) * (placed.frame.width ?? 0)
             if let fitting = measured.filter(\.fits).map(\.size).max(),
-               widestWord(of: placed, at: fitting) <= across {
+               widestWord(of: placed, at: fitting, theme: theme) <= across {
                 return .init(name: placed.id, size: fitting, overflows: false)
             }
             return .init(name: placed.id, size: measured.map(\.size).min() ?? 0, overflows: true)
@@ -284,5 +295,35 @@ struct LampFrameFitProbes: PreferenceKey {
 
     static func reduce(value: inout [Probe], nextValue: () -> [Probe]) {
         value.append(contentsOf: nextValue())
+    }
+}
+
+/// The width of a passage's widest unbroken word, per point of type, in a
+/// face: measured once with CoreText (`LampPresentationTextMeasure`) and
+/// kept, since a frame asks of every size it might set its words at.
+enum LampFrameWordWidths {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var widths: [String: Double] = [:]
+
+    static func widest(in text: String, family: String?, bold: Bool) -> Double {
+        let key = "\(family ?? "")\u{1}\(bold)\u{1}\(text)"
+        lock.lock()
+        if let known = widths[key] {
+            lock.unlock()
+            return known
+        }
+        lock.unlock()
+        let reference: CGFloat = 100
+        let widest = Set(text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).map(String.init))
+            .map { word in
+                Double(LampPresentationTextMeasure.size(word, family: family, size: reference, bold: bold, floor: 0).width)
+                    / Double(reference)
+            }
+            .max() ?? 0
+        lock.lock()
+        if widths.count > 4_096 { widths.removeAll() }
+        widths[key] = widest
+        lock.unlock()
+        return widest
     }
 }

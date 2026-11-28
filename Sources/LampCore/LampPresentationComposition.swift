@@ -177,10 +177,12 @@ public struct LampPresentationFrame: Codable, Equatable, Sendable {
             && width > 0 && width <= 1 && height > 0 && height <= 1
     }
 
-    /// Lying wholly on the slide, give or take rounding.
+    /// Lying wholly on the slide, give or take rounding at its far edges:
+    /// starting inside it, so one at its very edge doesn't stand in for a
+    /// composition while drawing nothing.
     public var liesOnSlide: Bool {
         guard hasValidGeometry, let x, let y, let width, let height else { return false }
-        return x + width <= 1 + Self.tolerance && y + height <= 1 + Self.tolerance
+        return x < 1 && y < 1 && x + width <= 1 + Self.tolerance && y + height <= 1 + Self.tolerance
     }
 
     public var isDrawable: Bool { trimmedName != nil && liesOnSlide }
