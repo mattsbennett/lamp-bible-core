@@ -148,6 +148,23 @@ struct LampPresentationCompositionTests {
         #expect(state.shownRevealStep == 0)
     }
 
+    /// A remote is told a composed slide's clip is paused or playing only
+    /// once the clip plays, so it offers no Pause before the presenter takes
+    /// one.
+    @Test func aRemoteIsToldOfAComposedClipOnlyOnceItPlays() {
+        var slide = Self.composed([
+            .init(id: "bg", kind: .image, assetPath: "Assets/a.jpg", placement: .background,
+                  clip: .init(source: "Assets/a.mp4", starts: .click)),
+            .init(id: "p", kind: .body, text: "Words", frame: "f"),
+        ], frames: [Self.frame("f")])
+        slide.reveal = .stepwise
+        let plays = slide.revealPlan.stepCount
+        #expect(LampPresentationRemoteState.clipPaused(for: slide, at: 0, paused: false) == nil)
+        #expect(LampPresentationRemoteState.clipPaused(for: slide, at: plays, paused: true) == true)
+        let plain = LampPresentationSlide(layout: .image, blocks: [slide.blocks[0]])
+        #expect(LampPresentationRemoteState.clipPaused(for: plain, at: 0, paused: false) == false)
+    }
+
     @Test func aMissingPictureTheCompositionLeavesOutIsSaidToBeLeftOut() {
         let slide = Self.composed([
             .init(kind: .image, assetPath: "Assets/side.jpg", altText: "Side"),

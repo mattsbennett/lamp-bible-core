@@ -137,6 +137,24 @@ struct LampSlideCompositionRenderTests {
         #expect(leftToRight.inside == 0 && leftToRight.outside > 100)
     }
 
+    /// A frame is fitted across as well as down: a list whose marker and
+    /// word are wider than the frame at its own size is set smaller, and a
+    /// word too wide for it even at the smallest is said to overrun it.
+    @Test func aFrameFitsItsWidestWordAcross() throws {
+        let list = LampPresentationComposedPlan.Placed(
+            frame: .init(name: "list", x: 0, y: 0, width: 0.1, height: 0.56, size: 160),
+            blocks: [.init(kind: .body, text: "Go", listStyle: .ordered)]
+        )
+        let sizes = LampPresentationSlideCanvas.sizes(for: list, across: 160)
+        #expect(sizes.first.map { $0 < 160 } == true)
+        #expect(sizes.allSatisfy { LampPresentationSlideCanvas.widestWord(of: list, at: $0) <= 160 })
+
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
+            .init(kind: .body, text: "Unsearchable", frame: "narrow"),
+        ], composition: .init(frames: [.init(name: "narrow", x: 0.1, y: 0.1, width: 0.02, height: 0.8)]))
+        #expect(try drawing(slide).overflowing == ["narrow"])
+    }
+
     @Test func aFrameWithNoWordsReportsNoFit() throws {
         let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [.init(kind: .title, text: "Grace", frame: "full")], composition: .init(frames: [
             .init(name: "full", x: 0.1, y: 0.1, width: 0.5, height: 0.3),

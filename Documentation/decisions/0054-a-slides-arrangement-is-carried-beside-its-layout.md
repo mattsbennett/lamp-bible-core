@@ -78,8 +78,10 @@ that doesn't know composition draws.
   reveals as the composition does, and is otherwise the layout's last step.
   A remote that draws only the layout (every shipped phone) therefore shows
   the slide whole, and keeps its clip's controls, rather than showing a step
-  of a different plan. A remote that draws composition shows
-  `shownRevealStep`; the iOS remote's adopting it is the iOS session's.
+  of a different plan. Its clip is told paused or playing only once the
+  composed slide plays it, so no Pause is offered before the presenter takes
+  one. A remote that draws composition shows `shownRevealStep`; the iOS
+  remote's adopting it is the iOS session's.
 
 ## What follows
 
@@ -103,7 +105,8 @@ that doesn't know composition draws.
   for the picture behind it alone. Slide Studio adds a new picture or video to
   a composed slide behind it, where it is seen; a still added where a still
   is already drawn takes its place, on any slide, with its own description,
-  and Studio shows the author the old picture's credit to check. A missing
+  and Studio shows the author the old picture's credit to check, as it does
+  when a video or clip takes a picture's place. A missing
   file the composed slide leaves out is said to matter only where the layout
   draws the picture.
 - **Left, an edge case: a still added behind a slide whose picture plays a
@@ -121,11 +124,16 @@ that doesn't know composition draws.
   kept: leading is the right, right to left, and a list's markers stand there.
 - **Words a frame cuts off are not read under** when Lamp chooses their colour
   and cover.
-- **Left, an edge case: a frame narrower than one word at the smallest size.**
-  A frame is fitted by height alone, so a word wider than the whole frame has
-  its letters cut, and the frame isn't named. It takes a frame a word wide or
-  less, such as a width of 0.001; the drawing shows it. Raised by Codex as a P2
-  in its second round, against core and the Mac alike.
+- **Fitted across as well as down.** `ViewThatFits` judges height alone, so a
+  frame offers it only the sizes at which its widest word, and a list's
+  marker, fit across (by the half-em a letter takes, as a timeline's columns
+  are sized). A word wider than the frame even at the smallest is cut, and
+  the frame said to overrun. Raised by Codex in its second round and again,
+  with a list's marker, in its seventh.
+- **Left, an edge case: the half-em is an estimate.** A word of wide letters
+  can still be a little wider than its frame at the size chosen and lose its
+  last letter's edge to the frame. It takes a frame within a few letters of
+  its widest word; the drawing shows it.
 - **Not this change's:** the deck skill's Python validator has never said, as
   Swift does, that a `stepwise` slide with one part arrives whole. Codex
   raised it for a composed slide in its third round (P3); it is the same for

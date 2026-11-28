@@ -26,7 +26,7 @@ extension LampPresentationSlideCanvas {
                 ForEach(composed.frames) { placed in
                     if let x = placed.frame.x, let y = placed.frame.y,
                        let frameWidth = placed.frame.width, let frameHeight = placed.frame.height {
-                        framed(placed, unit: unit)
+                        framed(placed, unit: unit, across: frameWidth * width / unit)
                             .frame(
                                 width: frameWidth * width,
                                 height: frameHeight * height,
@@ -65,7 +65,7 @@ extension LampPresentationSlideCanvas {
             // placed against; within it, the words keep that direction.
             .environment(\.layoutDirection, .leftToRight)
             .overlayPreferenceValue(LampFrameFitProbes.self) { probes in
-                let _ = reportsFrames?(Self.fits(from: probes, in: composed))
+                let _ = reportsFrames?(Self.fits(from: probes, in: composed, across: width / unit))
                 Color.clear
             }
             .overlay(alignment: .bottomTrailing) {
@@ -83,9 +83,9 @@ extension LampPresentationSlideCanvas {
     /// One frame's blocks at the largest of its sizes that fits it, every
     /// block at that one step so the frame reads as one passage. Where none
     /// fits, the smallest is drawn and cut at the frame (`fit(of:)`).
-    private func framed(_ placed: LampPresentationComposedPlan.Placed, unit: CGFloat) -> some View {
+    private func framed(_ placed: LampPresentationComposedPlan.Placed, unit: CGFloat, across: CGFloat) -> some View {
         ViewThatFits(in: .vertical) {
-            ForEach(placed.frame.steppedSizes, id: \.self) { size in
+            ForEach(Self.sizes(for: placed, across: across), id: \.self) { size in
                 framedBlocks(placed, size: CGFloat(size), unit: unit)
             }
         }
@@ -120,7 +120,7 @@ extension LampPresentationSlideCanvas {
         height: CGFloat
     ) -> some View {
         ZStack(alignment: .topLeading) {
-            ForEach(placed.frame.steppedSizes, id: \.self) { size in
+            ForEach(Self.sizes(for: placed, across: width / unit), id: \.self) { size in
                 framedBlocks(placed, size: CGFloat(size), unit: unit)
                     .frame(width: width, alignment: .topLeading)
                     .background {
@@ -139,17 +139,54 @@ extension LampPresentationSlideCanvas {
         .transformPreference(LampSlideTextBounds.self) { $0.removeAll() }
     }
 
+    /// The sizes a frame may set its words at, largest first: those at
+    /// which its widest word, and a list's marker, fit across it, which
+    /// `ViewThatFits` judging height alone can't see; and the smallest
+    /// always, so the frame draws something.
+    static func sizes(for placed: LampPresentationComposedPlan.Placed, across: CGFloat) -> [Double] {
+        let all = placed.frame.steppedSizes
+        let fitting = all.filter { widestWord(of: placed, at: $0) <= Double(across) }
+        return fitting.isEmpty ? Array(all.suffix(1)) : fitting
+    }
+
+    /// About how wide, in design units, the frame's widest unbroken word is
+    /// drawn with its prose at `size`, a list's marker before it: by the
+    /// half-em a letter takes, as a timeline's columns are sized.
+    static func widestWord(of placed: LampPresentationComposedPlan.Placed, at size: Double) -> Double {
+        placed.blocks.map { block in
+            let role = Double(roleSize(of: block.kind, at: CGFloat(size)))
+            let marker = block.kind == .body && block.listStyle != nil && !block.listItemRuns.isEmpty
+                ? role * ((block.listStyle == .ordered ? 1.05 : 0.55) + 0.28)
+                : 0
+            return marker + 0.52 * role * Double(LampPresentationTextMeasure.longestUnbreakable(block.text))
+        }.max() ?? 0
+    }
+
+    /// A block's type size at the frame's prose `size`: a title larger, a
+    /// citation following it as everywhere else, a caption smaller.
+    static func roleSize(of kind: LampPresentationBlockKind, at size: CGFloat) -> CGFloat {
+        switch kind {
+        case .title: size * LampPresentationComposition.headingScale
+        case .citation: citationSize(beside: size)
+        case .caption: max(size * 0.6, 14)
+        default: size
+        }
+    }
+
     /// Each drawn frame's fit, from what was measured of its sizes: the
-    /// largest that fits, or the smallest, which then overflows.
+    /// largest that fits, or the smallest, which then overflows, as it does
+    /// where a word is wider than the frame even at the smallest.
     static func fits(
-        from probes: [LampFrameFitProbes.Probe], in composed: LampPresentationComposedPlan
+        from probes: [LampFrameFitProbes.Probe], in composed: LampPresentationComposedPlan, across slideWidth: CGFloat
     ) -> [LampPresentationFrameFit] {
         composed.frames.compactMap { placed in
             // A frame with no words has nothing to fit.
             guard !placed.blocks.isEmpty else { return nil }
             let measured = probes.filter { $0.name == placed.id }
             guard !measured.isEmpty else { return nil }
-            if let fitting = measured.filter(\.fits).map(\.size).max() {
+            let across = Double(slideWidth) * (placed.frame.width ?? 0)
+            if let fitting = measured.filter(\.fits).map(\.size).max(),
+               widestWord(of: placed, at: fitting) <= across {
                 return .init(name: placed.id, size: fitting, overflows: false)
             }
             return .init(name: placed.id, size: measured.map(\.size).min() ?? 0, overflows: true)
@@ -165,16 +202,15 @@ extension LampPresentationSlideCanvas {
         unit: CGFloat,
         align: LampPresentationFrame.Align
     ) -> some View {
-        let role: (size: CGFloat, weight: Font.Weight, accented: Bool) = switch block.kind {
-        case .title: (size * LampPresentationComposition.headingScale, .bold, false)
-        case .subtitle: (size, .regular, true)
-        case .citation: (Self.citationSize(beside: size), .medium, true)
-        case .caption: (max(size * 0.6, 14), .regular, false)
-        default: (size, .regular, false)
+        let role: (weight: Font.Weight, accented: Bool) = switch block.kind {
+        case .title: (.bold, false)
+        case .subtitle: (.regular, true)
+        case .citation: (.medium, true)
+        default: (.regular, false)
         }
         return slideBlockText(
             block,
-            size: role.size * unit,
+            size: Self.roleSize(of: block.kind, at: size) * unit,
             weight: role.weight,
             alignment: Self.text(of: align),
             color: role.accented ? accent : nil,

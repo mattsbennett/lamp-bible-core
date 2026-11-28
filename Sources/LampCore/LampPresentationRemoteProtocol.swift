@@ -226,6 +226,15 @@ public struct LampPresentationRemoteState: Codable, Equatable, Sendable {
     /// own where it has one, else the presenter's.
     public var shownRevealStep: Int? { composedRevealStep ?? currentRevealStep }
 
+    /// Whether a presenter tells a remote that `slide`'s clip is paused, at
+    /// `step`: on a composed slide, only once its clip plays. A remote
+    /// drawing only the layout is shown the layout's last step, where the
+    /// clip has played, and would offer Pause before the presenter takes it.
+    public static func clipPaused(for slide: LampPresentationSlide?, at step: Int, paused: Bool) -> Bool? {
+        guard let slide, slide.composedPlan != nil, let clip = slide.playedClip else { return paused }
+        return slide.revealPlan.isPlaying(clip, atStep: step) ? paused : nil
+    }
+
     /// The two steps a presenter sends for `slide` at `step`: the step for
     /// a remote drawing the slide's layout, which is `step` only where that
     /// reveals as the composed slide does and else the layout's last, so the
