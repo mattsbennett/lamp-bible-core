@@ -139,17 +139,23 @@ public enum LampWritingChatLink {
 
     // MARK: Read without the workspace
 
-    /// The writing's own document a link names, read from a path the Mac
-    /// wrote by its layout alone, `…/AgentWorkspaces/Writing/<folder>/<file>`,
-    /// as a device that holds no workspace has to read it: the phone. Only
-    /// a document beside the writing, `draft.md` or a Markdown or text file;
-    /// a source in `context/`, a hidden file or anything deeper is nil.
+    /// The writing's own document a link in its chat names, read as a
+    /// device that holds no workspace has to read it, the phone: an absolute
+    /// path by the Mac's layout alone, `…/AgentWorkspaces/Writing/<folder>/<file>`,
+    /// and a relative one, which is the workspace's, as a bare file name.
+    /// Only a document beside the writing, `draft.md` or a Markdown or text
+    /// file; a source in `context/`, a hidden file or anything deeper is nil.
     public static func writingDocument(of target: Target) -> String? {
-        let parts = target.path.split(separator: "/").map(String.init)
+        let parts = target.path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard let file = parts.last else { return nil }
         // The file, then where it sits: directly in a writing's folder.
-        guard let file = parts.last, let at = parts.lastIndex(where: { $0 == "AgentWorkspaces" }),
-              parts.count == at + 4, parts[at + 1] == "Writing"
-        else { return nil }
+        if target.path.hasPrefix("/") {
+            guard let at = parts.lastIndex(where: { $0 == "AgentWorkspaces" }),
+                  parts.count == at + 4, parts[at + 1] == "Writing"
+            else { return nil }
+        } else {
+            guard parts.count == 1 else { return nil }
+        }
         let ext = (file as NSString).pathExtension.lowercased()
         guard !file.hasPrefix("."), ["md", "markdown", "txt"].contains(ext) else { return nil }
         return file

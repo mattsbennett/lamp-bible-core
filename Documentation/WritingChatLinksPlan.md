@@ -120,3 +120,49 @@ whether Antigravity follows AGENTS.md, and how far a keystroke moves lines.
 - **A library reached through a symlinked path** fails the match and goes
   to Finder, which is safe.
 - **¶ is a small target to click.**
+
+## Review
+
+Codex (gpt-6.2-sol, xhigh), round 1, against the pass's own commits.
+
+Fixed, each with a test that fails without it where one could be made:
+
+- **P1, typing lost to a click.** A link that switched tabs bypassed
+  `selectWorkspaceDocument`, so the page's last 300 ms of typing was
+  dropped. The click now reads the page's edits first, as a tab switch
+  does.
+- **A cross-tab reveal went to the outgoing page**, and **a same-tab one
+  after typing was refused** against text the page no longer held. The
+  place is found in the text as just read back; a switch leaves it for the
+  new page to take when it reports ready.
+- **A Markdown reveal replayed** in another document's freshly made text
+  view. The body's view no longer answers a token it was made with.
+- **An encoded `#`** (`draft.md%23appendix.md`) was decoded before the
+  fragment was split, so it opened Main Prose.
+- **A redrawn label overrode the cited line.** "Outline" or ¶ is Lamp's
+  word, not the passage's: the line decides.
+- **The phone skipped relative links**, the form the agent is told to write.
+  It now reads them as the writing's, and only in a writing's chat; in any
+  other chat no file link is kept.
+- **A reveal at a rule put the caret on a block boundary**, where typing
+  made a new paragraph. The caret goes to the nearest text.
+- **A label with styles in it** was classified a run at a time on the Mac
+  and lost its styles on the phone.
+- **The page's late flash** could land on a document loaded in the
+  meantime.
+
+Left, as rare and cheap:
+
+- **The phone names another writing's `draft.md` "Main Prose"** when a
+  writing's chat links it. It cannot tell writings' folders apart: their
+  names are not derived from anything it holds. Agents in a writing's chat
+  link its own files. The marker opens nothing.
+- **A top-level file the Mac shows no tab for** (`AGENTS.md`) is drawn on
+  the phone as a document, by its formatted name. Cosmetic; it opens
+  nothing.
+- **Two Markdown documents equal but for Unicode normalization.** The
+  reused text view can keep the first's text, so the place's offsets are
+  off by a unit and the flash's bounds check refuses it. It needs two tabs
+  whose text differs only that way.
+- **Two tabs with one file name in different folders**: a code span
+  `notes.md` links to one of them, not chosen by any rule.

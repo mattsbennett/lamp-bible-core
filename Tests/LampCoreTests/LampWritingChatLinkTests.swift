@@ -89,10 +89,13 @@ struct LampWritingChatLinkTests {
         #expect(LampWritingChatLink.writingDocument(of: draft) == "draft.md")
         let outline = try #require(LampWritingChatLink.target(of: workspace + "/outline.md:4"))
         #expect(LampWritingChatLink.writingDocument(of: outline) == "outline.md")
+        // Relative, as the agent is told to write it: the workspace's.
+        let relative = try #require(LampWritingChatLink.target(of: "draft.md#L36"))
+        #expect(LampWritingChatLink.writingDocument(of: relative) == "draft.md")
         for elsewhere in [workspace + "/context/a.md", workspace + "/.lamp/editor.md", workspace + "/picture.png",
                           workspace + "/.notes.md", workspace + "/context/deep/b.md",
                           workspace.replacingOccurrences(of: "/Writing/", with: "/Reader/") + "/draft.md",
-                          "/Users/someone/elsewhere/draft.md", "draft.md"] {
+                          "/Users/someone/elsewhere/draft.md", "context/a.md", "../w-2/draft.md", ".notes.md", "picture.png"] {
             let target = try #require(LampWritingChatLink.target(of: elsewhere))
             #expect(LampWritingChatLink.writingDocument(of: target) == nil, "\(elsewhere)")
         }
