@@ -222,6 +222,11 @@ struct LampPresentationCompositionTests {
                         } ?? false
                         #expect(phonePlays == macPlays, "\(layout) caption \(caption) side \(side) behind \(behind) step \(step)")
                         #expect(projected.plan.drawn.allSatisfy { drawn.contains($0.id) })
+                        // And all of it: every word the arranged slide draws
+                        // is drawn by the projection.
+                        let projectedDrawn = Set(projected.plan.drawn.map(\.id))
+                        #expect(composed.drawn.filter { $0.kind.isFramed }.allSatisfy { projectedDrawn.contains($0.id) },
+                                "\(layout) caption \(caption) side \(side)")
                         #expect((0...projected.revealPlan.stepCount).contains(sent.step))
                         #expect(sent.composed == slide && sent.composedStep == step)
                         checked += 1

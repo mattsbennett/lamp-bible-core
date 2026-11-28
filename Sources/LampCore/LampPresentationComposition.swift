@@ -455,6 +455,14 @@ extension LampPresentationSlide {
         let left = Set(composed.ignored.map(\.id))
         var slide = removingArrangement()
         slide.blocks.removeAll { left.contains($0.id) }
+        // Where the layout would leave words out that the frames draw (a
+        // title slide draws one line under its heading), the projection is
+        // drawn freely ordered, as a blank slide draws every passage, so a
+        // remote shows all the room sees.
+        if slide.plan.ignored.contains(where: \.kind.isFramed) {
+            slide.layout = .blank
+            slide.variant = nil
+        }
         // A figure in a frame is drawn as its lines, so the layout is given
         // them as lines too, not a timeline to zoom or a map to draw.
         for index in slide.blocks.indices where slide.blocks[index].figure != nil {

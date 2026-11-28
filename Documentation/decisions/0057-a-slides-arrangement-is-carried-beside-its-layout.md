@@ -89,7 +89,10 @@ that doesn't know composition draws.
   layout's plan, and offers its clip's controls once its own plan says the
   clip plays. So an arranged slide goes as its `layoutProjection`: no
   arrangement, and nothing the arrangement leaves out, so its layout draws
-  what the Mac does, and its clip is the Mac's by construction. It goes at the
+  what the Mac does, and its clip is the Mac's by construction. Where its
+  layout would leave out words the frames draw (a title slide draws one line
+  under its heading), it is sent as a blank slide, which draws every passage,
+  and a framed figure goes as its lines. It goes at the
   presenter's step where the two reveal alike; otherwise whole, at the step
   its clip plays once the Mac's does (`LampPresentationRemoteState.sent`).
   `isClipPaused` is always the presenter's. The arranged slide, the next, and
@@ -153,6 +156,9 @@ that doesn't know composition draws.
   - **Studio's question about a replaced picture's credit** says "this
     slide" though the author may have moved to another while a video was
     being prepared. (P3)
+- **Left, from the fifteenth round:** a frame holding two quotations from
+  two sources and one citation after both isn't warned of the shared
+  citation, as a laid-out slide is. Advice only, and rare. (P3)
 - **Left: on a shipped phone, a caption framed over a picture behind the
   slide** is drawn as that picture's credit, at its foot, since the layout
   takes it so. `render_deck`'s `plain` shows it.
