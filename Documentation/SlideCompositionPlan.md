@@ -97,8 +97,13 @@ picture or video behind the slide.**
      "Not readable here; Lamp is using …".
    - Type controls in the look pane and per frame.
    - Deck's, Inverted or Custom for a slide's theme.
-   - Remove Arrangement.
+   - (Remove Arrangement moved into item 1.)
    - Dragging frames is deferred until the owner has seen agent-built slides.
+
+8. **A frame holds a picture or chart** (new, unscheduled). Until it does, a
+   composed slide carries only words and one picture behind them (0054's
+   content parity, from Fable's third round), which is what keeps its layout
+   and its arrangement from drawing different things.
 
 Two more records go with these: one that what follows the words is drawn and
 what does not is baked, and one that older-Mac rewrites aren't designed for

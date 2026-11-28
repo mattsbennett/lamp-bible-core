@@ -175,12 +175,14 @@ public struct LampPresentationRemoteState: Codable, Equatable, Sendable {
     /// the room sees (`LampPresentationSlideCanvas.revealed(atStep:)`). Nil
     /// from a presenter that does not reveal, which shows the whole slide.
     public var currentRevealStep: Int?
-    /// The reveal step of a composed current slide (record 0054), for a
-    /// remote that draws composition. A remote that doesn't draws the
-    /// slide's layout, whose steps may differ, so on such a slide
-    /// `currentRevealStep` is the layout's last step, which shows it whole
-    /// and plays its clip; see `revealSteps(for:at:)`. Nil on any other
-    /// slide.
+    /// An arranged current slide (record 0054), for a remote that draws
+    /// composition; `currentSlide` is then its layout projection, for one
+    /// that doesn't. See `sent(_:at:)`. Nil for any other slide.
+    public var composedSlide: LampPresentationSlide?
+    /// The next slide, arranged, as `composedSlide` is the current.
+    public var composedNextSlide: LampPresentationSlide?
+    /// The arranged current slide's own reveal step, beside
+    /// `currentRevealStep`, which is its projection's.
     public var composedRevealStep: Int?
     /// Whether the presenter has paused the current slide's clip; nil from a
     /// presenter that does not play clips.
@@ -201,6 +203,8 @@ public struct LampPresentationRemoteState: Codable, Equatable, Sendable {
         canGoPrevious: Bool,
         canGoNext: Bool,
         currentRevealStep: Int? = nil,
+        composedSlide: LampPresentationSlide? = nil,
+        composedNextSlide: LampPresentationSlide? = nil,
         composedRevealStep: Int? = nil,
         isClipPaused: Bool? = nil
     ) {
@@ -218,36 +222,38 @@ public struct LampPresentationRemoteState: Codable, Equatable, Sendable {
         self.canGoPrevious = canGoPrevious
         self.canGoNext = canGoNext
         self.currentRevealStep = currentRevealStep
+        self.composedSlide = composedSlide
+        self.composedNextSlide = composedNextSlide
         self.composedRevealStep = composedRevealStep
         self.isClipPaused = isClipPaused
     }
 
-    /// The step a remote shows the current slide at: the composed slide's
-    /// own where it has one, else the presenter's.
-    public var shownRevealStep: Int? { composedRevealStep ?? currentRevealStep }
+    /// The slide a remote that draws composition shows: the arranged one
+    /// where there is one, else the one sent; and the next likewise, and
+    /// the step the shown slide is at.
+    public var shownSlide: LampPresentationSlide? { composedSlide ?? currentSlide }
+    public var shownNextSlide: LampPresentationSlide? { composedNextSlide ?? nextSlide }
+    public var shownRevealStep: Int? { composedSlide == nil ? currentRevealStep : composedRevealStep }
 
-    /// Whether a presenter tells a remote that `slide`'s clip is paused, at
-    /// `step`: on a composed slide, only once its clip plays. A remote
-    /// drawing only the layout is shown the layout's last step, where the
-    /// clip has played, and would offer Pause before the presenter takes it.
-    public static func clipPaused(for slide: LampPresentationSlide?, at step: Int, paused: Bool) -> Bool? {
-        guard let slide, slide.composedPlan != nil, let clip = slide.playedClip else { return paused }
-        return slide.revealPlan.isPlaying(clip, atStep: step) ? paused : nil
-    }
-
-    /// The two steps a presenter sends for `slide` at `step`: the step for
-    /// a remote drawing the slide's layout, which is `step` only where that
-    /// reveals as the composed slide does and else the layout's last, so the
-    /// slide is shown whole with its clip's controls; and the composed
-    /// slide's own.
-    public static func revealSteps(
-        for slide: LampPresentationSlide?, at step: Int
-    ) -> (current: Int?, composed: Int?) {
-        guard let slide, slide.composedPlan != nil else { return (step, nil) }
-        var plain = slide
-        plain.composition = nil
-        let layout = plain.revealPlan
-        return (layout == slide.revealPlan ? step : layout.stepCount, step)
+    /// What a presenter sends a remote of the slide `slide`, at `step`.
+    ///
+    /// A shipped remote draws `currentSlide` by its layout and reads
+    /// `currentRevealStep` against that layout's plan, and shows its clip's
+    /// controls once its own plan says the clip plays. So an arranged slide
+    /// is sent as its `layoutProjection`, whose picture and clip are the
+    /// Mac's; at `step` where the two reveal alike, and otherwise whole, at
+    /// the step its clip plays once the Mac's does. The arranged slide and
+    /// its own step go beside it, for a remote that draws composition.
+    public static func sent(
+        _ slide: LampPresentationSlide?, at step: Int
+    ) -> (slide: LampPresentationSlide?, step: Int, composed: LampPresentationSlide?, composedStep: Int?) {
+        guard let slide, slide.composedPlan != nil else { return (slide, step, nil, nil) }
+        var projected = slide.layoutProjection
+        if projected.revealPlan == slide.revealPlan { return (projected, step, slide, step) }
+        projected.reveal = nil
+        projected.revealsEmphasis = nil
+        let playing = slide.playedClip.map { slide.revealPlan.isPlaying($0, atStep: step) } ?? false
+        return (projected, playing ? projected.revealPlan.stepCount : 0, slide, step)
     }
 }
 

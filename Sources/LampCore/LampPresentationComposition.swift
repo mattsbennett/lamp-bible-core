@@ -333,6 +333,10 @@ extension LampPresentationSlide {
         guard !frames.isEmpty else { return nil }
         let plan = self.plan
         let names = frames.compactMap(\.trimmedName)
+        // A caption credits the picture its layout gives it to. Where that is
+        // a picture or chart beside the words, the caption is that one's, and
+        // goes with it; it never becomes the credit of another picture.
+        let besideCaption = plan.image != nil ? plan.caption?.id : nil
         var placed = Dictionary(uniqueKeysWithValues: names.map { ($0, [LampPresentationBlock]()) })
         var credit: LampPresentationBlock?
         var ignored: [LampPresentationBlock] = []
@@ -354,8 +358,12 @@ extension LampPresentationSlide {
                 previous = named
                 continue
             }
+            if named == nil, block.id == besideCaption {
+                ignored.append(block)
+                continue
+            }
             // A credit under the picture behind the slide stays at its foot.
-            if named == nil, block.kind == .caption, plan.background != nil, credit == nil {
+            if named == nil, block.kind == .caption, plan.background != nil, plan.image == nil, credit == nil {
                 credit = block
                 continue
             }
@@ -371,5 +379,74 @@ extension LampPresentationSlide {
             ignored: ignored,
             strays: strays
         )
+    }
+}
+
+/// What a slide draws, asked in one place: whether it is arranged in frames
+/// or laid out, for every tool that adds to it, replaces what is on it or
+/// sends it on, so none chooses between the two plans for itself (record
+/// 0054).
+extension LampPresentationSlide {
+    /// The picture drawn behind the slide.
+    public var pictureBehind: LampPresentationBlock? { plan.background }
+
+    /// The picture or chart drawn beside the words: none on an arranged
+    /// slide, which draws words in its frames and one picture behind them.
+    public var pictureBeside: LampPresentationBlock? { composedPlan == nil ? plan.image : nil }
+
+    /// Whether this slide draws a picture beside its words at all: never
+    /// arranged, and laid out only where its layout frames one.
+    public var drawsPictureBeside: Bool {
+        guard composedPlan == nil else { return false }
+        let picture = LampPresentationBlock(kind: .image)
+        return !LampPresentationSlide(layout: layout, blocks: [picture]).plan.ignored.contains { $0.id == picture.id }
+    }
+
+    /// The blocks this slide carries and doesn't draw.
+    public var undrawn: [LampPresentationBlock] { composedPlan?.ignored ?? plan.ignored }
+
+    /// Whether this slide draws `block`, one of its own.
+    public func draws(_ block: LampPresentationBlock) -> Bool {
+        !undrawn.contains { $0.id == block.id }
+    }
+
+    /// Whether this slide would draw `block` if it were added to it.
+    public func wouldDraw(_ block: LampPresentationBlock) -> Bool {
+        var probe = self
+        probe.blocks.append(block)
+        return probe.draws(block)
+    }
+
+    /// The caption crediting the picture `blockID`: the caption the layout
+    /// gives that picture, which on an arranged slide is the credit of the
+    /// picture behind it alone.
+    public func credit(of blockID: String) -> LampPresentationBlock? {
+        if let composed = composedPlan {
+            return composed.background?.id == blockID ? composed.credit : nil
+        }
+        let plan = self.plan
+        let credited = plan.image?.id ?? plan.background?.id
+        return credited == blockID ? plan.caption : nil
+    }
+
+    /// This slide with its arrangement taken away: no composition, and no
+    /// block naming a frame. Its layout draws it again.
+    public func removingArrangement() -> Self {
+        var slide = self
+        slide.composition = nil
+        for index in slide.blocks.indices { slide.blocks[index].frame = nil }
+        return slide
+    }
+
+    /// This slide as a Lamp that draws only layouts is sent it: with nothing
+    /// the arrangement leaves out and no arrangement, so its layout draws
+    /// what the arranged slide does, picture and clip included. A slide not
+    /// arranged is sent as it is.
+    public var layoutProjection: Self {
+        guard let composed = composedPlan else { return self }
+        let left = Set(composed.ignored.map(\.id))
+        var slide = removingArrangement()
+        slide.blocks.removeAll { left.contains($0.id) }
+        return slide
     }
 }

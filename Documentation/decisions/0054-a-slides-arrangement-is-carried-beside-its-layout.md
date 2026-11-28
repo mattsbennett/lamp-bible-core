@@ -36,11 +36,22 @@ that doesn't know composition draws.
   its layout without a word.
 - **Tolerant placement.** A text block naming no frame, or one the slide doesn't
   draw, joins the frame of the block before it, else the first. A slide edited
-  in Studio, where new blocks name nothing, therefore keeps drawing. A caption
-  that names no frame, under a picture behind the slide, stays its credit.
-- **Words only.** Frames hold titles, subtitles, prose, citations and captions.
-  A composed slide draws those and one picture behind them. It doesn't draw a
-  chart or a picture beside the words. It draws a figure as its lines.
+  in Studio, where new blocks name nothing, therefore keeps drawing.
+- **A caption credits the picture its layout gives it to,** and is never given
+  to another. An unframed caption is the credit of the picture behind an
+  arranged slide only where its layout has no picture or chart beside the
+  words; where it has one, the caption is that one's and is left out with it.
+- **Words only, and nothing but what the arrangement draws.** Frames hold
+  titles, subtitles, prose, citations and captions. A composed slide draws
+  those and one picture behind them. It doesn't draw a chart or a picture
+  beside the words, and draws a figure as its lines. **A composed slide
+  carries only what its composition draws:** its layout differs from it in
+  arrangement, never in content. Anything else on it is warned of, by both
+  validators, and Studio offers no way to add it. Choosing a layout that
+  "reads well plain" means choosing its layout and its order, not adding
+  content for a phone that draws the layout. The cost: no chart or side
+  picture on a composed slide until a frame can hold one (the plan's new,
+  unscheduled item).
 - **Sizes step down to fit.** A frame starts at its size (14 to 160, default
   48) and steps down by an eighth until its words fit. A title is set at 1.6
   times the step. Words that don't fit even at 14 are cut off at the frame's
@@ -73,15 +84,25 @@ that doesn't know composition draws.
   by passage and list item by list item. Headings are there from the start; a
   caption in a frame arrives as a passage, and the credit of the picture
   behind is there throughout.
-- **A presentation remote** is sent the composed slide's step apart, as
-  `composedRevealStep`. `currentRevealStep` carries it only where the layout
-  reveals as the composition does, and is otherwise the layout's last step.
-  A remote that draws only the layout (every shipped phone) therefore shows
-  the slide whole, and keeps its clip's controls, rather than showing a step
-  of a different plan. Its clip is told paused or playing only once the
-  composed slide plays it, so no Pause is offered before the presenter takes
-  one. A remote that draws composition shows `shownRevealStep`; the iOS
-  remote's adopting it is the iOS session's.
+- **A presentation remote is sent a projection.** A shipped phone draws
+  `currentSlide` by its layout, reads `currentRevealStep` against that
+  layout's plan, and offers its clip's controls once its own plan says the
+  clip plays. So an arranged slide goes as its `layoutProjection`: no
+  arrangement, and nothing the arrangement leaves out, so its layout draws
+  what the Mac does, and its clip is the Mac's by construction. It goes at the
+  presenter's step where the two reveal alike; otherwise whole, at the step
+  its clip plays once the Mac's does (`LampPresentationRemoteState.sent`).
+  `isClipPaused` is always the presenter's. The arranged slide, the next, and
+  its own step go beside it (`composedSlide`, `composedNextSlide`,
+  `composedRevealStep`) for a remote that draws composition, which shows
+  `shownSlide`, `shownNextSlide` and `shownRevealStep`. The iOS remote's
+  adopting them is the iOS session's. Held by a property test over the
+  combinations an arranged slide can carry, at every step.
+- **What a slide draws is asked in one place.** `pictureBehind`,
+  `pictureBeside`, `drawsPictureBeside`, `draws`, `wouldDraw`, `credit(of:)`,
+  `removingArrangement` and `layoutProjection` answer for an arranged slide
+  and a laid-out one alike. Studio, the remote and the validators ask them
+  rather than choosing between the two plans.
 
 ## What follows
 
@@ -91,10 +112,18 @@ that doesn't know composition draws.
 - **Type is the role's.** Weight, case, spacing and the heading scale are
   fixed until the plan's type tokens. A frame sets only where its words go and
   how large.
-- **Studio shows composed slides but can't change their frames.** Its edits
-  keep the arrangement, since edit tracking compares whole slides and a new
-  block joins the frame before it. Frame outlines, a Frame menu and Remove
-  Arrangement are the plan's item 7.
+- **Studio edits an arranged slide's words and can remove its arrangement,
+  but can't change its frames.** Its edits keep the arrangement, since edit
+  tracking compares whole slides and a new block joins the frame before it.
+  An Arrangement section says the slide is arranged, that pictures go behind
+  its words, and offers Remove Arrangement, which takes away the composition
+  and every block's frame. On an arranged slide the only place for a picture
+  is behind it, Add Chart is unavailable, and a side picture or chart already
+  there is said not to be shown. Frame outlines and a Frame menu are the
+  plan's item 7.
+- **Left: on a shipped phone, a caption framed over a picture behind the
+  slide** is drawn as that picture's credit, at its foot, since the layout
+  takes it so. `render_deck`'s `plain` shows it.
 - **A figure in a frame is drawn as text.** A timeline's widths are worked out
   against a layout's page, not a frame's.
 - **A frame's type is its design size exactly,** with no floor and no Dynamic
@@ -126,14 +155,11 @@ that doesn't know composition draws.
   and cover.
 - **Fitted across as well as down.** `ViewThatFits` judges height alone, so a
   frame offers it only the sizes at which its widest word, and a list's
-  marker, fit across (by the half-em a letter takes, as a timeline's columns
-  are sized). A word wider than the frame even at the smallest is cut, and
-  the frame said to overrun. Raised by Codex in its second round and again,
-  with a list's marker, in its seventh.
-- **Left, an edge case: the half-em is an estimate.** A word of wide letters
-  can still be a little wider than its frame at the size chosen and lose its
-  last letter's edge to the frame. It takes a frame within a few letters of
-  its widest word; the drawing shows it.
+  marker, fit across: each word measured with CoreText in the face and
+  weight it is set in. A word wider than the frame even at the smallest is
+  cut, and the frame said to overrun. Raised by Codex in its second round
+  and again, with a list's marker, in its seventh; a half-em a letter, the
+  first estimate, turned away sizes that fit (its eighth).
 - **Not this change's:** the deck skill's Python validator has never said, as
   Swift does, that a `stepwise` slide with one part arrives whole. Codex
   raised it for a composed slide in its third round (P3); it is the same for
@@ -153,3 +179,16 @@ that doesn't know composition draws.
 - **The renderer placing words where a picture is calm, by itself:** an
   arrangement on the slide can be seen, edited and reviewed. A video can't be
   read before it plays, and two devices could place the same words apart.
+- **Sending a shipped remote the arranged slide with a patched step** (rounds
+  5 to 7): the layout's last step where the two reveal apart, then no clip
+  state until the clip plays. Each fix exposed the next mismatch, a side-only
+  clip offered for pausing among them, since the phone reasons about a
+  different slide from the one the Mac presents. Replaced by the projection.
+- **A side picture carried for older phones:** a picture the presenter's
+  phone shows and the room never sees.
+- **A credit rule of the arrangement's own,** the first unframed caption
+  whatever the layout gave it to: adding an arrangement, or a first picture
+  behind it, could credit a picture to the wrong creator.
+- **Patching each Studio affordance in turn** (rounds 3 to 8): each chose a
+  plan for itself, and the next one chose differently. Replaced by asking
+  core.

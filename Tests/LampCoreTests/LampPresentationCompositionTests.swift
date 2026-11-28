@@ -53,10 +53,15 @@ struct LampPresentationCompositionTests {
         ], frames: [Self.frame("only")])
         let plan = try #require(slide.composedPlan)
         #expect(plan.background?.id == "bg")
-        #expect(plan.ignored.map(\.id) == ["bg2", "side", "chart"])
-        // A caption that names no frame stays the picture's credit.
-        #expect(plan.credit?.id == "credit")
+        // The caption is the side picture's, by the layout, and goes with it.
+        #expect(plan.ignored.map(\.id) == ["bg2", "side", "chart", "credit"])
+        #expect(plan.credit == nil)
         #expect(plan.blocks(in: "only").map(\.id) == ["b"])
+        // With no picture beside the words, an unframed caption is the
+        // credit of the one behind them.
+        var credited = slide
+        credited.blocks.removeAll { $0.id == "side" || $0.id == "chart" }
+        #expect(credited.composedPlan?.credit?.id == "credit")
         // Nor does a composed slide play a picture beside its words.
         var clipped = slide
         clipped.blocks[2].clip = LampPresentationClip(source: "Assets/c.mov")
@@ -122,47 +127,147 @@ struct LampPresentationCompositionTests {
         #expect(!plan.isShown(.block("note"), atStep: 0))
     }
 
-    /// A remote that draws only a slide's layout is handed a composed
-    /// slide's step only where the layout reveals as the composition does;
-    /// elsewhere none, which shows it whole, and the composed step apart.
-    @Test func aRemoteDrawingTheLayoutIsHandedAStepOnlyWhereTheyAgree() {
-        var differ = Self.composed([
-            .init(id: "a", kind: .body, text: "One", frame: "f"),
-            .init(id: "b", kind: .body, text: "Two", frame: "g"),
-        ], frames: [Self.frame("g"), Self.frame("f", y: 0.6)])
-        differ.reveal = .stepwise
-        // Apart, the layout's remote is shown its last step: all of it.
-        let apart = LampPresentationRemoteState.revealSteps(for: differ, at: 0)
-        #expect(apart.current == 1 && apart.composed == 0)
-        var agree = differ
-        agree.composition = .init(frames: [Self.frame("f"), Self.frame("g", y: 0.6)])
-        #expect(LampPresentationRemoteState.revealSteps(for: agree, at: 1) == (1, 1))
-        let plain = LampPresentationSlide(layout: .titleAndBody, blocks: [.init(kind: .body, text: "One")])
-        #expect(LampPresentationRemoteState.revealSteps(for: plain, at: 2) == (2, nil))
-        let state = LampPresentationRemoteState(
-            deckID: "d", deckTitle: "D", aspectRatio: .widescreen, theme: .lampDark, currentSlideIndex: 0,
-            slideCount: 1, slideReferences: [], currentSlide: differ, nextSlide: nil, elapsedSeconds: 0,
-            isBlackout: false, canGoPrevious: false, canGoNext: false,
-            currentRevealStep: apart.current, composedRevealStep: apart.composed
-        )
-        #expect(state.shownRevealStep == 0)
+    // MARK: - What a slide draws, asked in one place
+
+    @Test func anArrangedSlideDrawsNothingBesideItsWords() {
+        let side = LampPresentationBlock(id: "side", kind: .image, assetPath: "Assets/s.jpg", altText: "S")
+        let laidOut = LampPresentationSlide(layout: .titleAndBody, blocks: [side, .init(kind: .body, text: "Words")])
+        #expect(laidOut.drawsPictureBeside && laidOut.pictureBeside?.id == "side" && laidOut.draws(side))
+        var arranged = laidOut
+        arranged.composition = .init(frames: [Self.frame("f")])
+        #expect(!arranged.drawsPictureBeside && arranged.pictureBeside == nil && !arranged.draws(side))
+        var behind = LampPresentationBlock(kind: .image, assetPath: "Assets/b.jpg", altText: "B")
+        behind.placement = .background
+        #expect(arranged.wouldDraw(behind))
+        // Taken away, the arrangement leaves the layout drawing the picture
+        // again, and no block names a frame.
+        var framed = arranged
+        framed.blocks[1].frame = "f"
+        let removed = framed.removingArrangement()
+        #expect(removed.composition == nil && removed.blocks.allSatisfy { $0.frame == nil } && removed.draws(side))
     }
 
-    /// A remote is told a composed slide's clip is paused or playing only
-    /// once the clip plays, so it offers no Pause before the presenter takes
-    /// one.
-    @Test func aRemoteIsToldOfAComposedClipOnlyOnceItPlays() {
+    /// Adding the first picture behind an arranged slide that carries a
+    /// side photo and its caption doesn't make that caption the new
+    /// picture's credit.
+    @Test func aFirstPictureBehindAnArrangedSlideTakesNoOtherPicturesCredit() {
         var slide = Self.composed([
-            .init(id: "bg", kind: .image, assetPath: "Assets/a.jpg", placement: .background,
-                  clip: .init(source: "Assets/a.mp4", starts: .click)),
-            .init(id: "p", kind: .body, text: "Words", frame: "f"),
+            .init(id: "side", kind: .image, assetPath: "Assets/s.jpg", altText: "S"),
+            .init(id: "caption", kind: .caption, text: "Photo: the side photo's"),
+            .init(kind: .body, text: "Words"),
         ], frames: [Self.frame("f")])
-        slide.reveal = .stepwise
-        let plays = slide.revealPlan.stepCount
-        #expect(LampPresentationRemoteState.clipPaused(for: slide, at: 0, paused: false) == nil)
-        #expect(LampPresentationRemoteState.clipPaused(for: slide, at: plays, paused: true) == true)
-        let plain = LampPresentationSlide(layout: .image, blocks: [slide.blocks[0]])
-        #expect(LampPresentationRemoteState.clipPaused(for: plain, at: 0, paused: false) == false)
+        slide.blocks.append(.init(id: "new", kind: .image, assetPath: "Assets/n.jpg", altText: "N", placement: .background))
+        #expect(slide.credit(of: "new") == nil)
+        #expect(slide.composedPlan?.ignored.map(\.id).contains("caption") == true)
+        // Laid out, the caption is still the side photo's.
+        #expect(slide.removingArrangement().credit(of: "side")?.id == "caption")
+    }
+
+    // MARK: - A remote
+
+    /// Every combination of what an arranged slide carries, at every step:
+    /// a remote that draws only layouts is sent a slide with no arrangement
+    /// and nothing it leaves out, whose clip is the Mac's and plays when the
+    /// Mac's does by the phone's own reckoning, and which draws nothing the
+    /// arranged slide doesn't.
+    @Test func aLayoutsRemoteIsSentWhatTheArrangedSlideDraws() throws {
+        let layouts: [LampPresentationSlideLayout] = [.titleAndBody, .title, .image, .scripture, .blank, .twoColumn]
+        var checked = 0
+        for layout in layouts {
+            for caption in 0..<3 { for side in 0..<3 { for behind in 0..<4 { for extras in 0..<4 {
+                for stepwise in [false, true] { for reversed in [false, true] {
+                    var blocks: [LampPresentationBlock] = [
+                        .init(id: "t", kind: .title, text: "Heading", frame: "a"),
+                        .init(id: "p1", kind: .scripture, text: "First passage", frame: "a"),
+                        .init(id: "c1", kind: .citation, text: "Rom 1:1"),
+                        .init(id: "p2", kind: .body, text: "one\ntwo", listStyle: .unordered, frame: "b"),
+                    ]
+                    if side > 0 {
+                        blocks.append(.init(id: "side", kind: .image, assetPath: "Assets/s.jpg", altText: "S",
+                                            clip: side == 2 ? .init(source: "Assets/s.mp4", starts: .click) : nil))
+                    }
+                    if behind > 0 {
+                        let clip: LampPresentationClip? = switch behind {
+                        case 2: .init(source: "Assets/b.mp4", starts: .click)
+                        case 3: .init(source: "Assets/b.mp4", starts: .arrival)
+                        default: nil
+                        }
+                        blocks.append(.init(id: "bg", kind: .image, assetPath: "Assets/b.jpg", altText: "B",
+                                            placement: .background, clip: clip))
+                    }
+                    if extras & 1 != 0 { blocks.append(.init(id: "chart", kind: .chart)) }
+                    if extras & 2 != 0 {
+                        blocks.append(.init(id: "bg2", kind: .image, assetPath: "Assets/c.jpg", altText: "C",
+                                            placement: .background, clip: .init(source: "Assets/c.mp4")))
+                    }
+                    if caption == 1 { blocks.append(.init(id: "cap", kind: .caption, text: "Photo: someone")) }
+                    if caption == 2 { blocks.append(.init(id: "cap", kind: .caption, text: "A note", frame: "b")) }
+                    let frames = [Self.frame("a"), Self.frame("b", y: 0.6)]
+                    var slide = LampPresentationSlide(
+                        layout: layout, blocks: blocks,
+                        composition: .init(frames: reversed ? frames.reversed() : frames)
+                    )
+                    if stepwise { slide.reveal = .stepwise }
+                    let composed = try #require(slide.composedPlan)
+                    let drawn = Set(composed.drawn.map(\.id))
+                    for step in 0...slide.revealPlan.stepCount {
+                        let sent = LampPresentationRemoteState.sent(slide, at: step)
+                        let projected = try #require(sent.slide)
+                        #expect(projected.composition == nil && projected.blocks.allSatisfy { $0.frame == nil })
+                        #expect(!projected.blocks.contains { block in composed.ignored.contains { $0.id == block.id } })
+                        #expect(projected.playedClip?.id == slide.playedClip?.id)
+                        let macPlays = slide.playedClip.map { slide.revealPlan.isPlaying($0, atStep: step) } ?? false
+                        let phonePlays = projected.playedClip.map {
+                            projected.revealPlan.isPlaying($0, atStep: sent.step)
+                        } ?? false
+                        #expect(phonePlays == macPlays, "\(layout) caption \(caption) side \(side) behind \(behind) step \(step)")
+                        #expect(projected.plan.drawn.allSatisfy { drawn.contains($0.id) })
+                        #expect((0...projected.revealPlan.stepCount).contains(sent.step))
+                        #expect(sent.composed == slide && sent.composedStep == step)
+                        checked += 1
+                    }
+                }}
+            }}}}
+        }
+        #expect(checked > 1_000)
+    }
+
+    /// Round 8's: a clip only on a side picture, which the arranged slide
+    /// doesn't draw, is not offered to a layout's remote.
+    @Test func aSideOnlyClipIsNotSentToALayoutsRemote() {
+        let slide = Self.composed([
+            .init(id: "side", kind: .image, assetPath: "Assets/s.jpg", altText: "S", clip: .init(source: "Assets/s.mp4")),
+            .init(kind: .body, text: "Words"),
+        ], frames: [Self.frame("f")])
+        let sent = LampPresentationRemoteState.sent(slide, at: 0)
+        #expect(sent.slide?.playedClip == nil)
+        #expect(slide.playedClip == nil)
+    }
+
+    /// The remote's state, as a phone shipped before composition reads it.
+    private struct ShippedRemoteState: Decodable {
+        var deckID: String
+        var currentSlideIndex: Int
+        var currentSlide: LampPresentationSlide?
+        var nextSlide: LampPresentationSlide?
+        var currentRevealStep: Int?
+        var isClipPaused: Bool?
+    }
+
+    @Test func aShippedRemoteReadsTheStateWithItsArrangedSlideBeside() throws {
+        let slide = Self.composed([.init(kind: .body, text: "Words", frame: "f")], frames: [Self.frame("f")])
+        let sent = LampPresentationRemoteState.sent(slide, at: 0)
+        let state = LampPresentationRemoteState(
+            deckID: "d", deckTitle: "D", aspectRatio: .widescreen, theme: .lampDark, currentSlideIndex: 0,
+            slideCount: 1, slideReferences: [], currentSlide: sent.slide, nextSlide: nil, elapsedSeconds: 0,
+            isBlackout: false, canGoPrevious: false, canGoNext: false,
+            currentRevealStep: sent.step, composedSlide: sent.composed, composedRevealStep: sent.composedStep,
+            isClipPaused: false
+        )
+        let shipped = try JSONDecoder().decode(ShippedRemoteState.self, from: JSONEncoder().encode(state))
+        #expect(shipped.currentSlide?.composition == nil)
+        #expect(shipped.currentSlide?.blocks.map(\.text) == ["Words"])
+        #expect(state.shownSlide == slide && state.shownRevealStep == 0)
     }
 
     @Test func aMissingPictureTheCompositionLeavesOutIsSaidToBeLeftOut() {
