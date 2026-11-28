@@ -143,10 +143,38 @@ struct CommentarySeriesCompilerTests {
     }
 
     /// A volume in a version this build does not read is refused, so a note
-    /// given only as 2.3 blocks is never compiled to an empty unit.
+    /// given in a newer form is never compiled to an empty unit.
+    /// A 2.3 volume's own description, which a series has no place to keep,
+    /// is refused there, not left out; without it the volume builds.
+    /// Found by Codex.
+    @Test func arichVolumesOwnDescriptionIsRefusedInASeries() throws {
+        let rich = #"{"meta": {"schemaVersion": "2.3", "id": "TWO_Gen", "type": "commentary", "seriesAbbrev": "TWO", "seriesFull": "Two Volume Notes", "title": "Genesis"DESCRIPTION}, "book": "Gen", "bookNumber": 1, "chapters": [{"chapter": 1, "verses": [{"sv": 1001001, "commentary": {"text": "In the beginning."}}]}]}"#
+        let described = try fixture(volumes: ["TWO_Gen": rich.replacingOccurrences(of: "DESCRIPTION", with: #", "description": "Its own words""#), "TWO_Exod": Self.exodus])
+        defer { try? FileManager.default.removeItem(at: described) }
+        do {
+            _ = try compile(described)
+            Issue.record("a volume's own description was built into the series")
+        } catch ModuleCompilationError.validationFailed(let issues) {
+            #expect(issues.contains { $0.severity == .error && $0.path == "TWO_Gen.json: /meta/description" }, "\(issues)")
+        }
+        let plain = try fixture(volumes: ["TWO_Gen": rich.replacingOccurrences(of: "DESCRIPTION", with: ""), "TWO_Exod": Self.exodus])
+        defer { try? FileManager.default.removeItem(at: plain) }
+        _ = try compile(plain)
+    }
+
+    /// A 2.3 volume's id names no file in a series, whose own id names it,
+    /// so it is not held to a `.lamp` file's name there. Found by Codex.
+    @Test func arichVolumesIDNamesNoFileInASeries() throws {
+        let unlisted = Self.series.replacing(#/"volumes": \[.*\]\}$/#, with: #""volumes": []}"#)
+        let rich = #"{"meta": {"schemaVersion": "2.3", "id": "TWO+Gen", "type": "commentary", "seriesAbbrev": "TWO", "seriesFull": "Two Volume Notes", "title": "Genesis"}, "book": "Gen", "bookNumber": 1, "chapters": [{"chapter": 1, "verses": [{"sv": 1001001, "commentary": {"text": "In the beginning."}}]}]}"#
+        let folder = try fixture(series: unlisted, volumes: ["TWO+Gen": rich, "TWO_Exod": Self.exodus])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        #expect(try compile(folder).tableCounts["commentary_books"] == 2)
+    }
+
     @Test func avolumeInAnUnreadVersionIsRefused() throws {
         let folder = try fixture(volumes: [
-            "TWO_Gen": Self.genesis.replacingOccurrences(of: #""schemaVersion": "2.2""#, with: #""schemaVersion": "2.3""#),
+            "TWO_Gen": Self.genesis.replacingOccurrences(of: #""schemaVersion": "2.2""#, with: #""schemaVersion": "2.4""#),
             "TWO_Exod": Self.exodus,
         ])
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -376,7 +404,7 @@ struct CommentarySeriesCompilerTests {
         #expect(result.warnings.contains { $0.path.hasPrefix("TWO_Exod.json: ") }, "\(result.warnings)")
 
         folder = try fixture(volumes: [
-            "TWO_Gen": Self.genesis.replacingOccurrences(of: #""schemaVersion": "2.2""#, with: #""schemaVersion": "2.3""#),
+            "TWO_Gen": Self.genesis.replacingOccurrences(of: #""schemaVersion": "2.2""#, with: #""schemaVersion": "2.4""#),
             "TWO_Exod": Self.exodus,
         ])
         defer { try? FileManager.default.removeItem(at: folder) }

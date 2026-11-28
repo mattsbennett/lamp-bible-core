@@ -2,7 +2,7 @@
 
 This directory contains JSON schemas for Bible study modules used by the Lamp Bible app.
 
-`lamp-module inspect` runs lamp-bible-core's own checks of module JSON, which follow these schemas and add what JSON Schema can't express (BBCCCVVV consistency, duplicate keys, spans), and `lamp-module build` compiles it into a `.lamp`. The two commentary examples here are checked and compiled by the test suite.
+`lamp-module inspect` runs lamp-bible-core's own checks of module JSON, which follow these schemas and add what JSON Schema can't express (BBCCCVVV consistency, duplicate keys, spans), and `lamp-module build` compiles it into a `.lamp`. The three commentary examples here are checked and compiled by the test suite; `commentary_rich_example.json` is a 2.3 volume.
 
 ## Overview
 
@@ -22,7 +22,7 @@ This directory contains JSON schemas for Bible study modules used by the Lamp Bi
 All schemas share common definitions for annotations, verse references and metadata; notes, devotionals and books also share media references.
 
 **Schema Versions:**
-- Commentary: v2.2 (source-ordered blocks, published-volume provenance)
+- Commentary: v2.3 (bodies as blocks, media, front matter as sections, declared ids and links; each unit read whole or refused). v2.2 and earlier are read as they always were.
 - Lexicon: v2.1 (dictionaries only)
 - Notes: v1.1 (adds media support)
 - Devotional: v1.1 (adds media support)
@@ -442,6 +442,33 @@ Chapter 1
   }]
 }
 ```
+
+### Version 2.3
+
+A 2.3 volume (`meta.schemaVersion: "2.3"`) is read whole: a field nothing reads is refused where it is written, not left out. `lamp-module inspect` and `build` hold a 2.3 volume to `commentary_schema.json` itself, and tell each place it fails at its JSON pointer. Only a volume that keeps to the schema is built, and its builder then checks what the schema cannot say (below). So a volume's faults of shape are all told first, and a fault between values is told once its shape holds. `commentary_rich_example.json` shows each form.
+
+**What it adds:**
+- `blocks`: a body as the book schema's blocks (paragraphs, lists, tables, figures, images, audio, headings), on a verse, a section or a passage, and in a source-tracked volume on a `commentary`, `paragraph`, `bibliography` or `abbreviations` entry. A unit gives `blocks` or its plain body (`commentary`, a section's `introduction`, an entry's `content`), never both. A block's text may also spell `bold` and `italic` as annotation types of their own.
+- `media`: the pictures and sounds blocks name (see [mediaReference](#mediareference)). The files are kept outside the module.
+- `frontMatter.sections`: `[{ id, title, blocks, sections }]`, one row each, which search finds and a link names by `{ book, section }`, each `id` once in the book. A 2.3 front matter is its sections alone: the 2.2 fields (`text`, `content`, `dedication`, the prefaces, `introduction`, `bibliography`) are refused.
+- `id` on a section or passage: the id a link's `unit` names it by, once at its verse. In 2.2 a pericope's `id` was a label, such as `1:1-17`.
+- `title` on a verse note: its printed range, where that is not one run of verses.
+- Links: a `link`, or a `scripture` annotation that keeps its own passage, carries `data.target`: a passage `{ sv, ev?, suffix?, unit?, anchor? }` or a volume's front matter `{ book, section, anchor? }` in this commentary, or with `kind` and `module` in another, or a book module's section `{ kind: "book", module, section, anchor? }`. `anchor` names a block's `id`.
+
+**Placed and filed by verse.** Each unit is filed under its own `sv`'s chapter, and a chapter's units are listed by verse, a heading before a passage before a note, otherwise as written. A section or passage gives its `sv`, and starts no earlier than the unit it is written under. A volume with `extraction.sourceTracked: true` is instead built from its passages' `content` entries in printed order (`sourceOrder`), and only such a volume gives entries or a `sourceOrder`.
+
+**Moving a 2.2 volume to 2.3:**
+- Define each note once, in the top-level `footnotes`, with an `id` and readable `content`; none under `/chapters`, and no `footnoteIds`. Cite each by a marker (`footnote_refs`) or a footnote span (`data.footnoteId`) in the text that shows it: a unit carries exactly the notes its own texts cite, and a note no unit cites is refused. A note cites no note, and front matter cites none.
+- Give each section and passage its `sv` (outside a source-tracked volume).
+- Drop `index` entries (a volume's `indices` remain), a split heading's `remainder` and `textEnd`, a top-level `sourceVolumes` (whose entries nothing reads), and any field the unit does not read.
+
+**What an older reader shows.** A unit's `commentary_json` (a section's `introduction_json`) keeps one annotated text drawn from its blocks, in the annotation types an older phone knows, page points written as labels; figures and tables as their words; no pictures; no front matter.
+
+**What the schema cannot say, and the builder checks.** `ev` no earlier than `sv`; a verse in the volume's own book and a chapter it has; a unit no earlier than the one it is in; offsets, spans, markers and a printed label's `displayPrefixLength` within their text (a block's span may run past its text, and is clipped, but not lie wholly past it), a span of some width (a page or media marker is a point; a link over no words is warned of as a dead link), and a span's `id` naming the note its `data.footnoteId` names; notes cited exactly where defined; block ids, front-matter section ids, a declared id at a verse, and one verse note per passage, each once; a volume's `meta.id`, where given, of letters, numbers, spaces, `.`, `_` and `-` (letters of any script, which a schema cannot name portably); media ids and filenames once as a Mac or phone tells names apart, and a series' media given one way; a field of a block that no reader draws. Dead links, table layout and pictures no entry lists are warnings, never refusals. `lamp-module inspect` is the authority.
+
+**In a series.** `lamp-module build-series` installs each volume under the series' id and names, so a volume's `meta.id`, `name`, `seriesAbbrev` and `seriesFull` give way to the series'. A series keeps no volume's own `meta.description`, so a 2.3 volume that gives one is refused there.
+
+Compiled, a 2.3 volume's units carry `blocks_json` and `declared_id`, its book `media_json`, and its front matter `commentary_front_matter` with its own search index.
 
 ---
 
@@ -1227,7 +1254,9 @@ Common annotation types across schemas:
 
 ### mediaReference
 
-Used in: notes (v1.1+), devotionals (v1.1+), books
+Used in: notes (v1.1+), devotionals (v1.1+), books, commentaries (v2.3)
+
+In a 2.3 commentary an entry is closed to the fields below (the sample's `caption` is a block's, not an entry's), and its `id` and `filename` are each one plain name: ASCII letters, digits, `.`, `_` and `-`, not starting with `.`, 255 bytes at most, in no folder.
 
 Media references allow embedding images and audio files in module content. The files are not part of the JSON or the compiled module; see [Media in compiled modules](#media-in-compiled-modules).
 
@@ -1281,7 +1310,7 @@ Media annotations are used to embed images and audio inline within text:
 
 ### Top-level media array
 
-The schemas that support media (notes, devotionals, books) have a top-level `media` array containing all media references used in that module:
+The schemas that support media (notes, devotionals, books, and commentaries from v2.3) have a top-level `media` array containing all media references used in that module:
 
 ```json
 {

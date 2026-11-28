@@ -5,7 +5,10 @@ and the first item is in the code (`CommentaryCompiledShapeTests`,
 `acommentaryWithTheRicherFormatsAdditionsStillReads`, and
 `awordInABookTableIsSearchable` as a known issue). Planned by Fable, with
 measurements from the converter; the owner asked for it. The plan and its
-order of work are in `../RichModulesPlan.md`.
+order of work are in `../RichModulesPlan.md`. Step 4 landed commentary 2.3
+in the compiler and the stored shape, with the phone the same day (0062).
+Readers (step 6) and the media sync kind (step 7) are outstanding, so this
+stays Proposed.
 
 ## Context
 

@@ -14,7 +14,7 @@ struct SchemaFilesTests {
         .deletingLastPathComponent()
         .appendingPathComponent("Schemas")
 
-    static let examples = ["commentary_example.json", "commentary_simple_example.json"]
+    static let examples = ["commentary_example.json", "commentary_simple_example.json", "commentary_rich_example.json"]
 
     /// The schema file for each module kind, by the name the schemas use.
     static let schemaFiles: [LampModuleKind: String] = [

@@ -680,7 +680,46 @@ and a search for a chart's words finds it in both modules.
       matrix through a small draft-07 evaluator in the tests: the book
       schema admits `sv` 2000001, which `destination(in:)` refuses.
    10. **Read commentary 2.3**: the schema, a synthetic rich example, the
-       gate, README, a decision record.
+       gate, README, a decision record (0062). Planned by Fable: one
+       `commentary_schema.json` switched on `schemaVersion` (then, in 2.3,
+       on `extraction.sourceTracked`); the book's block family copied under
+       `block…` names, closed, and held equal to the book's but for three
+       named differences (`bold` and `italic` as block annotation types, as
+       the study Bible writes 34,000 of them and the resolver draws them;
+       media named plainly; the commentary's own `linkTarget`, an omitted
+       kind being a commentary); the schema stating kinds, closed key lists,
+       requirements, exclusions and ranges, and the README naming what only
+       the builder judges; a differential holding that what the schema
+       admits the builder accepts, over generated mutants of
+       `commentary_rich_example.json` and a source-tracked twin.
+       Revised after eight Codex rounds each found one more field the
+       builder took and the schema refused (back to Fable): the inspector
+       holds a 2.3 volume to the schema itself, through the evaluator moved
+       into `LampModuleKit` and the schema embedded there, and builds only
+       what it admits; the differential holds both directions. Left for a
+       follow-up (10b): removing the builder's hand-written read-whole
+       checks, inert behind the gate. Recorded edges: a number Foundation's
+       parser has already rounded (`1.0000000000000001` read as 1) is
+       judged as it was read, since telling it apart would take a JSON
+       parser of Lamp's own, so such a fractional offset is stored as the
+       whole number nearest it; provenance objects (`source`,
+       `classification`) stay open, set aside as no reader shows them; a
+       block's layout options (`listType` and its like) are the book's,
+       read on any block, so one on a block that does not draw it is kept
+       and unused, its words still shown; the schema bounds no integer by
+       what the builder can hold (a `year` of 10^20), which the builder
+       refuses, so nothing is lost, only told later; a 2.3 commentary that
+       declares another `meta.type` (`notes`) is built as that kind, not
+       held to the commentary schema, as any file is built as the kind it
+       declares; `inspect` names a volume giving both `name` and `title` by
+       its `name`, where the build shows its `title`; a verse number past
+       what an `Int` holds in a non-link annotation's `data` (an `abbrev`
+       with `sv` 10^20) passes, and an older phone skips that annotation;
+       the evaluator would trap on a schema giving a length limit near
+       `Int.max`, which only its own embedded schema could, and that one's
+       limits are small. The review loop closed at round 15 with these.
+   **Step 4 is done** (2026-11-28): commits 1–10 on main, the phone's
+   migration landed with commit 8.
    Step 4 does not unblock a book module's figures: a figure's `content`,
    which today's book readers and search read, is step 5's projection.
 5. Book compiler: figure projection, search keys.

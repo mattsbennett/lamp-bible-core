@@ -8,7 +8,7 @@ import Foundation
 public struct ModuleJSONInspector: Sendable {
     /// The commentary versions this build compiles: `meta.schemaVersion`'s
     /// enum in `Schemas/commentary_schema.json`, as far as it is supported.
-    static let commentaryVersions: Set<String> = ["1.0", "2.0", "2.1", "2.2"]
+    static let commentaryVersions: Set<String> = ["1.0", "2.0", "2.1", "2.2", "2.3"]
 
     public init() {}
 
@@ -30,10 +30,32 @@ public struct ModuleJSONInspector: Sendable {
         return inspect(root: root, sourceFilename: sourceFilename)
     }
 
+    /// The id a file declares, as `inspect` reads it, without checking it.
+    func declaredID(of root: [String: Any]) -> String? {
+        let meta = object(root["meta"]) ?? root
+        return string(meta["id"]) ?? string(root["id"])
+    }
+
+    /// The kind a file is, as `inspect` reads it, without checking it.
+    func kind(of root: [String: Any]) -> LampModuleKind? {
+        let meta = object(root["meta"]) ?? root
+        let declaredType = string(meta["type"]) ?? string(root["type"])
+        return declaredType.flatMap(LampModuleKind.init(schemaValue:)) ?? inferKind(root: root, meta: meta)
+    }
+
+    /// The commentary schema, read once, every keyword it reaches one the
+    /// evaluator reads; nil only if this build's own copy is broken, which
+    /// `CommentarySchemaTests` holds against.
+    static let commentarySchema: DraftSevenEvaluator? = {
+        guard let schema = (try? JSONSerialization.jsonObject(with: Data(CommentarySchemaText.json.utf8))) as? [String: Any] else { return nil }
+        let evaluator = DraftSevenEvaluator(root: schema)
+        return (try? evaluator.audit(schema)) == nil ? nil : evaluator
+    }()
+
     func inspect(root: [String: Any], sourceFilename: String? = nil) -> ModuleInspection {
         let meta = object(root["meta"]) ?? root
         let declaredType = string(meta["type"]) ?? string(root["type"])
-        let kind = declaredType.flatMap(LampModuleKind.init(schemaValue:)) ?? inferKind(root: root, meta: meta)
+        let kind = kind(of: root)
         let metadata = ModuleMetadataSummary(
             id: string(meta["id"]) ?? string(root["id"]),
             name: string(meta["name"]) ?? string(meta["title"]) ?? string(root["name"]),
@@ -240,6 +262,30 @@ public struct ModuleJSONInspector: Sendable {
         // And without a book number it can use, whose fault is told where
         // the volume's fields are. Found by Codex.
         guard object(root["meta"]).flatMap({ string($0["schemaVersion"]) }) == "2.3" else { return }
+        // Held to its schema first, the one statement of a 2.3 volume's
+        // shape, and built only once it holds: written by hand per surface,
+        // "read whole" let one more field through in each of eight review
+        // rounds. A fault of shape is told before one between values, which
+        // the builder tells once the shape is right (decision 0062).
+        guard let schema = Self.commentarySchema, let failures = try? schema.failures(root) else {
+            issues.append(.init(severity: .error, path: "/meta/schemaVersion", message: "This build cannot read its own 2.3 schema, so reads no 2.3 volume."))
+            return
+        }
+        if !failures.isEmpty {
+            // One issue a place, each thing it fails for told once: the
+            // base schema and the 2.3 branch both read some fields.
+            var order: [String] = []
+            var told: [String: [String]] = [:]
+            for failure in failures {
+                let path = failure.path.isEmpty ? "/" : failure.path
+                if told[path] == nil { order.append(path) }
+                if !(told[path] ?? []).contains(failure.message) { told[path, default: []].append(failure.message) }
+            }
+            for path in order {
+                issues.append(.init(severity: .error, path: path, message: told[path]!.joined(separator: " ")))
+            }
+            return
+        }
         // A whole book number, 1 to 66, told once, and only such a number
         // used: `43.5` was read as 43, and 67.5 told twice. Found by Codex.
         let given = JSONSupport.integer(root["bookNumber"])
@@ -273,6 +319,8 @@ public struct ModuleJSONInspector: Sendable {
         // Read whether or not the units could be: their faults and these are
         // apart, and told in one inspection. Found by Codex.
         builder.append(frontMatter: root["frontMatter"], media: root["media"])
+        builder.readVolumeFields(root)
+
         issues += builder.issues
     }
 

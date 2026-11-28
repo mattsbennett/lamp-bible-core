@@ -357,7 +357,7 @@ struct CommentaryRichUnitTests {
         listed.hasTopLevelFootnoteIDs = true
         try listed.append(chapters: [])
         #expect(listed.issues.map(\.path) == ["/footnoteIds"])
-        let infinite = try #require(try JSONSerialization.jsonObject(with: Data(#"[{"chapter": 1, "verses": [{"sv": 43001001, "commentary": {"text": "x", "annotations": [{"type": "bold", "start": 0, "end": 1, "data": {"x": -1e500}}]}}]}]"#.utf8)) as? [Any])
+        let infinite = try #require(try JSONSerialization.jsonObject(with: Data(#"[{"chapter": 1, "verses": [{"sv": 43001001, "commentary": {"text": "x", "annotations": [{"type": "bold", "start": 0, "end": 1, "data": {"sv": -1e500}}]}}]}]"#.utf8)) as? [Any])
         var unstorable = CommentaryUnitBuilder(moduleID: "M", bookNumber: 43, rich: true)
         try unstorable.append(chapters: infinite)
         #expect(unstorable.issues.map(\.path) == ["/chapters/0/verses/0"], "\(unstorable.issues)")
@@ -459,6 +459,10 @@ struct CommentaryRichUnitTests {
         #expect(badRefs.issues.map(\.path) == ["/chapters/0/verses/0"], "\(badRefs.issues)")
         let nowhere = try build(#"[{"chapter": 1, "verses": [{"sv": 43001001, "blocks": [{"type": "paragraph", "content": {"text": "abc", "annotations": [{"type": "link", "start": 0, "end": 3}]}}]}]}]"#, rich: true)
         #expect(nowhere.issues.map(\.severity) == [.warning], "\(nowhere.issues)")
+        // A cross-reference over no words is a dead link too, warned of.
+        // Found by Codex.
+        let pointCrossref = try build(#"[{"chapter": 1, "verses": [{"sv": 43001001, "commentary": {"text": "abc", "annotations": [{"type": "crossref", "start": 1, "end": 1, "data": {"sv": 43003016}}]}}]}]"#, rich: true)
+        #expect(!pointCrossref.issues.contains { $0.severity == .error }, "\(pointCrossref.issues)")
         let pointPassage = try build(#"[{"chapter": 1, "verses": [{"sv": 43001001, "blocks": [{"type": "paragraph", "content": {"text": "abc", "annotations": [{"type": "scripture", "start": 1, "end": 1, "data": {"sv": 43003016}}]}}]}]}]"#, rich: true)
         #expect(pointPassage.issues.map(\.severity) == [.warning], "\(pointPassage.issues)")
         let objectAnnotations = try build(#"[{"chapter": 1, "verses": [{"sv": 43001001, "commentary": {"text": "x", "annotations": {"type": "footnote", "start": 0, "end": 1, "id": "n"}}}]}]"#, rich: true)
@@ -488,7 +492,8 @@ struct CommentaryRichUnitTests {
         // A passage running past its plain text; one bad marker told once.
         // Found by Codex.
         let passagePastEnd = try build(#"[{"chapter": 1, "verses": [{"sv": 43001001, "commentary": {"text": "abc", "annotations": [{"type": "scripture", "start": 0, "end": 9, "data": {"sv": 43003016}}]}}]}]"#, rich: true)
-        #expect(passagePastEnd.issues.map(\.severity) == [.warning], "\(passagePastEnd.issues)")
+        // Refused now, as any span outside its text: no reader draws it.
+        #expect(passagePastEnd.issues.contains { $0.severity == .error && $0.message.contains("outside its text") }, "\(passagePastEnd.issues)")
         let toldOnce = try build(#"[{"chapter": 1, "pericopae": [{"id": "p", "sv": 43001001, "content": [{"type": "commentary", "source": {}, "content": {"text": "words", "footnote_refs": [{"id": 7, "offset": 1}]}}]}]}]"#, rich: true, sourceOrdered: true)
         #expect(toldOnce.issues.filter { $0.severity == .error }.count == 1, "\(toldOnce.issues)")
         // An entry on its own verse ends there, not at its passage's end.
@@ -888,6 +893,8 @@ struct CommentaryRichUnitTests {
         // An index entry, a suffix that is no string, a printed order that is
         // no whole number. Found by Codex.
         #expect(try paths(#"[{"chapter": 1, "pericopae": [{"id": "p", "sv": 43001001, "content": [{"type": "index", "source": {}, "content": \#(text)}]}]}]"#, sourceOrdered: true) == ["/chapters/0/pericopae/0/content/0"])
+        // An entry of a role the builder knows not. Found by Codex.
+        #expect(try paths(#"[{"chapter": 1, "pericopae": [{"id": "p", "sv": 43001001, "content": [{"type": "translaton", "source": {}, "content": \#(text)}]}]}]"#, sourceOrdered: true) == ["/chapters/0/pericopae/0/content/0/type"])
         #expect(try paths(#"[{"chapter": 1, "verses": [{"sv": 43001001, "suffix": 1, "commentary": \#(text)}]}]"#) == ["/chapters/0/verses/0/suffix"])
         // Suffixes and ids compared byte for byte; an id with a NUL. Found by
         // Codex.
@@ -944,8 +951,9 @@ struct CommentaryRichUnitTests {
             _ = try LampModuleCompiler().compileCommentary(root: root, databaseURL: url, moduleID: "R")
         }
         let inspection = try ModuleJSONInspector().inspect(Data(volume.utf8))
-        #expect(inspection.issues.contains { $0.path == "/chapters/0/verses/0/commentary" && $0.severity == .error })
-        // Still refused for its version, until this build reads 2.3.
-        #expect(inspection.issues.contains { $0.path == "/meta/schemaVersion" })
+        // Told by the schema, at the verse that gives both.
+        #expect(inspection.issues.contains { $0.path == "/chapters/0/verses/0" && $0.severity == .error && $0.message.contains("not both") }, "\(inspection.issues)")
+        // Refused for what it gives, not its version, which this build reads.
+        #expect(!inspection.issues.contains { $0.path == "/meta/schemaVersion" })
     }
 }

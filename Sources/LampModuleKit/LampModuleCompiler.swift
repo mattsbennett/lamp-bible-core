@@ -30,13 +30,15 @@ public struct LampModuleCompiler: Sendable {
         }
 
         let data = try Data(contentsOf: sourceURL, options: [.mappedIfSafe])
+        let root = try Self.root(of: data)
         let resolvedDestinationURL: URL
         if let destinationURL {
             resolvedDestinationURL = destinationURL
         } else {
-            let inspection = try ModuleJSONInspector()
-                .inspect(data, sourceFilename: sourceURL.lastPathComponent)
-            let moduleID = inspection.metadata.id
+            // Named by the id it declares, read as the inspection reads it,
+            // and inspected once, in the compile: a whole inspection here
+            // ran the schema pass and the builder twice. Found by Codex.
+            let moduleID = ModuleJSONInspector().declaredID(of: root)
                 ?? sourceURL.deletingPathExtension().lastPathComponent
             resolvedDestinationURL = sourceURL
                 .deletingLastPathComponent()
@@ -44,7 +46,7 @@ public struct LampModuleCompiler: Sendable {
                 .appendingPathExtension("lamp")
         }
         return try compile(
-            data: data,
+            root: root,
             sourceFilename: sourceURL.lastPathComponent,
             destinationURL: resolvedDestinationURL
         )
@@ -55,6 +57,10 @@ public struct LampModuleCompiler: Sendable {
         sourceFilename: String,
         destinationURL requestedDestinationURL: URL? = nil
     ) throws -> ModuleCompilationResult {
+        try compile(root: Self.root(of: data), sourceFilename: sourceFilename, destinationURL: requestedDestinationURL)
+    }
+
+    private static func root(of data: Data) throws -> [String: Any] {
         let jsonValue: Any
         do {
             jsonValue = try JSONSerialization.jsonObject(with: data)
@@ -64,7 +70,7 @@ public struct LampModuleCompiler: Sendable {
         guard let root = jsonValue as? [String: Any] else {
             throw ModuleInspectionError.rootMustBeObject
         }
-        return try compile(root: root, sourceFilename: sourceFilename, destinationURL: requestedDestinationURL)
+        return root
     }
 
     /// For module JSON built in memory, which needn't be written out and

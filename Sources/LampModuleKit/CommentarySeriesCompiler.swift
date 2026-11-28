@@ -392,7 +392,9 @@ extension LampModuleCompiler {
         if let declared = JSONSupport.string(meta["type"]), let kind = LampModuleKind(schemaValue: declared) {
             return kind == .commentary
         }
-        if let kind = ModuleJSONInspector().inspect(root: root, sourceFilename: nil).kind {
+        // Its kind as the inspector reads it, unchecked: what it holds is
+        // checked when it is built.
+        if let kind = ModuleJSONInspector().kind(of: root) {
             return kind == .commentary
         }
         return meta["seriesAbbrev"] != nil || meta["seriesFull"] != nil
@@ -556,8 +558,19 @@ extension LampModuleCompiler {
         // Less the standalone ID warning: a volume is installed under the
         // series' ID, never its own, so advice to rename it is no advice.
         // Found by Codex.
-        let issues = inspection.issues
+        var found = inspection.issues
+        // A 2.3 volume is read whole, and a series keeps no volume's own
+        // description: its books have no place for one, so it was left out
+        // without a word. Its id and names give way to the series' by rule.
+        // Found by Codex.
+        if inspection.metadata.schemaVersion == "2.3", let meta = root["meta"] as? [String: Any], meta["description"] != nil {
+            found.append(.init(severity: .error, path: "/meta/description", message: "A series keeps no volume's own description: give it in the series' `meta.description`, or leave it out."))
+        }
+        // Nor is a 2.3 volume's id held to a `.lamp` file's name: the series'
+        // own id names the file. Found by Codex.
+        let issues = found
             .filter { !($0.severity == .warning && ($0.path == "/" || $0.path == "/meta/id")) }
+            .filter { !($0.path == "/meta/id" && ($0.message.contains(LampModuleIdentifier.advice) || $0.message.contains("names its .lamp file"))) }
             .map {
                 ModuleValidationIssue(severity: $0.severity, path: "\(url.lastPathComponent): \($0.path)", message: $0.message)
             }
@@ -595,11 +608,13 @@ extension LampModuleCompiler {
         )
         builder.hasTopLevelFootnoteIDs = root["footnoteIds"] != nil
         builder.frontMatterOwner = seriesID
+        builder.idNamesItsFile = false
         // The builder's errors named for the volume too, so a series' build
         // says where a verse lacks its `sv`. Found by Codex.
         do {
             try builder.append(chapters: try JSONSupport.requiredArray(root["chapters"], path: "/chapters"))
             builder.append(frontMatter: root["frontMatter"], media: root["media"])
+            builder.readVolumeFields(root)
         } catch ModuleCompilationError.missingValue(let path) {
             throw ModuleCompilationError.missingValue(path: "\(url.lastPathComponent): \(path)")
         } catch ModuleCompilationError.invalidValue(let path, let expected) {

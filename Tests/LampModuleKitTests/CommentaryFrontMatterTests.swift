@@ -265,13 +265,16 @@ struct CommentaryFrontMatterTests {
         #expect(try ModuleJSONInspector().inspect(Data(noList.utf8)).issues.map(\.path).contains("/media/0/filename"))
         // Outside its text; a point at its end is within it. Found by Codex.
         let pastText = try build(chapters: #"[{"chapter": 1, "verses": [{"sv": 43001001, "commentary": {"text": "See", "annotations": [{"type": "media", "start": 5, "end": 6, "data": {"mediaId": "s1"}}, {"type": "media", "start": 3, "end": 3, "data": {"mediaId": "s1"}}]}}]}]"#, media: "[\(sound)]")
-        #expect(pastText.issues.map { "\($0.severity) \($0.path)" } == ["warning /chapters/0/verses/0/commentary/annotations/0"], "\(pastText.issues)")
+        // Refused by the older reader's rule, as any span outside its text.
+        #expect(pastText.issues.map { "\($0.severity) \($0.path)" } == ["error /chapters/0/verses/0"], "\(pastText.issues)")
         let pastWithKind = #"{"text": "See", "annotations": [{"type": "media", "start": 5, "end": 6, "data": {"mediaId": "s1", "mediaType": "video"}}]}"#
         let pastAndKind = try build(chapters: #"[{"chapter": 1, "verses": [{"sv": 43001001, "commentary": \#(pastWithKind)}]}]"#, media: "[\(sound)]")
         #expect(Set(pastAndKind.issues.map { "\($0.severity) \($0.path)" })
-            == ["warning /chapters/0/verses/0/commentary/annotations/0", "error /chapters/0/verses/0/commentary/annotations/0/data/mediaType"], "\(pastAndKind.issues)")
+            == ["error /chapters/0/verses/0", "error /chapters/0/verses/0/commentary/annotations/0/data/mediaType"], "\(pastAndKind.issues)")
         let pastInBlock = try build(chapters: #"[{"chapter": 1, "verses": [{"sv": 43001001, "blocks": [{"type": "paragraph", "content": {"text": "See", "annotations": [{"type": "media", "start": 5, "end": 6, "data": {"mediaId": "s1"}}]}}]}]}]"#, media: "[\(sound)]")
-        #expect(pastInBlock.issues.map { "\($0.severity) \($0.path)" } == ["warning /chapters/0/verses/0/blocks/0"], "\(pastInBlock.issues)")
+        // Wholly past its block's text it is drawn nowhere, so refused; one
+        // that runs past it is clipped (below). Found by Codex.
+        #expect(pastInBlock.issues.map { "\($0.severity) \($0.path)" } == ["error /chapters/0/verses/0/blocks/0", "warning /chapters/0/verses/0/blocks/0"], "\(pastInBlock.issues)")
         let clipped = try build(chapters: #"[{"chapter": 1, "verses": [{"sv": 43001001, "blocks": [{"type": "paragraph", "content": {"text": "See", "annotations": [{"type": "media", "start": 1, "end": 4, "data": {"mediaId": "s1"}}]}}]}]}]"#, media: "[\(sound)]")
         #expect(clipped.issues.isEmpty, "\(clipped.issues)")
         let inBlock = try build(chapters: #"[{"chapter": 1, "verses": [{"sv": 43001001, "blocks": [{"type": "paragraph", "content": {"text": "see", "annotations": [{"type": "media", "start": 0, "end": 3, "data": {"mediaId": "none"}}]}}]}]}]"#)
@@ -299,6 +302,13 @@ struct CommentaryFrontMatterTests {
         #expect(errors(front).isEmpty, "\(front.issues)")
         let unit = try build(chapters: #"[{"chapter": 1, "verses": [{"sv": 43001001, "blocks": [\#(refs)]}]}]"#)
         #expect(!errors(unit).isEmpty, "\(unit.issues)")
+    }
+
+    /// A 2.3 unit's title keeps its words past a NUL, a heading's as a
+    /// verse's. Found by Codex.
+    @Test func aTitlesWordsPastANulAreKept() throws {
+        let built = try build(chapters: #"[{"chapter": 1, "sections": [{"title": "Pro\u0000logue", "sv": 43001001}]}]"#)
+        #expect(built.units.first?.title == "Pro logue")
     }
 
     /// An image or audio block names its media. Found by Codex.

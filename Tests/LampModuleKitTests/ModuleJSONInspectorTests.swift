@@ -376,7 +376,7 @@ struct ModuleJSONInspectorTests {
 
     /// A commentary in a version this build does not read is an error, not
     /// read as the nearest it does: a note given only as 2.3 `blocks`
-    /// compiled to an empty unit that looked valid.
+    /// compiled to an empty unit that looked valid, before 2.3 was read.
     @Test func acommentaryInAnUnreadVersionIsRefused() throws {
         func inspect(_ version: String) throws -> ModuleInspection {
             try inspector.inspect(Data(#"""
@@ -384,10 +384,10 @@ struct ModuleJSONInspectorTests {
              "book":"Gen","bookNumber":1,"chapters":[{"chapter":1,"verses":[{"sv":1001001,"commentary":{"text":"A note."}}]}]}
             """#.utf8))
         }
-        for version in ["1.0", "2.0", "2.1", "2.2"] {
+        for version in ["1.0", "2.0", "2.1", "2.2", "2.3"] {
             #expect(try inspect(version).canCompile, "\(version)")
         }
-        let unread = try inspect("2.3")
+        let unread = try inspect("2.4")
         #expect(!unread.canCompile)
         #expect(unread.issues.contains { $0.path == "/meta/schemaVersion" && $0.severity == .error })
     }

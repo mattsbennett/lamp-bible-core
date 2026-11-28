@@ -1,0 +1,408 @@
+{
+  "meta": {
+    "schemaVersion": "2.3",
+    "id": "EXR_John",
+    "type": "commentary",
+    "seriesAbbrev": "EXR",
+    "seriesFull": "Example Rich Notes",
+    "title": "Example Rich Notes on John",
+    "author": "An Example Author",
+    "description": "A synthetic volume showing what commentary 2.3 adds."
+  },
+  "book": "John",
+  "bookNumber": 43,
+  "media": [
+    {
+      "id": "prologue-map",
+      "type": "image",
+      "filename": "prologue-map.png",
+      "mimeType": "image/png",
+      "width": 1200,
+      "height": 800,
+      "alt": "A chart of the prologue"
+    },
+    {
+      "id": "talk",
+      "type": "audio",
+      "filename": "talk.m4a",
+      "mimeType": "audio/mp4",
+      "duration": 42.5
+    }
+  ],
+  "frontMatter": {
+    "sections": [
+      {
+        "id": "intro",
+        "title": "Introduction to John",
+        "blocks": [
+          {
+            "type": "heading",
+            "level": 2,
+            "content": {
+              "text": "Author"
+            }
+          },
+          {
+            "type": "paragraph",
+            "content": {
+              "text": "The Gospel names its author only as the disciple whom Jesus loved."
+            }
+          }
+        ],
+        "sections": [
+          {
+            "id": "outline",
+            "title": "Outline",
+            "blocks": [
+              {
+                "type": "paragraph",
+                "content": {
+                  "text": "The prologue, the signs, the passion."
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "footnotes": [
+    {
+      "id": "n1",
+      "content": {
+        "text": "The Word: Greek logos."
+      }
+    },
+    {
+      "id": "n2",
+      "content": {
+        "text": "Some manuscripts read 'all things'."
+      }
+    }
+  ],
+  "chapters": [
+    {
+      "chapter": 1,
+      "sections": [
+        {
+          "id": "prologue",
+          "title": "Prologue",
+          "sv": 43001001,
+          "ev": 43002025,
+          "blocks": [
+            {
+              "type": "paragraph",
+              "content": {
+                "text": "The prologue opens the Gospel."
+              }
+            }
+          ],
+          "subsections": [
+            {
+              "title": "The First Sign",
+              "sv": 43002001,
+              "ev": 43002011
+            }
+          ]
+        }
+      ],
+      "pericopae": [
+        {
+          "id": "witness",
+          "title": "John's Witness",
+          "sv": 43001019,
+          "ev": 43001028,
+          "verses": [
+            {
+              "sv": 43001019,
+              "commentary": {
+                "text": "The priests and Levites ask who John is."
+              }
+            }
+          ]
+        }
+      ],
+      "verses": [
+        {
+          "sv": 43001001,
+          "blocks": [
+            {
+              "type": "paragraph",
+              "id": "opening",
+              "content": {
+                "text": "In the beginning was the Word, as the LORD spoke at creation (John 3:16).",
+                "annotations": [
+                  {
+                    "type": "scripture",
+                    "start": 62,
+                    "end": 71,
+                    "data": {
+                      "refs": [
+                        {
+                          "sv": 43003016
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "type": "smallcaps",
+                    "start": 39,
+                    "end": 42
+                  },
+                  {
+                    "type": "emphasis",
+                    "start": 7,
+                    "end": 16,
+                    "data": {
+                      "style": "italic"
+                    }
+                  },
+                  {
+                    "type": "page",
+                    "start": 18,
+                    "end": 18,
+                    "data": {
+                      "pageNum": "2017"
+                    }
+                  },
+                  {
+                    "type": "bold",
+                    "start": 25,
+                    "end": 29
+                  }
+                ],
+                "footnote_refs": [
+                  {
+                    "id": "n1",
+                    "offset": 29
+                  }
+                ]
+              }
+            },
+            {
+              "type": "list",
+              "listType": "bullet",
+              "items": [
+                {
+                  "content": {
+                    "text": "The Word was with God."
+                  }
+                },
+                {
+                  "content": {
+                    "text": "The Word was God."
+                  },
+                  "children": [
+                    {
+                      "content": {
+                        "text": "See the outline.",
+                        "annotations": [
+                          {
+                            "type": "link",
+                            "start": 8,
+                            "end": 15,
+                            "data": {
+                              "target": {
+                                "book": 43,
+                                "section": "outline"
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "columnCount": 2,
+              "rows": [
+                {
+                  "cells": [
+                    {
+                      "column": 0,
+                      "header": true,
+                      "content": {
+                        "text": "Title"
+                      }
+                    },
+                    {
+                      "column": 1,
+                      "header": true,
+                      "content": {
+                        "text": "Verse"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "label": "key",
+                  "cells": [
+                    {
+                      "column": 0,
+                      "rowSpan": 2,
+                      "content": {
+                        "text": "The Word"
+                      }
+                    },
+                    {
+                      "column": 1,
+                      "content": {
+                        "text": "1:1"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "cells": [
+                    {
+                      "column": 1,
+                      "label": "key",
+                      "content": {
+                        "text": "1:14"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "legend": [
+                {
+                  "label": "key",
+                  "title": "A key verse"
+                }
+              ]
+            },
+            {
+              "type": "figure",
+              "id": "fig-prologue",
+              "role": "chart",
+              "title": "The Prologue",
+              "subtitle": "John 1:1-18",
+              "caption": {
+                "text": "The prologue's movement, from the Word to the witness.",
+                "annotations": [
+                  {
+                    "type": "scripture",
+                    "start": 46,
+                    "end": 53,
+                    "data": {
+                      "sv": 43001006,
+                      "ev": 43001008
+                    }
+                  }
+                ]
+              },
+              "children": [
+                {
+                  "type": "image",
+                  "mediaId": "prologue-map",
+                  "alignment": "center"
+                },
+                {
+                  "type": "table",
+                  "columnCount": 1,
+                  "rows": [
+                    {
+                      "cells": [
+                        {
+                          "column": 0,
+                          "content": {
+                            "text": "Light"
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ],
+              "notes": [
+                {
+                  "text": "After the chart in the printed edition."
+                }
+              ]
+            },
+            {
+              "type": "audio",
+              "mediaId": "talk"
+            },
+            {
+              "type": "paragraph",
+              "content": {
+                "text": "See the prologue's chart, and the commentary on the Prologue.",
+                "annotations": [
+                  {
+                    "type": "link",
+                    "start": 19,
+                    "end": 24,
+                    "data": {
+                      "target": {
+                        "sv": 43001001,
+                        "anchor": "fig-prologue"
+                      }
+                    }
+                  },
+                  {
+                    "type": "scripture",
+                    "start": 52,
+                    "end": 60,
+                    "data": {
+                      "sv": 43001001,
+                      "target": {
+                        "sv": 43001001,
+                        "unit": "prologue"
+                      }
+                    }
+                  },
+                  {
+                    "type": "link",
+                    "start": 34,
+                    "end": 44,
+                    "data": {
+                      "target": {
+                        "kind": "book",
+                        "module": "EXR_Library",
+                        "section": "articles"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "sv": 43001003,
+          "ev": 43001005,
+          "suffix": "a",
+          "title": "1:3-5",
+          "commentary": {
+            "text": "Made: every thing came to be through the Word.",
+            "annotations": [
+              {
+                "type": "footnote",
+                "start": 6,
+                "end": 17,
+                "data": {
+                  "footnoteId": "n2"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "chapter": 2,
+      "verses": [
+        {
+          "sv": 43002001,
+          "commentary": {
+            "text": "On the third day there was a wedding at Cana."
+          }
+        }
+      ]
+    }
+  ]
+}

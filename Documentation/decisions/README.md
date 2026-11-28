@@ -56,3 +56,5 @@ of the writing editor performance pass (`../WritingEditorPerformancePlan.md`).
 0059, 0060 and 0063 come out of the writing chat links pass of 2026-11-28
 (`../WritingChatLinksPlan.md`); its first record took 0058 at the same
 moment as the slides record and was renumbered 0063.
+0029 and 0062 come out of the rich modules plan (`../RichModulesPlan.md`):
+0029 the plan's decision, 0062 its step 4, commentary 2.3.

@@ -116,6 +116,20 @@ enum LampCommentaryBlocks {
                 failed = true
                 continue
             }
+            // Of a kind the schema names, and its texts' annotations too, for
+            // every reader: `heding` was drawn as a paragraph, an `emphais`
+            // span as nothing. Found by Codex.
+            if !Self.blockTypes.contains(block.type) {
+                issues.append(.init(severity: .error, path: "\(blockPath)/type", message: "A block is one of \(Self.blockTypes.sorted().joined(separator: ", "))."))
+                failed = true
+            }
+            // (A figure's child of no kind the model reads is refused as
+            // unread above.)
+            for annotation in LampBookDrawnText.lines(of: block, figures: .asParts).joined().flatMap(\.text.annotations)
+            where !Self.blockAnnotationTypes.contains(annotation.type) {
+                issues.append(.init(severity: .error, path: blockPath, message: "An annotation's type is one a reader draws: \(Self.blockAnnotationTypes.sorted().joined(separator: ", "))."))
+                failed = true
+            }
             // Every text the block is given must be one a reader draws, as
             // the walk lays it out: a field the model reads but no reader
             // shows — a title on a paragraph, a caption on a table, a
@@ -149,12 +163,21 @@ enum LampCommentaryBlocks {
             // to (Rule B1), as written, before the projection clips it: a
             // note span or marker outside its text was dropped there, unseen,
             // where in plain text it is refused. Found by Codex.
-            for line in LampBookDrawnText.lines(of: block, figures: .asParts) where olderReaders {
+            // Front matter, which no older reader shows, is held to the
+            // bounds alone. Found by Codex.
+            for line in LampBookDrawnText.lines(of: block, figures: .asParts) {
                 for field in line {
                     guard let encoded = try? JSONEncoder().encode(field.text),
                           let written = (try? JSONSerialization.jsonObject(with: encoded)) as? [String: Any]
                     else { continue }
-                    _ = writtenForOlderReaders(written, path: blockPath, issues: &issues)
+                    if olderReaders {
+                        _ = writtenForOlderReaders(written, path: blockPath, clipped: true, issues: &issues)
+                    } else {
+                        let length = (written["text"] as? String)?.unicodeScalars.count ?? 0
+                        for annotation in (written["annotations"] as? [Any] ?? []).compactMap({ $0 as? [String: Any] }) {
+                            spanBounds(of: annotation, in: length, path: blockPath, clipped: true, issues: &issues)
+                        }
+                    }
                 }
             }
             ModuleJSONInspector.warnAboutDeadLinks(object, path: blockPath, containingKind: "commentary", issues: &issues)
@@ -266,10 +289,59 @@ enum LampCommentaryBlocks {
     /// and a text written as 2.2 writes it comes out as it went in. What
     /// would blank the text on that reader is refused at `path`: `text` not
     /// words, or a marker without a word `id` and a whole-number `offset`.
+    /// What a 2.3 annotation may give, each read by some reader: the
+    /// phone's fields and the resolver's.
+    static let annotationKeys: Set<String> = ["type", "start", "end", "id", "text", "implicit", "data"]
+    /// The annotations a reader opens on a tap, each held to what the phone
+    /// decodes (`phoneReads`), offsets and all.
+    static let tappingTypes: Set<String> = ["footnote", "scripture", "crossref", "strongs", "lexicon-ref", "greek", "hebrew", "media"]
+    /// The schema's kinds of block and of a block text's annotation (the
+    /// book's, and a commentary's `bold` and `italic`).
+    static let blockTypes: Set<String> = ["paragraph", "list", "blockquote", "heading", "table", "image", "audio", "thematic-break", "figure"]
+    static let blockAnnotationTypes: Set<String> = ["scripture", "strongs", "greek", "hebrew", "link", "emphasis", "quote", "footnote", "page", "media", "smallcaps", "bold", "italic"]
+    /// The types a 2.3 plain text's annotations may be: 2.2's and the
+    /// book's, each one the phone or the resolver draws.
+    static let plainAnnotationTypes: Set<String> = ["abbrev", "bold", "crossref", "emphasis", "footnote", "greek", "hebrew", "italic", "lexicon-ref", "link", "media", "page", "quote", "scripture", "smallcaps", "strongs"]
+    static let annotationDataKeys: Set<String> = [
+        "sv", "ev", "refs", "strongs", "lexiconId", "transliteration", "expansion", "pageNum", "footnoteId",
+        "mediaId", "mediaType", "caption", "alignment", "unicode", "sourceEncoding", "style", "url", "source", "target",
+    ]
+
+    /// `clipped`: a block's text, whose spans the projection clips to it, so
+    /// none is refused for running past it.
+    /// A span within its text, or for a block's text, which clips one that
+    /// runs past it, covering some of it: one that covers none of it is
+    /// drawn nowhere. Found by Codex.
+    static func spanBounds(of annotation: [String: Any], in textLength: Int, path: String, clipped: Bool, issues: inout [ModuleValidationIssue]) {
+        guard annotation["type"] as? String != "footnote", let start = wholeNumber(annotation["start"]), let end = wholeNumber(annotation["end"]) else { return }
+        let outside = clipped
+            ? (start < 0 || end < start || start > textLength || (start == textLength && end > start))
+            : !(0 <= start && start <= end && end <= textLength)
+        if outside {
+            issues.append(.init(severity: .error, path: path, message: "An annotation lies outside its text (\(start)–\(end) in \(textLength)), so no reader draws it."))
+        } else if start == end, !["page", "media", "link", "scripture", "crossref"].contains(annotation["type"] as? String ?? "") {
+            // Of no width, a span styles nothing: only a page or media
+            // marker is drawn at a point. A link over no words opens
+            // nothing, and is warned of as a dead link is (a `link`, a
+            // `scripture` or a `crossref`). Found by Codex.
+            issues.append(.init(severity: .error, path: path, message: "An annotation covers no words (\(start)–\(end)), so no reader draws it; only a page or media marker is a point."))
+        } else if start == end, annotation["type"] as? String == "page",
+                  ((annotation["data"] as? [String: Any])?["pageNum"] as? String ?? "").isEmpty {
+            // A page marker at a point is drawn as its page's label: with
+            // none, it is drawn as nothing. Found by Codex.
+            issues.append(.init(severity: .error, path: path, message: "A page marker at a point names its page in `data.pageNum`, which a reader draws."))
+        }
+    }
+
     static func writtenForOlderReaders(
-        _ text: [String: Any], path: String, issues: inout [ModuleValidationIssue]
+        _ text: [String: Any], path: String, clipped: Bool = false, issues: inout [ModuleValidationIssue]
     ) -> [String: Any] {
         var text = text
+        // Read whole, as a unit is: `blocks` given inside a text was read by
+        // nothing, and the text shown blank. Found by Codex.
+        for key in text.keys.sorted() where !["text", "annotations", "footnote_refs"].contains(key) {
+            issues.append(.init(severity: .error, path: "\(path)/\(LampBookUnread.escaped(key))", message: "A 2.3 text gives no `\(key)`: nothing reads it, so it would be left out."))
+        }
         if !(text["text"] is String) {
             issues.append(.init(severity: .error, path: path, message: "A text's words must be a string; an older reader shows none otherwise."))
         }
@@ -298,8 +370,39 @@ enum LampCommentaryBlocks {
             issues.append(.init(severity: .error, path: path, message: "A text's annotations must be a list; an older reader reads none otherwise."))
         }
         guard var annotations = text["annotations"] as? [Any] else { return text }
+        let textLength = (text["text"] as? String)?.unicodeScalars.count ?? 0
         for index in annotations.indices {
-            guard var annotation = annotations[index] as? [String: Any] else { continue }
+            // An entry an object of a type a reader draws, within its text:
+            // else it was passed over, and the text shown without it. Found
+            // by Codex.
+            guard var annotation = annotations[index] as? [String: Any] else {
+                issues.append(.init(severity: .error, path: path, message: "A text's annotation is an object."))
+                continue
+            }
+            if !plainAnnotationTypes.contains(annotation["type"] as? String ?? "") {
+                issues.append(.init(severity: .error, path: path, message: "An annotation's type is one a reader draws: \(plainAnnotationTypes.sorted().joined(separator: ", "))."))
+            }
+            // Each offset given, a whole number: a missing one passed the
+            // bounds check below and left a span no reader draws. Found by
+            // Codex.
+            // (A tapping one's are told by the phone's rule below.)
+            if !Self.tappingTypes.contains(annotation["type"] as? String ?? ""), wholeNumber(annotation["start"]) == nil || wholeNumber(annotation["end"]) == nil {
+                issues.append(.init(severity: .error, path: path, message: "An annotation's start and end are whole numbers."))
+            }
+            spanBounds(of: annotation, in: textLength, path: path, clipped: clipped, issues: &issues)
+            // Read whole, its data too: `lexiconID` for `lexiconId` reached no
+            // reader. Found by Codex.
+            for key in annotation.keys.sorted() where !annotationKeys.contains(key) {
+                issues.append(.init(severity: .error, path: path, message: "An annotation gives no `\(key)`: nothing reads it."))
+            }
+            for key in ((annotation["data"] as? [String: Any]) ?? [:]).keys.sorted() where !annotationDataKeys.contains(key) {
+                issues.append(.init(severity: .error, path: path, message: "An annotation's data gives no `\(key)`: nothing reads it."))
+            }
+            // A target only a link or a scripture span follows: elsewhere it
+            // was dropped unseen. Found by Codex.
+            if (annotation["data"] as? [String: Any])?["target"] != nil, !["link", "scripture"].contains(annotation["type"] as? String ?? "") {
+                issues.append(.init(severity: .error, path: path, message: "Only a link or a scripture span is followed to a target."))
+            }
             // One note per span: an `id` and a `data.footnoteId` that differ
             // open one note on an older reader and another on a newer.
             // Found by Codex.
@@ -366,7 +469,7 @@ enum LampCommentaryBlocks {
             }
             // A picture or sound too: given a field the phone does not read, as
             // a caption that is a number, it showed nothing. Found by Codex.
-            let tapping: Set<String> = ["footnote", "scripture", "crossref", "strongs", "lexicon-ref", "greek", "hebrew", "media"]
+            let tapping = Self.tappingTypes
             if let type = annotation["type"] as? String, tapping.contains(type), type != "footnote", !phoneReads(annotation) {
                 issues.append(.init(
                     severity: .error, path: path,

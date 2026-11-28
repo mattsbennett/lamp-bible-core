@@ -31,6 +31,7 @@ extension LampModuleCompiler {
         }
         try builder.append(chapters: chapters)
         builder.append(frontMatter: root["frontMatter"], media: root["media"])
+        builder.readVolumeFields(root)
         // A unit the builder refused would be lost or misread: none is
         // written, as an inspection of the same volume says.
         if let refused = builder.issues.first(where: { $0.severity == .error }) {
@@ -387,6 +388,10 @@ struct CommentaryUnitBuilder {
     /// volume does not.
     var hasTopLevelFootnoteIDs = false
 
+    /// Whether the volume's id names its `.lamp` file: not in a series,
+    /// whose own id names it. Found by Codex.
+    var idNamesItsFile = true
+
     init(moduleID: String, bookNumber: Int, footnotes: [Any] = [], sourceOrdered: Bool = false, rich: Bool = false) {
         self.moduleID = moduleID
         self.bookNumber = bookNumber
@@ -642,6 +647,92 @@ struct CommentaryUnitBuilder {
 
     // MARK: Front matter and media (2.3)
 
+    /// A 2.3 volume's own fields, read whole as its units are: a body given
+    /// at the top, beside its chapters, was read by nothing and lost. Found
+    /// by Codex. A top-level `footnoteIds` is Rule A's to refuse.
+    static let volumeKeys: Set<String> = [
+        "meta", "book", "bookNumber", "abbreviations", "frontMatter", "chapters",
+        "footnotes", "indices", "media", "extraction", "footnoteIds",
+    ]
+
+    static let metaKeys: Set<String> = [
+        "schemaVersion", "id", "type", "name", "description", "seriesAbbrev", "seriesFull", "title", "author", "editor", "publisher", "year",
+    ]
+
+    mutating func readVolumeFields(_ root: [String: Any]) {
+        readWhole(root, as: "volume", allowed: Self.volumeKeys, path: "")
+        guard rich else { return }
+        // Its metadata read whole too: `autor` was dropped, and the author
+        // with it. Found by Codex.
+        if let meta = root["meta"] as? [String: Any] {
+            readWhole(meta, as: "volume's meta", allowed: Self.metaKeys, path: "/meta")
+            // Each of the kind it is stored as: an author given as a list,
+            // or a year as words, was stored as none, a fractional year cut
+            // short. Found by Codex.
+            // Words with no NUL, which would end a stored one there, and in
+            // a series run unit ids together. Found by Codex.
+            for key in Self.metaKeys.subtracting(["year"]).sorted() {
+                if let given = meta[key], !(given is NSNull), (given as? String)?.contains("\0") != false {
+                    issues.append(.init(severity: .error, path: "/meta/\(key)", message: "A volume's \(key) is words, with no NUL."))
+                }
+            }
+            if let year = meta["year"], !(year is NSNull), LampCommentaryBlocks.wholeNumber(year) == nil {
+                issues.append(.init(severity: .error, path: "/meta/year", message: "A volume's year is a whole number."))
+            }
+            // An id given names the module and its file: words that can.
+            // Given empty, it passed and stopped the build, which takes it
+            // over the file's name; given with a `/`, no file can be named
+            // by it. Found by Codex.
+            if !idNamesItsFile {
+                // The series' id names the file; the manifest checks this one.
+            } else if let id = meta["id"] as? String, !LampModuleIdentifier.isValid(id) {
+                issues.append(.init(severity: .error, path: "/meta/id", message: "A 2.3 volume's id is \(LampModuleIdentifier.advice)."))
+            } else if let id = meta["id"] as? String, id.utf8.count + ".lamp".utf8.count > 255 {
+                // Its file `<id>.lamp`, one name a disk can hold. Found by
+                // Codex.
+                issues.append(.init(severity: .error, path: "/meta/id", message: "A 2.3 volume's id names its .lamp file, so is at most 250 bytes."))
+            }
+        }
+        // Its other fields of the shape they are stored as: a scalar passed
+        // here and stopped the build, told at the top. Found by Codex.
+        for (key, list) in [("abbreviations", true), ("indices", false)] {
+            guard let given = root[key], !(given is NSNull) else { continue }
+            if list ? !(given is [Any]) : !(given is [String: Any]) {
+                issues.append(.init(severity: .error, path: "/\(key)", message: "A volume's \(key) is \(list ? "a list" : "an object")."))
+            }
+        }
+        // Each abbreviation read whole, as it is stored and shown. Found by
+        // Codex.
+        let categories: Set<String> = ["publication", "bible", "apocrypha", "pseudepigrapha", "patristic", "classical", "qumran", "rabbinic", "general"]
+        for (index, value) in ((root["abbreviations"] as? [Any]) ?? []).enumerated() {
+            let path = "/abbreviations/\(index)"
+            guard let entry = value as? [String: Any] else {
+                issues.append(.init(severity: .error, path: path, message: "An abbreviation is an object."))
+                continue
+            }
+            readWhole(entry, as: "abbreviation", allowed: ["abbrev", "expansion", "category"], path: path)
+            for key in ["abbrev", "expansion"] where !(entry[key] is String) {
+                issues.append(.init(severity: .error, path: "\(path)/\(key)", message: "An abbreviation gives its \(key) as words."))
+            }
+            if let category = entry["category"], !(category is NSNull), !categories.contains(category as? String ?? "") {
+                issues.append(.init(severity: .error, path: "\(path)/category", message: "An abbreviation's category is one of \(categories.sorted().joined(separator: ", "))."))
+            }
+        }
+        // How it was extracted, read as the order of its rows is chosen by:
+        // a `sourceTracked` of "true" was read as false, and its passages
+        // ordered by verse. Found by Codex.
+        guard let given = root["extraction"], !(given is NSNull) else { return }
+        guard let extraction = given as? [String: Any] else {
+            issues.append(.init(severity: .error, path: "/extraction", message: "A volume's extraction is an object."))
+            return
+        }
+        readWhole(extraction, as: "volume's extraction", allowed: ["sourceTracked"], path: "/extraction")
+        if let tracked = extraction["sourceTracked"], !(tracked is NSNull),
+           (tracked as? NSNumber).map({ CFGetTypeID($0) != CFBooleanGetTypeID() }) ?? true {
+            issues.append(.init(severity: .error, path: "/extraction/sourceTracked", message: "Whether a volume is source-tracked is true or false."))
+        }
+    }
+
     /// A 2.3 volume's front-matter sections and media, read whole. Called
     /// after the units, so a picture any of them names is checked against
     /// the volume's media.
@@ -750,7 +841,12 @@ struct CommentaryUnitBuilder {
             }
             // A title is shown in its list, and stored whole.
             let title = (section["title"] as? String)?.replacingOccurrences(of: "\0", with: " ") ?? ""
-            if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            // Blank as the schema says, by one regex: Foundation's trimming
+            // also took U+200B, which the schema keeps. Found by Codex.
+            // One set, spelled out alike here and in the schema, the Unicode
+            // spaces with it: their `\\s` differ on U+0085, and ASCII alone
+            // took U+00A0 for words. Found by Codex.
+            if title.range(of: "[^ \\t\\n\\r\\f\\u000B\\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF\\u0000]", options: .regularExpression) == nil {
                 issues.append(.init(severity: .error, path: "\(sectionPath)/title", message: "A front-matter section has a title."))
             }
             // No notes column: a note cited here would open nothing (Rule A).
@@ -853,7 +949,6 @@ struct CommentaryUnitBuilder {
     /// annotation it refuses is not told again here.
     static func collectMediaIDs(inText value: Any, path: String, into named: inout [MediaReference], olderReaderChecked: Bool = false) {
         guard let annotations = (value as? [String: Any])?["annotations"] as? [Any] else { return }
-        let length = ((value as? [String: Any])?["text"] as? String)?.unicodeScalars.count ?? 0
         for (index, value) in annotations.enumerated() {
             guard let annotation = value as? [String: Any], annotation["type"] as? String == "media" else { continue }
             // Read as a reader reads it, before its media is looked for:
@@ -866,14 +961,8 @@ struct CommentaryUnitBuilder {
                 named.append(MediaReference(id: nil, type: nil, path: "\(path)/annotations/\(index)", unreadable: true))
                 continue
             }
-            // Within its text, a point or a span: past it, a reader draws it
-            // nowhere. Found by Codex.
-            let start = LampCommentaryBlocks.wholeNumber(annotation["start"]) ?? 0, end = LampCommentaryBlocks.wholeNumber(annotation["end"]) ?? 0
-            // Told beside its payload's faults, not in place of them. Found
-            // by Codex.
-            if !(0 <= start && start <= end && end <= length) {
-                named.append(MediaReference(id: nil, type: nil, path: "\(path)/annotations/\(index)", outside: true))
-            }
+            // One outside its text is refused by Rule B1, which reads every
+            // plain text this does; its payload is read here all the same.
             let data = annotation["data"] as? [String: Any]
             // A kind given as no string is no kind: read as none, it passed
             // any entry. Found by Codex.
@@ -1319,6 +1408,11 @@ struct CommentaryUnitBuilder {
                 readWhole(block, as: "content entry", allowed: Self.entryKeys, path: "\(path)/content/\(index)")
                 checkOwnVerse(block, path: "\(path)/content/\(index)", inherited: parentStart)
                 // Printed indexes belong to indices_json, not the last passage.
+                // A role the builder knows: `translaton` was stored as
+                // commentary. Found by Codex.
+                if rich, !["heading", "translation", "commentary", "paragraph", "bibliography", "abbreviations", "index"].contains(role) {
+                    issues.append(.init(severity: .error, path: "\(path)/content/\(index)/type", message: "An entry is a heading, translation, commentary, paragraph, bibliography or abbreviations entry."))
+                }
                 if role == "index" {
                     // A 2.3 index is the volume's `indices`: an entry here was
                     // passed over, its text written nowhere. Found by Codex.
@@ -1845,7 +1939,9 @@ struct CommentaryUnitBuilder {
             unitType: unitType,
             level: level,
             parentID: parentID,
-            title: title,
+            // A 2.3 title's NUL a space, a verse's or a heading's alike:
+            // bound, it ended the title there. Found by Codex.
+            title: rich ? title?.replacingOccurrences(of: "\0", with: " ") : title,
             suffix: suffix,
             introductionJSON: stored(introduction, "introduction"),
             translationJSON: stored(translation, "translation"),

@@ -8,24 +8,38 @@ import Testing
 /// reader would open it. The book schema admitted `sv` 2000001, chapter 0 of
 /// Exodus, which `destination(in:)` refuses.
 struct LinkTargetSchemaTests {
+    /// A schema and the kind of module its links are in: a book's omitted
+    /// kind is a book, a commentary's a commentary (step 4, commit 10).
+    struct Container: Sendable, CustomStringConvertible {
+        let schema: String
+        let kind: String
+        var description: String { "\(schema) in a \(kind)" }
+    }
+
+    static let containers = [
+        Container(schema: "book_schema.json", kind: "book"),
+        Container(schema: "commentary_schema.json", kind: "commentary"),
+    ]
+
     /// The one difference draft-07 cannot state: a schema compares no field
     /// with another, so a range ending before it starts is admitted, and
     /// refused by the reader (and warned of by the inspector, as a link that
     /// opens nothing). Only that: the same target opens with its ends
     /// swapped. Exempted on its order alone, an end refused for its own
     /// sake hid behind it. Found by Codex.
-    private static func onlyTheReaderCanRefuse(_ target: [String: Any]) throws -> Bool {
+    private static func onlyTheReaderCanRefuse(_ target: [String: Any], in kind: String) throws -> Bool {
         guard let start = target["sv"] as? Int, let end = target["ev"] as? Int, end < start else { return false }
         var swapped = target
         swapped["sv"] = end
         swapped["ev"] = start
         let data = try JSONSerialization.data(withJSONObject: swapped)
-        return (try? JSONDecoder().decode(LampLinkTarget.self, from: data))?.destination(in: "book") != nil
+        return (try? JSONDecoder().decode(LampLinkTarget.self, from: data))?.destination(in: kind) != nil
     }
 
-    @Test func theBookSchemasLinkTargetIsTheReadersRule() throws {
+    @Test(arguments: containers)
+    func aSchemasLinkTargetIsTheReadersRule(_ container: Container) throws {
         let schema = try #require(
-            try JSONSerialization.jsonObject(with: Data(contentsOf: Self.schemaURL("book_schema.json"))) as? [String: Any]
+            try JSONSerialization.jsonObject(with: Data(contentsOf: Self.schemaURL(container.schema))) as? [String: Any]
         )
         let evaluator = DraftSevenEvaluator(root: schema)
         let linkTarget: [String: Any] = ["$ref": "#/definitions/linkTarget"]
@@ -62,14 +76,14 @@ struct LinkTargetSchemaTests {
         for target in targets {
             let admitted = try evaluator.validates(target, against: linkTarget)
             let data = try JSONSerialization.data(withJSONObject: target, options: [.sortedKeys])
-            let destination = (try? JSONDecoder().decode(LampLinkTarget.self, from: data))?.destination(in: "book")
+            let destination = (try? JSONDecoder().decode(LampLinkTarget.self, from: data))?.destination(in: container.kind)
             switch destination {
             case .commentaryPassage: routes.insert("passage")
             case .commentaryFrontMatter: routes.insert("front matter")
             case .bookSection: routes.insert("book section")
             case nil: break
             }
-            if admitted != (destination != nil), try !(admitted && Self.onlyTheReaderCanRefuse(target)) {
+            if admitted != (destination != nil), try !(admitted && Self.onlyTheReaderCanRefuse(target, in: container.kind)) {
                 mismatches.append("\(String(decoding: data, as: UTF8.self)): schema \(admitted), reader \(destination != nil)")
             }
         }
@@ -81,9 +95,10 @@ struct LinkTargetSchemaTests {
     /// Every book's verse bounds, which the matrix samples only a few of: at
     /// each edge of chapter 0 and of the book, for a start and an end. Found
     /// by Codex.
-    @Test func everyBooksVerseBoundsAreTheReaders() throws {
+    @Test(arguments: containers)
+    func everyBooksVerseBoundsAreTheReaders(_ container: Container) throws {
         let schema = try #require(
-            try JSONSerialization.jsonObject(with: Data(contentsOf: Self.schemaURL("book_schema.json"))) as? [String: Any]
+            try JSONSerialization.jsonObject(with: Data(contentsOf: Self.schemaURL(container.schema))) as? [String: Any]
         )
         let evaluator = DraftSevenEvaluator(root: schema)
         let linkTarget: [String: Any] = ["$ref": "#/definitions/linkTarget"]
@@ -99,8 +114,8 @@ struct LinkTargetSchemaTests {
                 ] {
                     let admitted = try evaluator.validates(target, against: linkTarget)
                     let data = try JSONSerialization.data(withJSONObject: target, options: [.sortedKeys])
-                    let opened = (try? JSONDecoder().decode(LampLinkTarget.self, from: data))?.destination(in: "book") != nil
-                    if admitted != opened, try !(admitted && Self.onlyTheReaderCanRefuse(target)) {
+                    let opened = (try? JSONDecoder().decode(LampLinkTarget.self, from: data))?.destination(in: container.kind) != nil
+                    if admitted != opened, try !(admitted && Self.onlyTheReaderCanRefuse(target, in: container.kind)) {
                         mismatches.append("\(String(decoding: data, as: UTF8.self)): schema \(admitted), reader \(opened)")
                     }
                 }
@@ -112,9 +127,10 @@ struct LinkTargetSchemaTests {
     /// Every field of a target each route opens, given as each kind of JSON
     /// value in turn: the schema admits it exactly when the reader opens
     /// it. Found by Codex: a `suffix` of `true` was never offered.
-    @Test func everyFieldOfTheWrongKindIsTheReadersToo() throws {
+    @Test(arguments: containers)
+    func everyFieldOfTheWrongKindIsTheReadersToo(_ container: Container) throws {
         let schema = try #require(
-            try JSONSerialization.jsonObject(with: Data(contentsOf: Self.schemaURL("book_schema.json"))) as? [String: Any]
+            try JSONSerialization.jsonObject(with: Data(contentsOf: Self.schemaURL(container.schema))) as? [String: Any]
         )
         let evaluator = DraftSevenEvaluator(root: schema)
         let linkTarget: [String: Any] = ["$ref": "#/definitions/linkTarget"]
@@ -135,7 +151,7 @@ struct LinkTargetSchemaTests {
                     target[key] = value
                     let admitted = try evaluator.validates(target, against: linkTarget)
                     let data = try JSONSerialization.data(withJSONObject: target, options: [.sortedKeys])
-                    let opened = (try? JSONDecoder().decode(LampLinkTarget.self, from: data))?.destination(in: "book") != nil
+                    let opened = (try? JSONDecoder().decode(LampLinkTarget.self, from: data))?.destination(in: container.kind) != nil
                     if admitted != opened { mismatches.append("\(String(decoding: data, as: UTF8.self)): schema \(admitted), reader \(opened)") }
                 }
             }
@@ -158,7 +174,35 @@ struct LinkTargetSchemaTests {
         #expect(try !evaluator.validates("", against: ["type": "string", "minLength": 1]))
         #expect(try !evaluator.validates("x", against: ["enum": ["y"]]))
         #expect(try !evaluator.validates("x", against: ["const": "y"]))
-        #expect(throws: DraftSevenEvaluator.Unread.self) { try evaluator.validates(1, against: ["pattern": "x"]) }
+        #expect(throws: DraftSevenEvaluator.Unread.self) { try evaluator.validates(1, against: ["multipleOf": 2]) }
+        // The keywords a commentary's schema adds, read as draft-07 reads
+        // them.
+        #expect(try evaluator.validates("a b", against: ["pattern": "[^a-z]"]))
+        #expect(try !evaluator.validates("ab", against: ["pattern": "[^a-z]"]))
+        #expect(try evaluator.validates("ab", against: ["not": ["pattern": "[^a-z]"]]))
+        #expect(try !evaluator.validates("abc", against: ["maxLength": 2]))
+        #expect(try !evaluator.validates(["a": 1, "b": 2], against: ["properties": ["a": [:]], "additionalProperties": false]))
+        #expect(try evaluator.validates(["a": 1], against: ["properties": ["a": [:]], "additionalProperties": false]))
+        #expect(try !evaluator.validates(["footnotes": 1], against: ["propertyNames": ["not": ["enum": ["footnotes"]]]]))
+        #expect(try !evaluator.validates([1, "x"], against: ["items": ["type": "integer"]]))
+        #expect(try !evaluator.validates([1, 2], against: ["maxItems": 1]))
+        #expect(try !evaluator.validates([], against: ["minItems": 1]))
+        #expect(try evaluator.validates(NSNull(), against: ["type": ["string", "null"]]))
+        #expect(try !evaluator.validates(3, against: ["type": ["string", "null"]]))
+        #expect(try !evaluator.validates(["a": 1], against: ["if": ["required": ["a"]], "then": ["required": ["b"]]]))
+        #expect(try evaluator.validates([:], against: ["if": ["required": ["a"]], "then": ["required": ["b"]], "else": ["maxItems": 0]]))
+        #expect(try !evaluator.validates([:], against: ["if": ["required": ["a"]], "else": ["required": ["c"]]]))
+        #expect(try evaluator.validates(true, against: ["const": true]))
+        // A decimal Foundation keeps exactly is judged exactly, not as the
+        // Double nearest it; a key's `/` joined to a combining mark is
+        // escaped in its pointer. Found by Codex.
+        let nearlyOne = NSDecimalNumber(string: "1.000000000000000001")
+        #expect(try !evaluator.validates(nearlyOne, against: ["maximum": 1]))
+        #expect(try !evaluator.validates(nearlyOne, against: ["type": "integer"]))
+        #expect(try evaluator.validates(NSDecimalNumber(string: "2"), against: ["type": "integer", "maximum": 2]))
+        #expect(try evaluator.failures(["bad/\u{301}key": 1], against: ["additionalProperties": false]).map(\.path) == ["/bad~1\u{301}key"])
+        #expect(try !evaluator.validates(1, against: ["const": true]))
+        #expect(throws: DraftSevenEvaluator.Unread.self) { try evaluator.audit(["items": [["type": "integer"]]]) }
         // Every branch read, taken or not; a `$ref` alone, as draft-07 reads
         // it, an assertion beside it refused. Found by Codex.
         #expect(throws: DraftSevenEvaluator.Unread.self) { try evaluator.audit(["anyOf": [["minimum": 1], ["multipleOf": 2]]]) }
@@ -173,6 +217,11 @@ struct LinkTargetSchemaTests {
         #expect(throws: DraftSevenEvaluator.Unread.self) { try evaluator.audit(["not": 1]) }
         #expect(throws: DraftSevenEvaluator.Unread.self) { try evaluator.audit(["$ref": 3]) }
         #expect(throws: DraftSevenEvaluator.Unread.self) { try DraftSevenEvaluator(root: ["definitions": ["x": [:]]]).audit(["$ref": "#/definitions//x"]) }
+        // A reference that fails to compile fails every time, not only the
+        // first. Found by Codex.
+        let broken = DraftSevenEvaluator(root: ["definitions": ["bad": ["minLength": -1]]])
+        #expect(throws: DraftSevenEvaluator.Unread.self) { try broken.validates("x", against: ["$ref": "#/definitions/bad"]) }
+        #expect(throws: DraftSevenEvaluator.Unread.self) { try broken.validates("x", against: ["$ref": "#/definitions/bad"]) }
         let withDefinitions = DraftSevenEvaluator(root: ["definitions": ["small": ["maximum": 3]]])
         #expect(throws: DraftSevenEvaluator.Unread.self) { try withDefinitions.validates(1, against: ["$ref": "#/definitions/small", "minimum": 2]) }
         #expect(try withDefinitions.validates(2, against: ["$ref": "#/definitions/small", "description": "d"]))
@@ -182,168 +231,5 @@ struct LinkTargetSchemaTests {
         URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Schemas").appendingPathComponent(name)
-    }
-}
-
-/// The draft-07 keywords a module schema's `linkTarget` uses, evaluated as
-/// the specification says; any other keyword is refused, not skipped.
-struct DraftSevenEvaluator {
-    struct Unread: Error { let keyword: String }
-
-    let root: [String: Any]
-
-    private static let annotations: Set<String> = ["description", "title", "$comment", "default", "examples"]
-
-    private static let known: Set<String> = [
-        "$ref", "type", "enum", "const", "minimum", "maximum", "minLength", "properties", "required",
-        "dependencies", "oneOf", "anyOf", "allOf", "not",
-    ]
-
-    /// Every keyword in `schema` and every schema it reaches is one this
-    /// evaluator reads, whatever an instance would take.
-    func audit(_ schema: Any) throws {
-        var seen: Set<String> = []
-        try audit(schema, seen: &seen)
-    }
-
-    private func audit(_ schema: Any, seen: inout Set<String>) throws {
-        // A boolean, not a number read as one. Found by Codex.
-        if Self.isBool(schema) { return }
-        guard let schema = schema as? [String: Any] else { throw Unread(keyword: "a schema that is no object") }
-        for key in schema.keys where !Self.annotations.contains(key) && !Self.known.contains(key) { throw Unread(keyword: key) }
-        // Each in the form read: a scalar to compare, a number to bound, a
-        // list of names. Found by Codex.
-        func scalar(_ value: Any) -> Bool { value is String || Self.number(value) != nil }
-        if let given = schema["const"], !scalar(given) { throw Unread(keyword: "const that is no string or number") }
-        if let given = schema["enum"], !((given as? [Any])?.allSatisfy(scalar) ?? false) { throw Unread(keyword: "enum of other than strings and numbers") }
-        for key in ["minimum", "maximum"] where schema[key] != nil && Self.number(schema[key]!) == nil { throw Unread(keyword: "\(key) that is no number") }
-        if let given = schema["minLength"], !(given is Int) { throw Unread(keyword: "minLength that is no integer") }
-        if let given = schema["type"], !(given is String) { throw Unread(keyword: "type that is no single name") }
-        if let given = schema["required"], !(given is [String]) { throw Unread(keyword: "required that is no list of names") }
-        if let given = schema["dependencies"] {
-            guard let dependencies = given as? [String: Any], dependencies.values.allSatisfy({ $0 is [String] }) else {
-                throw Unread(keyword: "dependencies with a schema")
-            }
-        }
-        if let given = schema["$ref"] {
-            // A reference in words, or none is read. Found by Codex.
-            guard let reference = given as? String else { throw Unread(keyword: "$ref that is no string") }
-            if schema.keys.contains(where: { $0 != "$ref" && !Self.annotations.contains($0) }) { throw Unread(keyword: "an assertion beside $ref") }
-            guard seen.insert(reference).inserted else { return }
-            try audit(resolve(reference), seen: &seen)
-        }
-        // A branch in a form not read is refused, not passed over. Found by
-        // Codex.
-        if let given = schema["properties"] {
-            guard let properties = given as? [String: Any] else { throw Unread(keyword: "properties that is no object") }
-            for value in properties.values { try audit(value, seen: &seen) }
-        }
-        for key in ["oneOf", "anyOf", "allOf"] where schema[key] != nil {
-            guard let branches = schema[key] as? [Any], !branches.isEmpty else { throw Unread(keyword: "\(key) that is no list of schemas") }
-            for value in branches { try audit(value, seen: &seen) }
-        }
-        if let negated = schema["not"] { try audit(negated, seen: &seen) }
-    }
-
-    private func resolve(_ reference: String) throws -> Any {
-        guard reference.hasPrefix("#/") else { throw Unread(keyword: "$ref \(reference)") }
-        var target: Any = root
-        // Each part as written, an empty one too. Found by Codex.
-        for part in reference.dropFirst(2).split(separator: "/", omittingEmptySubsequences: false) {
-            guard let next = (target as? [String: Any])?[String(part)] else { throw Unread(keyword: "$ref \(reference)") }
-            target = next
-        }
-        return target
-    }
-
-    func validates(_ value: Any, against schema: Any) throws -> Bool {
-        if Self.isBool(schema) { return (schema as! NSNumber).boolValue }
-        guard let schema = schema as? [String: Any] else { throw Unread(keyword: "a schema that is no object") }
-        // A `$ref` stands alone in draft-07: an assertion beside it is
-        // ignored by a validator, so is refused here rather than applied.
-        if let reference = schema["$ref"] {
-            if schema.keys.contains(where: { $0 != "$ref" && !Self.annotations.contains($0) }) { throw Unread(keyword: "an assertion beside $ref") }
-            guard let reference = reference as? String else { throw Unread(keyword: "$ref") }
-            return try validates(value, against: resolve(reference))
-        }
-        for key in schema.keys.sorted() where !Self.annotations.contains(key) {
-            guard try check(key, schema[key]!, value, schema) else { return false }
-        }
-        return true
-    }
-
-    private func check(_ keyword: String, _ argument: Any, _ value: Any, _ schema: [String: Any]) throws -> Bool {
-        let object = value as? [String: Any]
-        switch keyword {
-        case "type":
-            return Self.isOfType(value, argument as? String ?? "")
-        case "enum":
-            return (argument as? [Any] ?? []).contains { Self.equal($0, value) }
-        case "const":
-            return Self.equal(argument, value)
-        case "minimum":
-            guard let number = Self.number(value) else { return true }
-            return number >= (argument as? NSNumber)!.doubleValue
-        case "maximum":
-            guard let number = Self.number(value) else { return true }
-            return number <= (argument as? NSNumber)!.doubleValue
-        case "minLength":
-            guard let string = value as? String else { return true }
-            return string.unicodeScalars.count >= (argument as? Int)!
-        case "properties":
-            guard let object else { return true }
-            for (key, subschema) in argument as? [String: Any] ?? [:] {
-                if let given = object[key], try !validates(given, against: subschema) { return false }
-            }
-            return true
-        case "required":
-            guard let object else { return true }
-            return (argument as? [String] ?? []).allSatisfy { object[$0] != nil }
-        case "dependencies":
-            guard let object else { return true }
-            for (key, needed) in argument as? [String: Any] ?? [:] where object[key] != nil {
-                guard let needed = needed as? [String] else { throw Unread(keyword: "dependencies with a schema") }
-                if !needed.allSatisfy({ object[$0] != nil }) { return false }
-            }
-            return true
-        case "oneOf":
-            return try (argument as? [Any] ?? []).filter { try validates(value, against: $0) }.count == 1
-        case "anyOf":
-            return try (argument as? [Any] ?? []).contains { try validates(value, against: $0) }
-        case "allOf":
-            return try (argument as? [Any] ?? []).allSatisfy { try validates(value, against: $0) }
-        case "not":
-            return try !validates(value, against: argument)
-        default:
-            throw Unread(keyword: keyword)
-        }
-    }
-
-    private static func isBool(_ value: Any) -> Bool {
-        (value as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() } ?? false
-    }
-
-    private static func number(_ value: Any) -> Double? {
-        guard let number = value as? NSNumber, !isBool(value) else { return nil }
-        return number.doubleValue
-    }
-
-    private static func isOfType(_ value: Any, _ type: String) -> Bool {
-        switch type {
-        case "integer": return number(value).map { $0 == $0.rounded() } ?? false
-        case "number": return number(value) != nil
-        case "string": return value is String
-        case "boolean": return isBool(value)
-        case "object": return value is [String: Any]
-        case "array": return value is [Any]
-        case "null": return value is NSNull
-        default: return false
-        }
-    }
-
-    private static func equal(_ a: Any, _ b: Any) -> Bool {
-        if let a = a as? String, let b = b as? String { return a == b }
-        if let a = number(a), let b = number(b) { return a == b }
-        return false
     }
 }

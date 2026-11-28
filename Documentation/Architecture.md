@@ -37,7 +37,7 @@ Before a compiler is considered complete, fixture tests must perform this round 
 JSON → validate → temporary SQLite → integrity checks → .lamp → production importer → record assertions
 ```
 
-The JSON Schemas under `Schemas/` are canonical. `SchemaFilesTests` checks that every module kind has one, that the examples beside them compile, and that the inspector requires what the commentary schema does.
+The JSON Schemas under `Schemas/` are canonical. `SchemaFilesTests` checks that every module kind has one, that the examples beside them compile, and that the inspector requires what the commentary schema does. The inspector holds a 2.3 commentary to that schema itself, through `DraftSevenEvaluator` (a strict draft-07 evaluator of the keywords Lamp's schemas use, which compiles the schema once and refuses a keyword it does not read) over the copy embedded in `CommentarySchemaText.swift`, generated from the file and held byte-equal to it; only a volume the schema admits is built. `CommentarySchemaTests` reads the schema whole and holds its block definitions to the book's, `CommentarySchemaDifferentialTests` holds that what it admits the builder accepts and what it refuses the inspector refuses, and `LinkTargetSchemaTests` holds each schema's link target to `LampLinkTarget.destination(in:)`.
 
 ## Sync format transition
 
