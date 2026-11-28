@@ -201,8 +201,10 @@ extension LampPresentationSlideCanvas {
                         })
                     }
                 }
+                // A citation is drawn at medium weight, which the measure has
+                // no face for; bold is wider, so what fits bold fits.
                 return Block(
-                    kind: block.kind, face: face, bold: block.kind == .title,
+                    kind: block.kind, face: face, bold: block.kind == .title || block.kind == .citation,
                     rows: [Row(marker: nil, runs: block.drawnRuns(on: placed.layout))]
                 )
             }
@@ -378,7 +380,7 @@ enum LampFrameWordWidths {
         }
         lock.unlock()
         let widest = pieces(of: runs)
-            .map { LampPresentationTextMeasure.size($0, family: family, size: size, bold: bold, floor: 0).width }
+            .map { LampPresentationTextMeasure.size($0, family: family, size: size, bold: bold, floor: 0, rounded: false).width }
             .max() ?? 0
         lock.lock()
         if widths.count > 8_192 { widths.removeAll() }
