@@ -1,0 +1,172 @@
+import Foundation
+
+/// A link an agent writes in a writing's chat, read the way the writer reads
+/// the writing (`Documentation/WritingChatLinksPlan.md`).
+///
+/// Agents link the workspace's files by name and cite lines: Antigravity
+/// writes `[draft.md](file:///…/draft.md#L36)` and `[L36](…#L36)`, others
+/// `draft.md:36`. The writer sees neither: documents by their tab names, and
+/// no line numbers anywhere. So a label that is a file's name is shown as
+/// the tab's name, and one that is only a line as ¶. The reply as the agent
+/// wrote it is kept; only how it is drawn changes, the same way in both
+/// apps.
+public enum LampWritingChatLink {
+    /// What a link points at: a path, absolute or relative to the
+    /// workspace, and the lines it cites, if any, counted from 1.
+    public struct Target: Equatable, Sendable {
+        public let path: String
+        public let lines: ClosedRange<Int>?
+
+        public init(path: String, lines: ClosedRange<Int>?) {
+            self.path = path
+            self.lines = lines
+        }
+    }
+
+    /// The target a link's destination names, or nil for one that names no
+    /// file: a web link, a mail link, an empty one.
+    ///
+    /// Read as text, not through `URL` alone: `draft.md:36` reads to `URL`
+    /// as the scheme `draft.md`. Lines come from a fragment (`#L36`,
+    /// `#L134-L136`, `#L36C2`) or a trailing `:36`, `:36:3` or `:134-136`.
+    public static func target(of destination: String) -> Target? {
+        var text = destination.trimmingCharacters(in: .whitespaces)
+        if text.hasPrefix("<"), text.hasSuffix(">") { text = String(text.dropFirst().dropLast()) }
+        guard !text.isEmpty else { return nil }
+
+        var fragmentLines: ClosedRange<Int>?
+        if let hash = text.lastIndex(of: "#") {
+            fragmentLines = lines(inFragment: String(text[text.index(after: hash)...]))
+            text = String(text[..<hash])
+        }
+
+        var path: String
+        if text.lowercased().hasPrefix("file:") {
+            guard let url = URL(string: text) ?? URL(string: text.addingPercentEncoding(
+                withAllowedCharacters: .urlFragmentAllowed) ?? ""),
+                  url.isFileURL, isLocal(url)
+            else { return nil }
+            path = url.path
+        } else {
+            // Any other scheme is not a file's: `https:`, `mailto:`. A colon
+            // after a dot-free word before any slash is one; `draft.md:36` is
+            // not, since what comes after its colon is a line.
+            if let colon = text.firstIndex(of: ":"),
+               !text[..<colon].contains("/"), !text[..<colon].contains("."),
+               !text[text.index(after: colon)...].allSatisfy(\.isNumber) {
+                return nil
+            }
+            path = text.removingPercentEncoding ?? text
+        }
+
+        var suffixLines: ClosedRange<Int>?
+        if let range = path.range(of: #":(\d+)(?:[-–:](\d+))?$"#, options: .regularExpression) {
+            let numbers = path[range].dropFirst()
+                .split(whereSeparator: { $0 == "-" || $0 == "–" || $0 == ":" }).compactMap { Int($0) }
+            // `:36:3` is a line and a column; `:134-136` is lines.
+            let isRange = path[range].contains("-") || path[range].contains("–")
+            if let first = numbers.first {
+                let last = isRange && numbers.count == 2 ? numbers[1] : first
+                suffixLines = first <= last ? first...last : nil
+            }
+            path = String(path[..<range.lowerBound])
+        }
+        guard !path.isEmpty else { return nil }
+        return Target(path: path, lines: fragmentLines ?? suffixLines)
+    }
+
+    /// `L36`, `L134-L136`, `L134-136`, `L36C2`: GitHub's form, which agents
+    /// copy.
+    static func lines(inFragment fragment: String) -> ClosedRange<Int>? {
+        guard let match = fragment.range(
+            of: #"^L(\d+)(?:C\d+)?(?:[-–]L?(\d+)(?:C\d+)?)?$"#, options: [.regularExpression, .caseInsensitive]
+        ) else { return nil }
+        let numbers = fragment[match].split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+        let hasColumn = fragment.uppercased().contains("C")
+        guard let first = numbers.first else { return nil }
+        // With columns the numbers alternate line, column.
+        let last: Int
+        if fragment.contains("-") || fragment.contains("–") {
+            last = hasColumn ? (numbers.count >= 3 ? numbers[2] : first) : (numbers.count >= 2 ? numbers[1] : first)
+        } else {
+            last = first
+        }
+        return first <= last ? first...last : nil
+    }
+
+    static func isLocal(_ url: URL) -> Bool {
+        guard let host = url.host, !host.isEmpty else { return true }
+        return host.lowercased() == "localhost"
+    }
+
+    // MARK: Labels
+
+    /// How a link's label is drawn.
+    public enum Label: Equatable, Sendable {
+        /// As the agent wrote it.
+        case asWritten
+        /// The document's tab name in place of its file name.
+        case documentName(String)
+        /// ¶, for a label that only cites a line, with the document's tab
+        /// name to say where it leads.
+        case place(in: String)
+    }
+
+    /// The mark a line-only label is drawn as.
+    public static let placeMark = "¶"
+
+    /// How to draw `text`, a label linking to `document`, whose tab is named
+    /// `tabName`. Only a label that is exactly the document's file name, or
+    /// only a line, is changed: "L36 of the outline" says something else
+    /// and is left as written.
+    public static func label(_ text: String, document relativePath: String, tabName: String) -> Label {
+        let label = text.trimmingCharacters(in: .whitespaces)
+        if isLineLabel(label) { return .place(in: tabName) }
+        let fileName = (relativePath as NSString).lastPathComponent
+        let bare = label.replacingOccurrences(of: #"(:\d+(?:[-–:]\d+)?|#L\d+(?:[-–]L?\d+)?)$"#, with: "", options: .regularExpression)
+        if bare == relativePath || bare == fileName { return .documentName(tabName) }
+        return .asWritten
+    }
+
+    /// Whether a label only cites a line: `L36`, `L134–136`, `line 36`,
+    /// `lines 36–40`, `Line 36`, `ll. 36-40`.
+    public static func isLineLabel(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespaces).range(
+            of: #"^(?:L|lines?|ll?\.)\s*\d+(?:\s*[-–]\s*L?\d+)?$"#,
+            options: [.regularExpression, .caseInsensitive]
+        ) != nil
+    }
+
+    // MARK: Lines
+
+    /// The range of `text`, in UTF-16 units, that `lines` cover, counted
+    /// from 1, each line without its line break. A line past the end is
+    /// clamped to the last; line 0 or a text with fewer lines than the
+    /// first asked for is nil.
+    public static func range(ofLines lines: ClosedRange<Int>, in text: String) -> NSRange? {
+        guard lines.lowerBound >= 1 else { return nil }
+        let units = Array(text.utf16)
+        var starts = [0]
+        var index = 0
+        while index < units.count {
+            let unit = units[index]
+            if unit == 0x0D, index + 1 < units.count, units[index + 1] == 0x0A {
+                starts.append(index + 2)
+                index += 2
+                continue
+            }
+            if unit == 0x0A || unit == 0x0D { starts.append(index + 1) }
+            index += 1
+        }
+        guard lines.lowerBound <= starts.count else { return nil }
+        let first = starts[lines.lowerBound - 1]
+        let lastLine = min(lines.upperBound, starts.count)
+        var end = lastLine < starts.count ? starts[lastLine] : units.count
+        // Without the line break that ends it.
+        if end > first, end <= units.count, lastLine < starts.count {
+            end -= 1
+            if end > first, units[end] == 0x0A, units[end - 1] == 0x0D { end -= 1 }
+        }
+        return NSRange(location: first, length: max(0, end - first))
+    }
+}
