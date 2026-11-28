@@ -146,10 +146,10 @@ public enum LampWritingChatLink {
     /// a source in `context/`, a hidden file or anything deeper is nil.
     public static func writingDocument(of target: Target) -> String? {
         let parts = target.path.split(separator: "/").map(String.init)
-        guard let at = parts.lastIndex(where: { $0 == "AgentWorkspaces" }),
+        // The file, then where it sits: directly in a writing's folder.
+        guard let file = parts.last, let at = parts.lastIndex(where: { $0 == "AgentWorkspaces" }),
               parts.count == at + 4, parts[at + 1] == "Writing"
         else { return nil }
-        let file = parts[at + 3]
         let ext = (file as NSString).pathExtension.lowercased()
         guard !file.hasPrefix("."), ["md", "markdown", "txt"].contains(ext) else { return nil }
         return file

@@ -90,6 +90,8 @@ struct LampWritingChatLinkTests {
         let outline = try #require(LampWritingChatLink.target(of: workspace + "/outline.md:4"))
         #expect(LampWritingChatLink.writingDocument(of: outline) == "outline.md")
         for elsewhere in [workspace + "/context/a.md", workspace + "/.lamp/editor.md", workspace + "/picture.png",
+                          workspace + "/.notes.md", workspace + "/context/deep/b.md",
+                          workspace.replacingOccurrences(of: "/Writing/", with: "/Reader/") + "/draft.md",
                           "/Users/someone/elsewhere/draft.md", "draft.md"] {
             let target = try #require(LampWritingChatLink.target(of: elsewhere))
             #expect(LampWritingChatLink.writingDocument(of: target) == nil, "\(elsewhere)")
