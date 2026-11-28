@@ -1,5 +1,7 @@
 import CoreGraphics
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 import SwiftUI
 import Testing
 @testable import LampCore
@@ -79,6 +81,30 @@ struct LampSlideCompositionRenderTests {
         #expect(layout.outside > 200)
     }
 
+    /// A frame's x is from the slide's left in a right-to-left setting too,
+    /// where it was placed against the picture.
+    @Test func aFrameStaysWhereItWasPlacedRightToLeft() throws {
+        let slide = Self.cornered([.init(kind: .title, text: "Grace")])
+        let deck = LampPresentationDeck(title: "D", slides: [slide])
+        let renderer = ImageRenderer(
+            content: LampPresentationSlideCanvas(slide: slide, deck: deck)
+                .frame(width: 1_600, height: 900)
+                .environment(\.layoutDirection, .rightToLeft)
+        )
+        renderer.scale = 1
+        let image = try #require(renderer.cgImage)
+        let bytesPerRow = image.width * 4
+        var pixels = [UInt8](repeating: 0, count: image.height * bytesPerRow)
+        let context = try #require(CGContext(
+            data: &pixels, width: image.width, height: image.height, bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let drawn = ink((image, pixels), inside: Self.corner)
+        #expect(drawn.inside > 100 && drawn.outside == 0)
+    }
+
     @Test func aBodyTooLongForItsFrameStepsDownAndStaysInside() throws {
         let long = String(repeating: "By grace you have been saved through faith. ", count: 14)
         let slide = Self.cornered([.init(kind: .body, text: long)], size: 60)
@@ -110,6 +136,69 @@ struct LampSlideCompositionRenderTests {
         let roomy = ink(try render(slide), inside: CGRect(x: 0.5, y: 0.5, width: 0.45, height: 0.45))
         #expect(drawn.inside > 200)
         #expect(drawn.outside == roomy.inside)
+    }
+
+    /// What a frame reports overrunning, and how the picture was covered,
+    /// drawn `width` wide.
+    private func drawing(
+        _ slide: LampPresentationSlide, width: Double = 1_600, picture: URL? = nil
+    ) throws -> (overflowing: [String], treatment: LampPresentationBackdrop.Treatment?) {
+        var overflowing: [String] = []
+        var treatment: LampPresentationBackdrop.Treatment?
+        let deck = LampPresentationDeck(title: "D", slides: [slide])
+        let renderer = ImageRenderer(
+            content: LampPresentationSlideCanvas(
+                slide: slide,
+                style: .init(deck: deck),
+                assetURL: { $0.isBackground ? picture : nil },
+                reportsBackdrop: { treatment = $0 },
+                reportsOverflow: { overflowing = $0 }
+            )
+            .frame(width: width, height: width * 9 / 16)
+        )
+        renderer.scale = 1
+        _ = try #require(renderer.cgImage)
+        return (overflowing, treatment)
+    }
+
+    /// A frame sized for its words in design units fits them on a phone's
+    /// small canvas too: type there is not raised to a floor the frame was
+    /// never sized for.
+    @Test func aFrameThatFitsItsWordsFitsThemOnASmallCanvas() throws {
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
+            .init(kind: .body, text: "Grace\npeace", frame: "short"),
+        ], composition: .init(frames: [.init(name: "short", x: 0.1, y: 0.1, width: 0.5, height: 0.07, size: 14)]))
+        #expect(try drawing(slide).overflowing.isEmpty)
+        #expect(try drawing(slide, width: 400).overflowing.isEmpty)
+    }
+
+    /// Words a frame cuts off aren't read under: over a picture black where
+    /// the frame is and white below it, the light words need no cover.
+    @Test func wordsAFrameCutsOffDoNotChooseTheCover() throws {
+        let context = try #require(CGContext(
+            data: nil, width: 1_600, height: 900, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 1_600, height: 900))
+        // Core Graphics counts up from the bottom: the top fifth is black.
+        context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 720, width: 1_600, height: 180))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("lamp-frame-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, try #require(context.makeImage()), nil)
+        #expect(CGImageDestinationFinalize(destination))
+
+        let endless = String(repeating: "By grace you have been saved through faith. ", count: 60)
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
+            .init(kind: .image, assetPath: "Assets/picture.png", altText: "Black over white", placement: .background),
+            .init(kind: .body, text: endless, frame: "top"),
+        ], composition: .init(frames: [.init(name: "top", x: 0.1, y: 0.05, width: 0.8, height: 0.1)]))
+        let drawn = try drawing(slide, picture: url)
+        #expect(drawn.overflowing == ["top"])
+        let treatment = try #require(drawn.treatment)
+        #expect(treatment.scrimOpacity == 0, "\(treatment)")
     }
 
     @Test func voiceOverReadsAComposedSlideFrameByFrame() {

@@ -84,6 +84,19 @@ that doesn't know composition draws.
   Arrangement are the plan's item 7.
 - **A figure in a frame is drawn as text.** A timeline's widths are worked out
   against a layout's page, not a frame's.
+- **A frame's type is its design size exactly,** with no floor. Layouts raise
+  type to a floor on a small canvas, but a frame sized for its words in design
+  units would then cut them off on a phone. On a small canvas a composed slide
+  is the same slide, smaller.
+- **A frame is placed from the slide's left** in a right-to-left setting too,
+  since it was placed against the picture. Its words are still set by bidi.
+- **Words a frame cuts off are not read under** when Lamp chooses their colour
+  and cover.
+- **Left, an edge case: a frame narrower than one word at the smallest size.**
+  A frame is fitted by height alone, so a word wider than the whole frame has
+  its letters cut, and the frame isn't named. It takes a frame a word wide or
+  less, such as a width of 0.001; the drawing shows it. Raised by Codex as a P2
+  in its second round, against core and the Mac alike.
 - **Positions are fractions of the slide, and sizes are design units on its
   900-unit height.** So a composition made for 16:9 is drawn on 4:3 with its
   frames narrower and the same type re-wrapped, stepping down where it no

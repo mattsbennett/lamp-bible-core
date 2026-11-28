@@ -87,6 +87,11 @@ public struct LampPresentationSlideCanvas: View {
     /// fall: it draws nothing seen, and must start nothing heard.
     private var isMeasuring = false
 
+    /// Whether type is drawn at exactly the size asked, with no floor: a
+    /// composed slide's frames are sized to fit their words in design
+    /// units, which a floor would break on a small canvas.
+    var exactType = false
+
     private func measuring() -> Self {
         var copy = self
         copy.isMeasuring = true
@@ -368,7 +373,14 @@ public struct LampPresentationSlideCanvas: View {
                         // Every part's place, shown or still to come, so the
                         // colours chosen hold for the whole reveal; but the
                         // picture is covered only behind words already there.
-                        let frames = bounds.map { proxy[$0.anchor] }
+                        // Words a frame cuts off are not read under
+                        // (record 0054).
+                        let frames = bounds.map { bound in
+                            let rect = proxy[bound.anchor]
+                            guard let clip = bound.clip else { return rect }
+                            let kept = rect.intersection(proxy[clip])
+                            return kept.isNull ? rect : kept
+                        }
                         let regions = frames.map { Self.fraction($0, of: proxy.size) }
                         let sampled = sampled(regions, over: backdrop, in: proxy.size)
                         if let treatment = LampPresentationAssetImageCache.treatment(
@@ -1877,7 +1889,7 @@ public struct LampPresentationSlideCanvas: View {
     /// The deck's type at `size`: its heading typeface for a heading where it
     /// names one, its typeface otherwise.
     private func presentationFont(size: CGFloat, weight: Font.Weight, heading: Bool = false) -> Font {
-        let resolvedSize = max(size, compact ? 4 : 10)
+        let resolvedSize = exactType ? size : max(size, compact ? 4 : 10)
         let headingFace = style.theme.headingTypeface?.trimmingCharacters(in: .whitespacesAndNewlines)
         let face = heading && headingFace?.isEmpty == false ? headingFace : style.theme.typeface
         switch face?.trimmingCharacters(in: .whitespacesAndNewlines) {
@@ -1918,6 +1930,8 @@ struct LampSlideTextBounds: PreferenceKey {
 struct LampSlideTextBound {
     var anchor: Anchor<CGRect>
     var isShown: Bool
+    /// The frame the words are cut to, on a composed slide.
+    var clip: Anchor<CGRect>? = nil
 }
 
 extension Color {

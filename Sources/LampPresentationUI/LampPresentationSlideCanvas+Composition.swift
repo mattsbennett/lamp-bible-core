@@ -13,7 +13,15 @@ extension LampPresentationSlideCanvas {
     func composedPage(_ composed: LampPresentationComposedPlan, unit: CGFloat) -> AnyView {
         let width = (style.aspectRatio == .widescreen ? 1_600 : 1_200) * unit
         let height = 900 * unit
-        return AnyView(
+        var canvas = self
+        canvas.exactType = true
+        return canvas.composedFrames(composed, unit: unit, width: width, height: height)
+    }
+
+    private func composedFrames(
+        _ composed: LampPresentationComposedPlan, unit: CGFloat, width: CGFloat, height: CGFloat
+    ) -> AnyView {
+        AnyView(
             ZStack(alignment: .topLeading) {
                 ForEach(composed.frames) { placed in
                     if let x = placed.frame.x, let y = placed.frame.y,
@@ -29,6 +37,11 @@ extension LampPresentationSlideCanvas {
                             // run into the next frame; `reportsOverflow`
                             // names the frame.
                             .clipped()
+                            .transformAnchorPreference(key: LampSlideTextBounds.self, value: .bounds) { bounds, frame in
+                                for index in bounds.indices where bounds[index].clip == nil {
+                                    bounds[index].clip = frame
+                                }
+                            }
                             .background(alignment: .topLeading) {
                                 if reportsOverflow != nil {
                                     overflow(of: placed, unit: unit, width: frameWidth * width, height: frameHeight * height)
@@ -43,6 +56,10 @@ extension LampPresentationSlideCanvas {
                 }
             }
             .frame(width: width, height: height, alignment: .topLeading)
+            // A frame's x is from the slide's left, whatever the reading
+            // direction around it, so it stays over the picture it was
+            // placed against; the words themselves are still set by bidi.
+            .environment(\.layoutDirection, .leftToRight)
             .overlayPreferenceValue(LampFrameOverflow.self) { names in
                 let _ = reportsOverflow?(names)
                 Color.clear
