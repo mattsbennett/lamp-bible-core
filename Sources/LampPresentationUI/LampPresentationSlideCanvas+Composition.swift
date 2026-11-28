@@ -150,8 +150,13 @@ extension LampPresentationSlideCanvas {
     ) -> [Double] {
         let all = placed.frame.steppedSizes
         let words = FrameWords(placed, theme: theme)
-        let fitting = all.filter { words.widest(at: $0, unit: unit) <= Double(across) }
-        return fitting.isEmpty ? Array(all.suffix(1)) : fitting
+        // Words narrow as their size does, so the sizes that fit are those
+        // from the first that does down: measured until it is found, which
+        // is most often the first, rather than every size each time.
+        guard let first = all.firstIndex(where: { words.widest(at: $0, unit: unit) <= Double(across) }) else {
+            return Array(all.suffix(1))
+        }
+        return Array(all[first...])
     }
 
     /// How wide, in design units, the frame's widest unbroken run of

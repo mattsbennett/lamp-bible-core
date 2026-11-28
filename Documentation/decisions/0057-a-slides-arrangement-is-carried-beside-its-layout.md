@@ -142,6 +142,17 @@ that doesn't know composition draws.
   - **The deck skill's Python validator** stops on a lone escaped surrogate
     (`"\ud800"`) in a frame's string, where Lamp reads it as unreadable. It
     takes JSON no writer of text produces. (P3)
+- **Left, from the fourteenth round:**
+  - **A comparison on an arranged two-column slide** marks its differences by
+    the layout's columns, so where a passage is stored out of its frame's
+    order, words the frames share can be marked as different. It takes a
+    comparison whose blocks are listed apart from their frames. (P2)
+  - **A remote update past its 4 MiB limit** now that the arranged slides go
+    beside their projections: it takes megabytes of speaker notes, and the
+    update is dropped as one too large was before. (P2)
+  - **Studio's question about a replaced picture's credit** says "this
+    slide" though the author may have moved to another while a video was
+    being prepared. (P3)
 - **Left: on a shipped phone, a caption framed over a picture behind the
   slide** is drawn as that picture's credit, at its foot, since the layout
   takes it so. `render_deck`'s `plain` shows it.
