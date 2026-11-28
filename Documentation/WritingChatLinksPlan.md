@@ -2,7 +2,8 @@
 
 Planned by Fable on 2026-11-28, against Mac `dde94da` and core `8442ce4`. The
 coordinator checked the load-bearing claims against the code the same day.
-Not yet approved by the owner.
+The owner approved it the same day: ¶ for a line link, small as it is, and
+"Main Prose" for the writing, as its tab is named.
 
 ## What was asked
 
