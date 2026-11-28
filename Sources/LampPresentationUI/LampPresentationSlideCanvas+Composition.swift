@@ -24,6 +24,16 @@ extension LampPresentationSlideCanvas {
                                 height: frameHeight * height,
                                 alignment: Self.alignment(of: placed.frame)
                             )
+                            // Words that don't fit even at the smallest
+                            // size are cut at the frame's edge rather than
+                            // run into the next frame; `reportsOverflow`
+                            // names the frame.
+                            .clipped()
+                            .background(alignment: .topLeading) {
+                                if reportsOverflow != nil {
+                                    overflow(of: placed, unit: unit, width: frameWidth * width, height: frameHeight * height)
+                                }
+                            }
                             // Placed by padding, not an offset, so the words'
                             // bounds, which the picture is read under, are
                             // where they are drawn.
@@ -33,6 +43,10 @@ extension LampPresentationSlideCanvas {
                 }
             }
             .frame(width: width, height: height, alignment: .topLeading)
+            .overlayPreferenceValue(LampFrameOverflow.self) { names in
+                let _ = reportsOverflow?(names)
+                Color.clear
+            }
             .overlay(alignment: .bottomTrailing) {
                 if let credit = composed.credit {
                     slideBlockText(credit, size: 18 * unit, weight: .regular, alignment: .trailing)
@@ -46,26 +60,56 @@ extension LampPresentationSlideCanvas {
     }
 
     /// One frame's blocks at the largest of its sizes that fits it, every
-    /// block at that one step so the frame reads as one passage.
+    /// block at that one step so the frame reads as one passage. Where none
+    /// fits, the smallest is drawn and runs past the frame (`overflow`).
     private func framed(_ placed: LampPresentationComposedPlan.Placed, unit: CGFloat) -> some View {
-        let align = placed.frame.drawnAlign
-        return ViewThatFits(in: .vertical) {
+        ViewThatFits(in: .vertical) {
             ForEach(placed.frame.steppedSizes, id: \.self) { size in
-                VStack(alignment: Self.horizontal(of: align), spacing: 0) {
-                    ForEach(Array(placed.blocks.enumerated()), id: \.element.id) { index, block in
-                        framedBlock(block, size: CGFloat(size), unit: unit, align: align)
-                            .padding(
-                                .top,
-                                index == 0 ? 0 : Self.gap(before: block, after: placed.blocks[index - 1], size: CGFloat(size)) * unit
-                            )
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: Alignment(horizontal: Self.horizontal(of: align), vertical: .center))
-                // Measured at its natural height, so `ViewThatFits` can tell
-                // which size fits instead of being handed a crushed one.
-                .fixedSize(horizontal: false, vertical: true)
+                framedBlocks(placed, size: CGFloat(size), unit: unit)
             }
         }
+    }
+
+    /// The frame's blocks at one size, at their natural height.
+    private func framedBlocks(_ placed: LampPresentationComposedPlan.Placed, size: CGFloat, unit: CGFloat) -> some View {
+        let align = placed.frame.drawnAlign
+        return VStack(alignment: Self.horizontal(of: align), spacing: 0) {
+            ForEach(Array(placed.blocks.enumerated()), id: \.element.id) { index, block in
+                framedBlock(block, size: size, unit: unit, align: align)
+                    .padding(
+                        .top,
+                        index == 0 ? 0 : Self.gap(before: block, after: placed.blocks[index - 1], size: size) * unit
+                    )
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: Alignment(horizontal: Self.horizontal(of: align), vertical: .center))
+        // Measured at its natural height, so `ViewThatFits` can tell which
+        // size fits instead of being handed a crushed one.
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// The frame's words at its smallest size, laid out unseen, to tell
+    /// whether even those run past the frame. Their places are kept out of
+    /// what the picture is read under, since nothing is drawn there.
+    private func overflow(
+        of placed: LampPresentationComposedPlan.Placed,
+        unit: CGFloat,
+        width: CGFloat,
+        height: CGFloat
+    ) -> some View {
+        framedBlocks(placed, size: CGFloat(placed.frame.steppedSizes.last ?? LampPresentationFrame.sizes.lowerBound), unit: unit)
+            .frame(width: width, alignment: .topLeading)
+            .hidden()
+            .transformPreference(LampSlideTextBounds.self) { $0.removeAll() }
+            .background {
+                GeometryReader { proxy in
+                    Color.clear.preference(
+                        key: LampFrameOverflow.self,
+                        // A point's slack for rounding.
+                        value: proxy.size.height > height + 1 ? [placed.id] : []
+                    )
+                }
+            }
     }
 
     /// One block at its role's size beside the frame's prose `size`: a title
@@ -130,5 +174,14 @@ extension LampPresentationSlideCanvas {
         case .center: .center
         case .trailing: .trailing
         }
+    }
+}
+
+/// The names of a composed slide's frames whose words run past them.
+struct LampFrameOverflow: PreferenceKey {
+    static var defaultValue: [String] { [] }
+
+    static func reduce(value: inout [String], nextValue: () -> [String]) {
+        value.append(contentsOf: nextValue())
     }
 }

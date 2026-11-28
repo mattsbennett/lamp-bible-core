@@ -128,6 +128,20 @@ struct LampPresentationCompositionTests {
         #expect(frames[2].size == nil)
         #expect(slide.composition?.drawnFrames.map(\.name) == ["g"])
 
+        // A frame that isn't a name reads as none, said by the validator.
+        let unreadableName = #"{"id":"s","layout":"title","speakerNotes":"","isHidden":false,"blocks":[{"id":"b","kind":"body","text":"Hi","frame":5}],"composition":{"frames":[{"name":"f","x":0,"y":0,"width":1,"height":1,"align":3,"size":"big"}]}}"#
+        let named = try JSONDecoder().decode(LampPresentationSlide.self, from: Data(unreadableName.utf8))
+        #expect(named.blocks[0].frame == nil)
+        #expect(named.blocks[0].$frame.isUnreadable)
+        #expect(named.composition?.frames[0].unreadable == ["align", "size"])
+        let said = LampPresentationDeckValidator.validate(LampPresentationDeck(title: "D", slides: [named])).map(\.path)
+        #expect(Set(said).isSuperset(of: [
+            "slides[0].blocks[0].frame", "slides[0].composition.frames[0].align", "slides[0].composition.frames[0].size",
+        ]))
+        // Written back, an absent frame is no key, and a present one a name.
+        let written = String(decoding: try JSONEncoder().encode(named), as: UTF8.self)
+        #expect(!written.contains("\"frame\""))
+
         let wrongShape = #"{"id":"s","layout":"title","speakerNotes":"","isHidden":false,"blocks":[],"composition":"grid"}"#
         let decoded = try JSONDecoder().decode(LampPresentationSlide.self, from: Data(wrongShape.utf8))
         #expect(decoded.composition?.frames == [])
@@ -168,6 +182,30 @@ struct LampPresentationCompositionTests {
         #expect(try JSONDecoder().decode(LampPresentationSlide.self, from: data) == slide)
     }
 
+    /// A composition Lamp can't draw opens: the store refuses a deck with
+    /// errors, so no fault in a composition is one.
+    @Test func aDeckWithAMalformedCompositionStillOpens() throws {
+        let slide = Self.composed([
+            .init(kind: .title, text: "Heading", frame: "a"),
+        ], frames: [
+            .init(),
+            Self.frame("a"),
+            .init(name: "a", x: 0, y: 0, width: 0.1, height: 0.1),
+            .init(name: "edge", x: 0.7, y: 0.1, width: 0.5, height: 0.2),
+        ])
+        let data = try JSONEncoder().encode(Self.deck(slide))
+        let opened = try LampPresentationDeckStore.decode(data)
+        #expect(opened.slides[0].composedPlan?.frames.map(\.id) == ["a"])
+        // A size no file can hold, but a caller can: warned of, not trapped on.
+        let nan = Self.composed([.init(kind: .title, text: "Heading")], frames: [
+            .init(name: "nan", x: 0.1, y: 0.1, width: 0.2, height: 0.2, size: .nan),
+        ])
+        #expect(LampPresentationFrame(size: .nan).drawnSize == LampPresentationFrame.defaultSize)
+        #expect(LampPresentationDeckValidator.validate(Self.deck(nan)).contains {
+            $0.path == "slides[0].composition.frames[0].size"
+        })
+    }
+
     // MARK: - The validator
 
     private static func deck(_ slide: LampPresentationSlide) -> LampPresentationDeck {
@@ -190,12 +228,12 @@ struct LampPresentationCompositionTests {
         func has(_ severity: LampPresentationDeckIssue.Severity, _ path: String) -> Bool {
             issues.contains { $0.severity == severity && $0.path == path }
         }
-        #expect(has(.error, "slides[0].composition.frames[1].name"))
-        #expect(has(.error, "slides[0].composition.frames[2].name"))
-        #expect(has(.error, "slides[0].composition.frames[2].x"))
-        #expect(has(.error, "slides[0].composition.frames[2].width"))
-        #expect(!has(.error, "slides[0].composition.frames[2].y"))
-        #expect(has(.error, "slides[0].composition.frames[3]"))
+        #expect(has(.warning, "slides[0].composition.frames[1].name"))
+        #expect(has(.warning, "slides[0].composition.frames[2].name"))
+        #expect(has(.warning, "slides[0].composition.frames[2].x"))
+        #expect(has(.warning, "slides[0].composition.frames[2].width"))
+        #expect(!has(.warning, "slides[0].composition.frames[2].y"))
+        #expect(has(.warning, "slides[0].composition.frames[3]"))
         #expect(has(.warning, "slides[0].composition.frames[4].size"))
         #expect(has(.warning, "slides[0].composition.frames[4].align"))
         #expect(has(.warning, "slides[0].composition.frames[4].anchor"))

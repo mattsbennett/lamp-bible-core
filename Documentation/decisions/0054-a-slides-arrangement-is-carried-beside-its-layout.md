@@ -42,21 +42,29 @@ that doesn't know composition draws.
   A composed slide draws those and one picture behind them. It doesn't draw a
   chart or a picture beside the words. It draws a figure as its lines.
 - **Sizes step down to fit.** A frame starts at its size (14 to 160, default
-  48) and steps down by an eighth until its words fit, so it never spills. A
-  title is set at 1.6 times the step.
+  48) and steps down by an eighth until its words fit. A title is set at 1.6
+  times the step. Words that don't fit even at 14 are cut off at the frame's
+  edge, not run into the next frame, and the canvas names the frame
+  (`reportsOverflow`), which `render_deck` reports.
 - **Lamp still colours the words.** It reads the picture under them, as on any
   slide. Until readability per frame (the plan's item 2), the cover is today's
   band across the slide.
-- **Lenient decoding.** An unknown key is ignored, a malformed value reads as
-  absent, an unknown `align` or `anchor` draws the default, and a frame that
-  isn't an object keeps its place in the list. A later addition therefore can't
-  stop this build opening a deck. A frame Lamp can't draw (unnamed, a second of
-  its name, off the slide) is left out. With none left, the slide is drawn by
-  its layout.
+- **Lenient decoding.** An unknown key is ignored, and a malformed value reads
+  as absent, a block's `frame` included. An unknown `align` or `anchor` draws
+  the default, and a frame that isn't an object keeps its place in the list. A
+  later addition therefore can't stop this build opening a deck. A frame Lamp
+  can't draw (unnamed, a second of its name, off the slide) is left out. With
+  none left, the slide is drawn by its layout.
+- **No composition fault is an error.** The store refuses a deck with errors,
+  and Lamp draws what it can of a composition, so the validator only warns. A
+  value Lamp read as absent is remembered as unreadable (`unreadable`,
+  `$frame.isUnreadable`) only so the warning can be given.
 - **One rule, two validators.** The Swift validator reports what the drawing
   does, and the deck skill's Python validator mirrors it, held by
-  `DeckValidatorAgreementTests`. A composed slide is not warned of what only its
-  layout would leave out.
+  `DeckValidatorAgreementTests`. Frame names compare as Swift compares
+  strings, canonically, so Python normalises them. A composed slide is not
+  warned of what only its layout would leave out, and VoiceOver reads it frame
+  by frame.
 - **`render_deck`'s `plain`** draws every slide by its layout, so an agent can
   see what a phone not yet updated shows.
 - **Reveals** go frame by frame in the order the frames are listed, then passage

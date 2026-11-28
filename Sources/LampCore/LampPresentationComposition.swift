@@ -77,6 +77,10 @@ public struct LampPresentationFrame: Codable, Equatable, Sendable {
     /// The frame's prose size in design units on the 900-high grid; see
     /// `drawnSize`.
     public var size: Double?
+    /// Of `align`, `anchor` and `size`, those given as something Lamp can't
+    /// read, such as a number for an alignment: drawn as if absent, and kept
+    /// only so the validator can say so. Never written back.
+    public var unreadable: Set<String> = []
 
     public enum Align: String, CaseIterable, Sendable {
         case leading
@@ -116,20 +120,48 @@ public struct LampPresentationFrame: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        var unreadable = Set<String>()
+        /// Whether `key` holds something other than null.
+        func given(_ key: CodingKeys) -> Bool {
+            container.contains(key) && (try? container.decodeNil(forKey: key)) != true
+        }
         func number(_ key: CodingKeys) -> Double? {
             // A true or false is not a number, though JSON would hand it to
             // a Double as one.
-            if (try? container.decode(Bool.self, forKey: key)) != nil { return nil }
-            return (try? container.decodeIfPresent(Double.self, forKey: key)) ?? nil
+            let value = (try? container.decode(Bool.self, forKey: key)) != nil
+                ? nil
+                : (try? container.decodeIfPresent(Double.self, forKey: key)) ?? nil
+            if value == nil, given(key) { unreadable.insert(key.stringValue) }
+            return value
+        }
+        func text(_ key: CodingKeys) -> String? {
+            let value = (try? container.decodeIfPresent(String.self, forKey: key)) ?? nil
+            if value == nil, given(key) { unreadable.insert(key.stringValue) }
+            return value
         }
         name = (try? container.decodeIfPresent(String.self, forKey: .name)) ?? nil
         x = number(.x)
         y = number(.y)
         width = number(.width)
         height = number(.height)
-        align = (try? container.decodeIfPresent(String.self, forKey: .align)) ?? nil
-        anchor = (try? container.decodeIfPresent(String.self, forKey: .anchor)) ?? nil
+        align = text(.align)
+        anchor = text(.anchor)
         size = number(.size)
+        // Only these are drawn as if absent; a name or a place that can't be
+        // read is an error of its own.
+        self.unreadable = unreadable.intersection(["align", "anchor", "size"])
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(name, forKey: .name)
+        try container.encodeIfPresent(x, forKey: .x)
+        try container.encodeIfPresent(y, forKey: .y)
+        try container.encodeIfPresent(width, forKey: .width)
+        try container.encodeIfPresent(height, forKey: .height)
+        try container.encodeIfPresent(align, forKey: .align)
+        try container.encodeIfPresent(anchor, forKey: .anchor)
+        try container.encodeIfPresent(size, forKey: .size)
     }
 
     public var trimmedName: String? {
@@ -165,7 +197,8 @@ public struct LampPresentationFrame: Codable, Equatable, Sendable {
 
     /// The size the frame's prose starts from, before stepping down to fit.
     public var drawnSize: Double {
-        min(max(size ?? Self.defaultSize, Self.sizes.lowerBound), Self.sizes.upperBound)
+        guard let size, size.isFinite else { return Self.defaultSize }
+        return min(max(size, Self.sizes.lowerBound), Self.sizes.upperBound)
     }
 
     /// Every size the frame's prose may be set at, largest first: its own
@@ -179,6 +212,58 @@ public struct LampPresentationFrame: Codable, Equatable, Sendable {
         }
         sizes.append(Self.sizes.lowerBound)
         return sizes
+    }
+}
+
+/// A block's `frame`, decoded so that something other than a name reads as
+/// none rather than stopping the deck opening, and remembered as unreadable
+/// so the validator can say so (record 0054).
+@propertyWrapper
+public struct LampPresentationFrameName: Codable, Equatable, Sendable {
+    public var wrappedValue: String?
+    /// Whether the deck gave something other than a name here.
+    public var isUnreadable: Bool
+
+    public init(wrappedValue: String?) {
+        self.wrappedValue = wrappedValue
+        isUnreadable = false
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() {
+            wrappedValue = nil
+            isUnreadable = false
+        } else if let name = try? container.decode(String.self) {
+            wrappedValue = name
+            isUnreadable = false
+        } else {
+            wrappedValue = nil
+            isUnreadable = true
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(wrappedValue)
+    }
+
+    public var projectedValue: Self { self }
+}
+
+extension KeyedDecodingContainer {
+    /// An absent `frame` is no frame, not a missing key.
+    public func decode(
+        _ type: LampPresentationFrameName.Type, forKey key: Key
+    ) throws -> LampPresentationFrameName {
+        try decodeIfPresent(type, forKey: key) ?? .init(wrappedValue: nil)
+    }
+}
+
+extension KeyedEncodingContainer {
+    /// No frame is written as no key, as every other optional is.
+    public mutating func encode(_ value: LampPresentationFrameName, forKey key: Key) throws {
+        try encodeIfPresent(value.wrappedValue, forKey: key)
     }
 }
 

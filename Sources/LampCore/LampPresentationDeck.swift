@@ -446,7 +446,7 @@ public struct LampPresentationBlock: Codable, Equatable, Identifiable, Sendable 
     /// The frame of the slide's composition this block is drawn in, by name;
     /// see `LampPresentationComposition`. Absent means the frame of the
     /// block before it.
-    public var frame: String?
+    @LampPresentationFrameName public var frame: String?
 
     public init(
         id: String = UUID().uuidString.lowercased(),
@@ -844,6 +844,14 @@ public enum LampPresentationDeckValidator {
                         )
                     }
                 }
+                if block.$frame.isUnreadable {
+                    issue(
+                        .warning,
+                        "\(blockPath).frame",
+                        "This block's frame isn't a name Lamp can read, so the block is drawn in the frame of "
+                            + "the block before it, or the first."
+                    )
+                }
                 if let name = block.frame {
                     if !block.kind.isFramed || block.isBackground {
                         issue(
@@ -1005,12 +1013,12 @@ public enum LampPresentationDeckValidator {
             let framePath = "\(base).frames[\(index)]"
             if let name = frame.trimmedName {
                 if !named.insert(name).inserted {
-                    issues.append((.error, "\(framePath).name", "Frame name '\(name)' is duplicated; the first is drawn."))
+                    issues.append((.warning, "\(framePath).name", "Frame name '\(name)' is duplicated; the first is drawn."))
                 } else if frame.isDrawable {
                     drawnIndex[name] = index
                 }
             } else {
-                issues.append((.error, "\(framePath).name", "A frame needs a name, for its blocks to give as their frame."))
+                issues.append((.warning, "\(framePath).name", "A frame needs a name, for its blocks to give as their frame."))
             }
             for (key, value, isPosition) in [
                 ("x", frame.x, true), ("y", frame.y, true),
@@ -1019,7 +1027,7 @@ public enum LampPresentationDeckValidator {
                 let fits = value.map { isPosition ? (0...1).contains($0) : $0 > 0 && $0 <= 1 } ?? false
                 if !fits {
                     issues.append((
-                        .error,
+                        .warning,
                         "\(framePath).\(key)",
                         "A frame's x, y, width and height are fractions of the slide from 0 to 1, its width and height more than 0."
                     ))
@@ -1027,12 +1035,36 @@ public enum LampPresentationDeckValidator {
             }
             if frame.hasValidGeometry, !frame.liesOnSlide {
                 issues.append((
-                    .error,
+                    .warning,
                     framePath,
                     "This frame runs off the slide: its x plus its width, and its y plus its height, are at most 1."
                 ))
             }
-            if let size = frame.size, !LampPresentationFrame.sizes.contains(size) {
+            if frame.unreadable.contains("size") {
+                issues.append((
+                    .warning,
+                    "\(framePath).size",
+                    "This frame's size isn't a number Lamp can read; it runs from 14 to 160 design units. "
+                        + "This frame starts at 48."
+                ))
+            }
+            if frame.unreadable.contains("align") {
+                issues.append((
+                    .warning,
+                    "\(framePath).align",
+                    "This frame's align isn't a word Lamp can read; use leading, center or trailing. "
+                        + "This frame is aligned leading."
+                ))
+            }
+            if frame.unreadable.contains("anchor") {
+                issues.append((
+                    .warning,
+                    "\(framePath).anchor",
+                    "This frame's anchor isn't a word Lamp can read; use top, middle or bottom. "
+                        + "This frame's words start at the top."
+                ))
+            }
+            if let size = frame.size, !size.isFinite || !LampPresentationFrame.sizes.contains(size) {
                 issues.append((
                     .warning,
                     "\(framePath).size",

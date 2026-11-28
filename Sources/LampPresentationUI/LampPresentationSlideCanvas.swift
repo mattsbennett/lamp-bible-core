@@ -49,6 +49,11 @@ public struct LampPresentationSlideCanvas: View {
     /// tool that reports on what it drew. Called while the slide is drawn.
     public var reportsBackdrop: ((LampPresentationBackdrop.Treatment) -> Void)?
 
+    /// Told the names of a composed slide's frames whose words do not fit
+    /// even at the smallest size, and so run past them, for a tool that
+    /// reports on what it drew. Called while the slide is drawn.
+    public var reportsOverflow: (([String]) -> Void)?
+
     /// Where the slide's author placed its words, when the slide is
     /// composed (`LampPresentationComposition`); nil leaves it to the layout.
     /// Worked out once, since every block asks.
@@ -131,7 +136,8 @@ public struct LampPresentationSlideCanvas: View {
         style: LampPresentationSlideStyle,
         compact: Bool = false,
         assetURL: @escaping (LampPresentationBlock) -> URL? = { _ in nil },
-        reportsBackdrop: ((LampPresentationBackdrop.Treatment) -> Void)? = nil
+        reportsBackdrop: ((LampPresentationBackdrop.Treatment) -> Void)? = nil,
+        reportsOverflow: (([String]) -> Void)? = nil
     ) {
         // A comparison's differences are drawn as emphasis, so they are
         // added here, once, for everything that draws from the slide.
@@ -141,6 +147,7 @@ public struct LampPresentationSlideCanvas: View {
         self.compact = compact
         self.assetURL = assetURL
         self.reportsBackdrop = reportsBackdrop
+        self.reportsOverflow = reportsOverflow
     }
 
     /// Resolves images against the library the deck was read from.
@@ -592,12 +599,19 @@ public struct LampPresentationSlideCanvas: View {
 
     /// Spoken as the slide reads: its title, then the content beneath it, so a
     /// VoiceOver listener follows the same thread as the room.
+    /// The blocks in the order VoiceOver reads them: a composed slide's
+    /// frame by frame, as it is read and revealed, and only what it draws.
+    var spokenOrder: [LampPresentationBlock] {
+        composed.map { composed in
+            (composed.background.map { [$0] } ?? []) + composed.frames.flatMap(\.blocks)
+                + (composed.credit.map { [$0] } ?? [])
+        } ?? slide.blocks
+    }
+
     private var accessibilityDescription: String {
-        let spoken = slide.blocks.compactMap { block -> String? in
+        let spoken = spokenOrder.compactMap { block -> String? in
             // What the room can see so far, and no more.
             guard isShown(.block(block.id)) else { return nil }
-            // A composed slide speaks only what it draws.
-            if let composed, !composed.drawn.contains(where: { $0.id == block.id }) { return nil }
             // A map says the places it draws, as they arrive. In a frame a
             // figure is drawn as its lines, and said as them.
             if composed == nil, block.drawnFigure(on: slide.layout) == .map {
@@ -1245,7 +1259,9 @@ public struct LampPresentationSlideCanvas: View {
     private var playing: LampPresentationPlayingVideo? {
         guard isPresenting, !reduceMotion else { return nil }
         // A picture with a clip plays its clip instead.
-        for block in [plan.background, plan.image].compactMap({ $0 }) where block.kind == .image && block.clip == nil {
+        // A composed slide draws no picture beside its words, so plays none.
+        let pictures = composed == nil ? [plan.background, plan.image] : [plan.background]
+        for block in pictures.compactMap({ $0 }) where block.kind == .image && block.clip == nil {
             guard let video = block.video, LampPresentationVideo.isPlayable(video) else { continue }
             // The resolver reads a block's `assetPath`, so it is asked about
             // the video as if it were the picture: the same rules, the same

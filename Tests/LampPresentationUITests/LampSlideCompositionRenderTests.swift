@@ -87,6 +87,46 @@ struct LampSlideCompositionRenderTests {
         #expect(drawn.outside == 0)
     }
 
+    @Test func wordsThatCanNeverFitAreCutAtTheFrameAndTheFrameIsNamed() throws {
+        let endless = String(repeating: "By grace you have been saved through faith. ", count: 60)
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
+            .init(kind: .body, text: endless, frame: "small"),
+            .init(kind: .body, text: "Fits.", frame: "roomy"),
+        ], composition: .init(frames: [
+            .init(name: "small", x: 0.05, y: 0.05, width: 0.3, height: 0.2),
+            .init(name: "roomy", x: 0.5, y: 0.5, width: 0.45, height: 0.45),
+        ]))
+        var named: [String] = []
+        let deck = LampPresentationDeck(title: "D", slides: [slide])
+        let renderer = ImageRenderer(
+            content: LampPresentationSlideCanvas(slide: slide, style: .init(deck: deck), reportsOverflow: { named = $0 })
+                .frame(width: 1_600, height: 900)
+        )
+        renderer.scale = 1
+        _ = try #require(renderer.cgImage)
+        #expect(Set(named) == ["small"])
+        // Nothing runs out of the small frame into the slide below it.
+        let drawn = ink(try render(slide), inside: CGRect(x: 0.05, y: 0.05, width: 0.3, height: 0.2))
+        let roomy = ink(try render(slide), inside: CGRect(x: 0.5, y: 0.5, width: 0.45, height: 0.45))
+        #expect(drawn.inside > 200)
+        #expect(drawn.outside == roomy.inside)
+    }
+
+    @Test func voiceOverReadsAComposedSlideFrameByFrame() {
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
+            .init(id: "ha", kind: .title, text: "A", frame: "a"),
+            .init(id: "hb", kind: .title, text: "B", frame: "b"),
+            .init(id: "pa", kind: .body, text: "About A", frame: "a"),
+            .init(id: "pb", kind: .body, text: "About B", frame: "b"),
+            .init(id: "chart", kind: .chart),
+        ], composition: .init(frames: [
+            .init(name: "a", x: 0, y: 0, width: 0.5, height: 1),
+            .init(name: "b", x: 0.5, y: 0, width: 0.5, height: 1),
+        ]))
+        let canvas = LampPresentationSlideCanvas(slide: slide, deck: LampPresentationDeck(title: "D", slides: [slide]))
+        #expect(canvas.spokenOrder.map(\.id) == ["ha", "pa", "hb", "pb"])
+    }
+
     @Test func anchoredAtTheBottomTheWordsSitInTheFramesLowerPart() throws {
         let frame = CGRect(x: 0.1, y: 0.1, width: 0.5, height: 0.8)
         func slide(anchor: String) -> LampPresentationSlide {
