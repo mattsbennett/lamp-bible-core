@@ -61,3 +61,26 @@ On the owner's Mac, three of the four were behind: Codex at 0.170.0
   uses documented interfaces only.
 - **Checking at launch, on a timer, or anywhere outside Settings.** No
   request is made that the reader didn't occasion.
+
+## Review
+
+Codex reviewed this in three rounds.
+
+- **Round one: six P2s.** They were Homebrew updates, a stable Claude's
+  downgrade, overlapping checks, a failure turned back into "up to date",
+  the executable run, and OpenCode's tap. All were fixed.
+- **Round two.** Every fault it found was in those fixes, so by 0022's rule
+  they were cut rather than patched:
+  - checks for a provider run one after another;
+  - a native Claude on its stable channel is offered no update at all;
+  - the menu's Check for Update… is gone.
+- **Round three** found faults only in round two's fixes, which stops the
+  loop. Its cheap findings were fixed: a stable Claude's guard is decided
+  before its version is read, and `brew` comes from the CLI's prefix, under
+  Rosetta for an Intel Homebrew. Left, as rare and costing at most one wrong
+  button for a moment:
+  - **A channel changed in Claude's settings while a check's request is
+    out.** The check finishing on the old channel can publish Update… until
+    the next check reads the new one.
+  - **The clock set back behind a held answer.** A failed forced check can
+    show the older "up to date" until the next check.
