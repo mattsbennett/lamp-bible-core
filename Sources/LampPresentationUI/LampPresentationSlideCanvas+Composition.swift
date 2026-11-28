@@ -37,6 +37,10 @@ extension LampPresentationSlideCanvas {
                             // run into the next frame; `reportsFrames` says
                             // so.
                             .clipped()
+                            // Inside the frame, the reading direction around
+                            // the slide: leading is its leading, and a
+                            // list's markers stand on that side.
+                            .environment(\.layoutDirection, layoutDirection)
                             .transformAnchorPreference(key: LampSlideTextBounds.self, value: .bounds) { bounds, frame in
                                 for index in bounds.indices where bounds[index].clip == nil {
                                     bounds[index].clip = frame
@@ -58,7 +62,7 @@ extension LampPresentationSlideCanvas {
             .frame(width: width, height: height, alignment: .topLeading)
             // A frame's x is from the slide's left, whatever the reading
             // direction around it, so it stays over the picture it was
-            // placed against; the words themselves are still set by bidi.
+            // placed against; within it, the words keep that direction.
             .environment(\.layoutDirection, .leftToRight)
             .overlayPreferenceValue(LampFrameFitProbes.self) { probes in
                 let _ = reportsFrames?(Self.fits(from: probes, in: composed))
@@ -123,8 +127,9 @@ extension LampPresentationSlideCanvas {
                         GeometryReader { proxy in
                             Color.clear.preference(
                                 key: LampFrameFitProbes.self,
-                                // A point's slack for rounding.
-                                value: [.init(name: placed.id, size: size, fits: proxy.size.height <= height + 1)]
+                                // Judged as `ViewThatFits` judges it, with no
+                                // slack, so what is said is what is drawn.
+                                value: [.init(name: placed.id, size: size, fits: proxy.size.height <= height)]
                             )
                         }
                     }
@@ -140,6 +145,8 @@ extension LampPresentationSlideCanvas {
         from probes: [LampFrameFitProbes.Probe], in composed: LampPresentationComposedPlan
     ) -> [LampPresentationFrameFit] {
         composed.frames.compactMap { placed in
+            // A frame with no words has nothing to fit.
+            guard !placed.blocks.isEmpty else { return nil }
             let measured = probes.filter { $0.name == placed.id }
             guard !measured.isEmpty else { return nil }
             if let fitting = measured.filter(\.fits).map(\.size).max() {

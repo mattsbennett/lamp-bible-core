@@ -92,9 +92,21 @@ that doesn't know composition draws.
   canvas a composed slide is the same slide, smaller.
 - **Media is what the slide draws.** A composed slide plays and is validated
   for the picture behind it alone. Slide Studio adds a new picture or video to
-  a composed slide behind it, where it is seen.
+  a composed slide behind it, where it is seen; a still added where a still
+  is already drawn takes its place, on any slide.
+- **Left, an edge case: a still added behind a slide whose picture plays a
+  video or clip** is added as a second picture, and not drawn. Replacing the
+  still would leave it out of step with its video, and replacing both would
+  drop the video unasked. Seen only on choosing Add Image on such a slide;
+  the block list shows the second picture. Raised by Codex as a P2 in its
+  fourth round, for the still case, which is fixed.
+- **Left, an edge case: a frame number too small for a double,** such as
+  `1e-500`, reads as 0 in the deck skill's Python validator and as
+  unreadable in Lamp. It is not a number anyone writes. Raised by Codex as a
+  P3 in its fourth round.
 - **A frame is placed from the slide's left** in a right-to-left setting too,
-  since it was placed against the picture. Its words are still set by bidi.
+  since it was placed against the picture. Inside it the reading direction is
+  kept: leading is the right, right to left, and a list's markers stand there.
 - **Words a frame cuts off are not read under** when Lamp chooses their colour
   and cover.
 - **Left, an edge case: a frame narrower than one word at the smallest size.**

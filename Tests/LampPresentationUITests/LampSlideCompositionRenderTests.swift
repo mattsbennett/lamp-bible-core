@@ -105,6 +105,46 @@ struct LampSlideCompositionRenderTests {
         #expect(drawn.inside > 100 && drawn.outside == 0)
     }
 
+    /// Inside a frame placed from the left, words keep the reading
+    /// direction around the slide: leading is the right, right to left.
+    @Test func wordsInAFrameKeepTheReadingDirection() throws {
+        let frame = CGRect(x: 0.05, y: 0.3, width: 0.9, height: 0.3)
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [.init(kind: .title, text: "Grace")], composition: .init(frames: [
+            .init(name: "wide", x: frame.minX, y: frame.minY, width: frame.width, height: frame.height, size: 40),
+        ]))
+        let deck = LampPresentationDeck(title: "D", slides: [slide])
+        func drawn(_ direction: LayoutDirection) throws -> (inside: Int, outside: Int) {
+            let renderer = ImageRenderer(
+                content: LampPresentationSlideCanvas(slide: slide, deck: deck)
+                    .frame(width: 1_600, height: 900)
+                    .environment(\.layoutDirection, direction)
+            )
+            renderer.scale = 1
+            let image = try #require(renderer.cgImage)
+            let bytesPerRow = image.width * 4
+            var pixels = [UInt8](repeating: 0, count: image.height * bytesPerRow)
+            let context = try #require(CGContext(
+                data: &pixels, width: image.width, height: image.height, bitsPerComponent: 8,
+                bytesPerRow: bytesPerRow, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            return ink((image, pixels), inside: CGRect(x: 0.5, y: frame.minY, width: 0.45, height: frame.height))
+        }
+        let rightToLeft = try drawn(.rightToLeft)
+        #expect(rightToLeft.inside > 100 && rightToLeft.outside == 0)
+        let leftToRight = try drawn(.leftToRight)
+        #expect(leftToRight.inside == 0 && leftToRight.outside > 100)
+    }
+
+    @Test func aFrameWithNoWordsReportsNoFit() throws {
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [.init(kind: .title, text: "Grace", frame: "full")], composition: .init(frames: [
+            .init(name: "full", x: 0.1, y: 0.1, width: 0.5, height: 0.3),
+            .init(name: "empty", x: 0.1, y: 0.6, width: 0.5, height: 0.3, size: 14),
+        ]))
+        #expect(try drawing(slide).fits.map(\.name) == ["full"])
+    }
+
     @Test func aBodyTooLongForItsFrameStepsDownAndStaysInside() throws {
         let long = String(repeating: "By grace you have been saved through faith. ", count: 14)
         let slide = Self.cornered([.init(kind: .body, text: long)], size: 60)

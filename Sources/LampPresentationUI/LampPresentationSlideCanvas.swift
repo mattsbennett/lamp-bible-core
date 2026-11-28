@@ -111,6 +111,9 @@ public struct LampPresentationSlideCanvas: View {
     /// the presenter is then, not where they were when it began.
     @State private var clipRuns = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The reading direction around the slide, kept inside a composed
+    /// slide's frames though they are placed from its left.
+    @Environment(\.layoutDirection) var layoutDirection
 
     private func scaled(_ unit: CGFloat) -> Self {
         var copy = self

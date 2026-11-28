@@ -850,8 +850,7 @@ public enum LampPresentationDeckValidator {
                     issue(
                         .warning,
                         "\(blockPath).frame",
-                        "This block's frame isn't a name Lamp can read, so the block is drawn in the frame of "
-                            + "the block before it, or the first."
+                        "This block's frame isn't a name Lamp can read, so Lamp reads the block as naming no frame."
                     )
                 }
                 if let name = block.frame {
