@@ -778,7 +778,9 @@ public enum LampPresentationDeckValidator {
             // One video plays on a slide: the picture behind it's, else the
             // first that has one, of those Lamp can play (the others are
             // warned of as unplayable below).
-            let videos = slide.blocks.indices.filter {
+            // A composed slide draws, and so plays, only the picture behind it.
+            let drawnMedia = { (index: Int) in composed == nil || slide.blocks[index].id == plan.background?.id }
+            let videos = slide.blocks.indices.filter(drawnMedia).filter {
                 slide.blocks[$0].kind == .image
                     && slide.blocks[$0].video.map { isSafeAssetPath($0) && LampPresentationVideo.isPlayable($0) } == true
             }
@@ -792,7 +794,7 @@ public enum LampPresentationDeckValidator {
             }
 
             // One clip plays on a slide, chosen as its video is.
-            let clips = slide.blocks.indices.filter {
+            let clips = slide.blocks.indices.filter(drawnMedia).filter {
                 slide.blocks[$0].kind == .image && slide.blocks[$0].clip.map { $0.origin != .unplayable } == true
             }
             let playedClip = clips.first { slide.blocks[$0].isBackground } ?? clips.first

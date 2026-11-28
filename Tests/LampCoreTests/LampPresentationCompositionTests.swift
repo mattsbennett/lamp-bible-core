@@ -245,6 +245,23 @@ struct LampPresentationCompositionTests {
         #expect(has(.warning, "slides[0].blocks[2]"))
     }
 
+    /// A composed slide plays only the picture behind it, so a side
+    /// picture's video or clip is said not to be drawn, never to be "shown
+    /// still" as though another were played in its place.
+    @Test func aComposedSlidesMediaWarningsAreForWhatItDraws() {
+        let slide = Self.composed([
+            .init(kind: .image, assetPath: "Assets/a.jpg", altText: "A", placement: .background,
+                  clip: .init(source: "Assets/a.mp4")),
+            .init(kind: .image, assetPath: "Assets/b.jpg", altText: "B", clip: .init(source: "Assets/b.mp4")),
+            .init(kind: .image, assetPath: "Assets/c.jpg", altText: "C", video: "Assets/c.mp4"),
+            .init(kind: .body, text: "Words"),
+        ], frames: [Self.frame("f")])
+        let paths = LampPresentationDeckValidator.validate(Self.deck(slide)).map(\.path)
+        #expect(!paths.contains("slides[0].blocks[1].clip"))
+        #expect(!paths.contains("slides[0].blocks[2].video"))
+        #expect(paths.contains("slides[0].blocks[1]") && paths.contains("slides[0].blocks[2]"))
+    }
+
     @Test func aFrameOnASlideWithNoCompositionIsSaidToBeDrawnByItsLayout() {
         let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [.init(kind: .body, text: "B", frame: "a")])
         let issues = LampPresentationDeckValidator.validate(Self.deck(slide))

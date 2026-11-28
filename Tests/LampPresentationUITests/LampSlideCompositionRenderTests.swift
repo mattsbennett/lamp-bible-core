@@ -108,9 +108,33 @@ struct LampSlideCompositionRenderTests {
     @Test func aBodyTooLongForItsFrameStepsDownAndStaysInside() throws {
         let long = String(repeating: "By grace you have been saved through faith. ", count: 14)
         let slide = Self.cornered([.init(kind: .body, text: long)], size: 60)
-        let drawn = ink(try render(slide), inside: Self.corner)
+        let rendered = try render(slide)
+        let drawn = ink(rendered, inside: Self.corner)
         #expect(drawn.inside > 200)
         #expect(drawn.outside == 0)
+        // Smaller, not merely cut: its lines are well under the 60 it asked
+        // for, and the frame says it fitted them.
+        #expect(tallestLine(rendered, in: Self.corner) < 40)
+        let fit = try #require(try drawing(slide).fits.first)
+        #expect(!fit.overflows && fit.size < 60)
+    }
+
+    /// The tallest run of inked rows inside `rect`: about one line's height.
+    private func tallestLine(_ rendered: (image: CGImage, pixels: [UInt8]), in rect: CGRect) -> Int {
+        let image = rendered.image
+        let columns = Int(rect.minX * Double(image.width))..<Int(rect.maxX * Double(image.width))
+        var tallest = 0
+        var run = 0
+        for y in Int(rect.minY * Double(image.height))..<Int(rect.maxY * Double(image.height)) {
+            let inked = columns.contains { x in
+                let offset = (y * image.width + x) * 4
+                return abs(Int(rendered.pixels[offset]) - 0x11) + abs(Int(rendered.pixels[offset + 1]) - 0x18)
+                    + abs(Int(rendered.pixels[offset + 2]) - 0x27) > 30
+            }
+            run = inked ? run + 1 : 0
+            tallest = max(tallest, run)
+        }
+        return tallest
     }
 
     @Test func wordsThatCanNeverFitAreCutAtTheFrameAndTheFrameIsNamed() throws {
@@ -125,7 +149,9 @@ struct LampSlideCompositionRenderTests {
         var named: [String] = []
         let deck = LampPresentationDeck(title: "D", slides: [slide])
         let renderer = ImageRenderer(
-            content: LampPresentationSlideCanvas(slide: slide, style: .init(deck: deck), reportsOverflow: { named = $0 })
+            content: LampPresentationSlideCanvas(
+                slide: slide, style: .init(deck: deck), reportsFrames: { named = $0.filter(\.overflows).map(\.name) }
+            )
                 .frame(width: 1_600, height: 900)
         )
         renderer.scale = 1
@@ -142,8 +168,8 @@ struct LampSlideCompositionRenderTests {
     /// drawn `width` wide.
     private func drawing(
         _ slide: LampPresentationSlide, width: Double = 1_600, picture: URL? = nil
-    ) throws -> (overflowing: [String], treatment: LampPresentationBackdrop.Treatment?) {
-        var overflowing: [String] = []
+    ) throws -> (overflowing: [String], fits: [LampPresentationFrameFit], treatment: LampPresentationBackdrop.Treatment?) {
+        var fits: [LampPresentationFrameFit] = []
         var treatment: LampPresentationBackdrop.Treatment?
         let deck = LampPresentationDeck(title: "D", slides: [slide])
         let renderer = ImageRenderer(
@@ -152,13 +178,13 @@ struct LampSlideCompositionRenderTests {
                 style: .init(deck: deck),
                 assetURL: { $0.isBackground ? picture : nil },
                 reportsBackdrop: { treatment = $0 },
-                reportsOverflow: { overflowing = $0 }
+                reportsFrames: { fits = $0 }
             )
             .frame(width: width, height: width * 9 / 16)
         )
         renderer.scale = 1
         _ = try #require(renderer.cgImage)
-        return (overflowing, treatment)
+        return (fits.filter(\.overflows).map(\.name), fits, treatment)
     }
 
     /// A frame sized for its words in design units fits them on a phone's
@@ -194,6 +220,8 @@ struct LampSlideCompositionRenderTests {
         let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
             .init(kind: .image, assetPath: "Assets/picture.png", altText: "Black over white", placement: .background),
             .init(kind: .body, text: endless, frame: "top"),
+            // Cut off whole, below the frame, over the white.
+            .init(kind: .body, text: "Amen.", frame: "top"),
         ], composition: .init(frames: [.init(name: "top", x: 0.1, y: 0.05, width: 0.8, height: 0.1)]))
         let drawn = try drawing(slide, picture: url)
         #expect(drawn.overflowing == ["top"])
@@ -241,6 +269,18 @@ struct LampSlideCompositionRenderTests {
         var copy = slide
         copy.id = UUID().uuidString.lowercased()
         copy.blocks = copy.blocks.map { var block = $0; block.id = UUID().uuidString.lowercased(); return block }
-        #expect(try render(slide).pixels == render(copy).pixels)
+        // The same words in the same frames. Compared by what each frame
+        // holds rather than pixel for pixel: two renderings of one slide
+        // were seen to differ by a few pixels of antialiasing.
+        let original = try render(slide)
+        let copied = try render(copy)
+        for rect in [CGRect(x: 0.5, y: 0.6, width: 0.45, height: 0.3), CGRect(x: 0.05, y: 0.05, width: 0.6, height: 0.25)] {
+            let before = ink(original, inside: rect)
+            let after = ink(copied, inside: rect)
+            #expect(before.inside > 100)
+            #expect(abs(before.inside - after.inside) <= before.inside / 50, "\(before) \(after)")
+        }
+        let both = CGRect(x: 0.05, y: 0.05, width: 0.9, height: 0.85)
+        #expect(ink(original, inside: both).outside == 0 && ink(copied, inside: both).outside == 0)
     }
 }

@@ -44,8 +44,10 @@ that doesn't know composition draws.
 - **Sizes step down to fit.** A frame starts at its size (14 to 160, default
   48) and steps down by an eighth until its words fit. A title is set at 1.6
   times the step. Words that don't fit even at 14 are cut off at the frame's
-  edge, not run into the next frame, and the canvas names the frame
-  (`reportsOverflow`), which `render_deck` reports.
+  edge, not run into the next frame. The canvas tells how each frame fitted
+  its words (`reportsFrames`: the size it set them at, and whether they ran
+  past it), and `render_deck` names a frame that was overrun, or that set its
+  words small, frame by frame rather than by the slide's median line.
 - **Lamp still colours the words.** It reads the picture under them, as on any
   slide. Until readability per frame (the plan's item 2), the cover is today's
   band across the slide.
@@ -84,10 +86,13 @@ that doesn't know composition draws.
   Arrangement are the plan's item 7.
 - **A figure in a frame is drawn as text.** A timeline's widths are worked out
   against a layout's page, not a frame's.
-- **A frame's type is its design size exactly,** with no floor. Layouts raise
-  type to a floor on a small canvas, but a frame sized for its words in design
-  units would then cut them off on a phone. On a small canvas a composed slide
-  is the same slide, smaller.
+- **A frame's type is its design size exactly,** with no floor and no Dynamic
+  Type. Layouts raise type to a floor on a small canvas, but a frame sized for
+  its words in design units would then cut them off on a phone. On a small
+  canvas a composed slide is the same slide, smaller.
+- **Media is what the slide draws.** A composed slide plays and is validated
+  for the picture behind it alone. Slide Studio adds a new picture or video to
+  a composed slide behind it, where it is seen.
 - **A frame is placed from the slide's left** in a right-to-left setting too,
   since it was placed against the picture. Its words are still set by bidi.
 - **Words a frame cuts off are not read under** when Lamp chooses their colour
@@ -97,6 +102,10 @@ that doesn't know composition draws.
   its letters cut, and the frame isn't named. It takes a frame a word wide or
   less, such as a width of 0.001; the drawing shows it. Raised by Codex as a P2
   in its second round, against core and the Mac alike.
+- **Not this change's:** the deck skill's Python validator has never said, as
+  Swift does, that a `stepwise` slide with one part arrives whole. Codex
+  raised it for a composed slide in its third round (P3); it is the same for
+  every slide, and is left as it was.
 - **Positions are fractions of the slide, and sizes are design units on its
   900-unit height.** So a composition made for 16:9 is drawn on 4:3 with its
   frames narrower and the same type re-wrapped, stepping down where it no

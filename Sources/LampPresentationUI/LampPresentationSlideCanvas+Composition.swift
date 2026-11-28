@@ -34,8 +34,8 @@ extension LampPresentationSlideCanvas {
                             )
                             // Words that don't fit even at the smallest
                             // size are cut at the frame's edge rather than
-                            // run into the next frame; `reportsOverflow`
-                            // names the frame.
+                            // run into the next frame; `reportsFrames` says
+                            // so.
                             .clipped()
                             .transformAnchorPreference(key: LampSlideTextBounds.self, value: .bounds) { bounds, frame in
                                 for index in bounds.indices where bounds[index].clip == nil {
@@ -43,8 +43,8 @@ extension LampPresentationSlideCanvas {
                                 }
                             }
                             .background(alignment: .topLeading) {
-                                if reportsOverflow != nil {
-                                    overflow(of: placed, unit: unit, width: frameWidth * width, height: frameHeight * height)
+                                if reportsFrames != nil {
+                                    fit(of: placed, unit: unit, width: frameWidth * width, height: frameHeight * height)
                                 }
                             }
                             // Placed by padding, not an offset, so the words'
@@ -60,8 +60,8 @@ extension LampPresentationSlideCanvas {
             // direction around it, so it stays over the picture it was
             // placed against; the words themselves are still set by bidi.
             .environment(\.layoutDirection, .leftToRight)
-            .overlayPreferenceValue(LampFrameOverflow.self) { names in
-                let _ = reportsOverflow?(names)
+            .overlayPreferenceValue(LampFrameFitProbes.self) { probes in
+                let _ = reportsFrames?(Self.fits(from: probes, in: composed))
                 Color.clear
             }
             .overlay(alignment: .bottomTrailing) {
@@ -78,7 +78,7 @@ extension LampPresentationSlideCanvas {
 
     /// One frame's blocks at the largest of its sizes that fits it, every
     /// block at that one step so the frame reads as one passage. Where none
-    /// fits, the smallest is drawn and runs past the frame (`overflow`).
+    /// fits, the smallest is drawn and cut at the frame (`fit(of:)`).
     private func framed(_ placed: LampPresentationComposedPlan.Placed, unit: CGFloat) -> some View {
         ViewThatFits(in: .vertical) {
             ForEach(placed.frame.steppedSizes, id: \.self) { size in
@@ -105,28 +105,48 @@ extension LampPresentationSlideCanvas {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// The frame's words at its smallest size, laid out unseen, to tell
-    /// whether even those run past the frame. Their places are kept out of
-    /// what the picture is read under, since nothing is drawn there.
-    private func overflow(
+    /// The frame's words at each of its sizes, laid out unseen, to tell
+    /// which the frame draws and whether even the smallest runs past it, as
+    /// `ViewThatFits` chooses. Their places are kept out of what the picture
+    /// is read under, since nothing is drawn there.
+    private func fit(
         of placed: LampPresentationComposedPlan.Placed,
         unit: CGFloat,
         width: CGFloat,
         height: CGFloat
     ) -> some View {
-        framedBlocks(placed, size: CGFloat(placed.frame.steppedSizes.last ?? LampPresentationFrame.sizes.lowerBound), unit: unit)
-            .frame(width: width, alignment: .topLeading)
-            .hidden()
-            .transformPreference(LampSlideTextBounds.self) { $0.removeAll() }
-            .background {
-                GeometryReader { proxy in
-                    Color.clear.preference(
-                        key: LampFrameOverflow.self,
-                        // A point's slack for rounding.
-                        value: proxy.size.height > height + 1 ? [placed.id] : []
-                    )
-                }
+        ZStack(alignment: .topLeading) {
+            ForEach(placed.frame.steppedSizes, id: \.self) { size in
+                framedBlocks(placed, size: CGFloat(size), unit: unit)
+                    .frame(width: width, alignment: .topLeading)
+                    .background {
+                        GeometryReader { proxy in
+                            Color.clear.preference(
+                                key: LampFrameFitProbes.self,
+                                // A point's slack for rounding.
+                                value: [.init(name: placed.id, size: size, fits: proxy.size.height <= height + 1)]
+                            )
+                        }
+                    }
             }
+        }
+        .hidden()
+        .transformPreference(LampSlideTextBounds.self) { $0.removeAll() }
+    }
+
+    /// Each drawn frame's fit, from what was measured of its sizes: the
+    /// largest that fits, or the smallest, which then overflows.
+    static func fits(
+        from probes: [LampFrameFitProbes.Probe], in composed: LampPresentationComposedPlan
+    ) -> [LampPresentationFrameFit] {
+        composed.frames.compactMap { placed in
+            let measured = probes.filter { $0.name == placed.id }
+            guard !measured.isEmpty else { return nil }
+            if let fitting = measured.filter(\.fits).map(\.size).max() {
+                return .init(name: placed.id, size: fitting, overflows: false)
+            }
+            return .init(name: placed.id, size: measured.map(\.size).min() ?? 0, overflows: true)
+        }
     }
 
     /// One block at its role's size beside the frame's prose `size`: a title
@@ -194,11 +214,32 @@ extension LampPresentationSlideCanvas {
     }
 }
 
-/// The names of a composed slide's frames whose words run past them.
-struct LampFrameOverflow: PreferenceKey {
-    static var defaultValue: [String] { [] }
+/// How a composed slide's frame fitted its words: the size, in design
+/// units, its prose was set at, and whether even the smallest ran past it
+/// and was cut (record 0054).
+public struct LampPresentationFrameFit: Equatable, Sendable {
+    public var name: String
+    public var size: Double
+    public var overflows: Bool
 
-    static func reduce(value: inout [String], nextValue: () -> [String]) {
+    public init(name: String, size: Double, overflows: Bool) {
+        self.name = name
+        self.size = size
+        self.overflows = overflows
+    }
+}
+
+/// Each size of each frame laid out unseen, and whether it fitted.
+struct LampFrameFitProbes: PreferenceKey {
+    struct Probe: Equatable {
+        var name: String
+        var size: Double
+        var fits: Bool
+    }
+
+    static var defaultValue: [Probe] { [] }
+
+    static func reduce(value: inout [Probe], nextValue: () -> [Probe]) {
         value.append(contentsOf: nextValue())
     }
 }

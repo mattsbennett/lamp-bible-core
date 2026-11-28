@@ -49,10 +49,10 @@ public struct LampPresentationSlideCanvas: View {
     /// tool that reports on what it drew. Called while the slide is drawn.
     public var reportsBackdrop: ((LampPresentationBackdrop.Treatment) -> Void)?
 
-    /// Told the names of a composed slide's frames whose words do not fit
-    /// even at the smallest size, and so run past them, for a tool that
-    /// reports on what it drew. Called while the slide is drawn.
-    public var reportsOverflow: (([String]) -> Void)?
+    /// Told how each of a composed slide's frames fitted its words: the size
+    /// it set them at, and whether even the smallest ran past it, for a tool
+    /// that reports on what it drew. Called while the slide is drawn.
+    public var reportsFrames: (([LampPresentationFrameFit]) -> Void)?
 
     /// Where the slide's author placed its words, when the slide is
     /// composed (`LampPresentationComposition`); nil leaves it to the layout.
@@ -142,7 +142,7 @@ public struct LampPresentationSlideCanvas: View {
         compact: Bool = false,
         assetURL: @escaping (LampPresentationBlock) -> URL? = { _ in nil },
         reportsBackdrop: ((LampPresentationBackdrop.Treatment) -> Void)? = nil,
-        reportsOverflow: (([String]) -> Void)? = nil
+        reportsFrames: (([LampPresentationFrameFit]) -> Void)? = nil
     ) {
         // A comparison's differences are drawn as emphasis, so they are
         // added here, once, for everything that draws from the slide.
@@ -152,7 +152,7 @@ public struct LampPresentationSlideCanvas: View {
         self.compact = compact
         self.assetURL = assetURL
         self.reportsBackdrop = reportsBackdrop
-        self.reportsOverflow = reportsOverflow
+        self.reportsFrames = reportsFrames
     }
 
     /// Resolves images against the library the deck was read from.
@@ -375,12 +375,13 @@ public struct LampPresentationSlideCanvas: View {
                         // picture is covered only behind words already there.
                         // Words a frame cuts off are not read under
                         // (record 0054).
-                        let frames = bounds.map { bound in
+                        let kept = bounds.compactMap { bound -> (frame: CGRect, isShown: Bool)? in
                             let rect = proxy[bound.anchor]
-                            guard let clip = bound.clip else { return rect }
-                            let kept = rect.intersection(proxy[clip])
-                            return kept.isNull ? rect : kept
+                            guard let clip = bound.clip else { return (rect, bound.isShown) }
+                            let visible = rect.intersection(proxy[clip])
+                            return visible.isNull || visible.isEmpty ? nil : (visible, bound.isShown)
                         }
+                        let frames = kept.map(\.frame)
                         let regions = frames.map { Self.fraction($0, of: proxy.size) }
                         let sampled = sampled(regions, over: backdrop, in: proxy.size)
                         if let treatment = LampPresentationAssetImageCache.treatment(
@@ -399,7 +400,7 @@ public struct LampPresentationSlideCanvas: View {
                                 scrim(
                                     treatment,
                                     behind: frames,
-                                    shown: bounds.map(\.isShown),
+                                    shown: kept.map(\.isShown),
                                     in: proxy.size,
                                     unit: unit,
                                     softening: backgroundStreams ? nil : backdropPicture(at: backdrop).map { ($0, backdrop) }
@@ -1901,7 +1902,11 @@ public struct LampPresentationSlideCanvas: View {
         case "system-rounded":
             return .system(size: resolvedSize, weight: weight, design: .rounded)
         case .some(let family) where !family.isEmpty:
-            return .custom(family, size: resolvedSize).weight(weight)
+            // A frame's type is its design size exactly; `.custom(_:size:)`
+            // would follow Dynamic Type on iOS.
+            return exactType
+                ? .custom(family, fixedSize: resolvedSize).weight(weight)
+                : .custom(family, size: resolvedSize).weight(weight)
         default:
             return .system(size: resolvedSize, weight: weight, design: .rounded)
         }
