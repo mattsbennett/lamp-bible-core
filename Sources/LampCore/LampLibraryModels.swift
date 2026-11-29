@@ -746,6 +746,26 @@ public struct LampCommentaryUnit: Identifiable, Equatable, Sendable {
         LampCommentaryStoredBody.notes(footnotesJSON: footnotesJSON)
     }
 
+    /// The line a commentary panel draws at the head of the unit's row:
+    /// its title where it has one, otherwise, for a verse note, its verses,
+    /// `v. 5` or `vv. 5–7`, or `vv. 21:1–22:1` across a chapter, a suffix
+    /// after the first verse; nil for an
+    /// untitled section or pericope. Both readers label a row this way.
+    public var verseLabel: String? {
+        if let title, !title.isEmpty { return title }
+        guard unitType == "verse" else { return nil }
+        let start = startReference % 1000
+        let suffix = self.suffix ?? ""
+        guard let endReference, endReference != startReference else { return "v. \(start)\(suffix)" }
+        // A range into another chapter names both chapters: by verse
+        // numbers alone, 1 Chronicles 21:1–22:1 read as "v. 1". Found by
+        // Codex.
+        if endReference / 1000 != startReference / 1000 {
+            return "vv. \(startReference / 1000 % 1000):\(start)\(suffix)\u{2013}\(endReference / 1000 % 1000):\(endReference % 1000)"
+        }
+        return "vv. \(start)\(suffix)\u{2013}\(endReference % 1000)"
+    }
+
     /// What each note's marker shows, for `LampBookTextResolver.resolve`'s
     /// `footnoteNumbers` when drawing the unit's blocks: its notes numbered
     /// from 1 in the order the row stores them, an id given twice keeping

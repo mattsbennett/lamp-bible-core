@@ -258,6 +258,28 @@ struct LampCommentaryReaderTests {
         #expect(try await library.commentaryFrontMatterSection(moduleID: moduleID, bookNumber: book, sectionID: "no-such") == nil)
     }
 
+    /// A row's head line: its title, else a verse note's verses.
+    @Test func aRowIsLabelledByItsTitleOrItsVerses() {
+        func unit(_ type: String, _ sv: Int, _ ev: Int?, title: String? = nil, suffix: String? = nil) -> LampCommentaryUnit {
+            LampCommentaryUnit(
+                unitID: "u", moduleID: "M", moduleName: "M", bookNumber: 41, chapterNumber: 1,
+                startReference: sv, endReference: ev, unitType: type, level: 3, title: title,
+                orderIndex: 0, suffix: suffix
+            )
+        }
+        #expect(unit("verse", 41_001_005, nil).verseLabel == "v. 5")
+        #expect(unit("verse", 41_001_005, 41_001_005).verseLabel == "v. 5")
+        #expect(unit("verse", 41_001_005, 41_001_007).verseLabel == "vv. 5\u{2013}7")
+        #expect(unit("verse", 41_001_005, 41_001_007, suffix: "a").verseLabel == "vv. 5a\u{2013}7")
+        #expect(unit("verse", 41_001_005, nil, suffix: "b").verseLabel == "v. 5b")
+        #expect(unit("verse", 41_001_005, nil, title: "Baptism").verseLabel == "Baptism")
+        #expect(unit("verse", 41_001_005, nil, title: "").verseLabel == "v. 5")
+        #expect(unit("verse", 13_021_001, 13_022_001).verseLabel == "vv. 21:1\u{2013}22:1")
+        #expect(unit("verse", 13_021_030, 13_022_001, suffix: "b").verseLabel == "vv. 21:30b\u{2013}22:1")
+        #expect(unit("pericope", 41_001_001, 41_001_008).verseLabel == nil)
+        #expect(unit("section", 41_001_001, nil, title: "Prologue").verseLabel == "Prologue")
+    }
+
     /// A unit's notes are numbered in the order its row stores them, from
     /// 1, as the markers in its blocks show them.
     @Test func aUnitsNotesAreNumberedInTheirOrder() {
