@@ -1,4 +1,4 @@
-# 0000. A scratch copy sits in a folder made for it
+# 0081. A scratch copy sits in a folder made for it
 
 Status: Accepted, 2026-11-29. `LampSyncScratchFile.with` and `folder()`, the
 upload clone and the merge's fetches in `LampSyncBundlePass`, and the
@@ -97,3 +97,16 @@ Rejected:
   when it is made, whatever date it keeps, so that would hold for scratch
   names core does not make. It is sound hardening, but it is in another
   repository and not needed for this.
+
+## What review found
+
+The first version re-dated a conflict version's copy without asking what it
+was. A provider may name a symbolic link, which `copyItem` copies as a link,
+so re-dating it re-dated the file it pointed to, outside the scratch. Codex's
+review caught it, and a test confirmed it: the copy is now judged without
+following it, and anything but an ordinary file is refused as an unsafe path
+(`aVersionThatIsALinkIsRefusedAndItsTargetLeftAlone`). The same review found
+that the upload sweep test leaned on a clone keeping the date, where a volume
+that cannot clone copies byte by byte and dates the copy now. The test now
+dates the copy before the launch itself, and checks the clone separately
+where the volume clones.
