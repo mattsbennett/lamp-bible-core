@@ -105,6 +105,9 @@ picture or video behind the slide.**
    composed slide carries only words and one picture behind them (0058's
    content parity, from Fable's third round), which is what keeps its layout
    and its arrangement from drawing different things.
+9. **What a slide plays, asked in one place (record 0069, built).** Core's
+   `playback(locate:exists:)` says a slide's clip and loop; the canvas plays
+   by it, and Studio places a new movie by the slide each placing would make.
 
 Two more records go with these: one that what follows the words is drawn and
 what does not is baked, and one that older-Mac rewrites aren't designed for

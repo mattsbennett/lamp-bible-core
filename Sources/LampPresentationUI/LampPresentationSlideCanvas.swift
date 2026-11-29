@@ -1323,46 +1323,32 @@ public struct LampPresentationSlideCanvas: View {
         }
     }
 
-    /// The video to play while this slide is presented, and how: the picture
-    /// behind the slide's, else the framed picture's, as the validator warns
-    /// of any other. Nil where nothing plays, including with Reduce Motion
-    /// on, which shows the still.
-    private var playing: LampPresentationPlayingVideo? {
-        guard isPresenting, !reduceMotion else { return nil }
-        // A picture with a clip plays its clip instead.
-        // A composed slide draws no picture beside its words, so plays none.
-        let pictures = composed == nil ? [plan.background, plan.image] : [plan.background]
-        for block in pictures.compactMap({ $0 }) where block.kind == .image && block.clip == nil {
-            guard let video = block.video, LampPresentationVideo.isPlayable(video) else { continue }
-            // The resolver reads a block's `assetPath`, so it is asked about
-            // the video as if it were the picture: the same rules, the same
-            // library, the same refusal of a path that climbs out.
-            var asVideo = block
-            asVideo.assetPath = video
-            guard let url = assetURL(asVideo), FileManager.default.fileExists(atPath: url.path) else { return nil }
-            return LampPresentationPlayingVideo(blockID: block.id, url: url, tint: block.tint)
-        }
-        return nil
+    /// What the slide plays with the files that are here, asked of core,
+    /// which Slide Studio asks too (record 0069).
+    private var slidePlayback: LampPresentationSlidePlayback {
+        slide.playback(locate: assetURL, exists: { FileManager.default.fileExists(atPath: $0.path) })
     }
 
-    /// The clip this slide plays while presented, and from where; nil where
-    /// it has none, or it is a file that is not here.
+    /// The video to play while this slide is presented: the slide's loop
+    /// (`LampPresentationSlide.playback`). Nil where nothing loops, and
+    /// everywhere but in front of the room, and with Reduce Motion on, which
+    /// shows the still.
+    private var playing: LampPresentationPlayingVideo? {
+        guard isPresenting, !reduceMotion, let loop = slidePlayback.loop else { return nil }
+        return LampPresentationPlayingVideo(blockID: loop.blockID, url: loop.url, tint: loop.tint)
+    }
+
+    /// The clip this slide plays while presented, and from where: the
+    /// slide's clip (`LampPresentationSlide.playback`). Nil where it has
+    /// none, or it is a file that is not here.
     private var clipToPlay: LampPresentationPlayingClip? {
-        guard isPresenting, let block = slide.playedClip, let clip = block.clip else { return nil }
-        let origin: LampPresentationPlayingClip.Origin
-        switch clip.origin {
-        case .file(let path):
-            var asClip = block
-            asClip.assetPath = path
-            guard let url = assetURL(asClip), FileManager.default.fileExists(atPath: url.path) else { return nil }
-            origin = .file(url)
-        case .youtube, .vimeo:
-            origin = .streamed(clip.origin)
-        case .unplayable:
-            return nil
+        guard isPresenting, let clip = slidePlayback.clip else { return nil }
+        let origin: LampPresentationPlayingClip.Origin = switch clip.source {
+        case .file(let url): .file(url)
+        case .streamed(let streamed): .streamed(streamed)
         }
         return LampPresentationPlayingClip(
-            blockID: block.id, origin: origin, start: clip.start, end: clip.end, tint: block.tint
+            blockID: clip.blockID, origin: origin, start: clip.start, end: clip.end, tint: clip.tint
         )
     }
 
