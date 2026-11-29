@@ -13,6 +13,7 @@ import UniformTypeIdentifiers
 @MainActor
 struct LampFrameVerdictsTests {
     private final class Box { var value: [LampPresentationFrameTreatment] = [] }
+    private final class Published { var value = LampFrameTreatmentsPreference.Value() }
 
     /// A 1,600 by 900 picture, black on the left half and white on the right.
     private func halves() throws -> URL {
@@ -42,7 +43,7 @@ struct LampFrameVerdictsTests {
     ) throws -> LampPresentationFrameTreatment {
         let deck = LampPresentationDeck(title: "D", theme: theme, slides: [slide])
         let reported = Box()
-        let published = Box()
+        let published = Published()
         let renderer = ImageRenderer(
             content: LampPresentationSlideCanvas(
                 slide: slide,
@@ -59,7 +60,7 @@ struct LampFrameVerdictsTests {
         renderer.scale = 1
         _ = renderer.cgImage
         #expect(!reported.value.isEmpty)
-        #expect(published.value == reported.value)
+        #expect(published.value == .init(slideID: slide.id, treatments: reported.value))
         return try #require(reported.value.first { $0.name == "f" })
     }
 
@@ -100,8 +101,47 @@ struct LampFrameVerdictsTests {
             name: "f", x: 0.1, y: 0.3, width: 0.5, height: 0.3, backing: .init(form: "plate", color: Self.grey)
         )
         let report = try treatment(slide(frame))
-        #expect(report.verdicts == [.backingReplaced(asked: Self.grey, drawn: report.scrim)])
-        #expect(report.scrim != Self.grey)
+        let scrim = try #require(report.scrim)
+        #expect(report.cover > 0 && scrim != Self.grey)
+        #expect(report.verdicts == [.backingReplaced(asked: Self.grey, laid: .colour(scrim))])
+    }
+
+    /// Over a white picture Lamp's dark ink reads with no cover at all, so
+    /// the backing it turned down is said to be replaced by nothing, not by
+    /// a colour it never drew.
+    @Test func aBackingTurnedDownForNoCoverIsReplacedByNothing() throws {
+        let url = try halves()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let frame = LampPresentationFrame(
+            name: "f", x: 0.59, y: 0.3, width: 0.35, height: 0.3, backing: .init(color: Self.grey)
+        )
+        let report = try treatment(slide(frame, picture: true), picture: url)
+        #expect(report.colorOverruled && report.cover == 0)
+        #expect(report.verdicts == [.backingReplaced(asked: Self.grey, laid: .nothing)])
+    }
+
+    /// The slide's own ink, taken where the frame names none, kept short
+    /// because nothing in the theme reads better, is said to fall short as
+    /// a frame's own ink is.
+    @Test func theSlidesInkKeptShortIsShort() throws {
+        var slide = slide(.init(name: "f", x: 0.1, y: 0.3, width: 0.5, height: 0.3), ground: Self.grey)
+        slide.theme = .init(foregroundColor: "#111827")
+        let report = try treatment(slide)
+        #expect(report.inheritedInk == "#111827" && !report.inkOverruled)
+        #expect(report.verdicts == [.inheritedShort(inherited: "#111827", contrast: report.contrast, unknownAsked: nil)])
+    }
+
+    /// An ink kept short is said whatever became of the backing.
+    @Test func anInkKeptShortIsSaidBesideAReplacedBacking() {
+        let report = LampPresentationFrameTreatment(
+            name: "f", text: "#111827", accent: "#F59E0B", scrim: "#F9FAFB", cover: 1, form: .plate, contrast: 4.1,
+            askedInk: "background", askedColor: "#7A7A7A", usedPreferred: false, colorOverruled: true, inkKept: true,
+            treatment: nil
+        )
+        #expect(report.verdicts == [
+            .backingReplaced(asked: "#7A7A7A", laid: .colour("#F9FAFB")),
+            .short(asked: "background", drawn: "#111827", contrast: 4.1, kept: true),
+        ])
     }
 
     /// Kept where the theme has nothing that reads better, and said to fall

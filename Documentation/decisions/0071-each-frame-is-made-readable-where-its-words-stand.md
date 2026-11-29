@@ -103,13 +103,17 @@ by its layout keeps its bands, unchanged.
   Its slide-wide `background` is the frame covered most as drawn.
 - **What became of a frame's asks is said once.** A frame's treatment
   gives its `verdicts`: its ink replaced, the slide's inherited ink
-  replaced, its backing colour replaced, an ink kept short, a rule short,
-  each with the colours and contrast to say it. `render_deck`'s notes and
+  replaced, its backing colour replaced, its own ink or the slide's kept
+  short, a rule short, each with the colours and contrast to say it. A
+  backing replaced is replaced by a colour, or by nothing where Lamp drew
+  no cover at all, and is never named by a colour it didn't draw. An ink
+  kept short is said whatever became of the backing. `render_deck`'s notes and
   Slide Studio's lines are both worded from them, so the two can't tell an
   author different things about one frame.
 - **The canvas publishes its frame treatments** as a SwiftUI preference
-  (`LampFrameTreatmentsPreference`) as well as through
-  `reportsFrameTreatments`. That closure is called while the canvas is
+  (`LampFrameTreatmentsPreference`), with the slide's id, as well as
+  through `reportsFrameTreatments`. The id makes a copy of a slide, drawn
+  alike, news to a reader that keeps only what changes. That closure is called while the canvas is
   drawn, where a view around it can't set state; a preference is read once
   the drawing has settled (`onPreferenceChange`).
 - **A frame's treatment is remembered by its whole request,** its form and

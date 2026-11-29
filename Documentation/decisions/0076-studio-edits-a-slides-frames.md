@@ -101,7 +101,10 @@ look. It neither adds nor moves a frame.
   readable here; Lamp is using …", or that the slide's own ink isn't
   readable, or that an ink stands short with nothing better; under the
   backing's colour, that its words don't read on it and what Lamp laid
-  instead; under the rule, that it reads in no colour Lamp has. It words
+  instead, or that it laid none; under the rule, that it reads in no
+  colour Lamp has. An ink name Lamp couldn't read is named, as
+  `render_deck` names it. The lines are of the slide the preview shows,
+  read by its id, so a duplicated slide has its own. It words
   them; it never reaches one, and `render_deck`'s notes are worded from the
   same verdicts.
 

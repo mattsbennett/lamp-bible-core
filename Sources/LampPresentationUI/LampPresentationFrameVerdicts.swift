@@ -13,16 +13,29 @@ public enum LampPresentationFrameVerdict: Equatable, Sendable {
     /// here, so Lamp drew `drawn` (record 0065).
     case inheritedInkReplaced(inherited: String, drawn: String, unknownAsked: String?)
     /// The backing colour the frame named didn't let its words read, so
-    /// Lamp laid `drawn`, or its own cover where nil.
-    case backingReplaced(asked: String, drawn: String?)
+    /// Lamp laid what `laid` says in its place.
+    case backingReplaced(asked: String, laid: Laid)
     /// The ink the frame named stands, but reaches only `contrast`: nothing
     /// in the theme reads better. `kept` says the ink named is the colour
     /// drawn; false, the name was one Lamp couldn't read, and `drawn` is
     /// Lamp's own.
     case short(asked: String, drawn: String, contrast: Double, kept: Bool)
+    /// The slide theme's `foregroundColor`, taken where the frame names no
+    /// ink Lamp can read (`unknownAsked`, the name it couldn't), stands but
+    /// reaches only `contrast`: nothing in the theme reads better.
+    case inheritedShort(inherited: String, contrast: Double, unknownAsked: String?)
     /// The frame's rule reaches only `contrast` where it stands, in every
     /// colour Lamp had.
     case ruleShort(contrast: Double)
+
+    /// What Lamp laid behind a frame's words in place of the backing it
+    /// asked for.
+    public enum Laid: Equatable, Sendable {
+        /// A cover or a plate in this colour.
+        case colour(String)
+        /// Nothing at all: the words read on what lies behind them as it is.
+        case nothing
+    }
 }
 
 extension LampPresentationFrameTreatment {
@@ -38,12 +51,19 @@ extension LampPresentationFrameTreatment {
             }
         }
         if colorOverruled {
-            verdicts.append(.backingReplaced(asked: askedColor ?? "", drawn: scrim))
+            // A cover drawn at nothing lays nothing, whatever its colour.
+            let laid: LampPresentationFrameVerdict.Laid = if let scrim, cover > 0 { .colour(scrim) } else { .nothing }
+            verdicts.append(.backingReplaced(asked: askedColor ?? "", laid: laid))
         }
-        // Kept, as the theme has nothing that reads better, but still short
-        // of the target: said so, not called replaced.
-        if !inkOverruled, !colorOverruled, let askedInk, contrast < LampPresentationBackdrop.targetContrast {
-            verdicts.append(.short(asked: askedInk, drawn: text, contrast: contrast, kept: inkKept))
+        // An ink kept, as the theme has nothing that reads better, but still
+        // short of the target: said so, not called replaced, whatever became
+        // of the backing.
+        if !inkOverruled, contrast < LampPresentationBackdrop.targetContrast {
+            if let inheritedInk {
+                verdicts.append(.inheritedShort(inherited: inheritedInk, contrast: contrast, unknownAsked: askedInk))
+            } else if let askedInk {
+                verdicts.append(.short(asked: askedInk, drawn: text, contrast: contrast, kept: inkKept))
+            }
         }
         if ruleIsShort, let ruleContrast {
             verdicts.append(.ruleShort(contrast: ruleContrast))
@@ -55,11 +75,25 @@ extension LampPresentationFrameTreatment {
 /// A composed slide's frame treatments as its canvas drew them, published
 /// as a preference so a view around the canvas can read them once they are
 /// settled, with onPreferenceChange, as `reportsFrameTreatments`, called
-/// while the canvas is drawn, lets no view do.
+/// while the canvas is drawn, lets no view do. The slide's id goes with
+/// them, so a copy of a slide, drawn alike, is still news to the reader.
 public struct LampFrameTreatmentsPreference: PreferenceKey {
-    public static let defaultValue: [LampPresentationFrameTreatment] = []
+    public struct Value: Equatable, Sendable {
+        /// The slide the treatments are of; nil before a canvas reports.
+        public var slideID: String?
+        public var treatments: [LampPresentationFrameTreatment]
 
-    public static func reduce(value: inout [LampPresentationFrameTreatment], nextValue: () -> [LampPresentationFrameTreatment]) {
-        value += nextValue()
+        public init(slideID: String? = nil, treatments: [LampPresentationFrameTreatment] = []) {
+            self.slideID = slideID
+            self.treatments = treatments
+        }
+    }
+
+    public static let defaultValue = Value()
+
+    public static func reduce(value: inout Value, nextValue: () -> Value) {
+        let next = nextValue()
+        value.slideID = next.slideID ?? value.slideID
+        value.treatments += next.treatments
     }
 }
