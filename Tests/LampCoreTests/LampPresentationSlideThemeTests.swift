@@ -85,6 +85,61 @@ struct LampPresentationSlideThemeTests {
         #expect(try #require(deck.applying(faint).ink(on: "#FFFFFF", preferring: faint)).text == deck.backgroundColor)
     }
 
+    /// A slide's colour that doesn't read leaves the deck's in its place,
+    /// never a merged pair that reads on nothing (Codex, round 1): Lamp
+    /// Dark's own ground colour as a slide's words, on its own ground or
+    /// the deck's, is drawn in the deck's light words.
+    @Test func aFaintOverrideFallsBackToTheDecksColours() throws {
+        var deck = LampPresentationTheme.lampDark
+        deck.highlights = ["grace": "#60A5FA"]
+        let faint = LampPresentationSlideTheme(
+            foregroundColor: "#111827", accentColor: "#121826", highlights: ["grace": "#131A28", "law": "#141B29"]
+        )
+        for ground in ["#111827", nil] {
+            let slide = LampPresentationSlide(layout: .title, backgroundColor: ground, theme: faint)
+            let ink = try #require(slide.groundInk(over: deck))
+            #expect(ink.text == deck.foregroundColor)
+            #expect(ink.accent == deck.accentColor)
+            #expect(ink.highlights == ["grace": "#60A5FA", "law": deck.foregroundColor])
+        }
+        // The palette chosen from keeps the deck's two grounds, the slide's
+        // accent and highlights over them; and the slide's own colour is
+        // offered on top, where it reads.
+        let slide = LampPresentationSlide(layout: .title, theme: .init(foregroundColor: "#FDE68A", accentColor: "#F59E0B"))
+        let reading = slide.readingTheme(over: deck)
+        #expect(reading.foregroundColor == deck.foregroundColor && reading.backgroundColor == deck.backgroundColor)
+        #expect(slide.drawnTheme(over: deck).foregroundColor == "#FDE68A")
+        #expect(slide.readingPreference == .init(ink: "#FDE68A"))
+        #expect(try #require(slide.groundInk(over: deck)).text == "#FDE68A")
+        // A slide with neither a ground nor a theme of its own takes the
+        // deck theme's colours as it always did.
+        #expect(LampPresentationSlide(layout: .title).groundInk(over: deck) == nil)
+        #expect(LampPresentationSlide(layout: .title, theme: .init(foregroundColor: "blue")).readingPreference == nil)
+    }
+
+    /// A frame's ink or backing colour may name what the slide's theme
+    /// gives, which is drawn, and isn't warned of as unknown; its ink's
+    /// grounds stay the deck's two.
+    @Test func aFramesColoursAreTheSlidesOwn() {
+        let slide = LampPresentationSlide(
+            layout: .titleAndBody,
+            blocks: [.init(kind: .title, text: "Heading", frame: "f")],
+            composition: .init(frames: [
+                .init(name: "f", x: 0.1, y: 0.1, width: 0.5, height: 0.5, ink: "grace",
+                      backing: .init(form: "plate", color: "law")),
+            ]),
+            theme: .init(highlights: ["grace": "#F9FAFB", "law": "#111827"])
+        )
+        let said = Self.warnings(Self.deck(slide))
+        #expect(!said.contains("slides[0].composition.frames[0].ink"))
+        #expect(!said.contains("slides[0].composition.frames[0].backing.color"))
+        var unthemed = slide
+        unthemed.theme = nil
+        let unknown = Self.warnings(Self.deck(unthemed))
+        #expect(unknown.contains("slides[0].composition.frames[0].ink"))
+        #expect(unknown.contains("slides[0].composition.frames[0].backing.color"))
+    }
+
     @Test func theValidatorWarnsOfWhatTheSlidesThemeCantDraw() {
         let slide = LampPresentationSlide(
             layout: .title, blocks: [.init(kind: .title, text: "Heading")],

@@ -322,15 +322,27 @@ public struct LampPresentationComposedPlan: Equatable, Sendable {
         public var blocks: [LampPresentationBlock]
         /// The slide's layout, by which a block's quotation marks are drawn.
         public var layout: LampPresentationSlideLayout
+        /// The form of the layout the slide draws: on a `word` slide its
+        /// title is a Hebrew or Greek word, set as it is spelled, whatever
+        /// the type (record 0066).
+        public var variant: LampPresentationSlideVariant
 
         public var id: String { frame.trimmedName ?? "" }
 
+        /// Whether `block` is a word slide's word, which no heading's case
+        /// or spacing reaches.
+        public func isWord(_ block: LampPresentationBlock) -> Bool {
+            variant == .word && block.kind == .title
+        }
+
         public init(
-            frame: LampPresentationFrame, blocks: [LampPresentationBlock], layout: LampPresentationSlideLayout = .blank
+            frame: LampPresentationFrame, blocks: [LampPresentationBlock], layout: LampPresentationSlideLayout = .blank,
+            variant: LampPresentationSlideVariant = .none
         ) {
             self.frame = frame
             self.blocks = blocks
             self.layout = layout
+            self.variant = variant
         }
     }
 
@@ -418,7 +430,9 @@ extension LampPresentationSlide {
             previous = home
         }
         return LampPresentationComposedPlan(
-            frames: frames.map { .init(frame: $0, blocks: placed[$0.trimmedName ?? ""] ?? [], layout: layout) },
+            frames: frames.map {
+                .init(frame: $0, blocks: placed[$0.trimmedName ?? ""] ?? [], layout: layout, variant: drawnVariant)
+            },
             background: plan.background,
             credit: credit,
             ignored: ignored,

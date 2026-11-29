@@ -37,6 +37,15 @@ public struct LampPresentationSlideCanvas: View {
     /// (record 0065).
     public let style: LampPresentationSlideStyle
 
+    /// The deck's own theme, before the slide's is laid over it: what the
+    /// words fall back to where the slide's colours don't read (record 0065).
+    let deckTheme: LampPresentationTheme
+
+    /// The palette the words' colours are chosen from: the slide's
+    /// accent and highlights over the deck's two grounds; see
+    /// `LampPresentationSlide.readingTheme(over:)`.
+    var readingTheme: LampPresentationTheme { slide.readingTheme(over: deckTheme) }
+
     /// The type the theme sets a laid-out slide's words in (record 0066).
     /// A frame lays its own over it.
     let type: LampPresentationResolvedType
@@ -169,6 +178,7 @@ public struct LampPresentationSlideCanvas: View {
         // added here, once, for everything that draws from the slide.
         self.slide = slide.markingComparison()
         self.composed = self.slide.composedPlan
+        self.deckTheme = style.theme
         var style = style
         style.theme = self.slide.drawnTheme(over: style.theme)
         self.style = style
@@ -241,9 +251,9 @@ public struct LampPresentationSlideCanvas: View {
 
     /// The words' colours on this slide's own ground.
     var groundInk: Ink? {
-        // The slide's own words' colour where it reads there (record 0065).
-        guard let ground = slide.backgroundColor,
-              let chosen = style.theme.ink(on: ground, preferring: slide.theme) else { return nil }
+        // The slide's own words' colour where it reads there, else the
+        // deck's (record 0065).
+        guard let chosen = slide.groundInk(over: deckTheme) else { return nil }
         return Ink(
             text: Color(lampDeckHex: chosen.text) ?? .white,
             accent: Color(lampDeckHex: chosen.accent) ?? .orange,
@@ -418,12 +428,15 @@ public struct LampPresentationSlideCanvas: View {
                             for: sampled,
                             over: backdrop,
                             aspectRatio: style.aspectRatio,
-                            theme: style.theme,
+                            theme: readingTheme,
                             look: backdropLook,
                             moments: regions.isEmpty ? 1 : sampled.count / regions.count,
                             // A video's frames are not known ahead, so the
                             // words are set to read over anything one shows.
-                            overAnything: plan.background?.video != nil || plan.background?.clip != nil
+                            overAnything: plan.background?.video != nil || plan.background?.clip != nil,
+                            // The slide's own words' colour where it reads
+                            // over the picture (record 0065).
+                            preferred: slide.readingPreference
                         ) {
                             let _ = reportsBackdrop?(treatment)
                             ZStack(alignment: .topLeading) {

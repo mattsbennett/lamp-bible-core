@@ -690,7 +690,10 @@ public enum LampPresentationDeckValidator {
             let plan = slide.plan
             let composed = slide.composedPlan
             if let composition = slide.composition {
-                compositionIssues(composition, composed: composed, theme: deck.theme, path: slidePath).forEach { issue($0.0, $0.1, $0.2) }
+                compositionIssues(
+                    composition, composed: composed, theme: slide.drawnTheme(over: deck.theme),
+                    grounds: deck.theme, path: slidePath
+                ).forEach { issue($0.0, $0.1, $0.2) }
             }
             // A composed slide draws its words in frames and one picture
             // behind them, whatever its layout would leave out.
@@ -1206,6 +1209,7 @@ public enum LampPresentationDeckValidator {
         _ composition: LampPresentationComposition,
         composed: LampPresentationComposedPlan?,
         theme: LampPresentationTheme,
+        grounds: LampPresentationTheme? = nil,
         path: String
     ) -> [(LampPresentationDeckIssue.Severity, String, String)] {
         var issues: [(LampPresentationDeckIssue.Severity, String, String)] = []
@@ -1297,7 +1301,7 @@ public enum LampPresentationDeckValidator {
                 ))
             }
             // Readability (record 0064).
-            issues += readabilityIssues(frame, theme: theme, path: framePath)
+            issues += readabilityIssues(frame, theme: theme, grounds: grounds, path: framePath)
         }
         // Readability (record 0064): a backing is kept within its own frame,
         // but a frame lying over another can still put it under that
@@ -1335,8 +1339,12 @@ public enum LampPresentationDeckValidator {
     static func readabilityIssues(
         _ frame: LampPresentationFrame,
         theme: LampPresentationTheme,
+        grounds groundTheme: LampPresentationTheme? = nil,
         path: String
     ) -> [(LampPresentationDeckIssue.Severity, String, String)] {
+        // Colours are named by the slide's drawn theme (record 0065); the
+        // grounds Lamp chooses between are the deck's own two.
+        let groundTheme = groundTheme ?? theme
         var issues: [(LampPresentationDeckIssue.Severity, String, String)] = []
         func warn(_ at: String, _ message: String) { issues.append((.warning, "\(path).\(at)", message)) }
         let colours = "name foreground, background, accent or one of the theme's highlights, or give #RRGGBB"
@@ -1367,7 +1375,7 @@ public enum LampPresentationDeckValidator {
         colour("ink", frame.ink, unreadable: frame.unreadable.contains("ink"), what: "ink",
                otherwise: "Lamp chooses this frame's ink.")
         if let named = theme.frameColor(frame.ink), let ink = LampPresentationColor(hex: named) {
-            let grounds = [theme.foregroundColor, theme.backgroundColor].compactMap { LampPresentationColor(hex: $0) }
+            let grounds = [groundTheme.foregroundColor, groundTheme.backgroundColor].compactMap { LampPresentationColor(hex: $0) }
             if !grounds.isEmpty, grounds.allSatisfy({ LampPresentationColor.contrast(ink, $0) < LampPresentationBackdrop.targetContrast }) {
                 warn("ink", "This frame's ink reaches 4.5:1 on neither of the theme's grounds, so Lamp will "
                     + "use its own wherever the ink doesn't read; give an ink that does, or a backing color it reads on.")

@@ -119,7 +119,7 @@ extension LampPresentationSlideCanvas {
             reportsBackdrop(worst)
         } else if let backdrop, let read = LampPresentationAssetImageCache.treatment(
             // A picture with no words over it was still read.
-            for: [], over: backdrop, aspectRatio: style.aspectRatio, theme: style.theme, look: backdropLook
+            for: [], over: backdrop, aspectRatio: style.aspectRatio, theme: readingTheme, look: backdropLook
         ) {
             reportsBackdrop(read)
         }
@@ -198,13 +198,13 @@ extension LampPresentationSlideCanvas {
             for: sampled,
             over: backdrop,
             aspectRatio: style.aspectRatio,
-            theme: style.theme,
+            theme: readingTheme,
             look: backdropLook,
             moments: regions.isEmpty ? 1 : sampled.count / regions.count,
             // A video's frames are not known ahead, so the words are set to
             // read over anything one shows.
             overAnything: overAnything,
-            preferred: frame?.readabilityPreference(theme: style.theme) ?? .init()
+            preferred: frame?.readabilityPreference(theme: style.theme) ?? slide.readingPreference
         ) else {
             return plainLook(name: name, frame: frame, parts: parts, frameRect: frameRect, in: size, unit: unit)
         }
@@ -286,7 +286,9 @@ extension LampPresentationSlideCanvas {
         let ground = slide.backgroundColor.flatMap { LampPresentationColor(hex: $0) != nil ? $0 : nil }
             ?? theme.backgroundColor
         let backing = frame?.backing
-        let settled = frame?.plainLook(on: ground, theme: theme)
+        // Lamp's own choice, where the frame's isn't drawn, is the slide's
+        // (record 0065): on the plate, and on the ground.
+        let settled = frame?.plainLook(on: ground, theme: theme, lamp: { slide.groundInk(over: deckTheme, on: $0) })
         let ink = settled?.ink.map {
             Ink(
                 text: Color(lampDeckHex: $0.text) ?? foreground,
@@ -296,7 +298,7 @@ extension LampPresentationSlideCanvas {
         }
         // Where the frame settles nothing, its words are drawn as any word
         // on the slide is: on its own ground's ink, else the theme's.
-        let lampInk = slide.backgroundColor.flatMap { theme.ink(on: $0) }
+        let lampInk = slide.groundInk(over: deckTheme)
         let text = settled?.ink?.text ?? lampInk?.text ?? theme.foregroundColor
         let accentHex = settled?.ink?.accent ?? lampInk?.accent ?? theme.accentColor
         let reading = settled?.reading ?? ground

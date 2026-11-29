@@ -108,7 +108,7 @@ extension LampPresentationSlideCanvas {
         let type = Self.type(of: placed, theme: style.theme)
         return VStack(alignment: Self.horizontal(of: align), spacing: 0) {
             ForEach(Array(placed.blocks.enumerated()), id: \.element.id) { index, block in
-                framedBlock(block, size: size, unit: unit, align: align, type: type)
+                framedBlock(block, size: size, unit: unit, align: align, type: type, isWord: placed.isWord(block))
                     .padding(
                         .top,
                         index == 0 ? 0 : Self.gap(before: block, after: placed.blocks[index - 1], size: size) * unit
@@ -213,7 +213,8 @@ extension LampPresentationSlideCanvas {
             scale = type.scale
             blocks = placed.blocks.map { block in
                 let setting = LampTypeSetting(
-                    block, weight: LampPresentationSlideCanvas.framedWeight(of: block.kind), as: .kind, in: type
+                    block, weight: LampPresentationSlideCanvas.framedWeight(of: block.kind),
+                    as: placed.isWord(block) ? .exempt : .kind, in: type
                 )
                 let heading = block.kind == .title || block.kind == .subtitle
                 let face = heading && theme.headingTypeface?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
@@ -308,7 +309,8 @@ extension LampPresentationSlideCanvas {
         size: CGFloat,
         unit: CGFloat,
         align: LampPresentationFrame.Align,
-        type: LampPresentationResolvedType
+        type: LampPresentationResolvedType,
+        isWord: Bool
     ) -> some View {
         let accented = block.kind == .subtitle || block.kind == .citation
         return slideBlockText(
@@ -318,6 +320,9 @@ extension LampPresentationSlideCanvas {
             alignment: Self.text(of: align),
             color: accented ? accent : nil,
             stepsDown: false,
+            // A word slide's word keeps its spelling and spacing (record
+            // 0066), as `FrameWords` measures it.
+            setAs: isWord ? .exempt : .kind,
             type: type
         )
     }

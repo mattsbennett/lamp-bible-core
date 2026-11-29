@@ -1,6 +1,8 @@
 import CoreGraphics
 import Foundation
+import ImageIO
 import SwiftUI
+import UniformTypeIdentifiers
 import Testing
 @testable import LampCore
 @testable import LampPresentationUI
@@ -248,6 +250,117 @@ struct LampSlideTypeRenderTests {
         let scaled = LampPresentationSlideCanvas.widestWord(of: placed, at: 40, theme: Self.typed(.init(scale: 2.5)))
         let standard = LampPresentationSlideCanvas.widestWord(of: placed, at: 40, theme: .lampDark)
         #expect(scaled > standard * 1.4)
+    }
+
+    /// How a slide is drawn: what was said of the picture behind it and of
+    /// each frame, and the drawing.
+    private func drawn(
+        _ slide: LampPresentationSlide, picture: URL? = nil
+    ) throws -> (pixels: [UInt8], backdrop: LampPresentationBackdrop.Treatment?, frames: [LampPresentationFrameTreatment]) {
+        var backdrop: LampPresentationBackdrop.Treatment?
+        var frames: [LampPresentationFrameTreatment] = []
+        let deck = LampPresentationDeck(title: "D", slides: [slide])
+        let renderer = ImageRenderer(
+            content: LampPresentationSlideCanvas(
+                slide: slide, style: .init(deck: deck), assetURL: { $0.isBackground ? picture : nil },
+                reportsBackdrop: { backdrop = $0 }, reportsFrameTreatments: { frames = $0 }
+            )
+            .frame(width: 1_600, height: 900)
+        )
+        renderer.scale = 1
+        let image = try #require(renderer.cgImage)
+        var pixels = [UInt8](repeating: 0, count: image.height * image.width * 4)
+        let context = try #require(CGContext(
+            data: &pixels, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return (pixels, backdrop, frames)
+    }
+
+    /// A one-colour picture in a temporary PNG.
+    private func solid(_ hex: String) throws -> URL {
+        let color = try #require(LampPresentationColor(hex: hex))
+        let context = try #require(CGContext(
+            data: nil, width: 600, height: 400, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        context.setFillColor(CGColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 600, height: 400))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("lamp-type-\(UUID().uuidString).png")
+        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, try #require(context.makeImage()), nil)
+        #expect(CGImageDestinationFinalize(destination))
+        return url
+    }
+
+    /// Pixels near white, the words of a dark slide.
+    private func light(_ pixels: [UInt8]) -> Int {
+        stride(from: 0, to: pixels.count, by: 4).filter { pixels[$0] > 200 && pixels[$0 + 1] > 200 && pixels[$0 + 2] > 200 }.count
+    }
+
+    /// A slide whose own words' colour doesn't read, on its own ground, on
+    /// the deck's, or over a picture, is drawn in the deck's (record 0065;
+    /// Codex, round 1): its words never vanish into its ground.
+    @Test func aFaintOverrideNeverHidesTheWords() throws {
+        let words: [LampPresentationBlock] = [.init(kind: .title, text: "Grace"), .init(kind: .body, text: "Saved through faith.")]
+        let faint = LampPresentationSlideTheme(foregroundColor: "#111827")
+        for ground in ["#111827", nil] {
+            let slide = LampPresentationSlide(layout: .titleAndBody, blocks: words, backgroundColor: ground, theme: faint)
+            #expect(light(try drawn(slide).pixels) > 500, "on \(ground ?? "the deck's ground")")
+        }
+        let picture = try solid("#141A2A")
+        let behind = LampPresentationBlock(kind: .image, assetPath: "Assets/p.png", altText: "Dark", placement: .background)
+        var over = LampPresentationSlide(layout: .titleAndBody, blocks: [behind] + words, theme: faint)
+        // Over a picture, it is checked as a frame's ink is: the words read,
+        // in the deck's colours or the slide's under enough cover.
+        let faded = try #require(try drawn(over, picture: picture).backdrop)
+        #expect(faded.contrast >= LampPresentationBackdrop.targetContrast)
+        // One that reads over the picture is drawn.
+        over.theme = .init(foregroundColor: "#FDE68A")
+        #expect(try drawn(over, picture: picture).backdrop?.text == "#FDE68A")
+    }
+
+    /// A frame with no ink of its own, or one Lamp turns down, is drawn in
+    /// the slide's colour where it reads, and said to be: the drawing and
+    /// the report make one choice.
+    @Test func aPlainFrameIsDrawnAndReportedInTheSlidesColour() throws {
+        func slide(ink: String?) -> LampPresentationSlide {
+            .init(
+                layout: .titleAndBody, blocks: [.init(kind: .title, text: "Grace", frame: "f")],
+                backgroundColor: "#FFFFFF",
+                composition: .init(frames: [.init(name: "f", x: 0.1, y: 0.1, width: 0.6, height: 0.4, ink: ink)]),
+                theme: .init(foregroundColor: "#8B1A1A")
+            )
+        }
+        func red(_ pixels: [UInt8]) -> Int {
+            stride(from: 0, to: pixels.count, by: 4).filter { pixels[$0] > 110 && pixels[$0 + 1] < 60 && pixels[$0 + 2] < 60 }.count
+        }
+        // No ink of its own, and one that can't be read on white.
+        for ink in [nil, "#FAFAFA"] {
+            let drawing = try drawn(slide(ink: ink))
+            #expect(drawing.frames.first?.text == "#8B1A1A", "ink \(ink ?? "none")")
+            #expect(red(drawing.pixels) > 300, "ink \(ink ?? "none")")
+        }
+    }
+
+    /// A composed word slide's word is set as it is spelled too, drawn and
+    /// measured alike: no heading's case or spacing reaches it.
+    @Test func aFramedWordSlidesWordIsSetAsSpelled() throws {
+        let slide = LampPresentationSlide(layout: .title, blocks: [
+            .init(kind: .title, text: "ἀγάπη", frame: "f"),
+            .init(kind: .subtitle, text: "agapē"),
+        ], variant: .word, composition: .init(frames: [.init(name: "f", x: 0.1, y: 0.1, width: 0.6, height: 0.5)]))
+        let heading = LampPresentationTypeTokens(heading: .init(textCase: "uppercase", tracking: 0.2))
+        #expect(try pixels(slide, theme: Self.typed(heading)) == pixels(slide))
+        let placed = try #require(slide.composedPlan?.frames.first)
+        #expect(placed.isWord(placed.blocks[0]))
+        #expect(LampPresentationSlideCanvas.widestWord(of: placed, at: 48, theme: Self.typed(heading))
+            == LampPresentationSlideCanvas.widestWord(of: placed, at: 48, theme: .lampDark))
+        // The same frame on a plain title slide is a heading.
+        var titled = slide
+        titled.variant = nil
+        #expect(try pixels(titled, theme: Self.typed(heading)) != pixels(titled))
     }
 
     /// The canvas lays the slide's own theme over the deck's once, and

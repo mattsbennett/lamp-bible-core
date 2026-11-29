@@ -45,7 +45,9 @@ first to Lamp's own type.
   citations only. It is drawn, not stored: what is saved, read aloud and
   checked against the manuscript is the block's own text.
 - **A word slide's word is exempt** from a heading's case and tracking, and
-  keeps its medium weight: it is Hebrew or Greek, set as spelled.
+  keeps its medium weight: it is Hebrew or Greek, set as spelled. In a
+  frame too, drawn and measured alike (`Placed.isWord`), where it keeps the
+  frame's title weight.
 - **`tracking`** is in em, clamped to −0.02…0.25, on headings and
   citations. **`leading`** is a fraction of the size, clamped to 0…0.5, on
   body only. **`scale`** is a frame's title size over its prose, clamped to

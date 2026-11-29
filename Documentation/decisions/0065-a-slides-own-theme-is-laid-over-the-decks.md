@@ -39,11 +39,24 @@ A slide may carry a `theme`: a new, wholly optional shape with
   see one theme. A colour counts only as `#RRGGBB`, a typeface only when it
   isn't blank; anything else leaves the deck's. Highlights join the deck's
   by name, the slide's winning. Type is laid over the deck's value by value.
-- **On the slide's own ground its words' colour wins where it reads.**
-  `ink(on:preferring:)` takes the slide's `foregroundColor` where it reaches
-  4.5:1 on the ground, and otherwise chooses as `ink(on:)` does. Without
-  this, a dark red chosen for a white ground lost to the deck's near-black
-  ground colour, which contrasts more.
+- **The slide's colours are drawn where they read, the deck's where they
+  don't.** The words' colours are chosen from a reading palette
+  (`readingTheme(over:)`): the slide's accent and highlights over the
+  deck's own foreground and ground. On a plain ground (`groundInk(over:on:)`)
+  the slide's `foregroundColor` is drawn where it reaches 4.5:1, else
+  whichever of the deck's two reads more; its accent and each highlight
+  where they reach 3:1, else the deck's of the same role, else the words'
+  colour. Over a picture the slide's colour is offered as a preference
+  (`readingPreference`) and checked as a frame's ink is. Merging first and
+  choosing after, as first built, left a faint override nothing to fall
+  back to: a slide in Lamp Dark's own ground colour drew its words
+  invisible (Codex, round 1). Without the preference, a dark red chosen for
+  a white ground lost to the deck's near-black, which contrasts more.
+  Plain frames and their reports take the same choice.
+- **A frame names the slide's colours.** The validators check a frame's
+  `ink` and backing `color` against the slide's drawn theme, so a highlight
+  only the slide gives is known, and its ink's grounds against the deck's
+  two.
 - **Lenient decoding.** A theme that isn't an object reads as none
   (`$theme.isUnreadable`), and a value of the wrong shape reads as absent, a
   single highlight included, remembered only so the validator can say so.

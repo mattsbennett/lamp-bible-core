@@ -252,8 +252,14 @@ extension LampPresentationFrame {
     /// 4.5:1 on it, else the theme's that reads (`LampPresentationTheme
     /// .ink(on:)`); the accent and highlights kept where they reach 3:1.
     /// Nil where the ground can't be read.
-    public func ink(on ground: String, theme: LampPresentationTheme) -> (ink: LampPresentationInk, usedPreferred: Bool)? {
-        guard let groundColor = LampPresentationColor(hex: ground), let lamp = theme.ink(on: ground) else { return nil }
+    ///
+    /// `lamp`, where given, is Lamp's own choice on that ground in place of
+    /// the theme's: a slide with a theme of its own gives its words'
+    /// colours there (`LampPresentationSlide.groundInk(over:on:)`).
+    public func ink(
+        on ground: String, theme: LampPresentationTheme, lamp: LampPresentationInk? = nil
+    ) -> (ink: LampPresentationInk, usedPreferred: Bool)? {
+        guard let groundColor = LampPresentationColor(hex: ground), let lamp = lamp ?? theme.ink(on: ground) else { return nil }
         guard let named = theme.frameColor(ink), let color = LampPresentationColor(hex: named) else {
             return (lamp, false)
         }
@@ -299,15 +305,22 @@ extension LampPresentationFrame {
     /// 4.5:1 on what it is read on, else the theme's ink that does; a plate
     /// is raised from its opacity as far as reading needs, and where no
     /// opacity lets any ink read on its colour, the colour is overruled for
-    /// the theme's ground that reads best.
-    public func plainLook(on ground: String, theme: LampPresentationTheme) -> LampPresentationPlainFrameLook? {
+    /// the theme's ground that reads best. `lamp` is Lamp's own ink on a
+    /// colour, which on a slide with its own theme is the slide's where it
+    /// reads (record 0065); absent, the theme's.
+    public func plainLook(
+        on ground: String,
+        theme: LampPresentationTheme,
+        lamp: ((String) -> LampPresentationInk?)? = nil
+    ) -> LampPresentationPlainFrameLook? {
+        let lampInk = lamp ?? { theme.ink(on: $0) }
         guard let groundColor = LampPresentationColor(hex: ground) else { return nil }
         let named = theme.frameColor(ink).flatMap { LampPresentationColor(hex: $0) != nil ? $0 : nil }
         let target = LampPresentationBackdrop.targetContrast
         guard backing?.drawnForm == .plate,
               let plate = theme.frameColor(backing?.color), let plateColor = LampPresentationColor(hex: plate)
         else {
-            guard named != nil, let chosen = ink(on: ground, theme: theme) else {
+            guard named != nil, let chosen = ink(on: ground, theme: theme, lamp: lampInk(ground)) else {
                 return .init(ink: nil, plate: nil, plateOpacity: 0, reading: ground, inkOverruled: false, colorOverruled: false)
             }
             return .init(
@@ -322,7 +335,7 @@ extension LampPresentationFrame {
         // theme's at the least that lets that read.
         if named != nil {
             for opacity in opacities {
-                if let chosen = ink(on: reading(at: opacity), theme: theme), chosen.usedPreferred {
+                if let chosen = ink(on: reading(at: opacity), theme: theme, lamp: lampInk(reading(at: opacity))), chosen.usedPreferred {
                     return .init(
                         ink: chosen.ink, plate: plate, plateOpacity: opacity, reading: reading(at: opacity),
                         inkOverruled: false, colorOverruled: false
@@ -331,7 +344,7 @@ extension LampPresentationFrame {
             }
         }
         for opacity in opacities {
-            if let lamp = theme.ink(on: reading(at: opacity)), lamp.contrast >= target {
+            if let lamp = lampInk(reading(at: opacity)), lamp.contrast >= target {
                 return .init(
                     ink: lamp, plate: plate, plateOpacity: opacity, reading: reading(at: opacity),
                     inkOverruled: Self.replaced(named, by: lamp.text), colorOverruled: false
@@ -341,11 +354,11 @@ extension LampPresentationFrame {
         // No ink reads on this colour: the plate takes the theme's ground
         // its words read best on, solid.
         let grounds = [theme.backgroundColor, theme.foregroundColor]
-        let best = grounds.max { (theme.ink(on: $0)?.contrast ?? 0) < (theme.ink(on: $1)?.contrast ?? 0) } ?? theme.backgroundColor
-        let chosen = ink(on: best, theme: theme)
+        let best = grounds.max { (lampInk($0)?.contrast ?? 0) < (lampInk($1)?.contrast ?? 0) } ?? theme.backgroundColor
+        let chosen = ink(on: best, theme: theme, lamp: lampInk(best))
         return .init(
-            ink: chosen?.ink ?? theme.ink(on: best), plate: best, plateOpacity: 1, reading: best,
-            inkOverruled: Self.replaced(named, by: chosen?.ink.text ?? theme.ink(on: best)?.text),
+            ink: chosen?.ink ?? lampInk(best), plate: best, plateOpacity: 1, reading: best,
+            inkOverruled: Self.replaced(named, by: chosen?.ink.text ?? lampInk(best)?.text),
             colorOverruled: true
         )
     }

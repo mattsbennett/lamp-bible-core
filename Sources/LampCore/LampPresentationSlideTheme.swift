@@ -140,4 +140,65 @@ extension LampPresentationSlide {
     public func drawnTheme(over theme: LampPresentationTheme) -> LampPresentationTheme {
         theme.applying(self.theme)
     }
+
+    /// The palette Lamp chooses this slide's words' colours from (record
+    /// 0065): the drawn theme, but with the deck's own foreground and
+    /// ground as the pair it chooses between, so a colour of the slide's
+    /// own that doesn't read leaves the deck's in its place, never a pair
+    /// that reads on nothing. The slide's own words' colour is offered on
+    /// top of it, and used where it reads (`readingPreference`,
+    /// `groundInk(over:on:)`).
+    public func readingTheme(over deck: LampPresentationTheme) -> LampPresentationTheme {
+        var theme = drawnTheme(over: deck)
+        theme.foregroundColor = deck.foregroundColor
+        theme.backgroundColor = deck.backgroundColor
+        return theme
+    }
+
+    /// The slide's own words' colour, for Lamp to check over a picture as
+    /// it checks a frame's ink: used where it reads, else Lamp's own. Nil
+    /// where the slide gives none Lamp draws.
+    public var readingPreference: LampPresentationBackdrop.Preference? {
+        guard let color = theme?.foregroundColor, LampPresentationTheme.isHexColor(color) else { return nil }
+        return .init(ink: color)
+    }
+
+    /// The words' colours on this slide's plain ground (`ground`, else its
+    /// own `backgroundColor`, else the deck's) where it has a ground or a
+    /// theme of its own; nil for a slide with neither, whose words take
+    /// the deck theme's colours as they always have.
+    ///
+    /// Its own words' colour where it reaches 4.5:1 there, else whichever
+    /// of the deck's two colours reads more. Its accent and each highlight
+    /// where they reach 3:1, else the deck's of the same role where that
+    /// does, else the words' colour.
+    public func groundInk(over deck: LampPresentationTheme, on given: String? = nil) -> LampPresentationInk? {
+        let own = backgroundColor.flatMap { LampPresentationTheme.isHexColor($0) ? $0 : nil }
+        let ground: String
+        if let given {
+            ground = given
+        } else if let own {
+            ground = own
+        } else if theme != nil {
+            ground = deck.backgroundColor
+        } else if let backgroundColor {
+            // A ground that isn't a colour, and no theme: as before.
+            ground = backgroundColor
+        } else {
+            return nil
+        }
+        let reading = readingTheme(over: deck)
+        guard var ink = reading.ink(on: ground, preferring: theme), let groundColor = LampPresentationColor(hex: ground)
+        else { return nil }
+        guard theme != nil else { return ink }
+        func reads(_ hex: String?) -> Bool {
+            hex.flatMap(LampPresentationColor.init(hex:)).map { LampPresentationColor.contrast($0, groundColor) >= 3 } ?? false
+        }
+        let text = ink.text
+        ink.accent = [reading.accentColor, deck.accentColor].first(where: reads) ?? text
+        for (name, value) in reading.highlights ?? [:] {
+            ink.highlights[name] = [value, deck.highlights?[name]].compactMap { $0 }.first(where: reads) ?? text
+        }
+        return ink
+    }
 }
