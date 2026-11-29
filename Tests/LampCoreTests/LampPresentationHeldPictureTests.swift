@@ -224,6 +224,41 @@ struct LampPresentationHeldPictureTests {
         #expect(!issues.contains { $0.path == "slides[0].blocks[\(index)].frame" }, "\(name)")
     }
 
+    /// Frames whose edges meet only touch, however the decimals add: 0.1
+    /// and 0.2 make 0.30000000000000004, and a frame there beside one at
+    /// 0.3 holds its picture (Codex, round 3). One a design unit over it
+    /// still overlaps. The validator's warning of word frames' covers
+    /// overlapping, over a picture, asks the same question.
+    @Test func framesWhoseEdgesMeetOnlyTouch() {
+        func slide(wordsWidth: Double) -> LampPresentationSlide {
+            Self.slide(frames: [
+                Self.frame("words", x: 0.1, y: 0.1, width: wordsWidth, height: 0.35),
+                Self.frame("picture", x: 0.3, y: 0.1, width: 0.35, height: 0.35),
+            ])
+        }
+        let touching = slide(wordsWidth: 0.2)
+        #expect(0.1 + 0.2 > 0.3)
+        #expect(touching.composedPlan?.heldPicture?.id == "pic", "\(String(describing: touching.composedPlan?.refusals))")
+        #expect(touching.composedPlan?.blocks(in: "picture").map(\.id) == ["cap"])
+        let over = slide(wordsWidth: 0.2 + 1.0 / 1_600)
+        #expect(over.composedPlan?.refusals["pic"] == .overlaps("words"))
+
+        // Two frames of words over a picture behind the slide.
+        func covered(_ width: Double) -> [String] {
+            let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
+                .init(kind: .image, assetPath: "Assets/b.jpg", altText: "B", placement: .background),
+                .init(kind: .title, text: "A", frame: "a"),
+                .init(kind: .body, text: "B", frame: "b"),
+            ], composition: .init(frames: [
+                Self.frame("a", x: 0.1, y: 0.1, width: width, height: 0.35),
+                Self.frame("b", x: 0.3, y: 0.1, width: 0.35, height: 0.35),
+            ]))
+            return LampPresentationDeckValidator.validate(Self.deck(slide)).map(\.path).filter { $0.hasSuffix(".backing") }
+        }
+        #expect(covered(0.2).isEmpty)
+        #expect(!covered(0.2 + 1.0 / 1_600).isEmpty)
+    }
+
     /// A rule is drawn only beside words, so one whose frame draws none
     /// refuses nothing (Codex, round 2): the picture's own with no caption
     /// in its frame, or with its caption standing in another, and an empty

@@ -55,7 +55,11 @@ its words, since that is what the layout's picture beside the words is.
   second round, after its first found the check too lenient). A rule's
   reach is twice its gap and its weight (`LampPresentationFrameRule.reach`,
   48 design units at the heaviest), taken across on a standard slide's
-  1,200 units and down on 900, so it holds at either ratio. Otherwise the
+  1,200 units and down on 900, so it holds at either ratio. Frames whose
+  edges meet only touch: edges within `LampPresentationFrame.tolerance` of
+  each other (a tenth of a design unit or less), since 0.1 and 0.2 add to
+  more than 0.3; the validator's warning of overlapping covers asks the
+  same question (`overlaps(_:)`). Otherwise the
   picture stays in `ignored`, exactly as before, with a `Refusal`.
 - **Why is said once.** Each picture or chart left out carries its reason
   (`refusals`): it names no frame, a frame the slide doesn't draw, a frame

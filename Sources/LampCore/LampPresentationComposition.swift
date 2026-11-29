@@ -241,11 +241,17 @@ public struct LampPresentationFrame: Codable, Equatable, Sendable {
     }
 
     /// Whether this frame and `other` share any area; frames that only
-    /// touch don't.
+    /// touch don't. Edges within `tolerance` of each other touch: fractions
+    /// such as 0.1 and 0.2 add to 0.30000000000000004, which would have a
+    /// frame at x 0.1, 0.2 wide, overlap one at 0.3 (Codex). The tolerance
+    /// is the one a frame's far edge already has past the slide, a tenth of
+    /// a design unit or less on either grid, so a frame over another by a
+    /// whole unit still overlaps it.
     public func overlaps(_ other: LampPresentationFrame) -> Bool {
         guard let ax = x, let ay = y, let aw = width, let ah = height,
               let bx = other.x, let by = other.y, let bw = other.width, let bh = other.height else { return false }
-        return ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah
+        let t = Self.tolerance
+        return ax < bx + bw - t && bx < ax + aw - t && ay < by + bh - t && by < ay + ah - t
     }
 
     /// This frame grown on every side by as far as its rule can reach past
