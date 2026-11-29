@@ -1,0 +1,70 @@
+# PPPP. A survey of where words need no cover
+
+Status: Accepted, 2026-11-29. Built (core: `LampPresentationBackdrop.survey`
+and `inkPairs`, `LampPresentationSlideCanvas.survey()`, held by
+`LampPresentationBackdropSurveyTests`,
+`LampPresentationBackdropSurveyCanvasTests` and
+`LampSlideSurfaceAgreementTests`; `lamp-bible-macos`: `survey_backdrop`,
+`LampDeckTools.surveyBackdrop`, held by `DeckToolTests`).
+
+## Context
+
+An agent composing a slide over a picture placed its frames by eye and
+learned from `render_deck` how much cover Lamp then drew. Lamp already knows,
+before anything is placed, how much cover words in each of the theme's two
+inks need over each part of the picture; nothing told the agent.
+
+## Decision
+
+**`survey_backdrop` reports, for a slide's picture behind, where each ink's
+words need no cover, from the renderer's own measure.**
+
+- **A bound, not the 95% measure.** `treatment` forgives `coverage` of what
+  lies behind a block, and words fill only part of a frame, so a rect that
+  reads over 95% can hold words that don't. Each survey cell takes the
+  greatest `leastScrim` of its sampler cells, each alone. So words anywhere
+  inside cells surveyed at 0 need no cover, and words anywhere need no more
+  than the greatest cover of the cells they touch.
+- **The grid.** `columns/10` by `rows/10` of the sampler's cells: 16 by 9
+  widescreen, 12 by 9 at 4:3, each cell 10 by 10 sampler cells. For each of
+  the theme's two ink and scrim pairs (`inkPairs`, which `treatment` chooses
+  between too): `cover`, a row at a time, and `clear`, up to three of the
+  largest rects of cells at 0, none overlapping, as fractions of the slide
+  rounded inward to a ten-thousandth.
+- **Every moment and tone.** For a drifting picture, each cell takes the
+  worst of what lies under it at every step of the drift; for a video, the
+  worst of the greys it may show, each alone (`greys(in:)`): every grey
+  where nothing is known of it, its range where its file is the one
+  measured (record 0072).
+- **The renderer's own reading.** `LampPresentationSlideCanvas.survey()`
+  builds the canvas without drawing it and reads the picture through its
+  own `backdropLook` (focus, tint, theme), its `sampled` drift views, its
+  `readingTheme` and the `movingTones` it judges by, through
+  `LampPresentationAssetImageCache.backdrop`. The tool calls only that, so a
+  survey can't read a picture differently from a render.
+- **The tool.** Read-only; it takes `deck`, the complete JSON, and `slide`,
+  its number, and brings the files the deck names from the workspace as
+  `render_deck` does. It returns `picture`, `columns`, `rows`, `moving`,
+  `inks` (`ink`, `scrim`, `cover`, `clear`) and a `note`, and refuses a slide
+  with no picture behind it, or whose picture's file isn't there.
+- **The skill.** Put the picture behind, survey, write frames inside one
+  ink's `clear` in that ink, and confirm with `render_deck`.
+
+## What follows
+
+- A frame inside a clear rect reports a cover of 0, and what is drawn under
+  its words is what was judged (the agreement test of record 0071).
+- A survey is coarser than the treatment: a cell with one bright speck
+  needs cover in the survey where the treatment would forgive it. Outside
+  `clear`, the surveyed cover is the most an `auto` backing needs, not what
+  it draws.
+
+## Rejected
+
+- **A busyness number.** The renderer has none, so one would be a second
+  measure that could disagree with what Lamp draws.
+- **A grid per backing form.** A form's cover follows from the need through
+  `drawnCover`, so one need per ink says it.
+- **Candidate frame rects.** `render_deck` already reports a placed frame.
+- **The 95% measure per cell.** It forgives what words in part of a cell may
+  sit on, so clear would not mean clear.

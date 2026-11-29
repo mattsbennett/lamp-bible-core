@@ -207,7 +207,7 @@ form's cover follows from the need through `drawnCover`), no candidate rects
   has nothing clear; the tool changes exactly as the canvas's backdrop does;
   the tool names no sampler; a narrower range never raises a cover;
   treatments are unchanged by the extraction.
-- Its own record. Built after item 6's second half, whose tones it takes.
+- Its own record, PPPP. Built after item 6's second half, whose tones it takes.
 
 ## Items 6 and 7 at build level (Fable, 2026-11-28)
 

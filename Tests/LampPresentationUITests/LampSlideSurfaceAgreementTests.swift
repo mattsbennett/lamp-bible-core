@@ -509,6 +509,43 @@ struct LampSlideSurfaceAgreementTests {
         }
     }
 
+    /// A frame written inside the survey's clear rect for light words on the
+    /// half picture (record PPPP) draws no cover, and what is drawn under its
+    /// marks is what was judged.
+    @Test func aFrameInASurveyedClearRectDrawsNoCoverAndAgrees() throws {
+        let url = try #require(Self.pictureURLs[.half])
+        var slide = Self.slide(Case(picture: .half, arrangement: .frame, backing: "auto"))
+        let deck = LampPresentationDeck(title: "D", theme: Self.theme, slides: [slide])
+        let surveyed = try LampPresentationSlideCanvas(
+            slide: slide, style: .init(deck: deck), assetURL: { $0.isBackground ? url : nil }
+        ).survey()
+        let light = try #require(surveyed.survey.inks.first { $0.ink == Self.theme.foregroundColor })
+        let clear = try #require(light.clear.first).insetBy(dx: 0.02, dy: 0.02)
+        #expect(clear.maxX <= 0.5, "\(clear)")
+        var frame = try #require(slide.composition?.frames.first)
+        frame.x = clear.minX
+        frame.y = clear.minY
+        frame.width = clear.width
+        frame.height = clear.height
+        frame.ink = light.ink
+        slide.composition?.frames = [frame]
+        let (pixels, marks, frames) = try Self.render(slide, picture: url)
+        let report = try #require(frames.first { $0.name == "f" })
+        #expect(report.cover == 0, "\(report)")
+        // Its words, read back as the agreement test reads every mark.
+        let framed = marks.filter { $0.isShown && $0.frame == "f" && $0.kind != .rule }
+        #expect(!framed.isEmpty)
+        for mark in framed {
+            let drawn = try #require(Self.drawnUnder(mark, in: pixels), "\(mark.key): nothing read under it")
+            let low = mark.contrasts.min() ?? mark.contrast
+            let high = mark.contrasts.max() ?? mark.contrast
+            #expect(drawn.contrast >= low * (1 - Self.tolerance), "\(mark.key) short: \(drawn.contrast) against \(low)")
+            #expect(drawn.contrast <= high * (1 + Self.surfaceTolerance), "\(mark.key) surface: \(drawn.contrast) against \(high)")
+            #expect(drawn.contrast >= LampPresentationBackdrop.targetContrast * (1 - Self.tolerance) || mark.kind != .words,
+                    "\(mark.key) reads at \(drawn.contrast)")
+        }
+    }
+
     /// A picture of white with a patch of `patch`, filled by `paint`, from
     /// `x` and `y` to its far corner, written to a file.
     private static func picture(from x: Int, _ y: Int, paint: (CGContext, CGRect) -> Void) throws -> URL {

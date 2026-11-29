@@ -292,6 +292,12 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
     /// The cells under `regions`, each given as a fraction of the slide from
     /// its top left. A cell is counted once however many regions cover it.
     func cells(under regions: [CGRect]) -> [Cell] {
+        cellIndices(under: regions).sorted().map { cells[$0] }
+    }
+
+    /// The indices of the cells under `regions`, as `cells(under:)` finds
+    /// them.
+    func cellIndices(under regions: [CGRect]) -> Set<Int> {
         var indices = Set<Int>()
         for region in regions where !region.isNull && !region.isEmpty {
             let clipped = region.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
@@ -311,7 +317,7 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
                 }
             }
         }
-        return indices.sorted().map { cells[$0] }
+        return indices
     }
 
     /// The contrast `ink` keeps over `coverage` of `cells`, with `scrim` laid
@@ -476,6 +482,28 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         return min((high * 100).rounded(.up) / 100, 1)
     }
 
+    /// One of the ways words may be set over a picture in a theme: an ink,
+    /// and the scrim laid behind it.
+    public struct InkPair: Equatable, Sendable {
+        public var ink: LampPresentationColor
+        public var inkHex: String
+        public var scrim: LampPresentationColor
+        public var scrimHex: String
+    }
+
+    /// The two ways words are set over a picture in `theme`: in its
+    /// foreground over a scrim of its background, then the reverse. The
+    /// theme's own foreground is first, and wins a tie. `treatment` chooses
+    /// between them, and `survey` measures both.
+    public static func inkPairs(in theme: LampPresentationTheme) -> [InkPair] {
+        let foreground = LampPresentationColor(hex: theme.foregroundColor) ?? .init(red: 1, green: 1, blue: 1)
+        let ground = LampPresentationColor(hex: theme.backgroundColor) ?? .init(red: 0, green: 0, blue: 0)
+        return [
+            InkPair(ink: foreground, inkHex: theme.foregroundColor, scrim: ground, scrimHex: theme.backgroundColor),
+            InkPair(ink: ground, inkHex: theme.backgroundColor, scrim: foreground, scrimHex: theme.foregroundColor),
+        ]
+    }
+
     /// How to draw words in `regions` of this picture in `theme`, each region
     /// being one block of words.
     ///
@@ -516,10 +544,6 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
     ) -> Treatment {
         let moments = moments > 0 && regions.count % moments == 0 ? moments : 1
         let blockCount = regions.count / moments
-        let foreground = LampPresentationColor(hex: theme.foregroundColor)
-            ?? .init(red: 1, green: 1, blue: 1)
-        let ground = LampPresentationColor(hex: theme.backgroundColor)
-            ?? .init(red: 0, green: 0, blue: 0)
         var blocks = regions.map { cells(under: [$0]) }
         if let tones, blockCount > 0 {
             blocks += Array(repeating: greys(in: tones), count: blockCount)
@@ -569,10 +593,7 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
                 contrast: contrasts.min() ?? .infinity
             )
         }
-        let options = [
-            option(foreground, theme.foregroundColor, ground, theme.backgroundColor),
-            option(ground, theme.backgroundColor, foreground, theme.foregroundColor),
-        ]
+        let options = Self.inkPairs(in: theme).map { option($0.ink, $0.inkHex, $0.scrim, $0.scrimHex) }
         // Less covered wins — first where it is covered most, then over all;
         // where both leave the picture alone, the one that reads more clearly.
         // The theme's own foreground wins a tie, so a slide looks like the

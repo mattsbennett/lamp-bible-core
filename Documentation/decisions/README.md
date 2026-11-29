@@ -57,8 +57,9 @@ it was 0064, then 0068, as origin took each first), 0065 (a slide's own
 theme) and 0066 (type by role), its items 2, 4 and 3, and 0076 (Studio
 edits a slide's frames) and 0077 (Studio sets a slide's look), its item 7; 0069 (what a slide
 plays) and 0070 (attribution follows the stored order) come out of its
-revision after five review rounds, and 0072 (a video carries the greys it
-shows) out of its item 6.
+revision after five review rounds, 0072 (a video carries the greys it
+shows) out of its item 6, and PPPP (a survey of where words need no cover)
+out of its item 5.
 0059, 0060 and 0063 come out of the writing chat links pass of 2026-11-28
 (`../WritingChatLinksPlan.md`); its first record took 0058 at the same
 moment as the slides record and was renumbered 0063.
