@@ -602,3 +602,21 @@ findings, both dispositioned, so the loop closes here:
 The checks passed after the last fix: 637 related tests, and the Debug
 build.
 
+### One editor per writing
+
+The owner chose this over redesigning how two windows share a writing's
+workspace (Mac `10597bda`, `3832a5dd`, `de4745de`, `b0c14356`). An editor
+opened on a writing that another editor already has brings that one
+forward and closes itself, before it loads anything. A request to show the
+assistant goes on to the editor that has the writing. The rule sits in the
+registry every editor already joins (`OpenWritingEditors.claim`), checked as
+an editor appears, by the requested writing's id once the library has it,
+and again when an editor learns its id. Choosing the writing a window
+already shows does nothing, so a new writing's own row, once listed, does
+not close its window.
+
+This prevents the two-window class listed under "Left" and in the closing
+review: two editors on one writing no longer exist to race each other. A
+new writing not yet saved has no id, and so no claim, until its first
+save.
+
