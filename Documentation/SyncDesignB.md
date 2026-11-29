@@ -25,6 +25,7 @@ replaces it.
 | A personal module | `Notes/…`, `Highlights/…`, `Writing/…` | as the phone writes them: `LampWebDAVPersonalArchiveAdapter` output, with module IDs rewritten |
 | Writing media | `WritingMedia/<module>/<writing>/<file>` | the media file |
 | Book images | `BookMedia/<module>/<path>` | the image, as the phone uploads it today |
+| Commentary media | `CommentaryMedia/<module>/<file>`, the module and the file each one plain ASCII name | the picture or sound; a series' volumes share one folder |
 | A deck | `Workspaces/Presentations/<id>.lampdeck` | the deck file |
 | A deck image | `Workspaces/Presentations/Assets/<file>` | the image |
 | A Mac workspace file | `Workspaces/<relative path>` | the file |

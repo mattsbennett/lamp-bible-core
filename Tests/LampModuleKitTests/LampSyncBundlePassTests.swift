@@ -1615,7 +1615,7 @@ struct LampSyncBundlePassTests {
             gathering: { gathered([]) }, records: &records,
             plannedKinds: { kind in
                 switch kind {
-                case .module, .devotionalMedia, .noteMedia, .bookMedia: true
+                case .module, .devotionalMedia, .noteMedia, .bookMedia, .commentaryMedia: true
                 case .deck, .deckAsset, .writingDocument, .workspaceFile, .writingReview: false
                 }
             },
@@ -2121,6 +2121,10 @@ struct LampSyncBundlePassTests {
         try await aPictureSentBeforeItsBundleFailedIsNamedTheNextPass("BookMedia/atonement/plate.jpg")
     }
 
+    @Test func aCommentaryPictureSentBeforeItsBundleFailedIsNamedTheNextPass() async throws {
+        try await aPictureSentBeforeItsBundleFailedIsNamedTheNextPass("CommentaryMedia/study/plate.jpg")
+    }
+
     /// A picture the bundle already names keeps its stamp when it is
     /// settled again. A server whose reads of media name no revision leaves
     /// the client none to record, so the same upload is offered and settled
@@ -2597,6 +2601,51 @@ struct LampSyncBundlePassTests {
         }
     }
 
+    /// A build from before `CommentaryMedia` has no kind for a path under
+    /// it, so its plan skips the path, and the manifest it writes back keeps
+    /// the entry as it found it: a commentary's picture a newer device
+    /// published stays a member through an older device's pass. Shown with a
+    /// folder this build has no kind for, which is what `CommentaryMedia`
+    /// is to the older one, beside this build's own `CommentaryMedia` path,
+    /// which it fetches.
+    @Test func aPathOfAKindThisBuildDoesNotKnowIsSkippedAndKept() async throws {
+        let unknown = "LaterMedia/study/plate.jpg"
+        let known = "CommentaryMedia/study/plate.jpg"
+        #expect(LampSyncFolderLayout.kind(of: unknown) == nil)
+        #expect(LampSyncFolderLayout.kind(of: known) == .commentaryMedia)
+        var entry = LampSyncLibraryManifest.Entry(path: unknown)
+        (entry.presentSince, entry.revision) = (1_000, "\"pic-1\"")
+        let laterEntries = try JSONDecoder().decode(
+            LampSyncLibraryManifest.self, from: JSONEncoder().encode(["entries": [entry]])
+        )
+        var bundle = LampSyncSettingsBundle()
+        bundle.manifest = try LampSyncLibraryManifest()
+            .recordingWrite(known, revision: "\"pic-2\"", replacing: nil, at: 1_000)
+            .merged(with: laterEntries)
+        let store = FakeStore()
+        store.bodies[bundlePath] = try bundle.encoded()
+        store.revisions[bundlePath] = "\"bundle-1\""
+        for path in [unknown, known] {
+            store.bodies[path] = Data("a picture".utf8)
+        }
+        store.operations.removeAll()
+        // A module of this device's own, so the pass writes the bundle back.
+        let module = "Translations/kjv.lamp"
+        let url = try makeFile("kjv")
+        defer { try? FileManager.default.removeItem(at: url) }
+        var records = LampSyncFileRecords()
+
+        let outcome = try await LampSyncBundlePass(
+            store: store, library: StubLibrary(), source: source, now: { 2_000 }
+        ).run(gathering: { gathered([local(module, url, "kjv")]) }, records: &records)
+
+        #expect(outcome.installed == [known])
+        #expect(!store.operations.contains { $0.hasSuffix(unknown) }, "\(store.operations)")
+        let written = try LampSyncSettingsBundle.decode(store.bodies[bundlePath]!).manifest
+        #expect(written.entry(at: module)?.isMember == true, "the bundle was written")
+        #expect(written.entry(at: unknown) == entry)
+    }
+
     /// And a deletion carried out leaves no record behind, which is why
     /// having one is a claim worth making something of: a file this client
     /// deleted on purpose can never be reported this way.
@@ -2771,6 +2820,7 @@ struct LampSyncBundlePassTests {
             "Translations/kjv.lamp", "Plans/mcheyne.lamp", "Notes/notes.lamp",
             "Notes/imported.lamp", "Highlights/set-1.lamp", "Quizzes/q1.lamp",
             "WritingMedia/devotionals/w1/a.jpg", "BookMedia/atonement/plate.jpg",
+            "CommentaryMedia/study/plate.jpg",
             "Workspaces/Presentations/sunday.lampdeck",
             "Workspaces/Presentations/Assets/a1b2c3.jpg",
             "Workspaces/Devotionals/advent/Documents/notes.md",

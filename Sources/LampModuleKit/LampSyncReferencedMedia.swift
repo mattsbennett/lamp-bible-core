@@ -3,6 +3,19 @@ import Foundation
 /// Transfers referenced files as one sync phase. A failed file does not hide
 /// later files, but any failure prevents the phase from reporting completion.
 public enum LampSyncReferencedMedia {
+    public enum DownloadError: LocalizedError, Equatable {
+        /// A folder stands where the file goes. It is not the file, and it
+        /// is not this phase's to remove: it may hold anything.
+        case placeIsAFolder(String)
+
+        public var errorDescription: String? {
+            switch self {
+            case .placeIsAFolder(let path):
+                "\(path): a folder is where its file goes here, so it was not fetched."
+            }
+        }
+    }
+
     public struct Item: Equatable, Sendable {
         public let remotePath: String
         public let localURL: URL
@@ -19,9 +32,22 @@ public enum LampSyncReferencedMedia {
         readRemote: (String) async throws -> Data
     ) async throws {
         var firstFailure: Error?
+        // Thrown only where nothing else failed: a caller may read a folder
+        // in the way as "not there yet", and a read that failed beside it
+        // must not pass for that. Found by the phone's session.
+        var firstFolder: DownloadError?
         for item in items {
             try Task.checkCancellation()
-            if fileManager.fileExists(atPath: item.localURL.path) { continue }
+            var isFolder: ObjCBool = false
+            if fileManager.fileExists(atPath: item.localURL.path, isDirectory: &isFolder) {
+                // A file there is the one named, since a path's bytes never
+                // change. A folder there is not, and the phase does not end
+                // as if it were. Found by Codex.
+                if isFolder.boolValue, firstFolder == nil {
+                    firstFolder = .placeIsAFolder(item.remotePath)
+                }
+                continue
+            }
             do {
                 let data = try await readRemote(item.remotePath)
                 try fileManager.createDirectory(
@@ -33,7 +59,7 @@ public enum LampSyncReferencedMedia {
                 if firstFailure == nil { firstFailure = error }
             }
         }
-        if let firstFailure { throw firstFailure }
+        if let failure = firstFailure ?? firstFolder { throw failure }
     }
 
     public static func uploadAll(
