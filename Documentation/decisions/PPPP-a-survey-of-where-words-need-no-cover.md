@@ -47,6 +47,11 @@ words need no cover, from the renderer's own measure.**
   `render_deck` does. It returns `picture`, `columns`, `rows`, `moving`,
   `inks` (`ink`, `scrim`, `cover`, `clear`) and a `note`, and refuses a slide
   with no picture behind it, or whose picture's file isn't there.
+- **The deck's two inks.** The survey reports the deck theme's two inks,
+  the pair Lamp chooses between (`readingTheme`). A slide's own
+  `foregroundColor` is not surveyed: it is offered over those two, never in
+  place of one (record 0065), and is judged at render, as `render_deck`
+  reports.
 - **The skill.** Put the picture behind, survey, write frames inside one
   ink's `clear` in that ink, and confirm with `render_deck`.
 
