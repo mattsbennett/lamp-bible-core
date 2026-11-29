@@ -55,8 +55,8 @@ extension LampPresentationSlide {
     /// slide not arranged is itself.
     ///
     /// Where its layout would leave out words the frames draw (a title
-    /// slide draws one line under its heading), it is read as a title and
-    /// body slide, which draws every passage with its citation under it,
+    /// slide draws one line under its heading), or is a blank slide with a
+    /// citation, it is read as a title and body slide, which draws every passage with its citation under it,
     /// and a heading after the first, which no layout has a second place
     /// for, as a subtitle. Never as a blank slide, which draws its
     /// citations together at its foot, apart from the passages they credit.
@@ -72,7 +72,11 @@ extension LampPresentationSlide {
             if block.kind == .caption, block.id != credit { block.kind = .body }
             return block
         }
-        if slide.plan.ignored.contains(where: \.kind.isFramed) {
+        // A blank slide draws its citations together at its foot, pairing
+        // none, so one with a citation is read the same way: arranged
+        // freely is the ordinary use of a blank slide.
+        let pairsNothing = slide.layout == .blank && slide.blocks.contains { $0.kind == .citation }
+        if pairsNothing || slide.plan.ignored.contains(where: \.kind.isFramed) {
             slide.layout = .titleAndBody
             slide.variant = nil
             var titled = false

@@ -1058,14 +1058,17 @@ public enum LampPresentationDeckValidator {
 
     /// Where an arranged slide's frames contradict its attribution, the
     /// stored order's pairing of passages and citations (record 0070): a
-    /// citation crediting passages in two frames, and a passage followed in
-    /// its own frame by a citation that isn't its own. Each is fixed by
-    /// reordering the blocks.
+    /// citation crediting passages in two frames, a passage followed in its
+    /// own frame by a citation that isn't its own, and on a two-column
+    /// slide, a passage that falls under another frame's heading.
     static func attributionIssues(
         _ slide: LampPresentationSlide, composed: LampPresentationComposedPlan, path: String
     ) -> [(LampPresentationDeckIssue.Severity, String, String)] {
         var issues: [(LampPresentationDeckIssue.Severity, String, String)] = []
         let attribution = slide.attribution
+        let reading = slide.layoutReading
+        let columns = reading.layout == .twoColumn ? reading.plan.columnGroups : []
+        let headed = columns.contains { $0.heading != nil }
         let frameOf = Dictionary(
             composed.frames.flatMap { placed in placed.blocks.map { ($0.id, placed.id) } },
             uniquingKeysWith: { first, _ in first }
@@ -1073,6 +1076,15 @@ public enum LampPresentationDeckValidator {
         func at(_ id: String) -> String {
             "\(path).blocks[\(slide.blocks.firstIndex { $0.id == id }.map(String.init) ?? "?")]"
         }
+        // What a citation closes, said as the layout reads it.
+        let closes = headed
+            ? "a citation credits the passages before it in its column, back to the previous citation or the "
+                + "column's heading"
+            : "a citation credits every passage before it, back to the previous citation"
+        // Blocks that name no frame take the one before them, so a move
+        // can carry them into another.
+        let inherited = "Name the frame of any block that has none before moving it, since it takes the frame "
+            + "of the block before it."
         for group in attribution.groups {
             guard let citation = group.citation else { continue }
             var frames: [String] = []
@@ -1084,9 +1096,10 @@ public enum LampPresentationDeckValidator {
             issues.append((
                 .warning,
                 at(citation.id),
-                "This citation credits passages in frames \(named), as the blocks' order pairs them: a citation "
-                    + "credits every passage before it back to the last citation. Reorder the blocks so it "
-                    + "directly follows only the passages it credits."
+                "This citation credits passages in frames \(named), as the blocks' order pairs them: \(closes). "
+                    + "Reorder the blocks so it directly follows only the passages it credits; where one source "
+                    + "is meant for passages in two frames, repeat the citation in each frame, or put the "
+                    + "passages in one frame. \(inherited)"
             ))
         }
         for placed in composed.frames {
@@ -1097,9 +1110,29 @@ public enum LampPresentationDeckValidator {
                     .warning,
                     at(block.id),
                     "In frame '\(placed.id)' this passage is followed by a citation that the blocks' order gives "
-                        + "to other words, so a Lamp that draws the layout credits it differently. Reorder the "
-                        + "blocks so the passage directly precedes its own citation."
+                        + "to other words (\(closes)), so a Lamp that draws the layout credits it differently. "
+                        + "Reorder the blocks so the passage directly precedes its own citation. \(inherited)"
                 ))
+            }
+        }
+        // A column runs from its heading to the next, in the blocks' order,
+        // whatever frames they stand in: a passage in a frame with a heading
+        // of its own belongs under one of them.
+        if headed {
+            let headingFrames = Set(columns.compactMap { $0.heading.flatMap { frameOf[$0.id] } })
+            for column in columns {
+                let headingFrame = column.heading.flatMap { frameOf[$0.id] }
+                for passage in column.prose {
+                    guard let frame = frameOf[passage.id], headingFrames.contains(frame), frame != headingFrame
+                    else { continue }
+                    issues.append((
+                        .warning,
+                        at(passage.id),
+                        "This passage falls under another frame's heading: a column runs from its heading to the "
+                            + "next, in the blocks' order. Put each heading directly before its own passages. "
+                            + inherited
+                    ))
+                }
             }
         }
         return issues

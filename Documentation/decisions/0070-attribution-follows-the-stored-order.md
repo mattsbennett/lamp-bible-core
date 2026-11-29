@@ -41,8 +41,8 @@ Frames place words; they never pair them.
 - **The projection is that reading,** with nothing moved. The credit of the
   picture behind stays the only caption, and a framed figure goes as its
   lines.
-- **Where the layout would drop framed words,** the projection is read as a
-  title and body slide, and a heading after the first goes as a subtitle,
+- **Where the layout would drop framed words, or a blank slide carries a
+  citation,** the projection is read as a title and body slide, and a heading after the first goes as a subtitle,
   since no layout has a second place for one. **Not as a blank slide,** the
   fallback before: a blank slide draws every passage and then every citation
   together at its foot, apart from the passages they credit, so its drawing
@@ -52,10 +52,16 @@ Frames place words; they never pair them.
   gives it,** with the last of them to arrive, whichever frame holds it. One
   crediting no passage that arrives is there from the start, as before.
 - **Both validators warn where the frames contradict attribution:** a
-  citation crediting passages in two frames, and a passage followed in its
-  own frame by a citation that isn't its own. The message says to reorder
-  the blocks, which always fixes it: the frames stay as they are, and each
-  citation goes directly after its own passage. "Quotations share one
+  citation crediting passages in two frames, a passage followed in its own
+  frame by a citation that isn't its own, and on a two-column slide with
+  headings, a passage that falls under another frame's heading, since a
+  column runs from its heading to the next. Each message says what the
+  citation closes as the layout reads it (back to the previous citation, or
+  in a headed column to the column's heading) and to reorder the blocks;
+  where one source is meant for passages in two frames, which no reorder
+  clears, to repeat the citation in each frame or put the passages in one.
+  A block that names no frame takes the frame of the block before it, so the
+  advice says to name its frame before moving it. "Quotations share one
   citation" is said of arranged slides too.
 
 ## What follows
@@ -77,6 +83,26 @@ Frames place words; they never pair them.
   citation standing alone were said to share it; the Python validator asked
   rightly. The generated corpus found it, once the warning reached
   arranged slides.
+- **A blank slide with a citation is read as title and body even with
+  nothing left out** (Codex, the review after 0070 landed): a blank slide
+  draws its citations at its foot and pairs none, so reading it as itself
+  made a heading in one frame a passage of another frame's source, which is
+  ordinary use of a freely arranged slide.
+- **Left: an arranged title slide's body read as its subtitle.** With
+  scripture, citation, body, citation in one frame, the layout takes the
+  body as the line under the heading, so the room reads the body credited
+  by the second citation, and the phone draws that citation before the
+  body, crediting nothing. Triggered by a body after a cited passage on a
+  title slide; the impact is one line read as credited in the room. Warning
+  by a framed block's kind instead would also warn on the ordinary title
+  slide whose line under the heading stands before an epigraph and its
+  citation, so it stays, said here.
+- **Left: shared quotations on an arranged image slide** are checked
+  against the image layout's plan, not the projection's, as on any image
+  slide. An image slide draws no passages, so it takes scripture or
+  quotations on an image layout, arranged; the impact is a warning not
+  given. It stays until a frame holds a picture (the plan's item 8), when
+  an arranged image slide's reading is settled.
 - **0058 stays as it was taken.** Its account of the projection's ordering
   is history; this record is the rule.
 

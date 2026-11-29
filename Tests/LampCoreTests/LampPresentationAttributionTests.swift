@@ -147,6 +147,81 @@ struct LampPresentationAttributionTests {
         #expect(said.contains { $0.message.contains("share one citation") })
     }
 
+    private static func frames(_ names: String...) -> LampPresentationComposition {
+        .init(frames: names.enumerated().map { index, name in
+            .init(name: name, x: 0.05 + 0.45 * Double(index), y: 0.1, width: 0.4, height: 0.8)
+        })
+    }
+
+    private static func said(_ slide: LampPresentationSlide) -> [LampPresentationDeckIssue] {
+        LampPresentationDeckValidator.validate(LampPresentationDeck(title: "D", slides: [slide])).filter { $0.severity == .warning }
+    }
+
+    /// A blank slide pairs no citation, setting them all at its foot, so an
+    /// arranged one with a citation is read, and projected, as a title and
+    /// body slide: a heading in one frame isn't a passage of the other
+    /// frame's source (Codex).
+    @Test func anArrangedBlankSlideWithACitationIsReadAsTitleAndBody() throws {
+        let slide = LampPresentationSlide(layout: .blank, blocks: [
+            .init(id: "t", kind: .title, text: "Heading", frame: "a"),
+            .init(id: "q", kind: .quotation, text: "A saying", frame: "b"),
+            .init(id: "c", kind: .citation, text: "Source", frame: "b"),
+        ], composition: Self.frames("a", "b"))
+        #expect(slide.layoutProjection.layout == .titleAndBody)
+        #expect(slide.attribution.passages(of: "c").map(\.id) == ["q"])
+        #expect(!slide.attribution.isPassage("t"))
+        #expect(Self.said(slide).isEmpty)
+        // Without a citation it stays blank: there is nothing to pair.
+        var uncited = slide
+        uncited.blocks.removeLast()
+        #expect(uncited.layoutProjection.layout == .blank)
+    }
+
+    /// A column runs from its heading to the next in the blocks' order, so
+    /// both headings stored first put both frames' passages under the
+    /// second, which is warned of; each heading before its own passages
+    /// isn't (Codex).
+    @Test func twoColumnHeadingsStoredFirstAreWarnedOf() throws {
+        func slide(_ order: [String]) -> LampPresentationSlide {
+            let blocks: [String: LampPresentationBlock] = [
+                "h1": .init(id: "h1", kind: .subtitle, text: "Matthew", frame: "a"),
+                "h2": .init(id: "h2", kind: .subtitle, text: "Luke", frame: "b"),
+                "q1": .init(id: "q1", kind: .quotation, text: "Blessed are the poor in spirit", frame: "a"),
+                "c1": .init(id: "c1", kind: .citation, text: "Matthew 5:3", frame: "a"),
+                "q2": .init(id: "q2", kind: .quotation, text: "Blessed are you who are poor", frame: "b"),
+                "c2": .init(id: "c2", kind: .citation, text: "Luke 6:20", frame: "b"),
+            ]
+            return LampPresentationSlide(layout: .twoColumn, blocks: order.map { blocks[$0]! }, composition: Self.frames("a", "b"))
+        }
+        let first = Self.said(slide(["h1", "h2", "q1", "c1", "q2", "c2"]))
+        #expect(first.map(\.path) == ["slides[0].blocks[2]"])
+        #expect(first.first?.message.contains("Put each heading directly before its own passages") == true)
+        #expect(Self.said(slide(["h1", "q1", "c1", "h2", "q2", "c2"])).isEmpty)
+    }
+
+    /// The advice says what the citation closes, as the layout reads it,
+    /// and, for one source meant for passages in two frames, what fixes it
+    /// where no reorder can (Codex).
+    @Test func theAdviceNamesWhatACitationClosesAndEveryFix() throws {
+        let plain = LampPresentationSlide(layout: .titleAndBody, blocks: [
+            .init(kind: .quotation, text: "First", frame: "a"),
+            .init(kind: .quotation, text: "Second", frame: "b"),
+            .init(kind: .citation, text: "Source", frame: "b"),
+        ], composition: Self.frames("a", "b"))
+        let across = try #require(Self.said(plain).first { $0.path == "slides[0].blocks[2]" })
+        #expect(across.message.contains("back to the previous citation."))
+        #expect(across.message.contains("repeat the citation in each frame, or put the passages in one frame"))
+        #expect(across.message.contains("Name the frame of any block that has none before moving it"))
+        let columns = LampPresentationSlide(layout: .twoColumn, blocks: [
+            .init(kind: .subtitle, text: "Heading", frame: "a"),
+            .init(kind: .quotation, text: "First", frame: "a"),
+            .init(kind: .quotation, text: "Second", frame: "b"),
+            .init(kind: .citation, text: "Source", frame: "b"),
+        ], composition: Self.frames("a", "b"))
+        let column = try #require(Self.said(columns).first { $0.path == "slides[0].blocks[3]" })
+        #expect(column.message.contains("back to the previous citation or the column's heading"))
+    }
+
     /// A slide not arranged is read by its layout, as it always was.
     @Test func aSlideNotArrangedIsReadByItsLayout() {
         let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
