@@ -222,13 +222,16 @@ public actor LampAgentLibrary {
 
     /// Commentary on a range, served as its text and the headings it sits under.
     ///
-    /// A unit with no text of its own is not served. It is a heading, or the
+    /// A unit with no prose of its own is not served. It is a heading, or the
     /// container a module files a pericope's blocks under; its title reaches
     /// the agent as one of the `sections` of the units beneath it. Its
-    /// footnotes are left behind. Every unit with text carries the notes its
+    /// footnotes are left behind. Every unit with prose carries the notes its
     /// text cites, and a container's are its whole source scope: in NIC that
     /// runs to hundreds of notes gathered from across a volume, and served
-    /// first, they were all an agent got of a passage.
+    /// first, they were all an agent got of a passage. A 2.2 verse with no
+    /// words of its own carries its chapter's or passage's notes, so a unit
+    /// whose notes are all it has is not served either, or those notes came
+    /// as that verse's comment (found by Codex).
     ///
     /// `limit` counts units with text, and a call stops short of it once its
     /// text passes `commentaryCharacterBudget`; `nextOffset` continues from
@@ -263,17 +266,17 @@ public actor LampAgentLibrary {
             for chapterNumber in firstChapter...lastChapter {
                 // A passage running into the range from an earlier chapter is
                 // stored under that chapter; later chapters' are read in turn.
-                let units = try await library.commentary(
+                let pages = try await library.commentaryPages(
                     bookNumber: bookNumber,
                     chapterNumber: chapterNumber,
                     moduleIDs: allowedIDs,
                     includingEarlierPassages: chapterNumber == firstChapter
                 )
                 var byModule: [String: [LampCommentaryUnit]] = [:]
-                for unit in units {
-                    outline.add(unit)
+                for page in pages { outline.add(page) }
+                for unit in pages.flatMap(\.units) {
                     let unitEnd = unit.endReference ?? unit.startReference
-                    guard LampCommentaryOutline.hasText(unit),
+                    guard LampCommentaryOutline.hasProse(unit),
                           unit.startReference <= endReference, unitEnd >= startReference,
                           seen.insert(unit.id).inserted else { continue }
                     byModule[unit.moduleID, default: []].append(unit)
@@ -880,68 +883,6 @@ public actor LampAgentLibrary {
     /// number being Lamp's and meaning nothing to them.
     private static func bookName(_ number: Int) -> String {
         LampCanonicalBooks.book(number)?.name ?? "book \(number)"
-    }
-}
-
-/// The commentary units one call has read, arranged so a unit can be served
-/// with the headings above it.
-///
-/// A module says where a unit sits in two ways. A unit with units under it
-/// contains them, and its title belongs to each. A titled unit with no text
-/// and nothing under it heads the units after it at its own level instead:
-/// that is how NIC files the sub-headings inside a pericope.
-private struct LampCommentaryOutline {
-    private var units: [String: LampCommentaryUnit] = [:]
-    private var children: [String: [LampCommentaryUnit]] = [:]
-
-    static func hasText(_ unit: LampCommentaryUnit) -> Bool {
-        [unit.introduction, unit.translation, unit.commentary].contains {
-            !($0?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        }
-    }
-
-    mutating func add(_ unit: LampCommentaryUnit) {
-        guard units.updateValue(unit, forKey: unit.id) == nil else { return }
-        children[Self.level(unit.moduleID, under: unit.parentID), default: []].append(unit)
-    }
-
-    /// Outermost first. Only units this call read are known, so a heading in
-    /// a chapter before the range is not among them.
-    func sections(above unit: LampCommentaryUnit) -> [String] {
-        var titles: [String] = []
-        var visited = Set<String>()
-        var node = unit
-        while visited.insert(node.id).inserted {
-            if let heading = heading(before: node) { titles.append(heading) }
-            guard let parentID = node.parentID,
-                  let parent = units["\(node.moduleID):\(parentID)"] else { break }
-            if let title = Self.title(of: parent) { titles.append(title) }
-            node = parent
-        }
-        return titles.reversed()
-    }
-
-    private func heading(before node: LampCommentaryUnit) -> String? {
-        (children[Self.level(node.moduleID, under: node.parentID)] ?? [])
-            .filter { $0.orderIndex < node.orderIndex && isHeading($0) }
-            .max { $0.orderIndex < $1.orderIndex }
-            .flatMap(Self.title)
-    }
-
-    private func isHeading(_ unit: LampCommentaryUnit) -> Bool {
-        !Self.hasText(unit)
-            && Self.title(of: unit) != nil
-            && children[Self.level(unit.moduleID, under: unit.unitID)] == nil
-    }
-
-    private static func title(of unit: LampCommentaryUnit) -> String? {
-        guard let title = unit.title?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !title.isEmpty else { return nil }
-        return title
-    }
-
-    private static func level(_ moduleID: String, under parentID: String?) -> String {
-        "\(moduleID)\u{1F}\(parentID ?? "")"
     }
 }
 

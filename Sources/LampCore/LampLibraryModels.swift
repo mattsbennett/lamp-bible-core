@@ -675,6 +675,22 @@ public struct LampCommentaryUnit: Identifiable, Equatable, Sendable {
     public let footnotes: String?
     public let scriptureLinks: [LampScriptureLink]
     public let orderIndex: Int
+    /// Whether any unit of the module sits under this one, in any chapter.
+    /// A 2.3 unit is filed by its own verse, so its children may be on
+    /// another chapter's page; judged by the page, a passage whose only child
+    /// is filed later read as a heading (found by Codex).
+    public let hasChildren: Bool
+    /// A part of a verse the unit covers ("a", "b"), where the module gives
+    /// one; nil from a database without the column.
+    public let suffix: String?
+    /// The id a 2.3 unit declares, which a link names it by; nil in a 2.2
+    /// volume and from a database without the column.
+    public let declaredID: String?
+    /// Whether a 2.3 unit's body is stored as blocks, one or more; an empty
+    /// list is no body. A body of an uncaptioned
+    /// picture is blocks with no plain text, so without this the unit read as
+    /// title only (found by Codex).
+    public let hasBlocks: Bool
 
     public init(
         unitID: String,
@@ -694,7 +710,11 @@ public struct LampCommentaryUnit: Identifiable, Equatable, Sendable {
         commentary: String? = nil,
         footnotes: String? = nil,
         scriptureLinks: [LampScriptureLink] = [],
-        orderIndex: Int
+        orderIndex: Int,
+        hasChildren: Bool = false,
+        suffix: String? = nil,
+        declaredID: String? = nil,
+        hasBlocks: Bool = false
     ) {
         self.unitID = unitID
         self.moduleID = moduleID
@@ -714,6 +734,10 @@ public struct LampCommentaryUnit: Identifiable, Equatable, Sendable {
         self.footnotes = footnotes
         self.scriptureLinks = scriptureLinks
         self.orderIndex = orderIndex
+        self.hasChildren = hasChildren
+        self.suffix = suffix
+        self.declaredID = declaredID
+        self.hasBlocks = hasBlocks
     }
 }
 

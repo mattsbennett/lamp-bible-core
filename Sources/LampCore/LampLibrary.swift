@@ -1630,80 +1630,44 @@ public actor LampLibrary {
         moduleIDs: Set<String>? = nil,
         includingEarlierPassages: Bool = false
     ) throws -> [LampCommentaryUnit] {
+        try commentaryPages(
+            bookNumber: bookNumber,
+            chapterNumber: chapterNumber,
+            reference: reference,
+            moduleIDs: moduleIDs,
+            includingEarlierPassages: includingEarlierPassages
+        ).flatMap(\.units)
+    }
+
+    /// Each installed commentary's page of a chapter, as
+    /// `LampCommentaryReader.page` reads it: its units, and the units above
+    /// them it lacks, for an outline.
+    public func commentaryPages(
+        bookNumber: Int,
+        chapterNumber: Int,
+        reference: Int? = nil,
+        moduleIDs: Set<String>? = nil,
+        includingEarlierPassages: Bool = false
+    ) throws -> [LampCommentaryPage] {
         let commentaries = try installedModules().filter {
             $0.kind == .commentary && (moduleIDs == nil || moduleIDs?.contains($0.id) == true)
         }
-        var results: [LampCommentaryUnit] = []
-
-        for commentaryModule in commentaries {
-            let queue = try openDatabase(moduleID: commentaryModule.id)
-            let units = try queue.read { db -> [LampCommentaryUnit] in
-                let tables = try tableNames(in: db)
-                guard tables.contains("commentary_units") else { return [] }
-
-                var condition = "book = ? AND chapter = ?"
-                var arguments: StatementArguments = [bookNumber, chapterNumber]
-                if includingEarlierPassages {
-                    condition = "book = ? AND (chapter = ? OR (chapter < ? AND COALESCE(ev, sv) >= ?))"
-                    arguments += [chapterNumber, bookNumber * 1_000_000 + chapterNumber * 1_000]
-                }
-                let columns = try columnNames(in: db, table: "commentary_units")
-                if columns.contains("module_id") {
-                    condition = "module_id = ? AND " + condition
-                    var scoped: StatementArguments = [commentaryModule.id]
-                    scoped += arguments
-                    arguments = scoped
-                }
-                if let reference {
-                    condition += " AND ((sv <= ? AND COALESCE(ev, sv) >= ?) OR level = 0)"
-                    arguments += [reference, reference]
-                }
-                let parent = columns.contains("parent_id") ? "parent_id" : "NULL AS parent_id"
-                let rows = try Row.fetchAll(db, sql: """
-                    SELECT id, book, chapter, sv, ev, unit_type, level, \(parent), title,
-                           introduction_json, translation_json, commentary_json,
-                           footnotes_json, order_index
-                    FROM commentary_units
-                    WHERE \(condition)
-                    ORDER BY order_index, sv, level
-                    """, arguments: arguments)
-
-                return rows.map { row in
-                    let introductionJSON: String? = row["introduction_json"]
-                    let translationJSON: String? = row["translation_json"]
-                    let commentaryJSON: String? = row["commentary_json"]
-                    let footnotesJSON: String? = row["footnotes_json"]
-                    let scriptureLinks = [
-                        introductionJSON,
-                        translationJSON,
-                        commentaryJSON,
-                        footnotesJSON,
-                    ].flatMap(scriptureLinks(fromJSONString:))
-                    return LampCommentaryUnit(
-                        unitID: row["id"],
-                        moduleID: commentaryModule.id,
-                        moduleName: commentaryModule.name,
-                        seriesAbbreviation: commentaryModule.abbreviation,
-                        bookNumber: row["book"],
-                        chapterNumber: row["chapter"],
-                        startReference: row["sv"],
-                        endReference: row["ev"],
-                        unitType: row["unit_type"],
-                        level: row["level"],
-                        parentID: row["parent_id"],
-                        title: row["title"],
-                        introduction: plainText(fromJSONString: introductionJSON, decodingEncodedSpans: true),
-                        translation: plainText(fromJSONString: translationJSON, decodingEncodedSpans: true),
-                        commentary: plainText(fromJSONString: commentaryJSON, decodingEncodedSpans: true),
-                        footnotes: plainText(fromJSONString: footnotesJSON, decodingEncodedSpans: true),
-                        scriptureLinks: scriptureLinks,
-                        orderIndex: row["order_index"]
-                    )
-                }
+        return try commentaries.map { commentaryModule in
+            try openDatabase(moduleID: commentaryModule.id).read { db in
+                try LampCommentaryReader.page(
+                    in: db,
+                    module: LampCommentaryReader.Module(
+                        id: commentaryModule.id,
+                        name: commentaryModule.name,
+                        abbreviation: commentaryModule.abbreviation
+                    ),
+                    bookNumber: bookNumber,
+                    chapterNumber: chapterNumber,
+                    reference: reference,
+                    includingEarlierPassages: includingEarlierPassages
+                )
             }
-            results.append(contentsOf: units)
         }
-        return results
     }
 
     public func readingPlans() throws -> [LampReadingPlan] {
@@ -7264,7 +7228,9 @@ public actor LampLibrary {
         jsonArray(from: json)?.isEmpty == false
     }
 
-    private func scriptureLinks(fromJSONString json: String?) -> [LampScriptureLink] {
+    /// The scripture a commentary's stored text links, read from its
+    /// annotations, each passage once.
+    static func annotatedScriptureLinks(fromJSONString json: String?) -> [LampScriptureLink] {
         guard let json,
               let data = json.data(using: .utf8),
               let value = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else {
