@@ -584,3 +584,21 @@ host's provisional copy of the file and hid a conflict that was needed. The
 closing review's remaining finding is the two-window issue above. It is
 dispositioned as older than this work, so it does not reopen the loop.
 
+**Closing review, second pass** (over Mac `ade37d7..578d52c5`). Two
+findings, both dispositioned, so the loop closes here:
+
+- **Two windows with their agent panes open on one writing** (raised as a
+  P1). A poll queued in one window can adopt the other window's text over a
+  sentence it had already read. This belongs to the two-window class
+  recorded above: how two windows' agent panes share one workspace, older
+  than this work, and needing a design of its own.
+- **A keystroke within one script round trip of an agent import** (P2). It
+  needs a key typed after the poll reads the page and before the import
+  lands, a few milliseconds. The import replaces it. Closing that would mean
+  the import going through the page's check-and-replace, inside the stretch
+  where a turn's marks and text land together with nothing awaited between.
+  That is the constraint that made agent import another pass to begin with.
+
+The checks passed after the last fix: 637 related tests, and the Debug
+build.
+
