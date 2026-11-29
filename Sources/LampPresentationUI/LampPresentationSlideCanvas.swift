@@ -554,7 +554,7 @@ public struct LampPresentationSlideCanvas: View {
     }
 
     /// How far above the least the scrim is drawn.
-    static let scrimMargin = 0.14
+    static let scrimMargin = LampPresentationBackdrop.coverMargin
 
     /// Blocks close enough that their fades would meet, joined into one band
     /// at the strongest of their strengths.

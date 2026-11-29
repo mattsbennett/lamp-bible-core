@@ -157,7 +157,9 @@ struct LampPresentationFrameReadabilityTests {
             let backdrop = LampPresentationBackdrop(columns: 8, rows: 6, cells: cells)
             let ink = "#" + Self.color(&random).hex
             let scrim = Bool.random(using: &random) ? "#" + Self.color(&random).hex : nil
-            let solid = Int.random(in: 0..<4, using: &random) == 0
+            let form = LampPresentationFrameBacking.Form.allCases.randomElement(using: &random)!
+            let solid = form == .plate
+            let floor = Bool.random(using: &random) ? Double.random(in: 0...1, using: &random) : nil
             let region = CGRect(
                 x: Double.random(in: 0...0.5, using: &random), y: Double.random(in: 0...0.5, using: &random),
                 width: 0.3, height: 0.2
@@ -165,7 +167,7 @@ struct LampPresentationFrameReadabilityTests {
             let overAnything = Int.random(in: 0..<5, using: &random) == 0
             let treatment = backdrop.treatment(
                 for: [region], theme: theme, overAnything: overAnything,
-                preferred: .init(ink: ink, scrim: scrim, solid: solid)
+                preferred: .init(ink: ink, scrim: scrim, form: form, floor: floor)
             )
             if treatment.usedPreferred {
                 used += 1
@@ -174,6 +176,8 @@ struct LampPresentationFrameReadabilityTests {
                 let scrimColor = LampPresentationColor(hex: treatment.scrim)!
                 #expect(LampPresentationColor.contrast(LampPresentationColor(hex: ink)!, scrimColor) >= 4.5)
                 #expect(solid || treatment.scrimOpacity < 1)
+                // And at the cover drawn, which may be more than the least.
+                #expect(treatment.drawnContrast >= LampPresentationBackdrop.targetContrast, "\(ink) at \(treatment.drawnOpacity)")
             } else {
                 refused += 1
                 #expect([theme.foregroundColor, theme.backgroundColor].contains(treatment.text))
@@ -191,7 +195,7 @@ struct LampPresentationFrameReadabilityTests {
         // A pale plate, which the dark theme's amber accent doesn't reach 3:1 on.
         let treatment = LampPresentationBackdrop.uniform(grey).treatment(
             for: [CGRect(x: 0.1, y: 0.1, width: 0.3, height: 0.2)], theme: theme,
-            preferred: .init(ink: "#1A1A1A", scrim: "#FFFFFF", solid: true)
+            preferred: .init(ink: "#1A1A1A", scrim: "#FFFFFF", form: .plate)
         )
         #expect(treatment.usedPreferred && treatment.scrim == "#FFFFFF")
         let accent = LampPresentationColor(hex: theme.accentColor)!
@@ -213,5 +217,72 @@ struct LampPresentationFrameReadabilityTests {
         let faint = LampPresentationFrame(name: "f", ink: "#2A3040")
         let refused = try #require(faint.ink(on: theme.backgroundColor, theme: theme))
         #expect(!refused.usedPreferred && refused.ink.text == theme.foregroundColor)
+    }
+
+    /// More cover can lower a named ink's contrast: a grey that reads over
+    /// black as it is fades into a white shade laid at its floor. It is
+    /// checked where it is drawn, and refused there.
+    @Test func aNamedInkIsCheckedAtTheCoverDrawn() {
+        let black = LampPresentationBackdrop.uniform(.init(red: 0, green: 0, blue: 0))
+        let region = CGRect(x: 0.1, y: 0.1, width: 0.3, height: 0.2)
+        let theme = LampPresentationTheme.lampDark
+        let treatment = black.treatment(
+            for: [region], theme: theme, preferred: .init(ink: "#767676", scrim: "#FFFFFF", form: .shade, floor: 0.46)
+        )
+        #expect(!treatment.usedPreferred && treatment.inkOverruled && treatment.colorOverruled)
+        #expect(treatment.drawnOpacity == 0.46)
+        #expect(treatment.drawnContrast >= LampPresentationBackdrop.targetContrast)
+    }
+
+    /// The ink and the backing colour are overruled each on its own: where
+    /// Lamp's choice is the ink asked for, only the colour is said to be.
+    @Test func anInkAndABackingColourAreOverruledApart() {
+        let black = LampPresentationBackdrop.uniform(.init(red: 0, green: 0, blue: 0))
+        let theme = LampPresentationTheme.lampDark
+        // The theme's own light ink doesn't reach 4.5:1 on mid-grey.
+        let treatment = black.treatment(
+            for: [CGRect(x: 0.1, y: 0.1, width: 0.3, height: 0.2)], theme: theme,
+            preferred: .init(ink: theme.foregroundColor, scrim: "#777777", form: .plate)
+        )
+        #expect(!treatment.usedPreferred && treatment.text == theme.foregroundColor)
+        #expect(!treatment.inkOverruled && treatment.colorOverruled)
+    }
+
+    /// On a plain ground, a plate whose colour no ink reads on is raised
+    /// where that helps, and its colour overruled where it can't.
+    @Test func aPlateOnAPlainGroundIsRaisedOrOverruledUntilItsWordsRead() throws {
+        let theme = LampPresentationTheme.lampDark
+        func reads(_ look: LampPresentationPlainFrameLook) -> Bool {
+            guard let ink = look.ink, let text = LampPresentationColor(hex: ink.text),
+                  let ground = LampPresentationColor(hex: look.reading) else { return false }
+            return LampPresentationColor.contrast(text, ground) >= LampPresentationBackdrop.targetContrast
+        }
+        let grey = LampPresentationFrame(name: "f", backing: .init(form: "plate", color: "#777777"))
+        let overruled = try #require(grey.plainLook(on: theme.backgroundColor, theme: theme))
+        #expect(overruled.colorOverruled && overruled.plate != "#777777" && reads(overruled))
+        // White at 0.42 over the dark ground is a mid-grey neither ink reads
+        // on; a little more and the dark ink does.
+        let faint = LampPresentationFrame(name: "f", backing: .init(form: "plate", color: "#FFFFFF", opacity: 0.42))
+        let raised = try #require(faint.plainLook(on: theme.backgroundColor, theme: theme))
+        #expect(!raised.colorOverruled && raised.plate == "#FFFFFF" && raised.plateOpacity > 0.42 && reads(raised))
+    }
+
+    /// A frame carrying a backing over another frame is warned of, at its
+    /// backing.
+    @Test func aBackingOverAnotherFrameIsWarnedOf() {
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
+            .init(kind: .title, text: "A", frame: "a"),
+            .init(kind: .title, text: "B", frame: "b"),
+            .init(kind: .title, text: "C", frame: "c"),
+        ], composition: .init(frames: [
+            .init(name: "a", x: 0, y: 0, width: 0.5, height: 0.5, backing: .init(form: "plate")),
+            .init(name: "b", x: 0.4, y: 0.4, width: 0.3, height: 0.3),
+            // Only touching a: no warning.
+            .init(name: "c", x: 0.5, y: 0, width: 0.5, height: 0.3, backing: .init(form: "shade")),
+        ]))
+        let paths = LampPresentationDeckValidator.validate(LampPresentationDeck(title: "D", slides: [slide])).map(\.path)
+        #expect(paths.contains("slides[0].composition.frames[0].backing"))
+        #expect(!paths.contains("slides[0].composition.frames[2].backing"))
+        #expect(!paths.contains("slides[0].composition.frames[1].backing"))
     }
 }

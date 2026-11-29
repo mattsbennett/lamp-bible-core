@@ -29,40 +29,51 @@ by its layout keeps its bands, unchanged.
   layout), and drawn in the ink that measure chose. A credit at the slide's
   foot is a frame of its own. Words a frame cuts off are still not read
   under, and the cover lies only behind words the reveal has brought in.
-- **The cover is local.** It lies around the frame's words with the
-  backing's padding (24 design units by default), not across the slide. A
-  shade fades out over 24 units past that; a plate's edge is sharp, with the
-  backing's radius.
+- **The cover is local, and kept within its frame.** It lies around the
+  frame's words with the backing's padding (24 design units by default),
+  not across the slide, and is cut at the frame's edge, so one frame's
+  backing never lies under another frame's words. A shade's or a plate's
+  words stand in from the frame by the padding (`wordsInset`), so the
+  padding lies inside it. A shade fades out over 24 units past the padding;
+  a plate's edge is sharp. The radius is held within the padding, so a
+  rounded corner never cuts away the cover under the words.
 - **A `backing` the agent may ask for, never less than reading needs.**
   `form` is `auto` (blur and scrim only where the measure needs them, as
   before), `shade` (always blurred, and covered at least by
-  `scrimMargin`) or `plate` (a panel). A plate is drawn at
-  max(need + `scrimMargin`, `opacity` ?? 1), so solid unless asked for less.
-  `opacity` is a floor under the measure for every form. `fit: text` hugs the
-  words, measured over every part of a revealing slide so the plate is one
-  size from the first step and grows when Studio lengthens the words;
-  `fit: frame` fills the frame, with the padding laid outside it so the
-  words don't touch its edge.
+  `coverMargin`) or `plate` (a panel). A plate is drawn at
+  max(need + `coverMargin`, `opacity` ?? 1), so solid unless asked for less
+  (`LampPresentationBackdrop.drawnCover`). `opacity` is a floor under the
+  measure for every form. `fit: text` hugs the words, measured over every
+  part of a revealing slide so the plate is one size from the first step
+  and grows when Studio lengthens the words; `fit: frame` fills the frame.
 - **A named colour is checked, never trusted.** A frame's `ink`, and its
   backing's `color`, are a `Preference` beside the treatment's own two
   options. The scrim is the backing colour where one is named, else the
   theme's ground that contrasts more with the ink (and the ink, where only a
   colour is named, the ground that reads more on it). It wins only where the
   ink reaches 4.5:1 against the scrim and the frame's words reach the target
-  at a cover short of hiding the picture; a plate may be solid. Otherwise
-  Lamp's choice stands, the treatment says so (`usedPreferred`), and the
-  plate or scrim is Lamp's too, since its ink was chosen against it. The
-  accent and highlights are held to 3:1 against the chosen scrim, as before;
-  a video is judged over every grey (`overAnything`), as before.
-- **On a plain ground** a named ink is checked against the slide's ground,
-  or a plate's colour laid on it, and the theme's ink that reads is used
-  where it fails (`LampPresentationFrame.ink(on:theme:)`). Only a plate with
-  a named colour is drawn there: a shade, or a plate in the ground's own
+  at a cover short of hiding the picture (a plate may be solid), and still
+  reach it at the cover drawn: more of a scrim can lower an ink's contrast,
+  as a white shade fades grey words over black. Otherwise Lamp's choice
+  stands, and the plate or scrim is Lamp's too, since its ink was chosen
+  against it. The treatment says which was overruled, the ink or the
+  colour, each apart (`inkOverruled`, `colorOverruled`), since Lamp's choice
+  may be one of them. The accent and highlights are held to 3:1 against the
+  chosen scrim at the cover drawn; a video is judged over every grey
+  (`overAnything`), as before.
+- **On a plain ground** (`LampPresentationFrame.plainLook(on:theme:)`) a
+  named ink is checked against the slide's ground, or a plate's colour laid
+  on it, and the theme's ink that reads is used where it fails. A plate is
+  raised from its opacity as far as an ink needs to read on it, the named
+  ink first; where no opacity lets any ink read on its colour, the colour is
+  overruled for the theme's ground that reads best. Only a plate with a
+  named colour is drawn there: a shade, or a plate in the ground's own
   colour, would cover nothing.
-- **A `rule`** is a bar in the frame's resolved accent, sized from all its
-  words, so it doesn't grow as they arrive: beside them on the leading side
-  (the right, right to left), or above or below them, 16 units off. It is
-  shown with the frame's first part.
+- **A `rule`** is a bar beside the words, sized from all of them, so it
+  doesn't grow as they arrive: on the leading side (the right, right to
+  left), or above or below them, 16 units off, shown with the frame's first
+  part. It is coloured where it stands: the frame's accent where that keeps
+  3:1 over the picture and cover under the rule, else the words' colour.
 - **Lenient, and written back.** A frame's `ink`, `backing` and `rule`, and
   each backing and rule field, decode as 0058's fields do: an unknown word
   draws the default, a value of the wrong type reads as absent and is
@@ -72,12 +83,15 @@ by its layout keeps its bands, unchanged.
 - **Both validators warn, never error,** of an unknown `form`, `fit` or
   `edge`, a number out of range, an `ink` or `color` that is neither a
   theme colour's name nor `#RRGGBB`, and a named ink that reaches 4.5:1 on
-  neither of the theme's grounds. A highlight's name compares canonically in
-  both, as Swift's strings do.
+  neither of the theme's grounds, and of a frame whose backing overlaps
+  another drawn frame, since a frame's cover is kept only within its own. A
+  highlight's name compares canonically in both, as Swift's strings do.
 - **`render_deck` reports each frame** (`frames`: ink, accent, scrim, cover,
-  form, contrast, the ink asked for, and whether it was overruled), and says
-  "Frame 'x' asked for ink #…, which doesn't read here, so Lamp used #…".
-  Its slide-wide `background` is the most covered frame's.
+  form, the contrast at that cover, the ink asked for, and which of the ink
+  and the backing colour was overruled), and names only what was: "Frame
+  'x' asked for ink #…, which doesn't read here, so Lamp used #…", or the
+  same of its backing, or of both. Its slide-wide `background` is the frame
+  covered most as drawn.
 
 ## What follows
 
@@ -90,10 +104,9 @@ by its layout keeps its bands, unchanged.
 - **A rule may stand outside its frame**, beside the words; at the slide's
   very edge it can run off it. The drawing shows it.
 - **The credit** is covered as `auto`, with the default padding.
-- **A plate's accent is checked at the least cover**, as every accent is,
-  not at the plate's own: over a busy picture a rule or citation on a dark
-  plate can fall back to the words' colour though the accent would read on
-  the plate itself.
+- **Frames that overlap** keep their covers apart only as far as the
+  frames are apart; where a frame with a backing lies over another, its
+  cover can lie under that frame's words, and both validators say so.
 - **Studio's controls** for backing, rule and ink, and its "Not readable
   here" line, are the plan's item 7.
 
@@ -106,5 +119,8 @@ by its layout keeps its bands, unchanged.
 - **Outline and shadow:** the measure is contrast cell by cell against what
   lies behind the words; it has no way to judge a stroke's or a shadow's
   help, so Lamp couldn't promise they read.
+- **A frame-filling plate's padding laid outside its frame** (the first
+  version): with 64 units of padding a solid plate reached under a
+  neighbouring frame's words and hid them where both were the same colour.
 - **Keeping the bands on composed slides:** they darkened the picture the
   author placed the frame to leave clear, and gave two frames one ink.

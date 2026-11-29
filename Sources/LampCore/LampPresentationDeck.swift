@@ -1299,6 +1299,22 @@ public enum LampPresentationDeckValidator {
             // Readability (record 0064).
             issues += readabilityIssues(frame, theme: theme, path: framePath)
         }
+        // Readability (record 0064): a backing is kept within its own frame,
+        // but a frame lying over another can still put it under that
+        // frame's words.
+        let drawn = drawnIndex.values.sorted()
+        for index in drawn where composition.frames[index].backing != nil {
+            let frame = composition.frames[index]
+            guard let other = drawn.first(where: { $0 != index && Self.overlap(frame, composition.frames[$0]) }) else {
+                continue
+            }
+            issues.append((
+                .warning,
+                "\(base).frames[\(index)].backing",
+                "This frame's backing overlaps frame '\(composition.frames[other].trimmedName ?? "")', and can lie "
+                    + "under its words; keep a frame with a backing clear of the others."
+            ))
+        }
         if let composed {
             for placed in composed.frames where placed.blocks.isEmpty {
                 guard let index = drawnIndex[placed.id] else { continue }
@@ -1396,6 +1412,13 @@ public enum LampPresentationDeckValidator {
                    drawn: "This frame's is drawn at \(Self.plain(rule.drawnWeight)) design units.")
         }
         return issues
+    }
+
+    /// Whether two frames share any area; frames that only touch don't.
+    static func overlap(_ a: LampPresentationFrame, _ b: LampPresentationFrame) -> Bool {
+        guard let ax = a.x, let ay = a.y, let aw = a.width, let ah = a.height,
+              let bx = b.x, let by = b.y, let bw = b.width, let bh = b.height else { return false }
+        return ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah
     }
 
     /// A number as a person writes it: no ".0" on a whole one.

@@ -218,15 +218,23 @@ extension LampPresentationTheme {
 }
 
 extension LampPresentationFrame {
-    /// What the frame's author asks of its words' colours, for Lamp to check
-    /// against what lies behind them: the ink it names, and the backing's
-    /// colour as the ground it is read on. Nil where it names neither, or
-    /// names only what Lamp can't read.
-    public func readabilityPreference(theme: LampPresentationTheme) -> LampPresentationBackdrop.Preference? {
+    /// What the frame's author asks of its words' look, for Lamp to check
+    /// against what lies behind them: the ink it names, the backing's
+    /// colour as the ground it is read on (each only where Lamp can read
+    /// it), and the backing's form and floor, which set the cover drawn.
+    public func readabilityPreference(theme: LampPresentationTheme) -> LampPresentationBackdrop.Preference {
         let ink = theme.frameColor(ink).flatMap { LampPresentationColor(hex: $0) != nil ? $0 : nil }
         let scrim = theme.frameColor(backing?.color).flatMap { LampPresentationColor(hex: $0) != nil ? $0 : nil }
-        guard ink != nil || scrim != nil else { return nil }
-        return .init(ink: ink, scrim: scrim, solid: backing?.drawnForm == .plate)
+        return .init(ink: ink, scrim: scrim, form: backing?.drawnForm ?? .auto, floor: backing?.drawnOpacity)
+    }
+
+    /// How far, in design units, the frame's words stand in from each of
+    /// its edges: a shade's or a plate's padding, which lies inside the
+    /// frame so the backing stays within it and never reaches under another
+    /// frame's words (record 0064); none otherwise.
+    public var wordsInset: Double {
+        guard let backing, backing.drawnForm != .auto else { return 0 }
+        return backing.drawnPadding
     }
 
     /// The frame's words' colours on a plain `ground`, where nothing lies
@@ -255,6 +263,80 @@ extension LampPresentationFrame {
                 contrast: contrast
             ),
             true
+        )
+    }
+}
+
+/// A composed slide's frame on the slide's plain ground, where there is no
+/// picture to measure (record 0064): the plate laid there, if any, and the
+/// words' colours on it.
+public struct LampPresentationPlainFrameLook: Equatable, Sendable {
+    /// The words' colours; nil leaves them to the slide, as any word on it.
+    public var ink: LampPresentationInk?
+    /// The plate's colour and opacity, where one is drawn.
+    public var plate: String?
+    public var plateOpacity: Double
+    /// The colour the words are read on: the ground, or the plate over it.
+    public var reading: String
+    /// Whether the ink, or the plate's colour, the frame named was not used.
+    public var inkOverruled: Bool
+    public var colorOverruled: Bool
+}
+
+extension LampPresentationFrame {
+    /// The frame's look on a plain `ground` (record 0064). Only a plate in a
+    /// colour of its own shows there. A named ink is kept where it reaches
+    /// 4.5:1 on what it is read on, else the theme's ink that does; a plate
+    /// is raised from its opacity as far as reading needs, and where no
+    /// opacity lets any ink read on its colour, the colour is overruled for
+    /// the theme's ground that reads best.
+    public func plainLook(on ground: String, theme: LampPresentationTheme) -> LampPresentationPlainFrameLook? {
+        guard let groundColor = LampPresentationColor(hex: ground) else { return nil }
+        let named = theme.frameColor(ink).flatMap { LampPresentationColor(hex: $0) != nil ? $0 : nil }
+        let target = LampPresentationBackdrop.targetContrast
+        guard backing?.drawnForm == .plate,
+              let plate = theme.frameColor(backing?.color), let plateColor = LampPresentationColor(hex: plate)
+        else {
+            guard named != nil, let chosen = ink(on: ground, theme: theme) else {
+                return .init(ink: nil, plate: nil, plateOpacity: 0, reading: ground, inkOverruled: false, colorOverruled: false)
+            }
+            return .init(
+                ink: chosen.ink, plate: nil, plateOpacity: 0, reading: ground,
+                inkOverruled: !chosen.usedPreferred, colorOverruled: false
+            )
+        }
+        let least = backing?.drawnOpacity ?? 1
+        let opacities = Array(stride(from: least, to: 1, by: 0.01)) + [1]
+        func reading(at opacity: Double) -> String { "#" + groundColor.under(plateColor, opacity: opacity).hex }
+        // The named ink at the least opacity that lets it read; else the
+        // theme's at the least that lets that read.
+        if named != nil {
+            for opacity in opacities {
+                if let chosen = ink(on: reading(at: opacity), theme: theme), chosen.usedPreferred {
+                    return .init(
+                        ink: chosen.ink, plate: plate, plateOpacity: opacity, reading: reading(at: opacity),
+                        inkOverruled: false, colorOverruled: false
+                    )
+                }
+            }
+        }
+        for opacity in opacities {
+            if let lamp = theme.ink(on: reading(at: opacity)), lamp.contrast >= target {
+                return .init(
+                    ink: lamp, plate: plate, plateOpacity: opacity, reading: reading(at: opacity),
+                    inkOverruled: named != nil, colorOverruled: false
+                )
+            }
+        }
+        // No ink reads on this colour: the plate takes the theme's ground
+        // its words read best on, solid.
+        let grounds = [theme.backgroundColor, theme.foregroundColor]
+        let best = grounds.max { (theme.ink(on: $0)?.contrast ?? 0) < (theme.ink(on: $1)?.contrast ?? 0) } ?? theme.backgroundColor
+        let chosen = ink(on: best, theme: theme)
+        return .init(
+            ink: chosen?.ink ?? theme.ink(on: best), plate: best, plateOpacity: 1, reading: best,
+            inkOverruled: named != nil && chosen?.usedPreferred != true,
+            colorOverruled: true
         )
     }
 }

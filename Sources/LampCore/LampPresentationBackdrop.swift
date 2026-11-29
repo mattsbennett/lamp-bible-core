@@ -99,6 +99,16 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         /// where none was asked, and where Lamp overruled one that would not
         /// read (record 0064).
         public var usedPreferred: Bool
+        /// Whether an ink the `Preference` named was not used, and whether
+        /// a scrim it named was not: each said apart, since Lamp's own
+        /// choice may be one of them.
+        public var inkOverruled: Bool
+        public var colorOverruled: Bool
+        /// The cover drawn, by the `Preference`'s form and floor
+        /// (`drawnCover`), and the contrast the words keep at it: the
+        /// least of every block's.
+        public var drawnOpacity: Double
+        public var drawnContrast: Double
 
         public init(
             text: String,
@@ -108,7 +118,11 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
             scrimOpacity: Double,
             scrimOpacities: [Double] = [],
             contrast: Double,
-            usedPreferred: Bool = false
+            usedPreferred: Bool = false,
+            inkOverruled: Bool = false,
+            colorOverruled: Bool = false,
+            drawnOpacity: Double? = nil,
+            drawnContrast: Double? = nil
         ) {
             self.text = text
             self.accent = accent
@@ -118,13 +132,18 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
             self.scrimOpacities = scrimOpacities
             self.contrast = contrast
             self.usedPreferred = usedPreferred
+            self.inkOverruled = inkOverruled
+            self.colorOverruled = colorOverruled
+            self.drawnOpacity = drawnOpacity ?? scrimOpacity
+            self.drawnContrast = drawnContrast ?? contrast
         }
 
     }
 
-    /// Colours an author asks for, which Lamp uses only where they read
-    /// (record 0064): a composed slide's frame's `ink` and its backing's
-    /// `color`, each `#RRGGBB`.
+    /// What a composed slide's frame asks of its words' look (record
+    /// 0064): the colours it names, which Lamp uses only where they read,
+    /// each `#RRGGBB`, and the backing's form and floor, which set the
+    /// cover drawn.
     public struct Preference: Equatable, Hashable, Sendable {
         /// The words' colour. Absent, the theme's ground that reads more on
         /// `scrim`.
@@ -132,14 +151,21 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         /// What the picture is covered with. Absent, the theme's ground that
         /// contrasts more with `ink`.
         public var scrim: String?
-        /// A plate, which may cover the picture wholly.
-        public var solid: Bool
+        public var form: LampPresentationFrameBacking.Form
+        /// The backing's `opacity`, the least cover drawn.
+        public var floor: Double?
 
-        public init(ink: String? = nil, scrim: String? = nil, solid: Bool = false) {
+        public init(
+            ink: String? = nil, scrim: String? = nil, form: LampPresentationFrameBacking.Form = .auto, floor: Double? = nil
+        ) {
             self.ink = ink
             self.scrim = scrim
-            self.solid = solid
+            self.form = form
+            self.floor = floor
         }
+
+        /// A plate, which may cover the picture wholly.
+        public var solid: Bool { form == .plate }
 
         /// The ink and scrim asked for, each settled against the theme, or
         /// nil where neither is a colour.
@@ -265,6 +291,46 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         return ratios[index]
     }
 
+    /// How far above the least a cover is drawn: enough that a passage is
+    /// comfortable to read, not merely legible. See the canvas's
+    /// `drawnStrength`.
+    public static let coverMargin = 0.14
+
+    /// The cover a composed slide's frame draws where its words need
+    /// `need` (record 0064): `auto` covers only where the words need it,
+    /// `shade` always, and a `plate` is solid unless its author asks for
+    /// less; each at least at `floor`, and none below what reading needs.
+    public static func drawnCover(need: Double, form: LampPresentationFrameBacking.Form, floor: Double?) -> Double {
+        let margined = min(1, need + coverMargin)
+        return switch form {
+        case .auto: max(need > 0 ? margined : 0, floor ?? 0)
+        case .shade: min(1, max(margined, floor ?? 0))
+        case .plate: max(margined, floor ?? 1)
+        }
+    }
+
+    /// The contrast `hex` keeps in `regions` of this picture, each a
+    /// fraction of the slide (a region at each moment of a picture that
+    /// moves), with `scrim` laid at `opacity`: the least of them, and over
+    /// every grey too where `overAnything`. For a frame's rule, which stands
+    /// beside the words rather than over them.
+    public func contrast(
+        of hex: String, in regions: [CGRect], scrim: String, opacity: Double, overAnything: Bool = false
+    ) -> Double {
+        guard let color = LampPresentationColor(hex: hex), let cover = LampPresentationColor(hex: scrim) else { return 0 }
+        var sets = regions.map { cells(under: [$0]) }
+        if overAnything { sets.append(Self.everyGrey) }
+        return sets.map { Self.contrast(of: color, over: $0, scrim: cover, opacity: opacity) }.min() ?? .infinity
+    }
+
+    /// Nineteen greys from black to white, so the share of a block the
+    /// target forgives (`coverage`) forgives none of them.
+    static let everyGrey: [Cell] = (0...18).map { step in
+        let grey = Double(step) / 18
+        let color = LampPresentationColor(red: grey, green: grey, blue: grey)
+        return Cell(darkest: color, lightest: color)
+    }
+
     /// The least scrim that lets `ink` reach the target over `cells`.
     ///
     /// Laying more of the scrim always helps, because the scrim is the ground
@@ -335,14 +401,7 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
             ?? .init(red: 0, green: 0, blue: 0)
         var blocks = regions.map { cells(under: [$0]) }
         if overAnything, blockCount > 0 {
-            // Nineteen, so the share of a block the target forgives
-            // (`coverage`) forgives none of them.
-            let anything = (0...18).map { step in
-                let grey = Double(step) / 18
-                let color = LampPresentationColor(red: grey, green: grey, blue: grey)
-                return Cell(darkest: color, lightest: color)
-            }
-            blocks += Array(repeating: anything, count: blockCount)
+            blocks += Array(repeating: Self.everyGrey, count: blockCount)
         }
 
         struct Option {
@@ -407,19 +466,35 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         // An author's colours are checked, never trusted: the ink must read
         // on the scrim itself, and the words over the picture short of
         // hiding it, unless the author asked for a plate.
+        // The cover is drawn above the least, by the frame's form and floor,
+        // and more of a scrim can lower the contrast of an ink between the
+        // picture and the scrim, so the ink is checked again where it is
+        // drawn.
+        let form = preferred?.form ?? .auto
+        let floor = preferred?.floor
+        func drawnCover(_ option: Option) -> Double { Self.drawnCover(need: option.most, form: form, floor: floor) }
+        func drawnContrast(_ option: Option) -> Double {
+            let opacity = drawnCover(option)
+            return blocks.map { Self.contrast(of: option.ink, over: $0, scrim: option.scrim, opacity: opacity) }.min()
+                ?? .infinity
+        }
         let asked = preferred?.resolved(in: theme).flatMap { asked -> Option? in
             guard let ink = LampPresentationColor(hex: asked.ink),
                   let scrim = LampPresentationColor(hex: asked.scrim),
                   LampPresentationColor.contrast(ink, scrim) >= Self.targetContrast
             else { return nil }
             let candidate = option(ink, asked.ink, scrim, asked.scrim)
-            return preferred?.solid == true || candidate.most < 1 ? candidate : nil
+            guard preferred?.solid == true || candidate.most < 1 else { return nil }
+            return drawnContrast(candidate) >= Self.targetContrast ? candidate : nil
         }
         let chosen = asked ?? lamps
 
         // A colour stays itself only while every block it may be used in
-        // still reads in it.
-        let drawn = blocks.indices.map { chosen.opacities[$0 % max(blockCount, 1)] }
+        // still reads in it: at the least cover on a slide its layout draws,
+        // and at the cover drawn on a composed slide's frame.
+        let drawn = preferred == nil
+            ? blocks.indices.map { chosen.opacities[$0 % max(blockCount, 1)] }
+            : blocks.indices.map { _ in drawnCover(chosen) }
         func reading(_ hex: String) -> String {
             guard let color = LampPresentationColor(hex: hex),
                   zip(blocks, drawn).contains(where: { cells, opacity in
@@ -438,7 +513,19 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
             scrimOpacity: chosen.most,
             scrimOpacities: chosen.opacities,
             contrast: chosen.contrast.isFinite ? chosen.contrast : LampPresentationColor.contrast(chosen.ink, chosen.scrim),
-            usedPreferred: asked != nil
+            usedPreferred: asked != nil,
+            inkOverruled: preferred?.ink.map { !Self.sameHex($0, chosen.inkHex) } ?? false,
+            colorOverruled: preferred?.scrim.map { !Self.sameHex($0, chosen.scrimHex) } ?? false,
+            drawnOpacity: drawnCover(chosen),
+            drawnContrast: {
+                let contrast = drawnContrast(chosen)
+                return contrast.isFinite ? contrast : LampPresentationColor.contrast(chosen.ink, chosen.scrim)
+            }()
         )
+    }
+
+    /// Whether two `#RRGGBB` name one colour, whatever their case.
+    static func sameHex(_ a: String, _ b: String) -> Bool {
+        LampPresentationColor(hex: a).map { first in LampPresentationColor(hex: b).map { $0 == first } ?? false } ?? false
     }
 }

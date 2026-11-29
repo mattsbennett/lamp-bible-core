@@ -27,11 +27,18 @@ extension LampPresentationSlideCanvas {
                 ForEach(composed.frames) { placed in
                     if let x = placed.frame.x, let y = placed.frame.y,
                        let frameWidth = placed.frame.width, let frameHeight = placed.frame.height {
+                        // A shade's or a plate's padding lies inside the
+                        // frame, so the backing stays within it (record 0064).
+                        let inset = CGFloat(placed.frame.wordsInset) * unit
+                        let inner = (
+                            width: max(frameWidth * width - 2 * inset, unit),
+                            height: max(frameHeight * height - 2 * inset, unit)
+                        )
                         // In the frame's own colours (record 0064).
-                        inked(frame: placed.id).framed(placed, unit: unit, across: frameWidth * width / unit)
+                        inked(frame: placed.id).framed(placed, unit: unit, across: inner.width / unit)
                             .frame(
-                                width: frameWidth * width,
-                                height: frameHeight * height,
+                                width: inner.width,
+                                height: inner.height,
                                 alignment: Self.alignment(of: placed.frame)
                             )
                             // Words that don't fit even at the smallest
@@ -51,9 +58,10 @@ extension LampPresentationSlideCanvas {
                             }
                             .background(alignment: .topLeading) {
                                 if reportsFrames != nil {
-                                    fit(of: placed, unit: unit, width: frameWidth * width, height: frameHeight * height)
+                                    fit(of: placed, unit: unit, width: inner.width, height: inner.height)
                                 }
                             }
+                            .padding(inset)
                             // Placed by padding, not an offset, so the words'
                             // bounds, which the picture is read under, are
                             // where they are drawn.
@@ -283,7 +291,7 @@ extension LampPresentationSlideCanvas {
             guard !placed.blocks.isEmpty else { return nil }
             let measured = probes.filter { $0.name == placed.id }
             guard !measured.isEmpty else { return nil }
-            let across = Double(slideWidth) * (placed.frame.width ?? 0)
+            let across = Double(slideWidth) * (placed.frame.width ?? 0) - 2 * placed.frame.wordsInset
             if let fitting = measured.filter(\.fits).map(\.size).max(),
                widestWord(of: placed, at: fitting, theme: theme, unit: unit) <= across {
                 return .init(name: placed.id, size: fitting, overflows: false)

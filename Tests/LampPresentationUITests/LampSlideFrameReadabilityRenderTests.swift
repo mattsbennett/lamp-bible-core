@@ -89,12 +89,27 @@ struct LampSlideFrameReadabilityRenderTests {
         return url
     }
 
+    /// A 1,600 by 900 picture of `base`, with a band of `band` from `x`
+    /// to `x + width` pixels across.
+    private func banded(base: CGColor, band: CGColor, x: Int, width: Int) throws -> URL {
+        let context = try #require(CGContext(
+            data: nil, width: 1_600, height: 900, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        context.setFillColor(base)
+        context.fill(CGRect(x: 0, y: 0, width: 1_600, height: 900))
+        context.setFillColor(band)
+        context.fill(CGRect(x: x, y: 0, width: width, height: 900))
+        return try write(context)
+    }
+
     private func render(
         _ slide: LampPresentationSlide,
         picture: URL?,
         step: Int? = nil,
         direction: LayoutDirection = .leftToRight,
-        frames: ((([LampPresentationFrameTreatment]) -> Void))? = nil
+        frames: ((([LampPresentationFrameTreatment]) -> Void))? = nil,
+        backdrop: ((LampPresentationBackdrop.Treatment) -> Void)? = nil
     ) throws -> Pixels {
         let deck = LampPresentationDeck(title: "D", slides: [slide])
         let renderer = ImageRenderer(
@@ -102,6 +117,7 @@ struct LampSlideFrameReadabilityRenderTests {
                 slide: slide,
                 style: .init(deck: deck),
                 assetURL: { $0.isBackground ? picture : nil },
+                reportsBackdrop: backdrop,
                 reportsFrameTreatments: frames
             )
             .revealed(atStep: step)
@@ -263,5 +279,127 @@ struct LampSlideFrameReadabilityRenderTests {
         #expect(left.usedPreferred && left.text == "#E8C547" && !left.wasOverruled)
         // Lamp's own ink over the white half stands in its place.
         #expect(!right.usedPreferred && right.wasOverruled && right.text == "#111827")
+    }
+
+    /// A frame's backing stays within its frame: a shade's fade doesn't run
+    /// past the frame's edge over the picture beside it, where another
+    /// frame's words could be.
+    @Test func aShadeStaysWithinItsFrame() throws {
+        let url = try grey()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let frame = CGRect(x: 0.3, y: 0.3, width: 0.4, height: 0.3)
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
+            Self.picture,
+            .init(kind: .body, text: "By grace you have been saved through faith, not of works.", frame: "f"),
+        ], composition: .init(frames: [
+            .init(name: "f", x: frame.minX, y: frame.minY, width: frame.width, height: frame.height, size: 40,
+                  backing: .init(form: "shade", padding: 8, opacity: 0.9)),
+        ]))
+        let drawn = try render(slide, picture: url)
+        var outside = 0
+        var inside = 0
+        for y in 0..<drawn.height {
+            for x in 0..<drawn.width {
+                let c = drawn.color(x, y)
+                guard abs(c.r - 128) + abs(c.g - 128) + abs(c.b - 128) > 9 else { continue }
+                let point = CGPoint(x: (Double(x) + 0.5) / Double(drawn.width), y: (Double(y) + 0.5) / Double(drawn.height))
+                if frame.insetBy(dx: -0.001, dy: -0.002).contains(point) { inside += 1 } else { outside += 1 }
+            }
+        }
+        #expect(inside > 5_000)
+        #expect(outside == 0)
+    }
+
+    /// A plate that fills its frame keeps its words in from its edge by
+    /// its padding, inside the frame, rather than reaching past the frame.
+    @Test func aFrameFillingPlateKeepsItsWordsInByItsPadding() throws {
+        let url = try grey()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let plate = "#3355AA"
+        let frame = CGRect(x: 0.2, y: 0.2, width: 0.5, height: 0.5)
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
+            Self.picture,
+            .init(kind: .title, text: "Grace", frame: "f"),
+        ], composition: .init(frames: [
+            .init(name: "f", x: frame.minX, y: frame.minY, width: frame.width, height: frame.height, size: 40,
+                  backing: .init(form: "plate", fit: "frame", padding: 40, color: plate)),
+        ]))
+        let drawn = try render(slide, picture: url)
+        let bounds = try #require(drawn.bounds(of: plate))
+        #expect(abs(bounds.minX - frame.minX * 1_600) <= 1 && abs(bounds.maxX - frame.maxX * 1_600) <= 1)
+        #expect(abs(bounds.minY - frame.minY * 900) <= 1 && abs(bounds.maxY - frame.maxY * 900) <= 1)
+        let words = try #require(drawn.bounds(of: "#F9FAFB", tolerance: 30))
+        #expect(words.minX >= frame.minX * 1_600 + 38 && words.minY >= frame.minY * 900 + 38, "\(words)")
+    }
+
+    /// A rounded plate's corner never cuts away the cover under its words:
+    /// with no padding, its radius is held to none.
+    @Test func aRoundedPlateKeepsItsWordsCovered() throws {
+        let url = try grey()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let plate = "#3355AA"
+        let frame = CGRect(x: 0.2, y: 0.2, width: 0.5, height: 0.5)
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
+            Self.picture,
+            .init(kind: .title, text: "Grace", frame: "f"),
+        ], composition: .init(frames: [
+            .init(name: "f", x: frame.minX, y: frame.minY, width: frame.width, height: frame.height, size: 40,
+                  backing: .init(form: "plate", fit: "frame", padding: 0, radius: 48, color: plate)),
+        ]))
+        let drawn = try render(slide, picture: url)
+        // Where the words begin, the frame's top leading corner.
+        #expect(drawn.near(Int(frame.minX * 1_600) + 2, Int(frame.minY * 900) + 2, plate, tolerance: 12))
+    }
+
+    /// A rule is coloured for where it stands: beside words over black, the
+    /// accent reads under them, but the rule falls on a band of brown the
+    /// accent doesn't reach 3:1 on, so it takes the words' colour.
+    @Test func aRuleIsColouredForWhereItStands() throws {
+        // Brown #8A5A00, from x 470 to 500: left of the words' first cell.
+        let url = try banded(
+            base: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1),
+            band: CGColor(srgbRed: 0x8A / 255.0, green: 0x5A / 255.0, blue: 0, alpha: 1), x: 470, width: 30
+        )
+        defer { try? FileManager.default.removeItem(at: url) }
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
+            Self.picture,
+            .init(kind: .title, text: "Grace", frame: "f"),
+            .init(kind: .citation, text: "Ephesians 2:8", frame: "f"),
+        ], composition: .init(frames: [
+            .init(name: "f", x: 0.32, y: 0.3, width: 0.4, height: 0.4, size: 48, rule: .init(edge: "leading", weight: 6)),
+        ]))
+        var reports: [LampPresentationFrameTreatment] = []
+        let drawn = try render(slide, picture: url) { reports = $0 }
+        // The citation keeps the accent, which reads over black.
+        #expect(reports.first?.accent == "#F59E0B")
+        let band = CGRect(x: 470.0 / 1_600, y: 0.3, width: 30.0 / 1_600, height: 0.3)
+        #expect(drawn.count(near: "#F9FAFB", in: band, tolerance: 12) > 100)
+        #expect(drawn.count(near: "#F59E0B", in: band, tolerance: 40) == 0)
+    }
+
+    /// The slide's one treatment is the frame covered most as drawn, and a
+    /// frame's contrast is reported at its cover as drawn.
+    @Test func reportsAreOfTheCoverDrawn() throws {
+        let url = try halves()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
+            Self.picture,
+            .init(kind: .title, text: "Darkness", frame: "left"),
+            .init(kind: .title, text: "Light", frame: "right"),
+        ], composition: .init(frames: [
+            // Over black, needing none, shaded at half.
+            .init(name: "left", x: 0.06, y: 0.3, width: 0.35, height: 0.3, size: 48,
+                  backing: .init(form: "shade", opacity: 0.5)),
+            .init(name: "right", x: 0.59, y: 0.3, width: 0.35, height: 0.3, size: 48),
+        ]))
+        var slideWide: LampPresentationBackdrop.Treatment?
+        var reports: [LampPresentationFrameTreatment] = []
+        _ = try render(slide, picture: url, frames: { reports = $0 }, backdrop: { slideWide = $0 })
+        let reported = try #require(slideWide)
+        #expect(reported.drawnOpacity == 0.5 && reported.text == "#F9FAFB")
+        let left = try #require(reports.first { $0.name == "left" })
+        let measured = try #require(left.treatment)
+        #expect(left.cover == 0.5)
+        #expect(left.contrast == measured.drawnContrast && left.contrast < measured.contrast)
     }
 }
