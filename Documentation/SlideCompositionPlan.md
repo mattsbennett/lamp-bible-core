@@ -8,7 +8,7 @@ contrast rules for readability"). Fable planned it in three rounds. Each item
 is reviewed by Codex under the change workflow's loop
 (`.claude/skills/lamp-change-workflow/SKILL.md`, step 4), and its record is
 written, and numbered, as it lands: item 1's is 0058, item 2's 0071 (origin
-had taken 0064 and then 0068), item 3's 0066 and item 4's 0065.
+had taken 0064), item 3's 0066 and item 4's 0065.
 
 ## The shape
 
@@ -153,66 +153,28 @@ replanned them; the claims below were checked against the code.
    - Tests: a property test over generated arranged slides, the same corpus
      through the validators' agreement test.
    - 0058's projection paragraph is superseded in part by 0070.
-3. **Lamp draws only what it verified (in 0071).** Readability measured one
-   surface and drew another, eight times over by four mechanisms: covers
-   bleeding into other frames, ink judged at the least cover, rules and the
-   credit judged off their own ground, a blur skipped where sampling
-   blurred. Cover depends on ink and ink on cover, so it is propose, then
-   verify:
-   - A core `LampPresentationSurface`: the picture's cells, sharp and
-     softened, and ordered layers (rect, clip, colour, opacity, feather,
-     blurs, shown).
-   - `treatment` still proposes. The geometry now in SwiftUI (`look`,
-     `plainLook`, `coverRect`, `ruleBar`, bands) becomes a pure core
-     function from word rects to a surface.
-   - One pass settles every mark (words, accent, highlights, rule, credit)
-     against the composite under its own rect, cell by cell, an edge cell
-     both ways. Candidates run asked, inherited, the theme's, then the ground
-     ink that reads best there; a mark still short is flagged.
-   - The canvas draws the surface's layers as they are and takes its inks
-     only from the settle. `render_deck`'s report is the settle's trail,
-     printed as it is, which ends the misattributed notes of rounds 3 to 5.
-   - Tests: drawn without words (text drawing isn't stable enough between
-     renders to compare), the pixel under each mark matches the model's
-     composite within a tolerance; and every settled mark reports the
-     surface's contrast and is at target or flagged.
-   - Before moving the geometry, the agreement test is written against
-     today's code, to count what remains.
-
-## Items 6 and 7 at build level (Fable, 2026-11-28)
-
-**Item 6, a video's tones (record 0072).** `videoRange: {"low", "high",
-"bytes"}` on a picture block: the grey levels its loop or file clip shows,
-and the size of the file measured. Core judges the still plus the greys in
-the range, falling back to every grey, as today, where the range is absent
-or unreadable, the clip is streamed, or `bytes` doesn't match the file.
-- Before item 3's readability fix lands: the lenient model and
-  `LampPresentationBlock.movingTones` (`nil`, `.any`, `.range`); one Mac
-  measure that runs each frame through `LampPresentationBackdropSampler`,
-  widened a grey step; `render_animation`, `prepare_video` and Studio's
-  Choose Video writing it, Remove Video clearing it; both validators' checks
-  (order, 0 to 1, a block that plays no file, stale `bytes`); and a
-  still-only `render_animation` (`still: true`, `at`).
-- After it: `treatment` takes tones in place of `overAnything`, `everyGrey`
-  becomes `greys(in:)` through the tint, the cache key carries the range,
-  the four `video != nil || clip != nil` copies become `movingTones`, and a
-  video row joins the agreement matrix.
-- The range is the whole picture's, so a video with black and white anywhere
-  gains nothing; the record says so.
-
-**Item 7, Studio.** First a core step, once item 3's report settles:
-`LampPresentationFrameTreatment.verdicts` (ink replaced, inherited ink
-replaced, backing replaced, short, rule short), which `render_deck`'s notes
-and Studio both format; the canvas's report as a SwiftUI preference; and
-`composedPlan.home(of:)`, `frame.unitRect`, the theme's frame colour names
-and `slide.themeChoice(over:)`. Then two pieces, each its own file:
-- **Frames** (`SlideStudioFrames.swift`): outlines on the preview, a Frame
-  menu per block, backing, rule and ink controls, and "Not readable here;
-  Lamp is using …" from `verdicts`.
-- **Look** (`SlideStudioLook.swift`): type controls by role, and Deck's,
-  Inverted or Custom for a slide's theme.
-- No Studio file calls `contrast(`, `treatment(` or `plainLook(`, and a
-  source test holds it. Dragging frames stays deferred.
+3. **Lamp draws only what it verified (narrow; record 0071).** Readability
+   measured one surface and drew another, eight times over by four
+   mechanisms: covers bleeding into other frames, ink judged at the least
+   cover, rules and the credit judged off their own ground, a blur skipped
+   where sampling blurred. Measured first, against the code as it was:
+   `LampSlideSurfaceAgreementTests` draws each slide without its words and
+   holds the pixels under every mark to the surface it was judged on, in
+   both directions, and found 133 disagreements, nearly all one mechanism.
+   So the fix was narrow, not a new model:
+   - One judgement for every mark (`judge`), handed the surfaces it is
+     judged on and reporting them; the treatment reports the cover its
+     checks used.
+   - The blur under every shown word and every rule's ring, whatever the
+     cover's strength.
+   - A rule judged over its ring, on its cover and off it where a reveal
+     may leave it either, in the best ink there is, and flagged under 3:1.
+   - The credit judged on a frame's cover lying under it.
+   - A laid-out slide said to be one, and judged at its bands.
+   - Built. The full surface model (a core surface of composited layers the
+     canvas draws as they are) waits until a second mark needs layers
+     composited, as words over an overlapping frame's plate would, or
+     item 8.
 
 ## Item 1 in detail
 

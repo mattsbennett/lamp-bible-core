@@ -104,6 +104,33 @@ by its layout keeps its bands, unchanged.
   floor with its colours, since they set the cover the words are checked
   at.
 
+- **Lamp draws the surface it judged (the revision after five review
+  rounds, narrow).** Readability had judged one surface and drawn another
+  eight times over. Every mark's colour (words, accent, highlights, rule,
+  credit, a layout's bands) is now judged once (`judge`), on the surfaces
+  recorded with it, and the treatment reports the cover its own checks
+  used (`judgedOpacities`, `judgedLeastOpacities`), so nothing downstream
+  rebuilds the rules. `LampSlideSurfaceAgreementTests` draws each slide
+  without its words and holds the pixels under every mark to what it was
+  judged on, in both directions, over pictures busy, calm, half and half,
+  engraved and white, and none, every backing, rules, reveals, a video,
+  drift, 4:3 and right to left. It first found 133 disagreements; these
+  closed them:
+  - The picture is softened under every shown word, and every rule's ring,
+    whatever the cover's strength: the sampler softens before it reads.
+  - A rule is judged over its ring (its rect and its gap), on its cover
+    and off it where a reveal may leave it either, in the best of the
+    theme's accent, the frame's, the words' colour and the two grounds;
+    one short of 3:1 in all of them is flagged (`ruleContrast`) and
+    `render_deck` names it.
+  - The credit is judged on a frame's cover where one lies under it.
+  - A laid-out slide is said to be one (`laidOut`), not taken to be one
+    where no colour was asked, and is judged at each band's cover and at
+    its own band alone, as a reveal may draw it; its bands join a block
+    needing no cover too, which had stood in the band's fade.
+  - The report counts only covers drawn, warns of a `fit` on a shade (a
+    plate's alone), and names the inherited ink the settle turned down.
+
 ## What follows
 
 - **The agent may name and ask, and Lamp guarantees readability.** The deck
@@ -117,7 +144,15 @@ by its layout keeps its bands, unchanged.
 - **The credit** is covered as `auto`, with the default padding.
 - **Frames that overlap** keep their covers apart only as far as the
   frames are apart; where a frame with a backing lies over another, its
-  cover can lie under that frame's words, and both validators say so.
+  cover can lie under that frame's words, and both validators say so. The
+  agreement test knows it: those words are judged under their own cover and
+  drawn on the neighbour's plate. Judging them needs two covers composited
+  under one mark.
+- **The full surface model waits** (a core surface of ordered, composited
+  layers that the canvas draws as they are): until a second mark needs
+  layers composited, as overlapping frames would, or the plan's item 8
+  puts a picture in a frame. The narrow fixes closed every disagreement the
+  agreement test found but those and a thin rule judged on coarse cells.
 - **Studio's controls** for backing, rule and ink, and its "Not readable
   here" line, are the plan's item 7.
 - **Left, two edges Codex raised in its fourth round,** each needing a
@@ -127,9 +162,8 @@ by its layout keeps its bands, unchanged.
     and a mid-grey, over a picture half black and half near-white, the grey
     can win and then read at about 1:1 under the white cover. Lamp's themes
     pair a light and a dark ground, where it doesn't arise.
-  - A rule that straddles a plate's edge is coloured as if it lay wholly on
-    the bare slide, so the part on the plate can vanish where the accent is
-    the plate's colour: a padding just short of the rule's weight.
+  - (Closed since: a rule is judged on its cover and off it where it meets
+    one, so one straddling a plate's edge is coloured for both.)
 - **Not a defect, checked:** Codex's fourth round held that the Swift
   validators' `^#[0-9A-Fa-f]{6}$` accepts `"#FFFFFF\n"`, as a `$` before a
   final newline would. Foundation's regular-expression search doesn't
