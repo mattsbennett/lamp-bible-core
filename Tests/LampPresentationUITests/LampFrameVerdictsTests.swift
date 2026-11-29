@@ -164,6 +164,41 @@ struct LampFrameVerdictsTests {
         #expect(report.verdicts == [.ruleShort(contrast: contrast)])
     }
 
+    /// An ink name Lamp can't read, with a colour that reads drawn in its
+    /// place, is said to be unknown, not unreadable: Lamp's own, or the
+    /// slide's where it gives one.
+    @Test func anUnknownInkWithAReadableColourIsSaidToBeUnknown() throws {
+        let own = try treatment(slide(.init(name: "f", x: 0.1, y: 0.3, width: 0.5, height: 0.3, ink: "not-a-colour")))
+        #expect(own.verdicts == [.inkUnknown(asked: "not-a-colour", drawn: own.text, inherited: nil)])
+        var slide = slide(.init(name: "f", x: 0.1, y: 0.3, width: 0.5, height: 0.3, ink: "not-a-colour"))
+        slide.theme = .init(foregroundColor: "#F2E6C9")
+        let inherited = try treatment(slide)
+        #expect(inherited.verdicts == [.inkUnknown(asked: "not-a-colour", drawn: inherited.text, inherited: "#F2E6C9")])
+    }
+
+    /// Two canvases under one reader, each with a frame `f`: each slide's
+    /// treatments are kept under its own id, never mixed.
+    @Test func twoCanvasesKeepTheirOwnTreatments() throws {
+        let unreadable = slide(.init(name: "f", x: 0.1, y: 0.3, width: 0.5, height: 0.3, ink: Self.grey))
+        let readable = slide(.init(name: "f", x: 0.1, y: 0.3, width: 0.5, height: 0.3, ink: "foreground"))
+        let deck = LampPresentationDeck(title: "D", theme: .lampDark, slides: [unreadable, readable])
+        let published = Published()
+        let renderer = ImageRenderer(content: VStack(spacing: 0) {
+            LampPresentationSlideCanvas(slide: unreadable, style: .init(deck: deck)).frame(width: 800, height: 450)
+            LampPresentationSlideCanvas(slide: readable, style: .init(deck: deck)).frame(width: 800, height: 450)
+        }
+        .backgroundPreferenceValue(LampFrameTreatmentsPreference.self) { value in
+            let _ = published.value = value
+            Color.clear
+        })
+        renderer.scale = 1
+        _ = renderer.cgImage
+        let first = try #require(published.value.slides[unreadable.id]?.first)
+        let second = try #require(published.value.slides[readable.id]?.first)
+        #expect(first.verdicts.count == 1 && first.inkOverruled)
+        #expect(second.verdicts.isEmpty)
+    }
+
     /// A frame whose asks all stand and read has nothing said of it.
     @Test func aFrameThatReadsHasNoVerdict() throws {
         let report = try treatment(slide(.init(name: "f", x: 0.1, y: 0.3, width: 0.5, height: 0.3, ink: "foreground")))

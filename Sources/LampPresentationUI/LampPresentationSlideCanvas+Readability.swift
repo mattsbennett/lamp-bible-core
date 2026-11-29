@@ -465,6 +465,7 @@ extension LampPresentationSlideCanvas {
                     inkOverruled: inheritedInk == nil ? treatment.inkOverruled : inheritedRefused,
                     colorOverruled: treatment.colorOverruled,
                     inkKept: inkResolves(frame?.ink, to: treatment.text),
+                    inkUnread: frame?.ink != nil && style.theme.frameColor(frame?.ink) == nil,
                     treatment: treatment,
                     inheritedInk: inheritedInk,
                     ruleContrast: marks.first { $0.kind == .rule }?.contrast
@@ -598,6 +599,7 @@ extension LampPresentationSlideCanvas {
                     inkOverruled: inheritedInk == nil ? settled?.inkOverruled ?? false : inheritedRefused,
                     colorOverruled: settled?.colorOverruled ?? false,
                     inkKept: inkResolves(frame?.ink, to: text),
+                    inkUnread: frame?.ink != nil && theme.frameColor(frame?.ink) == nil,
                     treatment: nil,
                     inheritedInk: inheritedInk,
                     ruleContrast: marks.first { $0.kind == .rule }?.contrast
@@ -784,6 +786,9 @@ public struct LampPresentationFrameTreatment: Equatable, Sendable {
     /// ink name it couldn't read is not kept, though Lamp's own may be
     /// drawn in its place.
     public var inkKept: Bool
+    /// Whether the ink the frame named is a name Lamp couldn't read as a
+    /// colour (record 0071); its words take another in its place.
+    public var inkUnread: Bool
     /// The picture's measure, where there is a picture.
     public var treatment: LampPresentationBackdrop.Treatment?
 
@@ -791,6 +796,7 @@ public struct LampPresentationFrameTreatment: Equatable, Sendable {
         name: String, text: String, accent: String, scrim: String?, cover: Double,
         form: LampPresentationFrameBacking.Form, contrast: Double, askedInk: String?, askedColor: String?,
         usedPreferred: Bool, inkOverruled: Bool = false, colorOverruled: Bool = false, inkKept: Bool = false,
+        inkUnread: Bool = false,
         treatment: LampPresentationBackdrop.Treatment?, inheritedInk: String? = nil, ruleContrast: Double? = nil
     ) {
         self.ruleContrast = ruleContrast
@@ -808,6 +814,7 @@ public struct LampPresentationFrameTreatment: Equatable, Sendable {
         self.inkOverruled = inkOverruled
         self.colorOverruled = colorOverruled
         self.inkKept = inkKept
+        self.inkUnread = inkUnread
         self.treatment = treatment
     }
 

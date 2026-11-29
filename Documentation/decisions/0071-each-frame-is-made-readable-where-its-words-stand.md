@@ -102,7 +102,8 @@ by its layout keeps its bands, unchanged.
   name Lamp couldn't read leaves the shortfall Lamp's own colour's.
   Its slide-wide `background` is the frame covered most as drawn.
 - **What became of a frame's asks is said once.** A frame's treatment
-  gives its `verdicts`: its ink replaced, the slide's inherited ink
+  gives its `verdicts`: its ink replaced, its ink a name Lamp doesn't know
+  with a colour that reads drawn instead, the slide's inherited ink
   replaced, its backing colour replaced, its own ink or the slide's kept
   short, a rule short, each with the colours and contrast to say it. A
   backing replaced is replaced by a colour, or by nothing where Lamp drew
@@ -111,9 +112,10 @@ by its layout keeps its bands, unchanged.
   Slide Studio's lines are both worded from them, so the two can't tell an
   author different things about one frame.
 - **The canvas publishes its frame treatments** as a SwiftUI preference
-  (`LampFrameTreatmentsPreference`), with the slide's id, as well as
+  (`LampFrameTreatmentsPreference`), kept by the slide's id, as well as
   through `reportsFrameTreatments`. The id makes a copy of a slide, drawn
-  alike, news to a reader that keeps only what changes. That closure is called while the canvas is
+  alike, news to a reader that keeps only what changes, and two canvases
+  under one reader keep their frames apart. That closure is called while the canvas is
   drawn, where a view around it can't set state; a preference is read once
   the drawing has settled (`onPreferenceChange`).
 - **A frame's treatment is remembered by its whole request,** its form and

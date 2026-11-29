@@ -8,6 +8,10 @@ import SwiftUI
 public enum LampPresentationFrameVerdict: Equatable, Sendable {
     /// The ink the frame named didn't read here, so Lamp drew `drawn`.
     case inkReplaced(asked: String, drawn: String)
+    /// The ink the frame named isn't a colour Lamp knows, so Lamp drew
+    /// `drawn`, which reads: the slide theme's `foregroundColor` where
+    /// `inherited` gives it, else Lamp's own. Not said to be unreadable.
+    case inkUnknown(asked: String, drawn: String, inherited: String?)
     /// The slide theme's `foregroundColor`, taken where the frame names no
     /// ink Lamp can read (`unknownAsked`, the name it couldn't), didn't read
     /// here, so Lamp drew `drawn` (record 0065).
@@ -64,6 +68,10 @@ extension LampPresentationFrameTreatment {
             } else if let askedInk {
                 verdicts.append(.short(asked: askedInk, drawn: text, contrast: contrast, kept: inkKept))
             }
+        } else if !inkOverruled, inkUnread, let askedInk {
+            // An ink name Lamp couldn't read, with a colour that reads drawn
+            // in its place: the slide's where it gives one, else Lamp's own.
+            verdicts.append(.inkUnknown(asked: askedInk, drawn: text, inherited: inheritedInk))
         }
         if ruleIsShort, let ruleContrast {
             verdicts.append(.ruleShort(contrast: ruleContrast))
@@ -75,25 +83,29 @@ extension LampPresentationFrameTreatment {
 /// A composed slide's frame treatments as its canvas drew them, published
 /// as a preference so a view around the canvas can read them once they are
 /// settled, with onPreferenceChange, as `reportsFrameTreatments`, called
-/// while the canvas is drawn, lets no view do. The slide's id goes with
-/// them, so a copy of a slide, drawn alike, is still news to the reader.
+/// while the canvas is drawn, lets no view do. Each slide's treatments
+/// are kept under its id, so a copy of a slide, drawn alike, is still news
+/// to the reader, and two canvases under one reader don't mix their frames.
 public struct LampFrameTreatmentsPreference: PreferenceKey {
     public struct Value: Equatable, Sendable {
-        /// The slide the treatments are of; nil before a canvas reports.
-        public var slideID: String?
-        public var treatments: [LampPresentationFrameTreatment]
+        /// Each slide's frame treatments, by the slide's id.
+        public var slides: [String: [LampPresentationFrameTreatment]]
 
-        public init(slideID: String? = nil, treatments: [LampPresentationFrameTreatment] = []) {
-            self.slideID = slideID
-            self.treatments = treatments
+        public init(slides: [String: [LampPresentationFrameTreatment]] = [:]) {
+            self.slides = slides
+        }
+
+        /// One slide's treatments.
+        public init(slideID: String, treatments: [LampPresentationFrameTreatment]) {
+            self.slides = [slideID: treatments]
         }
     }
 
     public static let defaultValue = Value()
 
+    /// Slide by slide: a slide drawn twice keeps the treatments of its first
+    /// canvas, and no slide takes another's.
     public static func reduce(value: inout Value, nextValue: () -> Value) {
-        let next = nextValue()
-        value.slideID = next.slideID ?? value.slideID
-        value.treatments += next.treatments
+        value.slides.merge(nextValue().slides) { first, _ in first }
     }
 }

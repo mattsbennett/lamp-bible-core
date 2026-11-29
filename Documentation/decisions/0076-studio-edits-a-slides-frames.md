@@ -103,7 +103,9 @@ look. It neither adds nor moves a frame.
   backing's colour, that its words don't read on it and what Lamp laid
   instead, or that it laid none; under the rule, that it reads in no
   colour Lamp has. An ink name Lamp couldn't read is named, as
-  `render_deck` names it. The lines are of the slide the preview shows,
+  `render_deck` names it, and where the colour in its place reads, the
+  line says only that the name is unknown. A contrast short of its target
+  is written rounded down to a tenth, never up to the target. The lines are of the slide the preview shows,
   read by its id, so a duplicated slide has its own. It words
   them; it never reaches one, and `render_deck`'s notes are worded from the
   same verdicts.
