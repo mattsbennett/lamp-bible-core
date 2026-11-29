@@ -1209,6 +1209,30 @@ enum LampModuleText {
         }
     }
 
+    /// A book section's words, as today's readers draw its blocks
+    /// (`LampBookDrawnText`, a figure by its stored `content`): paragraphs
+    /// apart, a list an item a line, a table a row a line. Read key by key,
+    /// a list gave "bullet", a picture its media id and a figure its role,
+    /// to agents and the Mac's filter of a book's sections. Content no block
+    /// of which decodes is read as before, as the Mac then shows it. (The
+    /// Markdown export reads the stored JSON key by key, as it always has.)
+    static func bookSectionText(fromContentJSON json: String?) -> String {
+        let blocks = bookBlocks(fromContentJSON: json)
+        guard !blocks.isEmpty else { return plainText(fromJSONString: json) ?? "" }
+        return LampBookDrawnText.projection(of: blocks, figures: .asContent).text
+    }
+
+    /// A section's blocks, decoded whole where they all decode, and one at a
+    /// time only where one does not, so a malformed block costs no other:
+    /// one at a time always, every section of a large book was read twice
+    /// over. Found by Codex.
+    private static func bookBlocks(fromContentJSON json: String?) -> [LampBookContentBlock] {
+        if let json, let blocks = try? JSONDecoder().decode([LampBookContentBlock].self, from: Data(json.utf8)) {
+            return blocks
+        }
+        return LampPortableBookJSON.decodeArray(json, as: LampBookContentBlock.self).items
+    }
+
     static func plainText(fromJSONString json: String?, decodingEncodedSpans: Bool = false) -> String? {
         guard let json,
               let data = json.data(using: .utf8),

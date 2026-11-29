@@ -2,8 +2,8 @@
 
 Status: **Proposed; the schema signed off by the owner on 2026-11-26.**
 Revised once (below) for the owner's decisions and the converter's
-measurements. Steps 1 (068cf57), 2 and 2a (5e3049f) are in the code; the
-rest is not yet.
+measurements. Steps 1 to 5 of the commentary track's order of work are in the
+code (step 5 on 2026-11-28); 6a, 6, 7 and 8 are not yet.
 Planned 2026-11-26 (Fable), every load-bearing claim checked
 against the code before this was written (see "Verified").
 
@@ -269,8 +269,9 @@ projection — title, subtitle, caption, each child, notes — in a commentary's
 `commentary_json`, and in a book in the stored figure's `content`, which both
 book readers draw for an unknown block type (iOS `BookModuleView.swift:1439-1444`,
 Mac `BookModulesView.swift:1680-1683`). An old book reader shows a figure's
-words but not its pictures; accepted. `plainText`'s keys gain `cells`,
-`subtitle` and `notes`.
+words but not its pictures; accepted. (`plainText`'s keys were to gain
+`cells`, `subtitle` and `notes`; step 3's walk, `LampBookDrawnText`, read
+books instead, and `plainText` no longer reads them.)
 
 **Front matter.** `frontMatter.sections: [frontMatterSection]`, each
 `{ id, title, blocks, sections }`. Stored in a new table, one row per section,
@@ -740,8 +741,21 @@ and a search for a chart's words finds it in both modules.
       edge: a figure inside a figure is told of at its parent's `children`,
       as `LampBookUnread` names a list that loses an entry.
    3. Read a section's plain text by the walk: `LampBookSection.content`
-      (LampCore) drew a list as "bullet", an image as its `mediaId`, a
-      figure as its `role`.
+      (LampCore), which agents and the Mac's filter of a book's sections
+      read, read every string the JSON held: a list gave "bullet", a
+      picture its media id, a figure its role. Now
+      `LampModuleText.bookSectionText` gives its blocks' words as today's
+      readers draw them; content no block of which decodes reads as
+      before, as the Mac then shows it. The Markdown export, which read
+      the same field, now reads the stored JSON key by key itself, as it
+      always did. Rebuilt from the blocks, three review rounds each found
+      it writing a section otherwise than a reader shows it: a table's
+      rows run together, an author's lines split, a figure's own stored
+      text lost, a sparse row's columns closed up. Follow-up, its own
+      change: a Markdown export built from the blocks, holding every case
+      a reader draws, rows by their columns included.
+   **Step 5 is done** (2026-11-28), in these three commits. The phone and
+   the Mac land nothing: no column, table or version changes.
    The Python bundler copies `content_json` and `search_text` per section
    from a book core built, and refuses a book with a figure until then.
 6a. **Before step 6, its own commit and review:** a writing import checks
@@ -794,10 +808,14 @@ and a search for a chart's words finds it in both modules.
    Bible until the kind is agreed.
 8. Docs and hand-off.
 
-Follow-up for the modules repository, after step 5: the Python bundler walks
-`rows` and `cells` itself (`bundle_book_modules.py`, `extract_plain_text`), in
-array order on any block, so a bundled book and the same book imported keep
-different search text. It should take a section's search text from core.
+Follow-up for the modules repository, now step 5 is done: the Python bundler
+walks `rows` and `cells` itself (`bundle_book_modules.py`, `extract_plain_text`),
+in array order on any block, so a bundled book and the same book imported keep
+different search text, and it stores a figure without the `content` core
+writes. It should build a book through core (`lamp-module build`, as
+`writer_agreement.py`'s `core_database()` already does) and copy each section's
+`content_json` and `search_text` from that, and refuse a book holding a figure
+until it does. No book is in the current bundle.
 
 **Translation knock-on.** Footnotes now need `link` (a translation footnote
 links to a book section). A phone build before iOS 22b59eb loses every

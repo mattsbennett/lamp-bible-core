@@ -1859,7 +1859,7 @@ public actor LampLibrary {
                         orderIndex: row["order_index"],
                         keyScriptures: devotionalScriptureLinks(from: scripturesJSON),
                         contentJSON: contentJSON,
-                        content: plainText(fromJSONString: contentJSON) ?? ""
+                        content: LampModuleText.bookSectionText(fromContentJSON: contentJSON)
                     )
                 }
         }
@@ -6449,7 +6449,14 @@ public actor LampLibrary {
                     "**Scripture:** " + section.keyScriptures.map(\.displayDescription).joined(separator: ", ")
                 )
             }
-            if let content = markdownValue(section.content) { sectionBlocks.append(content) }
+            // Read key by key, as the export always has: its paragraphs are
+            // the values the JSON holds. Built from the blocks, three review
+            // rounds each found it writing a section otherwise than a reader
+            // shows it (a figure's own text, a sparse row's columns, an
+            // author's lines), so that is its own change, not step 5's.
+            if let content = markdownValue(plainText(fromJSONString: section.contentJSON)) {
+                sectionBlocks.append(content)
+            }
             blocks.append(sectionBlocks.joined(separator: "\n\n"))
         }
         return blocks.joined(separator: "\n\n")

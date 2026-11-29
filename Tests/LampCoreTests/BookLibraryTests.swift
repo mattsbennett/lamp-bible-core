@@ -29,6 +29,12 @@ struct BookLibraryTests {
                   "content": [{
                     "type": "paragraph",
                     "content": {"text": "Light shines at the beginning of creation."}
+                  }, {
+                    "type": "paragraph",
+                    "content": {"text": "A quotation:\n    its second line"}
+                  }, {
+                    "type": "list", "listType": "bullet",
+                    "items": [{"content": {"text": "Evening and morning"}}, {"content": {"text": "    The first day"}}]
                   }]
                 }]
               }]
@@ -53,6 +59,17 @@ struct BookLibraryTests {
         #expect(sections.count == 2)
         #expect(sections.last?.parentID == "TEST_BOOK:part-one")
         #expect(sections.last?.content.contains("beginning of creation") == true)
+        // Its words as drawn: a list's item, not its kind.
+        #expect(sections.last?.content.contains("Evening and morning") == true)
+        #expect(sections.last?.content.contains("bullet") == false, "\(sections.last?.content ?? "")")
+        // Exported as Markdown as it always was: each value its own
+        // paragraph, trimmed at its ends. Found by Codex.
+        let markdownURL = fixtureURL.appendingPathComponent("TEST_BOOK.md")
+        try await library.exportModule(moduleID: "TEST_BOOK", format: .markdown, to: markdownURL)
+        let markdown = try String(contentsOf: markdownURL, encoding: .utf8)
+        #expect(markdown.contains("Evening and morning\n\nThe first day"), "\(markdown)")
+        // An author's line breaks inside a paragraph are kept.
+        #expect(markdown.contains("A quotation:\n    its second line"), "\(markdown)")
         #expect(sections.last?.keyScriptures.first?.displayDescription == "Genesis 1:1–3")
 
         // A "continue reading" row names the section without reading the book.
