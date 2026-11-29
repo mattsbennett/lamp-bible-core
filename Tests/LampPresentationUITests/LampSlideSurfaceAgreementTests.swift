@@ -255,12 +255,16 @@ struct LampSlideSurfaceAgreementTests {
     private static func render(
         _ slide: LampPresentationSlide, picture url: URL?, step: Int? = nil, standard: Bool = false,
         rightToLeft: Bool = false
-    ) throws -> (pixels: Pixels, marks: [LampSlideMark]) {
+    ) throws -> (pixels: Pixels, marks: [LampSlideMark], frames: [LampPresentationFrameTreatment]) {
         var deck = LampPresentationDeck(title: "D", theme: Self.theme, slides: [slide])
         deck.aspectRatio = standard ? .standard : .widescreen
         var marks: [LampSlideMark] = []
+        var frames: [LampPresentationFrameTreatment] = []
         let renderer = ImageRenderer(
-            content: LampPresentationSlideCanvas(slide: slide, style: .init(deck: deck), assetURL: { $0.isBackground ? url : nil })
+            content: LampPresentationSlideCanvas(
+                slide: slide, style: .init(deck: deck), assetURL: { $0.isBackground ? url : nil },
+                reportsFrameTreatments: { frames = $0 }
+            )
                 .probingMarks { marks = $0 }
                 .revealed(atStep: step)
                 .frame(width: standard ? 1_200 : 1_600, height: 900)
@@ -275,7 +279,7 @@ struct LampSlideSurfaceAgreementTests {
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ))
         context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        return (Pixels(width: image.width, height: image.height, bytes: bytes), marks)
+        return (Pixels(width: image.width, height: image.height, bytes: bytes), marks, frames)
     }
 
     /// The contrast `ink` keeps over 95% of `colors`, and the colour at that
@@ -354,7 +358,7 @@ struct LampSlideSurfaceAgreementTests {
             .init(kind: .image, assetPath: "Assets/p.png", altText: "P", placement: .background),
             .init(id: "title", kind: .title, text: "Grace", frame: "f"),
         ], composition: .init(frames: [.init(name: "f", x: 0.2, y: 0.2, width: 0.5, height: 0.4)]))
-        let (pixels, marks) = try Self.render(slide, picture: url)
+        let (pixels, marks, _) = try Self.render(slide, picture: url)
         let mark = try #require(marks.first { $0.kind == .words })
         let drawnUnder = try #require(Self.drawnUnder(mark, in: pixels))
         // Within a third of the tolerance the disagreements are judged by.
@@ -385,7 +389,7 @@ struct LampSlideSurfaceAgreementTests {
     func whatIsDrawnUnderEachMarkIsWhatWasJudged(_ c: Case) throws {
         let slide = Self.slide(c)
         let url = c.picture == .none ? nil : try #require(Self.pictureURLs[c.picture])
-        let (pixels, marks) = try Self.render(slide, picture: url, step: c.step, standard: c.standard, rightToLeft: c.rightToLeft)
+        let (pixels, marks, frames) = try Self.render(slide, picture: url, step: c.step, standard: c.standard, rightToLeft: c.rightToLeft)
         let backdrop = url.flatMap {
             LampPresentationAssetImageCache.backdrop(
                 at: $0, aspectRatio: c.standard ? .standard : .widescreen,
@@ -397,6 +401,14 @@ struct LampSlideSurfaceAgreementTests {
         // there, and each is read back.
         let missing = Self.expectedKeys(c).subtracting(shown.map(\.key))
         #expect(missing.isEmpty, "\(c): no mark for \(missing.sorted())")
+        // A rule short of its target in every colour Lamp had is flagged
+        // on its frame's report, so render_deck lists the slide.
+        for rule in marks where rule.kind == .rule {
+            let report = frames.first { $0.name == rule.frame }
+            #expect(report?.ruleContrast == rule.contrast, "\(c) | \(rule.key)")
+            #expect(report?.ruleIsShort == rule.isShort, "\(c) | \(rule.key)")
+            if rule.isShort { print("SURFACE-SHORT \(c) | \(rule.key) at \(rule.contrast)") }
+        }
         var found: [Disagreement] = []
         for mark in shown {
             let drawn = try #require(Self.drawnUnder(mark, in: pixels), "\(c) | \(mark.key): nothing read under it")

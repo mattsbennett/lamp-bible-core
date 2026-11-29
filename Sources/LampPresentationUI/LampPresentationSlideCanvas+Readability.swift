@@ -290,7 +290,12 @@ extension LampPresentationSlideCanvas {
             let judged = judge(
                 .rule, frame: name, blockID: nil, rect: bar.ring,
                 on: lies,
-                candidates: [style.theme.accentColor, treatment.accent, treatment.text],
+                // Then the theme's grounds, the best of all where none
+                // reaches 3:1, which the frame's report then flags.
+                candidates: [
+                    style.theme.accentColor, treatment.accent, treatment.text,
+                    readingTheme.foregroundColor, readingTheme.backgroundColor,
+                ],
                 target: LampPresentationBackdrop.accentContrast, isShown: bar.isShown, picture: picture
             )
             bar.colorHex = judged.ink
@@ -338,7 +343,8 @@ extension LampPresentationSlideCanvas {
                     colorOverruled: treatment.colorOverruled,
                     inkKept: inkResolves(frame?.ink, to: treatment.text),
                     treatment: treatment,
-                    inheritedInk: inheritedInk
+                    inheritedInk: inheritedInk,
+                    ruleContrast: marks.first { $0.kind == .rule }?.contrast
                 )
             },
             marks: marks
@@ -410,7 +416,7 @@ extension LampPresentationSlideCanvas {
             let judged = judge(
                 .rule, frame: name, blockID: nil, rect: bar.ring,
                 on: [LampSlideSurface(ground: onPlate ? reading : ground)],
-                candidates: [theme.accentColor, accentHex, text],
+                candidates: [theme.accentColor, accentHex, text, theme.foregroundColor, theme.backgroundColor],
                 target: LampPresentationBackdrop.accentContrast, isShown: bar.isShown, picture: nil
             )
             bar.colorHex = judged.ink
@@ -453,7 +459,8 @@ extension LampPresentationSlideCanvas {
                     inkOverruled: settled?.inkOverruled ?? false,
                     colorOverruled: settled?.colorOverruled ?? false,
                     inkKept: inkResolves(frame?.ink, to: text),
-                    treatment: nil
+                    treatment: nil,
+                    ruleContrast: marks.first { $0.kind == .rule }?.contrast
                 )
             },
             marks: marks
@@ -623,6 +630,11 @@ public struct LampPresentationFrameTreatment: Equatable, Sendable {
     /// where it names no ink (record 0065); nil where the frame names one,
     /// or the slide gives none.
     public var inheritedInk: String?
+    /// The contrast the frame's rule keeps where it stands, in the best
+    /// colour Lamp had; nil where it has no rule (record 0068).
+    public var ruleContrast: Double?
+    /// Whether that falls short of 3:1 in every colour Lamp had.
+    public var ruleIsShort: Bool { ruleContrast.map { $0 < LampPresentationBackdrop.accentContrast } ?? false }
     /// Whether the ink the frame named, or inherited, and the backing
     /// colour it named, were each not used; one may stand while the other
     /// is overruled.
@@ -639,8 +651,9 @@ public struct LampPresentationFrameTreatment: Equatable, Sendable {
         name: String, text: String, accent: String, scrim: String?, cover: Double,
         form: LampPresentationFrameBacking.Form, contrast: Double, askedInk: String?, askedColor: String?,
         usedPreferred: Bool, inkOverruled: Bool = false, colorOverruled: Bool = false, inkKept: Bool = false,
-        treatment: LampPresentationBackdrop.Treatment?, inheritedInk: String? = nil
+        treatment: LampPresentationBackdrop.Treatment?, inheritedInk: String? = nil, ruleContrast: Double? = nil
     ) {
+        self.ruleContrast = ruleContrast
         self.inheritedInk = inheritedInk
         self.name = name
         self.text = text
