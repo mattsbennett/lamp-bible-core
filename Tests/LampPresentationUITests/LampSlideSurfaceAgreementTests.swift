@@ -542,10 +542,14 @@ struct LampSlideSurfaceAgreementTests {
     /// slide's report to choose (Codex): the slide-wide treatment is a
     /// frame's, though the credit's own, on the busy patch, needed more.
     @Test func aCreditWithoutACoverIsNotTheSlidesTreatment() throws {
-        let url = try Self.picture(from: 1_000, 780) { context, rect in
+        // Black, so the frame's words need little, and busy only at the
+        // credit, whose own cover (0.63) would outweigh the frame's 0.6.
+        let url = try Self.picture(from: 0, 0) { context, rect in
+            context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+            context.fill(rect)
             var state: UInt64 = 0x5eed
-            for y in stride(from: Int(rect.minY), to: Int(rect.maxY), by: 12) {
-                for x in stride(from: Int(rect.minX), to: Int(rect.maxX), by: 12) {
+            for y in stride(from: 0, to: 120, by: 12) {
+                for x in stride(from: 1_000, to: 1_600, by: 12) {
                     state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
                     let on = state >> 63 == 1
                     context.setFillColor(CGColor(srgbRed: on ? 1 : 0, green: on ? 1 : 0, blue: on ? 1 : 0, alpha: 1))
@@ -554,7 +558,7 @@ struct LampSlideSurfaceAgreementTests {
             }
         }
         defer { try? FileManager.default.removeItem(at: url) }
-        let slide = Self.creditSlide(plate: .init(form: "plate", fit: "frame", color: "#111827", opacity: 0.85))
+        let slide = Self.creditSlide(plate: .init(form: "plate", fit: "frame", color: "#111827", opacity: 0.6))
         let (drawn, slideWide) = try Self.renderReporting(slide, picture: url)
         let credit = try #require(drawn.marks.first { $0.kind == .credit })
         // Settled on the frame's plate alone, so it drew no cover of its own.
