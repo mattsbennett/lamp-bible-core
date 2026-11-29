@@ -462,6 +462,10 @@ struct LampLibrarySearchPerformanceTests {
         }
 
         // Without a list, or with one older than its index, the text is read.
+        // The words a search listed in the background are finished first:
+        // that listing reads each module's file, so a write committed while
+        // it reads finds the file locked.
+        await library.wordListsListed()
         for (offset, database) in databases.enumerated() {
             try await DatabaseQueue(path: database.path).write { db in
                 if offset.isMultiple(of: 2) {
@@ -573,6 +577,9 @@ struct LampLibrarySearchPerformanceTests {
             """#, id: "C", in: root, library: library)
         let queue = try DatabaseQueue(path: database.path)
         for generation in 0...2 {
+            // A search lists words in the background, reading the module's
+            // file; a write committed while it reads finds the file locked.
+            await library.wordListsListed()
             if generation == 1 {
                 try await queue.write { db in
                     try db.execute(sql: """
