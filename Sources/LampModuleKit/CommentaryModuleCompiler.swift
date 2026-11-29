@@ -1183,10 +1183,11 @@ struct CommentaryUnitBuilder {
         let id = "\(moduleID):\(bookNumber):section:\(chapter):\(orderIndex)"
         refuseUnplaced(section, as: "section", path: path)
         refuseStartBeforeParent(section, parentID: parentID, path: path)
-        // A 2.3 section's body may be its blocks, then shown where its
-        // introduction is today: an older reader shows a section by it.
+        // A 2.3 section's body may be its blocks, which `appendRow` stores
+        // where an older reader shows a section's body
+        // (`LampCommentaryStoredBody.projectionColumn`).
         let body = richBody(of: section, path: path, replacing: ["introduction"])
-        let introduction = body?.legacy ?? meaningfulText(section["introduction"], path: path)
+        let introduction = body == nil ? meaningfulText(section["introduction"], path: path) : nil
         appendRow(
             id: id,
             chapter: chapter,
@@ -1199,7 +1200,7 @@ struct CommentaryUnitBuilder {
             introduction: introduction,
             path: path,
             searchText: makeSearchText(JSONSupport.string(section["title"]), body?.searchText ?? introduction, nil, nil),
-            blocksJSON: body?.blocksJSON,
+            body: body,
             declaredID: rich ? declaredID(of: section, path: path) : nil
         )
 
@@ -1372,15 +1373,15 @@ struct CommentaryUnitBuilder {
             translation: translation,
             // A 2.3 pericope's body written as today's, kept: a 2.2 pericope's
             // `commentary` was never read, and dropped it would be lost.
-            // Found by Codex.
-            commentary: body?.legacy ?? (rich && !sourceOrdered ? meaningfulText(pericope["commentary"], path: path) : nil),
+            // Found by Codex. One given as blocks is stored by `appendRow`.
+            commentary: body == nil && rich && !sourceOrdered ? meaningfulText(pericope["commentary"], path: path) : nil,
             footnotes: footnotes,
             path: path,
             searchText: makeSearchText(
                 JSONSupport.string(pericope["title"]), introduction, translation,
                 body?.searchText ?? (rich && !sourceOrdered ? meaningful(pericope["commentary"]) : nil)
             ),
-            blocksJSON: body?.blocksJSON,
+            body: body,
             declaredID: rich ? declaredID(of: pericope, path: path) : nil
         )
 
@@ -1535,12 +1536,14 @@ struct CommentaryUnitBuilder {
                     parentID: id,
                     title: heading ? JSONSupport.string(text["text"]) : nil,
                     translation: isTranslation ? text : nil,
-                    commentary: !heading && !isTranslation ? text : nil,
+                    // An entry given as blocks is a commentary entry, its
+                    // body stored by `appendRow`.
+                    commentary: entryBody == nil && !heading && !isTranslation ? text : nil,
                     footnotes: (scoped + (placed[index] ?? [])).isEmpty ? nil : scoped + (placed[index] ?? []),
                             path: "\(path)/content/\(index)",
                     searchText: entryBody.map { makeSearchText(nil, nil, nil, $0.searchText) }
                         ?? makeSearchText(heading ? JSONSupport.string(text["text"]) : nil, nil, isTranslation ? text : nil, !heading && !isTranslation ? text : nil),
-                    blocksJSON: entryBody?.blocksJSON
+                    body: entryBody
                 )
             }
             return
@@ -1636,7 +1639,8 @@ struct CommentaryUnitBuilder {
         }
         let translation = meaningfulText(verse["translation"], path: path)
         let body = richBody(of: verse, path: path, replacing: ["commentary"])
-        let commentary = body?.legacy ?? meaningfulText(verse["commentary"], path: path)
+        // One given as blocks is stored by `appendRow`.
+        let commentary = body == nil ? meaningfulText(verse["commentary"], path: path) : nil
         let ownFootnotes = meaningful(verse["footnotes"])
         appendRow(
             id: "\(moduleID):\(bookNumber):verse:\(chapter):\(orderIndex):\(startVerse)\(suffix)",
@@ -1658,7 +1662,7 @@ struct CommentaryUnitBuilder {
             footnotes: ownFootnotes ?? parentFootnotes,
             path: path,
             searchText: makeSearchText(nil, nil, translation, body?.searchText ?? commentary),
-            blocksJSON: body?.blocksJSON
+            body: body
         )
     }
 
@@ -1863,7 +1867,7 @@ struct CommentaryUnitBuilder {
         footnotes: Any? = nil,
         path: String = "",
         searchText: String,
-        blocksJSON: String? = nil,
+        body: LampCommentaryBlocks.Body? = nil,
         declaredID: String? = nil
     ) {
         if rich { startByRowID[id] = startVerse }
@@ -1891,6 +1895,17 @@ struct CommentaryUnitBuilder {
         // always has.
         var introduction = introduction, translation = translation, commentary = commentary
         var footnotes = footnotes
+        // A blocks body's copy for an older reader, in the column that reader
+        // shows this kind of unit by: the one statement of it, which a reader
+        // that draws the blocks leaves that column out by.
+        let projected = body.map { _ in LampCommentaryStoredBody.projectionColumn(unitType: unitType) }
+        if let body, let projected {
+            switch projected {
+            case .introduction: introduction = body.legacy
+            case .translation: translation = body.legacy
+            case .commentary: commentary = body.legacy
+            }
+        }
         if rich {
             introduction = writtenForOlderReaders(introduction, path: path)
             translation = writtenForOlderReaders(translation, path: path)
@@ -1898,9 +1913,9 @@ struct CommentaryUnitBuilder {
             // Its links held to the rule a block's are, in the text it stores:
             // the texts given as written, not a blocks body's projection,
             // whose links its blocks were checked for. Found by Codex.
-            let projected = blocksJSON == nil ? nil : (unitType == "section" ? "introduction" : "commentary")
             warnAboutDeadLinks(
-                in: [projected == "introduction" ? nil : introduction, translation, projected == "commentary" ? nil : commentary],
+                in: [projected == .introduction ? nil : introduction, projected == .translation ? nil : translation,
+                     projected == .commentary ? nil : commentary],
                 path: path
             )
             // And the pictures they name, against the volume's media, as a
@@ -1912,8 +1927,9 @@ struct CommentaryUnitBuilder {
             // An entry's are read from its text as written, before a label
             // is trimmed and its annotations numbered again. Found by Codex.
             let entry = path.range(of: "/content/[0-9]+$", options: .regularExpression) != nil
-            for (key, text) in [("introduction", projected == "introduction" ? nil : introduction), ("translation", translation),
-                                ("commentary", projected == "commentary" ? nil : commentary)] where !entry {
+            for (key, text) in [("introduction", projected == .introduction ? nil : introduction),
+                                ("translation", projected == .translation ? nil : translation),
+                                ("commentary", projected == .commentary ? nil : commentary)] where !entry {
                 if let text { Self.collectMediaIDs(inText: text, path: path.hasSuffix("/\(key)") ? path : "\(path)/\(key)", into: &namedMedia, olderReaderChecked: true) }
             }
             footnotes = notes(citedBy: [introduction, translation, commentary], path: path)
@@ -1959,7 +1975,7 @@ struct CommentaryUnitBuilder {
                     .filter { !$0.isEmpty }.joined(separator: " ").replacingOccurrences(of: "\0", with: " ")
                 : JSONSupport.plainText(footnotes),
             orderIndex: orderIndex,
-            blocksJSON: blocksJSON,
+            blocksJSON: body?.blocksJSON,
             declaredID: declaredID
         ))
         orderIndex += 1

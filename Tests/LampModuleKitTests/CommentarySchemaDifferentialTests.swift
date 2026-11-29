@@ -17,7 +17,7 @@ struct CommentarySchemaDifferentialTests {
         }
     }
 
-    private static func load(_ name: String) throws -> [String: Any] {
+    static func load(_ name: String) throws -> [String: Any] {
         let url = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Schemas").appendingPathComponent(name)
@@ -87,7 +87,7 @@ struct CommentarySchemaDifferentialTests {
 
     /// A source-tracked twin of the example: one passage built from its
     /// entries, one entry given as blocks.
-    private static func sourceTracked(_ example: [String: Any]) -> [String: Any] {
+    static func sourceTracked(_ example: [String: Any]) -> [String: Any] {
         var volume = example
         volume["extraction"] = ["sourceTracked": true]
         volume.removeValue(forKey: "frontMatter")

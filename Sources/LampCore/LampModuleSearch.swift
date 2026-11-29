@@ -1242,35 +1242,10 @@ enum LampModuleText {
         return plainText(from: value, decodingEncodedSpans: decodingEncodedSpans)
     }
 
-    /// A module keeps text set in a legacy font encoding as its source has it
-    /// ("oJ lo/gos" for ὁ λόγος) and gives each such span its Unicode reading,
-    /// as `data.unicode` beside a `data.sourceEncoding`. The span reads as that
-    /// Unicode. Offsets count Unicode scalars, and a span whose offsets do not
-    /// land on its own `text` is left as written.
+    /// A text's words with each span set in a legacy font encoding read as
+    /// its Unicode, by the one reading of such spans (`LampEncodedSpans`).
     static func decodingEncodedSpans(in text: String, annotations: [Any]) -> String {
-        let spans = annotations.compactMap { value -> (start: Int, end: Int, source: String, unicode: String)? in
-            guard let annotation = value as? [String: Any],
-                  let data = annotation["data"] as? [String: Any],
-                  data["sourceEncoding"] != nil,
-                  let unicode = stringValue(data["unicode"]), !unicode.isEmpty,
-                  let source = stringValue(annotation["text"]),
-                  let start = integerValue(annotation["start"]),
-                  let end = integerValue(annotation["end"]),
-                  start >= 0, end > start else { return nil }
-            return (start, end, source, unicode)
-        }
-        guard !spans.isEmpty else { return text }
-        var scalars = Array(text.unicodeScalars)
-        // From the end, so the spans before each one keep their offsets.
-        for span in spans.sorted(by: { $0.start > $1.start }) where span.end <= scalars.count {
-            var written = String.UnicodeScalarView()
-            written.append(contentsOf: scalars[span.start..<span.end])
-            guard String(written) == span.source else { continue }
-            scalars.replaceSubrange(span.start..<span.end, with: span.unicode.unicodeScalars)
-        }
-        var decoded = String.UnicodeScalarView()
-        decoded.append(contentsOf: scalars)
-        return String(decoded)
+        LampEncodedSpans.decodedText(text, annotations: annotations)
     }
 
     static func plainText(from value: Any?, decodingEncodedSpans: Bool = false) -> String? {
