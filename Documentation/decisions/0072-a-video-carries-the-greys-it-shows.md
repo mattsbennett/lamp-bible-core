@@ -112,6 +112,20 @@ shows, measured, and the size of the file measured.**
   light, a muted picture's wash of the ground), the same filter that draws
   the video. A clip streamed from YouTube or Vimeo plays untinted over its
   tinted poster, so its greys are untinted (`BackdropLook.movesTinted`).
+- **A range holds only where nothing is laid over the picture.** A cover
+  mixes with each colour in sRGB as written, and a saturated colour mixes
+  away from the grey of its own luminance, so the range's greys under a
+  cover don't bound what a frame becomes. Parchment's ink on a `#00C000`
+  backing over a loop of `#919191` and magenta was judged at 5.16:1 and
+  drew 4.16:1 on the magenta frame (Codex). Codex proposed reading the range
+  only under a scrim without colour, but a white veil does it too: black
+  words over a still of `#4C4C4C`, the grey pure blue measures, take a 30%
+  white veil, under which the blue frame reaches only about 3.8:1. So a
+  moving moment is judged over its range where the words need no cover,
+  and over every grey wherever one is laid (`treatment`, `contrast(of:in:…)`
+  and the survey alike). The range still does its work where it matters
+  most: white words over a dark loop, or dark over a pale one, with
+  nothing behind them.
 - **Only from 0 to 1.** A range a caller passes past 0 to 1, or not finite,
   is every grey, as no range is.
 - **Only the size is checked.** A file replaced by another of the same size

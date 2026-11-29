@@ -402,7 +402,7 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
     ) -> Double {
         guard let color = LampPresentationColor(hex: hex), let cover = LampPresentationColor(hex: scrim) else { return 0 }
         var sets = regions.map { cells(under: [$0]) }
-        if let tones { sets.append(greys(in: tones)) }
+        if let tones { sets.append(greys(in: opacity > 0 ? .any : tones)) }
         return sets.map { Self.contrast(of: color, over: $0, scrim: cover, opacity: opacity) }.min() ?? .infinity
     }
 
@@ -423,7 +423,9 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
             }
         }
         var sets = regions.map { laid(cells(under: [$0])) }
-        if let tones { sets.append(laid(greys(in: tones))) }
+        // A range holds only where nothing is laid over the picture.
+        let covered = opacity > 0 || layers.contains { $0.1 > 0 }
+        if let tones { sets.append(laid(greys(in: covered ? .any : tones))) }
         return sets.map { Self.contrast(of: color, over: $0, scrim: cover, opacity: opacity) }.min() ?? .infinity
     }
 
@@ -548,6 +550,16 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         if let tones, blockCount > 0 {
             blocks += Array(repeating: greys(in: tones), count: blockCount)
         }
+        // A range holds only where nothing is laid over the picture: a cover
+        // mixes with each colour in sRGB as written, and a saturated colour
+        // mixes away from the grey of its own luminance (pure blue under a
+        // white veil is darker than the grey it measures). So under any
+        // cover a moving moment is every grey (record 0072).
+        let everyGrey = tones.map { _ in greys(in: .any) }
+        func judged(_ index: Int, at opacity: Double) -> [Cell] {
+            guard index >= regions.count, opacity > 0, let everyGrey else { return blocks[index] }
+            return everyGrey
+        }
 
         struct Option {
             var ink: LampPresentationColor
@@ -562,7 +574,10 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         func option(
             _ ink: LampPresentationColor, _ inkHex: String, _ scrim: LampPresentationColor, _ scrimHex: String
         ) -> Option {
-            let each = blocks.map { Self.leastScrim(for: ink, over: $0, scrim: scrim) }
+            let each = blocks.indices.map { index in
+                Self.contrast(of: ink, over: blocks[index], scrim: scrim, opacity: 0) >= Self.targetContrast
+                    ? 0 : Self.leastScrim(for: ink, over: judged(index, at: 1), scrim: scrim)
+            }
             // A block's cover is laid at every moment, so it must read at
             // every one: at least the worst moment's own, and raised from
             // there until all of them do. A cover can lower the contrast of
@@ -574,15 +589,15 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
                 var opacity = moments.map { each[$0] }.max() ?? 0
                 guard moments.count > 1 else { return opacity }
                 while opacity < 1, moments.contains(where: {
-                    Self.contrast(of: ink, over: blocks[$0], scrim: scrim, opacity: opacity) < Self.targetContrast
+                    Self.contrast(of: ink, over: judged($0, at: opacity), scrim: scrim, opacity: opacity) < Self.targetContrast
                 }) {
                     opacity = min(((opacity * 100).rounded() + 1) / 100, 1)
                 }
                 return opacity
             }
             let drawn = blocks.indices.map { opacities[$0 % max(blockCount, 1)] }
-            let contrasts = zip(blocks, drawn).map { cells, opacity in
-                Self.contrast(of: ink, over: cells, scrim: scrim, opacity: opacity)
+            let contrasts = zip(blocks.indices, drawn).map { index, opacity in
+                Self.contrast(of: ink, over: judged(index, at: opacity), scrim: scrim, opacity: opacity)
             }
             return Option(
                 ink: ink,
@@ -635,10 +650,12 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         func drawnContrast(_ option: Option) -> Double {
             let most = drawnOpacities(option)
             let least = leastOpacities(option)
-            return blocks.enumerated().map { index, cells in
-                min(
-                    Self.contrast(of: option.ink, over: cells, scrim: option.scrim, opacity: most[index % max(most.count, 1)]),
-                    Self.contrast(of: option.ink, over: cells, scrim: option.scrim, opacity: least[index % max(least.count, 1)])
+            return blocks.indices.map { index in
+                let most = most[index % max(most.count, 1)]
+                let least = least[index % max(least.count, 1)]
+                return min(
+                    Self.contrast(of: option.ink, over: judged(index, at: most), scrim: option.scrim, opacity: most),
+                    Self.contrast(of: option.ink, over: judged(index, at: least), scrim: option.scrim, opacity: least)
                 )
             }.min() ?? .infinity
         }
@@ -664,8 +681,8 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
             guard let color = LampPresentationColor(hex: hex),
                   blocks.indices.contains(where: { index in
                       min(
-                          Self.contrast(of: color, over: blocks[index], scrim: chosen.scrim, opacity: drawn[index]),
-                          Self.contrast(of: color, over: blocks[index], scrim: chosen.scrim, opacity: drawnLeast[index])
+                          Self.contrast(of: color, over: judged(index, at: drawn[index]), scrim: chosen.scrim, opacity: drawn[index]),
+                          Self.contrast(of: color, over: judged(index, at: drawnLeast[index]), scrim: chosen.scrim, opacity: drawnLeast[index])
                       ) < Self.accentContrast
                   })
             else { return hex }

@@ -106,4 +106,52 @@ struct LampPresentationMovingTonesTests {
         #expect(backdrop.greys(in: .range(0...Double.infinity)) == Self.everyGrey)
         #expect(backdrop.greys(in: .range(-2...0.5)) == Self.everyGrey)
     }
+
+    /// Under a cover, a video's saturated frame mixes away from the grey of
+    /// its own luminance, so a range is set aside wherever one is laid
+    /// (Codex): Parchment's ink on a green backing over a loop of `#919191`
+    /// and magenta, and black words on a white veil over blue, whose still
+    /// is the grey blue measures. Each frame reads at the cover drawn.
+    @Test func aCoveredSaturatedFrameReads() throws {
+        let cases: [(theme: LampPresentationTheme, ink: String, scrim: String, still: String, frame: String)] = [
+            (.parchment, "#29221B", "#00C000", "#919191", "#FF00FF"),
+            (LampPresentationTheme(id: "veil", backgroundColor: "#FFFFFF", foregroundColor: "#000000", accentColor: "#000000"),
+             "#000000", "#FFFFFF", "#4C4C4C", "#0000FF"),
+        ]
+        for c in cases {
+            let still = try #require(LampPresentationColor(hex: c.still))
+            let frame = try #require(LampPresentationColor(hex: c.frame))
+            let range = try #require(LampPresentationVideoRange.measured(
+                darkest: min(still.luminance, frame.luminance), lightest: max(still.luminance, frame.luminance), bytes: 1
+            ).greys)
+            let treatment = LampPresentationBackdrop.uniform(still).treatment(
+                for: [CGRect(x: 0, y: 0, width: 1, height: 1)], theme: c.theme, tones: .range(range),
+                preferred: .init(ink: c.ink, scrim: c.scrim, form: .auto, floor: nil)
+            )
+            #expect(treatment.usedPreferred && treatment.drawnOpacity > 0, "\(c.frame): \(treatment.drawnOpacity)")
+            let ink = try #require(LampPresentationColor(hex: treatment.text))
+            let scrim = try #require(LampPresentationColor(hex: treatment.scrim))
+            let drawn = LampPresentationColor.contrast(ink, frame.under(scrim, opacity: treatment.drawnOpacity))
+            #expect(drawn >= LampPresentationBackdrop.targetContrast - 0.01, "\(c.frame) at \(treatment.drawnOpacity): \(drawn)")
+        }
+    }
+
+    /// The survey sets a range aside under a cover too: black words on a
+    /// white veil over a still of the grey blue measures need the cover
+    /// the blue frame does.
+    @Test func aSurveysCoverReadsOverASaturatedFrame() throws {
+        let theme = LampPresentationTheme(id: "veil", backgroundColor: "#FFFFFF", foregroundColor: "#000000", accentColor: "#000000")
+        let still = try #require(LampPresentationColor(hex: "#4C4C4C"))
+        let blue = LampPresentationColor(red: 0, green: 0, blue: 1)
+        let range = try #require(LampPresentationVideoRange.measured(
+            darkest: min(still.luminance, blue.luminance), lightest: max(still.luminance, blue.luminance), bytes: 1
+        ).greys)
+        let survey = LampPresentationBackdrop.uniform(still).survey(theme: theme, tones: .range(range))
+        let black = try #require(survey.inks.first { $0.ink == "#000000" })
+        let scrim = try #require(LampPresentationColor(hex: black.scrim))
+        let cover = try #require(black.cover.max())
+        #expect(LampPresentationColor.contrast(.init(red: 0, green: 0, blue: 0), blue.under(scrim, opacity: cover))
+            >= LampPresentationBackdrop.targetContrast - 0.01, "\(cover)")
+    }
 }
+

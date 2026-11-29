@@ -61,7 +61,8 @@ extension LampPresentationBackdrop {
     /// `moments` gives, for a part of the slide, the parts of the picture
     /// under it at each moment, as the canvas reads a drifting picture; each
     /// cell takes the worst. `tones` are the greys a video may show, each
-    /// judged alone (`greys(in:)`), as `treatment` judges them.
+    /// judged alone (`greys(in:)`), as `treatment` judges them: its range
+    /// where no cover is needed, every grey where one is.
     public func survey(
         theme: LampPresentationTheme,
         moments: (CGRect) -> [CGRect] = { [$0] },
@@ -91,8 +92,14 @@ extension LampPresentationBackdrop {
                 needs[index] = found
                 return found
             }
-            let moving = tones.map { greys(in: $0) }?
-                .map { Self.leastScrim(for: pair.ink, over: [$0], scrim: pair.scrim) }.max() ?? 0
+            // A range holds only with nothing laid over the picture: a cover
+            // is judged over every grey, as `treatment` judges it.
+            let moving: Double = tones.map { tones in
+                let clear = greys(in: tones).allSatisfy {
+                    Self.contrast(of: pair.ink, over: [$0], scrim: pair.scrim, opacity: 0) >= Self.targetContrast
+                }
+                return clear ? 0 : greys(in: .any).map { Self.leastScrim(for: pair.ink, over: [$0], scrim: pair.scrim) }.max() ?? 0
+            } ?? 0
             let cover = parts.map { indices in max(indices.map(need).max() ?? 0, moving) }
             return Survey.Ink(
                 ink: pair.inkHex,
