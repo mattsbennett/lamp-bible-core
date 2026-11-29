@@ -337,6 +337,12 @@ struct LampSlideSurfaceAgreementTests {
     /// what is drawn is what was judged, with room to spare.
     static let tolerance = 0.06
 
+    /// How far the drawn surface may read better than judged before it is
+    /// a disagreement: wider, since the sampler softens a picture by its own
+    /// blur and the canvas by SwiftUI's, which differ under fine detail by
+    /// about a tenth (`theSofteningNoOpAgrees`, an engraving with no cover).
+    static let surfaceTolerance = 0.16
+
     // MARK: - Tests
 
     /// The tolerance's basis: over pictures of one colour, nothing covered,
@@ -365,13 +371,47 @@ struct LampSlideSurfaceAgreementTests {
         #expect(abs(drawnUnder.contrast / mark.contrast - 1) < Self.tolerance / 3, "\(mark.contrast) \(drawnUnder)")
     }
 
+    /// The surface tolerance's basis: words needing no cover over an
+    /// engraving, softened by the sampler and drawn softened by the canvas,
+    /// agree within it, though not within the tight one.
+    @Test func theSofteningNoOpAgrees() throws {
+        let url = try #require(Self.pictureURLs[.engraved])
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
+            .init(kind: .image, assetPath: "Assets/p.png", altText: "P", placement: .background),
+            .init(id: "title", kind: .title, text: "Grace", frame: "f"),
+        ], composition: .init(frames: [.init(name: "f", x: 0.2, y: 0.2, width: 0.5, height: 0.4)]))
+        let (pixels, marks, _) = try Self.render(slide, picture: url)
+        let mark = try #require(marks.first { $0.kind == .words })
+        let drawnUnder = try #require(Self.drawnUnder(mark, in: pixels))
+        #expect(abs(drawnUnder.contrast / mark.contrast - 1) < Self.surfaceTolerance / 1.3, "\(mark.contrast) \(drawnUnder)")
+    }
+
     /// The disagreements today's code has, by case and mark: each a known
-    /// issue until it is fixed. None remain (record 0068): the 133 the
-    /// test first found closed with the blur under every shown word and
-    /// rule ring, a rule judged on and off a cover a reveal may move, the
-    /// credit judged on a frame's cover, and a laid-out slide judged at its
-    /// bands.
-    static let known: Set<String> = []
+    /// issue until it is fixed. The 133 the test first found closed (record
+    /// 0071) with the blur under every shown word and rule ring, a rule
+    /// judged on and off a cover a reveal may move, the credit judged on a
+    /// frame's cover, and a laid-out slide judged at its bands. Comparing in
+    /// both directions finds 11 more, each reading better than judged:
+    /// - **A frame's words over another frame's plate, 4.** Frames that
+    ///   overlap: the words were judged on the picture, under their own
+    ///   cover, and drawn on the neighbour's plate. Judging them so needs
+    ///   two covers composited under one mark, which is when the full
+    ///   surface model is due; both validators warn of the overlap.
+    /// - **A thin rule over the busy picture, 7.** Its ring, a few points
+    ///   wide, is judged on cells a hundred wide.
+    static let known: Set<String> = [
+        "busy frame auto rule step 0 | rule f/- [surface]",
+        "busy frame auto rule | rule f/- [surface]",
+        "busy frame auto.5 rule step 0 | rule f/- [surface]",
+        "busy frame auto.5 rule | rule f/- [surface]",
+        "busy frame plate rule step 0 | rule f/- [surface]",
+        "busy frame plate rule | rule f/- [surface]",
+        "busy named named-plate rule | rule f/- [surface]",
+        "busy overlap plate-frame | accent b/cite [surface]",
+        "busy overlap plate-frame | words b/more [surface]",
+        "calm overlap plate-frame | accent b/cite [surface]",
+        "engraved overlap plate-frame | accent b/cite [surface]",
+    ]
 
     @Test(arguments: cases)
     func whatIsDrawnUnderEachMarkIsWhatWasJudged(_ c: Case) throws {
@@ -397,13 +437,30 @@ struct LampSlideSurfaceAgreementTests {
             #expect(report?.ruleIsShort == rule.isShort, "\(c) | \(rule.key)")
             if rule.isShort { print("SURFACE-SHORT \(c) | \(rule.key) at \(rule.contrast)") }
         }
+        // Two assertions a mark. The contrast drawn is not short of the
+        // least it was judged at: the words read as well as Lamp said. And
+        // the surface drawn is the one judged, in both directions: a cover
+        // darker or lighter than judged, such as a neighbour's plate behind
+        // light words, is a disagreement even where it happens to read.
         var found: [Disagreement] = []
         for mark in shown {
             let drawn = try #require(Self.drawnUnder(mark, in: pixels), "\(c) | \(mark.key): nothing read under it")
-            guard drawn.contrast < mark.contrast * (1 - Self.tolerance) else { continue }
+            let low = mark.contrasts.min() ?? mark.contrast
+            let high = mark.contrasts.max() ?? mark.contrast
+            // A mark over a video is judged over every grey a frame could
+            // show, so the still drawn reads better by design: only short
+            // is asked of it.
+            let side: String? = if drawn.contrast < low * (1 - Self.tolerance) {
+                "short"
+            } else if !mark.overAnything, drawn.contrast > high * (1 + Self.surfaceTolerance) {
+                "surface"
+            } else {
+                nil
+            }
+            guard let side else { continue }
             found.append(Disagreement(
-                key: "\(c) | \(mark.key)",
-                assumed: (mark.contrast, Self.assumedColor(mark, over: backdrop)),
+                key: "\(c) | \(mark.key) [\(side)]",
+                assumed: (side == "short" ? low : high, Self.assumedColor(mark, over: backdrop)),
                 drawn: (drawn.contrast, "#" + drawn.color.hex), target: mark.target
             ))
         }

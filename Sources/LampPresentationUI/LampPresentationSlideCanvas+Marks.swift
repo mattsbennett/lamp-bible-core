@@ -35,7 +35,9 @@ struct LampSlideMark: CustomStringConvertible {
     var overAnything: Bool
     var isShown: Bool
     var ink: String
-    /// The least contrast `ink` keeps over its surfaces.
+    /// The contrast `ink` keeps on each of `surfaces`, in their order.
+    var contrasts: [Double]
+    /// The least of them.
     var contrast: Double
     var target: Double
 
@@ -64,7 +66,7 @@ extension LampPresentationSlideCanvas {
         picture: LampPresentationBackdrop?
     ) -> LampSlideMark {
         let overAnything = plan.background?.video != nil || plan.background?.clip != nil
-        func contrast(_ hex: String) -> Double {
+        func contrasts(_ hex: String) -> [Double] {
             surfaces.map { surface -> Double in
                 if let ground = surface.ground {
                     guard let ink = LampPresentationColor(hex: hex), let under = LampPresentationColor(hex: ground) else {
@@ -76,14 +78,18 @@ extension LampPresentationSlideCanvas {
                 return picture.contrast(
                     of: hex, in: surface.regions, scrim: scrim, opacity: surface.opacity, overAnything: overAnything
                 )
-            }.min() ?? .infinity
+            }
         }
         var seen = Set<String>()
-        let judged = candidates.filter { seen.insert($0.uppercased()).inserted }.map { ($0, contrast($0)) }
-        let chosen = judged.first { $0.1 >= target } ?? judged.max { $0.1 < $1.1 } ?? (candidates.first ?? "#000000", 0)
+        let judged = candidates.filter { seen.insert($0.uppercased()).inserted }.map { hex -> (String, [Double]) in
+            (hex, contrasts(hex))
+        }
+        func least(_ each: [Double]) -> Double { each.min() ?? .infinity }
+        let chosen = judged.first { least($0.1) >= target } ?? judged.max { least($0.1) < least($1.1) }
+            ?? (candidates.first ?? "#000000", [0])
         return LampSlideMark(
             kind: kind, frame: frame, blockID: blockID, rect: rect, surfaces: surfaces, overAnything: overAnything,
-            isShown: isShown, ink: chosen.0, contrast: chosen.1, target: target
+            isShown: isShown, ink: chosen.0, contrasts: chosen.1, contrast: least(chosen.1), target: target
         )
     }
 
