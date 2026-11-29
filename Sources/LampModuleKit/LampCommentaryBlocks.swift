@@ -137,11 +137,11 @@ enum LampCommentaryBlocks {
             // and search without a word. Judged by the walk itself: the
             // field taken away, the block's lines are unchanged. Listed by
             // hand, review found one more each time. Found by Codex.
-            var undrawn = undrawnFields(of: object, figures: .asParts, at: blockPath)
+            var undrawn = LampBookDrawnText.undrawnFields(of: object, figures: .asParts, at: blockPath)
             if block.type == "figure" {
                 for (childIndex, child) in ((object["children"] as? [Any]) ?? []).enumerated() {
                     if let child = child as? [String: Any] {
-                        undrawn += undrawnFields(of: child, figures: .asParts, at: "\(blockPath)/children/\(childIndex)")
+                        undrawn += LampBookDrawnText.undrawnFields(of: child, figures: .asParts, at: "\(blockPath)/children/\(childIndex)")
                     }
                 }
             }
@@ -246,39 +246,6 @@ enum LampCommentaryBlocks {
     private static func ids(in block: LampBookContentBlock, at path: String) -> [(String, String)] {
         [block.id.map { ("\(path)/id", $0) }].compactMap { $0 }
             + block.children.enumerated().flatMap { ids(in: $1, at: "\(path)/children/\($0)") }
-    }
-
-    /// The text fields of a block, as written, that its lines do not draw:
-    /// each taken away in turn, and the block laid out again by the walk.
-    /// A figure's children are checked as the walk reads them, by their parts.
-    private static func undrawnFields(
-        of object: [String: Any], figures: LampBookDrawnText.Figures, at path: String
-    ) -> [(String, String)] {
-        func lines(_ value: [String: Any]) -> [[LampBookDrawnText.Field]]? {
-            guard let data = try? JSONSerialization.data(withJSONObject: value),
-                  let block = try? JSONDecoder().decode(LampBookContentBlock.self, from: data)
-            else { return nil }
-            return LampBookDrawnText.lines(of: block, figures: figures)
-        }
-        guard let drawn = lines(object) else { return [] }
-        var undrawn: [(String, String)] = []
-        for key in ["content", "caption", "title", "subtitle", "notes", "items", "rows", "children", "legend"] {
-            guard let value = object[key], holdsSomething(value) else { continue }
-            var without = object
-            without.removeValue(forKey: key)
-            // A figure's children are blocks of their own, each checked; the
-            // figure draws them, so they are drawn.
-            if key == "children", JSONSupport.string(object["type"]) == "figure" { continue }
-            if lines(without) == drawn { undrawn.append(("\(path)/\(key)", key)) }
-        }
-        return undrawn
-    }
-
-    private static func holdsSomething(_ value: Any) -> Bool {
-        !(value is NSNull)
-            && (value as? String)?.isEmpty != true
-            && (value as? [Any])?.isEmpty != true
-            && (value as? [String: Any])?.isEmpty != true
     }
 
     /// Rule B1: a 2.3 text as an older commentary reader opens it,

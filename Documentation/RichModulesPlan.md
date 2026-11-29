@@ -728,11 +728,17 @@ and a search for a chart's words finds it in both modules.
    section's search text is its stored content as drawn.
    1. **Write a book figure's words into its stored content** (decision
       0068): `LampBookStoredContent`, called by the compiler and the
-      inspector; `figureText` removed. ESVSB-Library (322 figures, none
-      with a `content`, 139 with no picture) waits on it.
+      inspector; `figureText` removed. **Done** (8e69210). The converter
+      built ESVSB-Library on it: 0 warnings, 320 of 322 figures stored with
+      a `content` (the other 2 are pictures alone), every annotation kept,
+      and every figure title and caption found in search.
    2. Tell an author what a figure's projection leaves out: warnings, from
       `LampBookUnread.paths` and the undrawn-field check, which moves out
-      of `LampCommentaryBlocks` so both kinds share it.
+      of `LampCommentaryBlocks` into `LampBookDrawnText` so both kinds share
+      it. Figures only: a table's `caption` outside a figure, which the
+      converter writes 67 of and no reader draws, is not step 5's. Recorded
+      edge: a figure inside a figure is told of at its parent's `children`,
+      as `LampBookUnread` names a list that loses an entry.
    3. Read a section's plain text by the walk: `LampBookSection.content`
       (LampCore) drew a list as "bullet", an image as its `mediaId`, a
       figure as its `role`.

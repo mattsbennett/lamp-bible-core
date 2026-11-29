@@ -21,8 +21,12 @@ projection of its parts (`LampBookDrawnText.projection(of:figures: .asParts)`),
 annotations kept. A figure with no words stores no `content`. Every other
 block, and every other key of a figure, is stored as written, so no block
 moves and no reading position changes. The inspector judges the same stored
-blocks, and warns where an author's own `content` is replaced. Nothing is
-refused: every book that built before builds now.
+blocks, and warns where an author's own `content` is replaced. It also warns
+of what a figure holds that its projection leaves out: a key or value the
+model doesn't read (`LampBookUnread.paths`), and a field of the figure or a
+child that the walk doesn't draw (`LampBookDrawnText.undrawnFields`, the
+check a 2.3 commentary refuses by). Nothing is refused: every book that built
+before builds now.
 
 Rejected:
 

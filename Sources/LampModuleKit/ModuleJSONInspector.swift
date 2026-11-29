@@ -350,6 +350,42 @@ public struct ModuleJSONInspector: Sendable {
         Self.warnAboutDeadLinks(in: texts, path: path, containingKind: containingKind, issues: &issues)
     }
 
+    static let unreadInFigure = "Lamp reads nothing here, so it is left out of the figure: a field the block model has no place for, or a value it cannot read."
+
+    static func undrawnInFigure(_ key: String) -> String {
+        "No reader draws a \(key) here, so its words are not shown: put it where it is drawn (a figure's title, caption or notes)."
+    }
+
+    /// What a book's figure holds that no reader draws and its stored words
+    /// leave out (decision 0068): a key or value the model does not read,
+    /// and a field of the figure or a child that the walk does not draw,
+    /// such as a table's caption. Warned of, not refused: a book that built
+    /// before builds now. Judged by the model and the walk, as a commentary
+    /// refuses the same, not by a list. Its `content` is the compiler's.
+    static func warnAboutWhatAFigureLeavesOut(_ figure: [String: Any], path: String, issues: inout [ModuleValidationIssue]) {
+        var unread = LampBookUnread.paths(inBlock: figure, at: path)
+        var undrawn = LampBookDrawnText.undrawnFields(of: figure, figures: .asParts, at: path).filter { $0.1 != "content" }
+        for (index, child) in ((figure["children"] as? [Any]) ?? []).enumerated() {
+            guard let child = child as? [String: Any] else { continue }
+            let childPath = "\(path)/children/\(index)"
+            // Each child the figure keeps read on its own too: a list that
+            // loses an entry, a figure inside it, is named whole, and its
+            // other entries not compared. Found by Codex.
+            if LampBookContentBlock.figureChildTypes.contains(child["type"] as? String ?? "") {
+                unread += LampBookUnread.paths(inBlock: child, at: childPath).filter { !unread.contains($0) }
+            }
+            undrawn += LampBookDrawnText.undrawnFields(of: child, figures: .asParts, at: childPath)
+        }
+        for unreadPath in unread {
+            issues.append(.init(severity: .warning, path: unreadPath, message: unreadInFigure))
+        }
+        // A field whose value is unread is told so, not also told it is in
+        // a place no reader draws. Found by Codex.
+        for (undrawnPath, key) in undrawn where !unread.contains(undrawnPath) {
+            issues.append(.init(severity: .warning, path: undrawnPath, message: undrawnInFigure(key)))
+        }
+    }
+
     static func warnAboutDeadLinks(
         in texts: [LampBookAnnotatedText], path: String, containingKind: String,
         strictBounds: Bool = false, issues: inout [ModuleValidationIssue]
@@ -627,6 +663,7 @@ public struct ModuleJSONInspector: Sendable {
                                 object(child), path: "\(blockPath)/children/\(childIndex)", issues: &issues
                             )
                         }
+                        if let figure = object(block) { Self.warnAboutWhatAFigureLeavesOut(figure, path: blockPath, issues: &issues) }
                     }
                 }
                 if (content?.isEmpty ?? true) && (children?.isEmpty ?? true) {

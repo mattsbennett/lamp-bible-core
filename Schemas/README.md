@@ -1020,7 +1020,11 @@ search text. Search reads the stored `content` too. A figure's `content` is the 
 parts is replaced, and `lamp-module inspect` warns of it. A figure with no
 words, only pictures, is stored with no `content`, and today's readers show
 nothing for it. Every other block, and every other key of a figure, is stored
-as written.
+as written. `lamp-module inspect` warns of what a figure holds that no reader
+draws, and so its stored words leave out: a figure inside it, a key the block
+model doesn't read (an image's alternative text belongs on its `media` entry),
+and a field of the figure or a child that isn't drawn, such as a table's
+`caption`. These are warnings: the book still builds.
 
 ### In a compiled module
 

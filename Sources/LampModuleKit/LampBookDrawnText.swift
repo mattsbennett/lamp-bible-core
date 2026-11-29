@@ -296,4 +296,39 @@ public enum LampBookDrawnText {
             text: projected, annotations: annotations, footnoteReferences: references
         )
     }
+
+    /// The text fields of a block, as written, that its lines do not draw:
+    /// each taken away in turn, and the block laid out again by the walk.
+    /// A figure's children are checked as the walk reads them, by their parts.
+    /// One copy for a commentary, which refuses such a field, and a book,
+    /// whose figures are warned of (decision 0068).
+    static func undrawnFields(
+        of object: [String: Any], figures: LampBookDrawnText.Figures, at path: String
+    ) -> [(String, String)] {
+        func lines(_ value: [String: Any]) -> [[LampBookDrawnText.Field]]? {
+            guard let data = try? JSONSerialization.data(withJSONObject: value),
+                  let block = try? JSONDecoder().decode(LampBookContentBlock.self, from: data)
+            else { return nil }
+            return LampBookDrawnText.lines(of: block, figures: figures)
+        }
+        guard let drawn = lines(object) else { return [] }
+        var undrawn: [(String, String)] = []
+        for key in ["content", "caption", "title", "subtitle", "notes", "items", "rows", "children", "legend"] {
+            guard let value = object[key], holdsSomething(value) else { continue }
+            var without = object
+            without.removeValue(forKey: key)
+            // A figure's children are blocks of their own, each checked; the
+            // figure draws them, so they are drawn.
+            if key == "children", JSONSupport.string(object["type"]) == "figure" { continue }
+            if lines(without) == drawn { undrawn.append(("\(path)/\(key)", key)) }
+        }
+        return undrawn
+    }
+
+    private static func holdsSomething(_ value: Any) -> Bool {
+        !(value is NSNull)
+            && (value as? String)?.isEmpty != true
+            && (value as? [Any])?.isEmpty != true
+            && (value as? [String: Any])?.isEmpty != true
+    }
 }

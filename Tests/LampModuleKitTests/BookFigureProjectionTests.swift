@@ -12,7 +12,8 @@ struct BookFigureProjectionTests {
     static let book = #"""
     {
       "meta": {"schemaVersion": "1.0", "id": "figure_book", "type": "book", "title": "Figures", "language": "en"},
-      "media": [{"id": "m1", "type": "image", "filename": "m1.png", "mimeType": "image/png"}],
+      "media": [{"id": "m1", "type": "image", "filename": "m1.png", "mimeType": "image/png", "alt": "Altword"},
+                {"id": "m2", "type": "image", "filename": "m2.png", "mimeType": "image/png", "alt": "Onlyalt"}],
       "sections": [{
         "id": "maps", "type": "chapter", "title": "Maps",
         "content": [
@@ -21,7 +22,7 @@ struct BookFigureProjectionTests {
            "title": "Titleword of Nations", "subtitle": "Subtitleword era",
            "caption": {"text": "Captionword over all", "annotations": [{"type": "smallcaps", "start": 0, "end": 11}]},
            "children": [
-             {"type": "image", "mediaId": "m1", "alt": "Altword"},
+             {"type": "image", "mediaId": "m1"},
              {"type": "heading", "level": 3, "content": {"text": "Headingword"}},
              {"type": "paragraph", "content": {"text": "Paragraphword", "annotations": [{"type": "media", "start": 0, "end": 0, "data": {"mediaId": "m1", "mediaType": "image"}}]}},
              {"type": "list", "items": [{"content": {"text": "Listword"}}]},
@@ -36,7 +37,7 @@ struct BookFigureProjectionTests {
            ],
            "notes": [{"text": "Noteword"}],
            "legend": [{"label": "g", "title": "Legendword"}]},
-          {"type": "figure", "id": "pictures", "role": "map", "children": [{"type": "image", "mediaId": "m1", "alt": "Onlyalt"}]},
+          {"type": "figure", "id": "pictures", "role": "map", "children": [{"type": "image", "mediaId": "m2"}]},
           {"type": "paragraph", "content": {"text": "After the figure."}}
         ]
       }]
@@ -182,6 +183,10 @@ struct BookFigureProjectionTests {
         // offsets cover other letters, is told of too. Found by Codex.
         let composed = LampBookStoredContent.blocks([["type": "figure", "children": [["type": "paragraph", "content": ["text": "\u{e9}ab"]]], "content": ["text": "e\u{301}ab"]]])
         #expect(composed.findings == [.init(index: 0, message: LampBookStoredContent.replacedContent)])
+        // A content of its own whose words match but which holds a key no
+        // text reads is told of: the key is lost. Found by Codex.
+        let extra = LampBookStoredContent.blocks([["type": "figure", "title": "Map", "children": [], "content": ["text": "Map", "sourceText": "Original"]]])
+        #expect(extra.findings == [.init(index: 0, message: LampBookStoredContent.replacedContent)])
         // A figure with a malformed target stored, then stored again, is
         // told of nothing: what is kept is what was. Found by Codex.
         let target = LampBookStoredContent.blocks([["type": "figure", "children": [["type": "paragraph", "content": ["text": "See", "annotations": [["type": "link", "start": 0, "end": 3, "data": ["target": 7]]]]]]]])
@@ -199,6 +204,47 @@ struct BookFigureProjectionTests {
         let issues = try ModuleJSONInspector().inspect(Data(volume.utf8)).issues
         #expect(issues.contains { $0.severity == .warning && $0.path == "/sections/0/content/0" && $0.message == LampBookStoredContent.replacedContent }, "\(issues)")
         #expect(!issues.contains { $0.severity == .error }, "\(issues)")
+    }
+
+    /// What a figure holds that no reader draws, and its stored words leave
+    /// out, is warned of where it is written: a figure inside it, a table's
+    /// caption, a picture's title, a key the model does not read. A figure
+    /// whose every part is drawn is warned of nothing. Nothing is refused.
+    @Test func whatAFigureLeavesOutIsWarnedOf() throws {
+        func inspected(_ figure: String) throws -> [ModuleValidationIssue] {
+            let volume = #"{"meta": {"schemaVersion": "1.0", "id": "b", "type": "book", "title": "B", "language": "en"}, "media": [{"id": "m1", "type": "image", "filename": "m1.png", "mimeType": "image/png"}], "sections": [{"id": "s", "type": "chapter", "title": "S", "content": [FIGURE]}]}"#
+            return try ModuleJSONInspector().inspect(Data(volume.replacingOccurrences(of: "FIGURE", with: figure).utf8)).issues
+        }
+        let leaky = try inspected(#"""
+        {"type": "figure", "title": "Kept", "shading": "grey", "children": [
+          {"type": "figure", "children": [{"type": "paragraph", "content": {"text": "Inner"}}]},
+          {"type": "table", "columnCount": 1, "caption": "Table caption", "rows": [{"cells": [{"column": 0, "content": {"text": "Cell"}}]}]},
+          {"type": "image", "mediaId": "m1", "title": "Picture title"}
+        ]}
+        """#)
+        let told = Set(leaky.filter { $0.message == ModuleJSONInspector.unreadInFigure || $0.message.hasPrefix("No reader draws") }.map(\.path))
+        #expect(told == [
+            // A figure inside one is no child the model keeps: told of at
+            // the list that loses it, as an unread entry always is.
+            "/sections/0/content/0/shading", "/sections/0/content/0/children",
+            "/sections/0/content/0/children/1/caption", "/sections/0/content/0/children/2/title",
+        ], "\(leaky)")
+        #expect(!leaky.contains { $0.severity == .error }, "\(leaky)")
+        // A kept child's unread key is told though a figure inside the same
+        // figure is dropped; a title of no text is told once, as unread.
+        // Found by Codex.
+        let both = try inspected(#"""
+        {"type": "figure", "title": 123, "children": [
+          {"type": "figure", "children": []},
+          {"type": "image", "mediaId": "m1", "alt": "Not here"}
+        ]}
+        """#)
+        let bothTold = both.filter { $0.message == ModuleJSONInspector.unreadInFigure || $0.message.hasPrefix("No reader draws") }
+        #expect(Set(bothTold.map(\.path)) == ["/sections/0/content/0/title", "/sections/0/content/0/children", "/sections/0/content/0/children/1/alt"], "\(both)")
+        #expect(bothTold.filter { $0.path == "/sections/0/content/0/title" }.count == 1, "\(both)")
+        let source = try Self.source()
+        let clean = try inspected(String(decoding: JSONSerialization.data(withJSONObject: source[1]), as: UTF8.self))
+        #expect(!clean.contains { $0.message == ModuleJSONInspector.unreadInFigure || $0.message.hasPrefix("No reader draws") }, "\(clean)")
     }
 
     /// A book with no figure is stored as it was: every block as written,

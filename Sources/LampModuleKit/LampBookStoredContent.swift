@@ -57,7 +57,10 @@ enum LampBookStoredContent {
             let encoded = words.flatMap { try? Self.encoder.encode($0) }
             if let given, !(given is NSNull) {
                 let read = Self.annotatedText(given).flatMap { try? Self.encoder.encode($0) }
-                if read == nil || read != encoded {
+                // And one holding a key no text reads, which is lost with it
+                // though its words match. Found by Codex.
+                let unread = !LampBookUnread.paths(in: given, as: LampBookAnnotatedText.self).isEmpty
+                if read == nil || read != encoded || unread {
                     findings.append(Finding(index: index, message: replacedContent))
                 }
             }
