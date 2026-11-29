@@ -1,0 +1,117 @@
+import Foundation
+import Testing
+@testable import LampCore
+
+/// A video's tones (record 0072): its range read leniently and written only
+/// where given, what a moving picture may show, and what the validator says.
+struct LampPresentationVideoRangeTests {
+    private static func block(_ json: String) throws -> LampPresentationBlock {
+        try JSONDecoder().decode(LampPresentationBlock.self, from: Data(json.utf8))
+    }
+
+    private static let picture = #"{"id":"p","kind":"image","text":"","assetPath":"Assets/still.jpg","altText":"Sea","video":"Assets/sea.mp4""#
+
+    @Test func aRangeIsReadLenientlyAndWrittenOnlyWhereGiven() throws {
+        let read = try Self.block(Self.picture + #","videoRange":{"low":0.2,"high":0.6,"bytes":1234,"later":true}}"#)
+        #expect(read.videoRange == .init(low: 0.2, high: 0.6, bytes: 1234))
+        #expect(read.videoRange?.greys == 0.2...0.6)
+        for shape in ["5", "\"dim\"", "[0.2,0.6]"] {
+            let odd = try Self.block(Self.picture + #","videoRange":"# + shape + "}")
+            #expect(odd.videoRange == nil && odd.$videoRange.isUnreadable, "\(shape)")
+        }
+        let fields = try Self.block(Self.picture + #","videoRange":{"low":"dark","high":true,"bytes":1.5}}"#)
+        #expect(fields.videoRange?.unreadable == ["low", "high", "bytes"])
+        #expect(fields.videoRange?.greys == nil)
+        // No range, no key.
+        let none = try Self.block(Self.picture + "}")
+        #expect(!String(decoding: try JSONEncoder().encode(none), as: UTF8.self).contains("videoRange"))
+        #expect(String(decoding: try JSONEncoder().encode(read), as: UTF8.self).contains(#""bytes":1234"#))
+    }
+
+    @Test func aMovingPicturesTonesFollowWhatItPlays() {
+        let range = LampPresentationVideoRange(low: 0.2, high: 0.6, bytes: 100)
+        var loop = LampPresentationBlock(kind: .image, assetPath: "Assets/s.jpg", video: "Assets/sea.mp4", videoRange: range)
+        #expect(loop.movingFile == "Assets/sea.mp4")
+        #expect(loop.movingTones == .range(0.2...0.6))
+        #expect(loop.movingTones(fileBytes: 100) == .range(0.2...0.6))
+        // A file of another size, or one not known, isn't the one measured.
+        #expect(loop.movingTones(fileBytes: 101) == .any)
+        #expect(loop.movingTones(fileBytes: nil) == .any)
+        loop.videoRange = nil
+        #expect(loop.movingTones == .any)
+        let file = LampPresentationBlock(kind: .image, assetPath: "Assets/s.jpg", clip: .init(source: "Assets/clip.mp4"), videoRange: range)
+        #expect(file.movingFile == "Assets/clip.mp4" && file.movingTones == .range(0.2...0.6))
+        let streamed = LampPresentationBlock(kind: .image, assetPath: "Assets/s.jpg", clip: .init(source: "https://youtu.be/dQw4w9WgXcQ"), videoRange: range)
+        #expect(streamed.movingFile == nil && streamed.movingTones == .any)
+        #expect(LampPresentationBlock(kind: .image, assetPath: "Assets/s.jpg").movingTones == nil)
+    }
+
+    @Test func theValidatorWarnsOfARangeItCantUse() throws {
+        func said(_ block: LampPresentationBlock) -> [LampPresentationDeckIssue] {
+            LampPresentationDeckValidator.validate(LampPresentationDeck(title: "D", slides: [
+                .init(layout: .image, blocks: [block]),
+            ])).filter { $0.path == "slides[0].blocks[0].videoRange" }
+        }
+        func loop(_ range: LampPresentationVideoRange?) -> LampPresentationBlock {
+            .init(kind: .image, assetPath: "Assets/s.jpg", altText: "Sea", video: "Assets/sea.mp4", videoRange: range)
+        }
+        #expect(said(loop(.init(low: 0.2, high: 0.6, bytes: 10))).isEmpty)
+        #expect(said(loop(.init(low: 0.7, high: 0.6, bytes: 10))).count == 1)
+        #expect(said(loop(.init(low: -0.1, high: 0.6, bytes: 10))).count == 1)
+        #expect(said(loop(.init(low: 0.2, high: 1.2, bytes: 10))).count == 1)
+        #expect(said(loop(.init(low: 0.2, high: 0.6, bytes: nil))).count == 1)
+        var still = loop(.init(low: 0.2, high: 0.6, bytes: 10))
+        still.video = nil
+        #expect(said(still).first?.message.contains("plays no file") == true)
+        let odd = try Self.block(Self.picture + #","videoRange":[1]}"#)
+        #expect(said(odd).count == 1)
+        #expect(LampPresentationDeckValidator.validate(LampPresentationDeck(title: "D", slides: [.init(layout: .image, blocks: [odd])]))
+            .allSatisfy { $0.severity == .warning || !$0.path.contains("videoRange") })
+        // A range measured from a file of another size.
+        let stale = LampPresentationDeckValidator.validate(
+            LampPresentationDeck(title: "D", slides: [.init(layout: .image, blocks: [loop(.init(low: 0.2, high: 0.6, bytes: 10))])]),
+            assetExists: { _ in true },
+            videoFacts: { _ in .init(byteCount: 11, videoCodec: "hvc1") }
+        )
+        #expect(stale.contains { $0.path == "slides[0].blocks[0].videoRange" && $0.message.contains("has changed since") })
+        let fresh = LampPresentationDeckValidator.validate(
+            LampPresentationDeck(title: "D", slides: [.init(layout: .image, blocks: [loop(.init(low: 0.2, high: 0.6, bytes: 10))])]),
+            assetExists: { _ in true },
+            videoFacts: { _ in .init(byteCount: 10, videoCodec: "hvc1") }
+        )
+        #expect(!fresh.contains { $0.path.hasSuffix("videoRange") })
+    }
+
+    /// Today's shipped phone reads a block with these shapes and nothing
+    /// more; frozen here so the range can't stop a deck opening there.
+    private struct ShippedBlock: Decodable {
+        var id: String
+        var kind: LampPresentationBlockKind
+        var text: String
+        var assetPath: String?
+        var video: String?
+        var placement: LampPresentationImagePlacement?
+    }
+
+    @Test func aPhoneThatKnowsNoRangeStillReadsThePicture() throws {
+        let block = LampPresentationBlock(
+            kind: .image, assetPath: "Assets/s.jpg", altText: "Sea", placement: .background, video: "Assets/sea.mp4",
+            videoRange: .init(low: 0.2, high: 0.6, bytes: 10)
+        )
+        let data = try JSONEncoder().encode(block)
+        let shipped = try JSONDecoder().decode(ShippedBlock.self, from: data)
+        #expect(shipped.video == "Assets/sea.mp4" && shipped.placement == .background)
+        #expect(try JSONDecoder().decode(LampPresentationBlock.self, from: data) == block)
+    }
+
+    /// The widening step, and a grey read back from its luminance.
+    @Test func aMeasuredRangeIsWidenedAStep() {
+        let grey = 0.4
+        let luminance = LampPresentationColor(red: grey, green: grey, blue: grey).luminance
+        #expect(abs(LampPresentationVideoRange.grey(ofLuminance: luminance) - grey) < 0.000_1)
+        let range = LampPresentationVideoRange.measured(darkest: luminance, lightest: luminance, bytes: 5)
+        #expect(abs((range.low ?? 0) - (grey - LampPresentationVideoRange.greyStep)) < 0.002)
+        #expect(abs((range.high ?? 0) - (grey + LampPresentationVideoRange.greyStep)) < 0.002)
+        #expect(LampPresentationVideoRange.measured(darkest: 0, lightest: 1, bytes: 5).greys == 0...1)
+    }
+}

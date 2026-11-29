@@ -461,6 +461,11 @@ public struct LampPresentationBlock: Codable, Equatable, Identifiable, Sendable 
     /// see `LampPresentationComposition`. Absent means the frame of the
     /// block before it.
     @LampPresentationFrameName public var frame: String?
+    /// The greys this picture's loop or file clip shows, measured from its
+    /// frames, and the size of the file measured; see
+    /// `LampPresentationVideoRange`. Absent, or not of the shape Lamp knows,
+    /// means a moving picture may show anything (record 0072).
+    @LampPresentationLenient public var videoRange: LampPresentationVideoRange?
 
     public init(
         id: String = UUID().uuidString.lowercased(),
@@ -483,7 +488,8 @@ public struct LampPresentationBlock: Codable, Equatable, Identifiable, Sendable 
         figure: LampPresentationFigure? = nil,
         zoom: LampPresentationTimelineZoom? = nil,
         map: LampPresentationMapOptions? = nil,
-        frame: String? = nil
+        frame: String? = nil,
+        videoRange: LampPresentationVideoRange? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -506,6 +512,7 @@ public struct LampPresentationBlock: Codable, Equatable, Identifiable, Sendable 
         self.zoom = zoom
         self.map = map
         self.frame = frame
+        self.videoRange = videoRange
     }
 
     /// An image that fills the slide behind everything else.
@@ -874,6 +881,11 @@ public enum LampPresentationDeckValidator {
                 if block.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     issue(.error, "\(blockPath).id", "A content block ID is required.")
                 }
+                // A video's tones (record 0072): never an error, since the
+                // words are then judged against every grey, as before.
+                if let message = Self.videoRangeIssue(block) {
+                    issue(.warning, "\(blockPath).videoRange", message)
+                }
                 if let focus = block.focus {
                     if !focus.isValid {
                         issue(.error, "\(blockPath).focus", "A focus's x and y each run from 0 to 1.")
@@ -1164,6 +1176,30 @@ public enum LampPresentationDeckValidator {
             }
         }
         return issues
+    }
+
+    /// What is wrong with a block's `videoRange`, read without its file:
+    /// one Lamp can't read, out of order or past 0 to 1, naming no bytes, or
+    /// on a picture that plays no file (record 0072).
+    static func videoRangeIssue(_ block: LampPresentationBlock) -> String? {
+        let fallback = "so the words over it are judged against every grey."
+        if block.$videoRange.isUnreadable {
+            return "A videoRange is an object of low, high and bytes; this one isn't, \(fallback)"
+        }
+        guard let range = block.videoRange else { return nil }
+        if !range.unreadable.isEmpty || range.low == nil || range.high == nil || range.bytes == nil {
+            return "A videoRange gives its low and high grey, each a number from 0 to 1, and the bytes of the "
+                + "file measured; this one lacks one, \(fallback)"
+        }
+        if range.greys == nil {
+            return "A videoRange's low and high run from 0 to 1, low no higher than high; this one doesn't, "
+                + fallback
+        }
+        if block.movingFile == nil {
+            return "This block plays no file, a loop or a clip in the deck's folder, so its videoRange is never "
+                + "used. Remove it."
+        }
+        return nil
     }
 
     static let unreadableTypeMessage = "Type is an object of heading, body and citation, and a scale; "
@@ -1631,6 +1667,18 @@ public enum LampPresentationDeckValidator {
                         message: leftOut(block, video, what: "shows it still")
                             ?? "No file at '\(video)'. The picture is shown still "
                                 + "until the video is delivered beside the deck."
+                    ))
+                }
+                // A range measured from another file than the one there now.
+                if let range = block.videoRange, range.greys != nil, let bytes = range.bytes,
+                   let file = block.movingFile, isSafeAssetPath(file), assetExists(file),
+                   let facts = videoFacts(file), facts.byteCount != bytes {
+                    issues.append(.init(
+                        severity: .warning,
+                        path: "slides[\(slideIndex)].blocks[\(blockIndex)].videoRange",
+                        message: "This range was measured from a file of \(bytes) bytes, and '\(file)' is "
+                            + "\(facts.byteCount): it has changed since, so the words are judged against every grey. "
+                            + "Measure it again with prepare_video or render_animation, or remove videoRange."
                     ))
                 }
                 let named: [(field: String, path: String?, limit: Int64, use: String)] = [

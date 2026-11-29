@@ -20,10 +20,14 @@ enum LampPresentationBackdropSampler {
     /// noisy pixel does not count as a highlight.
     static let samplesPerCell = 3
 
+    /// `whole` reads every part of the picture, squeezed to the slide's
+    /// shape, rather than the part a slide shows: for a video's range,
+    /// which holds for any crop of it (record 0072).
     static func backdrop(
         from image: CGImage,
         aspectRatio: LampPresentationAspectRatio,
-        focus: LampPresentationFocus? = nil
+        focus: LampPresentationFocus? = nil,
+        whole: Bool = false
     ) -> LampPresentationBackdrop? {
         let columns = aspectRatio == .widescreen
             ? widescreenColumns
@@ -32,11 +36,13 @@ enum LampPresentationBackdropSampler {
         let height = rows * samplesPerCell
 
         // The part of the picture the slide shows, measured from its top.
-        let shown = LampPresentationFocus.shown(
-            in: CGSize(width: image.width, height: image.height),
-            frameRatio: aspectRatio.ratio,
-            focus: focus
-        )
+        let shown = whole
+            ? CGRect(x: 0, y: 0, width: image.width, height: image.height)
+            : LampPresentationFocus.shown(
+                in: CGSize(width: image.width, height: image.height),
+                frameRatio: aspectRatio.ratio,
+                focus: focus
+            )
 
         let bytesPerRow = width * 4
         var pixels = [UInt8](repeating: 0, count: height * bytesPerRow)
