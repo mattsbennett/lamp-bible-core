@@ -646,7 +646,6 @@ public enum LampWritingImport {
 
     // MARK: - Checks on the text
 
-    private static let lampLink = try! NSRegularExpression(pattern: #"\]\((lampbible://[^)\s]+)\)"#)
     private static let libraryMediaLink = try! NSRegularExpression(
         pattern: #"\]\((lamp-media://[^)\s]*)\)"#
     )
@@ -654,6 +653,46 @@ public enum LampWritingImport {
         pattern: #"</?([a-zA-Z][a-zA-Z0-9]*)(?:\s[^<>]*)?/?>"#
     )
     private static let footnoteMarker = try! NSRegularExpression(pattern: #"\[\^([^\]\s]+)\](?!:)"#)
+
+    /// The Lamp links a reader of `content` can tap, as that reader holds
+    /// them, each once by its bytes, in reading order: read by core's one
+    /// reader (`LampProse`), not by a capture of the Markdown. A capture was
+    /// a reading of its own: it refused a link a reader opens (`&amp;`
+    /// before `sv`, a `)` in a value) and passed one a reader follows
+    /// (titled, reference-style). As `String`s, two spellings of one name
+    /// were one, and the second, which the route refuses, went unread
+    /// (found by Codex), so each is told apart by its bytes.
+    static func lampLinks(drawnIn content: String) -> [URL] {
+        var seen = Set<[UInt8]>()
+        return LampProse.links(in: LampProse.blocks(content, options: .writing))
+            .filter { LampApplicationLink.isLampLink($0) && seen.insert(Array($0.absoluteString.utf8)).inserted }
+    }
+
+    /// Why a Lamp link a reader can tap is refused, if it is: the route
+    /// opens no place from it, or it names a verse the Bible does not have.
+    static func linkProblem(_ url: URL) -> String? {
+        let link = url.absoluteString
+        guard let parsed = LampApplicationLink(url: url) else {
+            return "\(link) is not a link Lamp can open."
+        }
+        let references: [Int]
+        switch parsed {
+        case .verse(let reference, let end, _), .reading(let reference, let end, _):
+            references = [reference] + (end.map { [$0] } ?? [])
+        case .reader(let reference, _):
+            references = reference.map { [$0] } ?? []
+        case .commentaryPassage(_, let reference, let end, _, _, _):
+            // A note on a passage the Bible has, as a verse link is
+            // checked. Found by Codex.
+            references = [reference] + (end.map { [$0] } ?? [])
+        default:
+            references = []
+        }
+        if let bad = references.first(where: { !isCanonicalVerse($0) }) {
+            return "\(link) names \(bad), which is not a verse in the Bible."
+        }
+        return nil
+    }
 
     static func check(_ candidate: inout Candidate) {
         guard let writing = candidate.writing else { return }
@@ -665,32 +704,10 @@ public enum LampWritingImport {
             }
         }
 
-        // Each once, by its bytes: as `String`s, two spellings of one name
-        // were one, and the second, which the route refuses, went unread.
-        // Found by Codex. Which links a reader follows — entities, a `)` in a
-        // value, a footnote's continuation — is `RichModulesPlan.md` step 6a.
-        var seen = Set<[UInt8]>()
-        for link in captures(lampLink).sorted() where seen.insert(Array(link.utf8)).inserted {
-            guard let url = URL(string: link), let parsed = LampApplicationLink(url: url) else {
-                candidate.errors.append("\(link) is not a link Lamp can open.")
-                continue
-            }
-            let references: [Int]
-            switch parsed {
-            case .verse(let reference, let end, _), .reading(let reference, let end, _):
-                references = [reference] + (end.map { [$0] } ?? [])
-            case .reader(let reference, _):
-                references = reference.map { [$0] } ?? []
-            case .commentaryPassage(_, let reference, let end, _, _, _):
-                // A note on a passage the Bible has, as a verse link is
-                // checked. Found by Codex.
-                references = [reference] + (end.map { [$0] } ?? [])
-            default:
-                references = []
-            }
-            if let bad = references.first(where: { !isCanonicalVerse($0) }) {
-                candidate.errors.append("\(link) names \(bad), which is not a verse in the Bible.")
-            }
+        // The links its reader draws, each checked once by its bytes, in
+        // reading order (decision 0073).
+        for url in lampLinks(drawnIn: writing.content) {
+            if let problem = linkProblem(url) { candidate.errors.append(problem) }
         }
         let libraryMedia = Set(captures(libraryMediaLink)).sorted()
         if !libraryMedia.isEmpty {

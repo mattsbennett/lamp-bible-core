@@ -30,6 +30,12 @@ public enum LampApplicationLink: Equatable, Sendable {
     case moduleFile(URL)
     case dataFile(URL)
 
+    /// Whether `url` is one of Lamp's own links, which `init?(url:)` reads:
+    /// the scheme it reads, and the one copy of that test.
+    public static func isLampLink(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == "lampbible"
+    }
+
     public init?(
         url: URL,
         bookNumberForOSIS: (String) -> Int? = Self.canonicalBookNumber
@@ -42,7 +48,7 @@ public enum LampApplicationLink: Equatable, Sendable {
             }
             return
         }
-        guard url.scheme?.lowercased() == "lampbible",
+        guard Self.isLampLink(url),
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let route = (url.host?.isEmpty == false
                   ? url.host : url.pathComponents.dropFirst().first)?.lowercased() else {
@@ -108,13 +114,20 @@ public enum LampApplicationLink: Equatable, Sendable {
                   let verseRange = Range(match.range(at: 3), in: compact),
                   let book = bookNumberForOSIS(String(compact[osisRange])),
                   let chapter = Int(compact[chapterRange]),
-                  let verse = Int(compact[verseRange]) else { return nil }
+                  let verse = Int(compact[verseRange]),
+                  // A chapter and verse a BBCCCVVV can hold: past it, the
+                  // reference overflowed and the reader trapped, or named
+                  // another verse. Found by Codex.
+                  (0...999).contains(chapter), (0...999).contains(verse) else { return nil }
             let reference = book * 1_000_000 + chapter * 1_000 + verse
             var endReference: Int?
             if match.range(at: 4).location != NSNotFound,
-               let endRange = Range(match.range(at: 4), in: compact),
-               let endVerse = Int(compact[endRange]), endVerse > verse {
-                endReference = book * 1_000_000 + chapter * 1_000 + endVerse
+               let endRange = Range(match.range(at: 4), in: compact) {
+                // An end no BBCCCVVV holds is no range, and so no link:
+                // dropped, the link opened its first verse alone. Found by
+                // Codex.
+                guard let endVerse = Int(compact[endRange]), endVerse <= 999 else { return nil }
+                if endVerse > verse { endReference = book * 1_000_000 + chapter * 1_000 + endVerse }
             }
             self = .verse(
                 reference: reference, endReference: endReference,

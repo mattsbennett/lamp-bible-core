@@ -3,7 +3,7 @@
 Status: **Proposed; the schema signed off by the owner on 2026-11-26.**
 Revised once (below) for the owner's decisions and the converter's
 measurements. Steps 1 to 5 of the commentary track's order of work are in the
-code (step 5 on 2026-11-28); 6a, 6, 7 and 8 are not yet.
+code (step 5 on 2026-11-28); 6a is under way, and 6, 7 and 8 are not yet.
 Planned 2026-11-26 (Fable), every load-bearing claim checked
 against the code before this was written (see "Verified").
 
@@ -463,13 +463,11 @@ and a search for a chart's words finds it in both modules.
    selector. Both read the query as written and decode it themselves: a
    name or value that does not decode is wrong, where Foundation's reading
    made it no name or no value. A writing import checks a note's passage as
-   it checks a verse link's, on the links it has always captured —
-   `](lampbible://…)` up to the first `)` or space, outside fenced code —
-   each checked once by its bytes. (A walk of the Markdown parser's links
+   it checks a verse link's. (It did so on the links it captured, until
+   step 6a took them from the reader. A walk of the Markdown parser's links
    was tried for three reviews and taken back out: it was a third reading,
    neither the capture nor the reader's, and lost a footnote continuation's
-   verse link the capture caught. Which links a reader follows is step
-   6a.) Three reviews in turn
+   verse link the capture caught.) Three reviews in turn
    found a route reading its own way; a test now gives the same fields as
    a URL and as a target, of both kinds, and expects the same place. No book link was
    written anywhere before `placeURL`, so the book route lost nothing by
@@ -759,22 +757,37 @@ and a search for a chart's words finds it in both modules.
    The Python bundler copies `content_json` and `search_text` per section
    from a book core built, and refuses a book with a figure until then.
 6a. **Before step 6, its own commit and review:** a writing import checks
-   the links the reader draws, by asking the reader — every link URL in
-   `LampProse.blocks(content, options: .writing)`, footnote blocks
-   included, filtered by scheme — held by a differential test: the set the
-   import checks is the set of link URLs in the drawn blocks. Step 6 is
-   where `ev`, `unit` and `anchor` first select anything, so where an
-   unchecked one first matters. Cases to start from: `&amp;` before an
-   optional field (unread, so passed) and before `sv` (refused, though a
-   reader opens it); a `)` in a value; `URL(string:)` repairing `%2` to
-   `%252`, as the readers' own construction does (`LampProse.swift`, the
-   phone's `DevotionalBlockRenderer.swift`), so refusing it needs a string
-   entry point; `lampbible:/` with one slash; titled, auto- and
-   reference-style links; a link in inline code. Settle first whether the
-   phone's writing view draws from `LampProse` (the Mac's
-   `DevotionalContentView` and the phone's `NoteMarkdownRenderer` do; its
-   `DevotionalBlockRenderer` parses link strings itself): if not, this does
-   not end the question.
+   the links the reader draws, by asking the reader (decision 0073).
+   Planned by Fable, in two commits:
+   1. `LampProse.links(in:)` lists every run's `link` in the blocks
+      `LampProse.blocks(content, options: .writing)` gives, and the import
+      checks those `URL`s, filtered by `LampApplicationLink.isLampLink`,
+      each once by its bytes, in reading order. The `](lampbible://…)`
+      capture is gone. Held by `LampWritingImportLinkTests`: a
+      differential over link forms and places (the links checked are the
+      links drawn in the stored text, and the errors theirs), and pins
+      beside a frozen copy of the capture. A link before `sv` written
+      `&amp;`, and a `)` in a value, now pass, as a reader opens them;
+      titled, angle, auto- and reference-style links, and `lampbible:/`
+      with one slash, are now checked; `%2` passes, as the reader holds it
+      repaired to `%252`.
+   2. Check the links in a writing's footnotes field too, which the
+      Markdown import moves a trailing `---` or `### Footnotes` section
+      into, and which nothing checked.
+   The question is narrowed, not ended: the phone's writing view is the
+   TipTap page (markdown-it in a web view, `DevotionalView.swift`
+   `tiptapWebView`), not `LampProse`, and so is the Mac's reading page; the
+   phone's `DevotionalBlockRenderer` only holds `LampbibleURL`, which
+   calls the core route. The seam left is core's reader against the editor
+   page, held app-side by the page's WebKit check. Recorded edges: an
+   inline `<a href>`, `^[x](…)` and a Markdown link inside an HTML block
+   are links on some reader and characters in `LampProse`, so unchecked;
+   a destination `URL(string:)` cannot build, a link with no text and
+   `![x](lampbible://…)` are drawn as no link, so no longer refused; a
+   footnote whose text begins with a code fence is read by `LampProse` as
+   code and by the editor page line by line as inline text, so a link on its
+   continuation is unchecked (found by Codex; a parity edge, held app-side,
+   not patched in the import).
 6. Core readers: blocks, media, front matter, front-matter search, link
    resolution. A 2.3 row is filed by its own verse, so its parent may be in
    another chapter (step 4, commit 6): a reader's outline above a note
