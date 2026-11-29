@@ -196,3 +196,33 @@ Left:
 - **The Markdown view, made again for a mode change**, puts the caret back
   in sight and takes focus, as it does for the footnotes field. Nothing is
   flashed.
+
+Round 3. Fixed:
+
+- **P1, one document's text written into another.** Older than this pass:
+  just after a tab switch, until the new page reports ready, the page
+  coordinator held is still the last document's, and reading the page's
+  edits then wrote that document's text into the one now selected. A
+  second quick switch reached it; a chat link's click was another way in.
+  The coordinator now carries the document its page was made for, and the
+  page's edits are read only when that is the document selected.
+- **A tab closed while the page's text was read** was selected anyway.
+- **A reveal handed to a page** stayed armed after a mode change, and a
+  page not yet ready for its document took a reveal meant for after it
+  was.
+- **A soft wrap in the Markdown** stopped the label's words matching across
+  it. Line breaks and tabs count as spaces, unit for unit.
+- **`alias/..` in an absolute link** was collapsed without the disk, where
+  a symbolic link could lead out of the workspace. Such a link is left to
+  the file route.
+- **A label that is the tab's name**, with no line cited, is looked for as
+  words: a heading reading "Outline".
+- **The chat's tab names** were each worked out from every tab's title.
+
+Left:
+
+- **Two links side by side to the same place** (`[draft.md](draft.md#L36)[L36](draft.md#L36)`)
+  are one link to the text system, and are drawn and searched as one label.
+  An agent seldom writes two links with nothing between them.
+- **The phone draws `` `draft.md` `` as written**: it relabels links only,
+  not code spans. Cosmetic; it opens nothing either way.

@@ -89,6 +89,10 @@ struct LampWritingChatLinkTests {
         let moved = "A\nB\nC\n" + text
         let found = LampWritingChatLink.place(words: "legend again", lines: 4...4, in: moved)
         #expect(found.map { (moved as NSString).substring(with: $0) } == "legend again")
+        // A soft wrap in the Markdown is a space on the page.
+        let wrapped = "A\nB\nC\nD\nThe new covenant\nbegins here."
+        let soft = LampWritingChatLink.place(words: "The new covenant begins here", lines: 2...2, in: wrapped)
+        #expect(soft.map { (wrapped as NSString).substring(with: $0) } == "The new covenant\nbegins here")
         // No words: the line as the text now stands.
         #expect(at("L3", 3...3) == "Middle.")
         #expect(at(nil, 3...3) == "Middle.")

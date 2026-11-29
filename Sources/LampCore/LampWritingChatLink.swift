@@ -181,7 +181,11 @@ public enum LampWritingChatLink {
     public static func place(words: String?, lines: ClosedRange<Int>?, in text: String) -> NSRange? {
         let cited = lines.flatMap { range(ofLines: $0, in: text) }
         if let words = searchable(words) {
-            let haystack = comparable(text) as NSString
+            // A soft wrap is a space to the reader: each line break or tab
+            // is one, unit for unit, so offsets stay the text's.
+            let haystack = String(String.UnicodeScalarView(comparable(text).unicodeScalars.map {
+                $0 == "\n" || $0 == "\r" || $0 == "\t" ? " " : $0
+            })) as NSString
             var found: [NSRange] = []
             var from = 0
             while from < haystack.length {
