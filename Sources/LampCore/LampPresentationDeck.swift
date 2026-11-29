@@ -730,8 +730,11 @@ public enum LampPresentationDeckValidator {
             // Only quoted matter counts. A slide with a bulleted list, one
             // quotation and its citation has one thing quoted, not two.
             // The group's own citation, not any: a citation standing alone
-            // before them credits none of the quotations after it.
-            let quoted = plan.quoteGroups
+            // before them credits none of the quotations after it. An
+            // arranged slide is read as its projection is, by the layout it
+            // is projected as (record 0070).
+            let read = composed == nil ? slide : slide.layoutReading
+            let quoted = read.plan.quoteGroups
                 .map { group in
                     (group.quotations.filter { $0.kind == .quotation || $0.kind == .scripture }, group.citation)
                 }
@@ -742,9 +745,9 @@ public enum LampPresentationDeckValidator {
                let only = quoted.first?.0,
                only.count > 1,
                quoted.first?.1 != nil,
-               slide.layout == .scripture || slide.layout == .quotation
-                   || slide.layout == .titleAndBody || slide.layout == .title
-                   || slide.layout == .closing {
+               read.layout == .scripture || read.layout == .quotation
+                   || read.layout == .titleAndBody || read.layout == .title
+                   || read.layout == .closing {
                 issue(
                     .warning,
                     "\(slidePath).blocks",
@@ -1102,16 +1105,31 @@ public enum LampPresentationDeckValidator {
                     + "passages in one frame. \(inherited)"
             ))
         }
+        // Each passage's citation, found once.
+        var credited: [String: String?] = [:]
+        for group in attribution.groups {
+            for passage in group.quotations where credited[passage.id] == nil { credited[passage.id] = .some(group.citation?.id) }
+        }
         for placed in composed.frames {
-            for (position, block) in placed.blocks.enumerated() where attribution.isPassage(block.id) {
-                guard let next = placed.blocks[(position + 1)...].first(where: { $0.kind == .citation }),
-                      attribution.citation(of: block.id) != next.id else { continue }
+            // Walked once from the frame's end, knowing the next citation.
+            var following: String?
+            var found: [LampPresentationBlock] = []
+            for block in placed.blocks.reversed() {
+                if block.kind == .citation {
+                    following = block.id
+                } else if let own = credited[block.id], let following, own != following {
+                    found.append(block)
+                }
+            }
+            for block in found.reversed() {
                 issues.append((
                     .warning,
                     at(block.id),
                     "In frame '\(placed.id)' this passage is followed by a citation that the blocks' order gives "
                         + "to other words (\(closes)), so a Lamp that draws the layout credits it differently. "
-                        + "Reorder the blocks so the passage directly precedes its own citation. \(inherited)"
+                        + "Reorder the blocks so the passage directly precedes its own citation; where its own "
+                        + "citation stands in another frame, move that citation into this passage's frame. "
+                        + inherited
                 ))
             }
         }

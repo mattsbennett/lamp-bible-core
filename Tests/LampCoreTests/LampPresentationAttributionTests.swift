@@ -222,6 +222,28 @@ struct LampPresentationAttributionTests {
         #expect(column.message.contains("back to the previous citation or the column's heading"))
     }
 
+    /// An arranged image slide's quotations are read as its projection is,
+    /// by title and body, so two sharing one citation are said to; and
+    /// where each passage's citation stands in the other's frame, the
+    /// advice is to move the citation, which no reorder can do (Codex).
+    @Test func anArrangedImageSlideAndCrossedCitationsAreReadAsProjected() throws {
+        let image = LampPresentationSlide(layout: .image, blocks: [
+            .init(kind: .quotation, text: "First", frame: "a"),
+            .init(kind: .quotation, text: "Second", frame: "a"),
+            .init(kind: .citation, text: "Source", frame: "a"),
+        ], composition: Self.frames("a"))
+        #expect(image.layoutProjection.layout == .titleAndBody)
+        #expect(Self.said(image).contains { $0.path == "slides[0].blocks" && $0.message.contains("share one citation") })
+        let crossed = LampPresentationSlide(layout: .titleAndBody, blocks: [
+            .init(kind: .quotation, text: "First", frame: "a"),
+            .init(kind: .citation, text: "First source", frame: "b"),
+            .init(kind: .quotation, text: "Second", frame: "b"),
+            .init(kind: .citation, text: "Second source", frame: "a"),
+        ], composition: Self.frames("a", "b"))
+        let passage = try #require(Self.said(crossed).first { $0.path == "slides[0].blocks[0]" })
+        #expect(passage.message.contains("move that citation into this passage's frame"))
+    }
+
     /// A slide not arranged is read by its layout, as it always was.
     @Test func aSlideNotArrangedIsReadByItsLayout() {
         let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [

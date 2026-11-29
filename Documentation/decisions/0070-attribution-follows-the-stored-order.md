@@ -59,7 +59,9 @@ Frames place words; they never pair them.
   citation closes as the layout reads it (back to the previous citation, or
   in a headed column to the column's heading) and to reorder the blocks;
   where one source is meant for passages in two frames, which no reorder
-  clears, to repeat the citation in each frame or put the passages in one.
+  clears, to repeat the citation in each frame or put the passages in one;
+  and where a passage's own citation stands in another frame, to move it
+  into the passage's frame.
   A block that names no frame takes the frame of the block before it, so the
   advice says to name its frame before moving it. "Quotations share one
   citation" is said of arranged slides too.
@@ -97,12 +99,13 @@ Frames place words; they never pair them.
   by a framed block's kind instead would also warn on the ordinary title
   slide whose line under the heading stands before an epigraph and its
   citation, so it stays, said here.
-- **Left: shared quotations on an arranged image slide** are checked
-  against the image layout's plan, not the projection's, as on any image
-  slide. An image slide draws no passages, so it takes scripture or
-  quotations on an image layout, arranged; the impact is a warning not
-  given. It stays until a frame holds a picture (the plan's item 8), when
-  an arranged image slide's reading is settled.
+- **"Quotations share one citation" reads an arranged slide as its
+  projection does,** by the layout it is projected as: an arranged image
+  slide, projected as title and body, is checked as one (Codex, the reviews
+  after 0070 landed).
+- **Two frames can cross citations,** each passage's in the other's frame,
+  which no reorder clears; the advice is then to move the citation into its
+  passage's frame.
 - **0058 stays as it was taken.** Its account of the projection's ordering
   is history; this record is the rule.
 
