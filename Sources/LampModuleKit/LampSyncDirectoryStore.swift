@@ -189,7 +189,10 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
     }
 
     /// Copies the file out under coordination, and names the revision of the
-    /// bytes copied.
+    /// bytes copied. The copy keeps the file's modification date, so a caller
+    /// may read it off `destination` as the date of those bytes: `list`
+    /// carries none. It dates them and no more; what the bytes are is the
+    /// revision, their digest.
     public func read(path: String, into destination: URL) async throws -> LampSyncDownloadedFile? {
         guard try await materialize(path) else { return nil }
         let source = try url(for: path)

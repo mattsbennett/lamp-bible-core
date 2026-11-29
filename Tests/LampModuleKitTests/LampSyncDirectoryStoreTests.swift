@@ -73,6 +73,28 @@ struct LampSyncDirectoryStoreTests {
         #expect(try await store().revision(path: "Notes/missing.lamp") == nil)
     }
 
+    /// The copy keeps the file's date, downloaded or not: iOS merges an
+    /// iCloud deck by it, since the listing has none, and a copy dated when
+    /// it was read would look newer than anything this device changed since.
+    @Test func aReadKeepsTheFilesModificationDate() async throws {
+        let dated = Date(timeIntervalSince1970: 1_234)
+        try put("notes", at: "Notes/notes.lamp")
+        try put("web", at: "Translations/web.lamp")
+        for path in ["Notes/notes.lamp", "Translations/web.lamp"] {
+            try FileManager.default.setAttributes(
+                [.modificationDate: dated], ofItemAtPath: root.appendingPathComponent(path).path
+            )
+        }
+        try evict("Translations/web.lamp")
+        for path in ["Notes/notes.lamp", "Translations/web.lamp"] {
+            let destination = LampSyncScratchFile.url()
+            defer { try? FileManager.default.removeItem(at: destination) }
+            let file = try #require(try await store().read(path: path, into: destination))
+            let date = try file.url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            #expect(date == dated, "\(path)")
+        }
+    }
+
     @Test func anEvictedFileIsDownloadedBeforeItIsRead() async throws {
         try put("web", at: "Translations/web.lamp")
         try evict("Translations/web.lamp")
