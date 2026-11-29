@@ -321,6 +321,25 @@ struct LampSlideTypeRenderTests {
         #expect(try drawn(over, picture: picture).backdrop?.text == "#FDE68A")
     }
 
+    /// The case Codex raised (round 2): Lamp Dark, a white ground of the
+    /// slide's own, its words in the deck's ground colour, over a black
+    /// photo. Merged, the backdrop chose between two identical colours and
+    /// could set dark words on a scrim of that same dark; read from the
+    /// deck's palette, the words and their scrim always part.
+    @Test func overABlackPhotoAFaintOverrideIsNeverSetOnItsOwnColour() throws {
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
+            .init(kind: .image, assetPath: "Assets/p.png", altText: "Night", placement: .background),
+            .init(kind: .title, text: "Grace"),
+            .init(kind: .body, text: "Saved through faith."),
+        ], backgroundColor: "#FFFFFF", theme: .init(foregroundColor: "#111827"))
+        let treatment = try #require(try drawn(slide, picture: try solid("#000000")).backdrop)
+        #expect(treatment.text != treatment.scrim)
+        #expect(treatment.contrast >= LampPresentationBackdrop.targetContrast)
+        let ink = try #require(LampPresentationColor(hex: treatment.text))
+        let scrim = try #require(LampPresentationColor(hex: treatment.scrim))
+        #expect(LampPresentationColor.contrast(ink, scrim) >= LampPresentationBackdrop.targetContrast)
+    }
+
     /// A frame with no ink of its own, or one Lamp turns down, is drawn in
     /// the slide's colour where it reads, and said to be: the drawing and
     /// the report make one choice.
