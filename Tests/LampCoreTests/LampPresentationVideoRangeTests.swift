@@ -87,6 +87,15 @@ struct LampPresentationVideoRangeTests {
         #expect(said(loop(.init(low: -0.1, high: 0.6, bytes: 10))).count == 1)
         #expect(said(loop(.init(low: 0.2, high: 1.2, bytes: 10))).count == 1)
         #expect(said(loop(.init(low: 0.2, high: 0.6, bytes: nil))).count == 1)
+        // A count no file has, as the public initializer allows, without the
+        // file's facts or with them: one warning, that it lacks one.
+        #expect(said(loop(.init(low: 0.2, high: 0.6, bytes: -1))).first?.message.contains("lacks one") == true)
+        let negative = LampPresentationDeckValidator.validate(
+            LampPresentationDeck(title: "D", slides: [.init(layout: .image, blocks: [loop(.init(low: 0.2, high: 0.6, bytes: -1))])]),
+            assetExists: { _ in true },
+            videoFacts: { _ in .init(byteCount: 10, videoCodec: "hvc1") }
+        ).filter { $0.path == "slides[0].blocks[0].videoRange" }
+        #expect(negative.count == 1 && negative.first?.message.contains("lacks one") == true, "\(negative)")
         var still = loop(.init(low: 0.2, high: 0.6, bytes: 10))
         still.video = nil
         #expect(said(still).first?.message.contains("is unused") == true)

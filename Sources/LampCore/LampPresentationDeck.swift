@@ -1190,7 +1190,7 @@ public enum LampPresentationDeckValidator {
             return "A videoRange is an object of low, high and bytes; this one isn't, \(fallback)"
         }
         guard let range = block.videoRange else { return nil }
-        if !range.unreadable.isEmpty || range.low == nil || range.high == nil || range.bytes == nil {
+        if !range.unreadable.isEmpty || range.low == nil || range.high == nil || (range.bytes ?? -1) < 0 {
             return "A videoRange gives its low and high grey, each a number from 0 to 1, and the bytes of the "
                 + "file measured; this one lacks one, \(fallback)"
         }
@@ -1682,7 +1682,7 @@ public enum LampPresentationDeckValidator {
                     ))
                 }
                 // A range measured from another file than the one there now.
-                if let range = block.videoRange, range.greys != nil, let bytes = range.bytes,
+                if let range = block.videoRange, range.greys != nil, let bytes = range.bytes, bytes >= 0,
                    let file = block.movingFile, isSafeAssetPath(file), assetExists(file),
                    let facts = videoFacts(file), facts.byteCount != bytes {
                     issues.append(.init(
