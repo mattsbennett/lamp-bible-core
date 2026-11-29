@@ -502,52 +502,13 @@ extension LampPresentationSlide {
     /// what the arranged slide does, picture and clip included. A slide not
     /// arranged is sent as it is.
     public var layoutProjection: Self {
-        guard let composed = composedPlan else { return self }
-        var slide = removingArrangement()
-        // What the arranged slide draws, in the order it draws it: frame by
-        // frame, so each passage keeps the citation its frame pairs it with
-        // once the frames are gone. A caption in a frame is words there, and
-        // goes as words; the credit of the picture behind is the only caption.
-        // A layout closes a passage only at a citation, so what a frame holds
-        // after its last citation would be lent to the next frame's. Those
-        // blocks go last, every frame's in turn, where no citation follows.
-        // Only a title stands apart from the passages: a layout may group a
-        // subtitle with them, and a framed caption goes as body.
-        // Two columns are set apart by their headings, not their citations,
-        // so there a block moved would move under another heading.
-        var cited: [LampPresentationBlock] = []
-        var trailing: [LampPresentationBlock] = []
-        for placed in composed.frames {
-            let blocks = placed.blocks
-            let end = slide.layout == .twoColumn
-                ? blocks.endIndex
-                : (blocks.lastIndex { $0.kind == .citation }.map { $0 + 1 } ?? blocks.startIndex)
-            cited += blocks[..<end]
-            for block in blocks[end...] {
-                if block.kind == .title { cited.append(block) } else { trailing.append(block) }
-            }
-        }
-        var words = (cited + trailing).map { block -> LampPresentationBlock in
-            var block = block
-            block.removeFrame()
-            if block.kind == .caption { block.kind = .body }
-            return block
-        }
-        if let background = composed.background { words.insert(background, at: 0) }
-        if let credit = composed.credit {
-            var credit = credit
-            credit.removeFrame()
-            words.append(credit)
-        }
-        slide.blocks = words
-        // Where the layout would leave words out that the frames draw (a
-        // title slide draws one line under its heading), the projection is
-        // drawn freely ordered, as a blank slide draws every passage, so a
-        // remote shows all the room sees.
-        if slide.plan.ignored.contains(where: \.kind.isFramed) {
-            slide.layout = .blank
-            slide.variant = nil
-        }
+        guard composedPlan != nil else { return self }
+        // The stored order, less what the arrangement leaves out, with
+        // nothing moved: a Lamp that draws only layouts pairs each passage
+        // with a citation by that order, and so does every other reading of
+        // the slide (`attribution`, record 0070). Where the layout would
+        // drop framed words, read as a title and body slide.
+        var slide = layoutReading
         // A figure in a frame is drawn as its lines, so the layout is given
         // them as lines too, not a timeline to zoom or a map to draw.
         for index in slide.blocks.indices where slide.blocks[index].figure != nil {

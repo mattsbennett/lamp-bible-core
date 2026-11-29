@@ -236,43 +236,45 @@ extension LampPresentationSlide {
 
     /// A composed slide's reveal: frame by frame in the order the
     /// composition lists them, each a passage at a time and a list an item
-    /// at a time, with a passage's citation arriving with its last part.
-    /// Headings, and a citation with no passage before it in its frame, are
-    /// there from the start, as on a layout; a caption in a frame arrives as
+    /// at a time, with a citation arriving with the last part of the
+    /// passages it credits, as the stored order pairs them (record 0070).
+    /// Headings, and a citation crediting no passage, are there from the
+    /// start, as on a layout; a caption in a frame arrives as
     /// a passage, and the credit of the picture behind is there throughout. A figure is drawn as its lines,
     /// as text, so it arrives whole unless it is also a list.
     private func revealPlan(composed: LampPresentationComposedPlan) -> LampPresentationRevealPlan {
         var units: [[LampPresentationRevealPlan.Part]] = []
         if reveal == .stepwise {
+            // Each passage's last part, where its citation arrives.
+            var lastUnit: [String: Int] = [:]
             for placed in composed.frames {
-                var pending: [[LampPresentationRevealPlan.Part]] = []
-                func close(with citation: LampPresentationBlock?) {
-                    if let citation, !pending.isEmpty {
-                        pending[pending.count - 1].append(.block(citation.id))
-                    }
-                    units.append(contentsOf: pending)
-                    pending = []
-                }
                 for block in placed.blocks {
                     switch block.kind {
-                    case .title, .subtitle:
+                    case .title, .subtitle, .citation:
                         continue
-                    case .citation:
-                        close(with: block)
                     default:
                         let count = block.listItemRuns.count
                         if block.kind == .body, block.listStyle != nil, count > 1 {
-                            pending.append(contentsOf: (0..<count).map { index in
+                            units.append(contentsOf: (0..<count).map { index in
                                 index == 0
                                     ? [.block(block.id), .listItem(block: block.id, index: 0)]
                                     : [.listItem(block: block.id, index: index)]
                             })
                         } else {
-                            pending.append([.block(block.id)])
+                            units.append([.block(block.id)])
                         }
+                        lastUnit[block.id] = units.count - 1
                     }
                 }
-                close(with: nil)
+            }
+            // A citation arrives with the passages it credits, as the stored
+            // order pairs them (record 0070), whichever frame holds it: with
+            // the last of them to arrive. One crediting no passage that
+            // arrives is there from the start.
+            for group in attribution.groups {
+                guard let citation = group.citation,
+                      let last = group.quotations.compactMap({ lastUnit[$0.id] }).max() else { continue }
+                units[last].append(.block(citation.id))
             }
         }
         let compared = markingComparison()

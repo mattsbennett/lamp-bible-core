@@ -695,6 +695,13 @@ public enum LampPresentationDeckValidator {
                     grounds: deck.theme, path: slidePath
                 ).forEach { issue($0.0, $0.1, $0.2) }
             }
+            // Frames place words and never pair them: where they set a
+            // passage beside a citation the stored order doesn't give it,
+            // the room and a phone that draws the layout read different
+            // credits (record 0070).
+            if let composed {
+                attributionIssues(slide, composed: composed, path: slidePath).forEach { issue($0.0, $0.1, $0.2) }
+            }
             // A composed slide draws its words in frames and one picture
             // behind them, whatever its layout would leave out.
             for ignored in composed?.ignored ?? [] {
@@ -722,16 +729,19 @@ public enum LampPresentationDeckValidator {
             // a list of sources under it.
             // Only quoted matter counts. A slide with a bulleted list, one
             // quotation and its citation has one thing quoted, not two.
+            // The group's own citation, not any: a citation standing alone
+            // before them credits none of the quotations after it.
             let quoted = plan.quoteGroups
                 .map { group in
-                    group.quotations.filter { $0.kind == .quotation || $0.kind == .scripture }
+                    (group.quotations.filter { $0.kind == .quotation || $0.kind == .scripture }, group.citation)
                 }
-                .filter { !$0.isEmpty }
-            if composed == nil,
-               quoted.count == 1,
-               let only = quoted.first,
+                .filter { !$0.0.isEmpty }
+            // On an arranged slide too: its passages are paired by the
+            // stored order, as a layout's are (record 0070).
+            if quoted.count == 1,
+               let only = quoted.first?.0,
                only.count > 1,
-               plan.quoteGroups.contains(where: { $0.citation != nil }),
+               quoted.first?.1 != nil,
                slide.layout == .scripture || slide.layout == .quotation
                    || slide.layout == .titleAndBody || slide.layout == .title
                    || slide.layout == .closing {
@@ -1041,6 +1051,55 @@ public enum LampPresentationDeckValidator {
                 if block.kind == .body && block.shownTextLength(on: slide.layout) > 700 {
                     issue(.warning, "\(blockPath).text", "This body may be too dense for a slide.")
                 }
+            }
+        }
+        return issues
+    }
+
+    /// Where an arranged slide's frames contradict its attribution, the
+    /// stored order's pairing of passages and citations (record 0070): a
+    /// citation crediting passages in two frames, and a passage followed in
+    /// its own frame by a citation that isn't its own. Each is fixed by
+    /// reordering the blocks.
+    static func attributionIssues(
+        _ slide: LampPresentationSlide, composed: LampPresentationComposedPlan, path: String
+    ) -> [(LampPresentationDeckIssue.Severity, String, String)] {
+        var issues: [(LampPresentationDeckIssue.Severity, String, String)] = []
+        let attribution = slide.attribution
+        let frameOf = Dictionary(
+            composed.frames.flatMap { placed in placed.blocks.map { ($0.id, placed.id) } },
+            uniquingKeysWith: { first, _ in first }
+        )
+        func at(_ id: String) -> String {
+            "\(path).blocks[\(slide.blocks.firstIndex { $0.id == id }.map(String.init) ?? "?")]"
+        }
+        for group in attribution.groups {
+            guard let citation = group.citation else { continue }
+            var frames: [String] = []
+            for passage in group.quotations {
+                if let frame = frameOf[passage.id], !frames.contains(frame) { frames.append(frame) }
+            }
+            guard frames.count > 1 else { continue }
+            let named = frames.map { "'\($0)'" }.joined(separator: " and ")
+            issues.append((
+                .warning,
+                at(citation.id),
+                "This citation credits passages in frames \(named), as the blocks' order pairs them: a citation "
+                    + "credits every passage before it back to the last citation. Reorder the blocks so it "
+                    + "directly follows only the passages it credits."
+            ))
+        }
+        for placed in composed.frames {
+            for (position, block) in placed.blocks.enumerated() where attribution.isPassage(block.id) {
+                guard let next = placed.blocks[(position + 1)...].first(where: { $0.kind == .citation }),
+                      attribution.citation(of: block.id) != next.id else { continue }
+                issues.append((
+                    .warning,
+                    at(block.id),
+                    "In frame '\(placed.id)' this passage is followed by a citation that the blocks' order gives "
+                        + "to other words, so a Lamp that draws the layout credits it differently. Reorder the "
+                        + "blocks so the passage directly precedes its own citation."
+                ))
             }
         }
         return issues

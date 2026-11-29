@@ -263,69 +263,76 @@ struct LampPresentationCompositionTests {
         #expect(projected.plan.drawn.contains { $0.id == "note" })
     }
 
-    /// Flattened, an arranged slide keeps each passage with the citation its
-    /// frame pairs it with, though they were stored apart.
-    @Test func theProjectionKeepsEachPassageWithItsFramesCitation() throws {
+    /// Flattened, an arranged slide keeps the order its blocks are stored
+    /// in, and nothing is moved (record 0070): its passages pair with
+    /// citations by that order, on the projection as in `attribution`, and
+    /// where its frames set a passage beside a citation the order doesn't
+    /// give it, the validator says so and says to reorder.
+    @Test func theProjectionKeepsTheStoredOrderAndFramesThatContradictItAreWarnedOf() throws {
         let slide = Self.composed([
             .init(id: "a", kind: .quotation, text: "First passage", frame: "left"),
             .init(id: "b", kind: .quotation, text: "Second passage", frame: "right"),
             .init(id: "ca", kind: .citation, text: "Source A", frame: "left"),
             .init(id: "cb", kind: .citation, text: "Source B", frame: "right"),
         ], frames: [Self.frame("left"), Self.frame("right", x: 0.55)])
-        let groups = slide.layoutProjection.plan.quoteGroups
-        #expect(groups.map { $0.quotations.map(\.id) } == [["a"], ["b"]])
-        #expect(groups.map { $0.citation?.id } == ["ca", "cb"])
+        let projected = slide.layoutProjection
+        #expect(projected.blocks.map(\.id) == ["a", "b", "ca", "cb"])
+        #expect(projected.plan.quoteGroups == slide.attribution.groups)
+        // The stored order credits both passages to Source A, and Source B
+        // to nothing.
+        #expect(slide.attribution.passages(of: "ca").map(\.id) == ["a", "b"])
+        #expect(slide.attribution.citation(of: "b") == "ca")
+        #expect(slide.attribution.passages(of: "cb").isEmpty)
+        let said = LampPresentationDeckValidator.validate(Self.deck(slide)).filter { $0.severity == .warning }
+        // Source A credits passages in two frames; the right frame's passage
+        // is followed there by a citation that isn't its own.
+        let paths = Set(said.map(\.path))
+        #expect(paths.isSuperset(of: ["slides[0].blocks[2]", "slides[0].blocks[1]"]))
+        #expect(!paths.contains("slides[0].blocks[0]"))
+        #expect(said.filter { $0.path == "slides[0].blocks[2]" || $0.path == "slides[0].blocks[1]" }
+            .allSatisfy { $0.message.contains("Reorder the blocks") })
+        // And two quotations share one citation, arranged or not.
+        #expect(paths.contains("slides[0].blocks"))
 
-        // A frame that cites nothing doesn't lend its passage to the next
-        // frame's citation.
+        // Reordered, each passage is credited by its own frame's citation,
+        // and nothing is said.
+        var reordered = slide
+        reordered.blocks = [slide.blocks[0], slide.blocks[2], slide.blocks[1], slide.blocks[3]]
+        #expect(reordered.attribution.citation(of: "a") == "ca" && reordered.attribution.citation(of: "b") == "cb")
+        #expect(LampPresentationDeckValidator.validate(Self.deck(reordered)).filter { $0.severity == .warning }.isEmpty)
+
+        // A passage after its frame's last citation is credited by none.
         let uncited = Self.composed([
             .init(id: "q", kind: .quotation, text: "Cited passage", frame: "second"),
             .init(id: "c", kind: .citation, text: "Source", frame: "second"),
             .init(id: "u", kind: .quotation, text: "Uncited passage", frame: "first"),
         ], frames: [Self.frame("first"), Self.frame("second", x: 0.55)])
-        let flat = uncited.layoutProjection.plan.quoteGroups
-        let citedBy = Dictionary(uniqueKeysWithValues: flat.flatMap { group in group.quotations.map { ($0.id, group.citation?.id) } })
-        #expect(citedBy["q"] == "c")
-        #expect(citedBy["u"] == .some(nil))
+        #expect(uncited.layoutProjection.blocks.map(\.id) == ["q", "c", "u"])
+        #expect(uncited.attribution.citation(of: "q") == "c" && uncited.attribution.citation(of: "u") == nil)
+        #expect(LampPresentationDeckValidator.validate(Self.deck(uncited)).filter { $0.severity == .warning }.isEmpty)
+    }
 
-        // Nor its subtitle or caption, which the layout may group with the
-        // passages.
-        for kind in [LampPresentationBlockKind.subtitle, .caption] {
-            let trailing = Self.composed([
-                .init(id: "q", kind: .quotation, text: "Cited passage", frame: "second"),
-                .init(id: "c", kind: .citation, text: "Source", frame: "second"),
-                .init(id: "u", kind: kind, text: "Trailing words", frame: "first"),
-            ], frames: [Self.frame("first"), Self.frame("second", x: 0.55)])
-            let words = trailing.layoutProjection.blocks.map(\.id)
-            #expect(words.firstIndex(of: "u")! > words.firstIndex(of: "c")!, "\(kind)")
-        }
-
-        // Two columns keep their frames' order, so an unheaded column's body
-        // stays its own column rather than joining the headed one after it.
-        var columns = Self.composed([
-            .init(id: "b", kind: .body, text: "Unheaded column", frame: "first"),
-            .init(id: "h", kind: .subtitle, text: "Heading", frame: "second"),
-            .init(id: "q", kind: .quotation, text: "Cited passage", frame: "second"),
-            .init(id: "c", kind: .citation, text: "Source", frame: "second"),
-        ], frames: [Self.frame("first"), Self.frame("second", x: 0.55)])
-        columns.layout = .twoColumn
-        // Two frames each ending on a passage they don't cite: both go after
-        // every citation, so neither is lent to the other frame's source.
-        let twice = Self.composed([
-            .init(id: "q1", kind: .quotation, text: "First cited", frame: "first"),
-            .init(id: "c1", kind: .citation, text: "First source", frame: "first"),
-            .init(id: "u1", kind: .quotation, text: "First uncited", frame: "first"),
-            .init(id: "q2", kind: .quotation, text: "Second cited", frame: "second"),
-            .init(id: "c2", kind: .citation, text: "Second source", frame: "second"),
-            .init(id: "u2", kind: .quotation, text: "Second uncited", frame: "second"),
-        ], frames: [Self.frame("first"), Self.frame("second", x: 0.55)])
-        let twiceGroups = twice.layoutProjection.plan.quoteGroups
-        let twiceCited = Dictionary(uniqueKeysWithValues: twiceGroups.flatMap { group in group.quotations.map { ($0.id, group.citation?.id) } })
-        #expect(twiceCited["q1"] == "c1")
-        #expect(twiceCited["q2"] == "c2")
-        #expect(twiceCited["u1"] == .some(nil))
-        #expect(twiceCited["u2"] == .some(nil))
-        #expect(columns.layoutProjection.blocks.map(\.id) == ["b", "h", "q", "c"])
+    /// Where its layout would drop framed words, an arranged slide is read,
+    /// and projected, as a title and body slide, which keeps each citation
+    /// under its passage; never as a blank slide, which sets every citation
+    /// at its foot. A second heading goes as a subtitle.
+    @Test func anArrangementItsLayoutCantHoldIsReadAsTitleAndBody() throws {
+        var slide = Self.composed([
+            .init(id: "t", kind: .title, text: "Heading", frame: "f"),
+            .init(id: "b1", kind: .body, text: "One line", frame: "f"),
+            .init(id: "b2", kind: .body, text: "Another line", frame: "f"),
+            .init(id: "t2", kind: .title, text: "Second heading", frame: "g"),
+            .init(id: "q", kind: .scripture, text: "A verse", frame: "g"),
+            .init(id: "c", kind: .citation, text: "Source", frame: "g"),
+        ], frames: [Self.frame("f"), Self.frame("g", x: 0.55)])
+        slide.layout = .title
+        let projected = slide.layoutProjection
+        #expect(projected.layout == .titleAndBody)
+        #expect(projected.blocks.map(\.id) == ["t", "b1", "b2", "t2", "q", "c"])
+        #expect(projected.blocks.first { $0.id == "t2" }?.kind == .subtitle)
+        #expect(projected.plan.ignored.isEmpty)
+        #expect(slide.attribution == LampPresentationAttribution(groups: projected.plan.quoteGroups))
+        #expect(slide.attribution.citation(of: "q") == "c")
     }
 
     @Test func removingAnArrangementForgetsAFrameItCouldNotRead() throws {

@@ -1,0 +1,137 @@
+import Foundation
+import Testing
+@testable import LampCore
+
+/// One attribution, the stored order's (record 0070), held over generated
+/// arranged slides: the projection a remote is sent keeps the stored order
+/// and pairs as `attribution` does; the composed reveal brings each citation
+/// with the passages attribution gives it; and where the validator warns of
+/// nothing, every frame reads as attribution pairs.
+struct LampPresentationAttributionTests {
+    /// A small deterministic generator, so a failure names a slide that
+    /// can be generated again.
+    struct Generator {
+        var state: UInt64
+        mutating func next(_ bound: Int) -> Int {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int((state >> 33) % UInt64(bound))
+        }
+    }
+
+    static let kinds: [LampPresentationBlockKind] = [
+        .title, .subtitle, .body, .scripture, .quotation, .citation, .citation, .scripture, .caption,
+    ]
+    static let layouts: [LampPresentationSlideLayout] = [.title, .titleAndBody, .scripture, .quotation, .twoColumn, .closing, .blank]
+
+    /// The `seed`th generated arranged slide: two or three frames, up to
+    /// eight blocks of every framed kind in any order, some naming no frame,
+    /// some naming one the slide doesn't draw, on any layout and form.
+    static func slide(_ seed: UInt64) -> LampPresentationSlide {
+        var random = Generator(state: seed &+ 0x9E37_79B9_7F4A_7C15)
+        let frameCount = 2 + random.next(2)
+        let frames = (0..<frameCount).map { index in
+            LampPresentationFrame(name: "f\(index)", x: 0.05 + 0.3 * Double(index), y: 0.1, width: 0.28, height: 0.8)
+        }
+        let count = 2 + random.next(7)
+        let blocks = (0..<count).map { index -> LampPresentationBlock in
+            let kind = kinds[random.next(kinds.count)]
+            let pick = random.next(frameCount + 2)
+            let frame = pick < frameCount ? "f\(pick)" : (pick == frameCount ? nil : "missing")
+            return .init(id: "b\(index)", kind: kind, text: "\(kind.rawValue) \(index)", frame: frame)
+        }
+        let variants: [LampPresentationSlideVariant?] = [nil, nil, .word, .statement]
+        return LampPresentationSlide(
+            layout: layouts[random.next(layouts.count)],
+            blocks: blocks,
+            reveal: .stepwise,
+            variant: variants[random.next(variants.count)],
+            composition: .init(frames: frames)
+        )
+    }
+
+    static let seeds: [UInt64] = Array(0..<400)
+
+    /// The projection is the stored order, less what the arrangement leaves
+    /// out, with nothing moved; it draws every framed word; and its plan
+    /// pairs as attribution does.
+    @Test func theProjectionKeepsTheStoredOrderAndPairsAsAttribution() throws {
+        for seed in Self.seeds {
+            let slide = Self.slide(seed)
+            guard slide.composedPlan != nil else { continue }
+            let projected = slide.layoutProjection
+            let stored = slide.blocks.map(\.id)
+            let kept = projected.blocks.map(\.id)
+            #expect(kept == stored.filter { kept.contains($0) }, "seed \(seed): reordered")
+            #expect(!projected.plan.ignored.contains { $0.kind.isFramed }, "seed \(seed): dropped words")
+            let plan = projected.plan
+            let groups = projected.layout == .twoColumn ? plan.columnGroups.flatMap(\.groups) : plan.quoteGroups
+            #expect(groups == slide.attribution.groups, "seed \(seed)")
+            #expect(projected.layout != .blank || slide.layout == .blank, "seed \(seed): projected blank")
+        }
+    }
+
+    /// Each citation arrives with the last of the passages attribution
+    /// gives it, whichever frame holds it, and one crediting no passage
+    /// that arrives is there from the start.
+    @Test func theComposedRevealBringsEachCitationWithItsPassages() throws {
+        for seed in Self.seeds {
+            let slide = Self.slide(seed)
+            guard slide.composedPlan != nil else { continue }
+            let units = slide.revealPlan.units
+            func unit(of part: LampPresentationRevealPlan.Part) -> Int? { units.firstIndex { $0.contains(part) } }
+            for group in slide.attribution.groups {
+                guard let citation = group.citation else { continue }
+                let arrivals = group.quotations.compactMap { passage -> Int? in
+                    units.lastIndex { unit in
+                        unit.contains(.block(passage.id)) || unit.contains { part in
+                            if case .listItem(let block, _) = part { return block == passage.id }
+                            return false
+                        }
+                    }
+                }
+                #expect(unit(of: .block(citation.id)) == arrivals.max(), "seed \(seed): \(citation.id)")
+            }
+        }
+    }
+
+    /// Where the validator says nothing of attribution, every frame reads
+    /// as attribution pairs: each passage's next citation in its frame is
+    /// its own, and each citation's passages lie in one frame.
+    @Test func whereNothingIsSaidEveryFrameReadsAsAttributionPairs() throws {
+        var unwarned = 0
+        for seed in Self.seeds {
+            let slide = Self.slide(seed)
+            guard let composed = slide.composedPlan else { continue }
+            let said = LampPresentationDeckValidator.attributionIssues(slide, composed: composed, path: "s")
+            guard said.isEmpty else { continue }
+            unwarned += 1
+            let attribution = slide.attribution
+            for placed in composed.frames {
+                for (position, block) in placed.blocks.enumerated() where attribution.isPassage(block.id) {
+                    if let next = placed.blocks[(position + 1)...].first(where: { $0.kind == .citation }) {
+                        #expect(attribution.citation(of: block.id) == next.id, "seed \(seed): \(block.id)")
+                    }
+                }
+            }
+            for group in attribution.groups where group.citation != nil {
+                let frames = Set(group.quotations.compactMap { passage in
+                    composed.frames.first { $0.blocks.contains { $0.id == passage.id } }?.id
+                })
+                #expect(frames.count <= 1, "seed \(seed)")
+            }
+        }
+        // The corpus holds both kinds, or the test proves nothing.
+        #expect(unwarned > 20 && unwarned < Self.seeds.count - 20)
+    }
+
+    /// A slide not arranged is read by its layout, as it always was.
+    @Test func aSlideNotArrangedIsReadByItsLayout() {
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
+            .init(id: "q", kind: .quotation, text: "A"), .init(id: "c", kind: .citation, text: "S"),
+        ])
+        #expect(slide.attribution.groups == slide.plan.quoteGroups)
+        var columns = slide
+        columns.layout = .twoColumn
+        #expect(columns.attribution.groups == columns.plan.columnGroups.flatMap(\.groups))
+    }
+}

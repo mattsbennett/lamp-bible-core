@@ -1,6 +1,8 @@
 # 0058. A slide's arrangement is carried beside its layout
 
-Status: Accepted, 2026-11-28. Built (core: `LampPresentationComposition`,
+Status: Accepted, 2026-11-28; its paragraph on the remote's projection is
+superseded in part by 0070, under which a passage's citation follows the
+stored order and the projection moves nothing. Built (core: `LampPresentationComposition`,
 `LampPresentationSlide.composedPlan`, the canvas's `composedPage`, the
 validator's `compositionIssues`, held by `LampPresentationCompositionTests` and
 `LampSlideCompositionRenderTests`; `lamp-bible-macos`: the deck skill's

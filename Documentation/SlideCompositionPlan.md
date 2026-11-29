@@ -134,7 +134,7 @@ replanned them; the claims below were checked against the code.
    - Tests: a core table of what lies behind and beside, file present or
      missing, plain or arranged; the Mac crosses it with the new movie's kind.
 2. **One attribution: the stored order's (owner's decision, 2026-11-28;
-   record 0070).** A passage's citation was decided twice: by the layout from
+   record 0070, built).** A passage's citation was decided twice: by the layout from
    the stored order, which is what a shipped phone draws, and per frame by
    the composed reveal. The remote projection's reorder rules alternated
    between the two, and the phone pairs by stored order whatever the remote
