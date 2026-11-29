@@ -502,9 +502,30 @@ in the repository.
 
 The round 3 close was raised as a P1 and is dispositioned as unreachable
 by hand: it needs a keystroke and a click on Close inside one script's round
-trip. It was fixed anyway, being cheap. Round 3's other findings need a
-stalled page or a failing write, so the loop closed there, with the checks
-passing after the last fix.
+trip. It was fixed anyway, being cheap.
+
+- **Round 4, P1.** Done pressed while a disk change was refused left the
+  writer's typing in a conflicted file, which the way out does not save
+  over the disk's version. That predates this work, but it loses text. The
+  way out now files a conflicted file's unsaved text in that file's
+  history, as the writer's, the way a file the agent removed already did.
+  Also: a retried conflict copy is waited for before the last companion
+  save, and a close that waits on its page gives up and leaves the tab
+  open.
+- **Round 5, P1.** That history filing waited behind a running conflict
+  copy, past quitting's five seconds. It now comes first, and again at the
+  end. Also: a keep retried in either branch is waited for, and a close is
+  bounded by time, two seconds, not by tries.
+- **Round 6, P1.** With pages stalled, the filing still began only after the
+  page reads. It now begins in the way out's first step, counted so
+  quitting waits on it.
+
+**The loop closed after round 6.** Rounds 3 to 6 each found the next timing
+edge, and by round 6 every finding needed a web process that stops
+answering, or a write that fails. These are the cases the record already
+names as costing at most the typing a page had not reported. Another round
+would only find the next such edge, so they are written down here instead.
+The checks passed after the last fix.
 
 **Left**, besides those listed under "Building the revised item 5":
 
@@ -514,4 +535,14 @@ passing after the last fix.
 - **A false conflict when a stalled page recovers only partly.** A read
   given up on is now compared with the text as loaded, so this needs a page
   that was typed into before it stalled.
+- **A tab closed while its page is stalled.** Typing the page had not
+  reported is lost if it recovers after the close's two seconds.
+- **History compaction hiding a recovery entry.** An edit, its undo, and an
+  external write within the compaction window can merge the filed text
+  into an entry the history list hides.
+- **Revision history that cannot be written.** A conflicted file's unsaved
+  text is filed with errors ignored, so a read-only `.lamp/revisions`
+  loses it with no word to the writer.
+- **Agent import, and a turn's undo and restore**, as listed under
+  "Building the revised item 5": another pass.
 
