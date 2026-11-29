@@ -31,9 +31,14 @@ shows, measured, and the size of the file measured.**
 "videoRange": { "low": 0.18, "high": 0.62, "bytes": 18234567 }
 ```
 
-- **Measured as Lamp reads a picture behind words.** Each frame goes through
-  the backdrop sampler, whole rather than cropped to one slide's shape, and
-  its cells' darkest and lightest are kept (`LampPresentationToneMeter`).
+- **Measured from every pixel, before any softening.** Lamp reads a picture
+  behind words softened and in cells, and a slide may show a small part of
+  it, cropped to the slide's shape and closed in by a drift; the smaller the
+  part, the less a spot in it is smoothed away. So the range is not read
+  through the backdrop sampler: each frame's darkest and lightest pixels are
+  kept (`LampPresentationToneMeter`), which bound what any crop reads, since
+  softening and cells only average them. An average of two hues can be a
+  little darker than either, less than the step below.
   `low` and `high` are grey levels, as sRGB writes a grey, widened by one of
   the eighteen steps Lamp judges an unknown video in, so a frame between
   those measured, or one encoded a little apart from what was drawn, still
@@ -55,14 +60,16 @@ shows, measured, and the size of the file measured.**
   not trusted (`movingTones(fileBytes:)` reads it as anything), and both
   validators say so.
 - **`movingTones`** says what a picture may show while it moves: nil where it
-  doesn't, `.range` where its range is readable and it plays a file, `.any`
-  otherwise, a streamed clip included. Whether the file is still the one
+  doesn't, `.range` where its range is readable and it plays a file
+  (`movingFile`: a picture's clip in the deck's folder, or its loop where
+  Lamp plays it), `.any` otherwise, a streamed clip included. Whether the file is still the one
   measured is `movingTones(fileBytes:)`.
 - **Lenient.** A range that isn't an object reads as none
   (`$videoRange.isUnreadable`), and a value of the wrong shape as absent; a
   block with no range writes no key. Both validators warn, never err, of a
   range Lamp can't read, one out of order or past 0 to 1, one lacking
-  `bytes`, one on a picture that plays no file, and a stale `bytes`.
+  `bytes` or with a count that isn't a whole number a 64-bit count holds,
+  one unused on a block that plays no such file, and a stale `bytes`.
 - **A still from a page.** `render_animation` with `still: true` and `at`
   draws the page once, at that time, and writes a fingerprinted JPEG alone,
   no video: a picture made the way an animation is.

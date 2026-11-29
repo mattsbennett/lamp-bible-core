@@ -38,11 +38,13 @@ public struct LampPresentationVideoRange: Codable, Equatable, Sendable {
         var unreadable = Set<String>()
         low = LampPresentationLenientField.number(container, .low, unreadable: &unreadable)
         high = LampPresentationLenientField.number(container, .high, unreadable: &unreadable)
-        let size = LampPresentationLenientField.number(container, .bytes, unreadable: &unreadable)
-        if let size, size.isFinite, size >= 0, size <= Double(Int64.max), size.rounded() == size {
-            bytes = Int64(size)
+        // Read as a whole number directly: one past what a 64-bit count
+        // holds, or with a fraction, is unreadable, not rounded to fit.
+        if let size = (try? container.decode(Bool.self, forKey: .bytes)) == nil
+            ? try? container.decode(Int64.self, forKey: .bytes) : nil, size >= 0 {
+            bytes = size
         } else {
-            if size != nil { unreadable.insert("bytes") }
+            if LampPresentationLenientField.given(container, .bytes) { unreadable.insert("bytes") }
             bytes = nil
         }
         self.unreadable = unreadable
@@ -96,12 +98,16 @@ public enum LampPresentationMovingTones: Equatable, Sendable {
 extension LampPresentationBlock {
     /// The file a picture plays while presented, a path like `assetPath`:
     /// its clip's, where that is a file, else its loop's. Nil where it plays
-    /// none, or plays a clip from YouTube or Vimeo.
+    /// none, isn't a picture, plays a loop Lamp won't play, or plays a clip
+    /// from YouTube or Vimeo.
     public var movingFile: String? {
+        guard kind == .image else { return nil }
         if let clip {
             if case .file(let path) = clip.origin { return path }
             return nil
         }
+        guard let video, LampPresentationDeckValidator.isSafeAssetPath(video),
+              LampPresentationVideo.isPlayable(video) else { return nil }
         return video
     }
 

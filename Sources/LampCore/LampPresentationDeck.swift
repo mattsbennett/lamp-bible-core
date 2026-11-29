@@ -1196,8 +1196,8 @@ public enum LampPresentationDeckValidator {
                 + fallback
         }
         if block.movingFile == nil {
-            return "This block plays no file, a loop or a clip in the deck's folder, so its videoRange is never "
-                + "used. Remove it."
+            return "This block is not a picture playing a file Lamp plays, a loop or a clip in the deck's folder, "
+                + "so its videoRange is unused. Remove it."
         }
         return nil
     }

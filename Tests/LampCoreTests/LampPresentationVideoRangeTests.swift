@@ -22,6 +22,16 @@ struct LampPresentationVideoRangeTests {
         let fields = try Self.block(Self.picture + #","videoRange":{"low":"dark","high":true,"bytes":1.5}}"#)
         #expect(fields.videoRange?.unreadable == ["low", "high", "bytes"])
         #expect(fields.videoRange?.greys == nil)
+        // A count past what 64 bits hold reads as unreadable, not a trap,
+        // and the most they hold, or one written with a point, reads whole.
+        for (given, read) in [("9223372036854775807", Int64.max), ("64.0", 64), ("0", 0)] as [(String, Int64)] {
+            let size = try Self.block(Self.picture + #","videoRange":{"low":0.2,"high":0.6,"bytes":"# + given + "}}")
+            #expect(size.videoRange?.bytes == read && size.videoRange?.unreadable == [], "\(given)")
+        }
+        for given in ["9223372036854775808", "9.3e18", "1e300", "-1", "true", "\"64\""] {
+            let size = try Self.block(Self.picture + #","videoRange":{"low":0.2,"high":0.6,"bytes":"# + given + "}}")
+            #expect(size.videoRange?.bytes == nil && size.videoRange?.unreadable == ["bytes"], "\(given)")
+        }
         // No range, no key.
         let none = try Self.block(Self.picture + "}")
         #expect(!String(decoding: try JSONEncoder().encode(none), as: UTF8.self).contains("videoRange"))
@@ -44,6 +54,15 @@ struct LampPresentationVideoRangeTests {
         let streamed = LampPresentationBlock(kind: .image, assetPath: "Assets/s.jpg", clip: .init(source: "https://youtu.be/dQw4w9WgXcQ"), videoRange: range)
         #expect(streamed.movingFile == nil && streamed.movingTones == .any)
         #expect(LampPresentationBlock(kind: .image, assetPath: "Assets/s.jpg").movingTones == nil)
+        // A loop Lamp won't play, or a block that isn't a picture, plays
+        // nothing a range could describe.
+        for unplayed in [
+            LampPresentationBlock(kind: .image, assetPath: "Assets/s.jpg", video: "Assets/sea.gif", videoRange: range),
+            LampPresentationBlock(kind: .image, assetPath: "Assets/s.jpg", video: "../sea.mp4", videoRange: range),
+            LampPresentationBlock(kind: .body, text: "Words", video: "Assets/sea.mp4", videoRange: range),
+        ] {
+            #expect(unplayed.movingFile == nil && unplayed.movingTones != .range(0.2...0.6), "\(unplayed.kind) \(unplayed.video ?? "")")
+        }
     }
 
     @Test func theValidatorWarnsOfARangeItCantUse() throws {
@@ -62,7 +81,13 @@ struct LampPresentationVideoRangeTests {
         #expect(said(loop(.init(low: 0.2, high: 0.6, bytes: nil))).count == 1)
         var still = loop(.init(low: 0.2, high: 0.6, bytes: 10))
         still.video = nil
-        #expect(said(still).first?.message.contains("plays no file") == true)
+        #expect(said(still).first?.message.contains("is unused") == true)
+        still.video = "Assets/sea.gif"
+        #expect(said(still).first?.message.contains("is unused") == true)
+        var words = loop(.init(low: 0.2, high: 0.6, bytes: 10))
+        words.kind = .body
+        words.text = "Words"
+        #expect(said(words).first?.message.contains("is unused") == true)
         let odd = try Self.block(Self.picture + #","videoRange":[1]}"#)
         #expect(said(odd).count == 1)
         #expect(LampPresentationDeckValidator.validate(LampPresentationDeck(title: "D", slides: [.init(layout: .image, blocks: [odd])]))
