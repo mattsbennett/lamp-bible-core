@@ -72,6 +72,7 @@ extension LampPresentationSlideCanvas {
                     GeometryReader { proxy in
                         let looks = looks(of: composed, bounds: bounds, proxy: proxy, unit: unit, backdrop: backdrop)
                         let _ = report(looks, over: backdrop)
+                        let _ = reportsMarks?(composedMarks(looks, bounds: bounds, proxy: proxy, backdrop: backdrop))
                         ZStack(alignment: .topLeading) {
                             covers(
                                 looks,
@@ -81,7 +82,7 @@ extension LampPresentationSlideCanvas {
                                     backgroundStreams ? nil : backdropPicture(at: url).map { ($0, url) }
                                 }
                             )
-                            inked(looks).page(unit: unit)
+                            inked(looks).page(unit: unit).modifier(LampHiddenWhenProbing(hidden: hidesWords))
                         }
                     }
                 }
@@ -464,7 +465,7 @@ extension LampPresentationSlideCanvas {
     ) -> some View {
         let drawn = looks.compactMap(\.cover).filter { $0.isShown && $0.strength > 0 }
         let blurred = drawn.filter(\.blurs)
-        let rules = looks.compactMap(\.rule).filter(\.isShown)
+        let rules = hidesWords ? [] : looks.compactMap(\.rule).filter(\.isShown)
         return ZStack(alignment: .topLeading) {
             if let picture, !blurred.isEmpty {
                 // Placed exactly as the picture beneath it is, or the blur

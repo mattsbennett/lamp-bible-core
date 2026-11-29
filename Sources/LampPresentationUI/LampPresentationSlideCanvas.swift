@@ -89,6 +89,24 @@ public struct LampPresentationSlideCanvas: View {
     var frameInks: [String: Ink] = [:]
     var creditInk: Ink?
 
+    /// For the readability agreement test only (record 0068): told each
+    /// mark's place, the ink chosen for it and the surface its check assumed
+    /// (`LampSlideMark`). Internal, and nil everywhere else.
+    var reportsMarks: (([LampSlideMark]) -> Void)?
+    /// For the same test: the words and rules are laid out and measured but
+    /// not drawn, so what lies under them can be read back. False
+    /// everywhere else.
+    var hidesWords = false
+
+    /// This canvas drawing no words or rules, and telling `marks` what each
+    /// mark's check assumed lay under it (the agreement test's probe).
+    func probingMarks(_ marks: @escaping ([LampSlideMark]) -> Void) -> Self {
+        var copy = self
+        copy.reportsMarks = marks
+        copy.hidesWords = true
+        return copy
+    }
+
     /// The presenter's step through a slide that reveals its content, and
     /// what that slide reveals. Nil everywhere else, which draws the whole
     /// slide. See `revealed(atStep:)`.
@@ -415,11 +433,11 @@ public struct LampPresentationSlideCanvas: View {
                         // picture is covered only behind words already there.
                         // Words a frame cuts off are not read under
                         // (record 0058).
-                        let kept = bounds.compactMap { bound -> (frame: CGRect, isShown: Bool)? in
+                        let kept = bounds.compactMap { bound -> (frame: CGRect, isShown: Bool, blockID: String?)? in
                             let rect = proxy[bound.anchor]
-                            guard let clip = bound.clip else { return (rect, bound.isShown) }
+                            guard let clip = bound.clip else { return (rect, bound.isShown, bound.blockID) }
                             let visible = rect.intersection(proxy[clip])
-                            return visible.isNull || visible.isEmpty ? nil : (visible, bound.isShown)
+                            return visible.isNull || visible.isEmpty ? nil : (visible, bound.isShown, bound.blockID)
                         }
                         let frames = kept.map(\.frame)
                         let regions = frames.map { Self.fraction($0, of: proxy.size) }
@@ -439,6 +457,10 @@ public struct LampPresentationSlideCanvas: View {
                             preferred: slide.readingPreference
                         ) {
                             let _ = reportsBackdrop?(treatment)
+                            let _ = reportsMarks?(layoutMarks(
+                                treatment, kept: kept.map { ($0.frame, $0.isShown, $0.blockID) }, sampled: sampled,
+                                in: proxy.size, backdrop: backdrop
+                            ))
                             ZStack(alignment: .topLeading) {
                                 scrim(
                                     treatment,
@@ -448,7 +470,7 @@ public struct LampPresentationSlideCanvas: View {
                                     unit: unit,
                                     softening: backgroundStreams ? nil : backdropPicture(at: backdrop).map { ($0, backdrop) }
                                 )
-                                inked(treatment).page(unit: unit)
+                                inked(treatment).page(unit: unit).modifier(LampHiddenWhenProbing(hidden: hidesWords))
                             }
                         } else {
                             page(unit: unit)
@@ -1481,7 +1503,7 @@ public struct LampPresentationSlideCanvas: View {
         // Added to, not set: set, an empty answer here replaced the items'.
         .transformAnchorPreference(key: LampSlideTextBounds.self, value: .bounds) { bounds, anchor in
             guard !revealPlan.revealsItems(of: block.id) else { return }
-            bounds.append(LampSlideTextBound(anchor: anchor, isShown: isShown(.block(block.id))))
+            bounds.append(LampSlideTextBound(anchor: anchor, isShown: isShown(.block(block.id)), blockID: block.id))
         }
     }
 
@@ -1645,7 +1667,7 @@ public struct LampPresentationSlideCanvas: View {
                 .opacity(isShown(.listItem(block: blockID, index: index)) ? 1 : 0)
                 .anchorPreference(key: LampSlideTextBounds.self, value: .bounds) { anchor in
                     revealPlan.revealsItems(of: blockID)
-                        ? [LampSlideTextBound(anchor: anchor, isShown: isShown(.listItem(block: blockID, index: index)))]
+                        ? [LampSlideTextBound(anchor: anchor, isShown: isShown(.listItem(block: blockID, index: index)), blockID: blockID)]
                         : []
                 }
             }
@@ -1824,7 +1846,7 @@ public struct LampPresentationSlideCanvas: View {
                 }
                 .anchorPreference(key: LampSlideTextBounds.self, value: .bounds) { anchor in
                     revealPlan.revealsItems(of: blockID)
-                        ? [LampSlideTextBound(anchor: anchor, isShown: isShown(.listItem(block: blockID, index: index)))]
+                        ? [LampSlideTextBound(anchor: anchor, isShown: isShown(.listItem(block: blockID, index: index)), blockID: blockID)]
                         : []
                 }
             }
@@ -1883,7 +1905,8 @@ public struct LampPresentationSlideCanvas: View {
                     revealPlan.revealsItems(of: blockID)
                         ? [LampSlideTextBound(
                             anchor: anchor,
-                            isShown: isShown(.listItem(block: blockID, index: index))
+                            isShown: isShown(.listItem(block: blockID, index: index)),
+                            blockID: blockID
                         )]
                         : []
                 }
@@ -2010,6 +2033,9 @@ struct LampSlideTextBounds: PreferenceKey {
 struct LampSlideTextBound {
     var anchor: Anchor<CGRect>
     var isShown: Bool
+    /// The block the words are, for the readability agreement test's marks
+    /// (`reportsMarks`).
+    var blockID: String? = nil
     /// The frame the words are cut to, on a composed slide.
     var clip: Anchor<CGRect>? = nil
     /// The name of that frame, whose ink and cover the words take (record
