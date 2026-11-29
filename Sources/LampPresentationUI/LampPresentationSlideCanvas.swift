@@ -383,8 +383,14 @@ public struct LampPresentationSlideCanvas: View {
     }
 
     /// Everything on the slide but the picture behind it.
+    // Erased where another file calls it: an internal function returning
+    // `some View` built from this file's private ones made Swift 6.4.2 abort
+    // in silgen compiling the canvas for iOS Release, substituting opaque
+    // types (from 5f6ed40 on). The other two are wrapped the same way.
+    func page(unit: CGFloat) -> AnyView { AnyView(pageContent(unit: unit)) }
+
     @ViewBuilder
-    func page(unit: CGFloat) -> some View {
+    private func pageContent(unit: CGFloat) -> some View {
         if let composed {
             scaled(unit).composedPage(composed, unit: unit)
         } else {
@@ -1303,7 +1309,11 @@ public struct LampPresentationSlideCanvas: View {
     /// `image` filling `size`, cropped around the picture's focus as the
     /// sampler crops it (`LampPresentationFocus.shown`), so the words are
     /// coloured for the part of the picture they are set over.
-    func focusedFill(_ image: Image, at url: URL, size: CGSize, pictureSize: CGSize? = nil) -> some View {
+    func focusedFill(_ image: Image, at url: URL, size: CGSize, pictureSize: CGSize? = nil) -> AnyView {
+        AnyView(focusedFillContent(image, at: url, size: size, pictureSize: pictureSize))
+    }
+
+    private func focusedFillContent(_ image: Image, at url: URL, size: CGSize, pictureSize: CGSize?) -> some View {
         let picture = pictureSize ?? LampPresentationAssetImageCache.size(at: url) ?? size
         let shown = LampPresentationFocus.shown(
             in: picture,

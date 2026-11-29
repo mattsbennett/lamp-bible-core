@@ -60,8 +60,12 @@ extension LampPresentationSlideCanvas {
     /// cover. Laid out once unseen, as a layout's words are over a picture,
     /// to find where each frame's words fell; drawn again in the colours
     /// chosen for them. Colour never changes layout, so the two agree.
+    func composedWords(_ composed: LampPresentationComposedPlan, unit: CGFloat, over backdrop: URL?) -> AnyView {
+        AnyView(composedWordsContent(composed, unit: unit, over: backdrop))
+    }
+
     @ViewBuilder
-    func composedWords(_ composed: LampPresentationComposedPlan, unit: CGFloat, over backdrop: URL?) -> some View {
+    private func composedWordsContent(_ composed: LampPresentationComposedPlan, unit: CGFloat, over backdrop: URL?) -> some View {
         let measures = backdrop != nil || composed.frames.contains {
             $0.frame.rule != nil || $0.frame.backing?.drawnForm == .plate
         }
