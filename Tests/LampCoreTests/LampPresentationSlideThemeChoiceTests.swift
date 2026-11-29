@@ -47,6 +47,9 @@ struct LampPresentationSlideThemeChoiceTests {
                     let deck = LampPresentationDeck(title: "D", theme: theme, slides: [slide])
                     let read = try JSONDecoder().decode(LampPresentationDeck.self, from: JSONEncoder().encode(deck))
                     #expect(read.slides[0].themeChoice(over: theme) == choice)
+                    // The ground and the theme come back as written.
+                    #expect(read.slides[0].backgroundColor == slide.backgroundColor)
+                    #expect(read.slides[0].theme == slide.theme)
                     // Choosing again changes nothing.
                     var again = slide
                     again.setThemeChoice(choice, over: theme)
@@ -74,15 +77,66 @@ struct LampPresentationSlideThemeChoiceTests {
         let inverted = starts[2]
         #expect(inverted.backgroundColor == theme.foregroundColor)
         #expect(inverted.theme == LampPresentationSlideTheme(foregroundColor: theme.backgroundColor))
-        // Custom from Inverted keeps what it drew, so the slide looks the same.
-        var custom = inverted
-        custom.setThemeChoice(.custom, over: theme)
-        #expect(custom.backgroundColor == inverted.backgroundColor)
-        #expect(custom.theme?.foregroundColor == theme.backgroundColor)
-        #expect(custom.theme?.accentColor == inverted.groundInk(over: theme)?.accent)
-        #expect(custom.groundInk(over: theme) == inverted.groundInk(over: theme))
         // An inverted slide whose deck has changed under it is its own.
         #expect(inverted.themeChoice(over: .lampDark) == .custom)
+    }
+
+    /// Custom is marked by something nothing draws, so choosing it changes
+    /// nothing on the slide, a duotone's accent included; and taking back a
+    /// value can't make it Inverted again.
+    @Test func customChangesNothingDrawnAndStaysCustom() {
+        for theme in Self.themes {
+            for start in Self.starts(over: theme) where start.themeChoice(over: theme) != .custom {
+                var custom = start
+                custom.setThemeChoice(.custom, over: theme)
+                #expect(custom.drawnTheme(over: theme) == start.drawnTheme(over: theme), "\(theme.id)")
+                #expect(custom.readingTheme(over: theme) == start.readingTheme(over: theme))
+                #expect(custom.backgroundColor == start.backgroundColor)
+                let ink = custom.groundInk(over: theme)
+                let before = start.groundInk(over: theme)
+                #expect(ink?.text == (before?.text ?? theme.foregroundColor))
+                #expect(ink?.accent == (before?.accent ?? theme.accentColor))
+                // An accent set and taken back, as Studio's well does.
+                custom.theme?.accentColor = "#1E5A8C"
+                custom.theme?.accentColor = nil
+                #expect(custom.themeChoice(over: theme) == .custom)
+            }
+        }
+    }
+
+    /// Leaving Custom takes away the slide's own highlights, so emphasis and
+    /// frame colours naming one the deck doesn't give are resolved in the
+    /// same change, and the deck is clean in the validator after.
+    @Test func leavingCustomResolvesTheSlidesOwnHighlights() throws {
+        let theme = Self.themes[1]
+        let blocks: [LampPresentationBlock] = [
+            .init(kind: .title, text: "Grace and hope", frame: "words"),
+            .init(kind: .body, text: "By grace through hope", emphasis: [
+                .init(text: "grace", highlight: "grace"), .init(text: "hope", highlight: "hope"),
+            ], frame: "words"),
+            .init(kind: .citation, text: "Romans 5:2", frame: "credit"),
+        ]
+        var slide = LampPresentationSlide(
+            layout: .titleAndBody, blocks: blocks,
+            theme: .init(highlights: ["hope": "#3F6B2A", "grace": "#6B3F8C"])
+        )
+        slide.composition = .init(frames: [
+            .init(name: "words", x: 0.1, y: 0.1, width: 0.8, height: 0.5, ink: "hope"),
+            .init(name: "credit", x: 0.1, y: 0.7, width: 0.8, height: 0.2, backing: .init(form: "plate", color: "hope")),
+        ])
+        #expect(LampPresentationDeckValidator.validate(.init(title: "D", theme: theme, slides: [slide])).isEmpty)
+        for choice in [LampPresentationSlideThemeChoice.deck, .inverted] {
+            var left = slide
+            left.setThemeChoice(choice, over: theme)
+            #expect(left.blocks[1].emphasis?.map(\.highlight) == ["grace", nil])
+            // A name the deck gives too stays a name, now the deck's colour;
+            // one only the slide gave becomes its colour.
+            #expect(left.composition?.frames[0].ink == "#3F6B2A")
+            #expect(left.composition?.frames[1].backing?.color == "#3F6B2A")
+            let issues = LampPresentationDeckValidator.validate(.init(title: "D", theme: theme, slides: [left]))
+            #expect(issues.filter { $0.path.contains("emphasis") || $0.path.contains("composition") }.isEmpty,
+                    "\(choice): \(issues.map { "\($0.path): \($0.message)" })")
+        }
     }
 
     @Test func everyChoiceIsCleanInTheValidatorAndOpensOnAPhoneThatKnowsNone() throws {
@@ -94,10 +148,15 @@ struct LampPresentationSlideThemeChoiceTests {
                     let deck = LampPresentationDeck(title: "D", theme: theme, slides: [slide])
                     let issues = LampPresentationDeckValidator.validate(deck)
                     #expect(issues.isEmpty, "\(theme.id) \(choice): \(issues.map { "\($0.path): \($0.message)" })")
-                    let shipped = try JSONDecoder().decode(
-                        LampPresentationSlideThemeTests.ShippedDeck.self, from: JSONEncoder().encode(deck)
+                    // The shipped phone reads the deck, passing over the
+                    // keys it doesn't know.
+                    let data = try JSONEncoder().encode(deck)
+                    let written = try #require(
+                        (JSONSerialization.jsonObject(with: data) as? [String: Any])?["slides"] as? [[String: Any]]
                     )
-                    #expect(shipped.slides[0].backgroundColor == slide.backgroundColor)
+                    #expect((written[0]["theme"] != nil) == (slide.theme != nil))
+                    let shipped = try JSONDecoder().decode(LampPresentationSlideThemeTests.ShippedDeck.self, from: data)
+                    #expect(shipped.slides.map(\.id) == [slide.id])
                     #expect(shipped.slides[0].blocks.map(\.text) == slide.blocks.map(\.text))
                 }
             }
@@ -114,5 +173,11 @@ struct LampPresentationSlideThemeChoiceTests {
         var slide = before
         slide.setThemeChoice(.inverted, over: theme)
         #expect(slide == before)
+        // A slide of Inverted's shape over it isn't Inverted.
+        let shaped = LampPresentationSlide(
+            layout: .title, backgroundColor: theme.foregroundColor,
+            theme: .init(foregroundColor: theme.backgroundColor)
+        )
+        #expect(shaped.themeChoice(over: theme) == .custom)
     }
 }

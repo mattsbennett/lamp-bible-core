@@ -45,51 +45,81 @@ extension LampPresentationSlide {
     ///
     /// Inverted is exactly what choosing it writes: the deck's words' colour
     /// as the ground and a theme giving the deck's ground as the words'
-    /// colour, and nothing else. A theme that gives anything more is the
-    /// slide's own, Custom; so is one the deck has since changed under, since
-    /// a slide's theme is kept as written when the deck's changes.
+    /// colour, and nothing else, over a deck that can be turned over. A
+    /// theme that gives anything more is the slide's own, Custom; so is one
+    /// the deck has since changed under, since a slide's theme is kept as
+    /// written when the deck's changes.
+    ///
+    /// A Custom theme always carries `highlights`, empty where it sets none
+    /// (`customMark`), which draws nothing and is never Inverted's: so a
+    /// Custom slide whose values are all taken back stays Custom.
     public func themeChoice(over deck: LampPresentationTheme) -> LampPresentationSlideThemeChoice {
         guard let theme else { return .deck }
         return isInverted(theme, over: deck) ? .inverted : .custom
     }
 
-    /// Sets this slide to `choice` over `deck`.
+    /// Sets this slide to `choice` over `deck`, in one change.
     ///
     /// - Deck's takes the slide's theme away, leaving no `theme` key at all,
     ///   and the ground with it where the slide was Inverted, since Inverted
     ///   set it; a ground chosen on its own stays.
     /// - Inverted writes the ground and the theme's words' colour, in place
     ///   of whatever theme the slide had.
-    /// - Custom keeps a theme the slide already has. From Deck's it starts
-    ///   empty, which draws as the deck's; from Inverted it keeps the
-    ///   inverted colours and writes the accent the slide draws there, so the
-    ///   slide is its own from then on and the accent shown can be changed.
+    /// - Custom keeps the theme the slide has, marked as its own, so nothing
+    ///   drawn changes: from Deck's an empty theme, from Inverted the
+    ///   inverted colours.
+    /// - Leaving Custom drops the slide's own highlights, so what named one
+    ///   the deck doesn't give is resolved in the same change: an emphasis
+    ///   takes the accent, as one naming none does, and a frame's ink or
+    ///   backing colour takes the colour itself.
     public mutating func setThemeChoice(_ choice: LampPresentationSlideThemeChoice, over deck: LampPresentationTheme) {
         let current = themeChoice(over: deck)
         guard choice != current else { return }
+        if choice == .inverted, !LampPresentationSlideThemeChoice.canInvert(deck) { return }
+        if current == .custom { resolveOwnHighlights(over: deck) }
         switch choice {
         case .deck:
             if current == .inverted { backgroundColor = nil }
             theme = nil
         case .inverted:
-            guard LampPresentationSlideThemeChoice.canInvert(deck) else { return }
             backgroundColor = deck.foregroundColor
             theme = LampPresentationSlideTheme(foregroundColor: deck.backgroundColor)
         case .custom:
-            if current == .inverted, var own = theme {
-                // What the slide draws its accent in on this ground: the
-                // deck's where it reads, else its words' colour.
-                own.accentColor = groundInk(over: deck)?.accent ?? own.foregroundColor
-                theme = own
-            } else {
-                theme = LampPresentationSlideTheme()
+            var own = theme ?? LampPresentationSlideTheme()
+            own.markAsCustom()
+            theme = own
+        }
+    }
+
+    /// Points what names a highlight only this slide's theme gives at
+    /// something that stays when the theme goes.
+    private mutating func resolveOwnHighlights(over deck: LampPresentationTheme) {
+        let drawn = drawnTheme(over: deck).highlights ?? [:]
+        let own = Set((theme?.highlights ?? [:]).keys).filter { drawn[$0] != nil && deck.highlights?[$0] == nil }
+        guard !own.isEmpty else { return }
+        for index in blocks.indices {
+            guard var emphasis = blocks[index].emphasis else { continue }
+            for entry in emphasis.indices where emphasis[entry].highlight.map(own.contains) == true {
+                emphasis[entry].highlight = nil
+            }
+            blocks[index].emphasis = emphasis
+        }
+        guard var composition else { return }
+        for index in composition.frames.indices {
+            if let ink = composition.frames[index].ink, own.contains(ink) {
+                composition.frames[index].ink = drawn[ink]
+            }
+            if let color = composition.frames[index].backing?.color, own.contains(color) {
+                composition.frames[index].backing?.color = drawn[color]
             }
         }
+        self.composition = composition
     }
 
     private func isInverted(_ theme: LampPresentationSlideTheme, over deck: LampPresentationTheme) -> Bool {
         func same(_ a: String?, _ b: String) -> Bool { a?.caseInsensitiveCompare(b) == .orderedSame }
-        return same(backgroundColor, deck.foregroundColor)
+        return LampPresentationSlideThemeChoice.canInvert(deck)
+            && same(backgroundColor, deck.foregroundColor)
             && same(theme.foregroundColor, deck.backgroundColor)
             && theme.accentColor == nil
             && theme.typeface == nil
@@ -98,5 +128,16 @@ extension LampPresentationSlide {
             && theme.type == nil
             && theme.unreadable.isEmpty
             && !theme.namesGround
+    }
+}
+
+extension LampPresentationSlideTheme {
+    /// Marks this theme as a slide's own, Custom, without changing anything
+    /// it draws: `highlights` is given, empty where it gives none. An empty
+    /// set of highlights lays nothing over the deck's (`applying(_:)`), both
+    /// validators pass it, and a phone ignores the whole theme; Inverted's
+    /// theme never carries it.
+    public mutating func markAsCustom() {
+        if highlights == nil { highlights = [:] }
     }
 }

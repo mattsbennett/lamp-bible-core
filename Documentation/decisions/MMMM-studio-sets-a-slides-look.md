@@ -26,17 +26,31 @@ one of the three as well.
   Background stays.
 - **Inverted** writes `backgroundColor` as the deck's words' colour and a
   theme giving the deck's ground as the words' colour, and nothing else. It
-  is that exact shape: a theme giving anything more is Custom. It is offered
-  only where both of the deck's colours are `#RRGGBB`, since the ground it
-  writes must be one.
-- **Custom** keeps a theme the slide has. From Deck's it starts as an empty
-  theme, drawn as the deck's; from Inverted it keeps the inverted colours
-  and writes the accent the slide draws on that ground, so the slide looks
-  the same and is its own from then on. Clearing every value leaves the
-  empty theme, still Custom: only the choice changes the choice.
+  is that exact shape: a theme giving anything more is Custom. It is offered,
+  and recognised, only where both of the deck's colours are `#RRGGBB`, since
+  the ground it writes must be one.
+- **Custom** keeps the theme the slide has, or an empty one from Deck's,
+  and changes nothing drawn. It is marked by `highlights` being given,
+  empty where the slide sets none (`markAsCustom`), on choosing Custom and
+  on every edit in it. Inverted's theme never carries it, so taking back an
+  accent set on an inverted slide made Custom leaves it Custom, and only
+  the choice changes the choice.
+- **Why an empty `highlights`:** the mark must change nothing drawn and pass
+  both validators quietly. An empty set lays no highlight over the deck's
+  (`applying(_:)`, and `drawn_theme` in the deck skill), so the drawn
+  theme, the reading theme and the ground's ink are the ones the slide had,
+  and both validators check only the highlights it gives. It also says what
+  Custom is, a slide with its own palette that may set none yet.
+- **Leaving Custom** drops the slide's own highlights, so in the same change
+  what names one the deck doesn't give is resolved: an emphasis takes the
+  accent, as one naming none does, and a frame's `ink` or backing `color`
+  takes the colour itself, which a frame may give as `#RRGGBB`. A name the
+  deck gives too stays, now the deck's colour.
 - Custom shows the slide theme's words' colour, accent, each of the deck's
   highlights by name (and any only the slide gives), its two faces, and its
-  type. Each well shows what the slide draws where it gives nothing.
+  type. Each well shows what the slide draws where it gives nothing: a
+  highlight on its own ground, through `groundInk(over:)`, Lamp's choice
+  where the deck's doesn't read.
 - **The ground stays in Background,** beside the choice, as it stays beside
   the theme in the deck: a phone that knows no slide theme draws it.
 
@@ -77,14 +91,19 @@ format.
   every slide on the deck's ground in the deck's colours. So an inverted
   slide reads there, plainly, and isn't inverted. A phone built from
   today's code draws the ground through `groundInk(over:)`, as the Mac does.
-- **Custom from Deck's writes `"theme": {}`.** It draws as the deck's and
-  both validators pass it; it is how the slide stays Custom before anything
-  is set.
+- **Custom from Deck's writes `"theme": {"highlights": {}}`,** drawn as the
+  deck's.
 
 ## Rejected
 
 - **Storing the choice** in a key of its own: it could disagree with the
   theme beside it, which is what every app draws.
+- **Writing the accent drawn on the inverted ground** to mark Custom, as
+  first built: where the deck's accent doesn't read there it wrote the
+  words' colour, and a duotone picture, which takes the accent, went flat
+  (Codex).
+- **A marker key of its own**, such as `"custom": true`: a new key in the
+  format and both validators, for what an empty `highlights` already says.
 - **Inverted following the deck,** re-derived when the deck's theme
   changes: it needs a stored marker, and record 0065 keeps a slide's own as
   written.
