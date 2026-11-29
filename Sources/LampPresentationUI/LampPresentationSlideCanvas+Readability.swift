@@ -253,12 +253,15 @@ extension LampPresentationSlideCanvas {
                 )
             }
             let whole = (blockID: parts.first?.blockID, rect: rect, isShown: parts.contains(where: \.isShown))
-            if let ink = Color(lampDeckHex: best(.accent, treatment.accent, blockID: whole.blockID, rect: whole.rect, isShown: whole.isShown).ink) {
+            let accented = best(.accent, treatment.accent, blockID: whole.blockID, rect: whole.rect, isShown: whole.isShown)
+            if let ink = Color(lampDeckHex: accented.ink) {
                 look.ink?.accent = ink
+                look.treatment?.accent = accented.ink
             }
             for (name, hex) in treatment.highlights {
                 let judged = best(.highlight, hex, blockID: whole.blockID, rect: whole.rect, isShown: whole.isShown)
                 look.ink?.highlights[name] = Color(lampDeckHex: judged.ink)
+                look.treatment?.highlights[name] = judged.ink
             }
             look.marks = look.marks.map { mark in
                 guard mark.kind == .accent || mark.kind == .highlight else { return mark }
@@ -286,6 +289,9 @@ extension LampPresentationSlideCanvas {
         if !held { surfaces.append(LampSlideSurface(regions: regions, scrim: own.scrim, opacity: own.opacity)) }
         let judged = settle(surfaces)
         look.ink?.text = Color(lampDeckHex: judged.ink) ?? foreground
+        // The slide's report gives what is drawn.
+        look.treatment?.text = judged.ink
+        look.treatment?.drawnContrast = judged.contrast
         look.marks = look.marks.filter { $0.kind != .credit } + [judged]
         emphasise(on: surfaces, text: judged.ink)
         return look
@@ -382,17 +388,36 @@ extension LampPresentationSlideCanvas {
                 let holds = form == .plate && cover.covered.insetBy(dx: -0.5, dy: -0.5).contains(bar.ring)
                 return holds ? [on] : [on, off]
             } ?? [off]
-            let judged = judge(
-                .rule, frame: name, blockID: nil, rect: bar.ring,
-                on: lies,
-                // Then the theme's grounds, the best of all where none
-                // reaches 3:1, which the frame's report then flags.
-                candidates: [
-                    style.theme.accentColor, treatment.accent, treatment.text,
-                    readingTheme.foregroundColor, readingTheme.backgroundColor,
-                ],
+            // Then the theme's grounds.
+            let candidates = [
+                style.theme.accentColor, treatment.accent, treatment.text,
+                readingTheme.foregroundColor, readingTheme.backgroundColor,
+            ]
+            var judged = judge(
+                .rule, frame: name, blockID: nil, rect: bar.ring, on: lies, candidates: candidates,
                 target: LampPresentationBackdrop.accentContrast, isShown: bar.isShown, picture: picture
             )
+            // Where none reaches 3:1 all round it, the one that reads best
+            // under the stroke itself, judged again round it so the frame's
+            // report still flags the ring (Codex).
+            if judged.isShort {
+                let regions = self.sampled([Self.fraction(bar.rect, of: size)], over: backdrop, in: size)
+                let on = LampSlideSurface(regions: regions, scrim: treatment.scrim, opacity: strength)
+                let off = LampSlideSurface(regions: regions, scrim: treatment.scrim, opacity: 0)
+                let under = cover.map { cover -> [LampSlideSurface] in
+                    guard cover.strength > 0, cover.covered.intersects(bar.rect) else { return [off] }
+                    let holds = form == .plate && cover.covered.insetBy(dx: -0.5, dy: -0.5).contains(bar.rect)
+                    return holds ? [on] : [on, off]
+                } ?? [off]
+                let stroke = judge(
+                    .rule, frame: name, blockID: nil, rect: bar.rect, on: under, candidates: candidates,
+                    target: LampPresentationBackdrop.accentContrast, isShown: bar.isShown, picture: picture
+                )
+                judged = judge(
+                    .rule, frame: name, blockID: nil, rect: bar.ring, on: lies, candidates: [stroke.ink],
+                    target: LampPresentationBackdrop.accentContrast, isShown: bar.isShown, picture: picture
+                )
+            }
             bar.colorHex = judged.ink
             marks.append(judged)
             return bar

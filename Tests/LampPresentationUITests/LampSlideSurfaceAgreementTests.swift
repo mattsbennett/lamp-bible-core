@@ -254,17 +254,17 @@ struct LampSlideSurfaceAgreementTests {
 
     private static func render(
         _ slide: LampPresentationSlide, picture url: URL?, step: Int? = nil, standard: Bool = false,
-        rightToLeft: Bool = false
+        rightToLeft: Bool = false, theme: LampPresentationTheme = Self.theme
     ) throws -> (pixels: Pixels, marks: [LampSlideMark], frames: [LampPresentationFrameTreatment]) {
-        try renderReporting(slide, picture: url, step: step, standard: standard, rightToLeft: rightToLeft).drawn
+        try renderReporting(slide, picture: url, step: step, standard: standard, rightToLeft: rightToLeft, theme: theme).drawn
     }
 
     private static func renderReporting(
         _ slide: LampPresentationSlide, picture url: URL?, step: Int? = nil, standard: Bool = false,
-        rightToLeft: Bool = false
+        rightToLeft: Bool = false, theme: LampPresentationTheme = Self.theme
     ) throws -> (drawn: (pixels: Pixels, marks: [LampSlideMark], frames: [LampPresentationFrameTreatment]),
                  slideWide: LampPresentationBackdrop.Treatment?) {
-        var deck = LampPresentationDeck(title: "D", theme: Self.theme, slides: [slide])
+        var deck = LampPresentationDeck(title: "D", theme: theme, slides: [slide])
         deck.aspectRatio = standard ? .standard : .widescreen
         var marks: [LampSlideMark] = []
         var frames: [LampPresentationFrameTreatment] = []
@@ -603,6 +603,55 @@ struct LampSlideSurfaceAgreementTests {
         #expect(credit.rect.maxX > 1_555 && credit.rect.maxY > 869, "\(credit.rect)")
         // Under its own cover, laid over the plate and alone on the corner.
         #expect(credit.surfaces.count == 2 && credit.surfaces.contains { !$0.below.isEmpty }, "\(credit.surfaces.count)")
+    }
+
+    /// Where no colour reads all round a rule, the one that reads under
+    /// its stroke is drawn, and the ring is still flagged (Codex): on a
+    /// black plate over white, white, not a near-black accent.
+    @Test func aRuleNoInkReadsRoundTakesTheBestUnderItsStroke() throws {
+        var theme = LampPresentationTheme.lampDark
+        theme.accentColor = "#111111"
+        theme.foregroundColor = "#FFFFFF"
+        theme.backgroundColor = "#000000"
+        let url = try Self.picture(from: 1_600, 900) { _, _ in }
+        defer { try? FileManager.default.removeItem(at: url) }
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
+            .init(id: "picture", kind: .image, assetPath: "Assets/p.png", altText: "P", placement: .background),
+            .init(id: "title", kind: .title, text: "Grace", frame: "f"),
+        ], composition: .init(frames: [
+            .init(name: "f", x: 0.3, y: 0.3, width: 0.4, height: 0.4, size: 44,
+                  backing: .init(form: "plate", color: "#000000", opacity: 1), rule: .init(edge: "leading", weight: 6)),
+        ]))
+        let (_, marks, frames) = try Self.render(slide, picture: url, theme: theme)
+        let rule = try #require(marks.first { $0.kind == .rule })
+        let ink = try #require(LampPresentationColor(hex: rule.ink))
+        #expect(LampPresentationColor.contrast(ink, .init(red: 0, green: 0, blue: 0)) >= 3, "\(rule.ink)")
+        #expect(rule.isShort && frames.first?.ruleIsShort == true)
+    }
+
+    /// A credit keeping its own cover over a frame's faint plate, re-judged
+    /// there, is reported as judged (Codex): the slide's treatment, the
+    /// credit's here, gives the ink and contrast drawn.
+    @Test func aCreditKeepingItsCoverIsReportedAsDrawn() throws {
+        // White, busy at the credit.
+        let url = try Self.picture(from: 0, 0) { context, _ in
+            var state: UInt64 = 0x5eed
+            for y in stride(from: 0, to: 120, by: 12) {
+                for x in stride(from: 1_000, to: 1_600, by: 12) {
+                    state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+                    let on = state >> 63 == 1
+                    context.setFillColor(CGColor(srgbRed: on ? 1 : 0, green: on ? 1 : 0, blue: on ? 1 : 0, alpha: 1))
+                    context.fill(CGRect(x: x, y: y, width: 12, height: 12))
+                }
+            }
+        }
+        defer { try? FileManager.default.removeItem(at: url) }
+        let slide = Self.creditSlide(plate: .init(form: "plate", fit: "frame", color: "#FFFFFF", opacity: 0.3))
+        let (drawn, slideWide) = try Self.renderReporting(slide, picture: url)
+        let credit = try #require(drawn.marks.first { $0.kind == .credit })
+        let chosen = try #require(slideWide)
+        #expect(credit.surfaces.contains { !$0.below.isEmpty } && !drawn.frames.contains { $0.treatment == chosen })
+        #expect(chosen.text == credit.ink && chosen.drawnContrast == credit.contrast, "\(chosen.drawnContrast) \(credit.contrast)")
     }
 
     /// A frame filling the slide's foot with `plate`, its words at its top

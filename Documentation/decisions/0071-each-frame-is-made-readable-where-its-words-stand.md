@@ -171,6 +171,24 @@ by its layout keeps its bands, unchanged.
   stays for the reason the edge above does: Lamp's themes pair a light ink
   with a dark ground, where a stronger band only helps, and ranking at the
   joined band means solving the bands before the ink they are solved for.
+- **Left, an edge (Codex): a rule inside a shade's feather.** A rule is
+  judged at the shade's full strength and at no cover, but a shade fades
+  past its padding, and a rule standing in that fade lies on a grey
+  between the two. A mid-grey rule such as `#777777` can read at both
+  ends and fall short at the feather's grey. It takes a shade (a plate's
+  edge is sharp), a rule set where the fade falls, and an ink near the
+  picture's tone at mid strength. It stays: the fade's strength varies
+  across the rule's width, judging it means sampling the feather as drawn,
+  and Lamp's themes give rules a light or saturated accent that a cover
+  only darkens behind.
+- **Left, an edge (Codex): the band gap on a canvas not of the deck's
+  ratio.** Blocks join a band where they lie within `162/900` of the
+  slide's height of each other, a fraction fixed for the deck's own
+  shape. A canvas sized off that ratio draws its gap smaller than the
+  join assumed, so the bands drawn can differ from those judged: blocks
+  judged as one band can be drawn apart, at strengths the slide's report
+  doesn't give. Studio and the presenter keep the ratio, so it takes a
+  host that sizes the slide otherwise, which none does.
 - **The full surface model waits** (a core surface of ordered, composited
   layers that the canvas draws as they are): until a second mark needs
   layers composited, as overlapping frames would, or the plan's item 8
