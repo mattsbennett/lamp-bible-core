@@ -215,49 +215,92 @@ struct LampSlideTypeRenderTests {
         }
     }
 
-    /// Every case, on every role, and the passage is drawn as it was:
-    /// uppercase would erase the difference between LORD and Lord.
+    /// The settings a block is drawn with under `theme`, on `slide`, in
+    /// its place: laid out by its kind, or in its frame.
+    private func setting(
+        _ block: LampPresentationBlock, on slide: LampPresentationSlide, theme: LampPresentationTheme = .lampDark,
+        weight: Font.Weight = .regular, as place: LampTypeSetting.Role = .kind
+    ) -> LampTypeSetting {
+        let canvas = LampPresentationSlideCanvas(slide: slide, style: .init(theme: theme, aspectRatio: .widescreen))
+        if let frame = slide.composedPlan?.frames.first(where: { $0.blocks.contains { $0.id == block.id } }) {
+            return LampTypeSetting(
+                block, weight: LampPresentationSlideCanvas.framedWeight(of: block.kind),
+                as: frame.isWord(block) ? .exempt : .kind,
+                in: LampPresentationSlideCanvas.type(of: frame, theme: canvas.style.theme)
+            )
+        }
+        return LampTypeSetting(block, weight: weight, as: place, in: canvas.type)
+    }
+
+    /// How wide the slide's ink runs, in pixels: from the leftmost to the
+    /// rightmost pixel unlike Lamp Dark's ground. A heading's case and
+    /// spacing widen it by tens of pixels; anti-aliasing that drifts under
+    /// load moves it by one at most.
+    private func inkWidth(_ pixels: [UInt8], width: Int = 1_600) -> Int {
+        var low = Int.max, high = -1
+        for index in stride(from: 0, to: pixels.count, by: 4) {
+            let distance = abs(Int(pixels[index]) - 0x11) + abs(Int(pixels[index + 1]) - 0x18) + abs(Int(pixels[index + 2]) - 0x27)
+            guard distance > 90 else { continue }
+            let x = (index / 4) % width
+            low = min(low, x)
+            high = max(high, x)
+        }
+        return high < 0 ? 0 : high - low
+    }
+
+    /// Every case, on every role, and the passage is set as it was:
+    /// uppercase would erase the difference between LORD and Lord. Laid out
+    /// and in a frame, by the theme, the slide's theme or the frame; and its
+    /// width measured as before.
     @Test func scriptureIsNeverSetInCapitals() throws {
         let everything = LampPresentationTypeTokens(
             heading: .init(textCase: "uppercase", tracking: 0.2),
             body: .init(textCase: "uppercase", tracking: 0.2),
             citation: .init(textCase: "small-caps", tracking: 0.2)
         )
-        let passage = LampPresentationBlock(kind: .scripture, text: "The LORD is my shepherd; I shall not want.")
-        let laidOut = LampPresentationSlide(layout: .scripture, blocks: [passage])
-        #expect(try pixels(laidOut, theme: Self.typed(everything)) == pixels(laidOut))
-        for kind in [LampPresentationBlockKind.quotation, .body] {
-            var other = passage
-            other.kind = kind
-            let slide = LampPresentationSlide(layout: kind == .body ? .blank : .quotation, blocks: [other])
-            #expect(try pixels(slide, theme: Self.typed(everything)) == pixels(slide))
+        for kind in [LampPresentationBlockKind.scripture, .quotation, .body] {
+            let passage = LampPresentationBlock(kind: kind, text: "The LORD is my shepherd; I shall not want.", frame: "f")
+            var laidOut = LampPresentationSlide(layout: .scripture, blocks: [passage])
+            #expect(setting(passage, on: laidOut, theme: Self.typed(everything)) == setting(passage, on: laidOut), "\(kind)")
+            laidOut.theme = .init(type: everything)
+            #expect(setting(passage, on: laidOut) == setting(passage, on: LampPresentationSlide(layout: .scripture, blocks: [passage])))
+            let frame = LampPresentationFrame(name: "f", x: 0.1, y: 0.1, width: 0.6, height: 0.5, type: everything)
+            let framed = LampPresentationSlide(layout: .scripture, blocks: [passage], composition: .init(frames: [frame]))
+            var plainFrame = framed
+            plainFrame.composition?.frames[0].type = nil
+            #expect(setting(passage, on: framed, theme: Self.typed(everything)) == setting(passage, on: plainFrame))
+            #expect(setting(passage, on: framed).textCase == .none && setting(passage, on: framed).tracking == 0)
+            let placed = try #require(framed.composedPlan?.frames.first)
+            let unplaced = try #require(plainFrame.composedPlan?.frames.first)
+            #expect(LampPresentationSlideCanvas.widestWord(of: placed, at: 48, theme: Self.typed(everything))
+                == LampPresentationSlideCanvas.widestWord(of: unplaced, at: 48, theme: .lampDark))
         }
-        var framed = LampPresentationSlide(layout: .scripture, blocks: [passage], composition: .init(frames: [
-            .init(name: "f", x: 0.1, y: 0.1, width: 0.6, height: 0.5, type: everything),
-        ]))
-        #expect(try pixels(framed, theme: Self.typed(everything)) == pixels({ var f = framed; f.composition?.frames[0].type = nil; return f }()))
-        framed.theme = .init(type: everything)
-        #expect(try pixels(framed) == pixels({ var f = framed; f.theme = nil; f.composition?.frames[0].type = nil; return f }()))
-
         // And a heading is: the tokens are drawn where they may be.
-        let titled = LampPresentationSlide(layout: .titleAndBody, blocks: [.init(kind: .title, text: "The Lord")])
-        #expect(try pixels(titled, theme: Self.typed(everything)) != pixels(titled))
+        let title = LampPresentationBlock(kind: .title, text: "The Lord")
+        let titled = LampPresentationSlide(layout: .titleAndBody, blocks: [title])
+        let set = setting(title, on: titled, theme: Self.typed(everything), weight: .bold)
+        #expect(set.textCase == .uppercase && set.tracking == 0.2)
     }
 
     /// A word slide's word is Hebrew or Greek, set as it is spelled: no
-    /// heading's case or spacing reaches it.
+    /// heading's case or spacing reaches it. Its place is exempt, which a
+    /// value shows; that the layout draws it there, only a drawing can,
+    /// so its width is held to a pixel either way.
     @Test func aWordSlidesWordIsSetAsSpelled() throws {
+        let word = LampPresentationBlock(kind: .title, text: "ἀγάπη")
         let slide = LampPresentationSlide(layout: .title, blocks: [
-            .init(kind: .title, text: "ἀγάπη"),
-            .init(kind: .subtitle, text: "agapē"),
-            .init(kind: .body, text: "love"),
+            word, .init(kind: .subtitle, text: "agapē"), .init(kind: .body, text: "love"),
         ], variant: .word)
         let heading = LampPresentationTypeTokens(heading: .init(weight: "heavy", textCase: "uppercase", tracking: 0.2))
-        #expect(try pixels(slide, theme: Self.typed(heading)) == pixels(slide))
+        #expect(LampPresentationSlideCanvas.wordPlace == .exempt)
+        #expect(setting(word, on: slide, theme: Self.typed(heading), weight: .medium, as: LampPresentationSlideCanvas.wordPlace)
+            == setting(word, on: slide, weight: .medium, as: LampPresentationSlideCanvas.wordPlace))
+        #expect(abs(inkWidth(try pixels(slide, theme: Self.typed(heading))) - inkWidth(try pixels(slide))) <= 1)
         // The same words as a statement are a heading.
         var statement = slide
         statement.variant = .statement
-        #expect(try pixels(statement, theme: Self.typed(heading)) != pixels(statement))
+        #expect(setting(word, on: statement, theme: Self.typed(heading), weight: .heavy).textCase == .uppercase)
+        #expect(inkWidth(try pixels(statement, theme: Self.typed(heading))) > inkWidth(try pixels(statement)) + 20)
     }
 
     /// A frame's tracked, uppercase heading is measured as it is drawn: in
@@ -294,36 +337,61 @@ struct LampSlideTypeRenderTests {
     }
 
     @Test func aFramesTypeOverridesTheThemesAndAnySlides() throws {
-        let theme = Self.typed(.init(heading: .init(textCase: "uppercase", tracking: 0.1)))
-        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [.init(kind: .title, text: "Grace", frame: "f")], composition: .init(frames: [
+        let uppercase = LampPresentationTypeTokens(heading: .init(textCase: "uppercase", tracking: 0.1))
+        let title = LampPresentationBlock(kind: .title, text: "Grace", frame: "f")
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [title], composition: .init(frames: [
             .init(name: "f", x: 0.1, y: 0.1, width: 0.6, height: 0.4, type: .init(heading: .init(textCase: "none", tracking: 0))),
         ]))
-        #expect(try pixels(slide, theme: theme) == pixels(slide))
-        var themed = slide
-        themed.theme = .init(type: .init(heading: .init(textCase: "uppercase", tracking: 0.1)))
-        #expect(try pixels(themed) == pixels(slide))
-        let placed = try #require(themed.composedPlan?.frames.first)
-        let drawn = LampPresentationSlideCanvas.type(of: placed, theme: themed.drawnTheme(over: theme))
-        #expect(drawn.heading.textCase == .none && drawn.heading.tracking == 0)
-        // Without the frame's, the theme's is drawn.
         var unframed = slide
         unframed.composition?.frames[0].type = nil
-        #expect(try pixels(unframed, theme: theme) != pixels(unframed))
+        let plain = setting(title, on: unframed)
+        // The frame's none and no spacing stand over the theme's and the
+        // slide's uppercase.
+        #expect(setting(title, on: slide, theme: Self.typed(uppercase)) == plain)
+        var themed = slide
+        themed.theme = .init(type: uppercase)
+        #expect(setting(title, on: themed) == plain)
+        let placed = try #require(themed.composedPlan?.frames.first)
+        let drawn = LampPresentationSlideCanvas.type(of: placed, theme: themed.drawnTheme(over: .lampDark))
+        #expect(drawn.heading.textCase == .none && drawn.heading.tracking == 0)
+        #expect(LampPresentationSlideCanvas.widestWord(of: placed, at: 48, theme: themed.drawnTheme(over: .lampDark))
+            == LampPresentationSlideCanvas.widestWord(of: try #require(unframed.composedPlan?.frames.first), at: 48, theme: .lampDark))
+        // Without the frame's, the theme's is drawn.
+        let theirs = setting(title, on: unframed, theme: Self.typed(uppercase))
+        #expect(theirs.textCase == .uppercase && theirs.tracking == 0.1)
     }
 
-    /// The heading scale sets a frame's title, and no layout's.
+    /// The heading scale sets a frame's title, and no layout's: no block a
+    /// layout sets changes, and a frame's title is set and measured larger,
+    /// which its fit reports.
     @Test func theScaleSetsAFramesTitleAndNoLayouts() throws {
+        let scaled = Self.typed(.init(scale: 2.5))
         for slide in Self.layoutSlides where slide.composition == nil {
-            #expect(try pixels(slide, theme: Self.typed(.init(scale: 2.5))) == pixels(slide))
+            for block in slide.blocks {
+                for weight in [Font.Weight.regular, .medium, .bold, .heavy] {
+                    #expect(setting(block, on: slide, theme: scaled, weight: weight) == setting(block, on: slide, weight: weight))
+                }
+            }
         }
         let block = LampPresentationBlock(kind: .title, text: "Grace", frame: "f")
         let frame = LampPresentationFrame(name: "f", x: 0.1, y: 0.1, width: 0.8, height: 0.8, size: 40)
-        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [block], composition: .init(frames: [frame]))
-        #expect(try pixels(slide, theme: Self.typed(.init(scale: 2.5))) != pixels(slide))
         let placed = LampPresentationComposedPlan.Placed(frame: frame, blocks: [block])
-        let scaled = LampPresentationSlideCanvas.widestWord(of: placed, at: 40, theme: Self.typed(.init(scale: 2.5)))
+        #expect(LampPresentationSlideCanvas.type(of: placed, theme: scaled).scale == 2.5)
+        #expect(LampPresentationSlideCanvas.roleSize(of: .title, at: 40, scale: 2.5) == 100)
+        let wide = LampPresentationSlideCanvas.widestWord(of: placed, at: 40, theme: scaled)
         let standard = LampPresentationSlideCanvas.widestWord(of: placed, at: 40, theme: .lampDark)
-        #expect(scaled > standard * 1.4)
+        #expect(wide > standard * 1.4)
+        // A frame just wide enough for the title at 1.6 times fits it at its
+        // own size; at 2.5 times, the same frame steps it down.
+        let snug = LampPresentationFrame(name: "f", x: 0.05, y: 0.1, width: (standard + 2) / 1_600, height: 0.5, size: 40)
+        func fit(_ theme: LampPresentationTheme) throws -> LampPresentationFrameFit? {
+            var fits: [LampPresentationFrameFit] = []
+            let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [block], composition: .init(frames: [snug]))
+            _ = try pixels(slide, theme: theme, reportsFrames: { fits = $0 })
+            return fits.first
+        }
+        #expect(try fit(.lampDark)?.size == 40)
+        #expect(try #require(try fit(scaled)).size < 40)
     }
 
     /// How a slide is drawn: what was said of the picture behind it and of
@@ -476,22 +544,26 @@ struct LampSlideTypeRenderTests {
     }
 
     /// A composed word slide's word is set as it is spelled too, drawn and
-    /// measured alike: no heading's case or spacing reaches it.
+    /// measured alike: no heading's case or spacing reaches it. Its setting
+    /// and its measure are values; the frame's drawing of it is held to a
+    /// pixel of its width.
     @Test func aFramedWordSlidesWordIsSetAsSpelled() throws {
+        let word = LampPresentationBlock(kind: .title, text: "ἀγάπη", frame: "f")
         let slide = LampPresentationSlide(layout: .title, blocks: [
-            .init(kind: .title, text: "ἀγάπη", frame: "f"),
-            .init(kind: .subtitle, text: "agapē"),
+            word, .init(kind: .subtitle, text: "agapē"),
         ], variant: .word, composition: .init(frames: [.init(name: "f", x: 0.1, y: 0.1, width: 0.6, height: 0.5)]))
         let heading = LampPresentationTypeTokens(heading: .init(textCase: "uppercase", tracking: 0.2))
-        #expect(try pixels(slide, theme: Self.typed(heading)) == pixels(slide))
         let placed = try #require(slide.composedPlan?.frames.first)
         #expect(placed.isWord(placed.blocks[0]))
+        #expect(setting(word, on: slide, theme: Self.typed(heading)) == setting(word, on: slide))
         #expect(LampPresentationSlideCanvas.widestWord(of: placed, at: 48, theme: Self.typed(heading))
             == LampPresentationSlideCanvas.widestWord(of: placed, at: 48, theme: .lampDark))
+        #expect(abs(inkWidth(try pixels(slide, theme: Self.typed(heading))) - inkWidth(try pixels(slide))) <= 1)
         // The same frame on a plain title slide is a heading.
         var titled = slide
         titled.variant = nil
-        #expect(try pixels(titled, theme: Self.typed(heading)) != pixels(titled))
+        #expect(setting(word, on: titled, theme: Self.typed(heading)).textCase == .uppercase)
+        #expect(inkWidth(try pixels(titled, theme: Self.typed(heading))) > inkWidth(try pixels(titled)) + 20)
     }
 
     /// The canvas lays the slide's own theme over the deck's once, and

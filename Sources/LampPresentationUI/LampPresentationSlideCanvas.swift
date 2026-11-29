@@ -876,6 +876,10 @@ public struct LampPresentationSlideCanvas: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    /// How a word slide's word is set: as the layout sets it, whatever the
+    /// type, since it is Hebrew or Greek, set as spelled (record 0066).
+    static let wordPlace: LampTypeSetting.Role = .exempt
+
     /// A statement's sizes, largest first: the largest that fits is taken.
     static let statementSizes: [CGFloat] = [160, 140, 120, 104, 92, 80, 72]
 
@@ -889,7 +893,7 @@ public struct LampPresentationSlideCanvas: View {
                     ForEach([150, 128, 108, 92, 76] as [CGFloat], id: \.self) { size in
                         // A Hebrew or Greek word, set as it is spelled:
                         // no case or spacing of the deck's (record 0066).
-                        slideBlockText(word, size: size * unit, weight: .medium, alignment: .center, stepsDown: false, setAs: .exempt)
+                        slideBlockText(word, size: size * unit, weight: .medium, alignment: .center, stepsDown: false, setAs: Self.wordPlace)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
