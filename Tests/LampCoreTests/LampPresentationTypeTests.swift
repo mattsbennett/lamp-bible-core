@@ -78,7 +78,15 @@ struct LampPresentationTypeTests {
                 #expect(drawn.emphasis(as: role) > drawn, "\(role) at \(written)")
             }
         }
-        // As it always was: bold, in a heading too.
+        // A passage or citation goes no heavier than semibold, so its
+        // emphasis is bold, as it always was; in a heading too.
+        for weight in ["bold", "heavy"] {
+            #expect(LampPresentationResolvedType(.init(body: .init(weight: weight), citation: .init(weight: weight))).body.weight == nil)
+            #expect(LampPresentationResolvedType(.init(citation: .init(weight: weight))).citation.weight == nil)
+        }
+        for weight in LampPresentationTypeRole.body.weights {
+            #expect(weight.emphasis(as: .body) == .bold && weight.emphasis(as: .citation) == .bold)
+        }
         #expect(LampPresentationTypeWeight.regular.emphasis(as: .body) == .bold)
         #expect(LampPresentationTypeWeight.heavy.emphasis(as: .heading) == .bold)
     }

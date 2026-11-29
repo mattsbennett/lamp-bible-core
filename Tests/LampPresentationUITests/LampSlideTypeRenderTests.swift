@@ -120,6 +120,25 @@ struct LampSlideTypeRenderTests {
         }
     }
 
+    /// With no type, every block is set as Lamp set it before type could
+    /// be chosen, whatever weight its place gives it: that weight, emphasis
+    /// bold, lines 0.12 of the size apart, no case and no spacing. (Checked
+    /// once against c6d9a7b's own drawing too, pixel for pixel.)
+    @Test func withNoTypeEveryBlockIsSetAsBefore() {
+        for kind in LampPresentationBlockKind.allCases {
+            for weight in [Font.Weight.regular, .medium, .semibold, .bold, .heavy] {
+                for role in [LampTypeSetting.Role.kind, .role(.heading), .exempt] {
+                    let setting = LampTypeSetting(.init(kind: kind), weight: weight, as: role, in: .standard)
+                    #expect(setting.weight == weight)
+                    #expect(setting.emphasis == .bold)
+                    #expect(setting.leading == 0.12)
+                    #expect(setting.tracking == 0)
+                    #expect(setting.textCase == .none)
+                }
+            }
+        }
+    }
+
     /// Every case, on every role, and the passage is drawn as it was:
     /// uppercase would erase the difference between LORD and Lord.
     @Test func scriptureIsNeverSetInCapitals() throws {

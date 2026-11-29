@@ -2112,7 +2112,9 @@ struct LampTypeSetting: Equatable {
         let drawn = style.weight ?? Self.weight(of: weight)
         self.weight = style.weight.map(Self.font(of:)) ?? weight
         measuredWeight = drawn
-        measuredEmphasis = drawn.emphasis(as: role)
+        // Bold, as before, unless the type gives a weight: then a step
+        // heavier than it, which for a passage or citation is bold too.
+        measuredEmphasis = style.weight?.emphasis(as: role) ?? .bold
         emphasis = Self.font(of: measuredEmphasis)
         textCase = style.textCase
         tracking = CGFloat(style.tracking)
