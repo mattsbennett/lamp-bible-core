@@ -124,6 +124,29 @@ struct LampPresentationAttributionTests {
         #expect(unwarned > 20 && unwarned < Self.seeds.count - 20)
     }
 
+    /// Quotations after a citation standing alone share no citation, and
+    /// aren't said to, arranged or not: the warning asks the quotations'
+    /// own group, as the Python validator does.
+    @Test func quotationsAfterALoneCitationShareNone() {
+        let blocks: [LampPresentationBlock] = [
+            .init(kind: .citation, text: "Source", frame: "f"),
+            .init(kind: .scripture, text: "First verse", frame: "f"),
+            .init(kind: .scripture, text: "Second verse", frame: "f"),
+        ]
+        let laidOut = LampPresentationSlide(layout: .titleAndBody, blocks: blocks)
+        var arranged = laidOut
+        arranged.composition = .init(frames: [.init(name: "f", x: 0.1, y: 0.1, width: 0.6, height: 0.6)])
+        for slide in [laidOut, arranged] {
+            let said = LampPresentationDeckValidator.validate(LampPresentationDeck(title: "D", slides: [slide]))
+            #expect(!said.contains { $0.message.contains("share one citation") })
+        }
+        // Followed by it, they do.
+        var shared = laidOut
+        shared.blocks = [blocks[1], blocks[2], blocks[0]]
+        let said = LampPresentationDeckValidator.validate(LampPresentationDeck(title: "D", slides: [shared]))
+        #expect(said.contains { $0.message.contains("share one citation") })
+    }
+
     /// A slide not arranged is read by its layout, as it always was.
     @Test func aSlideNotArrangedIsReadByItsLayout() {
         let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
