@@ -1093,9 +1093,15 @@ struct LampSyncBundlePassTests {
 
     // MARK: The phone's launch sweep
 
-    /// The copy an upload is sent from is a clone, which keeps the file's
-    /// date. A file last changed before this launch, sent while the phone's
-    /// launch sweep runs, still goes up (`LampSyncScratchFile`).
+    /// A file being sent is not swept from under the upload, even when it is
+    /// dated before this launch (`LampSyncScratchFile`).
+    ///
+    /// The copy an upload is sent from is a clone where the volume can make
+    /// one, which keeps the file's date, and a byte copy where it cannot,
+    /// which is dated now (`0012`). So the hook dates the copy before the
+    /// launch itself and then sweeps, and the race is the same on either
+    /// path. That a clone keeps the date is checked apart, and only where
+    /// the volume clones.
     @Test func anOldFileGoesUpWhileTheLaunchSweepRuns() async throws {
         let path = try LampSyncFolderLayout.deckPath(deckID: "easter")
         let store = try seeded(path: path, revision: "\"r1\"")
@@ -1110,18 +1116,27 @@ struct LampSyncBundlePassTests {
         )
         records.confirmRecorded([path: "\"r1\""], in: source)
         let launch = LaunchSweep.launch()
+        let clones = try FileManager.default.temporaryDirectory
+            .resourceValues(forKeys: [.volumeSupportsFileCloningKey]).volumeSupportsFileCloning == true
         var sentAnOldFile = false
         var swept = false
         store.beforeSend = { sent in
             sentAnOldFile = LaunchSweep.isDated(sent, before: launch)
-            swept = (try? LaunchSweep.takes(entryHolding: sent, launchedAt: launch)) ?? true
+            do {
+                try LaunchSweep.backdate(sent)
+                swept = try LaunchSweep.takes(entryHolding: sent, launchedAt: launch)
+            } catch {
+                Issue.record("could not sweep the file sent: \(error)")
+            }
         }
 
         let outcome = try await LampSyncBundlePass(store: store, library: StubLibrary(), source: source)
             .run(gathering: { gathered([local(path, url, "the local copy")]) },
                  records: &records, patience: immediate)
 
-        #expect(sentAnOldFile, "the file sent keeps the date of the file it copies")
+        if clones {
+            #expect(sentAnOldFile, "a clone keeps the date of the file it copies")
+        }
         #expect(!swept)
         #expect(outcome.failures.isEmpty)
         #expect(outcome.uploaded == [path])

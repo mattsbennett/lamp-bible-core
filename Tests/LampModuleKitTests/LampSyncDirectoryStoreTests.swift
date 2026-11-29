@@ -253,6 +253,32 @@ struct LampSyncDirectoryStoreTests {
         }
     }
 
+    /// A version the provider names as a symbolic link is refused, and the
+    /// file it points to, outside the scratch, is neither read nor re-dated.
+    @Test func aVersionThatIsALinkIsRefusedAndItsTargetLeftAlone() async throws {
+        try put("current", at: "lamp-bible.lampsync")
+        let side = root.deletingLastPathComponent().appendingPathComponent("versions-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: side, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: side) }
+        let target = side.appendingPathComponent("elsewhere")
+        try Data("someone else's file".utf8).write(to: target)
+        try LaunchSweep.backdate(target)
+        let link = side.appendingPathComponent("0")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        let staged = StagedVersions()
+        staged.add(link, to: root.appendingPathComponent("lamp-bible.lampsync"))
+        let destination = LampSyncScratchFile.url()
+        defer { try? FileManager.default.removeItem(at: destination) }
+
+        await #expect(throws: LampSyncDirectoryStore.StoreError.unsafePath("lamp-bible.lampsync")) {
+            let (_, versions) = try await store(versions: staged)
+                .readWithVersions(path: "lamp-bible.lampsync", into: destination)
+            for version in versions { try? FileManager.default.removeItem(at: version.url) }
+        }
+        #expect(try LaunchSweep.modified(target) == LaunchSweep.oldDate, "its target is not re-dated")
+        #expect(try Data(contentsOf: target) == Data("someone else's file".utf8))
+    }
+
     @Test func aResolvingWriteResolvesOnlyTheVersionsNamed() async throws {
         try put("current", at: "lamp-bible.lampsync")
         let staged = try stageVersions(["mine", "theirs"], of: "lamp-bible.lampsync")

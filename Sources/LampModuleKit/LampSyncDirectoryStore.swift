@@ -274,7 +274,7 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
             var versions: [LampSyncDownloadedFile] = []
             do {
                 for version in conflictVersions.unresolved(coordinated) {
-                    let copy = try Self.copyOut(version)
+                    let copy = try Self.copyOut(version, of: path)
                     versions.append(LampSyncDownloadedFile(
                         url: copy,
                         revision: Self.revision(forDigest: try LampSyncContentRevision.digest(forFileAt: copy))
@@ -300,11 +300,22 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
     /// with it. The caller still gets one file to remove and nothing beside
     /// it, and at no moment is there an old-dated file at a scratch name.
     /// Nothing reads a version's date: the settings store reads its bytes.
-    private static func copyOut(_ version: URL) throws -> URL {
+    ///
+    /// Only an ordinary file is copied out, as only one is published
+    /// (`Documentation/decisions/0010`). A version the provider names may be
+    /// a symbolic link, which `copyItem` copies as a link: re-dating that
+    /// would re-date whatever file it points to, wherever it is, and reading
+    /// it would read that file. So the copy is judged as it stands, not
+    /// followed, before anything about it is changed.
+    private static func copyOut(_ version: URL, of path: String) throws -> URL {
         let folder = try LampSyncScratchFile.folder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let staged = folder.appendingPathComponent("version")
         try FileManager.default.copyItem(at: version, to: staged)
+        // `attributesOfItem` does not follow a link at the path it is given.
+        guard try FileManager.default.attributesOfItem(atPath: staged.path)[.type] as? FileAttributeType
+            == .typeRegular
+        else { throw StoreError.unsafePath(path) }
         try FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: staged.path)
         let copy = LampSyncScratchFile.url()
         try FileManager.default.moveItem(at: staged, to: copy)
