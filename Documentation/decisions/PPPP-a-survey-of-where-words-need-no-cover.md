@@ -23,8 +23,11 @@ words need no cover, from the renderer's own measure.**
   lies behind a block, and words fill only part of a frame, so a rect that
   reads over 95% can hold words that don't. Each survey cell takes the
   greatest `leastScrim` of its sampler cells, each alone. So words anywhere
-  inside cells surveyed at 0 need no cover, and words anywhere need no more
-  than the greatest cover of the cells they touch.
+  inside cells surveyed at 0 need no cover: `clear` is exact. Outside it the
+  cover is a guide, not a bound, which `render_deck` confirms: one cover
+  laid across several cells can need more than any of them alone, where it
+  brings a light cell too near an ink between the grounds (a `#757575` ink
+  under a white scrim needs 0.99 across cells that each say 0.45).
 - **The grid.** `columns/10` by `rows/10` of the sampler's cells: 16 by 9
   widescreen, 12 by 9 at 4:3, each cell 10 by 10 sampler cells. For each of
   the theme's two ink and scrim pairs (`inkPairs`, which `treatment` chooses
@@ -34,8 +37,11 @@ words need no cover, from the renderer's own measure.**
 - **Every moment and tone.** For a drifting picture, each cell takes the
   worst of what lies under it at every step of the drift; for a video, the
   worst of the greys it may show, each alone (`greys(in:)`): every grey
-  where nothing is known of it, its range where its file is the one
-  measured (record 0072).
+  where nothing is known of it or a tint sets its range aside, its range
+  where its file is the one measured (record 0072). A range holds only with
+  nothing laid over the picture, so every cell that needs cover, for the
+  poster or for the video, takes every grey's cover too, as `treatment`
+  does. Each ink says which it used (`moving`), and the tool reports it.
 - **The renderer's own reading.** `LampPresentationSlideCanvas.survey()`
   builds the canvas without drawing it and reads the picture through its
   own `backdropLook` (focus, tint, theme), its `sampled` drift views, its
@@ -44,7 +50,8 @@ words need no cover, from the renderer's own measure.**
   survey can't read a picture differently from a render.
 - **The tool.** Read-only; it takes `deck`, the complete JSON, and `slide`,
   its number, and brings the files the deck names from the workspace as
-  `render_deck` does. It returns `picture`, `columns`, `rows`, `moving`,
+  `render_deck` does, but only the slide's picture behind and the file it
+  plays. It returns `picture`, `columns`, `rows`, `moving`,
   `inks` (`ink`, `scrim`, `cover`, `clear`) and a `note`, and refuses a slide
   with no picture behind it, or whose picture's file isn't there.
 - **The deck's two inks.** The survey reports the deck theme's two inks,
@@ -61,8 +68,8 @@ words need no cover, from the renderer's own measure.**
   its words is what was judged (the agreement test of record 0071).
 - A survey is coarser than the treatment: a cell with one bright speck
   needs cover in the survey where the treatment would forgive it. Outside
-  `clear`, the surveyed cover is the most an `auto` backing needs, not what
-  it draws.
+  `clear`, the surveyed cover is a guide to what an `auto` backing needs,
+  and `render_deck` says what it draws.
 
 ## Rejected
 

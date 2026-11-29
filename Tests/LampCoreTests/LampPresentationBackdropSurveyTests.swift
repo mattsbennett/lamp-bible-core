@@ -149,4 +149,44 @@ struct LampPresentationBackdropSurveyTests {
         let even = LampPresentationBackdrop.uniform(Self.grey(0.461)).treatment(for: region, theme: stark)
         #expect(even.scrimOpacity == 0 && even.text == "#FFFFFF", "\(even)")
     }
+
+    /// A range holds only with nothing laid over the picture: where the
+    /// poster needs cover, the video under it is judged against every grey,
+    /// and the survey's cover is at least what `treatment` lays.
+    @Test func whereThePosterNeedsCoverTheVideoIsJudgedAgainstEveryGrey() throws {
+        // A #999999 poster, and a dark loop.
+        let poster = Self.backdrop { _, _ in Self.grey(0x99 / 255.0) }
+        let dark = LampPresentationMovingTones.range(0...0.2)
+        let survey = poster.survey(theme: Self.theme, tones: dark)
+        let light = try #require(survey.inks.first)
+        let pair = LampPresentationBackdrop.inkPairs(in: Self.theme)[0]
+        let everyGrey = LampPresentationBackdrop.leastScrim(for: pair.ink, over: poster.greys(in: .any), scrim: pair.scrim)
+        let own = LampPresentationBackdrop.leastScrim(for: pair.ink, over: [poster.cells[0]], scrim: pair.scrim)
+        #expect(own > 0 && everyGrey > own)
+        #expect(light.cover.allSatisfy { $0 == everyGrey })
+        let rect = CGRect(x: 0.2, y: 0.2, width: 0.4, height: 0.3)
+        let laid = poster.treatment(for: [rect], theme: Self.theme, tones: dark, preferred: .init(ink: Self.theme.foregroundColor))
+        #expect(laid.text == Self.theme.foregroundColor)
+        #expect(laid.scrimOpacity > own)
+        #expect(laid.scrimOpacity <= survey.cover(of: light, under: rect), "\(laid.scrimOpacity) against \(survey.cover(of: light, under: rect))")
+        #expect(light.moving == .init(greys: .range(0...0.2), everyGreyCells: 16 * 9))
+    }
+
+    /// Each ink says how a video's greys were judged: its range, with the
+    /// cells judged against every grey for their cover; every grey under a
+    /// tint, or with no range; nothing for a still.
+    @Test func eachInkSaysHowAVideosGreysWereJudged() throws {
+        #expect(Self.half.survey(theme: Self.theme).inks.allSatisfy { $0.moving == nil })
+        let ranged = Self.half.survey(theme: Self.theme, tones: .range(0...0.2))
+        let light = try #require(ranged.inks.first)
+        #expect(light.moving?.greys == .range(0...0.2))
+        #expect(light.moving?.everyGreyCells == light.cover.filter { $0 > 0 }.count)
+        #expect((light.moving?.everyGreyCells ?? 0) > 0 && (light.moving?.everyGreyCells ?? 0) < 16 * 9)
+        #expect(Self.half.survey(theme: Self.theme, tones: .any).inks.allSatisfy { $0.moving?.greys == .everyGreyWithoutARange })
+        var tinted = Self.half
+        tinted.greyTint = .ramp(dark: Self.grey(0.1), light: Self.grey(0.9))
+        let underTint = tinted.survey(theme: Self.theme, tones: .range(0...0.2))
+        #expect(underTint.inks.allSatisfy { $0.moving?.greys == .everyGreyTinted })
+        #expect(underTint.inks.allSatisfy { $0.clear.isEmpty })
+    }
 }

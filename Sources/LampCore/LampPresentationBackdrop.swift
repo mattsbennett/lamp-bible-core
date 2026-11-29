@@ -444,8 +444,7 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
     public func greys(in tones: LampPresentationMovingTones) -> [Cell] {
         let steps = 18
         var span = 0...steps
-        if case .range(let greys) = tones, greyTint == nil,
-           (0...1).contains(greys.lowerBound), (0...1).contains(greys.upperBound) {
+        if let greys = rangeRead(of: tones) {
             let low = Int((greys.lowerBound * Double(steps) + 1e-9).rounded(.down))
             let high = max(Int((greys.upperBound * Double(steps) - 1e-9).rounded(.up)), low)
             span = min(low, steps)...min(high, steps)
@@ -455,6 +454,14 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
             let color = greyTint?.drawn(grey) ?? LampPresentationColor(red: grey, green: grey, blue: grey)
             return Cell(darkest: color, lightest: color)
         }
+    }
+
+    /// The range `greys(in:)` reads of `tones`: its own where it is a range
+    /// from 0 to 1 over an untinted picture; nil, every grey, otherwise.
+    public func rangeRead(of tones: LampPresentationMovingTones) -> ClosedRange<Double>? {
+        guard case .range(let greys) = tones, greyTint == nil,
+              (0...1).contains(greys.lowerBound), (0...1).contains(greys.upperBound) else { return nil }
+        return greys
     }
 
     /// The least cover `ink` on `scrim` needs over the greys a moving

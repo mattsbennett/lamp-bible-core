@@ -19,6 +19,27 @@ extension LampPresentationBackdrop {
             /// first, none overlapping, as fractions of the slide from its
             /// top left, each edge rounded inward to a ten-thousandth.
             public var clear: [CGRect]
+            /// How a video's greys were judged for this ink; nil for a
+            /// picture that doesn't move.
+            public var moving: Moving?
+        }
+
+        /// How a video's greys were judged, as `treatment` judges them.
+        public struct Moving: Equatable, Sendable {
+            public enum Greys: Equatable, Sendable {
+                /// Its range, where no cover is laid.
+                case range(ClosedRange<Double>)
+                /// Every grey: it carries no range Lamp trusts.
+                case everyGreyWithoutARange
+                /// Every grey its tint draws: a tint sets a range aside.
+                case everyGreyTinted
+            }
+
+            public var greys: Greys
+            /// Cells judged against every grey though a range is read,
+            /// because cover is needed there and a range holds only where
+            /// none is laid.
+            public var everyGreyCells: Int
         }
 
         public var columns: Int
@@ -38,8 +59,9 @@ extension LampPresentationBackdrop {
             return (first.1...last.1).flatMap { row in (first.0...last.0).map { row * columns + $0 } }
         }
 
-        /// The most cover `ink`'s words anywhere in `region` need: at least
-        /// what Lamp draws for them, as a frame's `auto` backing.
+        /// The most cover the cells `region` touches carry for `ink`: 0 where
+        /// all are clear, and words there need none; otherwise a guide to
+        /// what they need, which `treatment` decides.
         public func cover(of ink: Ink, under region: CGRect) -> Double {
             cellIndices(under: region).map { ink.cover[$0] }.max() ?? 0
         }
@@ -54,15 +76,17 @@ extension LampPresentationBackdrop {
     /// forgives `coverage` of what lies behind a block, and words fill only
     /// part of a frame, so a rect that reads over 95% can hold words that
     /// don't. Each cell takes the greatest `leastScrim` of its sampler
-    /// cells, alone, so a cell clear here is clear for any words inside,
-    /// and words anywhere need no more than the cover of the cells they
-    /// touch.
+    /// cells, alone, so a cell clear here is clear for any words inside.
+    /// Outside clear, the cover is a guide, not a bound: one cover laid
+    /// across several cells can need more than any of them alone, where it
+    /// brings a light cell too near an ink between the grounds.
     ///
     /// `moments` gives, for a part of the slide, the parts of the picture
     /// under it at each moment, as the canvas reads a drifting picture; each
     /// cell takes the worst. `tones` are the greys a video may show, each
     /// judged alone (`greys(in:)`), as `treatment` judges them: its range
-    /// where no cover is needed, every grey where one is.
+    /// where no cover is needed, for the poster or the video, every grey in
+    /// any cell where one is.
     public func survey(
         theme: LampPresentationTheme,
         moments: (CGRect) -> [CGRect] = { [$0] },
@@ -92,20 +116,32 @@ extension LampPresentationBackdrop {
                 needs[index] = found
                 return found
             }
-            // A range holds only with nothing laid over the picture: a cover
-            // is judged over every grey, as `treatment` judges it.
-            let moving: Double = tones.map { tones in
-                let clear = greys(in: tones).allSatisfy {
-                    Self.contrast(of: pair.ink, over: [$0], scrim: pair.scrim, opacity: 0) >= Self.targetContrast
+            // A range holds only with nothing laid over the picture: wherever
+            // any cover is laid, for the poster or for the video, the video
+            // is judged over every grey, by `treatment`'s own rule
+            // (`movingNeed`), the poster's cover forcing one.
+            let moves = tones.map { tones in
+                (free: movingNeed(for: pair.ink, scrim: pair.scrim, tones: tones, forced: false),
+                 covered: movingNeed(for: pair.ink, scrim: pair.scrim, tones: tones, forced: true))
+            }
+            let cover = parts.map { indices -> Double in
+                let own = indices.map(need).max() ?? 0
+                guard let moves else { return own }
+                return max(own, own > 0 ? moves.covered : moves.free)
+            }
+            let moving = tones.map { tones -> Survey.Moving in
+                if let range = rangeRead(of: tones) {
+                    return .init(greys: .range(range), everyGreyCells: cover.filter { $0 > 0 }.count)
                 }
-                return clear ? 0 : greys(in: .any).map { Self.leastScrim(for: pair.ink, over: [$0], scrim: pair.scrim) }.max() ?? 0
-            } ?? 0
-            let cover = parts.map { indices in max(indices.map(need).max() ?? 0, moving) }
+                return .init(greys: greyTint != nil && tones != .any ? .everyGreyTinted : .everyGreyWithoutARange,
+                             everyGreyCells: cover.count)
+            }
             return Survey.Ink(
                 ink: pair.inkHex,
                 scrim: pair.scrimHex,
                 cover: cover,
-                clear: Self.clearRects(cover, columns: surveyColumns, rows: surveyRows)
+                clear: Self.clearRects(cover, columns: surveyColumns, rows: surveyRows),
+                moving: moving
             )
         }
         return Survey(columns: surveyColumns, rows: surveyRows, inks: inks)
