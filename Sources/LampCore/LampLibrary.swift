@@ -2871,12 +2871,14 @@ public actor LampLibrary {
         highlightThemes: Set<LampHighlightMark>? = nil,
         listsHighlights: Bool = false,
         devotionalCriteria: LampDevotionalSearchCriteria = .init(),
+        includesCommentaryFrontMatter: Bool = false,
         limit: Int = 200
     ) throws -> [LampModuleSearchResult] {
         let request = LampModuleSearchRequest(
             query: query, kinds: kinds, moduleIDs: moduleIDs, bookRange: bookRange, strongsKey: strongsKey,
             highlightColors: highlightColors, highlightStyles: highlightStyles, highlightThemes: highlightThemes,
-            listsHighlights: listsHighlights, devotionalCriteria: devotionalCriteria
+            listsHighlights: listsHighlights, devotionalCriteria: devotionalCriteria,
+            includesCommentaryFrontMatter: includesCommentaryFrontMatter
         )
         // Nothing to look for: the library isn't read.
         guard request.asksForAnything else { return [] }
@@ -2905,6 +2907,11 @@ public actor LampLibrary {
     /// `alsoInTranslationIDs`). Searched together, every translation put the
     /// same verse on the page once each. For a page of every kind; a page of
     /// Scripture alone wants every translation, and passes nil.
+    ///
+    /// `includesCommentaryFrontMatter` searches each commentary's front
+    /// matter too, as `searchModules` does with it: the request's flag
+    /// (`LampModuleSearchRequest.includesCommentaryFrontMatter`), off unless
+    /// the app can open a section.
     public func searchModulesByKind(
         query: String,
         kinds: Set<LampModuleKind>? = nil,
@@ -2917,6 +2924,7 @@ public actor LampLibrary {
         listsHighlights: Bool = false,
         devotionalCriteria: LampDevotionalSearchCriteria = .init(),
         preferredTranslationID: String? = nil,
+        includesCommentaryFrontMatter: Bool = false,
         limit: Int = 200
     ) throws -> [LampModuleSearchKindResults] {
         // At most 499, so one past it fits under the 500 every kind's own
@@ -2926,7 +2934,8 @@ public actor LampLibrary {
             query: query, kinds: kinds, moduleIDs: moduleIDs, bookRange: bookRange, strongsKey: strongsKey,
             highlightColors: highlightColors, highlightStyles: highlightStyles, highlightThemes: highlightThemes,
             listsHighlights: listsHighlights, devotionalCriteria: devotionalCriteria,
-            preferredTranslationID: preferredTranslationID
+            preferredTranslationID: preferredTranslationID,
+            includesCommentaryFrontMatter: includesCommentaryFrontMatter
         )
         guard request.asksForAnything else { return [] }
         let reads = ModuleSearchReads()

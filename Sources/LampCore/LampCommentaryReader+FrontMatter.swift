@@ -19,7 +19,13 @@ public struct LampCommentaryFrontMatterSection: Identifiable, Equatable, Sendabl
     /// bytes percent-escaped, so two ids differing only in their bytes stay
     /// two.
     public var id: String {
-        "\(Self.escaped(moduleID)):\(bookNumber):\(Self.escaped(sectionID))"
+        Self.id(moduleID: moduleID, bookNumber: bookNumber, sectionID: sectionID)
+    }
+
+    /// The `id` of the section with this module, book and section id, which
+    /// a search hit on it is named by too.
+    static func id(moduleID: String, bookNumber: Int, sectionID: String) -> String {
+        "\(escaped(moduleID)):\(bookNumber):\(escaped(sectionID))"
     }
 
     public let moduleID: String

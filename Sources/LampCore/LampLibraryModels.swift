@@ -366,6 +366,14 @@ public struct LampModuleSearchResult: Identifiable, Equatable, Sendable {
     /// it goes by in the search's language, which the merge ranks as names
     /// (`LampModuleSearch.glossNames`). Empty for everything else.
     public let glosses: [String]
+    /// The place the result opens, as a link names it: a commentary unit by
+    /// its passage, with its suffix and declared id where it has them, or a
+    /// commentary's front-matter section by its book and section id. Nil for
+    /// every other kind, and for a unit no link can name, such as one whose
+    /// passage has no chapter, or whose link opens another row
+    /// (`LampCommentaryReader.resolve`), as a chapter's introduction that
+    /// shares its passage with a note on the first verse.
+    public let place: LampApplicationLink?
 
     public init(
         id: String,
@@ -381,7 +389,8 @@ public struct LampModuleSearchResult: Identifiable, Equatable, Sendable {
         highlightStyle: LampHighlightStyle? = nil,
         holdsPhrase: Bool = false,
         entryKey: String? = nil,
-        glosses: [String] = []
+        glosses: [String] = [],
+        place: LampApplicationLink? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -397,6 +406,7 @@ public struct LampModuleSearchResult: Identifiable, Equatable, Sendable {
         self.holdsPhrase = holdsPhrase
         self.entryKey = entryKey
         self.glosses = glosses
+        self.place = place
     }
 
     public var referenceDescription: String? {

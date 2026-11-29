@@ -29,6 +29,12 @@ public struct LampModuleSearchRequest: Sendable {
     /// matches where it has none (`LampScriptureChoice`), for a page of every
     /// kind. Nil for a page of Scripture alone, which wants every translation.
     public let preferredTranslationID: String?
+    /// Whether a commentary's front matter is searched beside its units
+    /// (`LampModuleSearch.commentaryFrontMatter`). Off unless asked: such a
+    /// hit opens a section by its `place`, and its `id` names no unit, so an
+    /// app that opens a commentary hit by its unit's id asks only once it
+    /// can open a section.
+    public let includesCommentaryFrontMatter: Bool
     /// The query by the shared grammar.
     public let parsedQuery: LampSearchQuery
 
@@ -43,7 +49,8 @@ public struct LampModuleSearchRequest: Sendable {
         highlightThemes: Set<LampHighlightMark>? = nil,
         listsHighlights: Bool = false,
         devotionalCriteria: LampDevotionalSearchCriteria = .init(),
-        preferredTranslationID: String? = nil
+        preferredTranslationID: String? = nil,
+        includesCommentaryFrontMatter: Bool = false
     ) {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         self.query = trimmed
@@ -58,6 +65,7 @@ public struct LampModuleSearchRequest: Sendable {
         self.listsHighlights = listsHighlights
         self.devotionalCriteria = devotionalCriteria
         self.preferredTranslationID = preferredTranslationID
+        self.includesCommentaryFrontMatter = includesCommentaryFrontMatter
         self.parsedQuery = LampSearchQuery(trimmed)
     }
 
@@ -155,6 +163,11 @@ public struct LampModuleSearchResultShape<Result> {
     public let shown: (Result) -> [String]
     public let holdsPhrase: (Result) -> Bool
     public let withSnippet: (Result, String) -> Result
+    /// The result opening the place core's hit was found to open once kept:
+    /// a commentary unit's place is checked only then, and is nil where its
+    /// link opens another row (`LampModuleSearchResult.place`). By default
+    /// the result as it is, for an app that keeps no place.
+    public let withPlace: (Result, LampApplicationLink?) -> Result
 
     public init(
         kind: @escaping (Result) -> LampModuleKind,
@@ -162,7 +175,8 @@ public struct LampModuleSearchResultShape<Result> {
         named: @escaping (Result) -> [String],
         shown: @escaping (Result) -> [String],
         holdsPhrase: @escaping (Result) -> Bool,
-        withSnippet: @escaping (Result, String) -> Result
+        withSnippet: @escaping (Result, String) -> Result,
+        withPlace: @escaping (Result, LampApplicationLink?) -> Result = { result, _ in result }
     ) {
         self.kind = kind
         self.module = module
@@ -170,6 +184,7 @@ public struct LampModuleSearchResultShape<Result> {
         self.shown = shown
         self.holdsPhrase = holdsPhrase
         self.withSnippet = withSnippet
+        self.withPlace = withPlace
     }
 }
 
@@ -184,7 +199,8 @@ extension LampModuleSearchResultShape where Result == LampModuleSearchResult {
             named: { $0.kind == .quiz ? [$0.subtitle ?? ""] : [$0.title, $0.subtitle ?? ""] + $0.glosses },
             shown: { $0.kind == .quiz ? [$0.title, $0.snippet] : [$0.snippet] },
             holdsPhrase: \.holdsPhrase,
-            withSnippet: { $0.withSnippet($1) }
+            withSnippet: { $0.withSnippet($1) },
+            withPlace: { $0.withPlace($1) }
         )
     }
 }
@@ -299,7 +315,7 @@ public struct LampModuleSearchGathering<Result> {
     }
 
     /// The results with the snippets they were found without, cut in the
-    /// databases they came from.
+    /// databases they came from, and the places checked there.
     private func filled(_ kept: [Found]) throws -> [Result] {
         var waiting: [Int: [LampModuleKind: [LampModuleSearchResult]]] = [:]
         var order: [Int] = []
@@ -308,12 +324,15 @@ public struct LampModuleSearchGathering<Result> {
             if waiting[deferred.database] == nil { order.append(deferred.database) }
             waiting[deferred.database, default: [:]][deferred.kind, default: []].append(deferred.hit)
         }
-        var snippets: [Int: [String: String]] = [:]
+        // Each hit cut, by its id as bytes: two units whose ids differ only
+        // in their Unicode form are two hits, which a `String` key took for
+        // one, giving both the snippet and place of whichever came last.
+        var snippets: [Int: [LampExactID: LampModuleSearchResult]] = [:]
         for database in order {
             try Task.checkCancellation()
             let kinds = waiting[database] ?? [:]
             snippets[database] = try databases[database].reading { db in
-                var cut: [String: String] = [:]
+                var cut: [LampExactID: LampModuleSearchResult] = [:]
                 for (kind, hits) in kinds {
                     let query = request.parsedQuery
                     let snipped: [LampModuleSearchResult] = switch kind {
@@ -323,15 +342,17 @@ public struct LampModuleSearchGathering<Result> {
                     case .devotional: try LampModuleSearch.devotionalSnippets(for: hits, in: db, query: query)
                     default: hits
                     }
-                    for hit in snipped { cut[hit.id] = hit.snippet }
+                    for hit in snipped { cut[LampExactID(hit.id)] = hit }
                 }
                 return cut
             }
         }
         return kept.map { entry in
             guard let deferred = entry.deferred else { return entry.result }
-            let snippet = snippets[deferred.database]?[deferred.hit.id] ?? deferred.hit.snippet
-            return shape.withSnippet(entry.result, snippet)
+            guard let cut = snippets[deferred.database]?[LampExactID(deferred.hit.id)] else {
+                return shape.withSnippet(entry.result, deferred.hit.snippet)
+            }
+            return shape.withPlace(shape.withSnippet(entry.result, cut.snippet), cut.place)
         }
     }
 }
@@ -358,7 +379,8 @@ extension LampModuleSearch {
     /// - Scripture and dictionaries for words or a Strong's key. Scripture
     ///   comes from the preferred translation where one is given and there
     ///   are others (`LampScriptureChoice`).
-    /// - Commentary, books, notes, reading plans and quizzes for words.
+    /// - Commentary, books, notes, reading plans and quizzes for words; a
+    ///   commentary's front matter too where the request includes it.
     /// - Writing for words, or for its date, tags and kind alone.
     /// - Highlights for words or colours.
     ///
@@ -435,7 +457,12 @@ extension LampModuleSearch {
                     guard !modules.isEmpty else { return [] }
                     let hits: [LampModuleSearchResult] = switch kind {
                     case .commentary:
+                        // The units, then the front matter where asked, each
+                        // up to the limit, for the merge to cut.
                         try commentary(in: db, modules: modules, query: query, limit: limit, snippets: false)
+                            + (request.includesCommentaryFrontMatter
+                                ? try commentaryFrontMatter(in: db, modules: modules, query: query, limit: limit, snippets: false)
+                                : [])
                     case .book:
                         try books(in: db, modules: modules, query: query, limit: limit, snippets: false)
                     case .notes:
