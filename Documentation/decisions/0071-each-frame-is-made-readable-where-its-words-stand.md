@@ -148,6 +148,18 @@ by its layout keeps its bands, unchanged.
   agreement test knows it: those words are judged under their own cover and
   drawn on the neighbour's plate. Judging them needs two covers composited
   under one mark.
+- **Left, an edge (Codex): a band's cover between a reveal's first and
+  last steps.** A laid-out block is judged at its own band alone and at the
+  band every part joins, the two ends of a reveal. Three blocks arriving in
+  turn can join, at a middle step, into a band whose strength neither end
+  takes, say 45%, and an ink that reads at both ends can fade there: a
+  mid-grey such as `#757575` passes over a picture at no cover and at full,
+  and falls short against a cover part way between. It takes a theme or a
+  slide ink that mid-grey, a revealing laid-out slide of three or more parts
+  whose needs differ, and a picture whose tone the band moves toward the
+  ink's. It stays: judging every step would mean judging each subset of the
+  slide's parts, the cost rises with them, and Lamp's own themes pair a
+  light ink with a dark ground, where a cover only ever helps.
 - **The full surface model waits** (a core surface of ordered, composited
   layers that the canvas draws as they are): until a second mark needs
   layers composited, as overlapping frames would, or the plan's item 8

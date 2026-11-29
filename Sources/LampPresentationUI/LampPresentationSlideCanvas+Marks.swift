@@ -7,10 +7,18 @@ import SwiftUI
 /// picture that moves) with `scrim` laid at `opacity`; or, with no picture,
 /// one plain colour, `ground`.
 struct LampSlideSurface: Equatable {
+    struct Layer: Equatable {
+        var color: String
+        var opacity: Double
+    }
+
     var regions: [CGRect] = []
     var scrim: String?
     var opacity: Double = 0
     var ground: String?
+    /// Covers laid over the picture under `scrim`, in order: the credit's
+    /// own cover over a frame's plate.
+    var below: [Layer] = []
 }
 
 /// One mark on a slide, judged (record 0071): where it is drawn, the
@@ -76,7 +84,8 @@ extension LampPresentationSlideCanvas {
                 }
                 guard let picture, let scrim = surface.scrim else { return 0 }
                 return picture.contrast(
-                    of: hex, in: surface.regions, scrim: scrim, opacity: surface.opacity, overAnything: overAnything
+                    of: hex, in: surface.regions, scrim: scrim, opacity: surface.opacity,
+                    below: surface.below.map { ($0.color, $0.opacity) }, overAnything: overAnything
                 )
             }
         }

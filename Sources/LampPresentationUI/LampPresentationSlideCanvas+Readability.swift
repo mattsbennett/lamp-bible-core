@@ -216,17 +216,35 @@ extension LampPresentationSlideCanvas {
         guard !under.isEmpty else { return credit }
         let regions = sampled([Self.fraction(rect, of: size)], over: backdrop, in: size)
         let held = under.contains { $0.covered.insetBy(dx: -0.5, dy: -0.5).contains(rect) }
-        var surfaces = under.map { LampSlideSurface(regions: regions, scrim: $0.colorHex, opacity: $0.strength) }
-        if !held { surfaces.append(LampSlideSurface(regions: regions, scrim: treatment.scrim, opacity: treatment.drawnOpacity)) }
-        let judged = judge(
-            .credit, frame: nil, blockID: parts.first?.blockID, rect: rect, on: surfaces,
-            candidates: [treatment.text, readingTheme.foregroundColor, readingTheme.backgroundColor],
-            target: LampPresentationBackdrop.targetContrast, isShown: parts.contains(where: \.isShown),
-            picture: LampPresentationAssetImageCache.backdrop(at: backdrop, aspectRatio: style.aspectRatio, look: backdropLook)
-        )
+        let picture = LampPresentationAssetImageCache.backdrop(at: backdrop, aspectRatio: style.aspectRatio, look: backdropLook)
+        let candidates = [treatment.text, readingTheme.foregroundColor, readingTheme.backgroundColor]
+        func settle(_ surfaces: [LampSlideSurface]) -> LampSlideMark {
+            judge(
+                .credit, frame: nil, blockID: parts.first?.blockID, rect: rect, on: surfaces, candidates: candidates,
+                target: LampPresentationBackdrop.targetContrast, isShown: parts.contains(where: \.isShown), picture: picture
+            )
+        }
         var look = credit
+        // Held within the frame's cover, and reading on it alone: the
+        // credit lays no cover of its own over the frame's, and with none
+        // drawn its treatment stands for nothing on the slide.
+        let alone = settle(under.map { LampSlideSurface(regions: regions, scrim: $0.colorHex, opacity: $0.strength) })
+        if held, !alone.isShort {
+            look.ink?.text = Color(lampDeckHex: alone.ink) ?? foreground
+            look.cover = nil
+            look.treatment = nil
+            look.marks = look.marks.filter { $0.kind != .credit } + [alone]
+            return look
+        }
+        // Else its own cover stays, laid over the frame's where they meet
+        // and on the bare picture beside it.
+        let own = (scrim: treatment.scrim, opacity: treatment.drawnOpacity)
+        var surfaces = under.map {
+            LampSlideSurface(regions: regions, scrim: own.scrim, opacity: own.opacity, below: [.init(color: $0.colorHex, opacity: $0.strength)])
+        }
+        if !held { surfaces.append(LampSlideSurface(regions: regions, scrim: own.scrim, opacity: own.opacity)) }
+        let judged = settle(surfaces)
         look.ink?.text = Color(lampDeckHex: judged.ink) ?? foreground
-        if held { look.cover = nil }
         look.marks = look.marks.filter { $0.kind != .credit } + [judged]
         return look
     }
@@ -455,10 +473,20 @@ extension LampPresentationSlideCanvas {
         // for the plate behind the words, not behind the rule.
         let rule = ruleBar(frame, parts: parts, unit: unit).map { bar in
             var bar = bar
-            let onPlate = cover.map { $0.covered.insetBy(dx: -0.5, dy: -0.5).contains(bar.ring) } ?? false
+            // On the plate where it holds the bar, on both where the bar
+            // straddles its edge, else on the ground (Codex: a ring wider
+            // than the plate's padding was judged on the ground alone).
+            let plate = cover.map { $0.covered.insetBy(dx: -0.5, dy: -0.5) }
+            let lies: [LampSlideSurface] = if let plate, plate.contains(bar.rect) {
+                [LampSlideSurface(ground: reading)]
+            } else if let plate, plate.intersects(bar.rect) {
+                [LampSlideSurface(ground: reading), LampSlideSurface(ground: ground)]
+            } else {
+                [LampSlideSurface(ground: ground)]
+            }
             let judged = judge(
                 .rule, frame: name, blockID: nil, rect: bar.ring,
-                on: [LampSlideSurface(ground: onPlate ? reading : ground)],
+                on: lies,
                 candidates: [theme.accentColor, accentHex, text, theme.foregroundColor, theme.backgroundColor],
                 target: LampPresentationBackdrop.accentContrast, isShown: bar.isShown, picture: nil
             )

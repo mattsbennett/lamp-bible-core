@@ -363,6 +363,27 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         return sets.map { Self.contrast(of: color, over: $0, scrim: cover, opacity: opacity) }.min() ?? .infinity
     }
 
+    /// As `contrast(of:in:scrim:opacity:overAnything:)`, with `below`, each
+    /// a colour and its opacity, laid over the picture first, in order: one
+    /// cover over another, as the credit's own over a frame's plate.
+    public func contrast(
+        of hex: String, in regions: [CGRect], scrim: String, opacity: Double,
+        below: [(color: String, opacity: Double)], overAnything: Bool = false
+    ) -> Double {
+        guard let color = LampPresentationColor(hex: hex), let cover = LampPresentationColor(hex: scrim) else { return 0 }
+        let layers = below.compactMap { layer in LampPresentationColor(hex: layer.color).map { ($0, layer.opacity) } }
+        func laid(_ cells: [Cell]) -> [Cell] {
+            cells.map { cell in
+                layers.reduce(cell) { cell, layer in
+                    Cell(darkest: cell.darkest.under(layer.0, opacity: layer.1), lightest: cell.lightest.under(layer.0, opacity: layer.1))
+                }
+            }
+        }
+        var sets = regions.map { laid(cells(under: [$0])) }
+        if overAnything { sets.append(laid(Self.everyGrey)) }
+        return sets.map { Self.contrast(of: color, over: $0, scrim: cover, opacity: opacity) }.min() ?? .infinity
+    }
+
     /// Nineteen greys from black to white, so the share of a block the
     /// target forgives (`coverage`) forgives none of them.
     static let everyGrey: [Cell] = (0...18).map { step in
