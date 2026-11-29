@@ -179,11 +179,17 @@ struct LampVersificationTests {
         // A passage that is only a title keeps both of its halves.
         #expect(LampVersification.readerOpens(ref(19, 51, 0), through: ref(19, 51, 0), in: septuagint,
             holds: { _ in false }) == .init(start: ref(19, 50, 1), end: ref(19, 50, 2)))
-        // An end on a title takes the same rule as a start.
+        // An end on a title stays only where the translation keeps it as a
+        // row. Moved to verse 1 like a start, it would take in the psalm's
+        // first verse, which the passage doesn't name.
         #expect(LampVersification.readerOpens(ref(19, 3, 0), through: ref(19, 3, 0), in: english,
-            holds: { _ in false }) == .init(start: ref(19, 3, 1), end: ref(19, 3, 1)))
+            holds: { _ in false }) == .init(start: ref(19, 3, 1), end: nil))
         #expect(LampVersification.readerOpens(ref(19, 3, 0), through: ref(19, 3, 0), in: english,
             holds: { $0 == ref(19, 3, 0) }) == .init(start: ref(19, 3, 0), end: ref(19, 3, 0)))
+        #expect(LampVersification.readerOpens(ref(19, 50, 23), through: ref(19, 51, 0), in: english,
+            holds: { _ in false }) == .init(start: ref(19, 50, 23), end: nil))
+        #expect(LampVersification.readerOpens(ref(19, 50, 23), through: ref(19, 51, 0), in: english,
+            holds: { _ in true }) == .init(start: ref(19, 50, 23), end: ref(19, 51, 0)))
     }
 
     /// No verse of the Septuagint answers to Exodus 36:9: its scheme spends
@@ -255,6 +261,130 @@ struct LampVersificationTests {
             holds: { _ in true }) == .init(start: ref(19, 3, 2), end: nil))
         #expect(LampVersification.readerOpens(ref(19, 3, 1), through: ref(19, 3, 8), in: original,
             holds: { _ in true }) == .init(start: ref(19, 3, 2), end: ref(19, 3, 9)))
+        // English Numbers 25 ends at 18. The original's has a 25:19, which
+        // no English line names, but a link to the English 25:19 is still
+        // mistyped rather than a link to it.
+        #expect(original.has(ref(4, 25, 19)))
+        #expect(LampVersification.readerOpens(ref(4, 25, 19), in: original, holds: { _ in true }) == nil)
+    }
+
+    /// The Septuagint omits Genesis 35:21, so a link to it opens nothing and
+    /// a passage across it opens where it begins. Its 1 Samuel 18 has no
+    /// 18:30, so a passage through it can't be drawn whole either.
+    @Test func opensAPassageOnlyWhereEveryVerseOfItIsThere() {
+        let septuagint = LampVersification.standard(.septuagint)
+        #expect(LampVersification.readerOpens(ref(1, 35, 21), in: septuagint, holds: { _ in true }) == nil)
+        #expect(LampVersification.readerOpens(ref(1, 35, 20), through: ref(1, 35, 22), in: septuagint,
+            holds: { _ in true }) == .init(start: ref(1, 35, 20), end: nil))
+        #expect(LampVersification.readerOpens(ref(9, 18, 29), through: ref(9, 19, 1), in: septuagint,
+            holds: { _ in true }) == .init(start: ref(9, 18, 29), end: nil))
+    }
+
+    /// A Septuagint-numbered text whose own line makes its 1 Samuel 18:0 the
+    /// original's 18:1, a verse the Septuagint omits. Where it keeps that
+    /// verse 0 only as a heading, there is no verse 1 to open under it, so
+    /// the English 18:1 opens nothing; where it keeps it as a row, it opens
+    /// there.
+    @Test func opensAVerse1UnderAHeadingOnlyWhereTheTranslationHasIt() {
+        let septuagint = LampVersification.standard(.septuagint)
+        let headed = septuagint.departing(by: ["1SA 18:0 = 1SA 18:1"])
+        #expect(headed.has(ref(9, 18, 0)))
+        #expect(!headed.has(ref(9, 18, 1)))
+        #expect(LampVersification.readerOpens(ref(9, 18, 1), in: headed, holds: { _ in false }) == nil)
+        #expect(LampVersification.readerOpens(ref(9, 18, 1), in: headed, holds: { $0 == ref(9, 18, 0) })
+            == .init(start: ref(9, 18, 0), end: nil))
+    }
+
+    /// The Vulgate's Daniel 3 carries the Prayer of Azariah and the Song of
+    /// the Three as its 3:24–90, so the English 3:24 is its 3:91. A passage
+    /// that crosses them opens where it begins: the run between would take
+    /// in verses the note doesn't name. One after them opens whole.
+    @Test func dropsAnEndWhereTheTranslationAddsVersesInside() {
+        let vulgate = LampVersification.standard(.vulgate)
+        #expect(LampVersification.readerOpens(ref(27, 3, 23), through: ref(27, 4, 4), in: vulgate,
+            holds: { _ in true }) == .init(start: ref(27, 3, 23), end: nil))
+        #expect(LampVersification.readerOpens(ref(27, 3, 24), through: ref(27, 4, 4), in: vulgate,
+            holds: { _ in true }) == .init(start: ref(27, 3, 91), end: ref(27, 4, 1)))
+    }
+
+    /// The Vulgate's lines give the English Isaiah 9:21 its 9:21 and 9:20,
+    /// in that order, after giving 9:20 to the English 9:20. Read in the
+    /// Vulgate's order the passage is one run, 9:20 to 9:21.
+    @Test func readsAVersesCounterpartsInTheTranslationsOrder() {
+        #expect(english.counterparts(of: ref(23, 9, 21), in: vulgate) == [ref(23, 9, 21), ref(23, 9, 20)])
+        #expect(LampVersification.readerOpens(ref(23, 9, 20), through: ref(23, 9, 21), in: vulgate,
+            holds: { _ in true }) == .init(start: ref(23, 9, 20), end: ref(23, 9, 21)))
+        // Its start is the first of them there too, where its run begins.
+        #expect(LampVersification.readerOpens(ref(23, 9, 21), in: vulgate, holds: { _ in true })
+            == .init(start: ref(23, 9, 20), end: nil))
+        #expect(LampVersification.readerOpens(ref(23, 9, 21), through: ref(23, 10, 1), in: vulgate,
+            holds: { _ in true }) == .init(start: ref(23, 9, 20), end: ref(23, 10, 1)))
+    }
+
+    /// A translation whose own lines number a psalm's title as 51:0 and
+    /// 51:1, and one that moves the original's Isaiah 64:1 to its 64:13.
+    @Test func followsATranslationsOwnLinesThroughATitleAndAVerse() {
+        let split = english.departing(by: ["PSA 51:1-20 = PSA 51:2-21"])
+        #expect(LampVersification.readerOpens(ref(19, 51, 0), in: split, holds: { _ in true })
+            == .init(start: ref(19, 51, 0), end: nil))
+        #expect(LampVersification.readerOpens(ref(19, 51, 0), in: split, holds: { _ in false })
+            == .init(start: ref(19, 51, 1), end: nil))
+        #expect(LampVersification.readerOpens(ref(19, 51, 0), through: ref(19, 51, 0), in: split,
+            holds: { _ in true }) == .init(start: ref(19, 51, 0), end: ref(19, 51, 1)))
+        let moved = english.departing(by: ["ISA 64:13 = ISA 64:1"])
+        #expect(LampVersification.readerOpens(ref(23, 64, 1), in: moved, holds: { _ in true })
+            == .init(start: ref(23, 64, 1), end: nil))
+        #expect(LampVersification.readerOpens(ref(23, 64, 2), in: moved, holds: { _ in true })
+            == .init(start: ref(23, 64, 13), end: nil))
+    }
+
+    /// A verse 0 the English scheme doesn't title is its chapter's head. It
+    /// opens where the chapter's verse 1 does: Genesis 1:0 at 1:1, or at a
+    /// 1:0 row where the translation keeps one, and Joel 3:0 at the
+    /// original's 4:1, since the English Joel 3 is the original's 4.
+    @Test func opensAChaptersHeadWhereItsFirstVerseOpens() {
+        #expect(LampVersification.readerOpens(ref(1, 1, 0), in: english, holds: { _ in false })
+            == .init(start: ref(1, 1, 1), end: nil))
+        #expect(LampVersification.readerOpens(ref(1, 1, 0), in: english, holds: { $0 == ref(1, 1, 0) })
+            == .init(start: ref(1, 1, 0), end: nil))
+        #expect(LampVersification.readerOpens(ref(29, 3, 0), in: original, holds: { _ in false })
+            == .init(start: ref(29, 4, 1), end: nil))
+        #expect(LampVersification.readerOpens(ref(1, 1, 0), through: ref(1, 1, 3), in: english,
+            holds: { _ in false }) == .init(start: ref(1, 1, 1), end: ref(1, 1, 3)))
+    }
+
+    /// Every pair of neighbouring English verses, and every five, against
+    /// every scheme: wherever an end is kept, each verse of the run it
+    /// opens is one of the passage's, and each of the passage's is in it.
+    @Test func keepsAnEndOnlyOverARunThatIsThePassage() {
+        let verses = english.verses(from: ref(1, 1, 0), through: ref(66, 999, 999))
+        var wrong: [String] = []
+        var kept = 0
+        for scheme in LampVersification.Scheme.allCases {
+            let target = LampVersification.standard(scheme)
+            for size in [2, 5] {
+                for index in 0...(verses.count - size) {
+                    let passage = verses[index..<(index + size)]
+                    guard let place = LampVersification.readerOpens(
+                        passage.first!, through: passage.last!, in: target, holds: { _ in true }
+                    ), let end = place.end else { continue }
+                    kept += 1
+                    let named = Set(passage)
+                    let run = target.verses(from: place.start, through: end)
+                    let drawn = Set(run)
+                    let strays = run.filter { named.isDisjoint(with: target.counterparts(of: $0, in: english)) }
+                    let missing = passage.filter { verse in
+                        let mapped = english.counterparts(of: verse, in: target)
+                        return mapped.isEmpty || !drawn.isSuperset(of: mapped)
+                    }
+                    if !strays.isEmpty || !missing.isEmpty {
+                        wrong.append("\(scheme) \(passage.first!)–\(passage.last!): \(strays) \(missing)")
+                    }
+                }
+            }
+        }
+        #expect(kept > 0)
+        #expect(wrong.isEmpty, "\(wrong.count): \(wrong.prefix(10))")
     }
 
     /// A scheme has the verses its chapters run to, less those it omits,

@@ -312,23 +312,35 @@ public struct LampVersification: Sendable {
     /// The one rule for a link that opens a passage in the reader, as a
     /// link to a commentary's note does until a note can open by itself.
     ///
-    /// - A verse the English scheme doesn't number, such as Psalm 3:9, is a
+    /// - A verse the English scheme doesn't have, such as Psalm 3:9, is a
     ///   mistyped link, not a verse to map: a start opens nothing, an end
-    ///   is dropped. A verse 0 is one where the English scheme titles it.
-    /// - The start is the first of its counterparts, and the end
-    ///   the last of its own, so a range that ends on a psalm's title keeps
-    ///   both of the title's verses in the Septuagint.
-    /// - The end stays only where the passage is one ordered run in the
-    ///   translation: every verse of the range maps inside it, and none of
-    ///   its verses is a verse outside the range. Exodus 20:13–14 is the
-    ///   Septuagint's 20:15 and 20:13, and the run between them would take
-    ///   in its 20:14, which is the English 20:15. Where it isn't one run,
-    ///   or the end has no counterpart, the start opens alone: the passage
-    ///   still begins there, though this translation can't draw it whole.
+    ///   is dropped.
+    /// - A verse 0 the English scheme titles is a verse like any other. One
+    ///   it doesn't, such as Genesis 1:0, is its chapter's head: it opens
+    ///   where the chapter's verse 1 does, at that chapter's verse 0 there
+    ///   when the answer is a verse 1. So Joel 3:0 opens the original's 4:1,
+    ///   the chapter the English 3:1 is in.
+    /// - The start is the first of its counterparts (`counterparts(of:in:)`)
+    ///   in the translation's reading order, where the passage's run begins:
+    ///   the English Isaiah 9:21 is the Vulgate's 9:21 and the end of its
+    ///   9:20, and opens at 9:20.
+    /// - The end stays only where every verse of the passage has a
+    ///   counterpart, and those counterparts, read in the passage's order,
+    ///   are exactly the translation's verses from the first through the
+    ///   last. Otherwise the start opens alone: where a verse is missing
+    ///   (the Septuagint's 1 Samuel 18:30), the order differs (its
+    ///   Exodus 20:13–15), or the run takes in verses the passage doesn't
+    ///   name (the Vulgate's Daniel 3:24–90), the translation can't draw the
+    ///   passage whole, though it still begins there.
     /// - A psalm's title is verse 0. Where the mapped verse is 0 and the
     ///   translation holds no such row, it keeps the title as a heading over
     ///   verse 1, and verse 1 opens; where it holds one, as the ESV does, the
-    ///   title is the verse. `holds` is asked only about a verse 0.
+    ///   title is the verse. An end never moves so: a passage ending on a
+    ///   title the translation keeps no row for opens at its start alone,
+    ///   rather than taking in the psalm's first verse. And verse 1 opens
+    ///   only where the translation has it: a counterpart with nowhere to
+    ///   open is none, and a start with none opens nothing. `holds` is
+    ///   asked only about a verse 0.
     public static func readerOpens(
         _ reference: Int,
         through end: Int? = nil,
@@ -336,26 +348,47 @@ public struct LampVersification: Sendable {
         holds: (Int) -> Bool
     ) -> ReaderPlace? {
         let english = standard(.english)
-        /// The verses of `target` an English verse is, in order.
-        func forward(_ verse: Int) -> [Int] { english.counterparts(of: verse, in: target) }
-        /// The English verses a verse of `target` is.
-        func backward(_ verse: Int) -> [Int] { target.counterparts(of: verse, in: english) }
-        func shown(_ verse: Int) -> Int {
-            verse % 1_000 == 0 && !holds(verse) ? verse + 1 : verse
+        /// Where `verse` opens: itself, or for a verse 0 the translation
+        /// keeps only as a heading, its verse 1, where it has one.
+        func shown(_ verse: Int) -> Int? {
+            guard verse % 1_000 == 0, !holds(verse) else { return verse }
+            return target.has(verse + 1) ? verse + 1 : nil
+        }
+        /// An English verse 0 the scheme doesn't title, in a chapter it has.
+        func isHead(_ verse: Int) -> Bool {
+            verse % 1_000 == 0 && !english.has(verse) && english.lastVerse(ofChapterOf: verse) != nil
         }
 
-        guard english.has(reference), let start = forward(reference).first else { return nil }
-        guard let end, end >= reference, english.has(end),
-              let last = forward(end).last, last >= start else {
-            return ReaderPlace(start: shown(start), end: nil)
+        let candidates: [Int]
+        if english.has(reference) {
+            candidates = english.counterparts(of: reference, in: target).sorted()
+        } else if isHead(reference) {
+            candidates = english.counterparts(of: reference + 1, in: target).sorted().prefix(1)
+                .map { $0 % 1_000 == 1 ? $0 - 1 : $0 }
+        } else {
+            return nil
         }
+        guard let start = candidates.first(where: { shown($0) != nil }).flatMap(shown) else { return nil }
+        let alone = ReaderPlace(start: start, end: nil)
+        guard let end, english.has(end) else { return alone }
+
         let passage = english.verses(from: reference, through: end)
-        let mapsInside = passage.allSatisfy { forward($0).allSatisfy { (start...last).contains($0) } }
-        let nothingElse = target.verses(from: start, through: last).allSatisfy {
-            backward($0).allSatisfy { (reference...end).contains($0) }
+        var run: [Int] = []
+        for verse in passage {
+            // In the translation's reading order: its file can list one
+            // verse's counterparts out of it, as the Vulgate gives the
+            // English Isaiah 9:21 its 9:21 before its 9:20. An order the
+            // passage's own verses reverse still fails the check below.
+            let mapped = english.counterparts(of: verse, in: target).sorted()
+            guard !mapped.isEmpty else { return alone }
+            for there in mapped where run.last != there { run.append(there) }
         }
-        guard mapsInside, nothingElse else { return ReaderPlace(start: shown(start), end: nil) }
-        return ReaderPlace(start: shown(start), end: shown(last))
+        guard let first = run.first, let last = run.last,
+              run == target.verses(from: first, through: last) else { return alone }
+        // An end on a title the translation keeps only as a heading would
+        // move to verse 1, which the passage doesn't name.
+        guard let shownEnd = shown(last), shownEnd == last || run.contains(shownEnd) else { return alone }
+        return ReaderPlace(start: start, end: shownEnd)
     }
 
     /// Whether this scheme has `reference` as a verse: its book's chapter, and
