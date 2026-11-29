@@ -415,3 +415,34 @@ companion files and retries owed records.
 - A report landing after the last save and before the process exits.
 - Two saves on a close, when the page brings text after the first.
 
+### Building the revised item 5
+
+5a passed: `StateAfterItsViewHasGoneTests` shows a closure can still write
+and read a view's state after the view has gone, by an `.id` change or a
+closed window. The rest was built by subagents in separate worktrees, each
+slice reviewed by Codex as it came in:
+
+- **5b and 5d**, the two-step way out and the counter on closing a tab.
+- **5c**, the looked-at rule in the page's own spelling. Clean on review;
+  on main as `c80ebde`.
+- **5e**, finding 4 closed after all: a keyed page reports ready only once
+  its text is read back.
+- **The plan's "Not covered: host writes over an unreported burst"**: ⌘S and
+  the reload of a clean document from disk now wait on the page's text.
+  Agent import, and a turn's undo and restore, have the same gap but were
+  left. Their import makes the turn's review marks and its text in one
+  stretch, with nothing awaited between, and waiting there would break
+  that. The safer shape is in the agent pane's poll: read the page before
+  applying a take or an adopt, and let the existing "typed while the pass
+  ran" path drop the outcome. That is another pass.
+
+Review findings left, with their reasons:
+
+- **A review mark retired by the way out's first save, and an empty
+  Untitled draft created by it.** Both need an Undo within 300 ms of
+  leaving, and both come from saving at once on the way out, which the
+  editor did before item 5 too.
+- **A queued turn's write recorded under the previous turn, and an Undo
+  confirmed, while a disk reload waits on the page.** That wait normally
+  lasts milliseconds.
+
