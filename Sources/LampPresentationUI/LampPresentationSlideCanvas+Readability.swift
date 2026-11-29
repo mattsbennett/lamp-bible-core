@@ -61,6 +61,9 @@ extension LampPresentationSlideCanvas {
         var rect: CGRect
         var colorHex: String
         var isShown: Bool
+        /// What a reader sees the rule against: its rect and the gap around
+        /// it, which is judged, and softened as words are (record 0068).
+        var ring: CGRect
     }
 
     /// The composed slide's words, frame by frame, each with its own ink and
@@ -271,11 +274,11 @@ extension LampPresentationSlideCanvas {
         // then the frame's, then the words' colour.
         let rule = ruleBar(frame, parts: parts, unit: unit).map { bar in
             var bar = bar
-            let covered = cover.map { $0.covered.insetBy(dx: -0.5, dy: -0.5).contains(bar.rect) } ?? false
+            let covered = cover.map { $0.covered.insetBy(dx: -0.5, dy: -0.5).contains(bar.ring) } ?? false
             let judged = judge(
-                .rule, frame: name, blockID: nil, rect: bar.rect,
+                .rule, frame: name, blockID: nil, rect: bar.ring,
                 on: [LampSlideSurface(
-                    regions: self.sampled([Self.fraction(bar.rect, of: size)], over: backdrop, in: size),
+                    regions: self.sampled([Self.fraction(bar.ring, of: size)], over: backdrop, in: size),
                     scrim: treatment.scrim, opacity: covered ? strength : 0
                 )],
                 candidates: [style.theme.accentColor, treatment.accent, treatment.text],
@@ -394,9 +397,9 @@ extension LampPresentationSlideCanvas {
         // for the plate behind the words, not behind the rule.
         let rule = ruleBar(frame, parts: parts, unit: unit).map { bar in
             var bar = bar
-            let onPlate = cover.map { $0.covered.insetBy(dx: -0.5, dy: -0.5).contains(bar.rect) } ?? false
+            let onPlate = cover.map { $0.covered.insetBy(dx: -0.5, dy: -0.5).contains(bar.ring) } ?? false
             let judged = judge(
-                .rule, frame: name, blockID: nil, rect: bar.rect,
+                .rule, frame: name, blockID: nil, rect: bar.ring,
                 on: [LampSlideSurface(ground: onPlate ? reading : ground)],
                 candidates: [theme.accentColor, accentHex, text],
                 target: LampPresentationBackdrop.accentContrast, isShown: bar.isShown, picture: nil
@@ -500,7 +503,10 @@ extension LampPresentationSlideCanvas {
         case .top: CGRect(x: words.minX, y: words.minY - gap - weight, width: words.width, height: weight)
         case .bottom: CGRect(x: words.minX, y: words.maxY + gap, width: words.width, height: weight)
         }
-        return RuleBar(rect: rect, colorHex: style.theme.accentColor, isShown: parts.contains(where: \.isShown))
+        return RuleBar(
+            rect: rect, colorHex: style.theme.accentColor, isShown: parts.contains(where: \.isShown),
+            ring: rect.insetBy(dx: -gap, dy: -gap)
+        )
     }
 
     static func union(_ rects: [CGRect]) -> CGRect? {
@@ -525,8 +531,10 @@ extension LampPresentationSlideCanvas {
         // a cover of none still lies under words to be read.
         let blurred = looks.compactMap(\.cover).filter { $0.isShown && $0.blurs }
         let rules = hidesWords ? [] : looks.compactMap(\.rule).filter(\.isShown)
+        // A rule's ring is softened too, being judged so.
+        let rings = looks.compactMap(\.rule).filter(\.isShown).map(\.ring)
         return ZStack(alignment: .topLeading) {
-            if let picture, !blurred.isEmpty {
+            if let picture, !blurred.isEmpty || !rings.isEmpty {
                 // Placed exactly as the picture beneath it is, or the blur
                 // would show a second picture slid against the first.
                 LampPresentationVideoFrame(playback: playback(of: plan.background)) { frame in
@@ -537,6 +545,9 @@ extension LampPresentationSlideCanvas {
                     ZStack(alignment: .topLeading) {
                         ForEach(Array(blurred.enumerated()), id: \.offset) { _, cover in
                             coverShape(cover, fill: .black, unit: unit, in: size)
+                        }
+                        ForEach(Array(rings.enumerated()), id: \.offset) { _, ring in
+                            Rectangle().fill(.black).frame(width: ring.width, height: ring.height).offset(x: ring.minX, y: ring.minY)
                         }
                     }
                     .frame(width: size.width, height: size.height, alignment: .topLeading)
