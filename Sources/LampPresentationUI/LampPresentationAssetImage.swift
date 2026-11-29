@@ -142,7 +142,8 @@ enum LampPresentationAssetImageCache {
         look: BackdropLook,
         moments: Int = 1,
         overAnything: Bool = false,
-        preferred: LampPresentationBackdrop.Preference? = nil
+        preferred: LampPresentationBackdrop.Preference? = nil,
+        laidOut: Bool = false
     ) -> LampPresentationBackdrop.Treatment? {
         let places = regions.map { region -> String in
             guard !region.isNull, !region.isEmpty, !region.isInfinite else { return "-" }
@@ -166,11 +167,13 @@ enum LampPresentationAssetImageCache {
             preferred.map {
                 "\($0.ink ?? "-"),\($0.scrim ?? "-"),\($0.form.rawValue),\($0.floor.map { String($0.bitPattern) } ?? "-")"
             } ?? "-",
+            "\(laidOut)",
         ].joined(separator: "|") as NSString
         if let cached = treatments.object(forKey: key) { return cached.treatment }
         guard let backdrop = backdrop(at: url, aspectRatio: aspectRatio, look: look) else { return nil }
         let treatment = backdrop.treatment(
-            for: regions, theme: theme, moments: moments, overAnything: overAnything, preferred: preferred
+            for: regions, theme: theme, moments: moments, overAnything: overAnything, preferred: preferred,
+            laidOut: laidOut
         )
         treatments.setObject(TreatmentBox(treatment), forKey: key)
         return treatment

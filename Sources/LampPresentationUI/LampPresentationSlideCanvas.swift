@@ -460,7 +460,9 @@ public struct LampPresentationSlideCanvas: View {
                             overAnything: plan.background?.video != nil || plan.background?.clip != nil,
                             // The slide's own words' colour where it reads
                             // over the picture (record 0065).
-                            preferred: slide.readingPreference
+                            preferred: slide.readingPreference,
+                            // Judged at each band's cover, as drawn.
+                            laidOut: true
                         ) {
                             let _ = reportsBackdrop?(treatment)
                             let _ = reportsMarks.map { report in
@@ -513,14 +515,18 @@ public struct LampPresentationSlideCanvas: View {
             credit: { id in
                 plan.background != nil && plan.image == nil && slide.blocks.first { $0.id == id }?.kind == .caption
             },
-            surface: { index in
-                LampSlideSurface(
-                    regions: (0..<moments).compactMap { moment in
-                        sampled.indices.contains(moment * kept.count + index) ? sampled[moment * kept.count + index] : nil
-                    },
-                    scrim: treatment.scrim,
-                    opacity: treatment.judgedOpacities.indices.contains(index) ? treatment.judgedOpacities[index] : 0
-                )
+            surfaces: { index in
+                let regions = (0..<moments).compactMap { moment in
+                    sampled.indices.contains(moment * kept.count + index) ? sampled[moment * kept.count + index] : nil
+                }
+                // At its band's cover, and at its own alone, as a reveal may
+                // draw it (`judgedLeastOpacities`).
+                return [treatment.judgedOpacities, treatment.judgedLeastOpacities].map { opacities in
+                    LampSlideSurface(
+                        regions: regions, scrim: treatment.scrim,
+                        opacity: opacities.indices.contains(index) ? opacities[index] : 0
+                    )
+                }
             },
             picture: picture
         )
@@ -652,8 +658,12 @@ public struct LampPresentationSlideCanvas: View {
         strengths: [Double],
         within gap: CGFloat
     ) -> (frames: [CGRect], strengths: [Double]) {
+        // Every block joins, one needing no cover too: a citation beside a
+        // covered quotation is read with it, and left out it stood in the
+        // band's fade, half covered, judged uncovered (record 0068). A band
+        // that needs none draws none.
         let blocks = zip(frames, strengths)
-            .filter { !$0.0.isNull && !$0.0.isEmpty && $0.1 > 0 }
+            .filter { !$0.0.isNull && !$0.0.isEmpty }
             .sorted { $0.0.minY < $1.0.minY }
         var joinedFrames: [CGRect] = []
         var joinedStrengths: [Double] = []
@@ -666,7 +676,8 @@ public struct LampPresentationSlideCanvas: View {
                 joinedStrengths.append(strength)
             }
         }
-        return (joinedFrames, joinedStrengths)
+        let kept = joinedStrengths.indices.filter { joinedStrengths[$0] > 0 }
+        return (kept.map { joinedFrames[$0] }, kept.map { joinedStrengths[$0] })
     }
 
     /// How strongly the scrim lies at each point down a slide `height` tall:

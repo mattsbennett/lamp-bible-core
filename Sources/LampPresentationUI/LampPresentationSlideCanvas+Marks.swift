@@ -88,7 +88,7 @@ extension LampPresentationSlideCanvas {
     }
 
     /// Each block's words, and the accent and highlights on them, judged
-    /// over `surface(i)` in the colours `treatment` chose: the words as its
+    /// over `surfaces(i)` in the colours `treatment` chose: the words as its
     /// checks assumed them, a block at a time (`judgedOpacities`), in the
     /// accent where the slide drew them so (`accented`).
     func wordMarks(
@@ -97,7 +97,7 @@ extension LampPresentationSlideCanvas {
         frame: String?,
         accented: (String?) -> Bool,
         credit: (String?) -> Bool,
-        surface: (Int) -> LampSlideSurface,
+        surfaces: (Int) -> [LampSlideSurface],
         picture: LampPresentationBackdrop?
     ) -> [LampSlideMark] {
         parts.enumerated().flatMap { index, part -> [LampSlideMark] in
@@ -106,7 +106,7 @@ extension LampPresentationSlideCanvas {
             let kind: LampSlideMark.Kind = credit(part.blockID) ? .credit : accented ? .accent : .words
             func mark(_ kind: LampSlideMark.Kind, _ ink: String) -> LampSlideMark {
                 judge(
-                    kind, frame: frame, blockID: part.blockID, rect: part.rect, on: [surface(index)], candidates: [ink],
+                    kind, frame: frame, blockID: part.blockID, rect: part.rect, on: surfaces(index), candidates: [ink],
                     target: kind == .words || kind == .credit
                         ? LampPresentationBackdrop.targetContrast : LampPresentationBackdrop.accentContrast,
                     isShown: part.isShown, picture: picture

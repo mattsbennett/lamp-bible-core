@@ -341,14 +341,14 @@ extension LampPresentationSlideCanvas {
             marks += wordMarks(
                 treatment, parts: parts, frame: name, accented: { id in accented.contains(id ?? "") },
                 credit: { _ in name == nil },
-                surface: { index in
-                    LampSlideSurface(
+                surfaces: { index in
+                    [LampSlideSurface(
                         regions: (0..<moments).compactMap { moment in
                             sampled.indices.contains(moment * regions.count + index) ? sampled[moment * regions.count + index] : nil
                         },
                         scrim: treatment.scrim,
                         opacity: treatment.judgedOpacities.indices.contains(index) ? treatment.judgedOpacities[index] : 0
-                    )
+                    )]
                 },
                 picture: picture
             )
@@ -465,7 +465,7 @@ extension LampPresentationSlideCanvas {
             marks += wordMarks(
                 treatment, parts: parts, frame: name, accented: { id in accented.contains(id ?? "") },
                 credit: { _ in name == nil },
-                surface: { _ in LampSlideSurface(ground: reading) }, picture: nil
+                surfaces: { _ in [LampSlideSurface(ground: reading)] }, picture: nil
             )
         }
         let contrast = LampPresentationColor(hex: text).flatMap { ink in

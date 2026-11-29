@@ -366,21 +366,12 @@ struct LampSlideSurfaceAgreementTests {
     }
 
     /// The disagreements today's code has, by case and mark: each a known
-    /// issue until it is fixed.
-    static let known: Set<String> = [
-        "busy titleAndBody slide-ink | credit -/credit",
-        "busy titleAndBody step 0 slide-ink | credit -/credit",
-        "calm titleAndBody slide-ink | accent -/body",
-        "calm titleAndBody slide-ink | accent -/cite",
-        "calm titleAndBody slide-ink | credit -/credit",
-        "calm titleAndBody slide-ink | highlight -/body",
-        "calm titleAndBody slide-ink | words -/body",
-        "calm titleAndBody slide-ink | words -/more",
-        "calm titleAndBody step 0 slide-ink | accent -/body",
-        "calm titleAndBody step 0 slide-ink | credit -/credit",
-        "calm titleAndBody step 0 slide-ink | highlight -/body",
-        "calm titleAndBody step 0 slide-ink | words -/body",
-    ]
+    /// issue until it is fixed. None remain (record 0068): the 133 the
+    /// test first found closed with the blur under every shown word and
+    /// rule ring, a rule judged on and off a cover a reveal may move, the
+    /// credit judged on a frame's cover, and a laid-out slide judged at its
+    /// bands.
+    static let known: Set<String> = []
 
     @Test(arguments: cases)
     func whatIsDrawnUnderEachMarkIsWhatWasJudged(_ c: Case) throws {

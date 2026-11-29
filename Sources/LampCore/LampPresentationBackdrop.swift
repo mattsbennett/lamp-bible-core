@@ -114,6 +114,11 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         /// the treatment's own checks assumed, for a caller that verifies
         /// marks against the same surface (record 0068).
         public var judgedOpacities: [Double]
+        /// On a laid-out slide, the least cover each region's words may be
+        /// drawn at: its own band alone, as a reveal shows it before the
+        /// parts it would join arrive. Its words were judged at this and at
+        /// `judgedOpacities` both. Elsewhere the same as `judgedOpacities`.
+        public var judgedLeastOpacities: [Double]
 
         public init(
             text: String,
@@ -128,7 +133,8 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
             colorOverruled: Bool = false,
             drawnOpacity: Double? = nil,
             drawnContrast: Double? = nil,
-            judgedOpacities: [Double]? = nil
+            judgedOpacities: [Double]? = nil,
+            judgedLeastOpacities: [Double]? = nil
         ) {
             self.text = text
             self.accent = accent
@@ -143,6 +149,7 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
             self.drawnOpacity = drawnOpacity ?? scrimOpacity
             self.drawnContrast = drawnContrast ?? contrast
             self.judgedOpacities = judgedOpacities ?? scrimOpacities
+            self.judgedLeastOpacities = judgedLeastOpacities ?? self.judgedOpacities
         }
 
     }
@@ -298,6 +305,32 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         return ratios[index]
     }
 
+    /// The cover a laid-out slide draws behind each of `regions` (fractions
+    /// of the slide), whose words need `needs`: blocks close enough that
+    /// their fades meet are one band, one needing no cover among them, at
+    /// the most any of them needs with the margin above (`coverMargin`); a
+    /// band needing none, none. The canvas's bands (`bands(joining:strengths:within:)`
+    /// and `drawnStrength`), in fractions, the gap being 162 of the slide's
+    /// 900 rows.
+    public static func bandOpacities(_ regions: [CGRect], needs: [Double], within gap: Double = 162.0 / 900) -> [Double] {
+        let order = regions.indices
+            .filter { needs.indices.contains($0) && !regions[$0].isNull && !regions[$0].isEmpty }
+            .sorted { regions[$0].minY < regions[$1].minY }
+        var bands: [(rect: CGRect, need: Double, members: [Int])] = []
+        for index in order {
+            if let last = bands.last, regions[index].minY - last.rect.maxY <= gap {
+                bands[bands.count - 1] = (last.rect.union(regions[index]), max(last.need, needs[index]), last.members + [index])
+            } else {
+                bands.append((regions[index], needs[index], [index]))
+            }
+        }
+        var opacities = Array(repeating: 0.0, count: regions.count)
+        for band in bands {
+            for member in band.members { opacities[member] = band.need > 0 ? min(1, band.need + coverMargin) : 0 }
+        }
+        return opacities
+    }
+
     /// How far above the least a cover is drawn: enough that a passage is
     /// comfortable to read, not merely legible. See the canvas's
     /// `drawnStrength`.
@@ -398,7 +431,8 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         theme: LampPresentationTheme,
         moments: Int = 1,
         overAnything: Bool = false,
-        preferred: Preference? = nil
+        preferred: Preference? = nil,
+        laidOut: Bool = false
     ) -> Treatment {
         let moments = moments > 0 && regions.count % moments == 0 ? moments : 1
         let blockCount = regions.count / moments
@@ -479,11 +513,33 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         // drawn.
         let form = preferred?.form ?? .auto
         let floor = preferred?.floor
-        func drawnCover(_ option: Option) -> Double { Self.drawnCover(need: option.most, form: form, floor: floor) }
+        // The cover drawn behind each block: on a laid-out slide its band's
+        // (`bandOpacities`), as the canvas draws it; on a frame one cover
+        // for all its words. Asked explicitly (`laidOut`), not read from
+        // whether colours were asked for (record 0068).
+        func drawnOpacities(_ option: Option) -> [Double] {
+            laidOut
+                ? Self.bandOpacities(Array(regions.prefix(blockCount)), needs: option.opacities)
+                : Array(repeating: Self.drawnCover(need: option.most, form: form, floor: floor), count: max(blockCount, 1))
+        }
+        // A laid-out block may be drawn at its own band alone, while a
+        // reveal holds back the parts its band would join, so it is judged
+        // at that too.
+        func leastOpacities(_ option: Option) -> [Double] {
+            laidOut
+                ? Self.bandOpacities(Array(regions.prefix(blockCount)), needs: option.opacities, within: -1)
+                : drawnOpacities(option)
+        }
+        func drawnCover(_ option: Option) -> Double { drawnOpacities(option).max() ?? 0 }
         func drawnContrast(_ option: Option) -> Double {
-            let opacity = drawnCover(option)
-            return blocks.map { Self.contrast(of: option.ink, over: $0, scrim: option.scrim, opacity: opacity) }.min()
-                ?? .infinity
+            let most = drawnOpacities(option)
+            let least = leastOpacities(option)
+            return blocks.enumerated().map { index, cells in
+                min(
+                    Self.contrast(of: option.ink, over: cells, scrim: option.scrim, opacity: most[index % max(most.count, 1)]),
+                    Self.contrast(of: option.ink, over: cells, scrim: option.scrim, opacity: least[index % max(least.count, 1)])
+                )
+            }.min() ?? .infinity
         }
         let asked = preferred?.resolved(in: theme).flatMap { asked -> Option? in
             guard let ink = LampPresentationColor(hex: asked.ink),
@@ -499,14 +555,17 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         // A colour stays itself only while every block it may be used in
         // still reads in it: at the least cover on a slide its layout draws,
         // and at the cover drawn on a composed slide's frame.
-        let drawn = preferred == nil
-            ? blocks.indices.map { chosen.opacities[$0 % max(blockCount, 1)] }
-            : blocks.indices.map { _ in drawnCover(chosen) }
+        let chosenOpacities = drawnOpacities(chosen)
+        let chosenLeast = leastOpacities(chosen)
+        let drawn = blocks.indices.map { chosenOpacities[$0 % max(chosenOpacities.count, 1)] }
+        let drawnLeast = blocks.indices.map { chosenLeast[$0 % max(chosenLeast.count, 1)] }
         func reading(_ hex: String) -> String {
             guard let color = LampPresentationColor(hex: hex),
-                  zip(blocks, drawn).contains(where: { cells, opacity in
-                      Self.contrast(of: color, over: cells, scrim: chosen.scrim, opacity: opacity)
-                          < Self.accentContrast
+                  blocks.indices.contains(where: { index in
+                      min(
+                          Self.contrast(of: color, over: blocks[index], scrim: chosen.scrim, opacity: drawn[index]),
+                          Self.contrast(of: color, over: blocks[index], scrim: chosen.scrim, opacity: drawnLeast[index])
+                      ) < Self.accentContrast
                   })
             else { return hex }
             return chosen.inkHex
@@ -528,7 +587,8 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
                 let contrast = drawnContrast(chosen)
                 return contrast.isFinite ? contrast : LampPresentationColor.contrast(chosen.ink, chosen.scrim)
             }(),
-            judgedOpacities: Array(drawn.prefix(blockCount))
+            judgedOpacities: Array(drawn.prefix(blockCount)),
+            judgedLeastOpacities: Array(drawnLeast.prefix(blockCount))
         )
     }
 
