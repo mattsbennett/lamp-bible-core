@@ -45,10 +45,12 @@ extension LampPresentationFrame {
 extension LampPresentationTheme {
     /// Every name a frame's `ink` or a backing's `color` may give for one of
     /// this theme's colours: the foreground, the ground, the accent, then
-    /// each highlight's, by name. Each resolves by `frameColor(_:)`.
+    /// each highlight's, by name. Each resolves by `frameColor(_:)` to that
+    /// colour, so a highlight named like one of the first three, or spelled
+    /// as a hex colour, is left out: the name means something else there.
     public var frameColorNames: [String] {
         Self.frameColorNames + (highlights ?? [:]).keys
-            .filter { !Self.frameColorNames.contains($0) }
+            .filter { !Self.frameColorNames.contains($0) && !Self.isFrameHex($0) }
             .sorted()
     }
 }

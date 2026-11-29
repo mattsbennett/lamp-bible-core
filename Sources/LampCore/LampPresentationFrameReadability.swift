@@ -195,8 +195,10 @@ extension LampPresentationTheme {
     public static let frameColorNames = ["foreground", "background", "accent"]
 
     /// The `#RRGGBB` a frame's `ink` or a backing's `color` names: one of
-    /// `frameColorNames`, a highlight's name, or `#RRGGBB` itself. Nil for
-    /// anything else, which Lamp ignores (record 0071).
+    /// `frameColorNames`, `#RRGGBB` itself, or a highlight's name. Nil for
+    /// anything else, which Lamp ignores (record 0071). A hex spelling is
+    /// always the colour it spells, never a highlight named so, which both
+    /// validators warn of.
     public func frameColor(_ named: String?) -> String? {
         guard let named else { return nil }
         switch named {
@@ -204,8 +206,8 @@ extension LampPresentationTheme {
         case "background": return backgroundColor
         case "accent": return accentColor
         default:
-            if let highlight = highlights?[named] { return highlight }
-            return Self.isFrameHex(named) ? named : nil
+            if Self.isFrameHex(named) { return named }
+            return highlights?[named]
         }
     }
 

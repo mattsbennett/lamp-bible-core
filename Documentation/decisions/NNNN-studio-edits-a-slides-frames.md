@@ -2,9 +2,12 @@
 
 Status: Accepted, 2026-11-28. Built (core:
 `LampPresentationComposedPlan.home(of:)`, `LampPresentationFrame.unitRect`,
-`LampPresentationTheme.frameColorNames`, held by
+`LampPresentationTheme.frameColorNames`, `frameColor(_:)`'s hex spellings,
+the validator's hex-named highlight, held by
 `LampPresentationCompositionAccessorsTests`; `lamp-bible-macos`:
-`SlideStudioFrames.swift`, held by `SlideStudioFramesTests`). Planned by
+`SlideStudioFrames.swift`, `SlideStudioUndo.swift`,
+`LampDeckEditHistory.Interaction`, the deck skill's `validate_deck.py`,
+held by `SlideStudioFramesTests`). Planned by
 Fable (`../SlideCompositionPlan.md`, item 7), on 0058's frames and 0071's
 backing, rule and ink.
 
@@ -29,6 +32,12 @@ look. It neither adds nor moves a frame.
   re-applying 0058's tolerant placement for itself. `frame.unitRect` is a
   frame's place, and `theme.frameColorNames` the names a frame's `ink` or
   backing `color` may give: the theme's three, then its highlights by name.
+- **A hex spelling is always a colour.** `frameColor(_:)` reads `#RRGGBB`
+  as the colour it spells before it looks for a highlight of that name, in
+  Swift and in the deck skill's Python alike, so a grey picked as
+  `#999999` in Studio's colour well is grey even where a highlight is
+  named `#999999`. Such a highlight is left out of `frameColorNames`, and
+  both validators warn of its name, on the deck's theme and a slide's.
 - **Outlines on the preview.** Each drawn frame is outlined and named over
   Studio's preview, dashed, with the frame being worked on lit in the
   accent. A view setting, "Show frames on the slide", on by default, kept
@@ -36,8 +45,13 @@ look. It neither adds nor moves a frame.
   canvas never does, so a presentation, thumbnail or PDF can't show one.
 - **The frame being worked on** is one per window: the frame of the block
   whose words have the keyboard, a frame chosen in the Arrangement section,
-  or a frame given in a Frame menu, whichever came last. It stays when the
-  keyboard leaves the words, so it stays lit while its controls are used.
+  or the frame a block stands in after a Frame menu choice, whichever came
+  last. A block's frame there is where it is drawn, or will be once it has
+  words, so an empty block and one with the block before count too. It
+  stays when the keyboard leaves the words, so it stays lit while its
+  controls are used. The preview lights it and the Arrangement section
+  edits it, both through `SlideStudioFrames.activeFrame`: where the slide
+  draws it, else the slide's first frame, from the moment a slide opens.
 - **A Frame menu on each block of words**, beside its role. It lists each
   frame the slide draws, and "With the Block Before", which takes the
   block's `frame` key away so it joins the frame of the block before it.
@@ -47,7 +61,8 @@ look. It neither adds nor moves a frame.
   block before, and is shown so. A block with no words yet is drawn
   nowhere, so its label says where it will go once it has some.
 - **Each frame's look.** For the frame being worked on: its ink; its
-  backing's form, fit, padding, corner radius, colour and opacity floor;
+  backing's form, padding, corner radius, colour and opacity floor, and a
+  plate's fit;
   and its rule's edge and weight. Every range is core's
   (`LampPresentationFrameBacking.paddings`, `radii`, `opacities`,
   `LampPresentationFrameRule.weights`, and their defaults), and a number
@@ -60,9 +75,22 @@ look. It neither adds nor moves a frame.
   (`text`) is written as no key, a backing left empty is taken away, and
   a rule of no edge is no rule. A value Lamp couldn't read, set anew, is no
   longer remembered as unreadable, so its warning goes.
-- **One edit, one write.** Each control replaces the slide once, by a pure
-  function in `SlideStudioFrames`, so it is one step for Studio's undo,
-  which gathers a slider's drag into one as it gathers typing.
+- **A fit is a plate's.** Only a plate fills its frame; a shade and Lamp's
+  own cover lie around the words whatever their fit, and both validators
+  warn of a fit on one (0071). So Fit is offered only for a plate, is not
+  set on anything else, and is taken away when a plate becomes a shade or
+  Lamp's own.
+- **One gesture, one undo step.** Studio's undo gathers changes that come
+  within 1.2 seconds of each other, which suits typing and nothing else: a
+  slider's drag that paused was split, and two choices made quickly were
+  joined. So a control says what its change comes from as it writes
+  (`SlideStudioUndo.write`, `LampDeckEditHistory.Interaction`): a choice is
+  a step of its own, a drag one step however long it pauses, and a colour
+  well's run of changes one while they come close together. Typing says
+  nothing and is gathered by time as before, but never into a control's
+  step. A write that changes nothing says nothing, so it can't hand its
+  gesture on. Any Studio control may write so; the window's undo reaches
+  it as `slideStudioEditHistory` in the environment.
 - **Studio doesn't judge readability.** Whether a colour reads, and what
   cover it needs, are the canvas's to settle (0071), and Studio shows what
   the canvas draws. No Studio file calls `contrast(`, `treatment(` or
@@ -93,3 +121,7 @@ look. It neither adds nor moves a frame.
 - **Selecting a block by the pointer over it:** moving to the Arrangement
   section passes over the blocks above, and would change the frame being
   edited on the way.
+- **A highlight that wins over a hex spelling:** a colour picked in the
+  well would draw as whatever a highlight of that name holds.
+- **A longer burst for controls:** a slower drag would still split, and
+  quick choices would join more often.

@@ -635,6 +635,9 @@ public enum LampPresentationDeckValidator {
                         + "\(formattedRatio(ratio)):1; aim for 3.0:1 or more."
                 )
             }
+            if LampPresentationTheme.isFrameHex(name) {
+                issue(.warning, path, Self.hexHighlightNameMessage)
+            }
         }
 
         // The deck's type (record 0066): nothing in it stops a deck opening,
@@ -1279,6 +1282,9 @@ public enum LampPresentationDeckValidator {
                         + "\(formattedRatio(ratio)):1; aim for 3.0:1 or more."
                 ))
             }
+            if LampPresentationTheme.isFrameHex(name) {
+                issues.append((.warning, "\(path).highlights.\(name)", Self.hexHighlightNameMessage))
+            }
         }
         if theme.unreadable.contains("type") {
             issues.append((.warning, "\(path).type", Self.unreadableTypeMessage))
@@ -1288,6 +1294,12 @@ public enum LampPresentationDeckValidator {
         }
         return issues
     }
+
+    /// A highlight named `#RRGGBB`: a frame naming it gets the colour that
+    /// name spells (`LampPresentationTheme.frameColor`).
+    private static let hexHighlightNameMessage =
+        "A highlight's name spelled as a colour is read as that colour wherever a frame names it, never as "
+            + "this highlight; give it a word for a name."
 
     private static let slideColourMessage =
         "Use a six-digit hexadecimal colour such as #111827; this slide takes the deck's."

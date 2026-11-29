@@ -56,4 +56,23 @@ struct LampPresentationCompositionAccessorsTests {
         theme.highlights = nil
         #expect(theme.frameColorNames == ["foreground", "background", "accent"])
     }
+
+    /// A hex spelling is the colour it spells: a highlight named so isn't
+    /// offered by name and never answers for it, so a grey picked as
+    /// `#999999` is grey, and the validator warns of the name.
+    @Test func aHighlightNamedLikeAColourNeverStandsForIt() {
+        var theme = LampPresentationTheme.lampDark
+        theme.highlights = ["#999999": "#FFFFFF", "#abcdef": "#FFFFFF", "warm": "#AA5500"]
+        #expect(theme.frameColorNames == ["foreground", "background", "accent", "warm"])
+        #expect(theme.frameColor("#999999") == "#999999")
+        #expect(theme.frameColor("#abcdef") == "#abcdef")
+        #expect(theme.frameColor("warm") == "#AA5500")
+        let deck = LampPresentationDeck(title: "D", theme: theme, slides: [
+            .init(layout: .titleAndBody, blocks: [.init(kind: .title, text: "T")],
+                  theme: .init(highlights: ["#123456": "#FDE68A"])),
+        ])
+        let paths = LampPresentationDeckValidator.validate(deck).map(\.path)
+        #expect(Set(paths).isSuperset(of: ["theme.highlights.#999999", "theme.highlights.#abcdef", "slides[0].theme.highlights.#123456"]))
+        #expect(!paths.contains("theme.highlights.warm"))
+    }
 }
