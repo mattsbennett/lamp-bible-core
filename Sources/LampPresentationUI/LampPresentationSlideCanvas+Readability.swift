@@ -274,13 +274,22 @@ extension LampPresentationSlideCanvas {
         // then the frame's, then the words' colour.
         let rule = ruleBar(frame, parts: parts, unit: unit).map { bar in
             var bar = bar
-            let covered = cover.map { $0.covered.insetBy(dx: -0.5, dy: -0.5).contains(bar.ring) } ?? false
+            // On the cover where it lies wholly within one that stays, as a
+            // plate sized for every part does; off it where it lies outside
+            // any; and on both where it meets a cover that may not hold it,
+            // as a shade grows with a reveal while the rule, sized for every
+            // part so nothing on the slide moves, does not.
+            let regions = self.sampled([Self.fraction(bar.ring, of: size)], over: backdrop, in: size)
+            let on = LampSlideSurface(regions: regions, scrim: treatment.scrim, opacity: strength)
+            let off = LampSlideSurface(regions: regions, scrim: treatment.scrim, opacity: 0)
+            let lies = cover.map { cover -> [LampSlideSurface] in
+                guard cover.strength > 0, cover.covered.intersects(bar.ring) else { return [off] }
+                let holds = form == .plate && cover.covered.insetBy(dx: -0.5, dy: -0.5).contains(bar.ring)
+                return holds ? [on] : [on, off]
+            } ?? [off]
             let judged = judge(
                 .rule, frame: name, blockID: nil, rect: bar.ring,
-                on: [LampSlideSurface(
-                    regions: self.sampled([Self.fraction(bar.ring, of: size)], over: backdrop, in: size),
-                    scrim: treatment.scrim, opacity: covered ? strength : 0
-                )],
+                on: lies,
                 candidates: [style.theme.accentColor, treatment.accent, treatment.text],
                 target: LampPresentationBackdrop.accentContrast, isShown: bar.isShown, picture: picture
             )

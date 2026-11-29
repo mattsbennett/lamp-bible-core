@@ -378,15 +378,6 @@ struct LampSlideSurfaceAgreementTests {
         "calm titleAndBody step 0 slide-ink | words -/body",
         "engraved creditUnderPlate plate-frame-dark | credit -/credit",
         "half creditUnderPlate plate-frame-dark | credit -/credit",
-        "half frame plate-frame rule step 0 | rule f/-",
-        "half frame plate-frame rule | rule f/-",
-        "half frame plate.4 rule step 0 | rule f/-",
-        "half frame plate.4 rule | rule f/-",
-        "half frame shade rule 4:3 | rule f/-",
-        "half frame shade rule step 0 | rule f/-",
-        "half frame shade rule | rule f/-",
-        "half frame shade.8 rule step 0 | rule f/-",
-        "half frame shade.8 rule | rule f/-",
         "white creditUnderPlate plate-frame-dark | credit -/credit",
     ]
 
