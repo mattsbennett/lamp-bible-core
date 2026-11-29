@@ -3,7 +3,7 @@
 Planned by Fable on 2026-11-28, against Mac `572072b`, core `fc0956d` and
 iOS `7c4b6fd`. The coordinator checked its code claims against main the
 same day; all held. The owner approved building it the same day.
-Decision record 0067. Built: item 1.
+Decision record 0067. Built: items 1 and 2.
 
 ## Why
 
@@ -193,3 +193,28 @@ Optional pins, which pass today, in `tiptap-editor/webkit/check.swift`:
   document that looks clean, and ⌘S all act on the trailing copy.
   `afterPageText` is the cure, in another pass.
 - **The notes inspector on a verse change.**
+
+## Built
+
+**Item 1** (Mac `52e8802`), then Codex round 1 against it. Fixed:
+
+- A late read could overwrite a document the host replaced itself, such as
+  a companion file reloaded from disk after the writer left its tab: the
+  page was never given the new text, so its read looked current. A read is
+  now delivered only while the document holds what the page last exchanged
+  with it, or what the page is known to hold.
+- A restore the page made, before the writer moved on, was skipped by the
+  road's duplicate check, which compared against what the page was known to
+  hold. It now compares against what the document holds.
+- A click back to the visual view while the page's text was being read was
+  ignored, and the switch to Markdown went ahead. The latest choice wins.
+- The lost-typing test now asserts that the page's report did reach the
+  host before the read's answer.
+
+**Item 2.** The release read and the gate as planned, with two changes:
+
+- The page is not emptied inside the read's script. The pool empties it as
+  it takes it back, and a key pressed in between is lost either way, since
+  the view has already gone. A test could not tell the two apart.
+- The gate waits two seconds at most, so a web process that died with a
+  read outstanding cannot leave a document blank.
