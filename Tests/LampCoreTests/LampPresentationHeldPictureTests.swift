@@ -135,66 +135,101 @@ struct LampPresentationHeldPictureTests {
 
     // MARK: - Why a picture isn't held
 
-    /// Each refusal, with its reason, said by the validator at the block.
-    @Test func aPictureAFrameCannotHoldIsSaidNotToBeDrawnAndWhy() throws {
-        typealias Refusal = LampPresentationComposedPlan.Refusal
-        let still = LampPresentationBlock(id: "pic", kind: .image, assetPath: "Assets/p.jpg", altText: "P", frame: "picture")
-        var cases: [(String, LampPresentationSlide, String, Refusal)] = []
-        // Words naming the picture's frame.
+    typealias Refusal = LampPresentationComposedPlan.Refusal
+    struct RefusalCase: Sendable, CustomStringConvertible {
+        var name: String
+        var slide: LampPresentationSlide
+        var id: String
+        var refusal: Refusal
+        var description: String { name }
+
+        init(_ name: String, _ slide: LampPresentationSlide, _ id: String, _ refusal: Refusal) {
+            self.name = name
+            self.slide = slide
+            self.id = id
+            self.refusal = refusal
+        }
+    }
+
+    private static let still = LampPresentationBlock(
+        id: "pic", kind: .image, assetPath: "Assets/p.jpg", altText: "P", frame: "picture"
+    )
+
+    /// Refusals by where the picture's frame stands. Built apart from the
+    /// test: with all thirteen slides built inline its Debug build stopped
+    /// with a SIGBUS, as a test thread's stack runs out, and apart it
+    /// doesn't.
+    private static func placeRefusals() -> [RefusalCase] {
         var words = Self.slide()
         words.blocks[1].frame = "picture"
-        cases.append(("words in the frame", words, "pic", .wordsInFrame("picture")))
-        // Unframed words with no other frame to join.
-        cases.append((
-            "words with nowhere else", Self.slide(frames: [Self.frame("picture", x: 0.55, y: 0.1)]), "pic",
-            .wordsInFrame("picture")
-        ))
-        cases.append((
-            "overlapped", Self.slide(frames: Self.frames + [Self.frame("over", x: 0.6, y: 0.3)]), "pic",
-            .overlaps("over")
-        ))
-        // A rule's reach is twice the gap and its weight: 48 units, 0.04
-        // across on the 1,200 grid. Clear by 0.03 across, the frame is in it.
-        cases.append((
-            "inside a rule's reach",
-            Self.slide(frames: [Self.frame("words", x: 0.17, y: 0.1, rule: .init(weight: 16)), Self.frames[1]]), "pic",
-            .withinRuleReach("words")
-        ))
+        return [
+            // Words naming the picture's frame.
+            .init("words in the frame", words, "pic", .wordsInFrame("picture")),
+            // Unframed words with no other frame to join.
+            .init("words with nowhere else", Self.slide(frames: [Self.frame("picture", x: 0.55, y: 0.1)]), "pic",
+             .wordsInFrame("picture")),
+            .init("overlapped", Self.slide(frames: Self.frames + [Self.frame("over", x: 0.6, y: 0.3)]), "pic",
+             .overlaps("over")),
+            // A rule's reach is twice the gap and its weight: 48 units, 0.04
+            // across on the 1,200 grid. Clear by 0.03 across, the frame is in it.
+            .init("inside a rule's reach",
+             Self.slide(frames: [Self.frame("words", x: 0.17, y: 0.1, rule: .init(weight: 16)), Self.frames[1]]), "pic",
+             .withinRuleReach("words")),
+            // Its own rule, beside its caption, reaching a neighbour's frame,
+            // where it would be judged off what lies there (Codex).
+            .init("its rule reaching another",
+             Self.slide(frames: [Self.frames[0], Self.frame("picture", x: 0.42, y: 0.1, rule: .init(weight: 16))]), "pic",
+             .ruleReaches("words")),
+        ]
+    }
+
+    /// Refusals by what the picture is, or what it names.
+    private static func pictureRefusals() -> [RefusalCase] {
         var video = still
         video.video = "Assets/p.mp4"
-        cases.append(("moving: a loop", Self.slide(picture: video), "pic", .moving))
         var clip = still
         clip.clip = .init(source: "Assets/p.mp4")
-        cases.append(("moving: a clip", Self.slide(picture: clip), "pic", .moving))
-        cases.append((
-            "a chart", Self.slide(picture: .init(id: "pic", kind: .chart, frame: "picture")), "pic", .chart
-        ))
         var second = Self.slide()
         second.blocks.insert(.init(id: "first", kind: .image, assetPath: "Assets/f.jpg", altText: "F"), at: 0)
-        cases.append(("a second picture", second, "pic", .notBeside))
         var undrawn = still
         undrawn.frame = "elsewhere"
-        cases.append(("an undrawn frame", Self.slide(picture: undrawn), "pic", .undrawnFrame("elsewhere")))
         var unframed = still
         unframed.frame = nil
-        cases.append(("no frame", Self.slide(picture: unframed), "pic", .unframed))
-        cases.append(("no place beside the words", Self.slide(.title), "pic", .noSideSlot))
+        return [
+            .init("moving: a loop", Self.slide(picture: video), "pic", .moving),
+            .init("moving: a clip", Self.slide(picture: clip), "pic", .moving),
+            .init("a chart", Self.slide(picture: .init(id: "pic", kind: .chart, frame: "picture")), "pic", .chart),
+            .init("a second picture", second, "pic", .notBeside),
+            .init("an undrawn frame", Self.slide(picture: undrawn), "pic", .undrawnFrame("elsewhere")),
+            .init("no frame", Self.slide(picture: unframed), "pic", .unframed),
+            .init("no place beside the words", Self.slide(.title), "pic", .noSideSlot),
+        ]
+    }
 
-        for (name, slide, id, refusal) in cases {
-            let composed = try #require(slide.composedPlan, "\(name)")
-            #expect(composed.heldPicture == nil, "\(name)")
-            #expect(composed.refusals[id] == refusal, "\(name): \(String(describing: composed.refusals[id]))")
-            let index = try #require(slide.blocks.firstIndex { $0.id == id })
-            let said = LampPresentationDeckValidator.validate(Self.deck(slide)).filter { $0.path == "slides[0].blocks[\(index)]" }
-            // Said once, as a warning, with its reason.
-            let undrawn = said.filter { $0.message.contains("is not drawn") }
-            #expect(undrawn.count == 1 && undrawn.allSatisfy { $0.severity == .warning }, "\(name)")
-            #expect(undrawn.first?.message.contains(refusal.reason) == true, "\(name): \(said.map(\.message))")
-            // Its frame isn't said to be unread: why is said at the block.
-            #expect(!LampPresentationDeckValidator.validate(Self.deck(slide)).contains {
-                $0.path == "slides[0].blocks[\(index)].frame"
-            }, "\(name)")
-        }
+    /// Each refusal, with its reason, said by the validator at the block.
+    @Test(arguments: placeRefusals() + pictureRefusals())
+    func aPictureAFrameCannotHoldIsSaidNotToBeDrawnAndWhy(_ c: RefusalCase) throws {
+        let (name, slide, id, refusal) = (c.name, c.slide, c.id, c.refusal)
+        let composed = try #require(slide.composedPlan, "\(name)")
+        #expect(composed.heldPicture == nil, "\(name)")
+        #expect(composed.refusals[id] == refusal, "\(name): \(String(describing: composed.refusals[id]))")
+        let index = try #require(slide.blocks.firstIndex { $0.id == id })
+        let issues = LampPresentationDeckValidator.validate(Self.deck(slide))
+        let said = issues.filter { $0.path == "slides[0].blocks[\(index)]" }
+        // Said once, as a warning, with its reason.
+        let undrawn = said.filter { $0.message.contains("is not drawn") }
+        #expect(undrawn.count == 1 && undrawn.allSatisfy { $0.severity == .warning }, "\(name)")
+        #expect(undrawn.first?.message.contains(refusal.reason) == true, "\(name): \(said.map(\.message))")
+        // Its frame isn't said to be unread: why is said at the block.
+        #expect(!issues.contains { $0.path == "slides[0].blocks[\(index)].frame" }, "\(name)")
+    }
+
+    /// Words a frame refuses go where they would have gone; clear of a
+    /// rule's reach the picture is held; a picture behind naming a frame is
+    /// said to fill the slide.
+    @Test func aRefusedFramesWordsStayAndAClearFrameHolds() throws {
+        var words = Self.slide()
+        words.blocks[1].frame = "picture"
         // Words refused the frame go where they would have gone: drawn
         // there, in a frame that holds nothing else.
         let refused = try #require(words.composedPlan)
@@ -210,6 +245,45 @@ struct LampPresentationHeldPictureTests {
         #expect(LampPresentationDeckValidator.validate(Self.deck(behind)).contains {
             $0.path == "slides[0].blocks[2].frame" && $0.message.contains("fills it")
         })
+    }
+
+    /// A block naming a frame the slide doesn't draw is told the frame it
+    /// is drawn in, as the plan placed it (Codex): a held picture's
+    /// caption under its picture, and words, with no block before them in
+    /// a frame, in the first frame that holds no picture.
+    @Test func aStrayIsToldTheFrameItIsDrawnIn() throws {
+        var slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
+            .init(id: "stray", kind: .body, text: "Naming no drawn frame", frame: "nowhere"),
+            .init(id: "pic", kind: .image, assetPath: "Assets/p.jpg", altText: "P", frame: "picture"),
+            .init(id: "t", kind: .title, text: "Heading", frame: "words"),
+            .init(id: "cap", kind: .caption, text: "Photo: someone", frame: "missing"),
+        ], composition: .init(frames: [Self.frames[1], Self.frames[0]]))
+        let composed = try #require(slide.composedPlan)
+        #expect(composed.heldPicture?.id == "pic")
+        #expect(composed.home(of: "stray") == .frame("words") && composed.home(of: "cap") == .frame("picture"))
+        let said = LampPresentationDeckValidator.validate(Self.deck(slide))
+        func message(_ path: String) -> String? { said.first { $0.path == path }?.message }
+        #expect(message("slides[0].blocks[0].frame") == "This slide draws no frame named 'nowhere'; the block is drawn in frame 'words'.")
+        #expect(message("slides[0].blocks[3].frame")
+            == "This slide draws no frame named 'missing'; the block is drawn in frame 'picture', under the picture it captions.")
+        // With the picture not held, its caption is words, and joins the
+        // block before it.
+        slide.blocks[1].frame = nil
+        #expect(LampPresentationDeckValidator.validate(Self.deck(slide)).first { $0.path == "slides[0].blocks[3].frame" }?.message
+            == "This slide draws no frame named 'missing'; the block is drawn in frame 'words'.")
+    }
+
+    /// On a slide with no frame Lamp draws, a picture naming a frame is
+    /// told its frame isn't read, never that its layout draws it, which a
+    /// title slide doesn't (Codex): the layout's own warning says so.
+    @Test func aFramedPictureOnASlideWithNoDrawnFrameIsToldItsFrameIsNotRead() {
+        let slide = Self.slide(.title, frames: [Self.frame("off", x: 0.9, y: 0.1, width: 0.5)])
+        #expect(slide.composedPlan == nil)
+        let said = LampPresentationDeckValidator.validate(Self.deck(slide))
+        #expect(said.first { $0.path == "slides[0].blocks[2].frame" }?.message
+            == "This slide has no frame Lamp draws, so this block's frame is not read.")
+        #expect(said.contains { $0.path == "slides[0].blocks[2]" && $0.message.contains("does not draw image content") })
+        #expect(!said.contains { $0.path.hasPrefix("slides[0].blocks[2]") && $0.message.contains("drawn by its layout") })
     }
 
     /// A frame holding only a picture isn't said to be empty.

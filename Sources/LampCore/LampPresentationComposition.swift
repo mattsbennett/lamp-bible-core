@@ -394,6 +394,9 @@ public struct LampPresentationComposedPlan: Equatable, Sendable {
         case overlaps(String)
         /// The rule of the drawn frame named can reach into its frame.
         case withinRuleReach(String)
+        /// Its frame's own rule, beside or above the caption, can reach
+        /// into the drawn frame named.
+        case ruleReaches(String)
         /// It plays a video or a clip, which a frame doesn't yet.
         case moving
         /// It is a chart, which a frame doesn't hold yet.
@@ -423,6 +426,10 @@ public struct LampPresentationComposedPlan: Equatable, Sendable {
             case .withinRuleReach(let name):
                 "frame '\(name)''s rule can reach into its frame. Keep a frame holding a picture clear of a "
                     + "rule by the rule's weight and \(Int(2 * LampPresentationFrameRule.gap)) design units"
+            case .ruleReaches(let name):
+                "its frame's rule can reach into frame '\(name)'. Keep a frame holding a picture, with its rule, clear "
+                    + "of the others by the rule's weight and \(Int(2 * LampPresentationFrameRule.gap)) design units, "
+                    + "or take its rule away"
             case .moving:
                 "a picture in a frame is drawn still, and this one plays a video or clip. Put it behind the "
                     + "slide to play it, or take its video away"
@@ -596,6 +603,10 @@ extension LampPresentationSlide {
                     refusals[block.id] = .overlaps(other.trimmedName ?? "")
                 } else if let other = rest.first(where: { frame.overlaps($0.withRuleReach) }) {
                     refusals[block.id] = .withinRuleReach(other.trimmedName ?? "")
+                } else if let other = rest.first(where: { frame.withRuleReach.overlaps($0) }) {
+                    // Its own rule, by its caption, judged on what lies
+                    // under its own frame, must not reach another's cover.
+                    refusals[block.id] = .ruleReaches(other.trimmedName ?? "")
                 } else {
                     holding = named
                 }

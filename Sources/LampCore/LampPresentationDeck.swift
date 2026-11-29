@@ -935,10 +935,12 @@ public enum LampPresentationDeckValidator {
                         // A picture or chart a frame doesn't hold is said
                         // not to be drawn, with why, at the block itself.
                         if composed == nil {
+                            // Its layout's own warning says whether it
+                            // draws the block at all.
                             issue(
                                 .warning,
                                 "\(blockPath).frame",
-                                "This slide has no frame Lamp draws, so the block is drawn by its layout."
+                                "This slide has no frame Lamp draws, so this block's frame is not read."
                             )
                         }
                     } else if composed == nil {
@@ -947,12 +949,19 @@ public enum LampPresentationDeckValidator {
                             "\(blockPath).frame",
                             "This slide has no frame Lamp draws, so the block is drawn by its layout."
                         )
-                    } else if composed?.strays.contains(where: { $0.id == block.id }) == true {
+                    } else if let composed, composed.strays.contains(where: { $0.id == block.id }) {
+                        // Where it went, as the plan placed it: with the
+                        // block before it among the frames that hold no
+                        // picture, else the first of those, or under the
+                        // picture it captions (record 0080).
+                        let home = if case .frame(let frame) = composed.home(of: block.id) { frame } else { "" }
+                        let under = composed.pictureCaption?.id == block.id
+                            && composed.frames.first { $0.id == home }?.picture != nil
                         issue(
                             .warning,
                             "\(blockPath).frame",
-                            "This slide draws no frame named '\(name)'; the block is drawn in the frame of the "
-                                + "block before it, or the first."
+                            "This slide draws no frame named '\(name)'; the block is drawn in frame '\(home)'"
+                                + (under ? ", under the picture it captions." : ".")
                         )
                     }
                 }

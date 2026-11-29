@@ -195,9 +195,9 @@ already decodes `frame` and only the validator refused it on a non-word.
   draws and the arrangement doesn't is warned of, with the reason.
 - **Held only where nothing can lie over it:** no words in its frame but the
   picture's caption (and unframed words never fall back into it); no other
-  drawn frame meeting it, counting a rule's reach, twice the gap and the
-  rule's weight, taken on the 1,200 grid; and, until step 3, no `video` or
-  `clip`. Otherwise it stays in `ignored`, as before.
+  drawn frame meeting it, counting a rule's reach either way, twice the gap
+  and the rule's weight, taken on the 1,200 grid; and, until step 3, no
+  `video` or `clip`. The caption stands directly under the fitted picture. Otherwise it stays in `ignored`, as before.
 - **Readability:** `judge` is untouched, since no other mark can lie over a
   held picture (frames disjoint, covers clipped to their frames, rules kept
   off by the reach, no foot credit beside a side picture, the caption

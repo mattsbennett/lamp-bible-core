@@ -176,4 +176,64 @@ struct LampSlideHeldPictureRenderTests {
             #expect(!fits.contains { $0.name == "picture" }, "\(c): \(fits)")
         }
     }
+
+    /// In a frame taller than its picture, the caption stands the stated
+    /// gap under the picture as drawn, not at the frame's foot: 16 design
+    /// units, or the frame's rule's reach where it has one, the two placed
+    /// together by the anchor (Codex, record 0080). Read as values: the
+    /// caption's place as the probe reports it, and the picture's last row
+    /// of its own colour down the frame's middle.
+    @Test(arguments: [false, true].flatMap { standard in
+        ["top", "middle", "bottom"].flatMap { anchor in [false, true].map { ruled in (standard, anchor, ruled) } }
+    })
+    func theCaptionStandsTheGapUnderThePicture(standard: Bool, anchor: String, ruled: Bool) throws {
+        let tall = CGRect(x: 0.55, y: 0.05, width: 0.4, height: 0.9)
+        let rule: LampPresentationFrameRule? = ruled ? .init(edge: "top", weight: 8) : nil
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
+            .init(id: "t", kind: .title, text: "Grace", frame: "words"),
+            .init(id: "pic", kind: .image, assetPath: "Assets/p.png", altText: "A flat colour", frame: "picture"),
+            .init(id: "cap", kind: .caption, text: "Photo: a flat colour"),
+        ], composition: .init(frames: [
+            .init(name: "words", x: 0.05, y: 0.1, width: 0.4, height: 0.5, backing: .init(form: "plate", fit: "frame")),
+            .init(name: "picture", x: tall.minX, y: tall.minY, width: tall.width, height: tall.height,
+                  align: "center", anchor: anchor, size: 40, rule: rule),
+        ]))
+        #expect(slide.composedPlan?.heldPicture?.id == "pic")
+        var deck = LampPresentationDeck(title: "D", slides: [slide])
+        deck.aspectRatio = standard ? .standard : .widescreen
+        var marks: [LampSlideMark] = []
+        let renderer = ImageRenderer(
+            content: LampPresentationSlideCanvas(
+                slide: slide, style: .init(deck: deck), assetURL: { $0.id == "pic" ? Self.pictureURL : nil }
+            )
+            .probingMarks { marks = $0 }
+            .frame(width: standard ? 1_200 : 1_600, height: 900)
+        )
+        renderer.scale = 1
+        let image = try #require(renderer.cgImage)
+        var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        let context = try #require(CGContext(
+            data: &bytes, width: image.width, height: image.height, bitsPerComponent: 8,
+            bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let rendered = Rendered(width: image.width, height: image.height, bytes: bytes)
+        let caption = try #require(marks.first { $0.kind == .words && $0.blockID == "cap" }, "\(marks.map(\.key))")
+        let middle = Int(tall.midX * Double(image.width))
+        let rows = (0..<image.height).filter { rendered.isMagenta(middle, $0) }
+        let top = try #require(rows.first)
+        let bottom = try #require(rows.last) + 1
+        let gap = ruled ? (rule?.reach ?? 0) : 16
+        #expect(abs(Double(caption.rect.minY) - Double(bottom) - gap) <= 1.5, "\(caption.rect) after \(bottom), gap \(gap)")
+        // Placed together by the anchor: at the frame's top, its middle or
+        // its foot.
+        let frameTop = tall.minY * 900, frameBottom = tall.maxY * 900
+        let stackMiddle = (Double(top) + Double(caption.rect.maxY)) / 2
+        switch anchor {
+        case "top": #expect(abs(Double(top) - frameTop) <= 1.5, "\(top)")
+        case "middle": #expect(abs(stackMiddle - (frameTop + frameBottom) / 2) <= 3, "\(stackMiddle)")
+        default: #expect(Double(caption.rect.maxY) <= frameBottom + 0.5 && Double(caption.rect.maxY) > frameBottom - 6, "\(caption.rect)")
+        }
+    }
 }

@@ -42,29 +42,39 @@ its words, since that is what the layout's picture beside the words is.
 - **Held only where nothing else can lie over it.** A frame holds the
   picture where no words but the picture's own caption stand in it (no block
   names it, and words that name no frame never fall back into it), no other
-  drawn frame overlaps it, no other frame's rule can reach into it, and,
-  until the plan's step 3, the picture plays no `video` or `clip`. A rule's
+  drawn frame overlaps it, no other frame's rule can reach into it nor its
+  own rule into another frame, and, until the plan's step 3, the picture
+  plays no `video` or `clip`. Its own rule stands by its caption and is
+  judged on what lies under its own frame, so where it reached a
+  neighbour's plate it would be judged off the surface drawn under it
+  (Codex); refusing the hold keeps one rule for every frame's rule, where
+  keeping that one ring inside its frame would make a second. A rule's
   reach is twice its gap and its weight (`LampPresentationFrameRule.reach`,
   48 design units at the heaviest), taken across on a standard slide's
   1,200 units and down on 900, so it holds at either ratio. Otherwise the
   picture stays in `ignored`, exactly as before, with a `Refusal`.
 - **Why is said once.** Each picture or chart left out carries its reason
   (`refusals`): it names no frame, a frame the slide doesn't draw, a frame
-  words would share, one another frame overlaps or a rule reaches, it
-  moves, it is a chart, it is not the layout's picture, or the layout has
+  words would share, one another frame overlaps or a rule reaches, its own
+  rule reaches another frame, it moves, it is a chart, it is not the layout's picture, or the layout has
   none. `undrawnMessage(for:)` words it, and both validators and
   `render_deck`'s notes say it; the deck skill's Python validator mirrors
   the rule, held by `DeckValidatorAgreementTests`. A picture or chart naming
   a frame is no longer told that "only words are placed in a frame"; a
-  picture behind the slide naming one is told it fills the slide.
+  picture behind the slide naming one is told it fills the slide, and on a
+  slide with no frame Lamp draws, that its frame is not read, the layout's
+  own warning saying whether it is drawn. A block naming a frame the slide
+  doesn't draw is told the frame it went to (`home(of:)`), and a held
+  picture's caption that it stands under its picture.
 - **Drawn as a layout draws it.** Whole (`scaledToFit`), with the layout's
   rounded corners and placeholder, placed in the frame by its `align` and
-  `anchor`, through one internal `heldPicture(unit:)` returning `AnyView`
+  `anchor` together with its caption, through one internal `heldPicture(unit:)` returning `AnyView`
   around the layout's private drawing (Swift 6.4.2's iOS Release silgen
-  crash). Its caption stands under it as the frame's words, fitted first
-  with the room above it counted, so the frame's fit report is what is
-  drawn: 16 design units, or the frame's own rule's reach where it has one,
-  so that rule and its ring never lie over the picture.
+  crash). Its caption stands directly under the picture as drawn, not at
+  the frame's foot, as the frame's words, fitted first with the room above
+  it counted, so the frame's fit report is what is drawn: 16 design units,
+  or the frame's own rule's reach where it has one, so that rule and its
+  ring never lie over the picture.
 - **The caption stays the picture's.** The layout's caption for that
   picture goes under it where it names no frame or the picture's, or stands
   in another frame it names, and either way is the picture's caption
@@ -85,8 +95,9 @@ its words, since that is what the layout's picture beside the words is.
   picture, so Studio places a new picture by core: beside the words of an
   arranged slide that holds one, taking a held still's place as on a laid
   out slide, and never a movie there, which a frame doesn't play.
-- **Missing files.** A held picture's missing file is a placeholder of the
-  slide's in `render_deck`'s notes, as a layout's is.
+- **Missing files.** A held picture's missing file is a problem of the
+  slide's in `render_deck`'s notes, said missing rather than drawn as a
+  placeholder, since its caption may leave the placeholder no room.
 
 ## What follows
 

@@ -94,16 +94,17 @@ extension LampPresentationSlideCanvas {
 
     /// One frame's words, and the picture it holds above them where it
     /// holds one (record 0080): the picture shown whole in the room its
-    /// caption leaves, placed by the frame's align and anchor. The caption
-    /// is fitted first, as a frame's words are, at the height the probe
-    /// measures it at, so what is said of its fit is what is drawn. Probing,
-    /// only the words are hidden, so the picture's pixels are read back.
+    /// caption leaves, the caption directly under it, the two placed
+    /// together by the frame's align and anchor. The caption is fitted
+    /// first, as a frame's words are, at the height the probe measures it
+    /// at, so what is said of its fit is what is drawn; the picture then
+    /// takes its own fitted size, not the rest of the frame. Probing, only
+    /// the words are hidden, so the picture's pixels are read back.
     @ViewBuilder
     private func holding(_ placed: LampPresentationComposedPlan.Placed, unit: CGFloat, across: CGFloat) -> some View {
         if placed.picture != nil {
-            VStack(spacing: 0) {
+            VStack(alignment: Self.horizontal(of: placed.frame.drawnAlign), spacing: 0) {
                 heldPicture(unit: unit)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: Self.alignment(of: placed.frame))
                 if !placed.blocks.isEmpty {
                     framed(placed, unit: unit, across: across)
                         .modifier(LampHiddenWhenProbing(hidden: hidesWords))
