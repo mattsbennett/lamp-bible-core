@@ -152,27 +152,24 @@ public enum LampBookDrawnText {
     /// an empty part draws nothing, so an empty title beside the content no
     /// longer leaves it blank. Found by Codex.
     public static func drawsContentInstead(_ figure: LampBookContentBlock) -> Bool {
-        // A part draws what its projection keeps, the figure's stored words
-        // and the Mac's part check alike: a marker clamped into it, a page
-        // marker the resolver draws, a picture at a point or on words. A
-        // media annotation only where it names a media item: one naming
-        // none draws nothing, and kept the content from being drawn. Found
-        // by Codex.
-        func draws(_ part: LampBookAnnotatedText?) -> Bool {
-            guard let part else { return false }
-            if !part.text.isEmpty || !part.footnoteReferences.isEmpty { return true }
-            return projection(
-                of: [LampBookContentBlock(type: "paragraph", content: part)], figures: .asParts,
-                keeping: { $0.type != "media" || $0.data?.mediaID?.isEmpty == false }, mediaPoints: true
-            ) != LampBookAnnotatedText(text: "")
-        }
+        // Read by the one rule for what a block and a text draw
+        // (`LampCommentaryStoredBody.draws` and `partDraws`): a figure whose
+        // only child is an empty list drew blank on the Mac, while search
+        // kept its stored words and the index left out their notes, since
+        // any child at all counted here. Found by Codex.
         guard figure.type == "figure", let content = figure.content,
-              ![figure.title, figure.subtitle, figure.caption].contains(where: { draws($0?.annotatedText) }),
-              !figure.notes.contains(where: { draws($0) }),
-              figure.children.isEmpty,
+              ![figure.title, figure.subtitle, figure.caption].contains(where: { $0.map { LampCommentaryStoredBody.partDraws($0.annotatedText) } ?? false }),
+              !figure.notes.contains(where: LampCommentaryStoredBody.partDraws),
+              !figure.children.contains(where: LampCommentaryStoredBody.draws),
               !figure.legend.contains(where: { !$0.title.isEmpty })
         else { return false }
-        return !content.text.isEmpty || !content.annotations.isEmpty || !content.footnoteReferences.isEmpty
+        return LampCommentaryStoredBody.partDraws(content)
+    }
+
+    /// Whether a reader that draws blocks shows anything of `block`, by one
+    /// rule for every kind of block (`LampCommentaryStoredBody.draws`).
+    public static func draws(_ block: LampBookContentBlock) -> Bool {
+        LampCommentaryStoredBody.draws(block)
     }
 
     /// A legend's titles, a line each, as both apps' book readers show the

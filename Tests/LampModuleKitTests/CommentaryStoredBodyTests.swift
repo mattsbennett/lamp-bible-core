@@ -204,8 +204,10 @@ struct CommentaryStoredBodyTests {
             ),
             .table: (
                 [#"{"type": "table", "rows": [{"cells": [{"column": 0, "content": {"text": ""}}]}]}"#,
-                 #"{"type": "table", "rows": [], "legend": [{"label": "k", "title": "A key"}]}"#],
-                [#"{"type": "table", "rows": []}"#, #"{"type": "table", "rows": [{"cells": []}], "legend": [{"label": "k", "title": ""}]}"#]
+                 #"{"type": "table", "rows": [], "legend": [{"label": "k", "title": "A key"}]}"#,
+                 // A row with no cell still lays out a gap, drawn as a ruled cell.
+                 #"{"type": "table", "rows": [{"cells": []}], "legend": [{"label": "k", "title": ""}]}"#],
+                [#"{"type": "table", "rows": []}"#, #"{"type": "table", "rows": [], "legend": [{"label": "k", "title": ""}]}"#]
             ),
             .image: ([#"{"type": "image", "mediaId": "m"}"#], []),
             .audio: ([#"{"type": "audio", "mediaId": "m"}"#], []),
@@ -215,9 +217,14 @@ struct CommentaryStoredBodyTests {
                  #"{"type": "figure", "caption": {"text": "A caption."}}"#,
                  #"{"type": "figure", "notes": [\#(pageMarker)]}"#,
                  #"{"type": "figure", "legend": [{"label": "k", "title": "A key"}]}"#,
-                 #"{"type": "figure", "content": {"text": "Its stored words."}}"#],
+                 #"{"type": "figure", "content": {"text": "Its stored words."}}"#,
+                 // Parts that draw nothing leave the figure its stored words,
+                 // as `LampBookDrawnText.drawsContentInstead` says and both
+                 // readers draw it: counted as drawing nothing, it folded
+                 // away here while the index listed its words' notes.
+                 #"{"type": "figure", "title": "", "children": [{"type": "paragraph", "content": {"text": ""}}], "content": {"text": "Its stored words."}}"#],
                 [#"{"type": "figure"}"#,
-                 #"{"type": "figure", "title": "", "children": [{"type": "paragraph", "content": {"text": ""}}], "content": {"text": "Its stored words."}}"#]
+                 #"{"type": "figure", "title": "", "children": [{"type": "paragraph", "content": {"text": ""}}]}"#]
             ),
         ]
         #expect(Set(cases.keys) == Set(Kind.allCases))

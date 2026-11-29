@@ -97,12 +97,13 @@ public enum LampCommentaryStoredBody {
     ///   a block of a kind no reader knows, which both draw as a paragraph.
     /// - A list draws if it has an item: each draws its marker, words or
     ///   none.
-    /// - A table draws if it has a cell, which both draw as a ruled box,
-    ///   words or none, or a legend entry with a title, which is its key.
+    /// - A table draws if core's grid for it holds a slot, a cell or a gap,
+    ///   which both draw as a ruled box, words or none, or if it has a legend
+    ///   entry with a title, which is its key.
     /// - A figure draws if a part draws: its title, second line, caption, a
     ///   note, a legend entry with a title, or a child, read as its kind. A
-    ///   figure with none of those parts draws its stored content, as the
-    ///   phone draws one; the Mac draws nothing there.
+    ///   figure none of whose parts draws draws its stored content instead
+    ///   (`LampBookDrawnText.drawsContentInstead`), as both readers do.
     static func draws(_ block: LampBookContentBlock) -> Bool {
         guard let kind = BlockKind(rawValue: block.type) else { return block.content.map(partDraws) ?? false }
         switch kind {
@@ -113,29 +114,36 @@ public enum LampCommentaryStoredBody {
         case .list:
             return !block.items.isEmpty
         case .table:
-            return block.rows.contains { !$0.cells.isEmpty } || block.legend.contains { !$0.title.isEmpty }
+            // A row draws the grid core lays out for it, gaps included, as
+            // ruled cells in both readers: a row with no cell still draws.
+            let columns = LampBookTableLayout.resolvedColumnCount(declared: block.columnCount, rows: block.rows)
+            return block.legend.contains { !$0.title.isEmpty }
+                || LampBookTableLayout.grid(of: block.rows, columnCount: columns).contains { !$0.isEmpty }
         case .figure:
             let heads = [block.title, block.subtitle, block.caption].compactMap { $0?.annotatedText }
             let keyed = block.legend.contains { !$0.title.isEmpty }
-            if heads.isEmpty, block.notes.isEmpty, block.children.isEmpty, !keyed {
-                return block.content.map(partDraws) ?? false
-            }
             return keyed || heads.contains(where: partDraws) || block.notes.contains(where: partDraws)
-                || block.children.contains(where: draws)
+                || block.children.contains(where: draws) || LampBookDrawnText.drawsContentInstead(block)
         }
     }
 
     /// Whether one text a block draws shows anything: words, a footnote
     /// marker, a marker the resolver draws on no words (a page named), or a
     /// media span naming its media. The Mac's figure parts read a part by
-    /// this rule, the page marker asked of the same resolver. A book commit
-    /// in review states it for a part as `LampBookDrawnText.drawsContentInstead`;
-    /// once both are on main, this can be that.
+    /// this rule, the page marker asked of the same resolver, and so does
+    /// `LampBookDrawnText.drawsContentInstead`.
     static func partDraws(_ text: LampBookAnnotatedText) -> Bool {
         if text.text.contains(where: { !$0.isWhitespace }) || !text.footnoteReferences.isEmpty { return true }
         guard !text.annotations.isEmpty else { return false }
-        if text.annotations.contains(where: { $0.type == "media" && !($0.data?.mediaID?.isEmpty ?? true) }) { return true }
-        return String(LampBookTextResolver.resolve(text, footnoteNumbers: [:]).characters).contains { !$0.isWhitespace }
+        // What the projection keeps, the figure's stored words alike: a page
+        // marker the resolver draws, and a picture at a point or on words
+        // only within the text and only where it names a media item. A
+        // media point past the words drew nothing, yet counted here and
+        // kept a figure's stored words from being drawn. Found by Codex.
+        return LampBookDrawnText.projection(
+            of: [LampBookContentBlock(type: "paragraph", content: text)], figures: .asParts,
+            keeping: { $0.type != "media" || $0.data?.mediaID?.isEmpty == false }, mediaPoints: true
+        ) != LampBookAnnotatedText(text: "")
     }
 
     /// The notes a row carries, read as a book section's are: one at a

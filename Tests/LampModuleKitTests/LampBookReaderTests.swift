@@ -451,6 +451,8 @@ struct LampBookSectionIndexTests {
             #""caption": {"text": "", "annotations": [{"type": "page", "start": 0, "end": 0}]}"#,
             // A picture naming no media item, which draws nothing.
             #""caption": {"text": "", "annotations": [{"type": "media", "start": 0, "end": 0, "data": {"mediaType": "image"}}]}"#,
+            // A picture placed past the caption's words, which draws nothing.
+            #""caption": {"text": "", "annotations": [{"type": "media", "start": 1, "end": 1, "data": {"mediaId": "m1", "mediaType": "image"}}]}"#,
         ] {
             let blocks = LampPortableBookJSON.decodeArray("[{\"type\": \"figure\", \(empty), \(content)}]", as: LampBookContentBlock.self).items
             let figure = try #require(blocks.first, "\(empty)")
@@ -470,6 +472,24 @@ struct LampBookSectionIndexTests {
             let blocks = LampPortableBookJSON.decodeArray("[{\"type\": \"figure\", \(drawn), \(content)}]", as: LampBookContentBlock.self).items
             #expect(!LampBookDrawnText.drawsContentInstead(try #require(blocks.first, "\(drawn)")), "\(drawn)")
             #expect(LampBookSectionIndex(blocks: blocks).footnoteIDs.isEmpty, "\(drawn)")
+        }
+        // A child is a part only where it draws, by the one rule for blocks:
+        // an empty list draws nothing, so the figure draws its content; a
+        // list with an item, or a picture, draws, so it does not. Found by
+        // Codex.
+        for (child, drawsContent) in [
+            (#"{"type": "list", "items": []}"#, true),
+            (#"{"type": "paragraph", "content": {"text": "  "}}"#, true),
+            (#"{"type": "list", "items": [{"content": {"text": ""}}]}"#, false),
+            (#"{"type": "image", "mediaId": "m1"}"#, false),
+            // A row with no cell lays out a gap both readers draw.
+            (#"{"type": "table", "rows": [{"cells": []}]}"#, false),
+        ] {
+            let blocks = LampPortableBookJSON.decodeArray("[{\"type\": \"figure\", \"children\": [\(child)], \(content)}]", as: LampBookContentBlock.self).items
+            let figure = try #require(blocks.first, "\(child)")
+            #expect(LampBookDrawnText.drawsContentInstead(figure) == drawsContent, "\(child)")
+            #expect(LampBookDrawnText.draws(figure), "\(child)")
+            #expect(LampBookSectionIndex(blocks: blocks).footnoteIDs == (drawsContent ? ["old-note"] : []), "\(child)")
         }
     }
 }
