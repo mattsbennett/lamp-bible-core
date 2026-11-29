@@ -344,3 +344,74 @@ two-phase way out: save what is reported at once, as before item 5, then
 save again once the page's text is in. That removes both P1s, but it
 changes item 5's shape.
 
+## Item 5, revised
+
+Planned by Fable on 2026-11-28 after round 5, against Mac `51e5b99`. The
+coordinator checked its claims the same day: `saveNow` gives way when the
+writing moves on mid-save and counts on an autosave to follow, which never
+comes on the way out; `saveAndWait` retries up to three times when
+overtaken; quitting gives up after five seconds (`LampBibleMacApp`).
+
+**Why the rounds didn't converge.** Item 5 as first planned made text
+already in the document wait on the page. Every stall or late arrival then
+put reported text at risk, and two facts make that unfixable by ordering:
+`saveNow` gives up its snapshot when text lands mid-save, with no autosave
+to follow on the way out; and a read can be given up on while the page
+still reports later, so "all the text is in" can only be waited for, never
+known.
+
+**The rule: text already in a document never waits on a page.** Only typing
+the page has not yet reported may wait, so anything the wait gets wrong
+can cost at most that.
+
+**The shape.** The quit hook and `onDisappear` each do two steps:
+
+1. At once: `flushPendingSaves()`, as before item 5. Companion files are
+   written in the call, and the writing's snapshot is taken in it.
+2. Counted from before the wait: `begin()`, then once the page's text is in,
+   `saveWhatArrived()`, then `end()`. `onDisappear` releases its hold after
+   that, as now.
+
+`saveWhatArrived()` waits while a save is in progress. Then, if the writing
+is dirty and savable and there is no newer stored copy, it calls
+`saveAndWait()`, which retries when overtaken. It checks `isDirty` after the
+wait, so an identical second save makes no revision. Then it saves dirty
+companion files and retries owed records.
+
+**Rejected:**
+
+- **Teaching `saveNow` to save the newer text.** Companion saves never reach
+  it, so it doesn't help finding 1, and it changes a path every caller uses.
+- **Recording both P1s as edges.** Both lose text that was already reported.
+
+**Order:**
+
+- **5a.** Pin that a closure can still write and read a view's `@State` once
+  the view has gone, both by an `.id` change and by closing the window. If
+  either fails, stop: the release read into a gone editor has no
+  foundation.
+- **5b.** The two steps, with the seam in `PendingWritesSupport.swift`. Tests:
+  - what is reported is saved before the page is waited on;
+  - quitting waits until what arrived is saved;
+  - a save overtaken by arriving text is made again;
+  - a save that fails is not repeated.
+
+  Then, in the app copy with the page stalled, choosing another writing
+  must save companion and Main Prose text within 200 ms.
+- **5c.** Finding 3: the rule that a document only looked at is not
+  rewritten compares in the page's own spelling, before
+  `portableMarkdown(from:)`, so a media list changed mid-view cannot make an
+  untouched file look edited. Older than this pass.
+- **5d.** Finding 5: closing the tab in front moves the navigation counter.
+- **5e.** Finding 4 is left. A formatting command and a tab switch would
+  have to fall within one load's read-back, about a millisecond, on a page
+  still hidden; that one command is lost, and no text.
+- **5f.** Revise record 0067 while it is Proposed.
+
+**Left after this:**
+
+- Unreported typing in a companion file is lost if the page stalls and the
+  same writing is reopened, and that file saved, within two seconds.
+- A report landing after the last save and before the process exits.
+- Two saves on a close, when the page brings text after the first.
+
