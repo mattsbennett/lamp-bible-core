@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 @testable import LampCore
 @testable import LampPresentationUI
 
-/// A slide's picture surveyed by the canvas that draws it (record PPPP):
+/// A slide's picture surveyed by the canvas that draws it (record 0078):
 /// read through its own look, theme, drift and tones, so a survey changes
 /// exactly as what a render judges does.
 @MainActor

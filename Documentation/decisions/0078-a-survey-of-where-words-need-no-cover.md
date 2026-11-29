@@ -1,4 +1,4 @@
-# PPPP. A survey of where words need no cover
+# 0078. A survey of where words need no cover
 
 Status: Accepted, 2026-11-29. Built (core: `LampPresentationBackdrop.survey`
 and `inkPairs`, `LampPresentationSlideCanvas.survey()`, held by

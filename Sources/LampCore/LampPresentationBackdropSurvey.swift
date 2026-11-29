@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 /// Where words in each of a theme's two inks need no cover over a picture,
-/// and how much they need elsewhere (record PPPP): the renderer's own
+/// and how much they need elsewhere (record 0078): the renderer's own
 /// measure, read as a bound an agent can place frames by.
 extension LampPresentationBackdrop {
     /// A picture surveyed for words: a grid over the slide, and for each of

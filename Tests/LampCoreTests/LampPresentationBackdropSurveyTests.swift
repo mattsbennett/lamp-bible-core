@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import LampCore
 
-/// A picture surveyed for words (record PPPP): a bound on what any words
+/// A picture surveyed for words (record 0078): a bound on what any words
 /// in either ink need, cell by cell, and where they need none.
 struct LampPresentationBackdropSurveyTests {
     private static let theme = LampPresentationTheme.lampDark

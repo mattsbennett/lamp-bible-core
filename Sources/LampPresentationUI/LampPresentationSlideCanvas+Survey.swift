@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 import LampCore
 
-/// The picture behind a slide, surveyed for words (record PPPP).
+/// The picture behind a slide, surveyed for words (record 0078).
 public struct LampPresentationBackdropSurvey: Equatable, Sendable {
     /// The picture's path in the deck: its still.
     public var picture: String

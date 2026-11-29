@@ -510,7 +510,7 @@ struct LampSlideSurfaceAgreementTests {
     }
 
     /// A frame written inside the survey's clear rect for light words on the
-    /// half picture (record PPPP) draws no cover, and what is drawn under its
+    /// half picture (record 0078) draws no cover, and what is drawn under its
     /// marks is what was judged.
     @Test func aFrameInASurveyedClearRectDrawsNoCoverAndAgrees() throws {
         let url = try #require(Self.pictureURLs[.half])
