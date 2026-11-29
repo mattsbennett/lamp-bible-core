@@ -211,7 +211,7 @@ form's cover follows from the need through `drawnCover`), no candidate rects
 
 ## Items 6 and 7 at build level (Fable, 2026-11-28)
 
-**Item 6, a video's tones (record 0072; its first half built).** `videoRange: {"low", "high",
+**Item 6, a video's tones (record 0072; built).** `videoRange: {"low", "high",
 "bytes"}` on a picture block: the grey levels its loop or file clip shows,
 and the size of the file measured. Core judges the still plus the greys in
 the range, falling back to every grey, as today, where the range is absent

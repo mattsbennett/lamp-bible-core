@@ -314,7 +314,6 @@ extension LampPresentationSlideCanvas {
         }
         let regions = parts.map { Self.fraction($0.rect, of: size) }
         let sampled = sampled(regions, over: backdrop, in: size)
-        let overAnything = plan.background?.video != nil || plan.background?.clip != nil
         func solved(_ preferred: LampPresentationBackdrop.Preference?) -> LampPresentationBackdrop.Treatment? {
             LampPresentationAssetImageCache.treatment(
                 for: sampled,
@@ -323,9 +322,9 @@ extension LampPresentationSlideCanvas {
                 theme: readingTheme,
                 look: backdropLook,
                 moments: regions.isEmpty ? 1 : sampled.count / regions.count,
-                // A video's frames are not known ahead, so the words are set
-                // to read over anything one shows.
-                overAnything: overAnything,
+                // A video's frames are not read here, so the words are set
+                // to read over any grey one may show (record 0072).
+                tones: movingTones,
                 preferred: preferred
             )
         }

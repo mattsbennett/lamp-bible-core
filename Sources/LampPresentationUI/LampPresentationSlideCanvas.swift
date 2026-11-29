@@ -455,9 +455,10 @@ public struct LampPresentationSlideCanvas: View {
                             theme: readingTheme,
                             look: backdropLook,
                             moments: regions.isEmpty ? 1 : sampled.count / regions.count,
-                            // A video's frames are not known ahead, so the
-                            // words are set to read over anything one shows.
-                            overAnything: plan.background?.video != nil || plan.background?.clip != nil,
+                            // A video's frames are not read here, so the
+                            // words are set to read over any grey one may
+                            // show (record 0072).
+                            tones: movingTones,
                             // The slide's own words' colour where it reads
                             // over the picture (record 0065).
                             preferred: slide.readingPreference,
@@ -1346,6 +1347,21 @@ public struct LampPresentationSlideCanvas: View {
     }
 
     private var imageBlock: LampPresentationBlock? { plan.image }
+
+    /// What the picture behind the slide may show while it moves (record
+    /// 0072): nil where it doesn't; its measured range where the file it
+    /// plays, found as the picture's own is, is still the size measured;
+    /// any grey otherwise.
+    var movingTones: LampPresentationMovingTones? {
+        guard let background = plan.background else { return nil }
+        guard let path = background.movingFile else { return background.movingTones }
+        var file = background
+        file.assetPath = path
+        let bytes = assetURL(file)
+            .flatMap { try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize }
+            .map(Int64.init)
+        return background.movingTones(fileBytes: bytes)
+    }
 
     /// How the picture behind the slide is shown: its focus and its tint.
     var backdropLook: LampPresentationAssetImageCache.BackdropLook {

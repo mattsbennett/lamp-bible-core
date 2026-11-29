@@ -40,7 +40,9 @@ struct LampSlideMark: CustomStringConvertible {
     var rect: CGRect
     /// Every surface it is judged on; it must read on all of them.
     var surfaces: [LampSlideSurface]
-    var overAnything: Bool
+    /// Judged over the greys a moving picture may show, as well as the
+    /// still drawn (record 0072).
+    var moving: Bool
     var isShown: Bool
     var ink: String
     /// The contrast `ink` keeps on each of `surfaces`, in their order.
@@ -73,7 +75,7 @@ extension LampPresentationSlideCanvas {
         isShown: Bool,
         picture: LampPresentationBackdrop?
     ) -> LampSlideMark {
-        let overAnything = plan.background?.video != nil || plan.background?.clip != nil
+        let tones = movingTones
         func contrasts(_ hex: String) -> [Double] {
             surfaces.map { surface -> Double in
                 if let ground = surface.ground {
@@ -85,7 +87,7 @@ extension LampPresentationSlideCanvas {
                 guard let picture, let scrim = surface.scrim else { return 0 }
                 return picture.contrast(
                     of: hex, in: surface.regions, scrim: scrim, opacity: surface.opacity,
-                    below: surface.below.map { ($0.color, $0.opacity) }, overAnything: overAnything
+                    below: surface.below.map { ($0.color, $0.opacity) }, tones: tones
                 )
             }
         }
@@ -97,7 +99,7 @@ extension LampPresentationSlideCanvas {
         let chosen = judged.first { least($0.1) >= target } ?? judged.max { least($0.1) < least($1.1) }
             ?? (candidates.first ?? "#000000", [0])
         return LampSlideMark(
-            kind: kind, frame: frame, blockID: blockID, rect: rect, surfaces: surfaces, overAnything: overAnything,
+            kind: kind, frame: frame, blockID: blockID, rect: rect, surfaces: surfaces, moving: tones != nil,
             isShown: isShown, ink: chosen.0, contrasts: chosen.1, contrast: least(chosen.1), target: target
         )
     }

@@ -267,7 +267,7 @@ struct LampPresentationBackdropTests {
         let dark = LampPresentationBackdrop.uniform(LampPresentationColor(hex: "#101010")!)
         let still = dark.treatment(for: wholeSlide, theme: .lampDark)
         #expect(still.scrimOpacities == [0])
-        let video = dark.treatment(for: wholeSlide, theme: .lampDark, overAnything: true)
+        let video = dark.treatment(for: wholeSlide, theme: .lampDark, tones: .any)
         #expect(video.scrimOpacities.count == 1)
         let ink = LampPresentationColor(hex: video.text)!
         let scrim = LampPresentationColor(hex: video.scrim)!
@@ -284,7 +284,7 @@ struct LampPresentationBackdropTests {
             id: "grey-on-white", backgroundColor: "#FFFFFF", foregroundColor: "#757575", accentColor: "#757575"
         )
         let white = LampPresentationBackdrop.uniform(LampPresentationColor(red: 1, green: 1, blue: 1))
-        let video = white.treatment(for: wholeSlide, theme: theme, overAnything: true)
+        let video = white.treatment(for: wholeSlide, theme: theme, tones: .any)
         let ink = LampPresentationColor(hex: video.text)!
         let scrim = LampPresentationColor(hex: video.scrim)!
         // The words' own grey is the frame that would hide them.

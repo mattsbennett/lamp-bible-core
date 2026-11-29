@@ -141,7 +141,7 @@ enum LampPresentationAssetImageCache {
         theme: LampPresentationTheme,
         look: BackdropLook,
         moments: Int = 1,
-        overAnything: Bool = false,
+        tones: LampPresentationMovingTones? = nil,
         preferred: LampPresentationBackdrop.Preference? = nil,
         laidOut: Bool = false
     ) -> LampPresentationBackdrop.Treatment? {
@@ -161,7 +161,8 @@ enum LampPresentationAssetImageCache {
                 .joined(separator: ","),
             places.joined(separator: ";"),
             "\(moments)",
-            "\(overAnything)",
+            // What a moving picture may show, its range included (record 0072).
+            tones.map { "\($0)" } ?? "still",
             // The whole request: its form and floor set the cover the words
             // are checked at, so two frames that differ only in them differ.
             preferred.map {
@@ -172,7 +173,7 @@ enum LampPresentationAssetImageCache {
         if let cached = treatments.object(forKey: key) { return cached.treatment }
         guard let backdrop = backdrop(at: url, aspectRatio: aspectRatio, look: look) else { return nil }
         let treatment = backdrop.treatment(
-            for: regions, theme: theme, moments: moments, overAnything: overAnything, preferred: preferred,
+            for: regions, theme: theme, moments: moments, tones: tones, preferred: preferred,
             laidOut: laidOut
         )
         treatments.setObject(TreatmentBox(treatment), forKey: key)

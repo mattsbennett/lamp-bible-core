@@ -1,6 +1,6 @@
 # 0072. A video carries the greys it shows
 
-Status: Accepted in part, 2026-11-28. Its first half is built: the model,
+Status: Accepted, 2026-11-28; built in two halves. The first: the model,
 the measure, the writers, both validators, and a still-only
 `render_animation` (core: `LampPresentationVideoRange`,
 `LampPresentationBlock.movingFile` and `movingTones`,
@@ -9,9 +9,13 @@ the measure, the writers, both validators, and a still-only
 `lamp-bible-macos`: `LampVideoPreparation.videoRange(of:)`,
 `LampAnimationRenderer`'s range and `renderStill`, `render_animation`,
 `prepare_video` and Studio's Choose Video, held by
-`DeckValidatorAgreementTests` and `LampAnimationRendererTests`). Its second
-half, judging the words against the range, waits on readability's surface
-(record 0071). Planned by Fable (`../SlideCompositionPlan.md`, item 6).
+`DeckValidatorAgreementTests` and `LampAnimationRendererTests`). The second,
+on readability's surface (record 0071), judges the words against the range
+(core: `LampPresentationBackdrop.greys(in:)` and `GreyTint`, `treatment` and
+`contrast(of:in:…)` taking `tones`, the canvas's `movingTones`; held by
+`LampPresentationMovingTonesTests` and the ranged video rows and loop tests
+of `LampSlideSurfaceAgreementTests`). Planned by Fable
+(`../SlideCompositionPlan.md`, item 6).
 
 ## Context
 
@@ -84,17 +88,27 @@ shows, measured, and the size of the file measured.**
 - **The range is the whole picture's,** every part of every frame, not the
   part under the words. A video with black and white anywhere in it gains
   nothing, however calm the words' corner is.
-- **Nothing narrows the cover yet.** The canvas still judges a video
-  against every grey; `treatment` taking the range, `everyGrey` becoming the
-  range's greys through the picture's tint, the cache key carrying it, and
-  the canvas's four `video != nil || clip != nil` asking `movingTones` are
-  this record's second half, after readability's surface (0071).
+- **The words are judged against the range's greys.** `treatment` and
+  `contrast(of:in:…)` take the picture's `movingTones` in place of a flag
+  for "anything": nil for a still, `.any` for every grey, `.range` for the
+  greys measured. The canvas asks `movingTones(fileBytes:)` with the size of
+  the file it plays, found as the picture's own file is, so a stale `bytes`
+  is judged against every grey; the treatment cache's key carries the tones.
+- **Snapped outward to Lamp's eighteen steps.** `greys(in:)` judges the
+  steps from the one at or below `low` to the one at or above `high`, not
+  `low` and `high` themselves: a narrower range then only ever drops a grey
+  judged, so it never asks more cover, nor lowers the contrast an ink keeps
+  at a given cover. A range of 0 to 1 is the nineteen greys judged before.
 - **A video measured at two frames a second** can miss a flash shorter than
   half a second; the widening step covers what was drawn near those
   measured, not what wasn't. `render_animation`, which draws every frame,
   misses nothing.
-- **A tint applies after the measure.** The range is of the file as made;
-  the second half reads it through the picture's tint.
+- **A tint applies after the measure.** The range is of the file as made,
+  and its greys are judged as the picture's tint draws them (`GreyTint`: a
+  duotone's ramp from its dark end to its light, a muted picture's wash of
+  the ground), the same filter that draws the video. Every grey, where no
+  range is known, is tinted too, as the video shown is: a tinted video with
+  no range is judged against fewer and nearer greys than before.
 
 ## Rejected
 

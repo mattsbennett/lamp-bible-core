@@ -1,0 +1,97 @@
+import CoreGraphics
+import Foundation
+import Testing
+
+@testable import LampCore
+
+/// The words over a video judged against the greys its measured range holds
+/// (record 0072), and against every grey where none is known.
+struct LampPresentationMovingTonesTests {
+    private struct Seeded: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return state
+        }
+    }
+
+    private static func color(_ random: inout Seeded) -> LampPresentationColor {
+        .init(
+            red: Double.random(in: 0...1, using: &random),
+            green: Double.random(in: 0...1, using: &random),
+            blue: Double.random(in: 0...1, using: &random)
+        )
+    }
+
+    private static func backdrop(_ random: inout Seeded) -> LampPresentationBackdrop {
+        let cells = (0..<(8 * 6)).map { _ -> LampPresentationBackdrop.Cell in
+            let a = color(&random)
+            let b = color(&random)
+            return a.luminance < b.luminance ? .init(darkest: a, lightest: b) : .init(darkest: b, lightest: a)
+        }
+        return LampPresentationBackdrop(columns: 8, rows: 6, cells: cells)
+    }
+
+    private static func regions(_ random: inout Seeded) -> [CGRect] {
+        (0..<Int.random(in: 1...3, using: &random)).map { _ in
+            CGRect(
+                x: Double.random(in: 0...0.6, using: &random), y: Double.random(in: 0...0.6, using: &random),
+                width: 0.3, height: 0.15
+            )
+        }
+    }
+
+    /// The nineteen greys a video was judged against before it had a range.
+    private static let everyGrey: [LampPresentationBackdrop.Cell] = (0...18).map { step in
+        let grey = Double(step) / 18
+        let color = LampPresentationColor(red: grey, green: grey, blue: grey)
+        return .init(darkest: color, lightest: color)
+    }
+
+    /// A range of all the greys, or none, is judged exactly as a video was
+    /// before ranges were read.
+    @Test func aFullRangeOrNoneIsJudgedAsBefore() {
+        let untinted = LampPresentationBackdrop.uniform(.init(red: 0.3, green: 0.3, blue: 0.3))
+        #expect(untinted.greys(in: .any) == Self.everyGrey)
+        #expect(untinted.greys(in: .range(0...1)) == Self.everyGrey)
+        var picture = LampPresentationBlock(kind: .image, assetPath: "Assets/p.jpg", altText: "P", placement: .background)
+        picture.video = "Assets/loop.mp4"
+        #expect(picture.movingTones == .any)
+        var random = Seeded(state: 0x0072)
+        for _ in 0..<60 {
+            let backdrop = Self.backdrop(&random)
+            let regions = Self.regions(&random)
+            let theme: LampPresentationTheme = Bool.random(using: &random) ? .lampDark : .parchment
+            let before = backdrop.treatment(for: regions, theme: theme, tones: .any)
+            #expect(backdrop.treatment(for: regions, theme: theme, tones: .range(0...1)) == before)
+        }
+    }
+
+    /// Narrowing a range never asks more cover, and never lowers the
+    /// contrast an ink keeps at a given cover: a narrower range only drops
+    /// greys judged.
+    @Test func narrowingARangeNeverAsksMore() {
+        var random = Seeded(state: 0x6a72)
+        for _ in 0..<300 {
+            let backdrop = Self.backdrop(&random)
+            let regions = Self.regions(&random)
+            let theme: LampPresentationTheme = Bool.random(using: &random) ? .lampDark : .parchment
+            let ends = [Double.random(in: 0...1, using: &random), Double.random(in: 0...1, using: &random)].sorted()
+            let wide = ends[0]...ends[1]
+            let low = Double.random(in: wide, using: &random)
+            let narrow = low...Double.random(in: low...wide.upperBound, using: &random)
+            let wider = backdrop.treatment(for: regions, theme: theme, tones: .range(wide))
+            let narrower = backdrop.treatment(for: regions, theme: theme, tones: .range(narrow))
+            #expect(narrower.drawnOpacity <= wider.drawnOpacity, "\(wide) then \(narrow)")
+            for (a, b) in zip(narrower.scrimOpacities, wider.scrimOpacities) { #expect(a <= b, "\(wide) then \(narrow)") }
+            let ink = "#" + Self.color(&random).hex
+            let scrim = "#" + Self.color(&random).hex
+            let opacity = Double.random(in: 0...1, using: &random)
+            #expect(
+                backdrop.contrast(of: ink, in: regions, scrim: scrim, opacity: opacity, tones: .range(narrow))
+                    >= backdrop.contrast(of: ink, in: regions, scrim: scrim, opacity: opacity, tones: .range(wide)),
+                "\(ink) on \(scrim) at \(opacity): \(wide) then \(narrow)"
+            )
+        }
+    }
+}

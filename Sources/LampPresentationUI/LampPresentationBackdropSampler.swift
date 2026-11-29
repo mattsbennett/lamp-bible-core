@@ -145,6 +145,9 @@ enum LampPresentationBackdropSampler {
               )
         else { return nil }
         let shown = theme.flatMap { LampPresentationTint.tinted(image, tint, theme: $0) } ?? image
-        return backdrop(from: shown, aspectRatio: aspectRatio, focus: focus)
+        var read = backdrop(from: shown, aspectRatio: aspectRatio, focus: focus)
+        // The greys a video may show, drawn in the same tint (record 0072).
+        read?.greyTint = theme.flatMap { LampPresentationBackdrop.GreyTint(tint, theme: $0) }
+        return read
     }
 }

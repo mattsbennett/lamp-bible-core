@@ -236,6 +236,41 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
     public let rows: Int
     /// Row by row from the top left.
     public let cells: [Cell]
+    /// How the picture's tint draws a grey, for the greys it may show
+    /// while it moves (`greys(in:)`); nil where it is untinted.
+    public var greyTint: GreyTint?
+
+    /// How a picture's tint draws a grey (record 0072), as Lamp's tint
+    /// draws the picture: a duotone runs a grey from its dark end to its
+    /// light, a muted picture is washed toward the theme's ground (its
+    /// colour lessened, which leaves a grey a grey).
+    public enum GreyTint: Equatable, Sendable {
+        case ramp(dark: LampPresentationColor, light: LampPresentationColor)
+        case wash(LampPresentationColor, opacity: Double)
+
+        public init?(_ tint: LampPresentationImageTint?, theme: LampPresentationTheme) {
+            switch tint ?? .none {
+            case .none:
+                return nil
+            case .duotone:
+                let ends = LampPresentationImageTint.duotone(of: theme)
+                guard let dark = LampPresentationColor(hex: ends.dark), let light = LampPresentationColor(hex: ends.light)
+                else { return nil }
+                self = .ramp(dark: dark, light: light)
+            case .muted:
+                guard let ground = LampPresentationColor(hex: theme.backgroundColor) else { return nil }
+                self = .wash(ground, opacity: LampPresentationImageTint.mutedWash)
+            }
+        }
+
+        /// `grey`, from 0 to 1 as sRGB writes it, as the tint draws it.
+        public func drawn(_ grey: Double) -> LampPresentationColor {
+            switch self {
+            case .ramp(let dark, let light): dark.under(light, opacity: grey)
+            case .wash(let ground, let opacity): LampPresentationColor(red: grey, green: grey, blue: grey).under(ground, opacity: opacity)
+            }
+        }
+    }
 
     public init(columns: Int, rows: Int, cells: [Cell]) {
         precondition(columns > 0 && rows > 0 && cells.count == columns * rows)
@@ -352,23 +387,24 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
     /// The contrast `hex` keeps in `regions` of this picture, each a
     /// fraction of the slide (a region at each moment of a picture that
     /// moves), with `scrim` laid at `opacity`: the least of them, and over
-    /// every grey too where `overAnything`. For a frame's rule, which stands
-    /// beside the words rather than over them.
+    /// over the greys it may show too where it moves (`tones`, `greys(in:)`).
+    /// For a frame's rule, which stands beside the words rather than over
+    /// them.
     public func contrast(
-        of hex: String, in regions: [CGRect], scrim: String, opacity: Double, overAnything: Bool = false
+        of hex: String, in regions: [CGRect], scrim: String, opacity: Double, tones: LampPresentationMovingTones? = nil
     ) -> Double {
         guard let color = LampPresentationColor(hex: hex), let cover = LampPresentationColor(hex: scrim) else { return 0 }
         var sets = regions.map { cells(under: [$0]) }
-        if overAnything { sets.append(Self.everyGrey) }
+        if let tones { sets.append(greys(in: tones)) }
         return sets.map { Self.contrast(of: color, over: $0, scrim: cover, opacity: opacity) }.min() ?? .infinity
     }
 
-    /// As `contrast(of:in:scrim:opacity:overAnything:)`, with `below`, each
+    /// As `contrast(of:in:scrim:opacity:tones:)`, with `below`, each
     /// a colour and its opacity, laid over the picture first, in order: one
     /// cover over another, as the credit's own over a frame's plate.
     public func contrast(
         of hex: String, in regions: [CGRect], scrim: String, opacity: Double,
-        below: [(color: String, opacity: Double)], overAnything: Bool = false
+        below: [(color: String, opacity: Double)], tones: LampPresentationMovingTones? = nil
     ) -> Double {
         guard let color = LampPresentationColor(hex: hex), let cover = LampPresentationColor(hex: scrim) else { return 0 }
         let layers = below.compactMap { layer in LampPresentationColor(hex: layer.color).map { ($0, layer.opacity) } }
@@ -380,16 +416,34 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
             }
         }
         var sets = regions.map { laid(cells(under: [$0])) }
-        if overAnything { sets.append(laid(Self.everyGrey)) }
+        if let tones { sets.append(laid(greys(in: tones))) }
         return sets.map { Self.contrast(of: color, over: $0, scrim: cover, opacity: opacity) }.min() ?? .infinity
     }
 
-    /// Nineteen greys from black to white, so the share of a block the
-    /// target forgives (`coverage`) forgives none of them.
-    static let everyGrey: [Cell] = (0...18).map { step in
-        let grey = Double(step) / 18
-        let color = LampPresentationColor(red: grey, green: grey, blue: grey)
-        return Cell(darkest: color, lightest: color)
+    /// The greys a picture that moves may show behind the words, in its
+    /// tint (record 0072): for `.any`, nineteen from black to white, so the
+    /// share of a block the target forgives (`coverage`) forgives none of
+    /// them; for a measured range, those of the nineteen from the step at or
+    /// below its low to the step at or above its high. Snapped outward to
+    /// the steps, a narrower range only ever drops a grey, never adds one
+    /// between, so it never asks more cover than a wider.
+    public func greys(in tones: LampPresentationMovingTones) -> [Cell] {
+        let steps = 18
+        let span: ClosedRange<Int> = switch tones {
+        case .any:
+            0...steps
+        case .range(let greys):
+            {
+                let low = min(max(Int((greys.lowerBound * Double(steps) + 1e-9).rounded(.down)), 0), steps)
+                let high = max(min(Int((greys.upperBound * Double(steps) - 1e-9).rounded(.up)), steps), low)
+                return low...high
+            }()
+        }
+        return span.map { step in
+            let grey = Double(step) / Double(steps)
+            let color = greyTint?.drawn(grey) ?? LampPresentationColor(red: grey, green: grey, blue: grey)
+            return Cell(darkest: color, lightest: color)
+        }
     }
 
     /// The least scrim that lets `ink` reach the target over `cells`.
@@ -436,11 +490,13 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
     /// are chosen, and an accent kept, only where they read at every moment
     /// under that cover. `scrimOpacities` then has one entry a block.
     ///
-    /// `overAnything` is for a picture whose later look is not known, a
-    /// video: each block is also judged over a moment where anything at all
-    /// lies behind it, every grey from black to white in steps fine enough
-    /// that none between is far from one judged, so the words read whatever
-    /// a frame shows and never change colour as it plays.
+    /// `tones` is for a picture that moves, a video, whose frames are not
+    /// read here: each block is also judged over a moment where any grey it
+    /// may show lies behind it (`greys(in:)`), every grey from black to
+    /// white where nothing is known of it, or those its measured range holds
+    /// (record 0072), in steps fine enough that none between is far from
+    /// one judged, so the words read whatever a frame shows and never change
+    /// colour as it plays.
     ///
     /// `preferred` is an author's ink and scrim (record 0071). They are used
     /// where the ink reaches the target against the scrim itself and the
@@ -451,7 +507,7 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         for regions: [CGRect],
         theme: LampPresentationTheme,
         moments: Int = 1,
-        overAnything: Bool = false,
+        tones: LampPresentationMovingTones? = nil,
         preferred: Preference? = nil,
         laidOut: Bool = false
     ) -> Treatment {
@@ -462,8 +518,8 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         let ground = LampPresentationColor(hex: theme.backgroundColor)
             ?? .init(red: 0, green: 0, blue: 0)
         var blocks = regions.map { cells(under: [$0]) }
-        if overAnything, blockCount > 0 {
-            blocks += Array(repeating: Self.everyGrey, count: blockCount)
+        if let tones, blockCount > 0 {
+            blocks += Array(repeating: greys(in: tones), count: blockCount)
         }
 
         struct Option {

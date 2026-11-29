@@ -164,9 +164,9 @@ struct LampPresentationFrameReadabilityTests {
                 x: Double.random(in: 0...0.5, using: &random), y: Double.random(in: 0...0.5, using: &random),
                 width: 0.3, height: 0.2
             )
-            let overAnything = Int.random(in: 0..<5, using: &random) == 0
+            let tones: LampPresentationMovingTones? = Int.random(in: 0..<5, using: &random) == 0 ? .any : nil
             let treatment = backdrop.treatment(
-                for: [region], theme: theme, overAnything: overAnything,
+                for: [region], theme: theme, tones: tones,
                 preferred: .init(ink: ink, scrim: scrim, form: form, floor: floor)
             )
             if treatment.usedPreferred {

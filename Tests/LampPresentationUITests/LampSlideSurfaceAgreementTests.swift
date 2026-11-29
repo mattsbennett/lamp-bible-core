@@ -82,6 +82,24 @@ struct LampSlideSurfaceAgreementTests {
         return urls
     }()
 
+    /// Each picture's range, measured as a loop of it alone would be, of
+    /// its own file's size, so the canvas trusts it.
+    private static let pictureRanges: [Picture: LampPresentationVideoRange] = {
+        var ranges: [Picture: LampPresentationVideoRange] = [:]
+        for (picture, url) in pictureURLs {
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { continue }
+            var meter = LampPresentationToneMeter()
+            meter.add(image)
+            ranges[picture] = meter.range(bytes: fileSize(url))
+        }
+        return ranges
+    }()
+
+    private static func fileSize(_ url: URL) -> Int64 {
+        Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+    }
+
     // MARK: - Cases
 
     struct Case: Sendable, CustomStringConvertible {
@@ -98,6 +116,8 @@ struct LampSlideSurfaceAgreementTests {
         var standard = false
         var rightToLeft = false
         var video = false
+        /// The video carries its measured range (record 0072).
+        var ranged = false
         var drift = false
         /// The slide's own words' colour, on a laid-out slide (record 0065).
         var slideInk = false
@@ -105,7 +125,7 @@ struct LampSlideSurfaceAgreementTests {
         var description: String {
             [
                 picture.rawValue, arrangement.rawValue, backing, rule ? "rule" : "", step.map { "step \($0)" } ?? "",
-                standard ? "4:3" : "", rightToLeft ? "rtl" : "", video ? "video" : "", drift ? "drift" : "",
+                standard ? "4:3" : "", rightToLeft ? "rtl" : "", video ? "video" : "", ranged ? "ranged" : "", drift ? "drift" : "",
                 slideInk ? "slide-ink" : "",
             ].filter { !$0.isEmpty }.joined(separator: " ")
         }
@@ -138,6 +158,8 @@ struct LampSlideSurfaceAgreementTests {
                 Case(picture: picture, arrangement: .named, backing: "named-shade"),
                 Case(picture: picture, arrangement: .frame, backing: "auto", video: true),
                 Case(picture: picture, arrangement: .titleAndBody, video: true),
+                Case(picture: picture, arrangement: .frame, backing: "auto", video: true, ranged: true),
+                Case(picture: picture, arrangement: .titleAndBody, video: true, ranged: true),
                 Case(picture: picture, arrangement: .frame, backing: "auto", drift: true),
                 Case(picture: picture, arrangement: .titleAndBody, drift: true),
                 Case(picture: picture, arrangement: .frame, backing: "shade", rule: true, standard: true),
@@ -174,6 +196,8 @@ struct LampSlideSurfaceAgreementTests {
             id: "picture", kind: .image, assetPath: "Assets/picture.png", altText: "A picture", placement: .background
         )
         if c.video { picture.video = "Assets/loop.mp4" }
+        // A loop whose every frame is the still: its range, measured.
+        if c.ranged { picture.videoRange = pictureRanges[c.picture] }
         if c.drift { picture.motion = .drift }
         var body = LampPresentationBlock(id: "body", kind: .body, text: "By grace you have been saved through faith.")
         body.emphasis = [.init(text: "faith", highlight: "gold"), .init(text: "grace")]
@@ -461,7 +485,7 @@ struct LampSlideSurfaceAgreementTests {
             // is asked of it.
             let side: String? = if drawn.contrast < low * (1 - Self.tolerance) {
                 "short"
-            } else if !mark.overAnything, drawn.contrast > high * (1 + Self.surfaceTolerance) {
+            } else if !mark.moving, drawn.contrast > high * (1 + Self.surfaceTolerance) {
                 "surface"
             } else {
                 nil
@@ -652,6 +676,80 @@ struct LampSlideSurfaceAgreementTests {
         let chosen = try #require(slideWide)
         #expect(credit.surfaces.contains { !$0.below.isEmpty } && !drawn.frames.contains { $0.treatment == chosen })
         #expect(chosen.text == credit.ink && chosen.drawnContrast == credit.contrast, "\(chosen.drawnContrast) \(credit.contrast)")
+    }
+
+    /// A frame's words over a loop of `#101010`, with `range`.
+    private static func loopSlide(_ range: LampPresentationVideoRange?) -> LampPresentationSlide {
+        var picture = LampPresentationBlock(
+            id: "picture", kind: .image, assetPath: "Assets/p.png", altText: "P", placement: .background
+        )
+        picture.video = "Assets/loop.mp4"
+        picture.videoRange = range
+        return LampPresentationSlide(layout: .titleAndBody, blocks: [
+            picture, .init(id: "title", kind: .title, text: "Grace", frame: "f"),
+        ], composition: .init(frames: [.init(name: "f", x: 0.3, y: 0.3, width: 0.4, height: 0.3, size: 44)]))
+    }
+
+    private static func darkLoop() throws -> URL {
+        try picture(from: 0, 0) { context, rect in
+            context.setFillColor(CGColor(srgbRed: 0x10 / 255, green: 0x10 / 255, blue: 0x10 / 255, alpha: 1))
+            context.fill(rect)
+        }
+    }
+
+    /// Over a dark loop, white words need no cover where its range says
+    /// it stays dark, and are covered where nothing is known of it
+    /// (record 0072).
+    @Test func aDarkLoopsRangeLeavesWhiteWordsUncovered() throws {
+        let url = try Self.darkLoop()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let ranged = LampPresentationVideoRange(low: 0, high: 0.2, bytes: Self.fileSize(url))
+        let with = try #require(Self.render(Self.loopSlide(ranged), picture: url).frames.first)
+        let without = try #require(Self.render(Self.loopSlide(nil), picture: url).frames.first)
+        #expect(with.text == Self.theme.foregroundColor && with.cover == 0, "\(with.text) \(with.cover)")
+        #expect(without.cover > 0, "\(without.cover)")
+    }
+
+    /// A range measured from a file of another size is not trusted: the
+    /// words are judged against every grey, as with none (record 0072).
+    @Test func aStaleRangeIsJudgedAgainstEveryGrey() throws {
+        let url = try Self.darkLoop()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let stale = LampPresentationVideoRange(low: 0, high: 0.2, bytes: Self.fileSize(url) + 1)
+        let judged = try #require(Self.render(Self.loopSlide(stale), picture: url).frames.first)
+        let none = try #require(Self.render(Self.loopSlide(nil), picture: url).frames.first)
+        #expect(judged.cover > 0 && judged.cover == none.cover, "\(judged.cover) \(none.cover)")
+    }
+
+    /// A video's greys are judged in its tint as Lamp's tint draws them.
+    @Test func aVideosGreysAreTintedAsThePictureIs() throws {
+        for tint in [LampPresentationImageTint.duotone, .muted] {
+            let drawn = try #require(LampPresentationBackdrop.GreyTint(tint, theme: Self.theme))
+            for grey in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                var pixels = [UInt8](repeating: 0, count: 16)
+                let context = try #require(CGContext(
+                    data: &pixels, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8,
+                    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+                ))
+                context.setFillColor(CGColor(srgbRed: grey, green: grey, blue: grey, alpha: 1))
+                context.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
+                let image = try #require(context.makeImage())
+                let tinted = try #require(LampPresentationTint.tinted(image, tint, theme: Self.theme))
+                var out = [UInt8](repeating: 0, count: 16)
+                let reader = try #require(CGContext(
+                    data: &out, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8,
+                    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+                ))
+                reader.draw(tinted, in: CGRect(x: 0, y: 0, width: 2, height: 2))
+                let expected = drawn.drawn(grey)
+                let got = LampPresentationColor(red: Double(out[0]) / 255, green: Double(out[1]) / 255, blue: Double(out[2]) / 255)
+                #expect(
+                    abs(got.red - expected.red) < 3 / 255 && abs(got.green - expected.green) < 3 / 255
+                        && abs(got.blue - expected.blue) < 3 / 255,
+                    "\(tint) \(grey): drawn #\(got.hex), judged #\(expected.hex)"
+                )
+            }
+        }
     }
 
     /// A frame filling the slide's foot with `plate`, its words at its top
