@@ -351,6 +351,26 @@ struct LampPresentationHeldPictureTests {
         #expect(!said.contains { $0.path.hasPrefix("slides[0].blocks[2]") && $0.message.contains("drawn by its layout") })
     }
 
+    /// Removing the composition is suggested only where the stored layout
+    /// would draw the block (Codex, round 4): a title slide draws no chart.
+    @Test func removingTheCompositionIsSuggestedOnlyWhereTheLayoutDrawsIt() throws {
+        let chart = LampPresentationBlock(id: "pic", kind: .chart, frame: "picture")
+        let onTitle = try #require(Self.slide(.title, picture: chart).composedPlan)
+        let titleMessage = onTitle.undrawnMessage(for: chart)
+        #expect(titleMessage.contains(LampPresentationComposedPlan.Refusal.chart.reason))
+        #expect(!titleMessage.contains("remove the slide's composition"), "\(titleMessage)")
+        let onBody = try #require(Self.slide(picture: chart).composedPlan)
+        #expect(onBody.undrawnMessage(for: chart).contains("or remove the slide's composition, whose layout draws it"))
+        // An unframed picture the layout draws beside the words, likewise.
+        var unframed = Self.slide()
+        unframed.blocks[2].frame = nil
+        let plan = try #require(unframed.composedPlan)
+        #expect(plan.undrawnMessage(for: unframed.blocks[2]).contains("or remove the slide's composition"))
+        #expect(LampPresentationDeckValidator.validate(Self.deck(Self.slide(.title, picture: chart))).contains {
+            $0.path == "slides[0].blocks[2]" && !$0.message.contains("remove the slide's composition")
+        })
+    }
+
     /// A frame holding only a picture isn't said to be empty.
     @Test func aFrameHoldingOnlyAPictureIsNotEmpty() {
         let slide = Self.slide(caption: nil)

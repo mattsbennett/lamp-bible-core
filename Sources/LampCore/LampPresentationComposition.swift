@@ -440,8 +440,7 @@ public struct LampPresentationComposedPlan: Equatable, Sendable {
                 "a picture in a frame is drawn still, and this one plays a video or clip. Put it behind the "
                     + "slide to play it, or take its video away"
             case .chart:
-                "a frame holds a still picture, not yet a chart. Give the chart a slide of its own, or "
-                    + "remove the slide's composition"
+                "a frame holds a still picture, not yet a chart. Give the chart a slide of its own"
             case .notBeside:
                 "a frame holds only the picture or chart the slide's layout draws beside its words, and this "
                     + "is not it. Move it to another slide"
@@ -472,6 +471,9 @@ public struct LampPresentationComposedPlan: Equatable, Sendable {
     public var refusals: [String: Refusal] = [:]
     /// Blocks naming a frame the slide does not draw, which joined another.
     public var strays: [LampPresentationBlock]
+    /// The ids of the blocks the slide's stored layout draws, so removing
+    /// the composition is suggested only for a block it would bring back.
+    public var layoutDrawn: Set<String> = []
 
     /// Everything that reaches the slide.
     public var drawn: [LampPresentationBlock] {
@@ -488,11 +490,15 @@ public struct LampPresentationComposedPlan: Equatable, Sendable {
     public func undrawnMessage(for block: LampPresentationBlock) -> String {
         let draws = "A composed slide draws words in its frames, one picture behind them, and the picture its "
             + "layout draws beside the words where a frame holds it"
+        // Removing the composition is suggested only where the stored
+        // layout would draw the block (Codex): a title or two-column slide
+        // draws no chart either.
+        let removal = layoutDrawn.contains(block.id)
+            ? ", or remove the slide's composition, whose layout draws it" : ""
         if let refusal = refusals[block.id] {
-            return "\(draws). This \(block.kind.rawValue) is not drawn: \(refusal.reason)."
+            return "\(draws). This \(block.kind.rawValue) is not drawn: \(refusal.reason)\(removal)."
         }
-        return "\(draws); this \(block.kind.rawValue) is not drawn. Move it to another slide, or remove the "
-            + "slide's composition."
+        return "\(draws); this \(block.kind.rawValue) is not drawn. Move it to another slide\(removal)."
     }
 
     /// The blocks of the frame named `name`.
@@ -650,8 +656,11 @@ extension LampPresentationSlide {
             credit: result.credit,
             pictureCaption: result.caption,
             ignored: result.ignored,
-            refusals: refusals.filter { id, _ in result.ignored.contains { $0.id == id } },
-            strays: result.strays
+            // Kept for what isn't drawn, found by a set of their ids, so
+            // the plan stays linear in the blocks (Codex).
+            refusals: { let ignored = Set(result.ignored.map(\.id)); return refusals.filter { ignored.contains($0.key) } }(),
+            strays: result.strays,
+            layoutDrawn: Set(plan.drawn.map(\.id))
         )
     }
 }
