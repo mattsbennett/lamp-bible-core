@@ -302,8 +302,9 @@ struct CommentaryFrontMatterRow: Equatable {
 
 /// The files a module's media folder holds, each once as a Mac's or
 /// phone's volume tells names apart. A 2.3 media file is a bare name
-/// (`isPlainMediaPath`), so no file is another's folder and no folder is
-/// spelled two ways: each review round that allowed folders found one more
+/// (`LampBookMediaFiles.isPlainMediaPath`), so no file is another's
+/// folder and no folder is spelled two ways: each review round that
+/// allowed folders found one more
 /// way two names could not be installed together (`maps` beside
 /// `Maps/one.png`; `maps/a.png` beside `Maps/b.png`). Found by Codex.
 struct LampMediaPaths {
@@ -983,30 +984,16 @@ struct CommentaryUnitBuilder {
         return ["image", "audio"].contains(given) ? given : ""
     }
 
-    /// A 2.3 media filename: one name of ASCII letters, digits, `.`, `_` and
-    /// `-`, not starting with `.`, 255 bytes at most — no folders, as none
-    /// of the study Bible's has.
-    /// Each looser rule review found one more name that escaped it — a
-    /// scheme kept as a folder, a percent escape, a part too long, a `/`
-    /// before a combining mark read as no boundary, a path past `PATH_MAX`
-    /// once a library's folder is before it — three rounds running. Found
-    /// by Codex. The study Bible's 314 names, the longest 61 bytes, all
-    /// keep to it.
-    static func isPlainMediaPath(_ filename: String) -> Bool {
-        let allowed = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-".utf8)
-        let bytes = Array(filename.utf8)
-        guard (1...255).contains(bytes.count) else { return false }
-        return bytes.first != UInt8(ascii: ".") && bytes.allSatisfy(allowed.contains)
-    }
-
     /// The book schema's `mediaReference`, each field of the kind it says.
     private static let mediaKeys: Set<String> = [
         "id", "type", "filename", "mimeType", "size", "width", "height", "duration", "waveform", "transcription", "alt", "created",
     ]
 
     /// A 2.3 volume's media, each entry read whole: an id once; a filename
-    /// plain (`isPlainMediaPath`) and one sync carries, once, and no folder
-    /// of another, as the Mac's and the phone's volumes tell names apart.
+    /// plain and one sync carries, as a commentary's reader asks it
+    /// (`LampBookMediaFiles.relativePath(forFilename:kind:)`), once, and no
+    /// folder of another, as the Mac's and the phone's volumes tell names
+    /// apart.
     private mutating func appendMedia(_ value: Any?) {
         guard let value, !(value is NSNull) else { return }
         guard let list = value as? [Any] else {
@@ -1028,14 +1015,14 @@ struct CommentaryUnitBuilder {
             // Plain, as a filename is: a reader keys media by `String`, for
             // which `é` and `e\u{301}` are one id where bytes are two. The
             // study Bible's ids keep to it. Found by Codex.
-            if let id = entry["id"] as? String, Self.isPlainMediaPath(id) {
+            if let id = entry["id"] as? String, LampBookMediaFiles.isPlainMediaPath(id) {
                 if !ids.insert(Array(id.utf8)).inserted { refuse("id", "Another media entry has the id \"\(id)\".") }
             } else {
                 refuse("id", "A media entry's id is ASCII letters, digits, `.`, `_` and `-`, not starting with `.`, 255 bytes at most.")
             }
             if !["image", "audio"].contains(entry["type"] as? String ?? "") { refuse("type", "A media entry is an image or audio.") }
-            if let filename = entry["filename"] as? String, Self.isPlainMediaPath(filename),
-               LampBookMediaFiles.relativePath(forFilename: filename) == filename {
+            if let filename = entry["filename"] as? String,
+               LampBookMediaFiles.relativePath(forFilename: filename, kind: .commentary) == filename {
                 if let clash = files.insert(filename) {
                     refuse("filename", clash)
                 }

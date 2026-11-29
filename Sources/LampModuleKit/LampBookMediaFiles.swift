@@ -1,8 +1,8 @@
 import Foundation
 
-/// A book's pictures, as files.
+/// A book's pictures, as files, and a commentary's.
 ///
-/// They are not inside the book's module: its `media_json` holds only each
+/// They are not inside the module: its `media_json` holds only each
 /// picture's metadata. So the files are a library's only copy, and a device
 /// that drops them shows the book with its pictures missing. This holds the
 /// rules every app follows for them:
@@ -10,12 +10,34 @@ import Foundation
 /// - which files are a book's,
 /// - where each goes on the server (`BookMedia/<book>/<path>`),
 /// - where one that arrives is put,
-/// - where a picture a book names is found.
+/// - where a picture a book or a commentary names is found (`Kind`).
 ///
 /// Where an app keeps them is its own, and is handed in as folders, one list
-/// per book. The Mac keeps them in its library (`libraryFolders`). The phone
-/// keeps them in its module media cache, `ModuleMediaCache/<book>`.
+/// per module. The Mac keeps them in its library (`libraryFolders`). The
+/// phone keeps them in its module media cache, `ModuleMediaCache/<module>`.
+///
+/// A commentary's pictures are only found and installed here so far: none
+/// goes to the server, or comes from it, until sync has a kind for them.
 public enum LampBookMediaFiles {
+    /// Which kind of module's pictures a set of folders holds. Each keeps
+    /// its own folder in a library, and its own rule for the names it gives.
+    public enum Kind: Sendable, CaseIterable {
+        /// A book's names are paths, which may be percent-escaped.
+        case book
+        /// A commentary's names are plain (`isPlainMediaPath`), as its
+        /// compiler refuses any other.
+        case commentary
+
+        /// The folder under a library's `Media` that holds this kind's
+        /// pictures, one folder per module.
+        public var folder: String {
+            switch self {
+            case .book: "Books"
+            case .commentary: "Commentaries"
+            }
+        }
+    }
+
     /// One file to publish: its path on the server and where it is here.
     public struct File: Equatable, Sendable {
         public let remotePath: String
@@ -39,10 +61,17 @@ public enum LampBookMediaFiles {
         }
     }
 
-    /// Where a book's pictures are kept on one device.
+    /// Where a module's pictures are kept on one device.
     public struct Folders: Equatable, Sendable {
+        /// Whose pictures these are, which decides the names a lookup in
+        /// them accepts. Kept with the folders, so a commentary's are never
+        /// searched under a book's rules: a web address, or a nested or
+        /// escaped name, which a commentary never gives. Found by Codex.
+        public let kind: Kind
         /// Where a reader looks, in its order of precedence. A picture found
-        /// in an earlier folder wins.
+        /// in an earlier folder wins. None for a module whose pictures have
+        /// no folder here (`libraryFolders`), and then nothing is installed
+        /// either.
         public let read: [URL]
         /// Where a picture that arrives is put. One of `read`, so that what
         /// arrives is what the reader finds.
@@ -58,7 +87,8 @@ public enum LampBookMediaFiles {
         /// None on a phone, whose cache holds every module's pictures.
         public let bookOnly: [URL]
 
-        public init(read: [URL], install: URL, anchor: URL? = nil, bookOnly: [URL] = []) {
+        public init(read: [URL], install: URL, anchor: URL? = nil, bookOnly: [URL] = [], kind: Kind = .book) {
+            self.kind = kind
             self.read = read
             self.install = install
             self.anchor = anchor
@@ -66,15 +96,62 @@ public enum LampBookMediaFiles {
         }
     }
 
-    /// A library's folders for a book, for an app that keeps books' pictures
-    /// in the library: `Media/Books/<book>`, which a sync writes, and the
-    /// layouts older libraries have, in the order a reader looks.
+    /// A library's folders for a module, for an app that keeps its pictures
+    /// in the library.
     ///
+    /// A book's are `Media/Books/<book>`, which a sync writes, and the
+    /// layouts older libraries have, in the order a reader looks.
     /// `Media/<book>` is left out for a book whose ID names one of the
     /// library's own media folders: a book called `Books` would otherwise
-    /// read every book's pictures as its own, and one called `Notes` every
-    /// note's.
+    /// read every book's pictures as its own, one called `Notes` every
+    /// note's, and one called `Commentaries` every commentary's. A book of
+    /// that ID whose pictures were kept there alone stops finding them.
+    ///
+    /// A commentary's are `Media/Commentaries/<commentary>` alone: it has no
+    /// older layout, and none it shares with a book of its ID.
+    ///
+    /// No folder at all — nothing read, nothing installed — for an ID that is
+    /// not one name a folder can have: a module ID may be `..`, and
+    /// `Media/Books/..` is `Media`, inside the library, so the check against
+    /// links would not stop it. Found by Codex.
+    ///
+    /// Nor for an ID that shares its folder with another module of the same
+    /// kind here, `otherModulesOfKind`, as the volume compares names: the
+    /// library keeps a `Study` and a `study` apart, but the Mac's volume
+    /// gives them one folder, and one's picture would replace the other's.
+    /// Whose a file is cannot be told, so neither has the folder. Books
+    /// called without them, as every caller was before commentaries, keep
+    /// the folder they share. Found by Codex.
     public static func libraryFolders(libraryRootURL: URL, moduleID: String) -> Folders {
+        libraryFolders(libraryRootURL: libraryRootURL, moduleID: moduleID, kind: .book, otherModulesOfKind: [])
+    }
+
+    /// `libraryFolders(libraryRootURL:moduleID:)` for a kind, given the IDs
+    /// of the modules of that kind here, this one's among them or not.
+    ///
+    /// A list, not a `Set`: a set of strings holds `é` and `e\u{301}` as one
+    /// ID, so the second spelling would never be seen.
+    public static func libraryFolders(
+        libraryRootURL: URL,
+        moduleID: String,
+        kind: Kind,
+        otherModulesOfKind: [String]
+    ) -> Folders {
+        let key = fileSystemKey(moduleID)
+        guard isFolderName(moduleID), !otherModulesOfKind.contains(where: {
+            // As bytes, so a spelling only normalization tells apart is
+            // another module here, as it is to the library.
+            !$0.utf8.elementsEqual(moduleID.utf8) && fileSystemKey($0) == key
+        }) else {
+            let nowhere = libraryRootURL.appendingPathComponent("Media/\(kind.folder)", isDirectory: true)
+            return Folders(read: [], install: nowhere, anchor: libraryRootURL, kind: kind)
+        }
+        if kind == .commentary {
+            let folder = libraryRootURL.appendingPathComponent(
+                "Media/\(kind.folder)/\(moduleID)", isDirectory: true
+            )
+            return Folders(read: [folder], install: folder, anchor: libraryRootURL, kind: kind)
+        }
         var paths = ["Media/Modules/\(moduleID)", "Media/Books/\(moduleID)"]
         if !reservedMediaFolders.contains(fileSystemKey(moduleID)) {
             paths.append("Media/\(moduleID)")
@@ -84,9 +161,22 @@ public enum LampBookMediaFiles {
         return Folders(read: read, install: read[1], anchor: libraryRootURL, bookOnly: [read[1]])
     }
 
+    /// Whether a module ID is one name a folder can have: not empty, not
+    /// `.` or `..`, and with no separator in it.
+    ///
+    /// Read as bytes: a `/` with a combining mark after it is one
+    /// `Character`, which `String.contains` does not take for a `/`, but
+    /// the file system still reads as a separator. Found by Codex.
+    static func isFolderName(_ moduleID: String) -> Bool {
+        let bytes = Array(moduleID.utf8)
+        return !bytes.isEmpty && bytes != Array(".".utf8) && bytes != Array("..".utf8)
+            && !bytes.contains { $0 == UInt8(ascii: "/") || $0 == UInt8(ascii: "\\") || $0 == 0 }
+    }
+
     /// The folders under a library's `Media` that are not one book's.
-    private static let reservedMediaFolders: Set<String> =
-        Set((["Books", "Modules"] + LampMediaScope.allCases.map(\.folder)).map(fileSystemKey))
+    private static let reservedMediaFolders: Set<String> = Set(
+        (Kind.allCases.map(\.folder) + ["Modules"] + LampMediaScope.allCases.map(\.folder)).map(fileSystemKey)
+    )
 
     /// A name as a case-insensitive, normalization-insensitive volume — the
     /// Mac's and the phone's — tells names apart: `Bookſ` is `Books` there,
@@ -95,38 +185,67 @@ public enum LampBookMediaFiles {
         name.precomposedStringWithCanonicalMapping.folding(options: [.caseInsensitive], locale: nil)
     }
 
-    /// Where, inside a book's folder, the picture a book names is kept, or
-    /// nil for a name no device can keep and publish.
+    /// Where, inside a module's folder, the picture it names is kept, or nil
+    /// for a name no device can keep and publish.
     ///
     /// A book names its pictures as written in its metadata, which may be
     /// percent-escaped: the file is kept under the name decoded. A name that
     /// climbs out of the folder, or that decodes to one sync cannot carry — a
     /// hidden file, say — is refused here, so that an import refuses it too
     /// rather than keep a picture that never reaches another device.
-    public static func relativePath(forFilename filename: String) -> String? {
-        guard let relative = LampPortableBookJSON.safeRelativeMediaPath(filename),
-              isPublishable(relative) else { return nil }
-        return relative
+    ///
+    /// A commentary's name is plain (`isPlainMediaPath`), and kept as it is:
+    /// there is nothing in it to decode. Its compiler asks this too, so a
+    /// name it lets into a module is one every device finds.
+    public static func relativePath(forFilename filename: String, kind: Kind = .book) -> String? {
+        switch kind {
+        case .book:
+            guard let relative = LampPortableBookJSON.safeRelativeMediaPath(filename),
+                  isPublishable(relative) else { return nil }
+            return relative
+        case .commentary:
+            return isPlainMediaPath(filename) && isPublishable(filename) ? filename : nil
+        }
     }
 
-    /// Where a picture a book names is put when it is brought in with the
-    /// book — an import, or a download by name — or nil for a name
-    /// `relativePath(forFilename:)` refuses.
+    /// A commentary's media name: one name of ASCII letters, digits, `.`,
+    /// `_` and `-`, not starting with `.`, 255 bytes at most — no folders, as
+    /// none of the study Bible's has.
+    /// Each looser rule review found one more name that escaped it — a
+    /// scheme kept as a folder, a percent escape, a part too long, a `/`
+    /// before a combining mark read as no boundary, a path past `PATH_MAX`
+    /// once a library's folder is before it — three rounds running. Found
+    /// by Codex. The study Bible's 314 names, the longest 61 bytes, all
+    /// keep to it.
+    static func isPlainMediaPath(_ filename: String) -> Bool {
+        let allowed = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-".utf8)
+        let bytes = Array(filename.utf8)
+        guard (1...255).contains(bytes.count) else { return false }
+        return bytes.first != UInt8(ascii: ".") && bytes.allSatisfy(allowed.contains)
+    }
+
+    /// Where a picture a module names is put when it is brought in with the
+    /// module — an import, or a download by name — or nil for a name
+    /// `relativePath(forFilename:kind:)` refuses for the folders' kind.
     public static func installURL(
         forFilename filename: String,
         in folders: Folders,
         fileManager: FileManager = .default
     ) -> URL? {
-        guard let relative = relativePath(forFilename: filename) else { return nil }
+        // Folders that read nowhere install nowhere.
+        guard !folders.read.isEmpty,
+              let relative = relativePath(forFilename: filename, kind: folders.kind) else { return nil }
         let url = folders.install.appendingPathComponent(relative)
         return isReachedWithoutLinks(url, from: folders.install, anchor: folders.anchor, fileManager: fileManager)
             ? url : nil
     }
 
-    /// Where a picture a book names is, or nil when it is nowhere here.
+    /// Where a picture a module names is, or nil when it is nowhere here.
     ///
-    /// A web address is its own answer. A relative path that climbs out of
-    /// the book's folders, or names nothing, is no picture, and neither is
+    /// The folders' kind decides the names taken. A web address is a book's
+    /// own answer. A commentary names none, so that reading one fetches
+    /// nothing: its name is plain or no picture. A relative path that climbs
+    /// out of the folders, or names nothing, is no picture, and neither is
     /// one reached through a link: gathering skips links, and the reader must
     /// not show what a sync would not publish.
     ///
@@ -135,19 +254,19 @@ public enum LampBookMediaFiles {
     /// kept its pictures under the metadata's own spelling, escapes and all,
     /// before the name was decoded, and those files are its only copy, but an
     /// old copy under that spelling must not hide the current one. A name
-    /// `relativePath(forFilename:)` refuses is no picture under either
+    /// `relativePath(forFilename:kind:)` refuses is no picture under either
     /// spelling, so that what is shown is what an import accepts.
     public static func url(
         for filename: String,
         in folders: Folders,
         fileManager: FileManager = .default
     ) -> URL? {
-        if let remote = URL(string: filename),
+        if folders.kind == .book, let remote = URL(string: filename),
            let scheme = remote.scheme?.lowercased(),
            scheme == "https" || scheme == "http" {
             return remote
         }
-        guard let decoded = relativePath(forFilename: filename) else { return nil }
+        guard let decoded = relativePath(forFilename: filename, kind: folders.kind) else { return nil }
         var names = [decoded]
         if let literal = literalRelativePath(filename), literal != decoded { names.append(literal) }
         for name in names {
@@ -229,7 +348,8 @@ public enum LampBookMediaFiles {
                 read: bookFolders.read.filter(bookFolders.bookOnly.contains),
                 install: bookFolders.install,
                 anchor: bookFolders.anchor,
-                bookOnly: bookFolders.bookOnly
+                bookOnly: bookFolders.bookOnly,
+                kind: bookFolders.kind
             )
         }
     }
@@ -291,6 +411,7 @@ public enum LampBookMediaFiles {
               !Set(otherModules.map(fileSystemKey)).contains(fileSystemKey(components[1]))
         else { return nil }
         let bookFolders = folders(components[1])
+        guard !bookFolders.read.isEmpty else { return nil }
         let url = bookFolders.install.appendingPathComponent(components.dropFirst(2).joined(separator: "/"))
         return isReachedWithoutLinks(url, from: bookFolders.install, anchor: bookFolders.anchor, fileManager: fileManager)
             ? url : nil
@@ -320,31 +441,42 @@ public enum LampBookMediaFiles {
     /// included, a link. A link could have a picture shown from, or written into, a
     /// folder that is not this book's. A part that does not exist yet is no
     /// link, and is made under the real folders checked above it.
+    ///
+    /// Paths are taken apart as the file system does, at every `/`
+    /// (`fileSystemComponents`): split as `Character`s, a module ID that
+    /// begins with a combining mark joined the `/` before it, and a linked
+    /// `Media/Commentaries` above it went unchecked. Found by Codex.
     static func isReachedWithoutLinks(
         _ url: URL, from root: URL, anchor: URL? = nil, fileManager: FileManager
     ) -> Bool {
-        let rootPath = root.standardizedFileURL.path
-        let path = url.standardizedFileURL.path
-        guard path == rootPath || path.hasPrefix(rootPath + "/") else { return false }
-        var start = rootPath
+        let sameBytes = { (one: String, other: String) in one.utf8.elementsEqual(other.utf8) }
+        let rootParts = fileSystemComponents(root)
+        let parts = fileSystemComponents(url)
+        guard parts.starts(with: rootParts, by: sameBytes) else { return false }
+        var start = rootParts.count
         if let anchor {
-            let anchorPath = anchor.standardizedFileURL.path
-            guard rootPath == anchorPath || rootPath.hasPrefix(anchorPath + "/") else { return false }
-            start = anchorPath
+            let anchorParts = fileSystemComponents(anchor)
+            guard rootParts.starts(with: anchorParts, by: sameBytes) else { return false }
+            start = anchorParts.count
         }
-        func isLink(_ path: String) -> Bool {
-            (try? fileManager.attributesOfItem(atPath: path)[.type] as? FileAttributeType) == .typeSymbolicLink
+        // Standardizing has taken out every `.` and `..` it saw; one left
+        // would climb when the file system reads it.
+        guard !parts.dropFirst(start).contains(where: { $0 == "." || $0 == ".." }) else { return false }
+        func isLink(_ count: Int) -> Bool {
+            let path = "/" + parts.prefix(count).joined(separator: "/")
+            return (try? fileManager.attributesOfItem(atPath: path)[.type] as? FileAttributeType) == .typeSymbolicLink
         }
         // The anchor is the device's own folder, and may itself be reached
         // through a link — a library moved to another disk and linked back.
         // Below it, nothing may be.
-        var current = start
-        if anchor == nil, isLink(current) { return false }
-        for component in path.dropFirst(start.count).split(separator: "/") {
-            current += "/" + component
-            if isLink(current) { return false }
-        }
-        return true
+        if anchor == nil, isLink(start) { return false }
+        return !(start..<parts.count).contains { isLink($0 + 1) }
+    }
+
+    /// A file URL's path in the parts the file system reads, split at every
+    /// `/` scalar.
+    static func fileSystemComponents(_ url: URL) -> [String] {
+        url.standardizedFileURL.path.unicodeScalars.split(separator: "/").map { String(Substring($0)) }
     }
 
     /// Every regular file under a directory, by its path relative to it.
