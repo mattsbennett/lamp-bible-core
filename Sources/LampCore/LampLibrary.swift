@@ -1670,6 +1670,51 @@ public actor LampLibrary {
         }
     }
 
+    /// A commentary's front matter and media, read through the library's
+    /// own database queue, for an app that holds no `Database` of its own.
+    /// Each answers as the reader of the same name does
+    /// (`LampCommentaryReader`), and as none for a module that isn't an
+    /// installed commentary.
+    public func commentaryFrontMatterBooks(moduleID: String) throws -> [Int] {
+        try readCommentary(moduleID: moduleID, otherwise: []) { db, module in
+            try LampCommentaryReader.frontMatterBooks(in: db, module: module)
+        }
+    }
+
+    public func commentaryFrontMatterSections(moduleID: String, bookNumber: Int) throws -> [LampCommentaryFrontMatterSection] {
+        try readCommentary(moduleID: moduleID, otherwise: []) { db, module in
+            try LampCommentaryReader.frontMatterSections(in: db, module: module, bookNumber: bookNumber)
+        }
+    }
+
+    public func commentaryFrontMatterSection(moduleID: String, bookNumber: Int, sectionID: String) throws -> LampCommentaryFrontMatterPage? {
+        try readCommentary(moduleID: moduleID, otherwise: nil) { db, module in
+            try LampCommentaryReader.frontMatterSection(in: db, module: module, bookNumber: bookNumber, sectionID: sectionID)
+        }
+    }
+
+    /// A commentary's media: one volume's with `bookNumber`, the whole
+    /// series' with nil.
+    public func commentaryMedia(moduleID: String, bookNumber: Int? = nil) throws -> [LampBookMedia] {
+        try readCommentary(moduleID: moduleID, otherwise: []) { db, module in
+            try LampCommentaryReader.media(in: db, module: module, bookNumber: bookNumber)
+        }
+    }
+
+    /// Reads the installed commentary `moduleID` (compared by its bytes, as
+    /// the library keys modules), or gives `otherwise` when none is.
+    private func readCommentary<T>(
+        moduleID: String,
+        otherwise: T,
+        _ read: (Database, LampCommentaryReader.Module) throws -> T
+    ) throws -> T {
+        guard let installed = try installedModules().first(where: {
+            $0.kind == .commentary && $0.id.utf8.elementsEqual(moduleID.utf8)
+        }) else { return otherwise }
+        let module = LampCommentaryReader.Module(id: installed.id, name: installed.name, abbreviation: installed.abbreviation)
+        return try openDatabase(moduleID: installed.id).read { db in try read(db, module) }
+    }
+
     public func readingPlans() throws -> [LampReadingPlan] {
         let modules = try installedModules().filter { $0.kind == .plan }
         return try modules.compactMap { module in

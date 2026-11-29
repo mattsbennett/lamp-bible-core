@@ -217,6 +217,62 @@ struct LampCommentaryReaderTests {
         #expect(units.contains { $0.declaredID != nil })
     }
 
+    /// The library's front-matter and media reads give what the reader
+    /// gives from the module's own file, and none for a module that isn't
+    /// an installed commentary.
+    @Test func theLibraryGivesTheFrontMatterAndMedia() async throws {
+        let fixture = try Fixture()
+        let example = try Self.schemaExample("commentary_rich_example.json")
+        let archive = try fixture.archive(example)
+        let library = LampLibrary(rootURL: fixture.root.appendingPathComponent("Library"))
+        let installed = try await library.install(from: archive)
+        let moduleID = installed.id
+        let books = try await library.commentaryFrontMatterBooks(moduleID: moduleID)
+        #expect(!books.isEmpty)
+        let book = try #require(books.first)
+        let sections = try await library.commentaryFrontMatterSections(moduleID: moduleID, bookNumber: book)
+        #expect(!sections.isEmpty)
+        let first = try #require(sections.first)
+        let page = try await library.commentaryFrontMatterSection(moduleID: moduleID, bookNumber: book, sectionID: first.sectionID)
+        #expect(page?.section == first)
+        #expect(page?.blocks.isEmpty == false)
+        let media = try await library.commentaryMedia(moduleID: moduleID)
+        #expect(!media.isEmpty)
+        #expect(try await library.commentaryMedia(moduleID: moduleID, bookNumber: book) == media)
+
+        let queue = try fixture.database(example)
+        let direct = try await queue.read { db -> ([Int], [LampCommentaryFrontMatterSection], [LampBookMedia]) in
+            let module = LampCommentaryReader.Module(id: moduleID, name: installed.name, abbreviation: installed.abbreviation)
+            return (
+                try LampCommentaryReader.frontMatterBooks(in: db, module: module),
+                try LampCommentaryReader.frontMatterSections(in: db, module: module, bookNumber: book),
+                try LampCommentaryReader.media(in: db, module: module)
+            )
+        }
+        #expect(direct.0 == books)
+        #expect(direct.1 == sections)
+        #expect(direct.2 == media)
+
+        #expect(try await library.commentaryFrontMatterBooks(moduleID: "NOT_INSTALLED").isEmpty)
+        #expect(try await library.commentaryMedia(moduleID: "NOT_INSTALLED").isEmpty)
+        #expect(try await library.commentaryFrontMatterSection(moduleID: moduleID, bookNumber: book, sectionID: "no-such") == nil)
+    }
+
+    /// A unit's notes are numbered in the order its row stores them, from
+    /// 1, as the markers in its blocks show them.
+    @Test func aUnitsNotesAreNumberedInTheirOrder() {
+        let unit = LampCommentaryUnit(
+            unitID: "u", moduleID: "M", moduleName: "M", bookNumber: 43, chapterNumber: 1,
+            startReference: 43001001, endReference: nil, unitType: "verse", level: 3, orderIndex: 0,
+            footnotesJSON: #"[{"id":"b","content":{"text":"Two"}},{"id":"a","content":{"text":"One"}},{"id":"b","content":{"text":"Again"}}]"#
+        )
+        #expect(unit.footnoteNumbers == ["b": 1, "a": 2])
+        #expect(LampCommentaryUnit(
+            unitID: "v", moduleID: "M", moduleName: "M", bookNumber: 43, chapterNumber: 1,
+            startReference: 43001001, endReference: nil, unitType: "verse", level: 3, orderIndex: 0
+        ).footnoteNumbers.isEmpty)
+    }
+
     // MARK: What stands above a page
 
     /// A subsection starting a chapter after its section: the later page

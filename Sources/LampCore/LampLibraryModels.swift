@@ -746,6 +746,18 @@ public struct LampCommentaryUnit: Identifiable, Equatable, Sendable {
         LampCommentaryStoredBody.notes(footnotesJSON: footnotesJSON)
     }
 
+    /// What each note's marker shows, for `LampBookTextResolver.resolve`'s
+    /// `footnoteNumbers` when drawing the unit's blocks: its notes numbered
+    /// from 1 in the order the row stores them, an id given twice keeping
+    /// its first number. Both readers number a unit's notes this way.
+    public var footnoteNumbers: [String: Int] {
+        var numbers: [String: Int] = [:]
+        for note in notes where numbers[note.id] == nil {
+            numbers[note.id] = numbers.count + 1
+        }
+        return numbers
+    }
+
     public init(
         unitID: String,
         moduleID: String,
