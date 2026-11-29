@@ -53,9 +53,13 @@ first to Lamp's own type.
   body only. **`scale`** is a frame's title size over its prose, clamped to
   1…2.5, in frames only.
 - **The defaults are today's look exactly.** No type, an empty type and the
-  defaults written out draw the same pixels, held by a render test over
-  every layout and a composed slide. Tracking is applied only where it
-  isn't zero.
+  defaults written out set every block alike, held as values over every
+  layout and a composed slide: each role's type, each block's setting at
+  every weight and place, a frame's scale, sizes and widest word. Tracking
+  is applied only where it isn't zero. Nine slides with no type were once
+  drawn pixel-identical to c6d9a7b's; a pixel test was dropped, as the
+  second build machine's text drawing varied between early and late
+  renders in one run.
 - **Measured as drawn.** The text measure takes a weight, an emphasis
   weight, tracking and small capitals, and a frame's width check measures
   each block in its role's type, in the case it is shown in. A citation is

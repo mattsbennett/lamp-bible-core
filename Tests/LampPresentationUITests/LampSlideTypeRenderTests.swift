@@ -93,33 +93,107 @@ struct LampSlideTypeRenderTests {
     ]
 
     /// No type, an empty one, a slide theme that gives nothing, and the
-    /// defaults written out all draw today's slide: titles bold (a statement
-    /// heavy, a word medium), subtitles and passages regular, citations
-    /// medium, emphasis bold, lines 0.12 of the size apart.
+    /// defaults written out all set every block as today: the same type
+    /// for every role, the same setting for every block at every weight and
+    /// in every place, the same frame scale, sizes and widest word, and on
+    /// a slide's own theme that gives nothing, the deck's own colours.
+    ///
+    /// Checked as values, not pixels: `ImageRenderer`'s text, on the second
+    /// build machine under the full parallel suite, drew differently
+    /// between a run's early and late renders of identical input, so a
+    /// pixel comparison failed on a different slide each run (2026-11-28).
+    /// Once, against c6d9a7b's own drawing, nine slides with no type were
+    /// pixel-identical to it here.
     @Test(arguments: layoutSlides.indices)
-    func theDefaultsDrawExactlyWhatLampDrewBefore(index: Int) throws {
+    func theDefaultsSetEveryBlockAsBefore(index: Int) throws {
         let slide = Self.layoutSlides[index]
-        let none = try pixels(slide)
-        #expect(try pixels(slide, theme: Self.typed(.init())) == none)
-        #expect(try pixels(slide, theme: Self.typed(.init(heading: .init(), body: .init(), citation: .init()))) == none)
-        var themed = slide
-        themed.theme = .init()
-        #expect(try pixels(themed) == none)
-        themed.theme = .init(type: .init())
-        #expect(try pixels(themed) == none)
         let written = LampPresentationTypeTokens(
             heading: .init(textCase: "none", tracking: 0),
             body: .init(weight: "regular", leading: 0.12),
             citation: .init(weight: "medium", textCase: "none", tracking: 0)
         )
-        #expect(try pixels(slide, theme: Self.typed(written)) == none)
-        // A frame's title is bold, and 1.6 times its prose.
-        if slide.composition != nil {
-            var framed = written
-            framed.heading?.weight = "bold"
-            framed.scale = 1.6
-            #expect(try pixels(slide, theme: Self.typed(framed)) == none)
+        var framed = written
+        framed.heading?.weight = "bold"
+        framed.scale = 1.6
+        func themed(_ theme: LampPresentationSlideTheme) -> LampPresentationSlide {
+            var copy = slide
+            copy.theme = theme
+            return copy
         }
+        let variants: [(String, LampPresentationSlide, LampPresentationTheme)] = [
+            ("an empty type", slide, Self.typed(.init())),
+            ("empty roles", slide, Self.typed(.init(heading: .init(), body: .init(), citation: .init()))),
+            ("an empty slide theme", themed(.init()), .lampDark),
+            ("a slide theme of empty type", themed(.init(type: .init())), .lampDark),
+            ("the defaults written", slide, Self.typed(written)),
+        ] + (slide.composition == nil ? [] : [("a frame's defaults written", {
+            // On each frame: a theme's bold heading would also set a
+            // statement's heavy one bold.
+            var copy = slide
+            for index in copy.composition?.frames.indices ?? 0..<0 { copy.composition?.frames[index].type = framed }
+            return copy
+        }(), Self.typed(written))])
+
+        /// Everything that sets the slide's words, as values: each block at
+        /// each weight and place the canvas sets it in, and each framed
+        /// block as its frame sets it.
+        struct Setting: Equatable {
+            var blocks: [LampTypeSetting]
+            var framed: [LampTypeSetting]
+            var scales: [Double]
+            var sizes: [[Double]]
+            var widest: [Double]
+        }
+        func setting(_ slide: LampPresentationSlide, _ theme: LampPresentationTheme) -> Setting {
+            let canvas = LampPresentationSlideCanvas(slide: slide, style: .init(theme: theme, aspectRatio: .widescreen))
+            // The places the layouts set a block in, and at what weight: a
+            // title bold, or heavy as a statement; a word medium; a column's
+            // heading bold; a citation medium; any other passage regular.
+            let places: [(LampTypeSetting.Role, Font.Weight)] = [
+                (.kind, .regular), (.kind, .medium), (.kind, .bold), (.kind, .heavy),
+                (.exempt, .medium), (.role(.heading), .bold),
+            ]
+            let blocks = slide.blocks.flatMap { block -> [LampTypeSetting] in
+                places.compactMap { place, weight in
+                    let role = LampPresentationTypeRole(block.kind)
+                    // A passage is set regular, a citation medium, a heading
+                    // at its place's weight.
+                    if case .kind = place, role == .body, weight != .regular { return nil }
+                    if case .kind = place, role == .citation, weight != .medium { return nil }
+                    return LampTypeSetting(block, weight: weight, as: place, in: canvas.type)
+                }
+            }
+            let placed = slide.composedPlan?.frames ?? []
+            return Setting(
+                blocks: blocks,
+                framed: placed.flatMap { frame in
+                    frame.blocks.map { block in
+                        LampTypeSetting(
+                            block, weight: LampPresentationSlideCanvas.framedWeight(of: block.kind),
+                            as: frame.isWord(block) ? .exempt : .kind,
+                            in: LampPresentationSlideCanvas.type(of: frame, theme: canvas.style.theme)
+                        )
+                    }
+                },
+                scales: placed.map { LampPresentationSlideCanvas.type(of: $0, theme: canvas.style.theme).scale },
+                sizes: placed.map { LampPresentationSlideCanvas.sizes(for: $0, across: 800, theme: canvas.style.theme) },
+                widest: placed.map { LampPresentationSlideCanvas.widestWord(of: $0, at: 48, theme: canvas.style.theme) }
+            )
+        }
+        let today = setting(slide, .lampDark)
+        for (name, variant, theme) in variants {
+            #expect(setting(variant, theme) == today, "\(name)")
+        }
+        // Nothing given is Lamp's own type, exactly.
+        for (variant, theme) in [(slide, Self.typed(.init())), (themed(.init()), LampPresentationTheme.lampDark)] {
+            #expect(LampPresentationSlideCanvas(slide: variant, style: .init(theme: theme, aspectRatio: .widescreen)).type == .standard)
+        }
+        // A slide theme that gives nothing draws the deck's own colours.
+        let deck = LampPresentationTheme.lampDark
+        let ink = try #require(themed(.init()).groundInk(over: deck))
+        #expect(ink.text == deck.foregroundColor && ink.accent == deck.accentColor)
+        #expect(themed(.init()).readingTheme(over: deck) == deck)
+        #expect(themed(.init()).readingPreference == nil)
     }
 
     /// With no type, every block is set as Lamp set it before type could
