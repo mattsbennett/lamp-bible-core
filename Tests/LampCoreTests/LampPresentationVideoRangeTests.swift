@@ -110,8 +110,8 @@ struct LampPresentationVideoRangeTests {
         let luminance = LampPresentationColor(red: grey, green: grey, blue: grey).luminance
         #expect(abs(LampPresentationVideoRange.grey(ofLuminance: luminance) - grey) < 0.000_1)
         let range = LampPresentationVideoRange.measured(darkest: luminance, lightest: luminance, bytes: 5)
-        #expect(abs((range.low ?? 0) - (grey - LampPresentationVideoRange.greyStep)) < 0.002)
-        #expect(abs((range.high ?? 0) - (grey + LampPresentationVideoRange.greyStep)) < 0.002)
+        #expect(abs((range.low ?? 0) - (grey - 1.0 / 18)) < 0.002)
+        #expect(abs((range.high ?? 0) - (grey + 1.0 / 18)) < 0.002)
         #expect(LampPresentationVideoRange.measured(darkest: 0, lightest: 1, bytes: 5).greys == 0...1)
     }
 }

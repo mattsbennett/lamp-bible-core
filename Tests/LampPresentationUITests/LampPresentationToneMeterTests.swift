@@ -54,8 +54,9 @@ struct LampPresentationToneMeterTests {
         // The corner's spot, which a slide-shaped crop would cut, is held;
         // and the range is the cells' own, widened a step and no more.
         #expect(darkest < 0.2)
-        #expect(abs(greys.lowerBound - (darkest - LampPresentationVideoRange.greyStep)) < 0.002)
-        #expect(abs(greys.upperBound - (lightest + LampPresentationVideoRange.greyStep)) < 0.002)
+        // One of the eighteen steps from black to white each way.
+        #expect(abs(greys.lowerBound - (darkest - 1.0 / 18)) < 0.002)
+        #expect(abs(greys.upperBound - (lightest + 1.0 / 18)) < 0.002)
         #expect(LampPresentationToneMeter().range(bytes: 1) == nil)
     }
 }
