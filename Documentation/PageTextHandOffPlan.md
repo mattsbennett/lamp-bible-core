@@ -253,3 +253,42 @@ Codex round 2, against item 2. Fixed:
 typed into the page and at once did one of: switch tab, switch to
 Markdown, Done, close the window, quit. Each time the text reached its own
 document and was saved, and the other tab was untouched.
+
+**Final review, round 1**, over items 1 to 5 together. Fixed in `35deadf`:
+
+- **P1.** A switch to Markdown waited only on the page in front. A page of
+  the same document still being let go landed after Markdown typing, and
+  was refused. The switch now waits on every page's text.
+- **P1.** A release read given up on still delivered when it answered,
+  over the document's next page, which had loaded without it. It now
+  delivers nothing, and its page is torn down.
+- Closing a tab read the page in front before the pages being let go;
+  now it reads them after.
+- Done ran its close after its editor had gone another way.
+- A read of the page in front had no deadline, so a hung page could hold
+  Done, a save or quitting.
+
+**Round 2.** Fixed in the next commit:
+
+- **P1.** A page let go while the page in front was read was not waited
+  on again before the step.
+- **P1.** A read of the page in front given up on still delivered late.
+- A page reloading while it waited dropped its queued text.
+- An earlier surface request's read could satisfy a later one for the
+  same mode.
+- The writing's own page shared a key with a workspace file named
+  `draft.md`.
+
+Left:
+
+- **A mode switch asked for on one tab applies after the writer picks
+  another meanwhile.** The view mode is one setting for all tabs, so this
+  keeps both of the writer's choices, and no text is lost.
+- **Done can act on a writing chosen in the list** if its read answers in
+  the moment between the list changing and the old editor's
+  `onDisappear`. It needs a click on the list within that frame-long gap.
+- **A release read that never answers** keeps its page and editor in memory
+  until WebKit lets go of the completion. It needs a web process that
+  neither answers nor dies; the page is torn down, and nothing waits on it
+  after two seconds.
+
