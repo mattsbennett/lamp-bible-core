@@ -58,3 +58,5 @@ of the writing editor performance pass (`../WritingEditorPerformancePlan.md`).
 moment as the slides record and was renumbered 0063.
 0029 and 0062 come out of the rich modules plan (`../RichModulesPlan.md`):
 0029 the plan's decision, 0062 its step 4, commentary 2.3.
+0067 comes out of the writing page text hand-off plan of 2026-11-28
+(`../PageTextHandOffPlan.md`).
