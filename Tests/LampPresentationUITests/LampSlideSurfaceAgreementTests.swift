@@ -380,9 +380,6 @@ struct LampSlideSurfaceAgreementTests {
         "calm titleAndBody step 0 slide-ink | credit -/credit",
         "calm titleAndBody step 0 slide-ink | highlight -/body",
         "calm titleAndBody step 0 slide-ink | words -/body",
-        "engraved creditUnderPlate plate-frame-dark | credit -/credit",
-        "half creditUnderPlate plate-frame-dark | credit -/credit",
-        "white creditUnderPlate plate-frame-dark | credit -/credit",
     ]
 
     @Test(arguments: cases)

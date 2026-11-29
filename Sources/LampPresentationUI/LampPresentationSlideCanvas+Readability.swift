@@ -38,6 +38,8 @@ extension LampPresentationSlideCanvas {
         var rect: CGRect
         var strength: Double
         var color: Color
+        /// `color` as `#RRGGBB`, for judging what lies under it.
+        var colorHex: String
         var radius: CGFloat
         /// Faded out at its edge, as a shade is; a plate's edge is sharp.
         var soft: Bool
@@ -189,12 +191,42 @@ extension LampPresentationSlideCanvas {
             )
         }
         if !credit.isEmpty {
-            looks.append(look(
+            var creditLook = look(
                 name: nil, frame: nil, parts: credit, frameRect: nil, in: proxy.size, unit: unit, backdrop: backdrop,
                 accented: accented
-            ))
+            )
+            creditLook = underFrames(creditLook, parts: credit, frames: looks, in: proxy.size, backdrop: backdrop)
+            looks.append(creditLook)
         }
         return looks
+    }
+
+    /// The credit of the picture behind, where a frame's cover lies under
+    /// it: judged on that cover, as a rule is (record 0068), not on the bare
+    /// picture its own treatment read, in the best of its own ink and the
+    /// theme's grounds; and, held wholly within the frame's cover, with no
+    /// cover of its own laid over that one.
+    private func underFrames(
+        _ credit: FrameLook, parts: [Part], frames: [FrameLook], in size: CGSize, backdrop: URL?
+    ) -> FrameLook {
+        guard let backdrop, let treatment = credit.treatment, let rect = Self.union(parts.map(\.rect)) else { return credit }
+        let under = frames.compactMap(\.cover).filter { $0.isShown && $0.strength > 0 && $0.covered.intersects(rect) }
+        guard !under.isEmpty else { return credit }
+        let regions = sampled([Self.fraction(rect, of: size)], over: backdrop, in: size)
+        let held = under.contains { $0.covered.insetBy(dx: -0.5, dy: -0.5).contains(rect) }
+        var surfaces = under.map { LampSlideSurface(regions: regions, scrim: $0.colorHex, opacity: $0.strength) }
+        if !held { surfaces.append(LampSlideSurface(regions: regions, scrim: treatment.scrim, opacity: treatment.drawnOpacity)) }
+        let judged = judge(
+            .credit, frame: nil, blockID: parts.first?.blockID, rect: rect, on: surfaces,
+            candidates: [treatment.text, readingTheme.foregroundColor, readingTheme.backgroundColor],
+            target: LampPresentationBackdrop.targetContrast, isShown: parts.contains(where: \.isShown),
+            picture: LampPresentationAssetImageCache.backdrop(at: backdrop, aspectRatio: style.aspectRatio, look: backdropLook)
+        )
+        var look = credit
+        look.ink?.text = Color(lampDeckHex: judged.ink) ?? foreground
+        if held { look.cover = nil }
+        look.marks = look.marks.filter { $0.kind != .credit } + [judged]
+        return look
     }
 
     /// How one frame's words are drawn: over the picture, by what lies
@@ -259,6 +291,7 @@ extension LampPresentationSlideCanvas {
                 rect: rect,
                 strength: strength,
                 color: Color(lampDeckHex: treatment.scrim) ?? background,
+                colorHex: treatment.scrim,
                 radius: Self.radius(of: backing, unit: unit),
                 soft: form != .plate,
                 blurs: strength < 1 || form != .plate,
@@ -399,6 +432,7 @@ extension LampPresentationSlideCanvas {
                     rect: rect,
                     strength: settled?.plateOpacity ?? 1,
                     color: Color(lampDeckHex: plate) ?? background,
+                    colorHex: plate,
                     radius: Self.radius(of: backing, unit: unit),
                     soft: false,
                     blurs: false,
