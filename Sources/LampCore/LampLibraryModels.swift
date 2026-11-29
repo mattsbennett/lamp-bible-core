@@ -747,10 +747,10 @@ public struct LampCommentaryUnit: Identifiable, Equatable, Sendable {
     }
 
     /// The line a commentary panel draws at the head of the unit's row:
-    /// its title where it has one, otherwise, for a verse note, its verses,
-    /// `v. 5` or `vv. 5–7`, or `vv. 21:1–22:1` across a chapter, a suffix
-    /// after the first verse; nil for an
-    /// untitled section or pericope. Both readers label a row this way.
+    /// its title where it has one, otherwise its verses, whatever kind of
+    /// unit it is, `v. 5` or `vv. 5–7`, or `vv. 21:1–22:1` across a
+    /// chapter, a suffix after the first verse. Both readers label a row
+    /// this way.
     public var verseLabel: String? {
         Self.verseLabel(
             title: title, unitType: unitType, startReference: startReference,
@@ -759,12 +759,12 @@ public struct LampCommentaryUnit: Identifiable, Equatable, Sendable {
     }
 
     /// The same label from a unit's stored fields, for a reader that holds
-    /// a row rather than a `LampCommentaryUnit`.
+    /// a row rather than a `LampCommentaryUnit`. `unitType` is kept for
+    /// callers; every kind of unit is labelled alike.
     public static func verseLabel(
         title: String?, unitType: String, startReference: Int, endReference: Int?, suffix: String?
     ) -> String? {
         if let title, !title.isEmpty { return title }
-        guard unitType == "verse" else { return nil }
         let start = startReference % 1000
         let suffix = suffix ?? ""
         guard let endReference, endReference != startReference else { return "v. \(start)\(suffix)" }

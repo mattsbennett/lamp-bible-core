@@ -1701,6 +1701,23 @@ public actor LampLibrary {
         }
     }
 
+    /// Where a commentary link opens, as `LampCommentaryReader.resolve`
+    /// answers it, read through the library's own queue from the commentary
+    /// the link names; nil for a link to no installed commentary, or no
+    /// commentary place at all.
+    public func resolveCommentaryLink(_ link: LampApplicationLink) throws -> LampCommentaryReader.LinkDestination? {
+        let moduleID: String
+        switch link {
+        case .commentaryPassage(let id, _, _, _, _, _), .commentaryFrontMatter(let id, _, _, _):
+            moduleID = id
+        default:
+            return nil
+        }
+        return try readCommentary(moduleID: moduleID, otherwise: nil) { db, _ in
+            try LampCommentaryReader.resolve(link, in: db)
+        }
+    }
+
     /// Reads the installed commentary `moduleID` (compared by its bytes, as
     /// the library keys modules), or gives `otherwise` when none is.
     private func readCommentary<T>(
