@@ -248,3 +248,26 @@ Left:
   writes LF; it needs a CRLF document with the phrase repeated.
 - **A flash already drawn** lasts its 1.4 s if the page is handed to another
   tab meanwhile.
+
+Round 5. No P0 or P1. Fixed:
+
+- **Drawing a code span as a tab's link** still asked the disk about the
+  path. Folder and file are said, not looked up.
+- **An agent's own label that happens to read as a tab's name**
+  (`[Conclusion](conclusion.md#L8)`) was taken for Lamp's and not searched
+  for. A label Lamp draws now carries a mark saying so; the click goes by
+  the mark, not the words.
+- **`.//Volumes/…`** became an absolute path; **an encoded en dash in
+  `:134–136`** was missed; **a scheme with dots** (`com.example.notes://`)
+  was taken for a file.
+
+Left:
+
+- **A Markdown reference definition** (`[unused]: https://…`) or a
+  reference-style link in the document stops the page placing a revealed
+  place, as it stops review marks: TipTap drops or rewrites them, and the
+  trace refuses a text it cannot account for. The tab still opens. Lamp's
+  own editors write inline links, and a visual edit rewrites a reference
+  link as one.
+- **Two chat clicks during one slow page read** can leave the first link's
+  tab showing: the second sees the first's switch as the writer's.

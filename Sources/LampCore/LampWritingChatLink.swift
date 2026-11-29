@@ -57,11 +57,15 @@ public enum LampWritingChatLink {
                !text[..<colon].contains("/"), !text[..<colon].contains(".") {
                 return nil
             }
-            // `//host/…` names a host, not a path on this machine.
+            // `//host/…` names a host, not a path on this machine, and
+            // `com.example.notes://…` is a scheme with dots in it.
             guard !text.hasPrefix("//") else { return nil }
+            if let scheme = text.range(of: "://"), !text[..<scheme.lowerBound].contains("/") { return nil }
             path = text
         }
 
+        // An en dash in a range arrives encoded: `:134%E2%80%93136`.
+        path = path.replacingOccurrences(of: "%E2%80%93", with: "–", options: .caseInsensitive)
         var suffixLines: ClosedRange<Int>?
         if let range = path.range(of: #":(\d+)(?:[-–:](\d+))?$"#, options: .regularExpression) {
             let numbers = path[range].dropFirst()
@@ -76,7 +80,10 @@ public enum LampWritingChatLink {
         }
         // Decoded once its lines are off it, and `./` is the workspace itself.
         path = path.removingPercentEncoding ?? path
+        let wasRelative = !path.hasPrefix("/")
         while path.hasPrefix("./") { path.removeFirst(2) }
+        // `.//Volumes/…` is still relative.
+        if wasRelative, path.hasPrefix("/") { return nil }
         guard !path.isEmpty else { return nil }
         return Target(path: path, lines: fragmentLines ?? suffixLines)
     }
