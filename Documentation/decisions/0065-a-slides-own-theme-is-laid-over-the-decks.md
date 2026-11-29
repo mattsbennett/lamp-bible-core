@@ -80,6 +80,14 @@ A slide may carry a `theme`: a new, wholly optional shape with
 - **The theme's `id` is the deck's.** A slide's theme has no id, and
   switching the deck's theme in Studio leaves each slide's own as written.
 
+- **Left, an edge case: a slide's own words' colour on a laid-out slide
+  over a picture** is accepted at the strongest band cover the slide draws
+  (`LampPresentationBackdrop.treatment`, where an author's ink is judged).
+  An ink that reads at no cover and at full cover alike, such as a mid-grey
+  `#757575`, can fall to about 1.2:1 in the half-strength fade of a
+  neighbouring band. It takes a contrived mid-grey, and judging each band's
+  fade costs real work. Raised by Codex as a P2 in its third round.
+
 ## Rejected
 
 - **A whole `LampPresentationTheme` on the slide:** it requires an id and

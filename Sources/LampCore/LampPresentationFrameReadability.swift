@@ -265,17 +265,27 @@ extension LampPresentationFrame {
         }
         let contrast = LampPresentationColor.contrast(color, groundColor)
         guard contrast >= LampPresentationBackdrop.targetContrast else { return (lamp, false) }
-        func kept(_ hex: String) -> String {
-            let reads = LampPresentationColor(hex: hex).map {
+        func reads(_ hex: String?) -> Bool {
+            hex.flatMap(LampPresentationColor.init(hex:)).map {
                 LampPresentationColor.contrast($0, groundColor) >= LampPresentationBackdrop.accentContrast
             } ?? false
-            return reads ? hex : named
+        }
+        // The theme's colour where it reads, else Lamp's own for that role
+        // where Lamp found one that does (a slide's falls back to the
+        // deck's, record 0065), else the frame's ink. Lamp's own is only
+        // its words' colour where nothing of the role read, which leaves
+        // the frame's ink.
+        func kept(_ hex: String, lamp other: String?) -> String {
+            let found = other == lamp.text ? nil : other
+            return [hex, found].compactMap { $0 }.first(where: reads) ?? named
         }
         return (
             LampPresentationInk(
                 text: named,
-                accent: kept(theme.accentColor),
-                highlights: (theme.highlights ?? [:]).mapValues(kept),
+                accent: kept(theme.accentColor, lamp: lamp.accent),
+                highlights: Dictionary(uniqueKeysWithValues: (theme.highlights ?? [:]).map { name, hex in
+                    (name, kept(hex, lamp: lamp.highlights[name]))
+                }),
                 contrast: contrast
             ),
             true

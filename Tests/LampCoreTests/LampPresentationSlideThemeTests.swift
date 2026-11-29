@@ -117,6 +117,31 @@ struct LampPresentationSlideThemeTests {
         #expect(LampPresentationSlide(layout: .title, theme: .init(foregroundColor: "blue")).readingPreference == nil)
     }
 
+    /// A frame's own ink keeps the slide's accent and highlights where they
+    /// read, and the deck's of the same role where the slide's don't, as
+    /// the slide's words do; the frame's ink only where neither reads
+    /// (Codex, round 3).
+    @Test func aFramesInkKeepsTheDecksAccentWhereTheSlidesIsFaint() throws {
+        var deck = LampPresentationTheme.linen
+        deck.highlights = ["grace": "#1F5FA8", "law": "#FBFBFB"]
+        let slide = LampPresentationSlide(
+            layout: .titleAndBody, backgroundColor: "#FFFFFF",
+            theme: .init(accentColor: "#FAFAFA", highlights: ["grace": "#FEFEFE", "faith": "#2E6B3A", "law": "#FCFCFC"])
+        )
+        let frame = LampPresentationFrame(name: "f", x: 0, y: 0, width: 0.5, height: 0.5, ink: "#111111")
+        let drawn = slide.drawnTheme(over: deck)
+        let chosen = try #require(frame.ink(on: "#FFFFFF", theme: drawn, lamp: slide.groundInk(over: deck, on: "#FFFFFF")))
+        #expect(chosen.usedPreferred && chosen.ink.text == "#111111")
+        #expect(chosen.ink.accent == deck.accentColor)
+        #expect(chosen.ink.highlights == ["grace": "#1F5FA8", "faith": "#2E6B3A", "law": "#111111"])
+        // A slide with no theme of its own keeps the frame's ink where its
+        // theme's colour doesn't read, as before.
+        var faint = deck
+        faint.accentColor = "#FAFAFA"
+        let plain = try #require(frame.ink(on: "#FFFFFF", theme: faint, lamp: LampPresentationSlide(layout: .title).groundInk(over: faint, on: "#FFFFFF")))
+        #expect(plain.ink.accent == "#111111")
+    }
+
     /// A frame's ink or backing colour may name what the slide's theme
     /// gives, which is drawn, and isn't warned of as unknown; its ink's
     /// grounds stay the deck's two.

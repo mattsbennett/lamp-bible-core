@@ -204,7 +204,7 @@ extension LampPresentationSlideCanvas {
             // A video's frames are not known ahead, so the words are set to
             // read over anything one shows.
             overAnything: overAnything,
-            preferred: frame?.readabilityPreference(theme: style.theme) ?? slide.readingPreference
+            preferred: preference(for: frame)
         ) else {
             return plainLook(name: name, frame: frame, parts: parts, frameRect: frameRect, in: size, unit: unit)
         }
@@ -273,6 +273,17 @@ extension LampPresentationSlideCanvas {
                 )
             }
         )
+    }
+
+    /// What is asked of a frame's words over a picture: the frame's own
+    /// ink, backing colour, form and floor, and, where the frame names no
+    /// ink, the slide's own words' colour in its place (record 0065), as
+    /// its words are drawn on a plain ground. The credit, in no frame,
+    /// asks the slide's alone.
+    func preference(for frame: LampPresentationFrame?) -> LampPresentationBackdrop.Preference? {
+        guard var asked = frame?.readabilityPreference(theme: style.theme) else { return slide.readingPreference }
+        if asked.ink == nil { asked.ink = slide.readingPreference?.ink }
+        return asked
     }
 
     /// A frame's words on the slide's plain ground, where there is no

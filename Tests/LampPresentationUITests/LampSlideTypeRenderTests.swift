@@ -340,6 +340,25 @@ struct LampSlideTypeRenderTests {
         #expect(LampPresentationColor.contrast(ink, scrim) >= LampPresentationBackdrop.targetContrast)
     }
 
+    /// Over a picture, a frame that names no ink takes the slide's own
+    /// words' colour where it reads, as on a plain ground; one that names
+    /// an ink keeps it; and neither is said to be overruled (Codex, round 3).
+    @Test func overAPictureAFrameWithNoInkTakesTheSlidesColour() throws {
+        func slide(ink: String?) -> LampPresentationSlide {
+            .init(layout: .titleAndBody, blocks: [
+                .init(kind: .image, assetPath: "Assets/p.png", altText: "Night", placement: .background),
+                .init(kind: .title, text: "Grace", frame: "f"),
+            ], composition: .init(frames: [.init(name: "f", x: 0.1, y: 0.1, width: 0.6, height: 0.4, ink: ink)]),
+            theme: .init(foregroundColor: "#FDE68A"))
+        }
+        let picture = try solid("#101010")
+        let plain = try #require(try drawn(slide(ink: nil), picture: picture).frames.first)
+        #expect(plain.text == "#FDE68A")
+        #expect(!plain.wasOverruled)
+        let named = try #require(try drawn(slide(ink: "#FFFFFF"), picture: picture).frames.first)
+        #expect(named.text == "#FFFFFF" && !named.wasOverruled)
+    }
+
     /// A frame with no ink of its own, or one Lamp turns down, is drawn in
     /// the slide's colour where it reads, and said to be: the drawing and
     /// the report make one choice.
