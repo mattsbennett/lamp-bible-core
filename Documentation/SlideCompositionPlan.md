@@ -176,6 +176,39 @@ replanned them; the claims below were checked against the code.
      composited, as words over an overlapping frame's plate would, or
      item 8.
 
+## Item 5 at build level (Fable, 2026-11-29)
+
+**`survey_backdrop`: where an ink needs no cover, from the renderer's own
+measure.** Cut back from the first line of the plan: no busyness number (the
+renderer has none, so one would be a second measure), no grid per form (a
+form's cover follows from the need through `drawnCover`), no candidate rects
+(`render_deck` already reports a placed frame).
+- **A bound, not the 95% measure.** `treatment` forgives 5% of a region
+  (`coverage`), and words fill only part of a frame, so a rect clear at 95%
+  can hold a word rect that isn't. The survey takes each cell's worst
+  sampler cell, so clear in the survey is clear for any words inside.
+- **Core:** `LampPresentationBackdrop.survey(theme:moments:tones:)`. A grid of
+  `columns/10` by 9 (16 by 9 widescreen, 12 by 9 at 4:3), each cell 10 by 10
+  sampler cells; for each of the theme's two ink and scrim pairs, the greatest
+  `leastScrim` over its sampler cells at every moment and over the tones, and
+  up to three largest all-zero rects, `clear`. The two pairs are extracted
+  from `treatment` into one static both use.
+- **The renderer's own:** `LampPresentationSlideCanvas.survey()` builds the
+  canvas undrawn and passes its own look, reading theme, drift and tones
+  through the backdrop cache, so focus, tint, a slide's theme and
+  `videoRange` can't differ from a render.
+- **Tool `survey_backdrop`** (read-only): `deck` and `slide`; returns the
+  picture, grid, what moves, and per ink its `cover` and `clear`, with a note.
+  An agent places frames inside an ink's `clear`, then confirms with
+  `render_deck`; outside it, the frame's cells' greatest cover is the most an
+  `auto` backing will need.
+- **Tests:** a frame in a surveyed `clear` rect draws no cover (core
+  property and a render through the 0071 agreement test); a mid-grey picture
+  has nothing clear; the tool changes exactly as the canvas's backdrop does;
+  the tool names no sampler; a narrower range never raises a cover;
+  treatments are unchanged by the extraction.
+- Its own record. Built after item 6's second half, whose tones it takes.
+
 ## Items 6 and 7 at build level (Fable, 2026-11-28)
 
 **Item 6, a video's tones (record 0072; its first half built).** `videoRange: {"low", "high",
