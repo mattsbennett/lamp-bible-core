@@ -470,6 +470,14 @@ A 2.3 volume (`meta.schemaVersion: "2.3"`) is read whole: a field nothing reads 
 
 Compiled, a 2.3 volume's units carry `blocks_json` and `declared_id`, its book `media_json`, and its front matter `commentary_front_matter` with its own search index.
 
+**How a compiled volume is read.** Both apps and the agent read a commentary through core's reader (`LampCommentaryReader`), from a volume's file, a series file or a database holding several modules, every read scoped to the module asked for. A file built before 2.3 reads as having no blocks, front matter or media.
+- **A unit's body.** Its blocks take the place of the column their older reader's copy is in, a section's `introduction_json` and any other unit's `commentary_json`, and every other text column is drawn as stored. Where none of the blocks draws anything (`blocks_json` malformed, blocks a reader cannot decode or of a kind it does not know with no content, one empty paragraph), that column's copy is drawn instead.
+- **Notes.** A unit's notes are its row's `footnotes_json`, each read on its own, so one a reader cannot decode is left out and the rest kept. Their markers are numbered from 1 in the order the row stores them; an id given twice keeps its first number. A footnote span names its note by `data.footnoteId`, or by its own `id` where the data names none.
+- **Front matter.** Each book's sections are read in reading order, each naming the section it sits under by that section's `id`, and one section with its blocks, read as a book section's are. Search finds front matter only where the search asks for it, a quoted phrase within a section's title or its text, not across the two. A commentary hit, of a unit or a section, carries the link that opens it, given only where that link opens the row the hit was found in.
+- **Media.** Each volume's `media_json`; across a series, each media `id` once. The files are found on the device, under their plain names, in the folders the app keeps for that commentary (on a Mac, `Media/Commentaries/<module>/`).
+- **Links.** A target with `unit` opens the unit at `sv` that declares that id, at its `ev` where one is given. Without `unit`, it opens the unit on exactly that passage and suffix: a verse note, then a pericope, then a section, a chapter's introduction last. Where nothing matches, the passage opens in the reader, mapped into the reading translation's numbering: a verse that translation lacks opens nothing, a range keeps its end only where it is one run there, and a psalm's title (verse 0) opens verse 1 where the translation keeps no verse-0 row. A front-matter target opens its section by `{ book, section }`, or nothing where the volume has no such section. An `anchor` names a block, or a figure's child, among the blocks a reader draws of the row found, and then of the rows below it, in order.
+- **Ids** (a unit's declared id, a section's, a block's, the module's) are compared byte for byte, as they are stored: a composed and a decomposed accent are two ids. A link whose module, unit, section or suffix holds a NUL opens nothing.
+
 ---
 
 ## Commentary Series Schema
@@ -1370,6 +1378,7 @@ travel by their own sync path:
 - **Books**: `BookMedia/<module>/<path>`, landing in the app's `Media/Books/<module>/`.
 - **Devotionals**: `DevotionalMedia/<module>/<writing>/<file>`.
 - **Notes**: `NoteMedia/<module>/<verse>/<file>`.
+- **Commentaries** (2.3): each file under its plain name in the commentary's own folder, `Media/Commentaries/<module>/` in a Mac library. They have no sync path yet.
 
 In the compiled database, devotional content and notes link a file as `![caption](media/<id>)`,
 and the matching entries are in `devotional_entries.media_json` and `note_entries.media_json`.
