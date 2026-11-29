@@ -3,7 +3,7 @@
 Planned by Fable on 2026-11-28, against Mac `572072b`, core `fc0956d` and
 iOS `7c4b6fd`. The coordinator checked its code claims against main the
 same day; all held. The owner approved building it the same day.
-Decision record 0067. Built: items 1 and 2.
+Decision record 0067. Built: items 1 to 5.
 
 ## Why
 
@@ -218,3 +218,38 @@ Optional pins, which pass today, in `tiptap-editor/webkit/check.swift`:
   the view has already gone. A test could not tell the two apart.
 - The gate waits two seconds at most, so a web process that died with a
   read outstanding cannot leave a document blank.
+
+Codex round 2, against item 2. Fixed:
+
+- **P1, the last save could refuse its own copy.** On closing, the save began
+  before the page's release read came back. The read then changed the
+  writing mid-save, the save refused its older copy, and with the editor
+  gone no later save came. The way out (item 5) now saves only once the
+  page's text is in.
+- **P1, a page's key changed under it.** Keys were built from the writing's
+  ID, which changes as a writing loads, after its first page may already be
+  made. Pages are now keyed by the editor itself, fixed while it lives.
+- A page waiting on its document's last page reported ready before its
+  text went in, so a formatting command sent then was lost. It reports
+  ready once the text is in.
+- A read that never answered stayed owed after the time limit, so every
+  later visit to that document waited the full two seconds. Each read now
+  has a token that expires.
+
+**Item 3** as planned. **Items 4 and 5** as planned, with these changes:
+
+- The navigation counter is moved by choosing a tab, by a chat link, by an
+  agent deleting the open document and by a writing loading. The mode
+  switch keeps its own record of the latest choice, so a tab chosen during
+  a mode switch does not cancel the switch.
+- Done reads the page before closing, while the document can still take the
+  text. Quitting does the same, counted in `LampPendingWrites` from before
+  the read. When the editor goes some other way (its window closed, another
+  writing chosen), its last save waits on the page reads still owed.
+- The counter has no test of its own; it is an integer moved in four
+  places, checked by reading.
+
+**Checked in the running app**, an isolated copy with a test-only hook that
+typed into the page and at once did one of: switch tab, switch to
+Markdown, Done, close the window, quit. Each time the text reached its own
+document and was saved, and the other tab was untouched.
