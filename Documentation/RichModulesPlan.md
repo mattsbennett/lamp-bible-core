@@ -853,6 +853,24 @@ writes. It should build a book through core (`lamp-module build`, as
 `content_json` and `search_text` from that, and refuse a book holding a figure
 until it does. No book is in the current bundle.
 
+Done in lamp-bible-modules ebe4301 (2026-11-29). Both bundlers build each
+book with `lamp-module build` and copy each section's `content_json` and
+`search_text` from it byte for byte, rebuilding `book_sections_fts` from the
+copied text. A book whose sections differ from core's by id, parent, type,
+number, title, subtitle, depth or order is refused. Pinned to core b2edc12,
+the release bundle is unchanged (f951ca78). Building through core needs
+Python 3.11 or later (`sqlite3.Connection.deserialize`). Edges left on
+purpose there:
+- fractional numbers round-trip through Python floats, and no real book
+  holds one;
+- nesting past Foundation's JSON limit, or two books colliding on a section
+  storage id, stops the run;
+- an id whose `.lamp` name is over 255 UTF-8 bytes is skipped;
+- a `LAMP_CORE_COMMIT` pinned before 8e69210 would copy figures without
+  `content`;
+- empty tags, footnotes or media are stored as `"[]"` where core stores
+  NULL.
+
 **Translation knock-on.** Footnotes now need `link` (a translation footnote
 links to a book section). A phone build before iOS 22b59eb loses every
 footnote on a verse at one unknown annotation type; by D8 those builds are not

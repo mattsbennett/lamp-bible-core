@@ -110,10 +110,12 @@ Each item switches one kind in `bundle_all.py` to `lamp-module land`, builds
 both ways, and must be clean against the ledger; a mixed bundle is shippable
 at every step.
 
-**Working rules.** `core_module_builder.py` runs `swift build -c release` on
-the shared core checkout with no lock, from whatever its tree holds: parity
-and release builds run under `~/.claude/bin/buildlock`, from a worktree at a
-named commit, which is recorded. The modules checkout is shared: stage by
+**Working rules.** `core_module_builder.py` builds core into
+`.cache/lamp-bible-core/<commit>` at a named commit, and takes
+`~/.claude/bin/buildlock` itself for that build. The lock isn't re-entrant,
+so run `bundle_all.py` unwrapped, never inside `buildlock`. Record the commit
+a parity or release run built with. Building through core needs Python 3.11
+or later; the system Python 3.9 stops with a message saying so. The modules checkout is shared: stage by
 path. The Lean model and `coverage.json` do not model the module bundle
 ("bundle" there is sync's settings bundle); no Lean change is needed if new
 core files avoid the coverage patterns `LampSync*`, `LampShared*` and
