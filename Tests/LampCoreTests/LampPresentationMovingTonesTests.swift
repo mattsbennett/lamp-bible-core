@@ -153,5 +153,35 @@ struct LampPresentationMovingTonesTests {
         #expect(LampPresentationColor.contrast(.init(red: 0, green: 0, blue: 0), blue.under(scrim, opacity: cover))
             >= LampPresentationBackdrop.targetContrast - 0.01, "\(cover)")
     }
+
+    /// A backing whose form or floor lays a cover the words don't need is
+    /// solved over every grey, since a cover is laid (Codex): black words
+    /// over a magenta poster and loop read uncovered, the green asked for
+    /// can't read at 35%, and Lamp's own in its place must hold where it is
+    /// laid, not stay at the floor.
+    @Test func aForcedCoverIsSolvedOverEveryGrey() throws {
+        let theme = LampPresentationTheme(id: "veil", backgroundColor: "#FFFFFF", foregroundColor: "#000000", accentColor: "#000000")
+        let magenta = LampPresentationColor(red: 1, green: 0, blue: 1)
+        let range = try #require(LampPresentationVideoRange.measured(
+            darkest: magenta.luminance, lightest: magenta.luminance, bytes: 1
+        ).greys)
+        for form in [LampPresentationFrameBacking.Form.auto, .shade] {
+            let treatment = LampPresentationBackdrop.uniform(magenta).treatment(
+                for: [CGRect(x: 0, y: 0, width: 1, height: 1)], theme: theme, tones: .range(range),
+                preferred: .init(ink: "#000000", scrim: "#008A00", form: form, floor: 0.35)
+            )
+            let ink = try #require(LampPresentationColor(hex: treatment.text))
+            let scrim = try #require(LampPresentationColor(hex: treatment.scrim))
+            // Under the cover laid, every grey, as a range doesn't hold there:
+            // the backing asked for, or Lamp's own in its place.
+            let worst = (0...18).map { step -> Double in
+                let grey = Double(step) / 18
+                let frame = LampPresentationColor(red: grey, green: grey, blue: grey)
+                return LampPresentationColor.contrast(ink, frame.under(scrim, opacity: treatment.drawnOpacity))
+            }.min() ?? 0
+            #expect(treatment.drawnOpacity > 0 && worst >= LampPresentationBackdrop.targetContrast - 0.01,
+                    "\(form) \(treatment.scrim) at \(treatment.drawnOpacity): \(worst)")
+        }
+    }
 }
 

@@ -123,7 +123,9 @@ shows, measured, and the size of the file measured.**
   white veil, under which the blue frame reaches only about 3.8:1. So a
   moving moment is judged over its range where the words need no cover,
   and over every grey wherever one is laid (`treatment`, `contrast(of:in:…)`
-  and the survey alike). The range still does its work where it matters
+  and the survey alike), a cover a shade or a floor lays however little the
+  words need included (`movingNeed`): black words over magenta read
+  uncovered, and under a 35% green floor fell to about 3.6:1 (Codex). The range still does its work where it matters
   most: white words over a dark loop, or dark over a pale one, with
   nothing behind them.
 - **Only from 0 to 1.** A range a caller passes past 0 to 1, or not finite,

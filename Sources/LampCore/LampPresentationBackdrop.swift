@@ -457,6 +457,20 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         }
     }
 
+    /// The least cover `ink` on `scrim` needs over the greys a moving
+    /// picture may show (record 0072): none where they read with nothing
+    /// laid over them and no cover is `forced`, as a shade's or a floor's
+    /// is; else, since a cover is then laid and a range doesn't hold under
+    /// one, the least over every grey.
+    func movingNeed(
+        for ink: LampPresentationColor, scrim: LampPresentationColor, tones: LampPresentationMovingTones, forced: Bool
+    ) -> Double {
+        if !forced, Self.contrast(of: ink, over: greys(in: tones), scrim: scrim, opacity: 0) >= Self.targetContrast {
+            return 0
+        }
+        return Self.leastScrim(for: ink, over: greys(in: .any), scrim: scrim)
+    }
+
     /// The least scrim that lets `ink` reach the target over `cells`.
     ///
     /// Laying more of the scrim always helps, because the scrim is the ground
@@ -556,6 +570,11 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         // white veil is darker than the grey it measures). So under any
         // cover a moving moment is every grey (record 0072).
         let everyGrey = tones.map { _ in greys(in: .any) }
+        // A frame whose form or floor lays a cover however little its words
+        // need: its moving moments are solved over every grey.
+        let form = preferred?.form ?? .auto
+        let floor = preferred?.floor
+        let forced = !laidOut && Self.drawnCover(need: 0, form: form, floor: floor) > 0
         func judged(_ index: Int, at opacity: Double) -> [Cell] {
             guard index >= regions.count, opacity > 0, let everyGrey else { return blocks[index] }
             return everyGrey
@@ -575,8 +594,10 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
             _ ink: LampPresentationColor, _ inkHex: String, _ scrim: LampPresentationColor, _ scrimHex: String
         ) -> Option {
             let each = blocks.indices.map { index in
-                Self.contrast(of: ink, over: blocks[index], scrim: scrim, opacity: 0) >= Self.targetContrast
-                    ? 0 : Self.leastScrim(for: ink, over: judged(index, at: 1), scrim: scrim)
+                guard index >= regions.count, let tones else {
+                    return Self.leastScrim(for: ink, over: blocks[index], scrim: scrim)
+                }
+                return movingNeed(for: ink, scrim: scrim, tones: tones, forced: forced)
             }
             // A block's cover is laid at every moment, so it must read at
             // every one: at least the worst moment's own, and raised from
@@ -627,8 +648,6 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         // and more of a scrim can lower the contrast of an ink between the
         // picture and the scrim, so the ink is checked again where it is
         // drawn.
-        let form = preferred?.form ?? .auto
-        let floor = preferred?.floor
         // The cover drawn behind each block: on a laid-out slide its band's
         // (`bandOpacities`), as the canvas draws it; on a frame one cover
         // for all its words. Asked explicitly (`laidOut`), not read from
