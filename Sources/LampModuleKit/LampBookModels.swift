@@ -8,7 +8,9 @@ public struct LampBookAnnotationData: Codable, Equatable, Hashable, Sendable {
     public let url: String?
     public let style: String?
     public let source: String?
-    public let footnoteID: String?
+    /// The note a footnote span opens: given here, or as the span's own `id`
+    /// (`LampBookAnnotation`).
+    public fileprivate(set) var footnoteID: String?
     public let pageNumber: String?
     public let mediaID: String?
     public let mediaType: String?
@@ -123,6 +125,33 @@ public struct LampBookAnnotation: Codable, Equatable, Hashable, Sendable {
         self.start = start
         self.end = end
         self.text = text
+        self.data = data
+    }
+
+    /// A key a footnote span may give its note by, and no other field.
+    private enum NoteKey: String, CodingKey { case id }
+
+    /// A footnote span's `id` read as its data's note where the data names
+    /// none, or an empty one, as a plain 2.3 commentary text may give it
+    /// (Rule A) and an older phone opens it: read by `data.footnoteId` only,
+    /// the resolver opened nothing there. Kept as the note, not as an `id`,
+    /// so the model gains no field: a block annotation's `id`, which the 2.3
+    /// schema refuses, is still one `LampBookUnread` finds lost.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        type = try container.decode(String.self, forKey: .type)
+        start = try container.decode(Int.self, forKey: .start)
+        end = try container.decode(Int.self, forKey: .end)
+        text = try container.decodeIfPresent(String.self, forKey: .text)
+        var data = try container.decodeIfPresent(LampBookAnnotationData.self, forKey: .data)
+        // An `id` that is not words is no note, and the span still reads.
+        if type == "footnote", data?.footnoteID?.isEmpty ?? true,
+           let id = (try? decoder.container(keyedBy: NoteKey.self).decodeIfPresent(String.self, forKey: .id)) ?? nil,
+           !id.isEmpty {
+            var named = data ?? LampBookAnnotationData()
+            named.footnoteID = id
+            data = named
+        }
         self.data = data
     }
 }

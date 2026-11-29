@@ -120,7 +120,82 @@ struct CommentaryCompiledShapeTests {
         #expect(ids == ["unit s:TWICE_Gen:1:chapter_intro:1", "unit s:TWICE_Gen:1:chapter_intro:1:2"], "\(ids)")
     }
 
+    /// Every stored text of the rich example opens, through the resolver,
+    /// the notes `LampCommentaryBlocks.citedFootnoteIDs` says it cites, and
+    /// its row's texts together the notes the row carries: as written, its
+    /// footnote span naming its note by `data.footnoteId`, and with every
+    /// plain text's span naming it by `id` alone, as Rule A allows too.
+    @Test(arguments: [false, true])
+    func arichExampleTextOpensTheNotesItsRowCarries(_ namedByID: Bool) throws {
+        let name = "commentary_rich_example.json"
+        var volume = try JSONSerialization.jsonObject(
+            with: Data(contentsOf: SchemaFilesTests.schemasURL.appendingPathComponent(name))
+        )
+        if namedByID { volume = Self.namingNotesByID(volume) }
+        let rows = try Self.storedTexts(data: JSONSerialization.data(withJSONObject: volume), name: name)
+        var opened = 0
+        for row in rows {
+            var marked: [String] = []
+            for (column, stored) in row.texts {
+                let content = try JSONDecoder().decode(LampBookAnnotatedText.self, from: Data(stored.utf8))
+                let value = LampBookTextResolver.resolve(content, footnoteNumbers: [:], containingKind: "commentary")
+                let ids = value.runs[LampBookTextAttributes.Footnote.self].compactMap { mark, _ in mark?.id }
+                let cited = LampCommentaryBlocks.citedFootnoteIDs(
+                    in: try JSONSerialization.jsonObject(with: Data(stored.utf8)) as? [String: Any]
+                )
+                #expect(Set(ids) == Set(cited), "\(row.id) \(column): \(ids) against \(cited)")
+                for id in cited where !marked.contains(id) { marked.append(id) }
+                if namedByID, column == "commentary_json", stored.contains("footnoteId") {
+                    Issue.record("\(row.id) still names a note by its data: \(stored)")
+                }
+            }
+            #expect(marked == row.notes, "\(row.id): \(marked) against \(row.notes)")
+            opened += marked.count
+        }
+        // Both notes, one by a block's marker and one by a plain text's span.
+        #expect(opened == 2)
+    }
+
+    /// `value` with every footnote span outside a block naming its note by
+    /// `id` in place of `data.footnoteId`.
+    private static func namingNotesByID(_ value: Any) -> Any {
+        if let list = value as? [Any] { return list.map(namingNotesByID) }
+        guard var object = value as? [String: Any] else { return value }
+        for (key, child) in object where key != "blocks" { object[key] = namingNotesByID(child) }
+        if object["type"] as? String == "footnote", var data = object["data"] as? [String: Any],
+           let id = data.removeValue(forKey: "footnoteId") {
+            object["id"] = id
+            object["data"] = data.isEmpty ? nil : data
+        }
+        return object
+    }
+
     // MARK: Compiling
+
+    /// Each unit's stored texts, by column, and the ids of the notes stored
+    /// with it, in order.
+    static func storedTexts(data: Data, name: String) throws -> [(id: String, texts: [(String, String)], notes: [String])] {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lamp-commentary-texts-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let id = try ModuleJSONInspector().inspect(data, sourceFilename: name).metadata.id ?? "example"
+        let archive = directory.appendingPathComponent("\(id).lamp")
+        _ = try LampModuleCompiler().compile(data: data, sourceFilename: name, destinationURL: archive)
+        let database = directory.appendingPathComponent("volume.sqlite")
+        try ((Data(contentsOf: archive) as NSData).decompressed(using: .zlib) as Data).write(to: database)
+        let queue = try DatabaseQueue(path: database.path)
+        return try queue.read { db in
+            try Row.fetchAll(db, sql: "SELECT * FROM commentary_units ORDER BY rowid").map { row in
+                let columns = ["introduction_json", "translation_json", "commentary_json"]
+                let texts = columns.compactMap { column in (row[column] as String?).map { (column, $0) } }
+                let notes = (row["footnotes_json"] as String?)
+                    .flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [[String: Any]] }?
+                    .compactMap { $0["id"] as? String } ?? []
+                return (row["id"], texts, notes)
+            }
+        }
+    }
 
     static func compiledRows(_ name: String) throws -> [String] {
         let source = SchemaFilesTests.schemasURL.appendingPathComponent(name)

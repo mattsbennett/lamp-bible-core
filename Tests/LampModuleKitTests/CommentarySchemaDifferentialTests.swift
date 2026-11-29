@@ -384,6 +384,10 @@ struct CommentarySchemaDifferentialTests {
             ("an offset left out", Self.setting(example, at: verse + [.key("commentary"), .key("annotations"), .index(1)], to: ["type": "bold", "end": 3])),
             ("a title of a nonbreaking space", Self.setting(example, at: [.key("frontMatter"), .key("sections"), .index(0), .key("title")], to: "\u{A0}")),
             ("a block's note span naming no note", Self.setting(example, at: [.key("chapters"), .index(0), .key("verses"), .index(0), .key("blocks"), .index(0), .key("content"), .key("annotations"), .index(5)], to: ["type": "footnote", "start": 0, "end": 2])),
+            // Records that a block span's `id` stays refused now that the
+            // model reads a footnote span's as its note: the builder's schema
+            // pass refuses it, whether or not the model reads it.
+            ("a block's note span naming its note by id", Self.setting(example, at: [.key("chapters"), .index(0), .key("verses"), .index(0), .key("blocks"), .index(0), .key("content"), .key("annotations"), .index(5)], to: ["type": "footnote", "start": 0, "end": 2, "id": "n1"])),
         ]
         for (name, volume) in cases {
             let volume = try #require(volume, "\(name)")

@@ -127,6 +127,40 @@ struct LampBookTextResolverTests {
         ])
     }
 
+    /// A plain 2.3 commentary text may name a footnote span's note by the
+    /// span's `id` (Rule A), as an older phone opens it: read, it is the
+    /// span's note where its data names none or an empty one, and where the
+    /// data names one, that one. Not kept as an `id`, so stored again it gains none.
+    @Test func aFootnoteSpanGivenAnIdAloneOpensThatNote() throws {
+        let stored = #"""
+        {"text": "Made: every thing came to be.", "annotations": [
+          {"type": "footnote", "start": 6, "end": 17, "id": "n2"},
+          {"type": "footnote", "start": 0, "end": 4, "id": "n1", "data": {"footnoteId": "n3"}},
+          {"type": "footnote", "start": 17, "end": 21, "id": 7},
+          {"type": "footnote", "start": 22, "end": 24, "id": ""},
+          {"type": "bold", "start": 25, "end": 28, "id": "n4"},
+          {"type": "footnote", "start": 18, "end": 22, "id": "n5", "data": {"footnoteId": ""}}
+        ]}
+        """#
+        let content = try JSONDecoder().decode(LampBookAnnotatedText.self, from: Data(stored.utf8))
+
+        let value = LampBookTextResolver.resolve(content, footnoteNumbers: ["n2": 2, "n3": 3, "n5": 5], containingKind: "commentary")
+
+        let marks = runs(of: LampBookTextAttributes.Footnote.self, in: value)
+        #expect(marks.map { $0.0 } == ["Made", "every thing", "came"])
+        #expect(marks.map { $0.1 } == [
+            LampBookFootnoteMark(id: "n3", number: 3, isMarker: false),
+            LampBookFootnoteMark(id: "n2", number: 2, isMarker: false),
+            LampBookFootnoteMark(id: "n5", number: 5, isMarker: false),
+        ])
+        // An `id` of no words, or on another type, names no note.
+        #expect(content.annotations.map { $0.data?.footnoteID } == ["n2", "n3", nil, nil, nil, "n5"])
+        let encoded = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(content)) as? [String: Any])
+        let annotations = try #require(encoded["annotations"] as? [[String: Any]])
+        #expect(annotations.allSatisfy { $0["id"] == nil })
+        #expect((annotations[0]["data"] as? [String: Any])?["footnoteId"] as? String == "n2")
+    }
+
     @Test func spansFromBadOffsetsAreLeftOutAndOnlyAnOverlongEndIsCut() throws {
         let scripture = LampBookAnnotationData(startReference: 43_001_001)
         let content = LampBookAnnotatedText(text: "In the beginning", annotations: [

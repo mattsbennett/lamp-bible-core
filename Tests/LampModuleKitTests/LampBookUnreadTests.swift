@@ -214,6 +214,19 @@ struct LampBookUnreadTests {
         ], "\(unread(raw))")
     }
 
+    /// A footnote span's `id` is read as its note, not kept as an `id`: in a
+    /// block, which the schema gives none, it is still named, as it is
+    /// beside a note given in its data.
+    @Test func aFootnoteSpansIdIsNamedThoughReadAsItsNote() throws {
+        let block = try #require(try JSONSerialization.jsonObject(with: Data(#"""
+        {"type": "paragraph", "content": {"text": "Made", "annotations": [
+          {"type": "footnote", "start": 0, "end": 4, "id": "n1"},
+          {"type": "footnote", "start": 0, "end": 4, "id": "n2", "data": {"footnoteId": "n2"}}
+        ]}}
+        """#.utf8)))
+        #expect(unread(block) == ["/content/annotations/0/id", "/content/annotations/1/id"], "\(unread(block))")
+    }
+
     @Test func whatTheModelCannotReadIsNamedToo() throws {
         // A field written as the wrong kind of value, a child a figure does
         // not hold, a `null` among entries, and a block that is none at all.
