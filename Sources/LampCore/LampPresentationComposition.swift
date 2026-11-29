@@ -508,21 +508,26 @@ extension LampPresentationSlide {
         // frame, so each passage keeps the citation its frame pairs it with
         // once the frames are gone. A caption in a frame is words there, and
         // goes as words; the credit of the picture behind is the only caption.
-        // A layout closes a passage only at a citation, so a frame ending on
-        // passages its own frame doesn't cite would lend them to the next
-        // frame's citation. Such frames go last, where no citation follows.
+        // A layout closes a passage only at a citation, so what a frame holds
+        // after its last citation would be lent to the next frame's. Those
+        // blocks go last, every frame's in turn, where no citation follows.
         // Only a title stands apart from the passages: a layout may group a
         // subtitle with them, and a framed caption goes as body.
-        func endsUncited(_ placed: LampPresentationComposedPlan.Placed) -> Bool {
-            guard let last = placed.blocks.last(where: { $0.kind != .title }) else { return false }
-            return last.kind != .citation
-        }
         // Two columns are set apart by their headings, not their citations,
-        // so there a frame moved would move its words under another heading.
-        let ordered = slide.layout == .twoColumn
-            ? composed.frames
-            : composed.frames.filter { !endsUncited($0) } + composed.frames.filter(endsUncited)
-        var words = ordered.flatMap(\.blocks).map { block -> LampPresentationBlock in
+        // so there a block moved would move under another heading.
+        var cited: [LampPresentationBlock] = []
+        var trailing: [LampPresentationBlock] = []
+        for placed in composed.frames {
+            let blocks = placed.blocks
+            let end = slide.layout == .twoColumn
+                ? blocks.endIndex
+                : (blocks.lastIndex { $0.kind == .citation }.map { $0 + 1 } ?? blocks.startIndex)
+            cited += blocks[..<end]
+            for block in blocks[end...] {
+                if block.kind == .title { cited.append(block) } else { trailing.append(block) }
+            }
+        }
+        var words = (cited + trailing).map { block -> LampPresentationBlock in
             var block = block
             block.removeFrame()
             if block.kind == .caption { block.kind = .body }

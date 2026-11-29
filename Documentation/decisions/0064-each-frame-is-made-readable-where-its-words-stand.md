@@ -120,6 +120,20 @@ by its layout keeps its bands, unchanged.
   cover can lie under that frame's words, and both validators say so.
 - **Studio's controls** for backing, rule and ink, and its "Not readable
   here" line, are the plan's item 7.
+- **Left, two edges Codex raised in its fourth round,** each needing a
+  palette or a geometry few slides have, and real work to judge:
+  - Lamp's own fallback inks are ranked by each block's least cover, not at
+    the one cover the frame draws. With a deck whose two grounds are white
+    and a mid-grey, over a picture half black and half near-white, the grey
+    can win and then read at about 1:1 under the white cover. Lamp's themes
+    pair a light and a dark ground, where it doesn't arise.
+  - A rule that straddles a plate's edge is coloured as if it lay wholly on
+    the bare slide, so the part on the plate can vanish where the accent is
+    the plate's colour: a padding just short of the rule's weight.
+- **Not a defect, checked:** Codex's fourth round held that the Swift
+  validators' `^#[0-9A-Fa-f]{6}$` accepts `"#FFFFFF\n"`, as a `$` before a
+  final newline would. Foundation's regular-expression search doesn't
+  match it (checked 2026-11-28), so Swift and Python agree.
 
 ## Rejected
 

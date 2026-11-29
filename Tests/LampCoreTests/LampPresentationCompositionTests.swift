@@ -309,6 +309,22 @@ struct LampPresentationCompositionTests {
             .init(id: "c", kind: .citation, text: "Source", frame: "second"),
         ], frames: [Self.frame("first"), Self.frame("second", x: 0.55)])
         columns.layout = .twoColumn
+        // Two frames each ending on a passage they don't cite: both go after
+        // every citation, so neither is lent to the other frame's source.
+        let twice = Self.composed([
+            .init(id: "q1", kind: .quotation, text: "First cited", frame: "first"),
+            .init(id: "c1", kind: .citation, text: "First source", frame: "first"),
+            .init(id: "u1", kind: .quotation, text: "First uncited", frame: "first"),
+            .init(id: "q2", kind: .quotation, text: "Second cited", frame: "second"),
+            .init(id: "c2", kind: .citation, text: "Second source", frame: "second"),
+            .init(id: "u2", kind: .quotation, text: "Second uncited", frame: "second"),
+        ], frames: [Self.frame("first"), Self.frame("second", x: 0.55)])
+        let twiceGroups = twice.layoutProjection.plan.quoteGroups
+        let twiceCited = Dictionary(uniqueKeysWithValues: twiceGroups.flatMap { group in group.quotations.map { ($0.id, group.citation?.id) } })
+        #expect(twiceCited["q1"] == "c1")
+        #expect(twiceCited["q2"] == "c2")
+        #expect(twiceCited["u1"] == .some(nil))
+        #expect(twiceCited["u2"] == .some(nil))
         #expect(columns.layoutProjection.blocks.map(\.id) == ["b", "h", "q", "c"])
     }
 
