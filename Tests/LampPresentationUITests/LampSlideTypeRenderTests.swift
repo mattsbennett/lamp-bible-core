@@ -188,10 +188,10 @@ struct LampSlideTypeRenderTests {
         for (variant, theme) in [(slide, Self.typed(.init())), (themed(.init()), LampPresentationTheme.lampDark)] {
             #expect(LampPresentationSlideCanvas(slide: variant, style: .init(theme: theme, aspectRatio: .widescreen)).type == .standard)
         }
-        // A slide theme that gives nothing draws the deck's own colours.
+        // A slide theme that gives nothing is drawn as none: the deck's own
+        // colours, by the same path (`givesNothing`).
         let deck = LampPresentationTheme.lampDark
-        let ink = try #require(themed(.init()).groundInk(over: deck))
-        #expect(ink.text == deck.foregroundColor && ink.accent == deck.accentColor)
+        #expect(themed(.init()).groundInk(over: deck) == slide.groundInk(over: deck))
         #expect(themed(.init()).readingTheme(over: deck) == deck)
         #expect(themed(.init()).readingPreference == nil)
     }
