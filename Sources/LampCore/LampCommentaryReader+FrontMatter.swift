@@ -150,7 +150,7 @@ extension LampCommentaryReader {
             section: section(from: row, module: module),
             // The decoding the book reader and `LampCommentaryStoredBody`
             // give blocks.
-            blocks: LampPortableBookJSON.decodeArray(row["blocks_json"] as String?, as: LampBookContentBlock.self).items
+            blocks: frontMatterBlocks(row)
         )
     }
 
@@ -167,12 +167,14 @@ extension LampCommentaryReader {
         guard let scope = try mediaScope(in: db, module: module) else { return [] }
         // A volume's own row: a series holds one a book. Ordered by its
         // book alone, as an imported table may have no `rowid`.
-        return try String.fetchAll(db, sql: """
+        // Each value read as a page reads a unit's text, one that is not
+        // text in UTF-8 as none, by the one helper that does so.
+        return try Row.fetchAll(db, sql: """
             SELECT media_json FROM commentary_books
             WHERE \(scope.condition) AND book_number = ?
             ORDER BY book_number
             """, arguments: scope.arguments + [bookNumber])
-            .flatMap { LampPortableBookJSON.decodeArray($0, as: LampBookMedia.self).items }
+            .flatMap { LampPortableBookJSON.decodeArray(text($0, "media_json"), as: LampBookMedia.self).items }
     }
 
     /// Every volume's media in book order, each id once, `decode` reading an
@@ -230,8 +232,9 @@ extension LampCommentaryReader {
     }
 
     /// Whether the front-matter table is scoped by `module_id`, or nil where
-    /// the file has no table, or one without a column the reads name.
-    private static func frontMatterScope(in db: Database) throws -> Bool? {
+    /// the file has no table, or one without a column the reads name. A
+    /// link into front matter is resolved under the same guard.
+    static func frontMatterScope(in db: Database) throws -> Bool? {
         guard try LampModuleText.tableNames(in: db).contains("commentary_front_matter") else { return nil }
         let columns = try LampModuleText.columnNames(in: db, table: "commentary_front_matter")
         guard columns.isSuperset(of: frontMatterColumns) else { return nil }
@@ -254,25 +257,48 @@ extension LampCommentaryReader {
             join += " AND (p.module_id = ?) IS TRUE"
             arguments += [module.id]
         }
-        var conditions: [String] = []
-        if scoped {
-            conditions.append("f.module_id = ?")
-            arguments += [module.id]
-        }
-        conditions.append("f.book_number = ?")
-        arguments += [bookNumber]
-        if let sectionID {
-            conditions.append("f.section_id = ?")
-            arguments += [sectionID]
-        }
+        let found = sectionCondition(alias: "f.", scoped: scoped, moduleID: module.id, bookNumber: bookNumber, sectionID: sectionID)
+        arguments += found.arguments
         return try Row.fetchAll(db, sql: """
             SELECT f.book_number, f.section_id, f.title, f.depth, f.order_index,
                    p.section_id AS parent_section_id\(sectionID == nil ? "" : ", f.blocks_json")
             FROM commentary_front_matter f
             LEFT JOIN commentary_front_matter p ON \(join)
-            WHERE \(conditions.joined(separator: " AND "))
+            WHERE \(found.sql)
             ORDER BY f.order_index, f.section_id
             """, arguments: arguments)
+    }
+
+    /// The one lookup of a book's front matter, or of one section by the id
+    /// its author gave it, for this reader and the link resolver alike: the
+    /// module and the section id compared by their bytes (`LampExactID`),
+    /// whatever collation a file declares on the columns, module first so
+    /// the section index answers. Declared `NOCASE`, a file holding `Intro`
+    /// and `intro` opened either for a link to one. `alias` names the
+    /// table, with its dot.
+    static func sectionCondition(
+        alias: String, scoped: Bool, moduleID: String, bookNumber: Int, sectionID: String?
+    ) -> (sql: String, arguments: StatementArguments) {
+        var conditions: [String] = []
+        var arguments = StatementArguments()
+        if scoped {
+            conditions.append("\(alias)module_id = ? COLLATE BINARY")
+            arguments += [moduleID]
+        }
+        conditions.append("\(alias)book_number = ?")
+        arguments += [bookNumber]
+        if let sectionID {
+            conditions.append("\(alias)section_id = ? COLLATE BINARY")
+            arguments += [sectionID]
+        }
+        return (conditions.joined(separator: " AND "), arguments)
+    }
+
+    /// A section's blocks as this reader gives them and a link's anchor is
+    /// found among them: each that decodes, one at a time, as a book
+    /// section's are, of the column read as a page reads a unit's text.
+    static func frontMatterBlocks(_ row: Row) -> [LampBookContentBlock] {
+        LampPortableBookJSON.decodeArray(text(row, "blocks_json"), as: LampBookContentBlock.self).items
     }
 
     private static func section(from row: Row, module: Module) -> LampCommentaryFrontMatterSection {

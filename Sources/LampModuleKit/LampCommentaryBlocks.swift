@@ -152,6 +152,10 @@ enum LampCommentaryBlocks {
                 ))
                 failed = true
             }
+            // As `String`s on purpose, stricter than the byte rule a link
+            // is followed by (`LampExactID`): two ids that differ only in
+            // their Unicode form are refused, since a reader could not tell
+            // them apart.
             for (idPath, id) in ids(in: block, at: blockPath) where !blockIDs.insert(id).inserted {
                 issues.append(.init(
                     severity: .error, path: idPath,
@@ -242,10 +246,14 @@ enum LampCommentaryBlocks {
         return cited
     }
 
-    /// The ids a block's readers find it, and a figure's children, by.
+    /// The ids a block's readers find it, and a figure's children, by, each
+    /// with the path it is written at: read by the walk a link's anchor is
+    /// found by (`LampBlockAnchor`), so the two cannot differ on what an id
+    /// names.
     private static func ids(in block: LampBookContentBlock, at path: String) -> [(String, String)] {
-        [block.id.map { ("\(path)/id", $0) }].compactMap { $0 }
-            + block.children.enumerated().flatMap { ids(in: $1, at: "\(path)/children/\($0)") }
+        LampBlockAnchor.ids(in: [block]).map { id, anchor in
+            (anchor.child.map { "\(path)/children/\($0)/id" } ?? "\(path)/id", id)
+        }
     }
 
     /// Rule B1: a 2.3 text as an older commentary reader opens it,

@@ -139,12 +139,19 @@ public enum LampApplicationLink: Equatable, Sendable {
     /// Where a link annotation's target goes, read in a module of
     /// `containingKind` whose ID is `containingModuleID`: the module the
     /// target names, or that one when it names none. Nil for a target that
-    /// names no single place (`LampLinkTarget.destination(in:)`).
+    /// names no single place (`LampLinkTarget.destination(in:)`), which
+    /// refuses a NUL (U+0000) in its module, unit, section or suffix, and
+    /// for one whose module, taken from the reader where the target names
+    /// none, holds a NUL: bound to SQLite, an id ends at its NUL, so
+    /// `prologue\0other` would open the unit `prologue`. An anchor may hold
+    /// one: it is found among blocks by its bytes, never bound, and a
+    /// book's block id may hold a NUL.
     public init?(target: LampLinkTarget, containingKind: String, containingModuleID: String) {
         guard let destination = target.destination(in: containingKind),
               // As given: a declared ID may hold spaces, and trimmed it would
               // name another module. Found by Codex.
-              let moduleID = target.module ?? (containingModuleID.isEmpty ? nil : containingModuleID)
+              let moduleID = target.module ?? (containingModuleID.isEmpty ? nil : containingModuleID),
+              !Self.holdsNUL(moduleID)
         else { return nil }
         switch destination {
         case .commentaryPassage(let start, let end, let suffix, let unit, let anchor):
@@ -157,6 +164,14 @@ public enum LampApplicationLink: Equatable, Sendable {
         case .bookSection(let section, let anchor):
             self = .book(moduleID: moduleID, sectionID: section, anchor: anchor)
         }
+    }
+
+    /// The fields of a place that are looked up in SQL, so may hold no NUL.
+    static let keyFields: Set<String> = ["module", "unit", "section", "suffix"]
+
+    /// Whether an id holds a NUL, which ends it where SQLite binds it.
+    static func holdsNUL(_ id: String?) -> Bool {
+        id?.utf8.contains(0) == true
     }
 
     /// `lampbible://commentary?…` and `lampbible://book?…`, which open a
@@ -288,6 +303,10 @@ public enum LampApplicationLink: Equatable, Sendable {
             // Codex.
             guard let value = first, given.allSatisfy({ $0.map { Array($0.utf8) } == Array(value.utf8) })
             else { return nil }
+            // A NUL (`%00`) ends an id where SQLite binds it, so the link
+            // would open another place: refused, as a target holding one is.
+            // An anchor is never bound, so it may hold one.
+            if keyFields.contains(name), holdsNUL(value) { return nil }
             if value.isEmpty {
                 guard emptyIsNone.contains(name) else { return nil }
                 continue

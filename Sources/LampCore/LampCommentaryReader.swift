@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import LampModuleKit
 
 /// A chapter of one commentary as a reader lists it: its units, and the units
 /// above them that the chapter does not hold.
@@ -72,6 +73,15 @@ public enum LampCommentaryReader {
     /// SQLite's limit on a statement's arguments.
     static let batch = 500
 
+    /// A stored text column as words, or nil where it holds none, or a
+    /// value that is not text in UTF-8: an imported archive can hold a
+    /// BLOB there, and read as `String?` it stopped the app. Read as none,
+    /// the unit is drawn by what else it holds (found by Codex). The page
+    /// and the link resolver read a row's text by it.
+    static func text(_ row: Row, _ column: String) -> String? {
+        String.fromDatabaseValue(row[column] as DatabaseValue)
+    }
+
     /// The units of `module` filed in a chapter, and the units above them it
     /// lacks.
     ///
@@ -126,13 +136,6 @@ public enum LampCommentaryReader {
             ? try parents(among: rows.map { $0["id"] as String }, in: db, module: module, scoped: scoped)
             : []
 
-        // A stored text column as words, or nil where it holds none, or a
-        // value that is not text in UTF-8: an imported archive can hold a
-        // BLOB there, and read as `String?` it stopped the app. Read as
-        // none, the unit is drawn by what else it holds (found by Codex).
-        func text(_ row: Row, _ column: String) -> String? {
-            String.fromDatabaseValue(row[column] as DatabaseValue)
-        }
         let units = rows.map { row in
             let introductionJSON = text(row, "introduction_json")
             let translationJSON = text(row, "translation_json")
@@ -158,7 +161,7 @@ public enum LampCommentaryReader {
                 commentary: LampModuleText.plainText(fromJSONString: commentaryJSON, decodingEncodedSpans: true),
                 footnotes: LampModuleText.plainText(fromJSONString: footnotesJSON, decodingEncodedSpans: true),
                 orderIndex: row["order_index"],
-                hasChildren: parents.contains(row["id"]),
+                hasChildren: parents.contains(LampExactID(row["id"])),
                 suffix: row["suffix"],
                 declaredID: row["declared_id"],
                 introductionJSON: introductionJSON,
@@ -187,16 +190,16 @@ public enum LampCommentaryReader {
     /// without it is slow, and slow is all it is.
     private static func parents(
         among ids: [String], in db: Database, module: Module, scoped: Bool
-    ) throws -> Set<String> {
-        var found = Set<String>()
-        let ids = Array(Set(ids)).sorted()
+    ) throws -> Set<LampExactID> {
+        var found = Set<LampExactID>()
+        let ids = Set(ids.map(LampExactID.init)).sorted().map(\.string)
         for start in stride(from: 0, to: ids.count, by: batch) {
             let chunk = Array(ids[start..<min(start + batch, ids.count)])
             var arguments = StatementArguments(chunk)
             if scoped { arguments += [module.id] }
             found.formUnion(try String.fetchAll(
                 db, sql: parentsSQL(count: chunk.count, scoped: scoped), arguments: arguments
-            ))
+            ).map(LampExactID.init))
         }
         return found
     }
@@ -224,17 +227,18 @@ public enum LampCommentaryReader {
 
     /// The units a page's `parent_id` chains reach that the page lacks,
     /// asked for a generation at a time. A chain that loops, or names a unit
-    /// the module does not hold, ends there.
+    /// the module does not hold, ends there. Ids are told apart by their
+    /// bytes (`LampExactID`), as SQLite finds them.
     private static func ancestors(
         of units: [LampCommentaryUnit], in db: Database, module: Module, scoped: Bool
     ) throws -> [LampCommentaryAncestor] {
-        var known = Set(units.map(\.unitID))
-        var wanted = Set(units.compactMap(\.parentID)).subtracting(known)
+        var known = Set(units.map { LampExactID($0.unitID) })
+        var wanted = Set(units.compactMap(\.parentID).map(LampExactID.init)).subtracting(known)
         var found: [LampCommentaryAncestor] = []
         while !wanted.isEmpty {
             known.formUnion(wanted)
             var generation: [LampCommentaryAncestor] = []
-            let ids = wanted.sorted()
+            let ids = wanted.sorted().map(\.string)
             for start in stride(from: 0, to: ids.count, by: batch) {
                 let chunk = Array(ids[start..<min(start + batch, ids.count)])
                 var arguments = StatementArguments(chunk)
@@ -256,8 +260,8 @@ public enum LampCommentaryReader {
                 }
             }
             found += generation
-            wanted = Set(generation.compactMap(\.parentID)).subtracting(known)
+            wanted = Set(generation.compactMap(\.parentID).map(LampExactID.init)).subtracting(known)
         }
-        return found.sorted { ($0.orderIndex, $0.unitID) < ($1.orderIndex, $1.unitID) }
+        return found.sorted { ($0.orderIndex, LampExactID($0.unitID)) < ($1.orderIndex, LampExactID($1.unitID)) }
     }
 }

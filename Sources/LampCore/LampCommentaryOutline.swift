@@ -1,4 +1,5 @@
 import Foundation
+import LampModuleKit
 
 /// Commentary pages arranged so a unit can be shown or served with the
 /// headings above it, and folded into the rows a panel draws.
@@ -12,16 +13,20 @@ import Foundation
 /// and the phone (`ToolPanelView.commentaryItems`) and the Mac
 /// (`CommentaryPiece.pieces`) each folded headings their own way, with three
 /// meanings of "title only" between them.
+///
+/// Units are keyed by their ids' bytes (`LampExactID`), as SQLite holds
+/// them: keyed by `String`, a parent whose id differed from a unit's only
+/// in its Unicode form was taken for that unit.
 public struct LampCommentaryOutline: Sendable {
-    private var units: [String: LampCommentaryUnit] = [:]
-    private var ancestors: [String: LampCommentaryAncestor] = [:]
-    private var children: [String: [LampCommentaryUnit]] = [:]
+    private var units: [LampExactID: LampCommentaryUnit] = [:]
+    private var ancestors: [LampExactID: LampCommentaryAncestor] = [:]
+    private var children: [LampExactID: [LampCommentaryUnit]] = [:]
     /// The parent each unit or ancestor held here names, by id
     /// (`LampCommentaryUnit.id`), as `node(_:)` reads it: a unit's own where
     /// the outline holds the unit, its ancestor's otherwise.
-    private var parentLinks: [String: String] = [:]
+    private var parentLinks: [LampExactID: LampExactID] = [:]
     /// How many links in `parentLinks` name each parent.
-    private var childCounts: [String: Int] = [:]
+    private var childCounts: [LampExactID: Int] = [:]
 
     public init() {}
 
@@ -81,15 +86,15 @@ public struct LampCommentaryOutline: Sendable {
     /// default, so trusting the flag alone took a titled parent for a
     /// heading over the units after it once its child was added.
     public func isHeading(_ unit: LampCommentaryUnit) -> Bool {
-        Self.isHeading(unit) && childCounts[unit.id, default: 0] == 0
+        Self.isHeading(unit) && childCounts[LampExactID(unit.id), default: 0] == 0
     }
 
     public mutating func add(_ page: LampCommentaryPage) {
         for unit in page.units { add(unit) }
-        for ancestor in page.ancestors where ancestors[ancestor.id] == nil {
-            ancestors[ancestor.id] = ancestor
+        for ancestor in page.ancestors where ancestors[LampExactID(ancestor.id)] == nil {
+            ancestors[LampExactID(ancestor.id)] = ancestor
             // A unit held under this id is what the outline reads it by.
-            if units[ancestor.id] == nil { link(ancestor.id, moduleID: ancestor.moduleID, to: ancestor.parentID) }
+            if units[LampExactID(ancestor.id)] == nil { link(ancestor.id, moduleID: ancestor.moduleID, to: ancestor.parentID) }
         }
     }
 
@@ -98,13 +103,13 @@ public struct LampCommentaryOutline: Sendable {
     /// refreshed page, as a unit under another, it kept both links, and the
     /// first parent read as containing it and was no heading.
     private mutating func link(_ id: String, moduleID: String, to parentID: String?) {
-        if let old = parentLinks.removeValue(forKey: id) {
+        if let old = parentLinks.removeValue(forKey: LampExactID(id)) {
             childCounts[old, default: 0] -= 1
             if childCounts[old] == 0 { childCounts[old] = nil }
         }
         guard let parentID else { return }
-        let parent = "\(moduleID):\(parentID)"
-        parentLinks[id] = parent
+        let parent = LampExactID("\(moduleID):\(parentID)")
+        parentLinks[LampExactID(id)] = parent
         childCounts[parent, default: 0] += 1
     }
 
@@ -113,8 +118,8 @@ public struct LampCommentaryOutline: Sendable {
     /// under another parent was read under that parent while the indexes of
     /// children and parents kept the first.
     public mutating func add(_ unit: LampCommentaryUnit) {
-        guard units[unit.id] == nil else { return }
-        units[unit.id] = unit
+        guard units[LampExactID(unit.id)] == nil else { return }
+        units[LampExactID(unit.id)] = unit
         children[Self.level(unit.moduleID, book: unit.bookNumber, under: unit.parentID), default: []].append(unit)
         link(unit.id, moduleID: unit.moduleID, to: unit.parentID)
     }
@@ -125,9 +130,9 @@ public struct LampCommentaryOutline: Sendable {
     /// chapter is named; a heading is found only among the pages' units.
     public func sections(above unit: LampCommentaryUnit) -> [String] {
         var titles: [String] = []
-        var visited = Set<String>()
+        var visited = Set<LampExactID>()
         var node = Node(unit)
-        while visited.insert(node.id).inserted {
+        while visited.insert(LampExactID(node.id)).inserted {
             if let heading = heading(before: node) { titles.append(heading) }
             guard let parent = parent(of: node) else { break }
             if let title = Self.title(parent.title) { titles.append(title) }
@@ -152,11 +157,11 @@ public struct LampCommentaryOutline: Sendable {
     /// range of chapters, names each section it starts inside once, where
     /// its first unit under that section is drawn.
     public func rows(of units: [LampCommentaryUnit]) -> [Row] {
-        var listed: [String: Node] = [:]
-        for unit in units { listed[unit.id] = Node(unit) }
+        var listed: [LampExactID: Node] = [:]
+        for unit in units { listed[LampExactID(unit.id)] = Node(unit) }
         func listedParent(of node: Node) -> Node? {
             node.parentID.flatMap { id -> Node? in
-                let key = "\(node.moduleID):\(id)"
+                let key = LampExactID("\(node.moduleID):\(id)")
                 return listed[key] ?? self.node(key)
             }
         }
@@ -166,25 +171,25 @@ public struct LampCommentaryOutline: Sendable {
         /// section read with `includingEarlierPassages` was drawn below the
         /// subsection inside it.
         func foldsInto(_ candidate: LampCommentaryUnit, _ unit: LampCommentaryUnit) -> Bool {
-            var visited = Set<String>()
-            var node = listed[unit.id] ?? Node(unit)
-            while visited.insert(node.id).inserted {
+            var visited = Set<LampExactID>()
+            var node = listed[LampExactID(unit.id)] ?? Node(unit)
+            while visited.insert(LampExactID(node.id)).inserted {
                 guard let parent = listedParent(of: node) else { return false }
-                if parent.id == candidate.id { return true }
-                if listed[parent.id] == nil, Self.title(parent.title) != nil { return false }
+                if LampExactID.same(parent.id, candidate.id) { return true }
+                if listed[LampExactID(parent.id)] == nil, Self.title(parent.title) != nil { return false }
                 node = parent
             }
             return false
         }
         // The ancestors already opened with, by unit id: two units of one
         // title are two sections.
-        var opened = Set<String>()
+        var opened = Set<LampExactID>()
         func opening(of unit: LampCommentaryUnit) -> [String] {
             var titles: [String] = []
-            var visited: Set<String> = [unit.id]
-            var node = listed[unit.id] ?? Node(unit)
-            while let parent = listedParent(of: node), visited.insert(parent.id).inserted {
-                if listed[parent.id] == nil, opened.insert(parent.id).inserted, let title = Self.title(parent.title) {
+            var visited: Set<LampExactID> = [LampExactID(unit.id)]
+            var node = listed[LampExactID(unit.id)] ?? Node(unit)
+            while let parent = listedParent(of: node), visited.insert(LampExactID(parent.id)).inserted {
+                if listed[LampExactID(parent.id)] == nil, opened.insert(LampExactID(parent.id)).inserted, let title = Self.title(parent.title) {
                     titles.append(title)
                 }
                 node = parent
@@ -261,13 +266,13 @@ public struct LampCommentaryOutline: Sendable {
         }
     }
 
-    private func node(_ id: String) -> Node? {
+    private func node(_ id: LampExactID) -> Node? {
         if let unit = units[id] { return Node(unit) }
         return ancestors[id].map(Node.init)
     }
 
     private func parent(of node: Node) -> Node? {
-        node.parentID.flatMap { self.node("\(node.moduleID):\($0)") }
+        node.parentID.flatMap { self.node(LampExactID("\(node.moduleID):\($0)")) }
     }
 
     private func heading(before node: Node) -> String? {
@@ -297,7 +302,7 @@ public struct LampCommentaryOutline: Sendable {
     /// under none. `order_index` numbers one volume, so a series' books are
     /// kept apart, or a Genesis heading was read above an Exodus note (found
     /// by Codex).
-    private static func level(_ moduleID: String, book: Int, under parentID: String?) -> String {
-        "\(moduleID)\u{1F}\(book)\u{1F}\(parentID ?? "")"
+    private static func level(_ moduleID: String, book: Int, under parentID: String?) -> LampExactID {
+        LampExactID("\(moduleID)\u{1F}\(book)\u{1F}\(parentID ?? "")")
     }
 }

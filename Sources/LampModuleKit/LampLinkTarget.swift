@@ -101,6 +101,11 @@ public struct LampLinkTarget: Codable, Hashable, Sendable {
         // then be named: a book cannot hold a commentary passage of its own.
         // Found by Codex.
         if [kind, module, unit, section, anchor].contains(where: { $0?.isEmpty == true }) { return nil }
+        // A field looked up in SQL holds no NUL: bound, an id ends at it, so
+        // `prologue` followed by a NUL opened the unit `prologue`. An
+        // anchor is found among blocks by its bytes, never bound, and a
+        // book's block id may hold one, so it may.
+        if [module, unit, section, suffix].contains(where: { $0?.utf8.contains(0) == true }) { return nil }
         if module != nil, self.kind == nil { return nil }
         if let kind = self.kind, kind != containingKind, module == nil { return nil }
         // Addresses as the schemas bound them: a Bible book 1 to 66, and a
