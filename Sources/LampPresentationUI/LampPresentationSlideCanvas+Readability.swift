@@ -114,6 +114,7 @@ extension LampPresentationSlideCanvas {
                             )
                             inked(looks).page(unit: unit).modifier(LampHiddenWhenProbing(hidden: hidesWords))
                         }
+                        .preference(key: LampFrameTreatmentsPreference.self, value: looks.compactMap(\.report))
                     }
                 }
         } else {
@@ -124,6 +125,7 @@ extension LampPresentationSlideCanvas {
             }
             let _ = report(looks, over: nil)
             inked(looks).page(unit: unit)
+                .preference(key: LampFrameTreatmentsPreference.self, value: looks.compactMap(\.report))
         }
     }
 

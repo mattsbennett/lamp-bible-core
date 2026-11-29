@@ -2,9 +2,10 @@
 
 Status: Accepted, 2026-11-28. Built (core: `LampPresentationFrameBacking`,
 `LampPresentationFrameRule`, a frame's `ink`, the treatment's `Preference`,
-the canvas's `composedWords`, the validator's `readabilityIssues`, held by
-`LampPresentationFrameReadabilityTests` and
-`LampSlideFrameReadabilityRenderTests`; `lamp-bible-macos`: the deck skill's
+the canvas's `composedWords`, the validator's `readabilityIssues`, the
+treatment's `verdicts` and the canvas's `LampFrameTreatmentsPreference`,
+held by `LampPresentationFrameReadabilityTests`,
+`LampSlideFrameReadabilityRenderTests` and `LampFrameVerdictsTests`; `lamp-bible-macos`: the deck skill's
 `validate_deck.py`, `render_deck`'s `frames` and its overruled-ink notes, held
 by `DeckValidatorAgreementTests`). Planned by Fable
 (`../SlideCompositionPlan.md`, item 2), on 0058's frames.
@@ -100,6 +101,17 @@ by its layout keeps its bands, unchanged.
   and is said to be kept only where the ink named is the colour drawn; a
   name Lamp couldn't read leaves the shortfall Lamp's own colour's.
   Its slide-wide `background` is the frame covered most as drawn.
+- **What became of a frame's asks is said once.** A frame's treatment
+  gives its `verdicts`: its ink replaced, the slide's inherited ink
+  replaced, its backing colour replaced, an ink kept short, a rule short,
+  each with the colours and contrast to say it. `render_deck`'s notes and
+  Slide Studio's lines are both worded from them, so the two can't tell an
+  author different things about one frame.
+- **The canvas publishes its frame treatments** as a SwiftUI preference
+  (`LampFrameTreatmentsPreference`) as well as through
+  `reportsFrameTreatments`. That closure is called while the canvas is
+  drawn, where a view around it can't set state; a preference is read once
+  the drawing has settled (`onPreferenceChange`).
 - **A frame's treatment is remembered by its whole request,** its form and
   floor with its colours, since they set the cover the words are checked
   at.
@@ -194,8 +206,8 @@ by its layout keeps its bands, unchanged.
   layers composited, as overlapping frames would, or the plan's item 8
   puts a picture in a frame. The narrow fixes closed every disagreement the
   agreement test found but those and a thin rule judged on coarse cells.
-- **Studio's controls** for backing, rule and ink, and its "Not readable
-  here" line, are the plan's item 7.
+- **Studio's controls** for backing, rule and ink, and its lines under
+  them, are record 0076's.
 - **Left, two edges Codex raised in its fourth round,** each needing a
   palette or a geometry few slides have, and real work to judge:
   - Lamp's own fallback inks are ranked by each block's least cover, not at

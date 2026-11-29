@@ -7,7 +7,8 @@ the validator's hex-named highlight, held by
 `LampPresentationCompositionAccessorsTests`; `lamp-bible-macos`:
 `SlideStudioFrames.swift`, `SlideStudioUndo.swift`,
 `LampDeckEditHistory.Interaction`, the deck skill's `validate_deck.py`,
-held by `SlideStudioFramesTests`). Planned by
+`render_deck`'s notes from 0071's `verdicts`, held by
+`SlideStudioFramesTests`). Planned by
 Fable (`../SlideCompositionPlan.md`, item 7), on 0058's frames and 0071's
 backing, rule and ink.
 
@@ -95,12 +96,22 @@ look. It neither adds nor moves a frame.
   cover it needs, are the canvas's to settle (0071), and Studio shows what
   the canvas draws. No Studio file calls `contrast(`, `treatment(` or
   `plainLook(`, and a test reads the sources to hold it.
+- **Studio says what Lamp made of the asks,** from the canvas's own
+  verdicts (0071), read from the preview's preference: under the ink, "Not
+  readable here; Lamp is using …", or that the slide's own ink isn't
+  readable, or that an ink stands short with nothing better; under the
+  backing's colour, that its words don't read on it and what Lamp laid
+  instead; under the rule, that it reads in no colour Lamp has. It words
+  them; it never reaches one, and `render_deck`'s notes are worded from the
+  same verdicts.
 
 ## What follows
 
 - An author can ask for a colour that doesn't read; Lamp overrules it on
-  the slide as for an agent, and the preview shows Lamp's choice. Studio
-  doesn't yet say that it was overruled.
+  the slide as for an agent, the preview shows Lamp's choice, and the line
+  under the control says so.
+- A slide's own ink is said in its frames' lines, where a frame takes it;
+  a slide laid out by its layout has no frames, and no line.
 - Every Frame menu choice is a valid deck, but not every one is free of
   advice. Both validators warn of a citation that then credits passages in
   two frames (0070), and of a frame left with no words; the fix is the menu
