@@ -178,6 +178,94 @@ struct CommentaryStoredBodyTests {
         #expect(missed.first?.content.text == "qeo/v here")
     }
 
+    /// Every kind of block, decided: for each kind `draws` knows, blocks
+    /// that draw and blocks that draw nothing, and for one no reader knows.
+    /// The kinds are the schemas' block types, so one added there fails
+    /// here until it is decided and held. Judged by their text, a divider
+    /// drew nothing, and a picture in a figure before it (found by Codex).
+    @Test func everyKindOfBlockIsDecided() throws {
+        typealias Kind = LampCommentaryStoredBody.BlockKind
+        let pageMarker = #"{"text": "", "annotations": [{"type": "page", "start": 0, "end": 0, "data": {"pageNum": "12"}}]}"#
+        let mediaPoint = #"{"text": "", "annotations": [{"type": "media", "start": 0, "end": 0, "data": {"mediaId": "m"}}]}"#
+        let cases: [Kind: (draws: [String], drawsNothing: [String])] = [
+            .paragraph: (
+                [#"{"type": "paragraph", "content": {"text": "Words."}}"#,
+                 #"{"type": "paragraph", "content": \#(pageMarker)}"#,
+                 #"{"type": "paragraph", "content": \#(mediaPoint)}"#,
+                 #"{"type": "paragraph", "content": {"text": "", "footnote_refs": [{"id": "n", "offset": 0}]}}"#],
+                [#"{"type": "paragraph"}"#, #"{"type": "paragraph", "content": {"text": " \n "}}"#,
+                 #"{"type": "paragraph", "content": {"text": "", "annotations": [{"type": "bold", "start": 0, "end": 0}]}}"#]
+            ),
+            .heading: ([#"{"type": "heading", "level": 2, "content": {"text": "A heading"}}"#], [#"{"type": "heading", "level": 2, "content": {"text": ""}}"#]),
+            .blockquote: ([#"{"type": "blockquote", "content": {"text": "Quoted."}}"#], [#"{"type": "blockquote"}"#]),
+            .list: (
+                [#"{"type": "list", "listType": "bullet", "items": [{"content": {"text": ""}}]}"#],
+                [#"{"type": "list", "listType": "bullet", "items": []}"#]
+            ),
+            .table: (
+                [#"{"type": "table", "rows": [{"cells": [{"column": 0, "content": {"text": ""}}]}]}"#,
+                 #"{"type": "table", "rows": [], "legend": [{"label": "k", "title": "A key"}]}"#],
+                [#"{"type": "table", "rows": []}"#, #"{"type": "table", "rows": [{"cells": []}], "legend": [{"label": "k", "title": ""}]}"#]
+            ),
+            .image: ([#"{"type": "image", "mediaId": "m"}"#], []),
+            .audio: ([#"{"type": "audio", "mediaId": "m"}"#], []),
+            .thematicBreak: ([#"{"type": "thematic-break"}"#], []),
+            .figure: (
+                [#"{"type": "figure", "children": [{"type": "image", "mediaId": "m"}]}"#,
+                 #"{"type": "figure", "caption": {"text": "A caption."}}"#,
+                 #"{"type": "figure", "notes": [\#(pageMarker)]}"#,
+                 #"{"type": "figure", "legend": [{"label": "k", "title": "A key"}]}"#,
+                 #"{"type": "figure", "content": {"text": "Its stored words."}}"#],
+                [#"{"type": "figure"}"#,
+                 #"{"type": "figure", "title": "", "children": [{"type": "paragraph", "content": {"text": ""}}], "content": {"text": "Its stored words."}}"#]
+            ),
+        ]
+        #expect(Set(cases.keys) == Set(Kind.allCases))
+        #expect(Set(Kind.allCases.map(\.rawValue)) == LampCommentaryBlocks.blockTypes)
+        func decoded(_ json: String) throws -> LampBookContentBlock {
+            try JSONDecoder().decode(LampBookContentBlock.self, from: Data(json.utf8))
+        }
+        for (kind, held) in cases {
+            for json in held.draws {
+                let block = try decoded(json)
+                #expect(block.type == kind.rawValue)
+                #expect(LampCommentaryStoredBody.draws(block), "\(json) draws")
+            }
+            for json in held.drawsNothing {
+                let block = try decoded(json)
+                #expect(block.type == kind.rawValue)
+                #expect(!LampCommentaryStoredBody.draws(block), "\(json) draws nothing")
+            }
+        }
+        // A kind no reader knows is drawn as a paragraph is, by its content.
+        #expect(LampCommentaryStoredBody.draws(try decoded(#"{"type": "widget", "content": {"text": "Drawn."}}"#)))
+        #expect(!LampCommentaryStoredBody.draws(try decoded(#"{"type": "widget"}"#)))
+    }
+
+    /// A note's Strong's span may give its key as the span's `id`, as the
+    /// 2.3 schema names it and the phone's renderer reads it: read, it is
+    /// the span's key where its data gives none or an empty one, and where
+    /// the data gives one, that one. Read by `data.strongs` only, the note's
+    /// span named no word (found by Codex). Not kept as an `id`, so stored
+    /// again it gains none.
+    @Test func aNotesStrongsSpanGivenAnIdNamesThatKey() throws {
+        let notes = LampCommentaryStoredBody.notes(footnotesJSON: #"""
+        [{"id": "1", "content": {"text": "See logos and word.", "annotations": [
+          {"type": "strongs", "start": 4, "end": 9, "id": "G3056"},
+          {"type": "strongs", "start": 14, "end": 18, "id": "G1", "data": {"strongs": "G2"}},
+          {"type": "strongs", "start": 14, "end": 18, "id": "G5", "data": {"strongs": ""}},
+          {"type": "strongs", "start": 0, "end": 3, "id": ""},
+          {"type": "bold", "start": 0, "end": 3, "id": "G4"}
+        ]}}]
+        """#)
+        let text = try #require(notes.first?.content.annotatedText)
+        #expect(text.annotations.map { $0.data?.strongs } == ["G3056", "G2", "G5", nil, nil])
+        let encoded = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(text)) as? [String: Any])
+        let written = try #require(encoded["annotations"] as? [[String: Any]])
+        #expect(written.allSatisfy { $0["id"] == nil })
+        #expect((written[0]["data"] as? [String: Any])?["strongs"] as? String == "G3056")
+    }
+
     /// An offset past the text is left for the resolver to clip, however
     /// large: moved past a span that grew, one near `Int.max` overflowed and
     /// stopped the read, one bad note taking the row with it. Found by Codex.
@@ -204,9 +292,9 @@ struct CommentaryStoredBodyTests {
         let copy = #"{"text": "Kept."}"#
         let good = #"{"type": "paragraph", "content": {"text": "Good."}}"#
         // Nothing read, or only what draws nothing: a block of a type no
-        // reader knows and no content, and a rule. Found by Codex.
+        // reader knows and no content. Found by Codex.
         for blocksJSON in ["not json", #"{"type": "paragraph"}"#, #"[{"type": 5}, "x", 1]"#, "[]",
-                           #"[{"type": "widget"}]"#, #"[{"type": "widget"}, {"type": "thematic-break"}]"#] {
+                           #"[{"type": "widget"}]"#, #"[{"type": "widget"}, {"type": "paragraph", "content": {"text": ""}}]"#] {
             #expect(LampCommentaryStoredBody.parts(
                 unitType: "verse", blocksJSON: blocksJSON, introductionJSON: nil, translationJSON: #"{"text": "T"}"#, commentaryJSON: copy
             ) == [.text(.translation, #"{"text": "T"}"#), .text(.commentary, copy)], "\(blocksJSON)")
@@ -223,8 +311,9 @@ struct CommentaryStoredBodyTests {
         }
         #expect(blocks.map { $0.content?.text } == ["Good."])
         // A block of a type no reader knows is drawn by its content, and a
-        // picture is drawn though it has no words.
-        for drawn in [#"[{"type": "widget", "content": {"text": "Drawn."}}]"#, #"[{"type": "widget"}, {"type": "image", "mediaId": "m"}]"#] {
+        // picture and a divider are drawn though they have no words.
+        for drawn in [#"[{"type": "widget", "content": {"text": "Drawn."}}]"#, #"[{"type": "widget"}, {"type": "image", "mediaId": "m"}]"#,
+                      #"[{"type": "widget"}, {"type": "thematic-break"}]"#] {
             let parts = LampCommentaryStoredBody.parts(
                 unitType: "verse", blocksJSON: drawn, introductionJSON: nil, translationJSON: nil, commentaryJSON: copy
             )

@@ -54,11 +54,10 @@ public enum LampCommentaryStoredBody {
         commentaryJSON: String?
     ) -> [Part] {
         let projected = blocksJSON.map { _ in projectionColumn(unitType: unitType) }
+        let blocks = drawnBlocks(blocksJSON: blocksJSON)
         var parts: [Part] = []
         for (column, json) in [(Column.introduction, introductionJSON), (.translation, translationJSON), (.commentary, commentaryJSON)] {
-            if column == projected, let blocksJSON,
-               case let blocks = LampPortableBookJSON.decodeArray(blocksJSON, as: LampBookContentBlock.self).items,
-               blocks.contains(where: draws) {
+            if column == projected, let blocks {
                 parts.append(.blocks(blocks))
             } else if let json {
                 parts.append(.text(column, json))
@@ -67,15 +66,76 @@ public enum LampCommentaryStoredBody {
         return parts
     }
 
-    /// Whether a reader that draws blocks shows anything of one: a picture
-    /// or a recording, or any words or marks its lines give, as the one walk
-    /// over a block's type lays them out. A block of a type no reader knows
-    /// is drawn by its content, so one with content counts.
-    private static func draws(_ block: LampBookContentBlock) -> Bool {
-        if block.type == "image" || block.type == "audio" { return true }
-        return LampBookDrawnText.lines(of: block, figures: .asParts).joined().contains { field in
-            !field.text.text.isEmpty || !field.text.annotations.isEmpty || !field.text.footnoteReferences.isEmpty
+    /// The blocks `parts` draws of a row's `blocks_json`, each one that
+    /// decodes, or nil where none of them draws anything and the row's text
+    /// is drawn instead. A body that is one empty paragraph is nil, and one
+    /// that is an uncaptioned picture is not.
+    public static func drawnBlocks(blocksJSON: String?) -> [LampBookContentBlock]? {
+        guard let blocksJSON else { return nil }
+        let blocks = LampPortableBookJSON.decodeArray(blocksJSON, as: LampBookContentBlock.self).items
+        return blocks.contains(where: draws) ? blocks : nil
+    }
+
+    /// The kinds of block a reader draws, as the schemas list them
+    /// (`LampCommentaryBlocks.blockTypes`). Each is decided in `draws`, with
+    /// no default, so a kind added here does not build until it is.
+    enum BlockKind: String, CaseIterable, Sendable {
+        case paragraph, heading, blockquote, list, table, image, audio, figure
+        case thematicBreak = "thematic-break"
+    }
+
+    /// Whether a reader that draws blocks shows anything of one, decided for
+    /// each kind by what both apps' block views draw for it, not by whether
+    /// it has text: read by its text, a divider, which both draw as a rule,
+    /// drew nothing, as a picture in a figure had before it (found by
+    /// Codex).
+    ///
+    /// - A divider, a picture and a recording draw on their own: the apps
+    ///   draw a rule, or the media, or a placeholder where the media is
+    ///   missing.
+    /// - A paragraph, a heading and a quotation draw their content, as does
+    ///   a block of a kind no reader knows, which both draw as a paragraph.
+    /// - A list draws if it has an item: each draws its marker, words or
+    ///   none.
+    /// - A table draws if it has a cell, which both draw as a ruled box,
+    ///   words or none, or a legend entry with a title, which is its key.
+    /// - A figure draws if a part draws: its title, second line, caption, a
+    ///   note, a legend entry with a title, or a child, read as its kind. A
+    ///   figure with none of those parts draws its stored content, as the
+    ///   phone draws one; the Mac draws nothing there.
+    static func draws(_ block: LampBookContentBlock) -> Bool {
+        guard let kind = BlockKind(rawValue: block.type) else { return block.content.map(partDraws) ?? false }
+        switch kind {
+        case .thematicBreak, .image, .audio:
+            return true
+        case .paragraph, .heading, .blockquote:
+            return block.content.map(partDraws) ?? false
+        case .list:
+            return !block.items.isEmpty
+        case .table:
+            return block.rows.contains { !$0.cells.isEmpty } || block.legend.contains { !$0.title.isEmpty }
+        case .figure:
+            let heads = [block.title, block.subtitle, block.caption].compactMap { $0?.annotatedText }
+            let keyed = block.legend.contains { !$0.title.isEmpty }
+            if heads.isEmpty, block.notes.isEmpty, block.children.isEmpty, !keyed {
+                return block.content.map(partDraws) ?? false
+            }
+            return keyed || heads.contains(where: partDraws) || block.notes.contains(where: partDraws)
+                || block.children.contains(where: draws)
         }
+    }
+
+    /// Whether one text a block draws shows anything: words, a footnote
+    /// marker, a marker the resolver draws on no words (a page named), or a
+    /// media span naming its media. The Mac's figure parts read a part by
+    /// this rule, the page marker asked of the same resolver. A book commit
+    /// in review states it for a part as `LampBookDrawnText.drawsContentInstead`;
+    /// once both are on main, this can be that.
+    static func partDraws(_ text: LampBookAnnotatedText) -> Bool {
+        if text.text.contains(where: { !$0.isWhitespace }) || !text.footnoteReferences.isEmpty { return true }
+        guard !text.annotations.isEmpty else { return false }
+        if text.annotations.contains(where: { $0.type == "media" && !($0.data?.mediaID?.isEmpty ?? true) }) { return true }
+        return String(LampBookTextResolver.resolve(text, footnoteNumbers: [:]).characters).contains { !$0.isWhitespace }
     }
 
     /// The notes a row carries, read as a book section's are: one at a

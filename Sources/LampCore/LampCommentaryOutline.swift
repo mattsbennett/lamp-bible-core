@@ -16,6 +16,12 @@ public struct LampCommentaryOutline: Sendable {
     private var units: [String: LampCommentaryUnit] = [:]
     private var ancestors: [String: LampCommentaryAncestor] = [:]
     private var children: [String: [LampCommentaryUnit]] = [:]
+    /// The parent each unit or ancestor held here names, by id
+    /// (`LampCommentaryUnit.id`), as `node(_:)` reads it: a unit's own where
+    /// the outline holds the unit, its ancestor's otherwise.
+    private var parentLinks: [String: String] = [:]
+    /// How many links in `parentLinks` name each parent.
+    private var childCounts: [String: Int] = [:]
 
     public init() {}
 
@@ -30,7 +36,7 @@ public struct LampCommentaryOutline: Sendable {
     /// unit with only those, read as title only, was a heading, or folded
     /// into a trail, and its body was hidden (found by Codex).
     public static func hasText(_ unit: LampCommentaryUnit) -> Bool {
-        hasProse(unit) || isPresent(unit.footnotes) || unit.hasBlocks
+        hasProse(unit) || isPresent(unit.footnotes, stored: unit.footnotesJSON) || unit.hasBlocks
     }
 
     /// Whether the unit has an introduction, a translation or a comment:
@@ -40,7 +46,20 @@ public struct LampCommentaryOutline: Sendable {
     /// volume, and a 2.2 verse with no words of its own its chapter's or
     /// passage's.
     public static func hasProse(_ unit: LampCommentaryUnit) -> Bool {
-        [unit.introduction, unit.translation, unit.commentary].contains(where: isPresent)
+        isPresent(unit.introduction, stored: unit.introductionJSON)
+            || isPresent(unit.translation, stored: unit.translationJSON)
+            || isPresent(unit.commentary, stored: unit.commentaryJSON)
+    }
+
+    /// Whether a text has words: its plain form, or where a unit built by
+    /// hand gives only the stored column, that column's words, as the
+    /// reader takes them. Read by the plain form alone, a titled unit given
+    /// only `commentaryJSON` drew a body by its parts and folded away as
+    /// title only.
+    private static func isPresent(_ text: String?, stored json: String?) -> Bool {
+        if let text { return isPresent(text) }
+        guard let json else { return false }
+        return isPresent(LampModuleText.plainText(fromJSONString: json, decodingEncodedSpans: true))
     }
 
     private static func isPresent(_ text: String?) -> Bool {
@@ -57,16 +76,47 @@ public struct LampCommentaryOutline: Sendable {
         !hasText(unit) && title(of: unit) != nil && !unit.hasChildren
     }
 
+    /// The static `isHeading`, and no unit or ancestor this outline holds
+    /// names the unit as its parent. A unit built by hand has no children by
+    /// default, so trusting the flag alone took a titled parent for a
+    /// heading over the units after it once its child was added.
+    public func isHeading(_ unit: LampCommentaryUnit) -> Bool {
+        Self.isHeading(unit) && childCounts[unit.id, default: 0] == 0
+    }
+
     public mutating func add(_ page: LampCommentaryPage) {
         for unit in page.units { add(unit) }
         for ancestor in page.ancestors where ancestors[ancestor.id] == nil {
             ancestors[ancestor.id] = ancestor
+            // A unit held under this id is what the outline reads it by.
+            if units[ancestor.id] == nil { link(ancestor.id, moduleID: ancestor.moduleID, to: ancestor.parentID) }
         }
     }
 
+    /// Makes `parentID` the one parent `id` is linked to, in place of any
+    /// before: seen first as an ancestor under one parent and then, from a
+    /// refreshed page, as a unit under another, it kept both links, and the
+    /// first parent read as containing it and was no heading.
+    private mutating func link(_ id: String, moduleID: String, to parentID: String?) {
+        if let old = parentLinks.removeValue(forKey: id) {
+            childCounts[old, default: 0] -= 1
+            if childCounts[old] == 0 { childCounts[old] = nil }
+        }
+        guard let parentID else { return }
+        let parent = "\(moduleID):\(parentID)"
+        parentLinks[id] = parent
+        childCounts[parent, default: 0] += 1
+    }
+
+    /// Adds a unit the outline does not hold. One whose id it holds is left
+    /// out, as an ancestor is: replaced in `units` alone, a unit re-added
+    /// under another parent was read under that parent while the indexes of
+    /// children and parents kept the first.
     public mutating func add(_ unit: LampCommentaryUnit) {
-        guard units.updateValue(unit, forKey: unit.id) == nil else { return }
+        guard units[unit.id] == nil else { return }
+        units[unit.id] = unit
         children[Self.level(unit.moduleID, book: unit.bookNumber, under: unit.parentID), default: []].append(unit)
+        link(unit.id, moduleID: unit.moduleID, to: unit.parentID)
     }
 
     /// The titles above `unit`, outermost first: each unit it sits in, and
@@ -87,26 +137,59 @@ public struct LampCommentaryOutline: Sendable {
     }
 
     /// A panel's rows: each unit, but a title-only unit followed by another
-    /// that it is an ancestor of by `parent_id` folds into that unit's
-    /// trail instead of taking a row of its own. Folding any two adjacent
+    /// that it is an ancestor of by `parent_id`, with no titled unit between
+    /// them missing from `units`, folds into that unit's trail instead of
+    /// taking a row of its own. Folding any two adjacent
     /// title-only units, as both apps did, made two sibling sections at one
     /// verse one outline trail, the first read as the second's parent (found
     /// by Codex, step 4).
+    ///
+    /// `units` are in the order they are drawn: the fold joins a unit to the
+    /// one drawn after it, and an ancestor opens the first row drawn under it.
+    ///
+    /// Each row opens with the titles of its ancestors that `units` does not
+    /// hold and no earlier row opened with (`Row.opening`), so a page, or a
+    /// range of chapters, names each section it starts inside once, where
+    /// its first unit under that section is drawn.
     public func rows(of units: [LampCommentaryUnit]) -> [Row] {
         var listed: [String: Node] = [:]
         for unit in units { listed[unit.id] = Node(unit) }
-        func isAncestor(_ candidate: LampCommentaryUnit, of unit: LampCommentaryUnit) -> Bool {
+        func listedParent(of node: Node) -> Node? {
+            node.parentID.flatMap { id -> Node? in
+                let key = "\(node.moduleID):\(id)"
+                return listed[key] ?? self.node(key)
+            }
+        }
+        /// Whether `candidate` is an ancestor of `unit` with no titled unit
+        /// between them that `units` lacks. Such a unit opens `unit`'s row,
+        /// and the opening is drawn before the trail: folded past it, a
+        /// section read with `includingEarlierPassages` was drawn below the
+        /// subsection inside it.
+        func foldsInto(_ candidate: LampCommentaryUnit, _ unit: LampCommentaryUnit) -> Bool {
             var visited = Set<String>()
             var node = listed[unit.id] ?? Node(unit)
             while visited.insert(node.id).inserted {
-                guard let parent = node.parentID.flatMap({ id -> Node? in
-                    let key = "\(node.moduleID):\(id)"
-                    return listed[key] ?? self.node(key)
-                }) else { return false }
+                guard let parent = listedParent(of: node) else { return false }
                 if parent.id == candidate.id { return true }
+                if listed[parent.id] == nil, Self.title(parent.title) != nil { return false }
                 node = parent
             }
             return false
+        }
+        // The ancestors already opened with, by unit id: two units of one
+        // title are two sections.
+        var opened = Set<String>()
+        func opening(of unit: LampCommentaryUnit) -> [String] {
+            var titles: [String] = []
+            var visited: Set<String> = [unit.id]
+            var node = listed[unit.id] ?? Node(unit)
+            while let parent = listedParent(of: node), visited.insert(parent.id).inserted {
+                if listed[parent.id] == nil, opened.insert(parent.id).inserted, let title = Self.title(parent.title) {
+                    titles.append(title)
+                }
+                node = parent
+            }
+            return titles.reversed()
         }
 
         var rows: [Row] = []
@@ -114,11 +197,11 @@ public struct LampCommentaryOutline: Sendable {
         for (index, unit) in units.enumerated() {
             if index + 1 < units.count,
                Self.isTitleOnly(unit), Self.isTitleOnly(units[index + 1]),
-               isAncestor(unit, of: units[index + 1]) {
+               foldsInto(unit, units[index + 1]) {
                 trail.append(unit)
                 continue
             }
-            rows.append(Row(unit: unit, trail: trail))
+            rows.append(Row(unit: unit, trail: trail, opening: opening(of: unit)))
             trail = []
         }
         return rows
@@ -131,10 +214,16 @@ public struct LampCommentaryOutline: Sendable {
         public let unit: LampCommentaryUnit
         /// Outermost first.
         public let trail: [LampCommentaryUnit]
+        /// The titles of the unit's ancestors, by `parent_id`, that are not
+        /// among the units the rows were made of and that no earlier row of
+        /// them opened with, outermost first: the sections the rows start
+        /// inside, drawn before the trail.
+        public let opening: [String]
 
-        public init(unit: LampCommentaryUnit, trail: [LampCommentaryUnit] = []) {
+        public init(unit: LampCommentaryUnit, trail: [LampCommentaryUnit] = [], opening: [String] = []) {
             self.unit = unit
             self.trail = trail
+            self.opening = opening
         }
 
         /// The trail's titles, outermost first.
@@ -183,7 +272,7 @@ public struct LampCommentaryOutline: Sendable {
 
     private func heading(before node: Node) -> String? {
         (children[Self.level(node.moduleID, book: node.bookNumber, under: node.parentID)] ?? [])
-            .filter { $0.orderIndex < node.orderIndex && Self.isHeading($0) }
+            .filter { $0.orderIndex < node.orderIndex && isHeading($0) }
             .max { $0.orderIndex < $1.orderIndex }
             .flatMap { Self.title($0.title) }
     }

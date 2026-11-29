@@ -113,18 +113,11 @@ public enum LampCommentaryReader {
         func optional(_ name: String) -> String {
             columns.contains(name) ? "u.\(name)" : "NULL AS \(name)"
         }
-        // A body of blocks is a list holding one: the schema allows
-        // `blocks: []`, which is stored, and counted as set it took a titled
-        // unit with no body out of the outline (found by Codex). Text that is
-        // not JSON counts as set, so nothing stored is hidden.
-        let hasBlocks = columns.contains("blocks_json")
-            ? "CASE WHEN u.blocks_json IS NULL THEN 0 WHEN json_valid(u.blocks_json) THEN json_array_length(u.blocks_json) > 0 ELSE 1 END"
-            : "0"
         let rows = try Row.fetchAll(db, sql: """
             SELECT u.id, u.book, u.chapter, u.sv, u.ev, u.unit_type, u.level, \(optional("parent_id")), u.title,
                    u.introduction_json, u.translation_json, u.commentary_json,
                    u.footnotes_json, u.order_index, \(optional("suffix")), \(optional("declared_id")),
-                   \(hasBlocks) AS has_blocks
+                   \(optional("blocks_json"))
             FROM commentary_units u
             WHERE \(condition)
             ORDER BY u.order_index, u.sv, u.level
@@ -133,17 +126,20 @@ public enum LampCommentaryReader {
             ? try parents(among: rows.map { $0["id"] as String }, in: db, module: module, scoped: scoped)
             : []
 
+        // A stored text column as words, or nil where it holds none, or a
+        // value that is not text in UTF-8: an imported archive can hold a
+        // BLOB there, and read as `String?` it stopped the app. Read as
+        // none, the unit is drawn by what else it holds (found by Codex).
+        func text(_ row: Row, _ column: String) -> String? {
+            String.fromDatabaseValue(row[column] as DatabaseValue)
+        }
         let units = rows.map { row in
-            let introductionJSON: String? = row["introduction_json"]
-            let translationJSON: String? = row["translation_json"]
-            let commentaryJSON: String? = row["commentary_json"]
-            let footnotesJSON: String? = row["footnotes_json"]
-            let scriptureLinks = [
-                introductionJSON,
-                translationJSON,
-                commentaryJSON,
-                footnotesJSON,
-            ].flatMap(LampLibrary.annotatedScriptureLinks(fromJSONString:))
+            let introductionJSON = text(row, "introduction_json")
+            let translationJSON = text(row, "translation_json")
+            let commentaryJSON = text(row, "commentary_json")
+            let footnotesJSON = text(row, "footnotes_json")
+            // The unit reads its scripture links from these columns when
+            // asked (`LampCommentaryUnit.scriptureLinks`).
             return LampCommentaryUnit(
                 unitID: row["id"],
                 moduleID: module.id,
@@ -161,12 +157,15 @@ public enum LampCommentaryReader {
                 translation: LampModuleText.plainText(fromJSONString: translationJSON, decodingEncodedSpans: true),
                 commentary: LampModuleText.plainText(fromJSONString: commentaryJSON, decodingEncodedSpans: true),
                 footnotes: LampModuleText.plainText(fromJSONString: footnotesJSON, decodingEncodedSpans: true),
-                scriptureLinks: scriptureLinks,
                 orderIndex: row["order_index"],
                 hasChildren: parents.contains(row["id"]),
                 suffix: row["suffix"],
                 declaredID: row["declared_id"],
-                hasBlocks: row["has_blocks"]
+                introductionJSON: introductionJSON,
+                translationJSON: translationJSON,
+                commentaryJSON: commentaryJSON,
+                footnotesJSON: footnotesJSON,
+                blocksJSON: text(row, "blocks_json")
             )
         }
         let ancestors = hasParent

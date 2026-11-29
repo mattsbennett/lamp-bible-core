@@ -577,13 +577,270 @@ struct LampCommentaryReaderTests {
         #expect(outline.sections(above: genesisNote) == ["A Genesis heading"])
     }
 
+    /// An outline built by hand, its units left at the initializer's
+    /// `hasChildren: false`: a titled passage heads the note after it until
+    /// a unit under it is added, and then it contains that unit and heads
+    /// nothing. A page's ancestor naming it as parent counts as well.
+    @Test func aHandBuiltParentWithAChildAddedIsNoHeading() {
+        func unit(_ id: String, parent: String? = nil, title: String?, commentary: String? = nil, order: Int) -> LampCommentaryUnit {
+            LampCommentaryUnit(
+                unitID: id, moduleID: "M", moduleName: "M", bookNumber: 43, chapterNumber: 1,
+                startReference: 43001001, endReference: nil, unitType: "pericope", level: 1,
+                parentID: parent, title: title, commentary: commentary, orderIndex: order
+            )
+        }
+        let passage = unit("passage", title: "A passage", order: 0)
+        let after = unit("after", title: nil, commentary: "A later note.", order: 2)
+        var outline = LampCommentaryOutline(LampCommentaryPage(units: [passage, after]))
+        // Nothing under it yet: a heading over the note after it.
+        #expect(outline.isHeading(passage))
+        #expect(outline.sections(above: after) == ["A passage"])
+
+        let child = unit("child", parent: "passage", title: nil, commentary: "Under the passage.", order: 1)
+        outline.add(child)
+        // The case meant: by its flag alone, the passage is still a heading.
+        #expect(!passage.hasChildren && LampCommentaryOutline.isHeading(passage))
+        #expect(!outline.isHeading(passage))
+        #expect(outline.sections(above: after) == [])
+        #expect(outline.sections(above: child) == ["A passage"])
+
+        let ancestor = LampCommentaryAncestor(
+            unitID: "sub", moduleID: "M", bookNumber: 43, parentID: "passage", title: "A subsection", level: 2, orderIndex: 1
+        )
+        let viaAncestor = LampCommentaryOutline(LampCommentaryPage(units: [passage, after], ancestors: [ancestor]))
+        #expect(!viaAncestor.isHeading(passage))
+        #expect(viaAncestor.sections(above: after) == [])
+        // A unit of another module of the same id is no child of it.
+        var otherModule = LampCommentaryOutline(LampCommentaryPage(units: [passage, after]))
+        otherModule.add(LampCommentaryUnit(
+            unitID: "child", moduleID: "N", moduleName: "N", bookNumber: 43, chapterNumber: 1,
+            startReference: 43001001, endReference: nil, unitType: "verse", level: 1,
+            parentID: "passage", commentary: "Another module's note.", orderIndex: 1
+        ))
+        #expect(otherModule.isHeading(passage))
+    }
+
+    // MARK: The sections a page opens inside
+
+    private static func openingUnit(_ id: String, parent: String? = nil, title: String? = nil, commentary: String? = nil, order: Int) -> LampCommentaryUnit {
+        LampCommentaryUnit(
+            unitID: id, moduleID: "M", moduleName: "M", bookNumber: 43, chapterNumber: 2,
+            startReference: 43002001 + order, endReference: nil, unitType: commentary == nil ? "section" : "verse", level: 1,
+            parentID: parent, title: title, commentary: commentary, orderIndex: order
+        )
+    }
+
+    private static func openingAncestor(_ id: String, parent: String? = nil, title: String, order: Int) -> LampCommentaryAncestor {
+        LampCommentaryAncestor(unitID: id, moduleID: "M", bookNumber: 43, parentID: parent, title: title, level: 1, orderIndex: order)
+    }
+
+    /// A page's first row under sections the page does not hold opens with
+    /// them, outermost first. A later row under another such section opens
+    /// with that one, and not again with the part both are in.
+    @Test func eachRowOpensWithTheSectionsAboveItThePageLacks() {
+        let first = Self.openingUnit("first", parent: "a", commentary: "Under A.", order: 10)
+        let second = Self.openingUnit("second", parent: "a", commentary: "Under A again.", order: 11)
+        let third = Self.openingUnit("third", parent: "b", commentary: "Under B.", order: 12)
+        let page = LampCommentaryPage(units: [first, second, third], ancestors: [
+            Self.openingAncestor("part", title: "A part", order: 0),
+            Self.openingAncestor("a", parent: "part", title: "Section A", order: 1),
+            Self.openingAncestor("b", parent: "part", title: "Section B", order: 2),
+        ])
+        let rows = LampCommentaryOutline(page).rows(of: page.units)
+        #expect(rows.map(\.unit.unitID) == ["first", "second", "third"])
+        #expect(rows.map(\.opening) == [["A part", "Section A"], [], ["Section B"]])
+    }
+
+    /// An ancestor that is itself a row is drawn as that row, so no row
+    /// opens with it; the section above it that the page lacks is still
+    /// opened with, once.
+    @Test func anAncestorThatIsARowIsNoOpening() {
+        let section = Self.openingUnit("section", parent: "part", title: "A section", order: 1)
+        let note = Self.openingUnit("note", parent: "section", commentary: "A note.", order: 2)
+        let page = LampCommentaryPage(units: [section, note], ancestors: [Self.openingAncestor("part", title: "A part", order: 0)])
+        let rows = LampCommentaryOutline(page).rows(of: page.units)
+        #expect(rows.map(\.unit.unitID) == ["section", "note"])
+        #expect(rows.map(\.opening) == [["A part"], []])
+    }
+
+    /// Units are told apart by id, not title: an ancestor the page lacks
+    /// that shares its title with a row is still named.
+    @Test func anOpeningSharingATitleWithARowIsStillNamed() {
+        let heading = Self.openingUnit("heading", title: "Introduction", order: 1)
+        let note = Self.openingUnit("note", parent: "intro", commentary: "A note.", order: 2)
+        let page = LampCommentaryPage(units: [heading, note], ancestors: [Self.openingAncestor("intro", title: "Introduction", order: 0)])
+        let rows = LampCommentaryOutline(page).rows(of: page.units)
+        #expect(rows.map(\.unit.unitID) == ["heading", "note"])
+        #expect(rows.map(\.opening) == [[], ["Introduction"]])
+    }
+
+    /// Rows made of two chapters' pages, as the phone lists a range: a
+    /// section starting in an earlier chapter is above both, and is named
+    /// once, at the first row under it. Each page alone names it too.
+    @Test func aRangeOfChaptersNamesEachSectionOnce() throws {
+        let fixture = try Fixture()
+        let queue = try fixture.database(#"""
+        {"meta":{"schemaVersion":"2.3","id":"RANGE_John","type":"commentary","seriesAbbrev":"RG","seriesFull":"Range Notes","title":"John"},
+         "book":"John","bookNumber":43,
+         "chapters":[{"chapter":1,
+           "sections":[{"title":"A long section","sv":43001001,
+             "pericopae":[{"title":"In two","sv":43002001,"verses":[{"sv":43002001,"commentary":{"text":"Two one."}}]},
+                          {"title":"In three","sv":43003001,"verses":[{"sv":43003001,"commentary":{"text":"Three one."}}]}]}],
+           "verses":[{"sv":43001005,"commentary":{"text":"One five."}}]}]}
+        """#)
+        let module = LampCommentaryReader.Module(id: "RANGE_John", name: "Range Notes")
+        try queue.read { db in
+            let pages = try [2, 3].map { try LampCommentaryReader.page(in: db, module: module, bookNumber: 43, chapterNumber: $0) }
+            var outline = LampCommentaryOutline()
+            for page in pages { outline.add(page) }
+            #expect(pages.map { $0.ancestors.map(\.title) } == [["A long section"], ["A long section"]])
+            let rows = outline.rows(of: pages.flatMap(\.units))
+            #expect(rows.map { $0.unit.title ?? $0.unit.commentary ?? "∅" } == ["In two", "Two one.", "In three", "Three one."])
+            #expect(rows.map(\.opening) == [["A long section"], [], [], []])
+            for page in pages {
+                #expect(LampCommentaryOutline(page).rows(of: page.units).map(\.opening).first == ["A long section"])
+            }
+        }
+    }
+
+    /// Read with `includingEarlierPassages`, a page holds a title-only
+    /// section whose range reaches the chapter and a passage starting there
+    /// inside it, but not the subsection between them. The section keeps a
+    /// row of its own and the passage opens with the subsection: folded into
+    /// the passage's trail, the section was drawn below the subsection, the
+    /// opening being drawn before the trail (found by Codex).
+    @Test func aFoldStopsAtATitledAncestorThePageLacks() throws {
+        let fixture = try Fixture()
+        let queue = try fixture.database(#"""
+        {"meta":{"schemaVersion":"2.3","id":"SKIP_John","type":"commentary","seriesAbbrev":"SK","seriesFull":"Skipped","title":"John"},
+         "book":"John","bookNumber":43,
+         "chapters":[{"chapter":1,
+           "sections":[{"title":"Outer","sv":43001001,"ev":43002005,
+             "subsections":[{"title":"Middle","sv":43001010,
+               "pericopae":[{"title":"Inner","sv":43002001,
+                 "verses":[{"sv":43002002,"commentary":{"text":"Two two."}}]}]}]}]}]}
+        """#)
+        let module = LampCommentaryReader.Module(id: "SKIP_John", name: "Skipped")
+        try queue.read { db in
+            let page = try LampCommentaryReader.page(in: db, module: module, bookNumber: 43, chapterNumber: 2, includingEarlierPassages: true)
+            // The case meant: the section on the page, the subsection above it.
+            #expect(page.units.map { $0.title ?? $0.commentary ?? "∅" } == ["Outer", "Inner", "Two two."])
+            #expect(page.ancestors.map(\.title) == ["Middle"])
+            let rows = LampCommentaryOutline(page).rows(of: page.units)
+            #expect(rows.map { $0.unit.title ?? $0.unit.commentary ?? "∅" } == ["Outer", "Inner", "Two two."])
+            #expect(rows.map(\.opening) == [[], ["Middle"], []])
+            #expect(rows.allSatisfy { $0.trail.isEmpty }, "\(rows.map(\.titles))")
+
+            // Without the earlier passages the page lacks both, and the
+            // passage opens with both, outermost first.
+            let plain = try LampCommentaryReader.page(in: db, module: module, bookNumber: 43, chapterNumber: 2)
+            let plainRows = LampCommentaryOutline(plain).rows(of: plain.units)
+            #expect(plainRows.map { $0.unit.title ?? $0.unit.commentary ?? "∅" } == ["Inner", "Two two."])
+            #expect(plainRows.map(\.opening) == [["Outer", "Middle"], []])
+        }
+    }
+
+    /// A unit built by hand with its stored text and no plain form has the
+    /// text its parts draw: a titled one is no heading and does not fold
+    /// into a trail, where its body would be hidden. Stored text of no
+    /// words, as read, is none.
+    @Test func aUnitGivenOnlyItsStoredTextHasThatText() {
+        func unit(
+            _ id: String, parent: String? = nil, title: String?, commentaryJSON: String? = nil,
+            footnotesJSON: String? = nil, order: Int
+        ) -> LampCommentaryUnit {
+            LampCommentaryUnit(
+                unitID: id, moduleID: "M", moduleName: "M", bookNumber: 43, chapterNumber: 1,
+                startReference: 43001001, endReference: nil, unitType: "pericope", level: 1,
+                parentID: parent, title: title, orderIndex: order,
+                commentaryJSON: commentaryJSON, footnotesJSON: footnotesJSON
+            )
+        }
+        let over = unit("over", title: "Over", commentaryJSON: #"{"text":"Its own comment."}"#, order: 0)
+        let under = unit("under", parent: "over", title: "Under", order: 1)
+        let note = unit("note", parent: "under", title: nil, commentaryJSON: #"{"text":"A note."}"#, order: 2)
+        // The case meant: no plain text, and parts that draw it.
+        #expect(over.commentary == nil && over.storedParts == [.text(.commentary, #"{"text":"Its own comment."}"#)])
+        #expect(LampCommentaryOutline.hasProse(over) && LampCommentaryOutline.hasText(over))
+        #expect(!LampCommentaryOutline.isHeading(over))
+        let rows = LampCommentaryOutline(LampCommentaryPage(units: [over, under, note])).rows(of: [over, under, note])
+        #expect(rows.map(\.unit.unitID) == ["over", "under", "note"], "\(rows.map(\.titles))")
+
+        // Notes alone are text, not prose; words of none are neither.
+        let noted = unit("noted", title: "Noted", footnotesJSON: #"[{"id":"1","content":{"text":"A note."}}]"#, order: 0)
+        #expect(LampCommentaryOutline.hasText(noted) && !LampCommentaryOutline.hasProse(noted))
+        let blank = unit("blank", title: "Blank", commentaryJSON: #"{"text":"  "}"#, order: 0)
+        #expect(!LampCommentaryOutline.hasText(blank) && LampCommentaryOutline.isHeading(blank))
+    }
+
+    /// A unit added again under another parent is left out, as an ancestor
+    /// added again is: the outline reads it under its first parent
+    /// everywhere. Replaced in its units alone, the outline named the second
+    /// parent above it while its index of parents still had the first.
+    @Test func aUnitAddedAgainKeepsItsFirstPlace() {
+        func unit(_ id: String, parent: String? = nil, title: String?, commentary: String? = nil, order: Int) -> LampCommentaryUnit {
+            LampCommentaryUnit(
+                unitID: id, moduleID: "M", moduleName: "M", bookNumber: 43, chapterNumber: 1,
+                startReference: 43001001, endReference: nil, unitType: "pericope", level: 1,
+                parentID: parent, title: title, commentary: commentary, orderIndex: order
+            )
+        }
+        let first = unit("first", title: "First", order: 0)
+        let second = unit("second", title: "Second", order: 1)
+        let child = unit("child", parent: "first", title: "Child", order: 2)
+        let note = unit("note", parent: "child", title: nil, commentary: "A note.", order: 3)
+        var outline = LampCommentaryOutline(LampCommentaryPage(units: [first, second, child, note]))
+        #expect(outline.sections(above: note) == ["First", "Child"])
+        outline.add(unit("child", parent: "second", title: "Child", order: 2))
+        #expect(outline.sections(above: note) == ["First", "Child"])
+        #expect(!outline.isHeading(first))
+        #expect(outline.isHeading(second))
+    }
+
+    /// A unit seen first as a page's ancestor under one parent, then from a
+    /// refreshed page as a unit under another, is read under the second
+    /// everywhere: the first parent, left with nothing under it, heads the
+    /// note after it again. Linked under both, it was no heading, and the
+    /// note lost it from the titles above it (found by Codex).
+    @Test func aUnitReplacingItsAncestorReplacesItsParent() {
+        func unit(_ id: String, parent: String? = nil, title: String?, commentary: String? = nil, order: Int) -> LampCommentaryUnit {
+            LampCommentaryUnit(
+                unitID: id, moduleID: "M", moduleName: "M", bookNumber: 43, chapterNumber: 1,
+                startReference: 43001001, endReference: nil, unitType: "pericope", level: 1,
+                parentID: parent, title: title, commentary: commentary, orderIndex: order
+            )
+        }
+        let heading = unit("heading", title: "A heading", order: 0)
+        let note = unit("note", title: nil, commentary: "A later note.", order: 5)
+        let moved = LampCommentaryAncestor(unitID: "moved", moduleID: "M", bookNumber: 43, parentID: "heading", title: "Moved", level: 2, orderIndex: 1)
+        var outline = LampCommentaryOutline(LampCommentaryPage(units: [heading, note], ancestors: [moved]))
+        // The case meant: under the heading, as its ancestor, it contains.
+        #expect(!outline.isHeading(heading))
+        #expect(outline.sections(above: note) == [])
+
+        let other = unit("other", title: "Another section", order: 2)
+        outline.add(LampCommentaryPage(units: [other, unit("moved", parent: "other", title: "Moved", order: 3)]))
+        #expect(outline.isHeading(heading))
+        #expect(!outline.isHeading(other))
+        #expect(outline.sections(above: note) == ["A heading"])
+        // Seen as a unit first, its ancestor given later names no parent
+        // over the unit's.
+        var unitFirst = LampCommentaryOutline(LampCommentaryPage(units: [heading, note, other, unit("moved", parent: "other", title: "Moved", order: 3)]))
+        unitFirst.add(LampCommentaryPage(units: [], ancestors: [moved]))
+        #expect(unitFirst.isHeading(heading))
+        #expect(unitFirst.sections(above: note) == ["A heading"])
+    }
+
     /// A 2.3 section whose body is an uncaptioned picture has blocks and no
     /// plain text: it does not fold into the trail of a title-only unit
     /// under it, and alone it is no heading over the notes after it (found
-    /// by Codex).
-    @Test func aSectionThatIsOnlyAPictureNeitherFoldsNorHeads() throws {
+    /// by Codex). So with a figure holding only such a picture, and a
+    /// divider, which both apps draw as a rule: read by their words alone,
+    /// each drew nothing (found by Codex).
+    @Test(arguments: [#"[{"type":"image","mediaId":"pic"}]"#, #"[{"type":"figure","children":[{"type":"image","mediaId":"pic"}]}]"#,
+                      #"[{"type":"thematic-break"}]"#])
+    func aSectionThatIsOnlyAPictureNeitherFoldsNorHeads(_ picture: String) throws {
         let fixture = try Fixture()
-        let picture = #"[{"type":"image","mediaId":"pic"}]"#
         let queue = try fixture.database(#"""
         {"meta":{"schemaVersion":"2.3","id":"PIC_John","type":"commentary","seriesAbbrev":"PC","seriesFull":"Pictured","title":"John"},
          "book":"John","bookNumber":43,
@@ -605,6 +862,8 @@ struct LampCommentaryReaderTests {
             // The case meant: blocks, and no words for any reader to show.
             #expect(pictured.hasBlocks)
             #expect(!LampCommentaryOutline.hasProse(pictured) && pictured.footnotes == nil)
+            // Drawn, it is its blocks.
+            #expect(pictured.storedParts.contains { if case .blocks = $0 { true } else { false } }, "\(pictured.storedParts)")
             let rows = LampCommentaryOutline(over).rows(of: over.units)
             #expect(rows.map { $0.unit.title ?? $0.unit.commentary ?? "∅" } == ["Pictured over", "Its passage", "Six two."])
             #expect(rows.map(\.titles) == [[], ["Under the picture"], []])
@@ -618,31 +877,37 @@ struct LampCommentaryReaderTests {
         }
     }
 
-    /// An empty block list is no body, though the schema allows it and it is
-    /// stored: a title-only section with `blocks: []` still folds into its
-    /// subsection's trail, and alone it still heads the note after it
-    /// (found by Codex).
-    @Test func aSectionWithAnEmptyBlockListIsStillTitleOnly() throws {
+    /// Blocks that draw nothing are no body, though the schema allows them
+    /// and they are stored: a title-only section whose blocks are an empty
+    /// list (found by Codex), or one empty paragraph, still folds into its
+    /// subsection's trail, and alone it still heads the note after it.
+    /// Counted by the list's length, one empty paragraph was a body.
+    @Test(arguments: [("[]", 0), (#"[{"type":"paragraph","content":{"text":""}}]"#, 1)])
+    func aSectionWhoseBlocksDrawNothingIsStillTitleOnly(_ blocks: String, _ stored: Int) throws {
         let fixture = try Fixture()
         let queue = try fixture.database(#"""
         {"meta":{"schemaVersion":"2.3","id":"EMPTY_John","type":"commentary","seriesAbbrev":"EM","seriesFull":"Empty","title":"John"},
          "book":"John","bookNumber":43,
          "chapters":[
            {"chapter":8,
-            "sections":[{"title":"Empty over","sv":43008001,"blocks":[],
+            "sections":[{"title":"Empty over","sv":43008001,"blocks":\#(blocks),
               "subsections":[{"title":"Empty under","sv":43008001,
                 "pericopae":[{"title":"Its passage","sv":43008001,
                   "verses":[{"sv":43008002,"commentary":{"text":"Eight two."}}]}]}]}]},
            {"chapter":9,
-            "sections":[{"title":"An empty leaf","sv":43009001,"blocks":[]}],
+            "sections":[{"title":"An empty leaf","sv":43009001,"blocks":\#(blocks)}],
             "verses":[{"sv":43009002,"commentary":{"text":"Nine two."}}]}]}
         """#)
         let module = LampCommentaryReader.Module(id: "EMPTY_John", name: "Empty")
         try queue.read { db in
-            // The case meant: the empty lists are stored.
-            #expect(try String.fetchAll(db, sql: "SELECT blocks_json FROM commentary_units WHERE title IN ('Empty over', 'An empty leaf')") == ["[]", "[]"])
+            // The case meant: the blocks are stored, as many as were given.
+            #expect(try Int.fetchAll(db, sql: "SELECT json_array_length(blocks_json) FROM commentary_units WHERE title IN ('Empty over', 'An empty leaf')") == [stored, stored])
             let over = try LampCommentaryReader.page(in: db, module: module, bookNumber: 43, chapterNumber: 8)
             #expect(!over.units.contains { $0.hasBlocks })
+            // Drawn, such a section is its text, as its parts have it.
+            #expect(over.units.allSatisfy { unit in
+                unit.storedParts.allSatisfy { if case .text = $0 { true } else { false } }
+            })
             let rows = LampCommentaryOutline(over).rows(of: over.units)
             #expect(rows.map { $0.unit.title ?? $0.unit.commentary ?? "∅" } == ["Its passage", "Eight two."])
             #expect(rows.map(\.titles) == [["Empty over", "Empty under"], []])
@@ -684,6 +949,293 @@ struct LampCommentaryReaderTests {
             #expect(page.units.map(\.hasChildren) == [true, false])
             #expect(page.ancestors.map(\.title) == ["A section"])
             #expect(LampCommentaryOutline(page).sections(above: page.units[1]) == ["A section", "A passage"])
+        }
+    }
+
+    // MARK: A unit's parts and notes
+
+    /// The rich example and its source-tracked twin, the volumes the stored
+    /// body is held to. The twin is built as
+    /// `CommentarySchemaDifferentialTests.sourceTracked` builds it, a copy:
+    /// that helper is in the module kit's test target.
+    private static func richVolumes() throws -> [(name: String, json: Data)] {
+        let example = try #require(
+            try JSONSerialization.jsonObject(with: try schemaExample("commentary_rich_example.json")) as? [String: Any]
+        )
+        var tracked = example
+        tracked["extraction"] = ["sourceTracked": true]
+        tracked.removeValue(forKey: "frontMatter")
+        tracked["chapters"] = [[
+            "chapter": 1,
+            "pericopae": [[
+                "id": "p", "title": "The Word", "sv": 43_001_001, "ev": 43_001_005, "sourceOrder": 1,
+                "content": [
+                    ["type": "heading", "content": ["text": "The Word"]],
+                    ["type": "commentary", "sv": 43_001_001, "content": ["text": "1 In the beginning.", "footnote_refs": [["id": "n1", "offset": 3]]],
+                     "displayPrefixLength": 2, "source": ["volumeId": "V", "sourceFile": "f", "lineStart": 1, "lineEnd": 1]],
+                    ["type": "paragraph", "sv": 43_001_003, "blocks": [["type": "paragraph", "content": ["text": "Through him.", "footnote_refs": [["id": "n2", "offset": 3]]]]]],
+                ],
+            ]],
+        ]]
+        return try [("rich", example), ("tracked", tracked)].map { name, volume in
+            (name, try JSONSerialization.data(withJSONObject: volume))
+        }
+    }
+
+    /// What a reader draws of one stored row, by `LampCommentaryStoredBody`.
+    private struct StoredBody: Equatable {
+        let parts: [LampCommentaryStoredBody.Part]
+        let notes: [LampBookFootnote]
+        let links: [LampScriptureLink]
+
+        init(parts: [LampCommentaryStoredBody.Part], notes: [LampBookFootnote], links: [LampScriptureLink]) {
+            self.parts = parts
+            self.notes = notes
+            self.links = links
+        }
+
+        /// What a unit read from a page gives.
+        init(_ unit: LampCommentaryUnit) {
+            self.init(parts: unit.storedParts, notes: unit.notes, links: unit.scriptureLinks)
+        }
+    }
+
+    /// Each row of a volume's file, by id, drawn from its columns as stored,
+    /// its scripture links read as the page read them before the unit did
+    /// (lamp-bible-core 1367203): every unit's, at once, from its four
+    /// columns in order.
+    private static func storedBodies(in db: Database) throws -> [String: StoredBody] {
+        var bodies: [String: StoredBody] = [:]
+        for row in try Row.fetchAll(db, sql: "SELECT * FROM commentary_units") {
+            let columns: [String?] = [row["introduction_json"], row["translation_json"], row["commentary_json"], row["footnotes_json"]]
+            bodies[row["id"]] = StoredBody(
+                parts: LampCommentaryStoredBody.parts(
+                    unitType: row["unit_type"], blocksJSON: row["blocks_json"],
+                    introductionJSON: row["introduction_json"], translationJSON: row["translation_json"],
+                    commentaryJSON: row["commentary_json"]
+                ),
+                notes: LampCommentaryStoredBody.notes(footnotesJSON: row["footnotes_json"]),
+                links: columns.flatMap(LampLibrary.annotatedScriptureLinks(fromJSONString:))
+            )
+        }
+        return bodies
+    }
+
+    /// The chapters a file's units are filed under.
+    private static func chapters(in db: Database) throws -> [(book: Int, chapter: Int)] {
+        try Row.fetchAll(db, sql: "SELECT DISTINCT book, chapter FROM commentary_units ORDER BY book, chapter").map {
+            ($0["book"], $0["chapter"])
+        }
+    }
+
+    /// Over every row of the rich example and its source-tracked twin, each
+    /// unit a page gives draws what its row holds: the parts and notes
+    /// `LampCommentaryStoredBody` gives from the row as stored, so an app
+    /// draws a 2.3 unit's blocks, text and notes from the page alone. Its
+    /// scripture links, read when asked, are the ones the page read for it
+    /// before.
+    @Test func everyRowsUnitDrawsWhatItsRowHolds() throws {
+        var blocks = 0
+        var notes = 0
+        var links = 0
+        for (name, json) in try Self.richVolumes() {
+            let fixture = try Fixture()
+            let queue = try fixture.database(json)
+            try queue.read { db in
+                let stored = try Self.storedBodies(in: db)
+                let moduleID = try #require(try String.fetchOne(db, sql: "SELECT module_id FROM commentary_units LIMIT 1"))
+                let module = LampCommentaryReader.Module(id: moduleID, name: "Example")
+                var read: [String: StoredBody] = [:]
+                for (book, chapter) in try Self.chapters(in: db) {
+                    for unit in try LampCommentaryReader.page(in: db, module: module, bookNumber: book, chapterNumber: chapter).units {
+                        read[unit.unitID] = StoredBody(unit)
+                        if unit.hasBlocks { blocks += 1 }
+                    }
+                }
+                // Every row is on a page, once.
+                #expect(Set(read.keys) == Set(stored.keys), "\(name)")
+                for (id, body) in stored {
+                    #expect(read[id] == body, "\(name) \(id)")
+                    notes += body.notes.count
+                    links += body.links.count
+                }
+            }
+        }
+        // The volumes hold blocks, notes and links, so each is held to.
+        #expect(blocks > 0 && notes > 0 && links > 0, "\(blocks) with blocks, \(notes) notes, \(links) links")
+    }
+
+    /// Links given to the initializer are the unit's, in place of those its
+    /// stored text marks; given none, it reads them from that text.
+    @Test func givenScriptureLinksWinOverTheStoredText() {
+        let stored = #"{"text":"See John 3:16.","annotations":[{"type":"scripture","start":4,"end":13,"data":{"sv":43003016}}]}"#
+        func unit(_ links: [LampScriptureLink]?) -> LampCommentaryUnit {
+            LampCommentaryUnit(
+                unitID: "u", moduleID: "M", moduleName: "M", bookNumber: 43, chapterNumber: 1,
+                startReference: 43001001, endReference: nil, unitType: "verse", level: 1,
+                scriptureLinks: links, orderIndex: 0, commentaryJSON: stored
+            )
+        }
+        #expect(unit(nil).scriptureLinks.map(\.startReference) == [43003016])
+        let given = [LampScriptureLink(text: "Romans 8:1", startReference: 45008001, endReference: nil)]
+        #expect(unit(given).scriptureLinks == given)
+        #expect(unit([]).scriptureLinks.isEmpty)
+
+        // Read once, however often asked, and kept for a copy of the unit;
+        // given, never read.
+        let read = unit(nil)
+        let copy = read
+        #expect(read.keptScriptureLinks.workCount == 0)
+        for _ in 0..<3 { _ = read.scriptureLinks }
+        #expect(copy.scriptureLinks.map(\.startReference) == [43003016])
+        #expect(read.keptScriptureLinks.workCount == 1)
+        let givenUnit = unit(given)
+        _ = givenUnit.scriptureLinks
+        #expect(givenUnit.keptScriptureLinks.workCount == 0)
+    }
+
+    /// A text column holding a BLOB that is not UTF-8, as an imported
+    /// archive can, reads as none: the unit is drawn by what else its row
+    /// holds, its blocks' copy for an older reader where its blocks are
+    /// that BLOB. Read as `String?`, it stopped the app (found by Codex).
+    @Test func aColumnThatIsNotTextReadsAsNone() throws {
+        let fixture = try Fixture()
+        let queue = try DatabaseQueue(path: fixture.root.appendingPathComponent("blobs.sqlite").path)
+        let introduction = #"{"text":"Its introduction."}"#
+        let translation = #"{"text":"Its translation."}"#
+        try queue.write { db in
+            try db.execute(sql: """
+                CREATE TABLE commentary_units (
+                    id TEXT PRIMARY KEY, module_id TEXT NOT NULL, book INTEGER NOT NULL, chapter INTEGER,
+                    sv INTEGER NOT NULL, ev INTEGER, unit_type TEXT NOT NULL, level INTEGER NOT NULL,
+                    parent_id TEXT, title TEXT, introduction_json TEXT, translation_json TEXT,
+                    commentary_json TEXT, footnotes_json TEXT, order_index INTEGER NOT NULL, blocks_json TEXT
+                );
+                INSERT INTO commentary_units VALUES
+                    ('s', 'BLOB', 43, 1, 43001001, NULL, 'section', 1, NULL, 'A section', ?, NULL, NULL, NULL, 0, x'FF00FE'),
+                    ('v', 'BLOB', 43, 1, 43001002, NULL, 'verse', 1, 's', NULL, x'C328', ?, x'FFFE', x'80', 1, NULL);
+                """, arguments: [introduction, translation])
+        }
+        try queue.read { db in
+            // The case meant: BLOBs no UTF-8 reading holds.
+            #expect(try String.fetchAll(db, sql: "SELECT typeof(blocks_json) || typeof(commentary_json) FROM commentary_units ORDER BY order_index") == ["blobnull", "nullblob"])
+            let page = try LampCommentaryReader.page(in: db, module: LampCommentaryReader.Module(id: "BLOB", name: "Blobs"), bookNumber: 43, chapterNumber: 1)
+            #expect(page.units.map(\.unitID) == ["s", "v"])
+            let section = page.units[0]
+            #expect(section.blocksJSON == nil && !section.hasBlocks)
+            #expect(section.storedParts == [.text(.introduction, introduction)])
+            let verse = page.units[1]
+            #expect(verse.introductionJSON == nil && verse.commentaryJSON == nil && verse.footnotesJSON == nil)
+            #expect(verse.storedParts == [.text(.translation, translation)])
+            #expect(verse.notes.isEmpty && verse.scriptureLinks.isEmpty)
+            #expect(verse.translation == "Its translation.")
+        }
+    }
+
+    /// A database of two modules as the phone holds them, built as
+    /// `aPhoneShapedDatabaseGivesTheSameAnswers` builds one: `volume`'s rows
+    /// under `module`, and again under `other` with no blocks, notes or
+    /// text of their own, so a row of it crossing in draws otherwise. Each
+    /// row's id and parent are named `<module>:<id>` where `prefixed`, as
+    /// `ModuleSyncManager.copyCommentaryUnits` writes a series file's.
+    private static func phoneShaped(
+        _ volume: DatabaseQueue, module: String, other: String, prefixed: Bool, in fixture: Fixture
+    ) throws -> DatabaseQueue {
+        let queue = try DatabaseQueue(path: fixture.root.appendingPathComponent("shared-\(prefixed)-\(UUID().uuidString).sqlite").path)
+        try queue.writeWithoutTransaction { db in
+            try db.execute(sql: "ATTACH DATABASE ? AS volume", arguments: [volume.path])
+            // No key on `id`: with ids as written, both modules hold one.
+            try db.execute(sql: "CREATE TABLE commentary_units AS SELECT * FROM volume.commentary_units WHERE 0")
+            try db.execute(sql: "CREATE INDEX idx_parent ON commentary_units(parent_id)")
+            let columns = try LampModuleText.orderedColumnNames(in: db, table: "commentary_units")
+            for name in [module, other] {
+                let source = columns.map { column -> String in
+                    switch column {
+                    case "module_id": return "'\(name)'"
+                    case "id" where prefixed: return "'\(name):' || id"
+                    case "parent_id" where prefixed: return "'\(name):' || parent_id"
+                    case _ where name == other && ["blocks_json", "footnotes_json", "introduction_json", "translation_json"].contains(column):
+                        return "NULL"
+                    case "commentary_json" where name == other: return #"'{"text":"Another module''s note."}'"#
+                    default: return column
+                    }
+                }
+                try db.execute(sql: """
+                    INSERT INTO commentary_units (\(columns.joined(separator: ", ")))
+                    SELECT \(source.joined(separator: ", ")) FROM volume.commentary_units
+                    """)
+            }
+            try db.execute(sql: "DETACH DATABASE volume")
+        }
+        return queue
+    }
+
+    /// The same through the phone's shared database: each unit a page of it
+    /// gives draws what the volume's row of that id holds, and nothing of the
+    /// other module's rows.
+    @Test func aPhoneShapedDatabaseDrawsWhatTheVolumesRowsHold() throws {
+        for (name, json) in try Self.richVolumes() {
+            let fixture = try Fixture()
+            let volume = try fixture.database(json)
+            let (moduleID, stored, chapters) = try volume.read { db in
+                (try #require(try String.fetchOne(db, sql: "SELECT module_id FROM commentary_units LIMIT 1")),
+                 try Self.storedBodies(in: db), try Self.chapters(in: db))
+            }
+            let module = LampCommentaryReader.Module(id: moduleID, name: "Example")
+            for prefixed in [true, false] {
+                let phone = try Self.phoneShaped(volume, module: moduleID, other: "OTHER_John", prefixed: prefixed, in: fixture)
+                var read: [String] = []
+                try phone.read { db in
+                    for (book, chapter) in chapters {
+                        for unit in try LampCommentaryReader.page(in: db, module: module, bookNumber: book, chapterNumber: chapter).units {
+                            let id = prefixed && unit.unitID.hasPrefix("\(moduleID):")
+                                ? String(unit.unitID.dropFirst(moduleID.count + 1)) : unit.unitID
+                            #expect(StoredBody(unit) == stored[id], "\(name) prefixed \(prefixed) \(unit.unitID)")
+                            read.append(id)
+                        }
+                    }
+                }
+                #expect(read.sorted() == stored.keys.sorted(), "\(name) prefixed \(prefixed)")
+            }
+        }
+    }
+
+    /// A file built before 2.3, with no `blocks_json`, `declared_id` or
+    /// `suffix`: each reads nil, and the unit draws its text columns as
+    /// stored, with its notes, as it was drawn before.
+    @Test func aFileBuiltBefore23ReadsNoBlocksAndDrawsItsText() throws {
+        let fixture = try Fixture()
+        let queue = try DatabaseQueue(path: fixture.root.appendingPathComponent("before-2.3.sqlite").path)
+        let introduction = #"{"text":"An introduction."}"#
+        let translation = #"{"text":"A translation."}"#
+        let commentary = #"{"text":"A comment."}"#
+        try queue.write { db in
+            try db.execute(sql: """
+                CREATE TABLE commentary_units (
+                    id TEXT PRIMARY KEY, module_id TEXT NOT NULL, book INTEGER NOT NULL, chapter INTEGER,
+                    sv INTEGER NOT NULL, ev INTEGER, unit_type TEXT NOT NULL, level INTEGER NOT NULL,
+                    parent_id TEXT, title TEXT, introduction_json TEXT, translation_json TEXT,
+                    commentary_json TEXT, footnotes_json TEXT, order_index INTEGER NOT NULL
+                );
+                INSERT INTO commentary_units VALUES
+                    ('s', 'OLD', 43, 1, 43001001, NULL, 'section', 1, NULL, 'A section', ?, NULL, NULL, NULL, 0),
+                    ('v', 'OLD', 43, 1, 43001002, NULL, 'verse', 1, 's', NULL, NULL, ?, ?,
+                     '[{"id":"1","content":{"text":"A note."}}]', 1);
+                """, arguments: [introduction, translation, commentary])
+        }
+        try queue.read { db in
+            let columns = try LampModuleText.columnNames(in: db, table: "commentary_units")
+            #expect(columns.isDisjoint(with: ["blocks_json", "declared_id", "suffix"]))
+            let page = try LampCommentaryReader.page(in: db, module: LampCommentaryReader.Module(id: "OLD", name: "Old"), bookNumber: 43, chapterNumber: 1)
+            #expect(page.units.map(\.unitID) == ["s", "v"])
+            #expect(page.units.allSatisfy { $0.blocksJSON == nil && $0.declaredID == nil && $0.suffix == nil && !$0.hasBlocks })
+            #expect(page.units[0].storedParts == [.text(.introduction, introduction)])
+            #expect(page.units[1].storedParts == [.text(.translation, translation), .text(.commentary, commentary)])
+            #expect(page.units[1].notes.map(\.content.text) == ["A note."])
+            #expect(page.units[0].notes.isEmpty)
+            // Its plain text, which a reader of words shows, is as it was.
+            #expect(page.units.map(\.introduction) == ["An introduction.", nil])
+            #expect(page.units.map(\.commentary) == [nil, "A comment."])
         }
     }
 

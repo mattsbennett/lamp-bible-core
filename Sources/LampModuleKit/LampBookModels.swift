@@ -4,7 +4,9 @@ public struct LampBookAnnotationData: Codable, Equatable, Hashable, Sendable {
     public let startReference: Int?
     public let endReference: Int?
     public let references: [LampBookVerseRange]
-    public let strongs: String?
+    /// The Strong's key a `strongs` span names: given here, or as the
+    /// span's own `id` (`LampBookAnnotation`).
+    public fileprivate(set) var strongs: String?
     public let url: String?
     public let style: String?
     public let source: String?
@@ -128,7 +130,8 @@ public struct LampBookAnnotation: Codable, Equatable, Hashable, Sendable {
         self.data = data
     }
 
-    /// A key a footnote span may give its note by, and no other field.
+    /// A key a footnote span may give its note by, and a Strong's span its
+    /// key, and no other field.
     private enum NoteKey: String, CodingKey { case id }
 
     /// A footnote span's `id` read as its data's note where the data names
@@ -145,11 +148,18 @@ public struct LampBookAnnotation: Codable, Equatable, Hashable, Sendable {
         text = try container.decodeIfPresent(String.self, forKey: .text)
         var data = try container.decodeIfPresent(LampBookAnnotationData.self, forKey: .data)
         // An `id` that is not words is no note, and the span still reads.
-        if type == "footnote", data?.footnoteID?.isEmpty ?? true,
-           let id = (try? decoder.container(keyedBy: NoteKey.self).decodeIfPresent(String.self, forKey: .id)) ?? nil,
-           !id.isEmpty {
+        let id = (try? decoder.container(keyedBy: NoteKey.self).decodeIfPresent(String.self, forKey: .id)) ?? nil
+        if type == "footnote", data?.footnoteID?.isEmpty ?? true, let id, !id.isEmpty {
             var named = data ?? LampBookAnnotationData()
             named.footnoteID = id
+            data = named
+        }
+        // A Strong's span's key, by the same rule: a commentary's notes may
+        // give it as the span's `id`, which the 2.3 schema names a Strong's
+        // key and the phone's renderer reads. A book's spans have no `id`.
+        if type == "strongs", data?.strongs?.isEmpty ?? true, let id, !id.isEmpty {
+            var named = data ?? LampBookAnnotationData()
+            named.strongs = id
             data = named
         }
         self.data = data

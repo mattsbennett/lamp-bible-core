@@ -673,7 +673,24 @@ public struct LampCommentaryUnit: Identifiable, Equatable, Sendable {
     public let translation: String?
     public let commentary: String?
     public let footnotes: String?
-    public let scriptureLinks: [LampScriptureLink]
+    /// The links given to the initializer, which `scriptureLinks` gives in
+    /// place of its own reading.
+    private let givenScriptureLinks: [LampScriptureLink]?
+    /// The passages the unit's text links to: those given, or else those
+    /// its introduction, translation, commentary and notes mark, in that
+    /// order, read from their stored columns on first asking and kept. Read
+    /// by the page for every unit, they were most of a page's cost: NIC
+    /// Romans 1–2 took about 150 ms on the phone, and nothing in core reads
+    /// them. Kept, a caller that asks for them again, as the Mac's pane does
+    /// three times a unit, does not read them again (found by Codex).
+    public var scriptureLinks: [LampScriptureLink] {
+        if let givenScriptureLinks { return givenScriptureLinks }
+        return keptScriptureLinks.value {
+            [introductionJSON, translationJSON, commentaryJSON, footnotesJSON]
+                .flatMap(LampLibrary.annotatedScriptureLinks(fromJSONString:))
+        }
+    }
+    let keptScriptureLinks = KeptValue<[LampScriptureLink]>()
     public let orderIndex: Int
     /// Whether any unit of the module sits under this one, in any chapter.
     /// A 2.3 unit is filed by its own verse, so its children may be on
@@ -686,11 +703,48 @@ public struct LampCommentaryUnit: Identifiable, Equatable, Sendable {
     /// The id a 2.3 unit declares, which a link names it by; nil in a 2.2
     /// volume and from a database without the column.
     public let declaredID: String?
-    /// Whether a 2.3 unit's body is stored as blocks, one or more; an empty
-    /// list is no body. A body of an uncaptioned
-    /// picture is blocks with no plain text, so without this the unit read as
-    /// title only (found by Codex).
-    public let hasBlocks: Bool
+    /// The row's text columns as stored, annotated JSON; nil where the row
+    /// holds none.
+    public let introductionJSON: String?
+    public let translationJSON: String?
+    public let commentaryJSON: String?
+    public let footnotesJSON: String?
+    /// A 2.3 unit's blocks as stored; nil in a 2.2 volume and from a
+    /// database without the column.
+    public let blocksJSON: String?
+    /// Whether the unit's blocks draw anything, by the rule its parts are
+    /// drawn by (`LampCommentaryStoredBody.drawnBlocks`). A body of an
+    /// uncaptioned picture is blocks with no plain text, so without this the
+    /// unit read as title only (found by Codex). An empty list, or one empty
+    /// paragraph, draws nothing, and the unit is drawn by its text.
+    ///
+    /// Worked out on first asking and kept: decoded for every unit as the
+    /// page was read, a 2.3 copy of NIC Romans 1–2 spent about 30 ms of 75
+    /// on it, and the outline asks it only of a unit with no words or
+    /// notes of its own. The first read decodes the unit's blocks, so a
+    /// caller asking it of every unit on the main thread pays for them all
+    /// there; one that only tells two units' contents apart compares
+    /// `blocksJSON`.
+    public var hasBlocks: Bool {
+        drawsBlocks.value { LampCommentaryStoredBody.drawnBlocks(blocksJSON: blocksJSON) != nil }
+    }
+    private let drawsBlocks = KeptValue<Bool>()
+
+    /// What a reader draws of the unit, in order: its blocks where they draw
+    /// anything, standing where their copy for an older reader is stored,
+    /// and each other text column as stored (`LampCommentaryStoredBody.parts`).
+    public var storedParts: [LampCommentaryStoredBody.Part] {
+        LampCommentaryStoredBody.parts(
+            unitType: unitType, blocksJSON: blocksJSON, introductionJSON: introductionJSON,
+            translationJSON: translationJSON, commentaryJSON: commentaryJSON
+        )
+    }
+
+    /// The notes the unit's row carries, each read on its own
+    /// (`LampCommentaryStoredBody.notes`).
+    public var notes: [LampBookFootnote] {
+        LampCommentaryStoredBody.notes(footnotesJSON: footnotesJSON)
+    }
 
     public init(
         unitID: String,
@@ -709,12 +763,16 @@ public struct LampCommentaryUnit: Identifiable, Equatable, Sendable {
         translation: String? = nil,
         commentary: String? = nil,
         footnotes: String? = nil,
-        scriptureLinks: [LampScriptureLink] = [],
+        scriptureLinks: [LampScriptureLink]? = nil,
         orderIndex: Int,
         hasChildren: Bool = false,
         suffix: String? = nil,
         declaredID: String? = nil,
-        hasBlocks: Bool = false
+        introductionJSON: String? = nil,
+        translationJSON: String? = nil,
+        commentaryJSON: String? = nil,
+        footnotesJSON: String? = nil,
+        blocksJSON: String? = nil
     ) {
         self.unitID = unitID
         self.moduleID = moduleID
@@ -732,13 +790,39 @@ public struct LampCommentaryUnit: Identifiable, Equatable, Sendable {
         self.translation = translation
         self.commentary = commentary
         self.footnotes = footnotes
-        self.scriptureLinks = scriptureLinks
+        givenScriptureLinks = scriptureLinks
         self.orderIndex = orderIndex
         self.hasChildren = hasChildren
         self.suffix = suffix
         self.declaredID = declaredID
-        self.hasBlocks = hasBlocks
+        self.introductionJSON = introductionJSON
+        self.translationJSON = translationJSON
+        self.commentaryJSON = commentaryJSON
+        self.footnotesJSON = footnotesJSON
+        self.blocksJSON = blocksJSON
     }
+}
+
+/// A value worked out once, on first asking, and kept for every copy of the
+/// value holding it. Every two are equal: what it holds follows from fields
+/// its holder's equality compares.
+final class KeptValue<Value: Sendable>: @unchecked Sendable, Equatable {
+    private let lock = NSLock()
+    private var kept: Value?
+    /// How many times the value was worked out: once at most.
+    private(set) var workCount = 0
+
+    func value(_ work: () -> Value) -> Value {
+        lock.lock()
+        defer { lock.unlock() }
+        if let kept { return kept }
+        let worked = work()
+        kept = worked
+        workCount += 1
+        return worked
+    }
+
+    static func == (lhs: KeptValue, rhs: KeptValue) -> Bool { true }
 }
 
 public struct LampScriptureLink: Identifiable, Equatable, Sendable {
