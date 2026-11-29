@@ -37,6 +37,16 @@ struct LampWritingChatLinkTests {
         #expect(LampWritingChatLink.target(of: "file://otherhost/Users/x/draft.md") == nil)
         #expect(LampWritingChatLink.target(of: "") == nil)
         #expect(LampWritingChatLink.target(of: "#L3") == nil)
+        #expect(LampWritingChatLink.target(of: "tel:5551234") == nil)
+        #expect(LampWritingChatLink.target(of: "Makefile:12") == nil)
+    }
+
+    /// An encoded `:` or `#` is part of the file's name, not a line.
+    @Test func anEncodedColonIsPartOfTheName() {
+        #expect(LampWritingChatLink.target(of: "file:///w/draft.md%3A36") == .init(path: "/w/draft.md:36", lines: nil))
+        #expect(LampWritingChatLink.target(of: "draft.md%3A36") == .init(path: "draft.md:36", lines: nil))
+        #expect(LampWritingChatLink.target(of: "my%20notes.md:4") == .init(path: "my notes.md", lines: 4...4))
+        #expect(LampWritingChatLink.target(of: "file:///w/my%20notes.md#L4") == .init(path: "/w/my notes.md", lines: 4...4))
     }
 
     @Test func aLabelThatIsTheFileOrOnlyALineIsRedrawn() {
@@ -71,6 +81,10 @@ struct LampWritingChatLinkTests {
         let first = LampWritingChatLink.place(words: "*The 72‑elders legend*", lines: 1...1, in: text)
         #expect(first == nil || first?.location != second?.location)
         #expect(at("“The 72-elders legend…”", 2...2) == "The 72-elders legend")
+        // On the cited line beats closer to its start: line 2's own copy, not line 1's.
+        let promise = "The promise.\nA long introduction that eventually repeats the promise."
+        let onLine = LampWritingChatLink.place(words: "the promise", lines: 2...2, in: promise)
+        #expect(onLine?.location == (promise as NSString).range(of: "the promise", options: .backwards).location)
         // The lines moved since: three lines were added above.
         let moved = "A\nB\nC\n" + text
         let found = LampWritingChatLink.place(words: "legend again", lines: 4...4, in: moved)
@@ -92,6 +106,8 @@ struct LampWritingChatLinkTests {
         // Relative, as the agent is told to write it: the workspace's.
         let relative = try #require(LampWritingChatLink.target(of: "draft.md#L36"))
         #expect(LampWritingChatLink.writingDocument(of: relative) == "draft.md")
+        let text = try #require(LampWritingChatLink.target(of: "notes.text"))
+        #expect(LampWritingChatLink.writingDocument(of: text) == "notes.text")
         for elsewhere in [workspace + "/context/a.md", workspace + "/.lamp/editor.md", workspace + "/picture.png",
                           workspace + "/.notes.md", workspace + "/context/deep/b.md",
                           workspace.replacingOccurrences(of: "/Writing/", with: "/Reader/") + "/draft.md",

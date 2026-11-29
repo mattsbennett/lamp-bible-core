@@ -46,17 +46,17 @@ public enum LampWritingChatLink {
                 withAllowedCharacters: .urlFragmentAllowed) ?? ""),
                   url.isFileURL, isLocal(url)
             else { return nil }
-            path = url.path
+            // Still encoded: an encoded `:` is part of a name, not a line.
+            path = url.path(percentEncoded: true)
         } else {
-            // Any other scheme is not a file's: `https:`, `mailto:`. A colon
-            // after a dot-free word before any slash is one; `draft.md:36` is
-            // not, since what comes after its colon is a line.
+            // Any other scheme is not a file's: `https:`, `mailto:`, `tel:5551234`.
+            // A colon after a dot-free word before any slash is one; `draft.md:36`
+            // is not, since what comes after its colon is a line.
             if let colon = text.firstIndex(of: ":"),
-               !text[..<colon].contains("/"), !text[..<colon].contains("."),
-               !text[text.index(after: colon)...].allSatisfy(\.isNumber) {
+               !text[..<colon].contains("/"), !text[..<colon].contains(".") {
                 return nil
             }
-            path = text.removingPercentEncoding ?? text
+            path = text
         }
 
         var suffixLines: ClosedRange<Int>?
@@ -71,6 +71,8 @@ public enum LampWritingChatLink {
             }
             path = String(path[..<range.lowerBound])
         }
+        // Decoded once its lines are off it.
+        path = path.removingPercentEncoding ?? path
         guard !path.isEmpty else { return nil }
         return Target(path: path, lines: fragmentLines ?? suffixLines)
     }
@@ -157,7 +159,7 @@ public enum LampWritingChatLink {
             guard parts.count == 1 else { return nil }
         }
         let ext = (file as NSString).pathExtension.lowercased()
-        guard !file.hasPrefix("."), ["md", "markdown", "txt"].contains(ext) else { return nil }
+        guard !file.hasPrefix("."), ["md", "markdown", "txt", "text"].contains(ext) else { return nil }
         return file
     }
 
@@ -191,12 +193,19 @@ public enum LampWritingChatLink {
                 found.append(match)
                 from = match.location + max(1, match.length)
             }
-            if let anchor = cited?.location ?? found.first?.location,
-               let nearest = found.min(by: { abs($0.location - anchor) < abs($1.location - anchor) }) {
+            // Nearest the cited lines, and on them counts as nearest of all.
+            let anchor = cited ?? found.first.map { NSRange(location: $0.location, length: 0) }
+            if let anchor, let nearest = found.min(by: { distance($0, anchor) < distance($1, anchor) }) {
                 return nearest
             }
         }
         return cited
+    }
+
+    /// How far a match starts from a range of the text: none within it.
+    static func distance(_ match: NSRange, _ range: NSRange) -> Int {
+        if match.location < range.location { return range.location - match.location }
+        return max(0, match.location - NSMaxRange(range))
     }
 
     /// The label as words to find: emphasis marks and a trailing ellipsis

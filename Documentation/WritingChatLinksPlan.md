@@ -166,3 +166,33 @@ Left, as rare and cheap:
   whose text differs only that way.
 - **Two tabs with one file name in different folders**: a code span
   `notes.md` links to one of them, not chosen by any rule.
+
+Round 2, against the whole pass with round 1's fixes. No P0 or P1. Fixed:
+
+- **A Markdown-only tab opened from the page took no reveal**: round 1's
+  guard against replay also refused the text view made for the click. The
+  flash is now handed only to the document it was found in, and a mode
+  change drops it.
+- **A page reveal for a tab left before its page was ready** was shown on
+  coming back. Leaving the tab drops it.
+- **The opener's closure held the editor's state** after the writing
+  closed. It is let go on disappear.
+- **Nearest to the cited line** was measured from the line's start, so a
+  copy on the line lost to one just above it. A copy on the cited lines is
+  now nearest of all.
+- **A click on part of a styled link** sent only that part's words. The
+  whole link's range is read.
+- **An encoded `:`** (`draft.md%3A36`) was read as a line; **`tel:` links**
+  were taken for files and unlinked on the phone; **`file://otherhost`**
+  kept its link there; **`.text` companions** were not the writing's on the
+  phone.
+
+Left:
+
+- **Emphasis in the document** (`The **new covenant** begins`) stops the
+  label's plain words matching it, and the cited line decides. Matching
+  across the marks needs an offset map from the plain text back to the
+  Markdown; the line is usually right.
+- **The Markdown view, made again for a mode change**, puts the caret back
+  in sight and takes focus, as it does for the footnotes field. Nothing is
+  flashed.
