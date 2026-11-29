@@ -520,7 +520,10 @@ extension LampPresentationSlideCanvas {
         softening picture: (image: Image, url: URL)?
     ) -> some View {
         let drawn = looks.compactMap(\.cover).filter { $0.isShown && $0.strength > 0 }
-        let blurred = drawn.filter(\.blurs)
+        // Softened under every shown word, whatever the cover's strength:
+        // the words were judged on the picture softened (record 0068), and
+        // a cover of none still lies under words to be read.
+        let blurred = looks.compactMap(\.cover).filter { $0.isShown && $0.blurs }
         let rules = hidesWords ? [] : looks.compactMap(\.rule).filter(\.isShown)
         return ZStack(alignment: .topLeading) {
             if let picture, !blurred.isEmpty {

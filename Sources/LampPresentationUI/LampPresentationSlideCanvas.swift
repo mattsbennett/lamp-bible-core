@@ -583,9 +583,11 @@ public struct LampPresentationSlideCanvas: View {
             feather: 90 * unit,
             height: size.height
         )
+        // Softened behind every shown block, whatever its cover's strength:
+        // its words were judged on the picture softened (record 0068).
         let reach = Self.profile(
-            around: joined.frames,
-            strengths: joined.frames.map { _ in 1 },
+            around: frames,
+            strengths: frames.map { _ in 1 },
             pad: 36 * unit,
             feather: 90 * unit,
             height: size.height
