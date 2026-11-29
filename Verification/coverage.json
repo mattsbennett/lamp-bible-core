@@ -703,7 +703,7 @@
       ]
     },
     "Sources/LampModuleKit/LampSyncRemoteStore.swift": {
-      "boundary": "The provider protocol, and scratch files for bodies streamed to and from disk; no decision of its own. Conditional delete defaults to throwing, so a store that cannot delete fails a reap visibly. `LampSyncVersionedStore` adds reading and resolving a file's conflict versions; a store without it never has any. `readPrefix` reads a file's start, by Range on WebDAV, so an archive is judged without its body."
+      "boundary": "The provider protocol, and scratch files for bodies streamed to and from disk; no decision of its own. Conditional delete defaults to throwing, so a store that cannot delete fails a reap visibly. `LampSyncVersionedStore` adds reading and resolving a file's conflict versions; a store without it never has any. `readPrefix` reads a file's start, by Range on WebDAV, so an archive is judged without its body. `LampSyncScratchFile.with` hands out a file in a folder made now, because a copy keeps its source's date and the phone's launch sweep removes an old-dated scratch entry."
     },
     "Sources/LampModuleKit/LampSyncSettingsArchive.swift": {
       "boundary": "Where the archive kept the settings database and how a Mac archive carried it, for reading an earlier library and for building archive-era test fixtures; nothing reads or publishes the settings archive over the network any more."

@@ -1083,12 +1083,121 @@ struct LampSyncBundlePassTests {
         let sentFrom = try #require(store.sentFrom[path])
         #expect(sentFrom != url, "sent from a copy, not from the candidate's own path")
         #expect(
-            sentFrom.lastPathComponent.hasPrefix(LampSyncScratchFile.prefix),
+            LaunchSweep.entry(holding: sentFrom).lastPathComponent.hasPrefix(LampSyncScratchFile.prefix),
             "and the copy is a scratch file"
         )
         #expect(store.bodies[path] == Data("the local copy".utf8))
-        // The copy does not outlive the upload.
-        #expect(!FileManager.default.fileExists(atPath: sentFrom.path))
+        // The copy does not outlive the upload, nor does its folder.
+        #expect(!FileManager.default.fileExists(atPath: LaunchSweep.entry(holding: sentFrom).path))
+    }
+
+    // MARK: The phone's launch sweep
+
+    /// The copy an upload is sent from is a clone, which keeps the file's
+    /// date. A file last changed before this launch, sent while the phone's
+    /// launch sweep runs, still goes up (`LampSyncScratchFile`).
+    @Test func anOldFileGoesUpWhileTheLaunchSweepRuns() async throws {
+        let path = try LampSyncFolderLayout.deckPath(deckID: "easter")
+        let store = try seeded(path: path, revision: "\"r1\"")
+        let url = try makeFile("the local copy")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try LaunchSweep.backdate(url)
+        var records = LampSyncFileRecords()
+        records.recordUpload(
+            path, in: source,
+            digest: LampSyncContentRevision.digest(for: Data("remote".utf8)),
+            revision: "\"r1\""
+        )
+        records.confirmRecorded([path: "\"r1\""], in: source)
+        let launch = LaunchSweep.launch()
+        var sentAnOldFile = false
+        var swept = false
+        store.beforeSend = { sent in
+            sentAnOldFile = LaunchSweep.isDated(sent, before: launch)
+            swept = (try? LaunchSweep.takes(entryHolding: sent, launchedAt: launch)) ?? true
+        }
+
+        let outcome = try await LampSyncBundlePass(store: store, library: StubLibrary(), source: source)
+            .run(gathering: { gathered([local(path, url, "the local copy")]) },
+                 records: &records, patience: immediate)
+
+        #expect(sentAnOldFile, "the file sent keeps the date of the file it copies")
+        #expect(!swept)
+        #expect(outcome.failures.isEmpty)
+        #expect(outcome.uploaded == [path])
+        #expect(store.bodies[path] == Data("the local copy".utf8))
+    }
+
+    /// A download from a store that keeps the date of what it read is
+    /// installed while the phone's launch sweep runs.
+    @Test func anOldDownloadIsInstalledWhileTheLaunchSweepRuns() async throws {
+        let path = "Translations/ESV.lamp"
+        let store = try seeded(path: path, revision: "\"esv-1\"")
+        store.datesReads = LaunchSweep.oldDate
+        let library = StubLibrary()
+        let launch = LaunchSweep.launch()
+        var installedAnOldFile = false
+        var swept = false
+        var arrived: Data?
+        library.onInstall = { _, url in
+            installedAnOldFile = LaunchSweep.isDated(url, before: launch)
+            swept = (try? LaunchSweep.takes(entryHolding: url, launchedAt: launch)) ?? true
+            arrived = try? Data(contentsOf: url)
+        }
+        var records = LampSyncFileRecords()
+
+        let outcome = try await LampSyncBundlePass(
+            store: store, library: library, source: source, now: { 2_000 }
+        ).run(gathering: { gathered([]) }, records: &records)
+
+        #expect(installedAnOldFile, "the file installed from keeps the date the store gave it")
+        #expect(!swept)
+        #expect(arrived == Data("remote".utf8))
+        #expect(outcome.failures.isEmpty)
+        #expect(library.installed == [path])
+    }
+
+    /// The copies fetched for a merge are all held until the library has
+    /// merged them, and the phone's launch sweep takes none of them.
+    @Test func oldCopiesFetchedForAMergeAreNotSweptBeforeItRuns() async throws {
+        let store = try seeded(path: "Notes/notes.lamp", revision: "\"notes-2\"")
+        store.datesReads = LaunchSweep.oldDate
+        let stale = try makeFile("mine, before merging")
+        let merged = try makeFile("mine and theirs")
+        defer {
+            try? FileManager.default.removeItem(at: stale)
+            try? FileManager.default.removeItem(at: merged)
+        }
+        let library = StubLibrary()
+        let launch = LaunchSweep.launch()
+        var fetchedOldFiles = false
+        var swept = false
+        var arrived: [String: Data] = [:]
+        library.reconciled = { downloaded in
+            for (path, url) in downloaded {
+                fetchedOldFiles = LaunchSweep.isDated(url, before: launch)
+                swept = swept || ((try? LaunchSweep.takes(entryHolding: url, launchedAt: launch)) ?? true)
+                arrived[path] = try? Data(contentsOf: url)
+            }
+            return ["Notes/notes.lamp": merged]
+        }
+        var records = LampSyncFileRecords()
+        records.recordUpload(
+            "Notes/notes.lamp", in: source, digest: "an older digest", revision: "\"notes-1\""
+        )
+
+        let outcome = try await LampSyncBundlePass(
+            store: store, library: library, source: source, now: { 2_000 }
+        ).run(
+            gathering: { gathered([local("Notes/notes.lamp", stale, "mine, before merging")]) },
+            records: &records
+        )
+
+        #expect(fetchedOldFiles, "the copies fetched keep the date the store gave them")
+        #expect(!swept)
+        #expect(arrived == ["Notes/notes.lamp": Data("remote".utf8)])
+        #expect(outcome.reconciled == ["Notes/notes.lamp"])
+        #expect(outcome.failures.isEmpty)
     }
 
     /// A local file the gather could not read is **not** downloaded over.
@@ -2616,7 +2725,12 @@ final class StubLibrary: LampSyncPassLibrary, @unchecked Sendable {
     /// arrived — an editable collection's own re-export.
     var heldAfterInstall: String?
 
+    /// Called with each file installed from, before it is read: a test
+    /// stands in for the phone's launch sweep here.
+    var onInstall: ((String, URL) -> Void)?
+
     func install(_ path: String, from url: URL) async throws -> String? {
+        onInstall?(path, url)
         installed.append(path)
         return heldAfterInstall
     }
@@ -2693,6 +2807,19 @@ private final class FakeStore: LampSyncRemoteStore, @unchecked Sendable {
         return LampSyncRemoteFile(data: data, revision: revisions[path])
     }
 
+    /// Dates each file read out to this, as a folder store's read keeps the
+    /// date of the file it copies.
+    var datesReads: Date?
+
+    func read(path: String, into url: URL) async throws -> LampSyncDownloadedFile? {
+        guard let file = try await read(path: path) else { return nil }
+        try file.data.write(to: url, options: .atomic)
+        if let datesReads {
+            try FileManager.default.setAttributes([.modificationDate: datesReads], ofItemAtPath: url.path)
+        }
+        return LampSyncDownloadedFile(url: url, revision: file.revision)
+    }
+
     func revision(path: String) async throws -> String? {
         operations.append("revision \(path)")
         if let left = failingRevisions[path], left > 0 {
@@ -2709,6 +2836,9 @@ private final class FakeStore: LampSyncRemoteStore, @unchecked Sendable {
     /// The file each upload was sent from, so a test can show that it was
     /// not the candidate's own path.
     var sentFrom: [String: URL] = [:]
+    /// Called with the file each upload is sent from, before it is read: a
+    /// test stands in for the phone's launch sweep here.
+    var beforeSend: ((URL) -> Void)?
 
     func write(
         fileAt url: URL,
@@ -2716,6 +2846,7 @@ private final class FakeStore: LampSyncRemoteStore, @unchecked Sendable {
         condition: LampSyncWriteCondition
     ) async throws -> String? {
         sentFrom[path] = url
+        beforeSend?(url)
         return try await write(
             Data(contentsOf: url, options: .alwaysMapped), to: path, condition: condition
         )

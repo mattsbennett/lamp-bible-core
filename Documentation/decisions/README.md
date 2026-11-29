@@ -70,3 +70,6 @@ its step 6a, a writing import's links, and 0079 the Mac book reader of
 its step 6 (M1).
 0067 comes out of the writing page text hand-off plan of 2026-11-28
 (`../PageTextHandOffPlan.md`).
+0000 (a scratch copy sits in a folder made for it) is a sync fix of
+2026-11-29, out of no plan: the phone's launch sweep could take a scratch copy
+that kept an old file's date.

@@ -97,7 +97,8 @@ private final class DownloadOnlyStore: LampSyncRemoteStore, @unchecked Sendable 
     private(set) var sentFiles: [URL] = []
 
     func scratchFilesLeft() -> [URL] {
-        (downloads + sentFiles).filter { FileManager.default.fileExists(atPath: $0.path) }
+        (downloads + sentFiles).map(LaunchSweep.entry(holding:))
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 
     func list(directory: String) async throws -> [LampSyncRemoteEntry]? { nil }
@@ -126,7 +127,7 @@ private final class DownloadOnlyStore: LampSyncRemoteStore, @unchecked Sendable 
 
     func read(path: String, into url: URL) async throws -> LampSyncDownloadedFile? {
         downloads.append(url)
-        #expect(url.lastPathComponent.hasPrefix(LampSyncScratchFile.prefix))
+        #expect(LaunchSweep.entry(holding: url).lastPathComponent.hasPrefix(LampSyncScratchFile.prefix))
         guard let file = files[path] else { return nil }
         try (readBackOverride ?? file.data).write(to: url)
         return LampSyncDownloadedFile(url: url, revision: file.revision)

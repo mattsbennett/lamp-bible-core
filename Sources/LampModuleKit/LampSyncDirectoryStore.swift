@@ -271,8 +271,7 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
             var versions: [LampSyncDownloadedFile] = []
             do {
                 for version in conflictVersions.unresolved(coordinated) {
-                    let copy = LampSyncScratchFile.url()
-                    try FileManager.default.copyItem(at: version, to: copy)
+                    let copy = try Self.copyOut(version)
                     versions.append(LampSyncDownloadedFile(
                         url: copy,
                         revision: Self.revision(forDigest: try LampSyncContentRevision.digest(forFileAt: copy))
@@ -284,6 +283,29 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
             }
             return (current, versions)
         }
+    }
+
+    /// A copy of a conflict version as a scratch file of its own, directly in
+    /// the temporary directory, which the caller removes.
+    ///
+    /// Not through `LampSyncScratchFile.with`, because the copy outlives this
+    /// read. A copy keeps the version's date, which is the other device's
+    /// save and usually from before this launch: made at a scratch name, it
+    /// is what the phone's launch sweep removes, while the caller still
+    /// means to read it. So it is made in a folder of its own, dated now
+    /// there, and only then moved out to its name, which carries the date
+    /// with it. The caller still gets one file to remove and nothing beside
+    /// it, and at no moment is there an old-dated file at a scratch name.
+    /// Nothing reads a version's date: the settings store reads its bytes.
+    private static func copyOut(_ version: URL) throws -> URL {
+        let folder = try LampSyncScratchFile.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let staged = folder.appendingPathComponent("version")
+        try FileManager.default.copyItem(at: version, to: staged)
+        try FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: staged.path)
+        let copy = LampSyncScratchFile.url()
+        try FileManager.default.moveItem(at: staged, to: copy)
+        return copy
     }
 
     public func resolveVersions(

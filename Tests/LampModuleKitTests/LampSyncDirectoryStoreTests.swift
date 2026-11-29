@@ -203,6 +203,34 @@ struct LampSyncDirectoryStoreTests {
         #expect(try await store.readWithVersions(path: "missing", into: destination).current == nil)
     }
 
+    /// A version's copy outlives the read, so it is a scratch file of its own,
+    /// and a copy keeps the other device's date. Out at a scratch name with
+    /// that date, the phone's launch sweep would take it before the settings
+    /// store had read it.
+    @Test func aVersionsCopyIsNotSweptAndLeavesNothingBehind() async throws {
+        try put("current", at: "lamp-bible.lampsync")
+        let staged = try stageVersions(["mine", "theirs"], of: "lamp-bible.lampsync")
+        for version in staged.seam.unresolved(root.appendingPathComponent("lamp-bible.lampsync")) {
+            try LaunchSweep.backdate(version)
+        }
+        let launch = LaunchSweep.launch()
+        let destination = LampSyncScratchFile.url()
+        defer { try? FileManager.default.removeItem(at: destination) }
+        let (_, versions) = try await store(versions: staged)
+            .readWithVersions(path: "lamp-bible.lampsync", into: destination)
+        defer { for version in versions { try? FileManager.default.removeItem(at: version.url) } }
+        #expect(versions.count == 2)
+        for version in versions {
+            // One file, directly in the temporary directory, as the caller
+            // was promised: removing it is removing all of it.
+            #expect(LaunchSweep.entry(holding: version.url) == version.url)
+            #expect(try !LaunchSweep.takes(entryHolding: version.url, launchedAt: launch))
+            #expect(try Data(contentsOf: version.url).isEmpty == false)
+            try FileManager.default.removeItem(at: version.url)
+            #expect(!FileManager.default.fileExists(atPath: version.url.path))
+        }
+    }
+
     @Test func aResolvingWriteResolvesOnlyTheVersionsNamed() async throws {
         try put("current", at: "lamp-bible.lampsync")
         let staged = try stageVersions(["mine", "theirs"], of: "lamp-bible.lampsync")

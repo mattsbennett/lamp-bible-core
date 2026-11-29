@@ -661,8 +661,21 @@ public struct LampSyncBundlePass {
             // — and `send` records `encode who content` of what it sent.
             // `planned` gates `download` and `deleteLocally` there, never
             // `upload` (`Verification/SyncMerge.lean`).
-            let sending = LampSyncScratchFile.url()
-            defer { try? FileManager.default.removeItem(at: sending) }
+            //
+            // The clone keeps the file's date, so it is made in a scratch
+            // folder of its own, which is dated now: at a scratch name of
+            // its own, a file last changed before this launch is what the
+            // phone's launch sweep removes, and it could while the PUT is
+            // reading it (`LampSyncScratchFile`).
+            let staging: URL
+            do {
+                staging = try LampSyncScratchFile.folder()
+            } catch {
+                outcome.failures.append("\(path): no scratch folder could be made to send it from")
+                continue
+            }
+            defer { try? FileManager.default.removeItem(at: staging) }
+            let sending = staging.appendingPathComponent("body")
             // One copy of the file, taken through one open of it, hashed
             // from that copy and sent from it.
             //
@@ -1037,13 +1050,19 @@ public struct LampSyncBundlePass {
     ) async throws -> (republish: [String: URL], fetchedRevisions: [String: String]) {
         var downloaded: [String: URL] = [:]
         var fetchedRevisions: [String: String] = [:]
-        var scratch: [URL] = []
-        defer { for url in scratch { try? FileManager.default.removeItem(at: url) } }
+        // Every copy fetched for the merge, in one scratch folder that goes
+        // when this returns: the library merges them all at once, so each
+        // has to be there until the last is fetched and the merge is done.
+        // In a folder, not each at a scratch name of its own, because a
+        // store may keep the date of the copy it read, and the phone's
+        // launch sweep removes a scratch file dated before the launch
+        // (`LampSyncScratchFile`).
+        let scratch = try LampSyncScratchFile.folder()
+        defer { try? FileManager.default.removeItem(at: scratch) }
         var unchanged: [String] = []
         var ahead: [String: URL] = [:]
-        for path in merge.keys.sorted() {
-            let url = LampSyncScratchFile.url()
-            scratch.append(url)
+        for (index, path) in merge.keys.sorted().enumerated() {
+            let url = scratch.appendingPathComponent("\(index)")
             guard let file = try await store.read(path: path, into: url) else { continue }
             if let revision = file.revision { fetchedRevisions[path] = revision }
             let fetched = try? LampSyncContentRevision.digest(forFileAt: file.url)

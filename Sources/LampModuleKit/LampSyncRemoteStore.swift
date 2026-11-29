@@ -28,22 +28,55 @@ public struct LampSyncDownloadedFile: Sendable {
 ///
 /// Each is removed when its work ends. A pass the system kills leaves its
 /// file behind, so the name prefix is fixed for a launch sweep to find.
+///
+/// The phone's sweep (`TemporaryFileSweeper` in the iOS app) runs beside the
+/// first pass of a launch, not before it. It lists the temporary directory
+/// once, looks only at the entries directly in it, and removes one named
+/// `lamp-` and a UUID whose modification date is older than the launch. A
+/// scratch file is very often filled by a copy — a folder store's read, the
+/// clone an upload is sent from — and a copy keeps its source's date, so a
+/// copy of a file last changed yesterday would be such an entry the moment
+/// it exists, and the sweep could remove it while it was being read or sent.
+///
+/// So the scratch this hands out sits in a folder of its own, made when it
+/// is asked for. The folder is what the sweep sees, and the folder's date is
+/// now, whatever is copied into it.
 public enum LampSyncScratchFile {
     public static let prefix = "lamp-sync-"
 
+    /// A fresh scratch name directly in the temporary directory. Nothing is
+    /// made there: it is only a name, which callers use for a file of their
+    /// own, and for a folder they make themselves.
+    ///
+    /// A file made at this name is what the launch sweep looks at. One the
+    /// caller writes is dated when it is written, which is after the launch.
+    /// One filled by a copy keeps its source's date, and the sweep can take
+    /// it; fill a copy through `with` instead.
     public static func url() -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent(prefix + UUID().uuidString)
     }
 
-    /// Runs `body` with a fresh scratch path and removes whatever is there
-    /// afterwards.
+    /// Runs `body` with a fresh scratch path and removes it afterwards, and
+    /// everything beside it, whether `body` returns or throws.
+    ///
+    /// The path is a file in a folder made for it, so what `body` copies there
+    /// is never what the launch sweep judges by its date.
     public static func with<T>(
         isolation: isolated (any Actor)? = #isolation,
         _ body: (URL) async throws -> T
     ) async throws -> T {
-        let url = url()
-        defer { try? FileManager.default.removeItem(at: url) }
-        return try await body(url)
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        return try await body(folder.appendingPathComponent("body"))
+    }
+
+    /// A fresh scratch folder in the temporary directory, made now, which the
+    /// caller removes: for work whose files outlive one `with`, or are more
+    /// than one.
+    static func folder() throws -> URL {
+        let folder = url()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        return folder
     }
 }
 
