@@ -318,3 +318,29 @@ Left:
   Markdown view too.
 - A release read's timer held its finished page for two seconds.
 
+**Round 5.** Not fixed; open. Each needs a read that stalls (a web
+process that stops answering, or a slow load) and a second action inside
+that window:
+
+- **P1.** Switch writings with companion edits reported but not saved,
+  while the old editor's release read stalls. Then reopen the same writing
+  and save the same file. The old editor's deferred last save refuses the
+  changed file, and its edits stay in a view that is gone. Before item 5,
+  closing saved reported edits at once.
+- **P1.** Quit while the page's read times out. If the page then resumes
+  and reports during the final save, the save abandons its snapshot, and
+  quitting may not wait for the save that would replace it.
+- A media list synced mid-view makes an untouched companion file read back
+  in another spelling, which a release read then saves as an edit.
+- A formatting command sent while a returning page's load is still being
+  read back is lost if the writer switches tabs at once.
+- Closing the tab in front while a chat link waits can let the link choose
+  where the editor lands.
+
+Rounds 1 to 5 of this review each found a race in the same place: the
+editor's way out now waits for the page instead of saving at once. That
+is the class the workflow sends back to planning. One candidate is a
+two-phase way out: save what is reported at once, as before item 5, then
+save again once the page's text is in. That removes both P1s, but it
+changes item 5's shape.
+
