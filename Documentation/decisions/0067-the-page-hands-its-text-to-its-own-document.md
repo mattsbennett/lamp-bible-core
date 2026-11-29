@@ -1,9 +1,11 @@
 # 0067. The writing page hands its text to its own document, by one road
 
-Status: Proposed, 2026-11-28. Items 1 to 4 of `../PageTextHandOffPlan.md`
-are in, held by `TipTapPageTextTests`, `PageReleaseReadsTests` and
-`StateAfterItsViewHasGoneTests`. Item 5, the way out, is being rebuilt to
-the revised plan below; its first shape is in the code until then.
+Status: Accepted, 2026-11-29. Items 1 to 5 of `../PageTextHandOffPlan.md`,
+item 5 as revised, are in the code. They are held by
+`TipTapPageTextTests`, `TipTapReplaceIfUnchangedTests`,
+`PageReleaseReadsTests`, `PendingWritesTests`, `StateAfterItsViewHasGoneTests`
+and `WorkspaceDiskChangeTests`, and by a check in a running app copy with
+the page stalled.
 
 ## Context
 
@@ -45,6 +47,13 @@ on screen, the older copy then went back into the page.
   two seconds, then loads the document's text once, on a fresh history,
   and only then reports ready. A read given up on is owed no more, and its
   page is torn down. The tab switch reads nothing itself.
+- **A file from disk replaces the page in front only if the page still holds
+  what was read**, checked and replaced in one script. Refused, the page
+  keeps its typing, and the file's text is held beside it as a conflict.
+  ⌘S, and the reload of a document that looks clean, run once the page's
+  text is in.
+- **A keyed page reports ready only once its text is read back**, so no
+  command can go to a page whose text is still going in.
 - **Steps that use the text wait for it.** A mode switch, a chat link's
   place, closing a tab, the editor's own reads and Done run once the page's
   text is in, the pages being let go first and the page in front last. A

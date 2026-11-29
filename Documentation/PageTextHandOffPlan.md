@@ -446,3 +446,72 @@ Review findings left, with their reasons:
   confirmed, while a disk reload waits on the page.** That wait normally
   lasts milliseconds.
 
+### Revised item 5, built
+
+On Mac main, `c80ebde` to `691925c`. Each slice had a Codex review as it
+came in; each fix went back to the agent that wrote it, and each slice
+closed with its last fix tested. An integration review over all of them
+followed.
+
+- **5b and 5d.** The way out in two steps (`LampPendingWrites.leave`), with
+  the save's retry loop taken out as `saveUntilLanded`. Review fixes:
+  companion files are saved before the writing's save is waited on; a
+  conflict copy that fails meanwhile is kept again; an owed restore record
+  is written once, as it is owed when written (`takeForWriting`).
+- **5c.** Clean on review.
+- **5e.** A keyed page reports ready once its text is read back. Review
+  fixes: the selection the page reported as it loaded is replayed to the
+  host's handler; "Mark as Reviewed" does nothing in the page view until
+  its page is ready, instead of using the Markdown view's selection; and
+  the find bar keeps Replace through a tab still loading.
+- **⌘S and the disk reload.** Review fixes: a file from disk replaces the
+  page in front only if the page still holds what was read, checked and
+  replaced in one script (`replaceIfUnchanged`); a refusal from a page let
+  go delivers nothing; and a refusal flags the conflict at once, before
+  the typing arrives by the page's release read.
+
+**Checked in a running app**, an isolated copy with a test-only hook, the
+page stalled 3.5 s and another writing chosen. Before the fix (`ade37d7`)
+the typed text reached disk about 2.1 s after the old editor went. After
+it (`ea88333`), companion text landed 9–12 ms after, and Main Prose 434–458
+ms after. A run with no stall took 706 ms, so that time is the save itself
+in a loaded Debug build. The harness is in the session's scratchpad, not
+in the repository.
+
+**Integration review**, over all of the revised item 5 together. Fixed:
+
+- **Round 1, P1.** A refused check-and-replace found the document not yet
+  dirty when a tab switch let the page go, since the typing came after it
+  by the page's release read. An autosave could then write that typing
+  over the file's new text unasked. A refusal now flags the conflict at
+  once.
+- **Round 2, P1.** On quitting, a report landing while the second save was
+  writing left the writing dirty after a save that landed. The way out now
+  saves again while the writing is still dirty.
+- **Round 2.** A page whose last read was given up on was compared with a
+  missing or older read, so an untouched page could look typed into, and
+  the conflict it flagged held back every later save. An untouched page is
+  now compared with its text as loaded, and each read clears the old one as
+  it starts.
+- **Round 3.** A close of a hand-opened tab waits until text going to its
+  page has its answer, since a read made meanwhile is dropped as out of
+  date. Companion text that arrives while the writing is saving on the way
+  out is saved too. A conflict copy first tried, and failing, during that
+  save is tried once more. Find and Replace asked for while a tab loads
+  opens in Replace.
+
+The round 3 close was raised as a P1 and is dispositioned as unreachable
+by hand: it needs a keystroke and a click on Close inside one script's round
+trip. It was fixed anyway, being cheap. Round 3's other findings need a
+stalled page or a failing write, so the loop closed there, with the checks
+passing after the last fix.
+
+**Left**, besides those listed under "Building the revised item 5":
+
+- **Two disk changes to an open file while its page is stalled** through two
+  read time-outs. The second replacement's push can then erase typing the
+  first one's check would have kept.
+- **A false conflict when a stalled page recovers only partly.** A read
+  given up on is now compared with the text as loaded, so this needs a page
+  that was typed into before it stalled.
+
