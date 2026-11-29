@@ -8,7 +8,8 @@ contrast rules for readability"). Fable planned it in three rounds. Each item
 is reviewed by Codex under the change workflow's loop
 (`.claude/skills/lamp-change-workflow/SKILL.md`, step 4), and its record is
 written, and numbered, as it lands: item 1's is 0058, item 2's 0071 (origin
-had taken 0064 and then 0068), item 3's 0066 and item 4's 0065.
+had taken 0064 and then 0068), item 3's 0066, item 4's 0065 and item 8's
+first step 0080.
 
 ## The shape
 
@@ -101,10 +102,12 @@ picture or video behind the slide.**
    - (Remove Arrangement moved into item 1.)
    - Dragging frames is deferred until the owner has seen agent-built slides.
 
-8. **A frame holds a picture or chart** (new, unscheduled). Until it does, a
-   composed slide carries only words and one picture behind them (0058's
-   content parity, from Fable's third round), which is what keeps its layout
-   and its arrangement from drawing different things.
+8. **A frame holds a picture or chart** (see "Item 8 at build level"). Step
+   1, a still picture, is built (record 0080); a chart, a moving picture and
+   Studio's Frame menu for it are steps 2 to 4. A frame holds only the
+   picture or chart the layout draws beside the words, so the layout and the
+   arrangement still never draw different things (0058's content parity,
+   from Fable's third round).
 9. **What a slide plays, asked in one place (record 0069, built).** Core's
    `playback(locate:exists:)` says a slide's clip and loop; the canvas plays
    by it, and Studio places a new movie by the slide each placing would make.
@@ -173,8 +176,53 @@ replanned them; the claims below were checked against the code.
    - A laid-out slide said to be one, and judged at its bands.
    - Built. The full surface model (a core surface of composited layers the
      canvas draws as they are) waits until a second mark needs layers
-     composited, as words over an overlapping frame's plate would, or
-     item 8.
+     composited, as words over an overlapping frame's plate would; item 8
+     keeps every mark off a held picture, so it needs none (0080).
+
+## Item 8 at build level (Fable, 2026-11-29)
+
+**A frame holds the picture or chart its layout draws beside the words.**
+Narrower than the first line of the plan: no new key, since every block
+already decodes `frame` and only the validator refused it on a non-word.
+- **The shape.** The picture or chart names its frame with `frame`, as words
+  do. A frame holds only the layout's side slot, `plan.image`, with its
+  caption under it; the title, closing and two-column layouts have none. A
+  phone without composition ignores `frame` and draws that block beside the
+  words, which is what `plan.image` is. The picture is shown whole, as a
+  layout shows it.
+- **The parity rule replacing 0058's:** an arrangement draws a picture or
+  chart only where its stored layout draws that same block. What the layout
+  draws and the arrangement doesn't is warned of, with the reason.
+- **Held only where nothing can lie over it:** no words in its frame but the
+  picture's caption (and unframed words never fall back into it); no other
+  drawn frame meeting it, counting a rule's reach, twice the gap and the
+  rule's weight, taken on the 1,200 grid; and, until step 3, no `video` or
+  `clip`. Otherwise it stays in `ignored`, as before.
+- **Readability:** `judge` is untouched, since no other mark can lie over a
+  held picture (frames disjoint, covers clipped to their frames, rules kept
+  off by the reach, no foot credit beside a side picture, the caption
+  ordinary words). The full surface model stays deferred.
+- **Steps.**
+  1. **A still picture in a frame (record 0080, built).** Core's plan,
+     refusals and accessors; the canvas's `heldPicture(unit:)`, an
+     `AnyView` for the iOS Release silgen crash, drawn in the frame with
+     its caption fitted first; the agreement test's probe hiding words, not
+     the picture; both validators, `render_deck`'s notes and missing files,
+     Studio's sentence and the skill.
+  2. **A chart in a frame,** on a solid plate filling it, in the frame's
+     ink, its marks judged; its own record. Enables Add Chart on an
+     arranged slide.
+  3. **A held picture plays** its video or clip: the refusal goes, and
+     what a slide plays takes the picture beside as well as behind.
+     Extends 0069, no new record.
+  4. **Studio's Frame menu for the side-slot block**, one undo, and
+     `survey_backdrop` echoing the held frame's rect.
+- **Rejected:** baking the side picture into the background (the phone
+  lays the layout's words over it, and a chart can't be baked); a new key
+  or placement value; words over a held picture (needs the surface model);
+  holding what the layout doesn't draw; more than one held picture.
+- **Known edges:** a caption that fills the frame leaves the picture no
+  room; the reach is conservative at 16:9.
 
 ## Item 5 at build level (Fable, 2026-11-29)
 

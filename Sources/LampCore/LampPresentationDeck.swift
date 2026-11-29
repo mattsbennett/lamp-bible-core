@@ -712,17 +712,13 @@ public enum LampPresentationDeckValidator {
             if let composed {
                 attributionIssues(slide, composed: composed, path: slidePath).forEach { issue($0.0, $0.1, $0.2) }
             }
-            // A composed slide draws its words in frames and one picture
-            // behind them, whatever its layout would leave out.
+            // A composed slide draws its words in frames, one picture
+            // behind them and the picture beside them a frame holds,
+            // whatever its layout would leave out; a picture or chart not
+            // drawn is said to be, with why (record 0080).
             for ignored in composed?.ignored ?? [] {
                 let index = slide.blocks.firstIndex(of: ignored).map(String.init) ?? "?"
-                issue(
-                    .warning,
-                    "\(slidePath).blocks[\(index)]",
-                    "A composed slide draws words in its frames and one picture behind them; this "
-                        + "\(ignored.kind.rawValue) is not drawn. Move it to another slide, or remove the "
-                        + "slide's composition."
-                )
+                issue(.warning, "\(slidePath).blocks[\(index)]", composed?.undrawnMessage(for: ignored) ?? "")
             }
             for ignored in composed == nil ? plan.ignored : [] {
                 let index = slide.blocks.firstIndex(of: ignored).map(String.init) ?? "?"
@@ -928,12 +924,23 @@ public enum LampPresentationDeckValidator {
                     )
                 }
                 if let name = block.frame {
-                    if !block.kind.isFramed || block.isBackground {
+                    if block.isBackground {
                         issue(
                             .warning,
                             "\(blockPath).frame",
-                            "Only words are placed in a frame; this \(block.kind.rawValue) block's frame is not read."
+                            "A picture behind the slide fills it, so its frame is not read; a frame holds words, "
+                                + "and the picture the layout draws beside them."
                         )
+                    } else if !block.kind.isFramed {
+                        // A picture or chart a frame doesn't hold is said
+                        // not to be drawn, with why, at the block itself.
+                        if composed == nil {
+                            issue(
+                                .warning,
+                                "\(blockPath).frame",
+                                "This slide has no frame Lamp draws, so the block is drawn by its layout."
+                            )
+                        }
                     } else if composed == nil {
                         issue(
                             .warning,
@@ -1479,7 +1486,7 @@ public enum LampPresentationDeckValidator {
         let covered = composed?.background != nil
         for index in drawn where covered || composition.frames[index].backing != nil {
             let frame = composition.frames[index]
-            guard let other = drawn.first(where: { $0 != index && Self.overlap(frame, composition.frames[$0]) }) else {
+            guard let other = drawn.first(where: { $0 != index && frame.overlaps(composition.frames[$0]) }) else {
                 continue
             }
             issues.append((
@@ -1490,7 +1497,7 @@ public enum LampPresentationDeckValidator {
             ))
         }
         if let composed {
-            for placed in composed.frames where placed.blocks.isEmpty {
+            for placed in composed.frames where placed.drawn.isEmpty {
                 guard let index = drawnIndex[placed.id] else { continue }
                 issues.append((.warning, "\(base).frames[\(index)]", "No block is drawn in this frame."))
             }
@@ -1598,13 +1605,6 @@ public enum LampPresentationDeckValidator {
         return issues
     }
 
-    /// Whether two frames share any area; frames that only touch don't.
-    static func overlap(_ a: LampPresentationFrame, _ b: LampPresentationFrame) -> Bool {
-        guard let ax = a.x, let ay = a.y, let aw = a.width, let ah = a.height,
-              let bx = b.x, let by = b.y, let bw = b.width, let bh = b.height else { return false }
-        return ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah
-    }
-
     /// A number as a person writes it: no ".0" on a whole one.
     static func plain(_ value: Double) -> String {
         value == value.rounded() && abs(value) < 1e15 ? String(Int(value)) : String(value)
@@ -1637,9 +1637,10 @@ public enum LampPresentationDeckValidator {
     ) -> [LampPresentationDeckIssue] {
         var issues = validate(deck)
         for (slideIndex, slide) in deck.slides.enumerated() {
-            // A composed slide draws only the picture behind it; another
-            // picture's file still matters to a Lamp that draws the layout,
-            // where the layout draws it.
+            // A composed slide draws the picture behind it and the one a
+            // frame holds (record 0080); another picture's file still
+            // matters to a Lamp that draws the layout, where the layout
+            // draws it.
             let undrawn = Set(slide.composedPlan?.ignored.map(\.id) ?? [])
             let layoutDraws: Set<String> = {
                 var plain = slide

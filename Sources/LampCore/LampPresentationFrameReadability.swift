@@ -153,6 +153,16 @@ public struct LampPresentationFrameRule: Codable, Equatable, Sendable {
     public var drawnWeight: Double {
         LampPresentationFrameBacking.clamped(weight, to: Self.weights) ?? Self.defaultWeight
     }
+
+    /// The room between a frame's words and its rule, in design units; the
+    /// ring a rule is judged over runs as far again past it.
+    public static let gap = 16.0
+
+    /// How far past its frame's words the rule and the ring it is judged
+    /// over can reach, in design units: the gap, the bar, and the gap
+    /// again. Nothing else may lie there unjudged, a picture a frame holds
+    /// among them (record 0080).
+    public var reach: Double { 2 * Self.gap + drawnWeight }
 }
 
 extension KeyedDecodingContainer {

@@ -10,8 +10,9 @@ extension LampPresentationSlideCanvas {
     /// How far a cover that isn't a plate fades out past its padding, in
     /// design units.
     static let coverFeather: CGFloat = 24
-    /// The room between a frame's words and its rule, in design units.
-    static let ruleGap: CGFloat = 16
+    /// The room between a frame's words and its rule, in design units:
+    /// core's, which a frame holding a picture is kept clear by.
+    static let ruleGap = CGFloat(LampPresentationFrameRule.gap)
 
     /// One block's words as the page laid them out: where they fell, cut
     /// to their frame; whether the reveal has brought them in; which block.
@@ -112,7 +113,10 @@ extension LampPresentationSlideCanvas {
                                     backgroundStreams ? nil : backdropPicture(at: url).map { ($0, url) }
                                 }
                             )
-                            inked(looks).page(unit: unit).modifier(LampHiddenWhenProbing(hidden: hidesWords))
+                            // Probing, the words and the credit are hidden
+                            // in the page, not a picture a frame holds,
+                            // whose pixels are read back too (record 0080).
+                            inked(looks).page(unit: unit)
                         }
                         .preference(key: LampFrameTreatmentsPreference.self, value: .init(slideID: slide.id, treatments: looks.compactMap(\.report)))
                     }

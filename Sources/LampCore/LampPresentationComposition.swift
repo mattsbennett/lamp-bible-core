@@ -240,6 +240,31 @@ public struct LampPresentationFrame: Codable, Equatable, Sendable {
         return min(max(size, Self.sizes.lowerBound), Self.sizes.upperBound)
     }
 
+    /// Whether this frame and `other` share any area; frames that only
+    /// touch don't.
+    public func overlaps(_ other: LampPresentationFrame) -> Bool {
+        guard let ax = x, let ay = y, let aw = width, let ah = height,
+              let bx = other.x, let by = other.y, let bw = other.width, let bh = other.height else { return false }
+        return ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah
+    }
+
+    /// This frame grown on every side by as far as its rule can reach past
+    /// its words (`LampPresentationFrameRule.reach`); itself where it has no
+    /// rule. Taken across on the 1,200-unit width of a standard slide, the
+    /// narrower, so it holds at either ratio, and down on the 900-unit
+    /// height (record 0080).
+    public var withRuleReach: LampPresentationFrame {
+        guard let rule, let x, let y, let width, let height else { return self }
+        let across = rule.reach / 1_200
+        let down = rule.reach / 900
+        var grown = self
+        grown.x = x - across
+        grown.y = y - down
+        grown.width = width + 2 * across
+        grown.height = height + 2 * down
+        return grown
+    }
+
     /// Every size the frame's prose may be set at, largest first: its own
     /// size, then smaller by an eighth at a time to the smallest Lamp sets.
     public var steppedSizes: [Double] {
@@ -318,8 +343,12 @@ struct LampPresentationIgnoredValue: Decodable {
 public struct LampPresentationComposedPlan: Equatable, Sendable {
     public struct Placed: Equatable, Sendable, Identifiable {
         public var frame: LampPresentationFrame
-        /// The frame's blocks, in the order the slide lists them.
+        /// The frame's words, in the order the slide lists them.
         public var blocks: [LampPresentationBlock]
+        /// The still picture the frame holds: the one the slide's layout
+        /// draws beside its words, drawn whole above the frame's words,
+        /// which are then its caption alone (record 0080).
+        public var picture: LampPresentationBlock?
         /// The slide's layout, by which a block's quotation marks are drawn.
         public var layout: LampPresentationSlideLayout
         /// The form of the layout the slide draws: on a `word` slide its
@@ -337,12 +366,76 @@ public struct LampPresentationComposedPlan: Equatable, Sendable {
 
         public init(
             frame: LampPresentationFrame, blocks: [LampPresentationBlock], layout: LampPresentationSlideLayout = .blank,
-            variant: LampPresentationSlideVariant = .none
+            variant: LampPresentationSlideVariant = .none, picture: LampPresentationBlock? = nil
         ) {
             self.frame = frame
             self.blocks = blocks
             self.layout = layout
             self.variant = variant
+            self.picture = picture
+        }
+
+        /// What the frame draws: its picture, then its words.
+        public var drawn: [LampPresentationBlock] { (picture.map { [$0] } ?? []) + blocks }
+    }
+
+    /// Why a picture or chart a composed slide carries is not drawn
+    /// (record 0080). A frame holds only the still picture the layout draws
+    /// beside the words, where nothing else on the slide can lie over it.
+    public enum Refusal: Equatable, Sendable {
+        /// It names no frame, so nothing holds it.
+        case unframed
+        /// It names a frame the slide doesn't draw.
+        case undrawnFrame(String)
+        /// Its frame would hold other words than the picture's caption: a
+        /// block naming it, or one with no other frame to join.
+        case wordsInFrame(String)
+        /// Its frame shares area with the drawn frame named.
+        case overlaps(String)
+        /// The rule of the drawn frame named can reach into its frame.
+        case withinRuleReach(String)
+        /// It plays a video or a clip, which a frame doesn't yet.
+        case moving
+        /// It is a chart, which a frame doesn't hold yet.
+        case chart
+        /// Its layout draws another picture or chart beside the words, the
+        /// only one a frame can hold.
+        case notBeside
+        /// Its layout draws no picture beside the words, so it has no
+        /// picture for a frame to hold.
+        case noSideSlot
+
+        /// Why, as a clause, and what to do, as a sentence after it: what
+        /// both validators and `render_deck` say.
+        public var reason: String {
+            switch self {
+            case .unframed:
+                "it names no frame. Give it a frame of its own to hold it beside the words, or move it to "
+                    + "another slide"
+            case .undrawnFrame(let name):
+                "the slide draws no frame named '\(name)'. Name a frame the slide draws, one of its own"
+            case .wordsInFrame(let name):
+                "frame '\(name)' would hold words other than the picture's caption. A frame holding a "
+                    + "picture holds only it and its caption; name another frame for the words, or give the "
+                    + "picture a frame of its own"
+            case .overlaps(let name):
+                "its frame overlaps frame '\(name)'. Keep a frame holding a picture clear of the others"
+            case .withinRuleReach(let name):
+                "frame '\(name)''s rule can reach into its frame. Keep a frame holding a picture clear of a "
+                    + "rule by the rule's weight and \(Int(2 * LampPresentationFrameRule.gap)) design units"
+            case .moving:
+                "a picture in a frame is drawn still, and this one plays a video or clip. Put it behind the "
+                    + "slide to play it, or take its video away"
+            case .chart:
+                "a frame holds a still picture, not yet a chart. Give the chart a slide of its own, or "
+                    + "remove the slide's composition"
+            case .notBeside:
+                "a frame holds only the picture or chart the slide's layout draws beside its words, and this "
+                    + "is not it. Move it to another slide"
+            case .noSideSlot:
+                "a frame holds only the picture the slide's layout draws beside its words, and this layout "
+                    + "draws none. Choose a layout that does, such as title-and-body, or move it to another slide"
+            }
         }
     }
 
@@ -354,15 +447,39 @@ public struct LampPresentationComposedPlan: Equatable, Sendable {
     /// A caption that names no frame, kept as the credit of the picture
     /// behind the slide.
     public var credit: LampPresentationBlock?
+    /// The caption of the picture a frame holds, wherever it is drawn: in
+    /// that frame, or in another it names. Its layout's caption, it is no
+    /// step of a reveal (record 0080).
+    public var pictureCaption: LampPresentationBlock?
     /// Blocks a composed slide does not draw: a chart, a picture beside the
-    /// words, a second picture behind them.
+    /// words that no frame holds, a second picture behind them.
     public var ignored: [LampPresentationBlock]
+    /// Why each picture or chart in `ignored`, by its id, is not drawn; a
+    /// second picture behind the slide has none.
+    public var refusals: [String: Refusal] = [:]
     /// Blocks naming a frame the slide does not draw, which joined another.
     public var strays: [LampPresentationBlock]
 
     /// Everything that reaches the slide.
     public var drawn: [LampPresentationBlock] {
-        (background.map { [$0] } ?? []) + frames.flatMap(\.blocks) + (credit.map { [$0] } ?? [])
+        (background.map { [$0] } ?? []) + frames.flatMap(\.drawn) + (credit.map { [$0] } ?? [])
+    }
+
+    /// The picture a frame holds, if one does.
+    public var heldPicture: LampPresentationBlock? { frames.lazy.compactMap(\.picture).first }
+
+    /// What is said of `block`, one this slide carries and doesn't draw:
+    /// what a composed slide draws, and why this isn't drawn where it is a
+    /// picture or chart (record 0080). Both validators and `render_deck`
+    /// say it.
+    public func undrawnMessage(for block: LampPresentationBlock) -> String {
+        let draws = "A composed slide draws words in its frames, one picture behind them, and the picture its "
+            + "layout draws beside the words where a frame holds it"
+        if let refusal = refusals[block.id] {
+            return "\(draws). This \(block.kind.rawValue) is not drawn: \(refusal.reason)."
+        }
+        return "\(draws); this \(block.kind.rawValue) is not drawn. Move it to another slide, or remove the "
+            + "slide's composition."
     }
 
     /// The blocks of the frame named `name`.
@@ -394,49 +511,119 @@ extension LampPresentationSlide {
         // a picture or chart beside the words, the caption is that one's, and
         // goes with it; it never becomes the credit of another picture.
         let besideCaption = plan.image != nil ? plan.caption?.id : nil
-        var placed = Dictionary(uniqueKeysWithValues: names.map { ($0, [LampPresentationBlock]()) })
-        var credit: LampPresentationBlock?
-        var ignored: [LampPresentationBlock] = []
-        var strays: [LampPresentationBlock] = []
-        var previous: String?
-        for block in blocks {
-            if block.isBackground {
-                if block.id != plan.background?.id { ignored.append(block) }
-                continue
+
+        /// Where the blocks go, with `holding` the frame that holds the
+        /// layout's picture beside the words, if one may; nil where words
+        /// would then stand in that frame beside its caption.
+        func place(holding: String?) -> (
+            placed: [String: [LampPresentationBlock]], credit: LampPresentationBlock?,
+            ignored: [LampPresentationBlock], strays: [LampPresentationBlock], caption: LampPresentationBlock?
+        )? {
+            var placed = Dictionary(uniqueKeysWithValues: names.map { ($0, [LampPresentationBlock]()) })
+            var credit: LampPresentationBlock?
+            var caption: LampPresentationBlock?
+            var ignored: [LampPresentationBlock] = []
+            var strays: [LampPresentationBlock] = []
+            var previous: String?
+            // Words that join another frame never join the picture's.
+            let others = names.filter { $0 != holding }
+            for block in blocks {
+                if block.isBackground {
+                    if block.id != plan.background?.id { ignored.append(block) }
+                    continue
+                }
+                guard block.kind.isFramed else {
+                    if holding == nil || block.id != plan.image?.id { ignored.append(block) }
+                    continue
+                }
+                guard !block.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                let named = block.frame?.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let holding, block.id == besideCaption {
+                    // The held picture's caption goes under it, unless it
+                    // names another frame the slide draws, where it is
+                    // still the picture's caption.
+                    caption = block
+                    if let named, named != holding, placed[named] != nil {
+                        placed[named, default: []].append(block)
+                        previous = named
+                    } else {
+                        if let named, placed[named] == nil { strays.append(block) }
+                        placed[holding, default: []].append(block)
+                    }
+                    continue
+                }
+                if let named, placed[named] != nil {
+                    // Only its caption stands with a held picture.
+                    if named == holding { return nil }
+                    placed[named, default: []].append(block)
+                    previous = named
+                    continue
+                }
+                if named == nil, block.id == besideCaption {
+                    ignored.append(block)
+                    continue
+                }
+                // A credit under the picture behind the slide stays at its foot.
+                if named == nil, block.kind == .caption, plan.background != nil, plan.image == nil, credit == nil {
+                    credit = block
+                    continue
+                }
+                if named != nil { strays.append(block) }
+                guard let home = previous ?? others.first else { return nil }
+                placed[home, default: []].append(block)
+                previous = home
             }
-            guard block.kind.isFramed else {
-                ignored.append(block)
-                continue
-            }
-            guard !block.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
-            let named = block.frame?.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let named, placed[named] != nil {
-                placed[named, default: []].append(block)
-                previous = named
-                continue
-            }
-            if named == nil, block.id == besideCaption {
-                ignored.append(block)
-                continue
-            }
-            // A credit under the picture behind the slide stays at its foot.
-            if named == nil, block.kind == .caption, plan.background != nil, plan.image == nil, credit == nil {
-                credit = block
-                continue
-            }
-            if named != nil { strays.append(block) }
-            let home = previous ?? names[0]
-            placed[home, default: []].append(block)
-            previous = home
+            return (placed, credit, ignored, strays, caption)
         }
+
+        // The frame that holds the picture beside the words, where one may,
+        // and why each picture or chart that isn't held is not.
+        var refusals: [String: LampPresentationComposedPlan.Refusal] = [:]
+        var holding: String?
+        for block in blocks where !block.isBackground && !block.kind.isFramed {
+            let named = block.frame?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if block.kind == .chart {
+                refusals[block.id] = .chart
+            } else if block.id != plan.image?.id {
+                refusals[block.id] = plan.image == nil ? .noSideSlot : .notBeside
+            } else if named == nil || named?.isEmpty == true {
+                refusals[block.id] = .unframed
+            } else if let named, let frame = frames.first(where: { $0.trimmedName == named }) {
+                let rest = frames.filter { $0.trimmedName != named }
+                if block.video != nil || block.clip != nil {
+                    refusals[block.id] = .moving
+                } else if let other = rest.first(where: { frame.overlaps($0) }) {
+                    refusals[block.id] = .overlaps(other.trimmedName ?? "")
+                } else if let other = rest.first(where: { frame.overlaps($0.withRuleReach) }) {
+                    refusals[block.id] = .withinRuleReach(other.trimmedName ?? "")
+                } else {
+                    holding = named
+                }
+            } else if let named {
+                refusals[block.id] = .undrawnFrame(named)
+            }
+        }
+        var placing = place(holding: holding)
+        if placing == nil, let holding, let image = plan.image {
+            refusals[image.id] = .wordsInFrame(holding)
+        }
+        let held = placing == nil ? nil : holding
+        if placing == nil { placing = place(holding: nil) }
+        guard let result = placing else { return nil }
         return LampPresentationComposedPlan(
-            frames: frames.map {
-                .init(frame: $0, blocks: placed[$0.trimmedName ?? ""] ?? [], layout: layout, variant: drawnVariant)
+            frames: frames.map { frame in
+                let name = frame.trimmedName ?? ""
+                return .init(
+                    frame: frame, blocks: result.placed[name] ?? [], layout: layout, variant: drawnVariant,
+                    picture: held == name ? plan.image : nil
+                )
             },
             background: plan.background,
-            credit: credit,
-            ignored: ignored,
-            strays: strays
+            credit: result.credit,
+            pictureCaption: result.caption,
+            ignored: result.ignored,
+            refusals: refusals.filter { id, _ in result.ignored.contains { $0.id == id } },
+            strays: result.strays
         )
     }
 }
@@ -449,14 +636,18 @@ extension LampPresentationSlide {
     /// The picture drawn behind the slide.
     public var pictureBehind: LampPresentationBlock? { plan.background }
 
-    /// The picture or chart drawn beside the words: none on an arranged
-    /// slide, which draws words in its frames and one picture behind them.
-    public var pictureBeside: LampPresentationBlock? { composedPlan == nil ? plan.image : nil }
+    /// The picture or chart drawn beside the words: on an arranged slide,
+    /// the still picture a frame holds, the one its layout draws beside the
+    /// words (record 0080).
+    public var pictureBeside: LampPresentationBlock? {
+        guard let composed = composedPlan else { return plan.image }
+        return composed.heldPicture
+    }
 
-    /// Whether this slide draws a picture beside its words at all: never
-    /// arranged, and laid out only where its layout frames one.
+    /// Whether this slide draws a picture beside its words at all: arranged,
+    /// where a frame holds one; laid out, where its layout frames one.
     public var drawsPictureBeside: Bool {
-        guard composedPlan == nil else { return false }
+        if let composed = composedPlan { return composed.heldPicture != nil }
         let picture = LampPresentationBlock(kind: .image)
         return !LampPresentationSlide(layout: layout, blocks: [picture]).plan.ignored.contains { $0.id == picture.id }
     }
@@ -478,9 +669,10 @@ extension LampPresentationSlide {
 
     /// The caption crediting the picture `blockID`: the caption the layout
     /// gives that picture, which on an arranged slide is the credit of the
-    /// picture behind it alone.
+    /// picture behind it, or the caption of the picture a frame holds.
     public func credit(of blockID: String) -> LampPresentationBlock? {
         if let composed = composedPlan {
+            if composed.heldPicture?.id == blockID { return composed.pictureCaption }
             return composed.background?.id == blockID ? composed.credit : nil
         }
         let plan = self.plan

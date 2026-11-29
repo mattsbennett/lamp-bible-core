@@ -10,21 +10,22 @@ extension LampPresentationComposedPlan {
     /// Where a block of the slide is drawn.
     public enum Home: Equatable, Sendable {
         /// In the drawn frame of this name: the one it names, or the one it
-        /// joined.
+        /// joined; or, for the picture beside the words, the frame holding
+        /// it (record 0080).
         case frame(String)
         /// At the slide's foot, as the credit of the picture behind it.
         case credit
         /// Behind the slide's words, as its picture.
         case behind
-        /// Nowhere: a chart, a picture beside the words, a second picture
-        /// behind them, words with no text, or a block the slide doesn't
-        /// hold.
+        /// Nowhere: a chart, a picture beside the words that no frame
+        /// holds, a second picture behind them, words with no text, or a
+        /// block the slide doesn't hold.
         case undrawn
     }
 
     /// Where the block `blockID` is drawn.
     public func home(of blockID: String) -> Home {
-        if let placed = frames.first(where: { $0.blocks.contains { $0.id == blockID } }) {
+        if let placed = frames.first(where: { $0.drawn.contains { $0.id == blockID } }) {
             return .frame(placed.id)
         }
         if credit?.id == blockID { return .credit }

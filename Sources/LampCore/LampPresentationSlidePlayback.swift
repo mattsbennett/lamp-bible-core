@@ -107,7 +107,8 @@ extension LampPresentationSlide {
         var loop: LampPresentationSlidePlayback.Loop?
         guard kinds.contains(.loop) else { return .init(clip: clip) }
         let plan = self.plan
-        // A composed slide draws no picture beside its words, so loops none.
+        // A composed slide plays no picture beside its words: a frame holds
+        // only a still one (record 0080).
         let pictures = composedPlan == nil ? [plan.background, plan.image] : [plan.background]
         for block in pictures.compactMap({ $0 }) where block.kind == .image && block.clip == nil {
             guard let video = block.video, LampPresentationVideo.isPlayable(video) else { continue }

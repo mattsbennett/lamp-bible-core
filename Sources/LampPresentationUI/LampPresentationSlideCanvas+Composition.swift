@@ -35,7 +35,7 @@ extension LampPresentationSlideCanvas {
                             height: max(frameHeight * height - 2 * inset, unit)
                         )
                         // In the frame's own colours (record 0071).
-                        inked(frame: placed.id).framed(placed, unit: unit, across: inner.width / unit)
+                        inked(frame: placed.id).holding(placed, unit: unit, across: inner.width / unit)
                             .frame(
                                 width: inner.width,
                                 height: inner.height,
@@ -85,10 +85,43 @@ extension LampPresentationSlideCanvas {
                         .frame(maxWidth: 1_000 * unit, alignment: .trailing)
                         .padding(.trailing, 40 * unit)
                         .padding(.bottom, 26 * unit)
+                        .modifier(LampHiddenWhenProbing(hidden: hidesWords))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         )
+    }
+
+    /// One frame's words, and the picture it holds above them where it
+    /// holds one (record 0080): the picture shown whole in the room its
+    /// caption leaves, placed by the frame's align and anchor. The caption
+    /// is fitted first, as a frame's words are, at the height the probe
+    /// measures it at, so what is said of its fit is what is drawn. Probing,
+    /// only the words are hidden, so the picture's pixels are read back.
+    @ViewBuilder
+    private func holding(_ placed: LampPresentationComposedPlan.Placed, unit: CGFloat, across: CGFloat) -> some View {
+        if placed.picture != nil {
+            VStack(spacing: 0) {
+                heldPicture(unit: unit)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: Self.alignment(of: placed.frame))
+                if !placed.blocks.isEmpty {
+                    framed(placed, unit: unit, across: across)
+                        .modifier(LampHiddenWhenProbing(hidden: hidesWords))
+                        .layoutPriority(1)
+                }
+            }
+        } else {
+            framed(placed, unit: unit, across: across)
+                .modifier(LampHiddenWhenProbing(hidden: hidesWords))
+        }
+    }
+
+    /// The room between a held picture and its caption, in design units:
+    /// a layout's, or, where the frame has a rule, the rule's reach, so the
+    /// rule and the ring it is judged over, beside or above the caption,
+    /// never lie over the picture (record 0080).
+    static func pictureGap(of frame: LampPresentationFrame) -> CGFloat {
+        CGFloat(frame.rule?.reach ?? 16)
     }
 
     /// One frame's blocks at the largest of its sizes that fits it, every
@@ -116,6 +149,9 @@ extension LampPresentationSlideCanvas {
             }
         }
         .frame(maxWidth: .infinity, alignment: Alignment(horizontal: Self.horizontal(of: align), vertical: .center))
+        // Under a picture the frame holds, the caption stands off it; the
+        // room is part of what is fitted, here and in the probe alike.
+        .padding(.top, placed.picture == nil ? 0 : Self.pictureGap(of: placed.frame) * unit)
         // Measured at its natural height, so `ViewThatFits` can tell which
         // size fits instead of being handed a crushed one.
         .fixedSize(horizontal: false, vertical: true)

@@ -82,6 +82,23 @@ struct LampSlideSurfaceAgreementTests {
         return urls
     }()
 
+    /// A picture a frame holds (record 0080): one flat colour, which no
+    /// cover or ground draws, so any mark over it is read back as a
+    /// disagreement.
+    private static let heldURL: URL = {
+        let context = CGContext(
+            data: nil, width: 400, height: 300, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )!
+        context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 400, height: 300))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("lamp-surface-held-\(UUID().uuidString).png")
+        let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+        CGImageDestinationFinalize(destination)
+        return url
+    }()
+
     /// Each picture's range, measured as a loop of it alone would be, of
     /// its own file's size, so the canvas trusts it.
     private static let pictureRanges: [Picture: LampPresentationVideoRange] = {
@@ -105,6 +122,9 @@ struct LampSlideSurfaceAgreementTests {
     struct Case: Sendable, CustomStringConvertible {
         enum Arrangement: String, Sendable {
             case titleAndBody, title, frame, overlap, creditUnderPlate, named
+            /// A ruled frame of words beside a frame holding a picture and
+            /// its caption (record 0080).
+            case held
         }
 
         var picture: Picture
@@ -165,6 +185,19 @@ struct LampSlideSurfaceAgreementTests {
                 Case(picture: picture, arrangement: .frame, backing: "shade", rule: true, standard: true),
                 Case(picture: picture, arrangement: .titleAndBody, standard: true),
                 Case(picture: picture, arrangement: .frame, backing: "shade", rule: true, rightToLeft: true),
+            ]
+        }
+        // A frame holding a picture beside a ruled frame at each backing,
+        // at both ratios, right to left and part way through a reveal: no
+        // mark lies over the held picture (record 0080).
+        for picture in pictures + [.none] {
+            for backing in backings {
+                cases.append(Case(picture: picture, arrangement: .held, backing: backing, rule: true))
+            }
+            cases += [
+                Case(picture: picture, arrangement: .held, backing: "shade", rule: true, step: 0),
+                Case(picture: picture, arrangement: .held, backing: "plate", rule: true, standard: true),
+                Case(picture: picture, arrangement: .held, backing: "plate-frame", rule: true, rightToLeft: true),
             ]
         }
         // No picture: a plate in a colour of its own, with a rule outside it.
@@ -239,6 +272,22 @@ struct LampSlideSurfaceAgreementTests {
             return LampPresentationSlide(layout: .titleAndBody, blocks: blocks, composition: .init(frames: [
                 .init(name: "low", x: 0.35, y: 0.62, width: 0.65, height: 0.38, size: 28, backing: backing(c.backing)),
             ]))
+        case .held:
+            // The caption, which names no frame, goes under the picture as
+            // its caption, not the credit of the one behind.
+            frame("f", through: words + 3)
+            blocks.insert(
+                .init(id: "held", kind: .image, assetPath: "Assets/held.png", altText: "A flat colour", frame: "p"),
+                at: words + 4
+            )
+            return LampPresentationSlide(layout: .titleAndBody, blocks: blocks, reveal: reveal, composition: .init(frames: [
+                .init(name: "f", x: 0.05, y: 0.15, width: 0.4, height: 0.6, size: 40,
+                      backing: backing(c.backing), rule: c.rule ? .init(edge: "leading", weight: 8) : nil),
+                // Ruled too, above its caption, where the rule and its ring
+                // stand between the caption and the picture.
+                .init(name: "p", x: 0.55, y: 0.2, width: 0.38, height: 0.55, size: 40,
+                      rule: c.rule ? .init(edge: "top", weight: 8) : nil),
+            ]))
         }
     }
 
@@ -256,9 +305,15 @@ struct LampSlideSurfaceAgreementTests {
         case .frame, .named: "f"
         case .overlap: "a"
         case .creditUnderPlate: "low"
+        case .held: "f"
         }
         var keys: Set<String> = ["words \(framed ?? "-")/title"]
-        if c.picture != .none { keys.insert("credit -/credit") }
+        if c.arrangement == .held {
+            keys.insert("words p/credit")
+            if c.rule { keys.insert("rule p/-") }
+        } else if c.picture != .none {
+            keys.insert("credit -/credit")
+        }
         if c.rule, let framed { keys.insert("rule \(framed)/-") }
         return keys
     }
@@ -295,7 +350,7 @@ struct LampSlideSurfaceAgreementTests {
         var slideWide: LampPresentationBackdrop.Treatment?
         let renderer = ImageRenderer(
             content: LampPresentationSlideCanvas(
-                slide: slide, style: .init(deck: deck), assetURL: { $0.isBackground ? url : nil },
+                slide: slide, style: .init(deck: deck), assetURL: { $0.isBackground ? url : $0.id == "held" ? Self.heldURL : nil },
                 reportsBackdrop: { slideWide = $0 }, reportsFrameTreatments: { frames = $0 }
             )
                 .probingMarks { marks = $0 }
@@ -432,7 +487,21 @@ struct LampSlideSurfaceAgreementTests {
     ///   surface model is due; both validators warn of the overlap.
     /// - **A thin rule over the busy picture, 7.** Its ring, a few points
     ///   wide, is judged on cells a hundred wide.
+    ///
+    /// A frame holding a picture (record 0080) adds none of its own. Its
+    /// arrangement puts the ruled frame at a new place on the busy picture,
+    /// where 5 more read better than judged, the same with the picture left
+    /// unframed and so not held (checked 2026-11-29):
+    /// - **The thin rule there, 3,** as above.
+    /// - **A citation's accent there, 2,** over the busy picture's fine
+    ///   blocks, which the sampler's blur and SwiftUI's soften apart by more
+    ///   than the surface tolerance under so short a line.
     static let known: Set<String> = [
+        "busy held auto rule | accent f/cite [surface]",
+        "busy held auto rule | rule f/- [surface]",
+        "busy held auto.5 rule | accent f/cite [surface]",
+        "busy held auto.5 rule | rule f/- [surface]",
+        "busy held plate rule | rule f/- [surface]",
         "busy frame auto rule step 0 | rule f/- [surface]",
         "busy frame auto rule | rule f/- [surface]",
         "busy frame auto.5 rule step 0 | rule f/- [surface]",
@@ -458,6 +527,19 @@ struct LampSlideSurfaceAgreementTests {
             )
         }
         let shown = marks.filter(\.isShown)
+        // A held picture is drawn while the words are probed, so a mark
+        // lying over it would be read back (record 0080).
+        if c.arrangement == .held {
+            #expect(slide.composedPlan?.heldPicture?.id == "held", "\(c)")
+            var magenta = 0
+            for y in stride(from: 0, to: pixels.height, by: 4) {
+                for x in stride(from: 0, to: pixels.width, by: 4) {
+                    let color = pixels.color(x, y)
+                    if color.red > 0.95, color.green < 0.05, color.blue > 0.95 { magenta += 1 }
+                }
+            }
+            #expect(magenta > 1_000, "\(c): the held picture isn't drawn while probing")
+        }
         // Measured, not passed by default: every mark the case must show is
         // there, and each is read back.
         let missing = Self.expectedKeys(c).subtracting(shown.map(\.key))

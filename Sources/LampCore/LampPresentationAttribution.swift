@@ -60,8 +60,10 @@ extension LampPresentationSlide {
 
     /// This arranged slide as its layout reads it: its blocks in the order
     /// they are stored, less what the arrangement leaves out, its frames
-    /// taken away and a caption in a frame read as words (record 0070). A
-    /// slide not arranged is itself.
+    /// taken away and a caption in a frame read as words (record 0070),
+    /// but for the caption of a picture a frame holds, which the layout
+    /// draws under that picture beside the words (record 0080). A slide
+    /// not arranged is itself.
     ///
     /// Where its layout would leave out words the frames draw (a title
     /// slide draws one line under its heading), or is a blank slide with a
@@ -72,13 +74,14 @@ extension LampPresentationSlide {
     var layoutReading: Self {
         guard let composed = composedPlan else { return self }
         let drawn = Set(composed.drawn.map(\.id))
-        let credit = composed.credit?.id
+        let captions = Set([composed.credit?.id, composed.pictureCaption?.id].compactMap { $0 })
         var slide = removingArrangement()
         slide.blocks = slide.blocks.filter { drawn.contains($0.id) }.map { block in
             var block = block
             // A caption in a frame is words there; the credit of the picture
-            // behind is the only caption.
-            if block.kind == .caption, block.id != credit { block.kind = .body }
+            // behind, and the caption of the picture a frame holds (record
+            // 0080), are the only captions.
+            if block.kind == .caption, !captions.contains(block.id) { block.kind = .body }
             return block
         }
         // A blank slide draws its citations together at its foot, pairing

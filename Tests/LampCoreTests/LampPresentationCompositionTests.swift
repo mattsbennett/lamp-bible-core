@@ -173,8 +173,9 @@ struct LampPresentationCompositionTests {
     @Test func aLayoutsRemoteIsSentWhatTheArrangedSlideDraws() throws {
         let layouts: [LampPresentationSlideLayout] = [.titleAndBody, .title, .image, .scripture, .blank, .twoColumn]
         var checked = 0
+        var held = 0
         for layout in layouts {
-            for caption in 0..<3 { for side in 0..<3 { for behind in 0..<4 { for extras in 0..<4 {
+            for caption in 0..<3 { for side in 0..<4 { for behind in 0..<4 { for extras in 0..<4 {
                 for stepwise in [false, true] { for reversed in [false, true] {
                     var blocks: [LampPresentationBlock] = [
                         .init(id: "t", kind: .title, text: "Heading", frame: "a"),
@@ -183,8 +184,12 @@ struct LampPresentationCompositionTests {
                         .init(id: "p2", kind: .body, text: "one\ntwo", listStyle: .unordered, frame: "b"),
                     ]
                     if side > 0 {
+                        // The third a still in a frame of its own, held
+                        // where the layout draws a picture beside the
+                        // words (record 0080).
                         blocks.append(.init(id: "side", kind: .image, assetPath: "Assets/s.jpg", altText: "S",
-                                            clip: side == 2 ? .init(source: "Assets/s.mp4", starts: .click) : nil))
+                                            clip: side == 2 ? .init(source: "Assets/s.mp4", starts: .click) : nil,
+                                            frame: side == 3 ? "p" : nil))
                     }
                     if behind > 0 {
                         let clip: LampPresentationClip? = switch behind {
@@ -202,7 +207,7 @@ struct LampPresentationCompositionTests {
                     }
                     if caption == 1 { blocks.append(.init(id: "cap", kind: .caption, text: "Photo: someone")) }
                     if caption == 2 { blocks.append(.init(id: "cap", kind: .caption, text: "A note", frame: "b")) }
-                    let frames = [Self.frame("a"), Self.frame("b", y: 0.6)]
+                    let frames = [Self.frame("a"), Self.frame("b", y: 0.6), Self.frame("p", x: 0.55, y: 0.1, width: 0.4, height: 0.5)]
                     var slide = LampPresentationSlide(
                         layout: layout, blocks: blocks,
                         composition: .init(frames: reversed ? frames.reversed() : frames)
@@ -222,11 +227,17 @@ struct LampPresentationCompositionTests {
                         } ?? false
                         #expect(phonePlays == macPlays, "\(layout) caption \(caption) side \(side) behind \(behind) step \(step)")
                         #expect(projected.plan.drawn.allSatisfy { drawn.contains($0.id) })
-                        // And all of it: every word the arranged slide draws
-                        // is drawn by the projection.
+                        // And all of it: everything the arranged slide
+                        // draws, words and a held picture, is drawn by the
+                        // projection.
                         let projectedDrawn = Set(projected.plan.drawn.map(\.id))
-                        #expect(composed.drawn.filter { $0.kind.isFramed }.allSatisfy { projectedDrawn.contains($0.id) },
+                        #expect(composed.drawn.allSatisfy { projectedDrawn.contains($0.id) },
                                 "\(layout) caption \(caption) side \(side)")
+                        if side == 3, composed.heldPicture != nil {
+                            #expect(projected.plan.image?.id == "side")
+                            #expect(projected.plan.caption?.id == composed.pictureCaption?.id)
+                            held += 1
+                        }
                         #expect((0...projected.revealPlan.stepCount).contains(sent.step))
                         #expect(sent.composed == slide && sent.composedStep == step)
                         checked += 1
@@ -235,6 +246,7 @@ struct LampPresentationCompositionTests {
             }}}}
         }
         #expect(checked > 1_000)
+        #expect(held > 100)
     }
 
     /// The projection is the same slide to a phone: its id, so the phone's
@@ -463,13 +475,18 @@ struct LampPresentationCompositionTests {
         let slide = Self.composed([
             .init(kind: .title, text: "Grace", frame: "top"),
             .init(kind: .body, text: "Body", frame: "low"),
+            // A picture a frame holds names it as words do (record 0080).
+            .init(kind: .image, assetPath: "Assets/side.jpg", altText: "Side", frame: "side"),
         ], frames: [
             .init(name: "top", x: 0.1, y: 0.1, width: 0.5, height: 0.2, align: "center", anchor: "bottom", size: 72),
             Self.frame("low", y: 0.6),
+            Self.frame("side", x: 0.55, y: 0.5),
         ])
+        #expect(slide.composedPlan?.heldPicture?.assetPath == "Assets/side.jpg")
         let data = try JSONEncoder().encode(slide)
         let shipped = try JSONDecoder().decode(ShippedSlide.self, from: data)
-        #expect(shipped.blocks.map(\.text) == ["Grace", "Body"])
+        #expect(shipped.blocks.map(\.text) == ["Grace", "Body", ""])
+        #expect(shipped.blocks.map(\.kind) == [.title, .body, .image])
         // And this build reads back what it wrote.
         #expect(try JSONDecoder().decode(LampPresentationSlide.self, from: data) == slide)
     }
@@ -532,9 +549,12 @@ struct LampPresentationCompositionTests {
         #expect(has(.warning, "slides[0].composition.frames[4]"))
         #expect(!has(.warning, "slides[0].composition.frames[0]"))
         #expect(has(.warning, "slides[0].blocks[1].frame"))
-        #expect(has(.warning, "slides[0].blocks[2].frame"))
-        // The chart isn't drawn, and is said not to be once.
+        // The chart isn't drawn, and is said not to be once, with why: a
+        // frame holds no chart yet (record 0080).
+        #expect(!has(.warning, "slides[0].blocks[2].frame"))
         #expect(has(.warning, "slides[0].blocks[2]"))
+        #expect(issues.first { $0.path == "slides[0].blocks[2]" }?.message
+            .contains(LampPresentationComposedPlan.Refusal.chart.reason) == true)
     }
 
     /// A composed slide plays only the picture behind it, so a side

@@ -747,8 +747,10 @@ public struct LampPresentationSlideCanvas: View {
     /// The blocks in the order VoiceOver reads them: a composed slide's
     /// frame by frame, as it is read and revealed, and only what it draws.
     var spokenOrder: [LampPresentationBlock] {
+        // A picture a frame holds is said in its frame, before its caption
+        // (record 0080).
         composed.map { composed in
-            (composed.background.map { [$0] } ?? []) + composed.frames.flatMap(\.blocks)
+            (composed.background.map { [$0] } ?? []) + composed.frames.flatMap(\.drawn)
                 + (composed.credit.map { [$0] } ?? [])
         } ?? slide.blocks
     }
@@ -1499,6 +1501,12 @@ public struct LampPresentationSlideCanvas: View {
             anchor: anchor
         )
     }
+
+    /// The picture beside the words that a composed slide's frame holds
+    /// (record 0080), drawn as a layout draws it: whole, or a placeholder
+    /// naming what is missing. Erased, as `page(unit:)` is, since the
+    /// composition's file calls it.
+    func heldPicture(unit: CGFloat) -> AnyView { AnyView(imageArea(unit: unit)) }
 
     /// The picture itself when it can be read, and an honest placeholder
     /// naming what is missing when it cannot; or the chart in its place.

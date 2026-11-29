@@ -227,7 +227,8 @@ extension LampPresentationSlide {
     /// renderer and the validator choose the same way.
     public var playedClip: LampPresentationBlock? {
         let plan = self.plan
-        // A composed slide draws no picture beside its words.
+        // A composed slide plays no picture beside its words: a frame holds
+        // only a still one (record 0080).
         let pictures = composedPlan == nil ? [plan.background, plan.image] : [plan.background]
         return pictures.compactMap { $0 }.first { block in
             block.kind == .image && block.clip.map { $0.origin != .unplayable } == true
@@ -241,14 +242,16 @@ extension LampPresentationSlide {
     /// Headings, and a citation crediting no passage, are there from the
     /// start, as on a layout; a caption in a frame arrives as
     /// a passage, and the credit of the picture behind is there throughout. A figure is drawn as its lines,
-    /// as text, so it arrives whole unless it is also a list.
+    /// as text, so it arrives whole unless it is also a list. A picture a
+    /// frame holds is there from the start, with its caption, as a layout
+    /// draws them (record 0080).
     private func revealPlan(composed: LampPresentationComposedPlan) -> LampPresentationRevealPlan {
         var units: [[LampPresentationRevealPlan.Part]] = []
         if reveal == .stepwise {
             // Each passage's last part, where its citation arrives.
             var lastUnit: [String: Int] = [:]
             for placed in composed.frames {
-                for block in placed.blocks {
+                for block in placed.blocks where block.id != composed.pictureCaption?.id {
                     switch block.kind {
                     case .title, .subtitle, .citation:
                         continue
