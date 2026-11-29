@@ -47,6 +47,8 @@ struct LampWritingChatLinkTests {
         #expect(LampWritingChatLink.target(of: "//Users/someone/w/draft.md#L36") == nil)
         #expect(LampWritingChatLink.target(of: "//example.com/help") == nil)
         #expect(LampWritingChatLink.target(of: "com.example.notes://entry/1") == nil)
+        #expect(LampWritingChatLink.target(of: "com.example.notes:/entry/42") == nil)
+        #expect(LampWritingChatLink.target(of: "%2FUsers/someone/w/draft.md#L36") == nil)
         #expect(LampWritingChatLink.target(of: ".//Volumes/Lamp/w-1/draft.md#L36") == nil)
     }
 
@@ -98,6 +100,10 @@ struct LampWritingChatLinkTests {
         let moved = "A\nB\nC\n" + text
         let found = LampWritingChatLink.place(words: "legend again", lines: 4...4, in: moved)
         #expect(found.map { (moved as NSString).substring(with: $0) } == "legend again")
+        // A copy that starts inside the last one is still found.
+        let amen = "Amen\nAmen Amen"
+        let overlap = LampWritingChatLink.place(words: "Amen Amen", lines: 2...2, in: amen)
+        #expect(overlap?.location == 5)
         // A soft wrap in the Markdown is a space on the page.
         let wrapped = "A\nB\nC\nD\nThe new covenant\nbegins here."
         let soft = LampWritingChatLink.place(words: "The new covenant begins here", lines: 2...2, in: wrapped)

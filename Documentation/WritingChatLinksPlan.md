@@ -271,3 +271,22 @@ Left:
   link as one.
 - **Two chat clicks during one slow page read** can leave the first link's
   tab showing: the second sees the first's switch as the writer's.
+
+Round 6. Fixed: after a page reveal the keyboard stayed with the chat
+(the page is now made first responder, as find does); an encoded leading
+`/`, and `scheme:/…` with dots, were read as files; a copy of the words
+starting inside the last one found was skipped.
+
+Open, P1, older than this pass: **the page's text, read back on a tab
+switch, can be refused while a late edit report lands.** Type, pause, type
+again, then switch: if the page's debounced report of the first typing
+arrives while the switch reads the page, `collectVisualEditorText`'s
+"nothing changed meanwhile" check refuses the newer text, and the switch
+drops it. A plain tab switch reaches it; a chat link's click is one more
+way in. Rounds 1, 3, 4 and 6 each found a defect in this hand-off of the
+page's text around a switch, so it goes back to planning rather than
+another patch.
+
+Left: **a click read slowly while the writer goes to another tab and back**
+still switches to the link's tab; the check compares only where the writer
+ended up.

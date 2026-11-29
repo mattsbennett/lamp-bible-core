@@ -50,16 +50,18 @@ public enum LampWritingChatLink {
             // Still encoded: an encoded `:` is part of a name, not a line.
             path = url.path(percentEncoded: true)
         } else {
-            // Any other scheme is not a file's: `https:`, `mailto:`, `tel:5551234`.
-            // A colon after a dot-free word before any slash is one; `draft.md:36`
-            // is not, since what comes after its colon is a line.
-            if let colon = text.firstIndex(of: ":"),
-               !text[..<colon].contains("/"), !text[..<colon].contains(".") {
-                return nil
+            // Any other scheme is not a file's: `https:`, `mailto:`, `tel:5551234`,
+            // `com.example.notes:/entry`. A colon before any slash is one,
+            // unless it follows a file's name and a line follows it: `draft.md:36`.
+            if let colon = text.firstIndex(of: ":"), !text[..<colon].contains("/") {
+                let after = text[text.index(after: colon)...]
+                let isLine = text[..<colon].contains(".")
+                    && after.range(of: #"^\d+(?:(?:[-–:]|%E2%80%93)\d+)?$"#, options: [.regularExpression, .caseInsensitive]) != nil
+                guard isLine else { return nil }
             }
             // `//host/…` names a host, not a path on this machine, and
             // `com.example.notes://…` is a scheme with dots in it.
-            guard !text.hasPrefix("//") else { return nil }
+            guard !text.hasPrefix("//"), !text.lowercased().hasPrefix("%2f") else { return nil }
             if let scheme = text.range(of: "://"), !text[..<scheme.lowerBound].contains("/") { return nil }
             path = text
         }
@@ -203,7 +205,8 @@ public enum LampWritingChatLink {
                 )
                 guard match.location != NSNotFound else { break }
                 found.append(match)
-                from = match.location + max(1, match.length)
+                // One on, not past it: a copy can start inside the last one.
+                from = match.location + 1
             }
             // Nearest the cited lines, and on them counts as nearest of all.
             let anchor = cited ?? found.first.map { NSRange(location: $0.location, length: 0) }
