@@ -463,10 +463,12 @@ public struct LampPresentationSlideCanvas: View {
                             preferred: slide.readingPreference
                         ) {
                             let _ = reportsBackdrop?(treatment)
-                            let _ = reportsMarks?(layoutMarks(
-                                treatment, kept: kept.map { ($0.frame, $0.isShown, $0.blockID) }, sampled: sampled,
-                                in: proxy.size, backdrop: backdrop
-                            ))
+                            let _ = reportsMarks.map { report in
+                                report(layoutMarks(
+                                    treatment, kept: kept, accented: Set(bounds.filter(\.accented).compactMap(\.blockID)),
+                                    sampled: sampled, size: proxy.size, backdrop: backdrop
+                                ))
+                            }
                             ZStack(alignment: .topLeading) {
                                 scrim(
                                     treatment,
@@ -486,6 +488,42 @@ public struct LampPresentationSlideCanvas: View {
         } else {
             page(unit: unit)
         }
+    }
+
+    /// A layout's marks, each block judged as `treatment` judged it: over
+    /// its own region at each moment, at the cover its checks assumed
+    /// (`judgedOpacities`), in the colours it chose. For the agreement test
+    /// (`reportsMarks`).
+    private func layoutMarks(
+        _ treatment: LampPresentationBackdrop.Treatment,
+        kept: [(frame: CGRect, isShown: Bool, blockID: String?)],
+        accented: Set<String>,
+        sampled: [CGRect],
+        size: CGSize,
+        backdrop: URL
+    ) -> [LampSlideMark] {
+        guard !kept.isEmpty else { return [] }
+        let moments = max(sampled.count / kept.count, 1)
+        let picture = LampPresentationAssetImageCache.backdrop(at: backdrop, aspectRatio: style.aspectRatio, look: backdropLook)
+        return wordMarks(
+            treatment,
+            parts: kept.map { ($0.frame, $0.isShown, $0.blockID) },
+            frame: nil,
+            accented: { id in accented.contains(id ?? "") },
+            credit: { id in
+                plan.background != nil && plan.image == nil && slide.blocks.first { $0.id == id }?.kind == .caption
+            },
+            surface: { index in
+                LampSlideSurface(
+                    regions: (0..<moments).compactMap { moment in
+                        sampled.indices.contains(moment * kept.count + index) ? sampled[moment * kept.count + index] : nil
+                    },
+                    scrim: treatment.scrim,
+                    opacity: treatment.judgedOpacities.indices.contains(index) ? treatment.judgedOpacities[index] : 0
+                )
+            },
+            picture: picture
+        )
     }
 
     /// This canvas drawing the words of the frame `name` in the colours
@@ -1513,7 +1551,9 @@ public struct LampPresentationSlideCanvas: View {
         // Added to, not set: set, an empty answer here replaced the items'.
         .transformAnchorPreference(key: LampSlideTextBounds.self, value: .bounds) { bounds, anchor in
             guard !revealPlan.revealsItems(of: block.id) else { return }
-            bounds.append(LampSlideTextBound(anchor: anchor, isShown: isShown(.block(block.id)), blockID: block.id))
+            bounds.append(LampSlideTextBound(
+                anchor: anchor, isShown: isShown(.block(block.id)), blockID: block.id, accented: color != nil
+            ))
         }
     }
 
@@ -2046,6 +2086,9 @@ struct LampSlideTextBound {
     /// The block the words are, for the readability agreement test's marks
     /// (`reportsMarks`).
     var blockID: String? = nil
+    /// Whether they are drawn in the accent, as the slide drew them, not as
+    /// their kind would say: a title slide sets a passage as its subtitle.
+    var accented = false
     /// The frame the words are cut to, on a composed slide.
     var clip: Anchor<CGRect>? = nil
     /// The name of that frame, whose ink and cover the words take (record

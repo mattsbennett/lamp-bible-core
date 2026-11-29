@@ -109,6 +109,11 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         /// least of every block's.
         public var drawnOpacity: Double
         public var drawnContrast: Double
+        /// The cover each region's words were judged at, in the order the
+        /// regions were given (one a block, for a picture that moves): what
+        /// the treatment's own checks assumed, for a caller that verifies
+        /// marks against the same surface (record 0068).
+        public var judgedOpacities: [Double]
 
         public init(
             text: String,
@@ -122,7 +127,8 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
             inkOverruled: Bool = false,
             colorOverruled: Bool = false,
             drawnOpacity: Double? = nil,
-            drawnContrast: Double? = nil
+            drawnContrast: Double? = nil,
+            judgedOpacities: [Double]? = nil
         ) {
             self.text = text
             self.accent = accent
@@ -136,6 +142,7 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
             self.colorOverruled = colorOverruled
             self.drawnOpacity = drawnOpacity ?? scrimOpacity
             self.drawnContrast = drawnContrast ?? contrast
+            self.judgedOpacities = judgedOpacities ?? scrimOpacities
         }
 
     }
@@ -520,7 +527,8 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
             drawnContrast: {
                 let contrast = drawnContrast(chosen)
                 return contrast.isFinite ? contrast : LampPresentationColor.contrast(chosen.ink, chosen.scrim)
-            }()
+            }(),
+            judgedOpacities: Array(drawn.prefix(blockCount))
         )
     }
 

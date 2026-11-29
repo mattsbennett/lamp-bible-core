@@ -13,6 +13,10 @@ extension LampPresentationSlideCanvas {
     /// The room between a frame's words and its rule, in design units.
     static let ruleGap: CGFloat = 16
 
+    /// One block's words as the page laid them out: where they fell, cut
+    /// to their frame; whether the reveal has brought them in; which block.
+    typealias Part = (rect: CGRect, isShown: Bool, blockID: String?)
+
     /// What one frame's words, or the credit's, are drawn with.
     struct FrameLook {
         /// The frame's name; nil for the credit of the picture behind.
@@ -24,6 +28,9 @@ extension LampPresentationSlideCanvas {
         /// The picture's measure under these words, where there is one.
         var treatment: LampPresentationBackdrop.Treatment? = nil
         var report: LampPresentationFrameTreatment?
+        /// Every mark of these words, judged (`judge`), for the agreement
+        /// test; the rule's always, the words' only when it asks.
+        var marks: [LampSlideMark] = []
     }
 
     /// What lies behind a frame's words, on the page.
@@ -76,7 +83,7 @@ extension LampPresentationSlideCanvas {
                     GeometryReader { proxy in
                         let looks = looks(of: composed, bounds: bounds, proxy: proxy, unit: unit, backdrop: backdrop)
                         let _ = report(looks, over: backdrop)
-                        let _ = reportsMarks?(composedMarks(looks, bounds: bounds, proxy: proxy, backdrop: backdrop))
+                        let _ = reportsMarks?(looks.flatMap(\.marks))
                         ZStack(alignment: .topLeading) {
                             covers(
                                 looks,
@@ -139,8 +146,8 @@ extension LampPresentationSlideCanvas {
         unit: CGFloat,
         backdrop: URL?
     ) -> [FrameLook] {
-        var parts: [String: [(rect: CGRect, isShown: Bool)]] = [:]
-        var credit: [(rect: CGRect, isShown: Bool)] = []
+        var parts: [String: [Part]] = [:]
+        var credit: [Part] = []
         var frameRects: [String: CGRect] = [:]
         // The inset as the page held it, so the words' place with it around
         // them is the frame as declared.
@@ -164,20 +171,25 @@ extension LampPresentationSlideCanvas {
                 if rect.isNull || rect.isEmpty { continue }
             }
             if let name = bound.frame {
-                parts[name, default: []].append((rect, bound.isShown))
+                parts[name, default: []].append((rect, bound.isShown, bound.blockID))
             } else {
-                credit.append((rect, bound.isShown))
+                credit.append((rect, bound.isShown, bound.blockID))
             }
         }
+        // Which words were drawn in the accent, as the page drew them.
+        let accented = Set(bounds.filter(\.accented).compactMap(\.blockID))
         var looks = composed.frames.compactMap { placed -> FrameLook? in
             guard let mine = parts[placed.id], !mine.isEmpty else { return nil }
             return look(
                 name: placed.id, frame: placed.frame, parts: mine, frameRect: frameRects[placed.id],
-                in: proxy.size, unit: unit, backdrop: backdrop
+                in: proxy.size, unit: unit, backdrop: backdrop, accented: accented
             )
         }
         if !credit.isEmpty {
-            looks.append(look(name: nil, frame: nil, parts: credit, frameRect: nil, in: proxy.size, unit: unit, backdrop: backdrop))
+            looks.append(look(
+                name: nil, frame: nil, parts: credit, frameRect: nil, in: proxy.size, unit: unit, backdrop: backdrop,
+                accented: accented
+            ))
         }
         return looks
     }
@@ -187,14 +199,15 @@ extension LampPresentationSlideCanvas {
     private func look(
         name: String?,
         frame: LampPresentationFrame?,
-        parts: [(rect: CGRect, isShown: Bool)],
+        parts: [Part],
         frameRect: CGRect?,
         in size: CGSize,
         unit: CGFloat,
-        backdrop: URL?
+        backdrop: URL?,
+        accented: Set<String> = []
     ) -> FrameLook {
         guard let backdrop else {
-            return plainLook(name: name, frame: frame, parts: parts, frameRect: frameRect, in: size, unit: unit)
+            return plainLook(name: name, frame: frame, parts: parts, frameRect: frameRect, in: size, unit: unit, accented: accented)
         }
         let regions = parts.map { Self.fraction($0.rect, of: size) }
         let sampled = sampled(regions, over: backdrop, in: size)
@@ -219,7 +232,7 @@ extension LampPresentationSlideCanvas {
         let asked = preference(for: frame)
         let inheritedInk = own != nil && own?.ink == nil ? asked?.ink : nil
         guard var treatment = solved(asked) else {
-            return plainLook(name: name, frame: frame, parts: parts, frameRect: frameRect, in: size, unit: unit)
+            return plainLook(name: name, frame: frame, parts: parts, frameRect: frameRect, in: size, unit: unit, accented: accented)
         }
         // A backing the frame named isn't turned down for a colour it only
         // inherited: asked again without the slide's ink, it stands where
@@ -250,22 +263,45 @@ extension LampPresentationSlideCanvas {
                 clip: frameRect
             )
         }
-        // A rule stands beside the words, so it is read where it stands: in
-        // the accent where that reads there, else in the words' colour.
+        let picture = LampPresentationAssetImageCache.backdrop(at: backdrop, aspectRatio: style.aspectRatio, look: backdropLook)
+        var marks: [LampSlideMark] = []
+        // A rule stands beside the words, so it is judged where it stands:
+        // the theme's own accent first, since the frame's may have been
+        // replaced for what lies behind the words and not behind the rule,
+        // then the frame's, then the words' colour.
         let rule = ruleBar(frame, parts: parts, unit: unit).map { bar in
             var bar = bar
             let covered = cover.map { $0.covered.insetBy(dx: -0.5, dy: -0.5).contains(bar.rect) } ?? false
-            let picture = LampPresentationAssetImageCache.backdrop(at: backdrop, aspectRatio: style.aspectRatio, look: backdropLook)
-            let reads = { (hex: String) in
-                (picture?.contrast(
-                    of: hex, in: self.sampled([Self.fraction(bar.rect, of: size)], over: backdrop, in: size),
-                    scrim: treatment.scrim, opacity: covered ? strength : 0, overAnything: overAnything
-                ) ?? 0) >= LampPresentationBackdrop.accentContrast
-            }
-            // The theme's own accent first: the frame's may have been
-            // replaced for what lies behind the words, not behind the rule.
-            bar.colorHex = [style.theme.accentColor, treatment.accent].first(where: reads) ?? treatment.text
+            let judged = judge(
+                .rule, frame: name, blockID: nil, rect: bar.rect,
+                on: [LampSlideSurface(
+                    regions: self.sampled([Self.fraction(bar.rect, of: size)], over: backdrop, in: size),
+                    scrim: treatment.scrim, opacity: covered ? strength : 0
+                )],
+                candidates: [style.theme.accentColor, treatment.accent, treatment.text],
+                target: LampPresentationBackdrop.accentContrast, isShown: bar.isShown, picture: picture
+            )
+            bar.colorHex = judged.ink
+            marks.append(judged)
             return bar
+        }
+        // The words as the treatment judged them, for the agreement test.
+        if reportsMarks != nil {
+            let moments = regions.isEmpty ? 1 : max(sampled.count / regions.count, 1)
+            marks += wordMarks(
+                treatment, parts: parts, frame: name, accented: { id in accented.contains(id ?? "") },
+                credit: { _ in name == nil },
+                surface: { index in
+                    LampSlideSurface(
+                        regions: (0..<moments).compactMap { moment in
+                            sampled.indices.contains(moment * regions.count + index) ? sampled[moment * regions.count + index] : nil
+                        },
+                        scrim: treatment.scrim,
+                        opacity: treatment.judgedOpacities.indices.contains(index) ? treatment.judgedOpacities[index] : 0
+                    )
+                },
+                picture: picture
+            )
         }
         return FrameLook(
             name: name,
@@ -292,7 +328,8 @@ extension LampPresentationSlideCanvas {
                     treatment: treatment,
                     inheritedInk: inheritedInk
                 )
-            }
+            },
+            marks: marks
         )
     }
 
@@ -312,10 +349,11 @@ extension LampPresentationSlideCanvas {
     func plainLook(
         name: String?,
         frame: LampPresentationFrame?,
-        parts: [(rect: CGRect, isShown: Bool)],
+        parts: [Part],
         frameRect: CGRect?,
         in size: CGSize,
-        unit: CGFloat
+        unit: CGFloat,
+        accented: Set<String> = []
     ) -> FrameLook {
         let theme = style.theme
         let ground = slide.backgroundColor.flatMap { LampPresentationColor(hex: $0) != nil ? $0 : nil }
@@ -351,19 +389,32 @@ extension LampPresentationSlideCanvas {
                 )
             }
         }
+        var marks: [LampSlideMark] = []
+        // The theme's own accent first: the frame's may have been replaced
+        // for the plate behind the words, not behind the rule.
         let rule = ruleBar(frame, parts: parts, unit: unit).map { bar in
             var bar = bar
             let onPlate = cover.map { $0.covered.insetBy(dx: -0.5, dy: -0.5).contains(bar.rect) } ?? false
-            let under = onPlate ? reading : ground
-            let reads = { (hex: String) in
-                LampPresentationColor(hex: hex).flatMap { accent in
-                    LampPresentationColor(hex: under).map { LampPresentationColor.contrast(accent, $0) }
-                }.map { $0 >= LampPresentationBackdrop.accentContrast } ?? false
-            }
-            // The theme's own accent first: the frame's may have been
-            // replaced for the plate behind the words, not behind the rule.
-            bar.colorHex = [theme.accentColor, accentHex].first(where: reads) ?? text
+            let judged = judge(
+                .rule, frame: name, blockID: nil, rect: bar.rect,
+                on: [LampSlideSurface(ground: onPlate ? reading : ground)],
+                candidates: [theme.accentColor, accentHex, text],
+                target: LampPresentationBackdrop.accentContrast, isShown: bar.isShown, picture: nil
+            )
+            bar.colorHex = judged.ink
+            marks.append(judged)
             return bar
+        }
+        if reportsMarks != nil {
+            let treatment = LampPresentationBackdrop.Treatment(
+                text: text, accent: accentHex, highlights: settled?.ink?.highlights ?? lampInk?.highlights ?? theme.highlights ?? [:],
+                scrim: reading, scrimOpacity: 0, contrast: 0
+            )
+            marks += wordMarks(
+                treatment, parts: parts, frame: name, accented: { id in accented.contains(id ?? "") },
+                credit: { _ in name == nil },
+                surface: { _ in LampSlideSurface(ground: reading) }, picture: nil
+            )
         }
         let contrast = LampPresentationColor(hex: text).flatMap { ink in
             LampPresentationColor(hex: reading).map { LampPresentationColor.contrast(ink, $0) }
@@ -392,7 +443,8 @@ extension LampPresentationSlideCanvas {
                     inkKept: inkResolves(frame?.ink, to: text),
                     treatment: nil
                 )
-            }
+            },
+            marks: marks
         )
     }
 
@@ -420,7 +472,7 @@ extension LampPresentationSlideCanvas {
     private func coverRect(
         form: LampPresentationFrameBacking.Form,
         backing: LampPresentationFrameBacking?,
-        parts: [(rect: CGRect, isShown: Bool)],
+        parts: [Part],
         frameRect: CGRect?,
         unit: CGFloat
     ) -> CGRect? {
@@ -436,7 +488,7 @@ extension LampPresentationSlideCanvas {
     /// they arrive, and shown with the first of them: beside them on the
     /// reading direction's leading side, or above or below them. Its colour
     /// is settled where it stands.
-    private func ruleBar(_ frame: LampPresentationFrame?, parts: [(rect: CGRect, isShown: Bool)], unit: CGFloat) -> RuleBar? {
+    private func ruleBar(_ frame: LampPresentationFrame?, parts: [Part], unit: CGFloat) -> RuleBar? {
         guard let rule = frame?.rule, let words = Self.union(parts.map(\.rect)) else { return nil }
         let weight = CGFloat(rule.drawnWeight) * unit
         let gap = Self.ruleGap * unit

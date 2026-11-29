@@ -22,12 +22,14 @@ struct LampSlideSurfaceAgreementTests {
     // MARK: - Pictures
 
     enum Picture: String, CaseIterable, Sendable {
-        case busy, calm, half, engraved
+        case busy, calm, half, engraved, white
+        /// No picture behind the slide at all.
+        case none
     }
 
     private static let pictureURLs: [Picture: URL] = {
         var urls: [Picture: URL] = [:]
-        for picture in Picture.allCases {
+        for picture in Picture.allCases where picture != .none {
             let context = CGContext(
                 data: nil, width: 1_600, height: 900, bitsPerComponent: 8, bytesPerRow: 0,
                 space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
@@ -57,6 +59,11 @@ struct LampSlideSurfaceAgreementTests {
                 context.fill(CGRect(x: 0, y: 0, width: 800, height: 900))
                 context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
                 context.fill(CGRect(x: 800, y: 0, width: 800, height: 900))
+            case .white:
+                context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+                context.fill(CGRect(x: 0, y: 0, width: 1_600, height: 900))
+            case .none:
+                break
             case .engraved:
                 // An engraving's fine black lines on white paper.
                 context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
@@ -79,39 +86,72 @@ struct LampSlideSurfaceAgreementTests {
 
     struct Case: Sendable, CustomStringConvertible {
         enum Arrangement: String, Sendable {
-            case titleAndBody, title, frame, overlap, creditUnderPlate
+            case titleAndBody, title, frame, overlap, creditUnderPlate, named
         }
 
         var picture: Picture
         var arrangement: Arrangement
-        /// `auto`, `auto.5`, `shade`, `shade.8`, `plate`, `plate-frame`,
-        /// `plate.4`; empty on a layout.
-        var backing: String
-        var rule: Bool
+        /// See `backing(_:)`; empty on a layout.
+        var backing: String = ""
+        var rule = false
         var step: Int?
+        var standard = false
+        var rightToLeft = false
+        var video = false
+        var drift = false
+        /// The slide's own words' colour, on a laid-out slide (record 0065).
+        var slideInk = false
 
         var description: String {
-            [picture.rawValue, arrangement.rawValue, backing, rule ? "rule" : "", step.map { "step \($0)" } ?? ""]
-                .filter { !$0.isEmpty }.joined(separator: " ")
+            [
+                picture.rawValue, arrangement.rawValue, backing, rule ? "rule" : "", step.map { "step \($0)" } ?? "",
+                standard ? "4:3" : "", rightToLeft ? "rtl" : "", video ? "video" : "", drift ? "drift" : "",
+                slideInk ? "slide-ink" : "",
+            ].filter { !$0.isEmpty }.joined(separator: " ")
         }
     }
 
     static let backings = ["auto", "auto.5", "shade", "shade.8", "plate", "plate-frame", "plate.4"]
 
-    static let cases: [Case] = Picture.allCases.flatMap { picture -> [Case] in
-        let layouts = [Case.Arrangement.titleAndBody, .title].flatMap { arrangement in
-            [nil, 0].map { Case(picture: picture, arrangement: arrangement, backing: "", rule: false, step: $0) }
-        }
-        let framed = backings.flatMap { backing in
-            [false, true].flatMap { rule in
-                [nil, 0].map { Case(picture: picture, arrangement: .frame, backing: backing, rule: rule, step: $0) }
+    static let cases: [Case] = {
+        let pictures: [Picture] = [.busy, .calm, .half, .engraved, .white]
+        var cases: [Case] = []
+        for picture in pictures {
+            for arrangement in [Case.Arrangement.titleAndBody, .title] {
+                for step in [nil, 0] { cases.append(Case(picture: picture, arrangement: arrangement, step: step)) }
             }
+            for backing in backings {
+                for rule in [false, true] {
+                    for step in [nil, 0] {
+                        cases.append(Case(picture: picture, arrangement: .frame, backing: backing, rule: rule, step: step))
+                    }
+                }
+            }
+            cases += [
+                Case(picture: picture, arrangement: .overlap, backing: "plate-frame"),
+                Case(picture: picture, arrangement: .creditUnderPlate, backing: "plate-frame"),
+                // A plate in the theme's dark ground over the credit.
+                Case(picture: picture, arrangement: .creditUnderPlate, backing: "plate-frame-dark"),
+                Case(picture: picture, arrangement: .titleAndBody, slideInk: true),
+                Case(picture: picture, arrangement: .titleAndBody, step: 0, slideInk: true),
+                Case(picture: picture, arrangement: .named, backing: "named-plate", rule: true),
+                Case(picture: picture, arrangement: .named, backing: "named-shade"),
+                Case(picture: picture, arrangement: .frame, backing: "auto", video: true),
+                Case(picture: picture, arrangement: .titleAndBody, video: true),
+                Case(picture: picture, arrangement: .frame, backing: "auto", drift: true),
+                Case(picture: picture, arrangement: .titleAndBody, drift: true),
+                Case(picture: picture, arrangement: .frame, backing: "shade", rule: true, standard: true),
+                Case(picture: picture, arrangement: .titleAndBody, standard: true),
+                Case(picture: picture, arrangement: .frame, backing: "shade", rule: true, rightToLeft: true),
+            ]
         }
-        return layouts + framed + [
-            Case(picture: picture, arrangement: .overlap, backing: "plate-frame", rule: false, step: nil),
-            Case(picture: picture, arrangement: .creditUnderPlate, backing: "plate-frame", rule: false, step: nil),
+        // No picture: a plate in a colour of its own, with a rule outside it.
+        cases += [
+            Case(picture: .none, arrangement: .named, backing: "named-plate", rule: true),
+            Case(picture: .none, arrangement: .frame, backing: "plate", rule: true),
         ]
-    }
+        return cases
+    }()
 
     static func backing(_ name: String) -> LampPresentationFrameBacking? {
         switch name {
@@ -119,41 +159,51 @@ struct LampSlideSurfaceAgreementTests {
         case "auto.5": .init(form: "auto", opacity: 0.5)
         case "shade": .init(form: "shade")
         case "shade.8": .init(form: "shade", opacity: 0.8)
-        case "plate": .init(form: "plate")
+        case "plate": .init(form: "plate", padding: 0, color: "#1D2A44")
         case "plate-frame": .init(form: "plate", fit: "frame")
+        case "plate-frame-dark": .init(form: "plate", fit: "frame", color: "background")
         case "plate.4": .init(form: "plate", opacity: 0.4)
+        case "named-plate": .init(form: "plate", padding: 0, color: "#1D2A44")
+        case "named-shade": .init(form: "shade", color: "#FFFFFF")
         default: nil
         }
     }
 
     static func slide(_ c: Case) -> LampPresentationSlide {
-        let picture = LampPresentationBlock(
+        var picture = LampPresentationBlock(
             id: "picture", kind: .image, assetPath: "Assets/picture.png", altText: "A picture", placement: .background
         )
+        if c.video { picture.video = "Assets/loop.mp4" }
+        if c.drift { picture.motion = .drift }
         var body = LampPresentationBlock(id: "body", kind: .body, text: "By grace you have been saved through faith.")
         body.emphasis = [.init(text: "faith", highlight: "gold"), .init(text: "grace")]
-        var blocks: [LampPresentationBlock] = [
-            picture,
+        var blocks: [LampPresentationBlock] = (c.picture == .none ? [] : [picture]) + [
             .init(id: "title", kind: .title, text: "Grace"),
             body,
             .init(id: "more", kind: .body, text: "Not of works, lest anyone boast."),
             .init(id: "cite", kind: .citation, text: "Ephesians 2:8"),
             .init(id: "credit", kind: .caption, text: "Photo: a test pattern of the agreement test"),
         ]
+        let words = c.picture == .none ? 0 : 1
         let reveal: LampPresentationReveal? = c.step == nil ? nil : .stepwise
+        func frame(_ name: String, from: Int = words, through: Int) { for index in from...through { blocks[index].frame = name } }
+        var slide: LampPresentationSlide
         switch c.arrangement {
         case .titleAndBody, .title:
-            return LampPresentationSlide(layout: c.arrangement == .title ? .title : .titleAndBody, blocks: blocks, reveal: reveal)
-        case .frame:
-            for index in 1...4 { blocks[index].frame = "f" }
+            slide = LampPresentationSlide(layout: c.arrangement == .title ? .title : .titleAndBody, blocks: blocks, reveal: reveal)
+            if c.slideInk { slide.theme = .init(foregroundColor: "#F2E6C9") }
+            return slide
+        case .frame, .named:
+            frame("f", through: words + 3)
             return LampPresentationSlide(layout: .titleAndBody, blocks: blocks, reveal: reveal, composition: .init(frames: [
                 .init(name: "f", x: 0.3, y: 0.15, width: 0.4, height: 0.6, size: 44,
+                      ink: c.arrangement == .named ? "#F8F1E3" : nil,
                       backing: backing(c.backing), rule: c.rule ? .init(edge: "leading", weight: 8) : nil),
             ]))
         case .overlap:
             // A frame-filling plate lying over part of another frame.
-            blocks[1].frame = "a"
-            for index in 2...4 { blocks[index].frame = "b" }
+            frame("a", through: words)
+            frame("b", from: words + 1, through: words + 3)
             return LampPresentationSlide(layout: .titleAndBody, blocks: blocks, composition: .init(frames: [
                 .init(name: "a", x: 0.08, y: 0.1, width: 0.5, height: 0.5, size: 44, backing: backing(c.backing)),
                 .init(name: "b", x: 0.4, y: 0.35, width: 0.45, height: 0.4, size: 40),
@@ -161,7 +211,7 @@ struct LampSlideSurfaceAgreementTests {
         case .creditUnderPlate:
             // A frame-filling plate over the slide's foot, where the credit
             // of the picture behind is drawn.
-            for index in 1...4 { blocks[index].frame = "low" }
+            frame("low", through: words + 3)
             return LampPresentationSlide(layout: .titleAndBody, blocks: blocks, composition: .init(frames: [
                 .init(name: "low", x: 0.35, y: 0.62, width: 0.65, height: 0.38, size: 28, backing: backing(c.backing)),
             ]))
@@ -173,6 +223,21 @@ struct LampSlideSurfaceAgreementTests {
         theme.highlights = ["gold": "#D4A72C"]
         return theme
     }()
+
+    /// The marks each case must show, at least: its title, the credit of a
+    /// picture behind it, and a rule asked for.
+    static func expectedKeys(_ c: Case) -> Set<String> {
+        let framed: String? = switch c.arrangement {
+        case .titleAndBody, .title: nil
+        case .frame, .named: "f"
+        case .overlap: "a"
+        case .creditUnderPlate: "low"
+        }
+        var keys: Set<String> = ["words \(framed ?? "-")/title"]
+        if c.picture != .none { keys.insert("credit -/credit") }
+        if c.rule, let framed { keys.insert("rule \(framed)/-") }
+        return keys
+    }
 
     // MARK: - Drawing and reading back
 
@@ -187,16 +252,19 @@ struct LampSlideSurfaceAgreementTests {
         }
     }
 
-    private func drawn(_ c: Case) throws -> (pixels: Pixels, marks: [LampSlideMark]) {
-        let slide = Self.slide(c)
-        let url = try #require(Self.pictureURLs[c.picture])
-        let deck = LampPresentationDeck(title: "D", theme: Self.theme, slides: [slide])
+    private static func render(
+        _ slide: LampPresentationSlide, picture url: URL?, step: Int? = nil, standard: Bool = false,
+        rightToLeft: Bool = false
+    ) throws -> (pixels: Pixels, marks: [LampSlideMark]) {
+        var deck = LampPresentationDeck(title: "D", theme: Self.theme, slides: [slide])
+        deck.aspectRatio = standard ? .standard : .widescreen
         var marks: [LampSlideMark] = []
         let renderer = ImageRenderer(
             content: LampPresentationSlideCanvas(slide: slide, style: .init(deck: deck), assetURL: { $0.isBackground ? url : nil })
                 .probingMarks { marks = $0 }
-                .revealed(atStep: c.step)
-                .frame(width: 1_600, height: 900)
+                .revealed(atStep: step)
+                .frame(width: standard ? 1_200 : 1_600, height: 900)
+                .environment(\.layoutDirection, rightToLeft ? .rightToLeft : .leftToRight)
         )
         renderer.scale = 1
         let image = try #require(renderer.cgImage)
@@ -220,20 +288,18 @@ struct LampSlideSurfaceAgreementTests {
         return ranked[index]
     }
 
-    /// What the check assumed under `mark`: the picture's softened cells
-    /// under its regions with its scrim laid at its opacity.
-    private static func assumed(_ mark: LampSlideMark, over backdrop: LampPresentationBackdrop)
-        -> (contrast: Double, color: LampPresentationColor)? {
-        guard let ink = LampPresentationColor(hex: mark.ink), let scrim = LampPresentationColor(hex: mark.scrim) else { return nil }
-        let colors = mark.regions.flatMap { backdrop.cells(under: [$0]) }.flatMap { cell in
-            [cell.darkest.under(scrim, opacity: mark.opacity), cell.lightest.under(scrim, opacity: mark.opacity)]
+    /// The colour the judgement took to be the worst under `mark`, for the
+    /// report: on its first surface.
+    private static func assumedColor(_ mark: LampSlideMark, over backdrop: LampPresentationBackdrop?) -> String {
+        guard let surface = mark.surfaces.first, let ink = LampPresentationColor(hex: mark.ink) else { return "?" }
+        if let ground = surface.ground { return ground }
+        guard let backdrop, let scrim = surface.scrim.flatMap(LampPresentationColor.init(hex:)) else { return "?" }
+        let worst = surface.regions.flatMap { backdrop.cells(under: [$0]) }.map { cell -> LampPresentationColor in
+            let dark = cell.darkest.under(scrim, opacity: surface.opacity)
+            let light = cell.lightest.under(scrim, opacity: surface.opacity)
+            return LampPresentationColor.contrast(ink, dark) < LampPresentationColor.contrast(ink, light) ? dark : light
         }
-        // Each cell is judged by its worse colour, as the check judges it.
-        let worst = stride(from: 0, to: colors.count, by: 2).map { index in
-            LampPresentationColor.contrast(ink, colors[index]) < LampPresentationColor.contrast(ink, colors[index + 1])
-                ? colors[index] : colors[index + 1]
-        }
-        return coverage(of: ink, over: worst)
+        return coverage(of: ink, over: worst).map { "#" + $0.color.hex } ?? "?"
     }
 
     /// What is drawn under `mark`: every pixel inside its rect.
@@ -242,8 +308,9 @@ struct LampSlideSurfaceAgreementTests {
         let rect = mark.rect.intersection(CGRect(x: 0, y: 0, width: pixels.width, height: pixels.height))
         guard !rect.isNull, rect.width >= 1, rect.height >= 1 else { return nil }
         var colors: [LampPresentationColor] = []
-        for y in Int(rect.minY.rounded(.up))..<Int(rect.maxY.rounded(.down)) {
-            for x in Int(rect.minX.rounded(.up))..<Int(rect.maxX.rounded(.down)) {
+        for y in Int(rect.minY.rounded(.up))..<max(Int(rect.maxY.rounded(.down)), Int(rect.minY.rounded(.up)) + 1) {
+            for x in Int(rect.minX.rounded(.up))..<max(Int(rect.maxX.rounded(.down)), Int(rect.minX.rounded(.up)) + 1)
+            where x < pixels.width && y < pixels.height {
                 colors.append(pixels.color(x, y))
             }
         }
@@ -252,48 +319,24 @@ struct LampSlideSurfaceAgreementTests {
 
     struct Disagreement: CustomStringConvertible {
         var key: String
-        var mark: String
         var assumed: (contrast: Double, color: String)
         var drawn: (contrast: Double, color: String)
         var target: Double
         var description: String {
-            "\(key): assumed \(assumed.color) at \(String(format: "%.2f", assumed.contrast)):1, drawn \(drawn.color) at "
+            "\(key): judged \(assumed.color) at \(String(format: "%.2f", assumed.contrast)):1, drawn \(drawn.color) at "
                 + "\(String(format: "%.2f", drawn.contrast)):1 (target \(target))"
         }
     }
 
-    /// How far the drawn contrast may fall short of the assumed before it is
+    /// How far the drawn contrast may fall short of the judged before it is
     /// a disagreement: from the no-op cases (`theNoOpCasesAgree`), where
-    /// what is drawn is what was assumed, with room to spare.
+    /// what is drawn is what was judged, with room to spare.
     static let tolerance = 0.06
-
-    /// Every mark in `c` whose drawn surface reads worse than the check
-    /// assumed, beyond the tolerance.
-    private func disagreements(_ c: Case) throws -> [Disagreement] {
-        let (pixels, marks) = try drawn(c)
-        let url = try #require(Self.pictureURLs[c.picture])
-        let backdrop = try #require(LampPresentationAssetImageCache.backdrop(
-            at: url, aspectRatio: .widescreen, look: .init(focus: nil, tint: nil, theme: Self.theme)
-        ))
-        return marks.filter(\.isShown).compactMap { mark in
-            guard let assumed = Self.assumed(mark, over: backdrop), let drawn = Self.drawnUnder(mark, in: pixels) else {
-                return nil
-            }
-            let target = mark.kind == .words || mark.kind == .credit
-                ? LampPresentationBackdrop.targetContrast : LampPresentationBackdrop.accentContrast
-            guard drawn.contrast < assumed.contrast * (1 - Self.tolerance) else { return nil }
-            return Disagreement(
-                key: "\(c) | \(mark.key)", mark: mark.kind.rawValue,
-                assumed: (assumed.contrast, "#" + assumed.color.hex), drawn: (drawn.contrast, "#" + drawn.color.hex),
-                target: target
-            )
-        }
-    }
 
     // MARK: - Tests
 
     /// The tolerance's basis: over pictures of one colour, nothing covered,
-    /// what is drawn is what was assumed.
+    /// what is drawn is what was judged.
     @Test(arguments: [LampPresentationColor(red: 0.5, green: 0.5, blue: 0.5), .init(red: 0.1, green: 0.2, blue: 0.4), .init(red: 0.9, green: 0.85, blue: 0.7)])
     func theNoOpCasesAgree(color: LampPresentationColor) throws {
         let context = try #require(CGContext(
@@ -311,58 +354,43 @@ struct LampSlideSurfaceAgreementTests {
             .init(kind: .image, assetPath: "Assets/p.png", altText: "P", placement: .background),
             .init(id: "title", kind: .title, text: "Grace", frame: "f"),
         ], composition: .init(frames: [.init(name: "f", x: 0.2, y: 0.2, width: 0.5, height: 0.4)]))
-        let deck = LampPresentationDeck(title: "D", theme: Self.theme, slides: [slide])
-        var marks: [LampSlideMark] = []
-        let renderer = ImageRenderer(
-            content: LampPresentationSlideCanvas(slide: slide, style: .init(deck: deck), assetURL: { $0.isBackground ? url : nil })
-                .probingMarks { marks = $0 }
-                .frame(width: 1_600, height: 900)
-        )
-        renderer.scale = 1
-        let image = try #require(renderer.cgImage)
-        var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
-        let drawContext = try #require(CGContext(
-            data: &bytes, width: image.width, height: image.height, bitsPerComponent: 8,
-            bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        drawContext.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        let pixels = Pixels(width: image.width, height: image.height, bytes: bytes)
-        let backdrop = try #require(LampPresentationAssetImageCache.backdrop(
-            at: url, aspectRatio: .widescreen, look: .init(focus: nil, tint: nil, theme: Self.theme)
-        ))
+        let (pixels, marks) = try Self.render(slide, picture: url)
         let mark = try #require(marks.first { $0.kind == .words })
-        let assumed = try #require(Self.assumed(mark, over: backdrop))
         let drawnUnder = try #require(Self.drawnUnder(mark, in: pixels))
         // Within a third of the tolerance the disagreements are judged by.
-        #expect(abs(drawnUnder.contrast / assumed.contrast - 1) < Self.tolerance / 3, "\(assumed) \(drawnUnder)")
+        #expect(abs(drawnUnder.contrast / mark.contrast - 1) < Self.tolerance / 3, "\(mark.contrast) \(drawnUnder)")
     }
 
-    /// The disagreements today's code has, by case and mark, from the first
-    /// run of this test: each a known issue until the surface model fixes it.
-    ///
-    /// By mechanism, 89 in all:
-    /// - **Blur skipped, 83.** The sampler softens the picture before it
-    ///   reads it, but the canvas blurs only under a cover it draws. Where
-    ///   the words need none, over the engraving's fine lines, they were
-    ///   judged against a soft grey (6.9:1) and drawn over sharp black lines
-    ///   (1.2:1): words, accent and highlights on both layouts and on
-    ///   uncovered frames (44), the credit on every slide (33), and a rule
-    ///   standing outside its frame's cover (6).
-    /// - **Rule judged off its ground, 2.** On a revealing slide a rule is
-    ///   sized from all its frame's words but the shade covers only those
-    ///   shown, so the rule, judged uncovered, stands in the shade's fade
-    ///   (the half picture, at step 0).
-    /// - **Short and unflagged, 4.** Over the busy picture a rule's colour
-    ///   was already below 3:1 as assumed (2.0:1) and is lower drawn (1.7:1),
-    ///   blur again; nothing says it is short.
-    /// - None found from a cover bleeding into another frame, a credit under
-    ///   a frame's plate, or a layout's bands beyond the blur.
+    /// The disagreements today's code has, by case and mark: each a known
+    /// issue until it is fixed.
     static let known: Set<String> = [
         "busy frame auto rule step 0 | rule f/-",
         "busy frame auto rule | rule f/-",
         "busy frame auto.5 rule step 0 | rule f/-",
         "busy frame auto.5 rule | rule f/-",
+        "busy frame plate rule step 0 | rule f/-",
+        "busy frame plate rule | rule f/-",
+        "busy named named-plate rule | rule f/-",
+        "busy titleAndBody slide-ink | credit -/credit",
+        "busy titleAndBody step 0 slide-ink | credit -/credit",
+        "calm titleAndBody slide-ink | accent -/body",
+        "calm titleAndBody slide-ink | accent -/cite",
+        "calm titleAndBody slide-ink | credit -/credit",
+        "calm titleAndBody slide-ink | highlight -/body",
+        "calm titleAndBody slide-ink | words -/body",
+        "calm titleAndBody slide-ink | words -/more",
+        "calm titleAndBody step 0 slide-ink | accent -/body",
+        "calm titleAndBody step 0 slide-ink | credit -/credit",
+        "calm titleAndBody step 0 slide-ink | highlight -/body",
+        "calm titleAndBody step 0 slide-ink | words -/body",
+        "engraved creditUnderPlate plate-frame-dark | credit -/credit",
+        "engraved frame auto drift | accent f/body",
+        "engraved frame auto drift | accent f/cite",
+        "engraved frame auto drift | credit -/credit",
+        "engraved frame auto drift | highlight f/body",
+        "engraved frame auto drift | words f/body",
+        "engraved frame auto drift | words f/more",
+        "engraved frame auto drift | words f/title",
         "engraved frame auto rule step 0 | accent f/body",
         "engraved frame auto rule step 0 | credit -/credit",
         "engraved frame auto rule step 0 | highlight f/body",
@@ -396,7 +424,9 @@ struct LampSlideSurfaceAgreementTests {
         "engraved frame auto.5 step 0 | credit -/credit",
         "engraved frame auto.5 | credit -/credit",
         "engraved frame plate rule step 0 | credit -/credit",
+        "engraved frame plate rule step 0 | rule f/-",
         "engraved frame plate rule | credit -/credit",
+        "engraved frame plate rule | rule f/-",
         "engraved frame plate step 0 | credit -/credit",
         "engraved frame plate | credit -/credit",
         "engraved frame plate-frame rule step 0 | credit -/credit",
@@ -407,6 +437,8 @@ struct LampSlideSurfaceAgreementTests {
         "engraved frame plate.4 rule | credit -/credit",
         "engraved frame plate.4 step 0 | credit -/credit",
         "engraved frame plate.4 | credit -/credit",
+        "engraved frame shade rule 4:3 | credit -/credit",
+        "engraved frame shade rule rtl | credit -/credit",
         "engraved frame shade rule step 0 | credit -/credit",
         "engraved frame shade rule step 0 | rule f/-",
         "engraved frame shade rule | credit -/credit",
@@ -417,6 +449,9 @@ struct LampSlideSurfaceAgreementTests {
         "engraved frame shade.8 rule | credit -/credit",
         "engraved frame shade.8 step 0 | credit -/credit",
         "engraved frame shade.8 | credit -/credit",
+        "engraved named named-plate rule | credit -/credit",
+        "engraved named named-plate rule | rule f/-",
+        "engraved named named-shade | credit -/credit",
         "engraved overlap plate-frame | accent b/body",
         "engraved overlap plate-frame | credit -/credit",
         "engraved overlap plate-frame | highlight b/body",
@@ -426,14 +461,26 @@ struct LampSlideSurfaceAgreementTests {
         "engraved title step 0 | accent -/cite",
         "engraved title step 0 | credit -/credit",
         "engraved title step 0 | highlight -/body",
-        "engraved title step 0 | words -/body",
         "engraved title step 0 | words -/title",
         "engraved title | accent -/body",
         "engraved title | accent -/cite",
         "engraved title | credit -/credit",
         "engraved title | highlight -/body",
-        "engraved title | words -/body",
         "engraved title | words -/title",
+        "engraved titleAndBody 4:3 | accent -/body",
+        "engraved titleAndBody 4:3 | accent -/cite",
+        "engraved titleAndBody 4:3 | credit -/credit",
+        "engraved titleAndBody 4:3 | highlight -/body",
+        "engraved titleAndBody 4:3 | words -/body",
+        "engraved titleAndBody 4:3 | words -/more",
+        "engraved titleAndBody 4:3 | words -/title",
+        "engraved titleAndBody drift | accent -/body",
+        "engraved titleAndBody drift | accent -/cite",
+        "engraved titleAndBody drift | credit -/credit",
+        "engraved titleAndBody drift | highlight -/body",
+        "engraved titleAndBody drift | words -/body",
+        "engraved titleAndBody drift | words -/more",
+        "engraved titleAndBody drift | words -/title",
         "engraved titleAndBody step 0 | accent -/body",
         "engraved titleAndBody step 0 | credit -/credit",
         "engraved titleAndBody step 0 | highlight -/body",
@@ -446,16 +493,39 @@ struct LampSlideSurfaceAgreementTests {
         "engraved titleAndBody | words -/body",
         "engraved titleAndBody | words -/more",
         "engraved titleAndBody | words -/title",
+        "half creditUnderPlate plate-frame-dark | credit -/credit",
         "half frame shade rule step 0 | rule f/-",
         "half frame shade.8 rule step 0 | rule f/-",
+        "white creditUnderPlate plate-frame-dark | credit -/credit",
     ]
 
     @Test(arguments: cases)
-    func whatIsDrawnUnderEachMarkIsWhatWasAssumed(_ c: Case) throws {
-        let found = try disagreements(c)
-        for disagreement in found {
-            print("SURFACE-DISAGREEMENT \(disagreement)")
+    func whatIsDrawnUnderEachMarkIsWhatWasJudged(_ c: Case) throws {
+        let slide = Self.slide(c)
+        let url = c.picture == .none ? nil : try #require(Self.pictureURLs[c.picture])
+        let (pixels, marks) = try Self.render(slide, picture: url, step: c.step, standard: c.standard, rightToLeft: c.rightToLeft)
+        let backdrop = url.flatMap {
+            LampPresentationAssetImageCache.backdrop(
+                at: $0, aspectRatio: c.standard ? .standard : .widescreen,
+                look: .init(focus: nil, tint: nil, theme: Self.theme)
+            )
         }
+        let shown = marks.filter(\.isShown)
+        // Measured, not passed by default: every mark the case must show is
+        // there, and each is read back.
+        let missing = Self.expectedKeys(c).subtracting(shown.map(\.key))
+        #expect(missing.isEmpty, "\(c): no mark for \(missing.sorted())")
+        var found: [Disagreement] = []
+        for mark in shown {
+            let drawn = try #require(Self.drawnUnder(mark, in: pixels), "\(c) | \(mark.key): nothing read under it")
+            guard drawn.contrast < mark.contrast * (1 - Self.tolerance) else { continue }
+            found.append(Disagreement(
+                key: "\(c) | \(mark.key)",
+                assumed: (mark.contrast, Self.assumedColor(mark, over: backdrop)),
+                drawn: (drawn.contrast, "#" + drawn.color.hex), target: mark.target
+            ))
+        }
+        for disagreement in found { print("SURFACE-DISAGREEMENT \(disagreement)") }
         let keys = Set(found.map(\.key))
         for key in Self.known where key.hasPrefix("\(c) | ") {
             withKnownIssue("\(key) disagrees today") {
