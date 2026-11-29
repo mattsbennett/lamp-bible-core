@@ -149,7 +149,7 @@ struct LampPresentationAttributionTests {
 
     private static func frames(_ names: String...) -> LampPresentationComposition {
         .init(frames: names.enumerated().map { index, name in
-            .init(name: name, x: 0.05 + 0.45 * Double(index), y: 0.1, width: 0.4, height: 0.8)
+            .init(name: name, x: 0.02 + 0.24 * Double(index), y: 0.1, width: 0.22, height: 0.8)
         })
     }
 
@@ -242,6 +242,54 @@ struct LampPresentationAttributionTests {
         ], composition: Self.frames("a", "b"))
         let passage = try #require(Self.said(crossed).first { $0.path == "slides[0].blocks[0]" })
         #expect(passage.message.contains("move that citation into this passage's frame"))
+    }
+
+    /// A heading's frame holding its column's passages owns them: an
+    /// unheaded frame's body stored after it falls under it on a phone and
+    /// is warned of; a heading alone in a frame above its passages isn't
+    /// (Codex).
+    @Test func anUnheadedFramesPassageUnderAnotherFramesHeadingIsWarnedOf() throws {
+        let absorbed = LampPresentationSlide(layout: .twoColumn, blocks: [
+            .init(kind: .subtitle, text: "Luke", frame: "b"),
+            .init(kind: .quotation, text: "Blessed are you who are poor", frame: "b"),
+            .init(kind: .citation, text: "Luke 6:20", frame: "b"),
+            .init(kind: .body, text: "An unheaded column", frame: "a"),
+        ], composition: Self.frames("a", "b"))
+        #expect(Self.said(absorbed).map(\.path) == ["slides[0].blocks[3]"])
+        let headerRow = LampPresentationSlide(layout: .twoColumn, blocks: [
+            .init(kind: .subtitle, text: "Matthew", frame: "h1"),
+            .init(kind: .quotation, text: "Blessed are the poor in spirit", frame: "p1"),
+            .init(kind: .citation, text: "Matthew 5:3", frame: "p1"),
+            .init(kind: .subtitle, text: "Luke", frame: "h2"),
+            .init(kind: .quotation, text: "Blessed are you who are poor", frame: "p2"),
+            .init(kind: .citation, text: "Luke 6:20", frame: "p2"),
+        ], composition: Self.frames("h1", "p1", "h2", "p2"))
+        #expect(Self.said(headerRow).isEmpty)
+    }
+
+    /// On two columns with no headings, a citation credits only the prose
+    /// block just before it, and the advice says so (Codex).
+    @Test func unheadedColumnsAdviceSaysACitationCreditsOneBlock() throws {
+        let slide = LampPresentationSlide(layout: .twoColumn, blocks: [
+            .init(kind: .body, text: "First", frame: "a"),
+            .init(kind: .citation, text: "Second's source", frame: "b"),
+            .init(kind: .body, text: "Second", frame: "b"),
+            .init(kind: .citation, text: "First's source", frame: "a"),
+        ], composition: Self.frames("a", "b"))
+        let said = Self.said(slide).filter { $0.message.contains("Reorder the blocks") }
+        #expect(!said.isEmpty)
+        #expect(said.allSatisfy { $0.message.contains("credits only the prose block just before it") })
+    }
+
+    /// A plain blank slide pairs no citation, setting them all at its foot,
+    /// so its attribution says each stands alone (Codex).
+    @Test func aPlainBlankSlidePairsNothing() {
+        let slide = LampPresentationSlide(layout: .blank, blocks: [
+            .init(id: "q", kind: .quotation, text: "A saying"), .init(id: "c", kind: .citation, text: "Source"),
+        ])
+        #expect(slide.attribution.citation(of: "q") == nil)
+        #expect(slide.attribution.passages(of: "c").isEmpty)
+        #expect(slide.attribution.isPassage("q"))
     }
 
     /// A slide not arranged is read by its layout, as it always was.

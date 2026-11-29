@@ -103,6 +103,14 @@ Frames place words; they never pair them.
   projection does,** by the layout it is projected as: an arranged image
   slide, projected as title and body, is checked as one (Codex, the reviews
   after 0070 landed).
+- **A heading owns the frames its column's passages share with it.** A
+  passage in a frame with no heading, stored after another frame's heading
+  and passages, falls under that heading on a phone, and is warned of; a
+  heading alone in a frame above its passages owns them, as a header row
+  of frames is meant to (Codex, the last round).
+- **A plain blank slide pairs nothing,** so its `attribution` gives each
+  passage and each citation alone, as it draws them; arranged, it is read
+  as title and body.
 - **Two frames can cross citations,** each passage's in the other's frame,
   which no reorder clears; the advice is then to move the citation into its
   passage's frame.

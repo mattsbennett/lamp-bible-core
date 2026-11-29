@@ -46,6 +46,15 @@ extension LampPresentationSlide {
         if slide.layout == .twoColumn {
             return .init(groups: plan.columnGroups.flatMap(\.groups))
         }
+        // A blank slide draws its citations together at its foot and pairs
+        // none: each passage and each citation stands alone. Arranged, it is
+        // read as title and body (`layoutReading`).
+        if slide.layout == .blank {
+            return .init(groups: plan.quoteGroups.flatMap { group -> [LampPresentationSlidePlan.QuoteGroup] in
+                (group.quotations.isEmpty ? [] : [.init(quotations: group.quotations, citation: nil)])
+                    + (group.citation.map { [.init(quotations: [], citation: $0)] } ?? [])
+            })
+        }
         return .init(groups: plan.quoteGroups)
     }
 

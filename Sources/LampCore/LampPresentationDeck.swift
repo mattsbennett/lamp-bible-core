@@ -1080,10 +1080,15 @@ public enum LampPresentationDeckValidator {
             "\(path).blocks[\(slide.blocks.firstIndex { $0.id == id }.map(String.init) ?? "?")]"
         }
         // What a citation closes, said as the layout reads it.
-        let closes = headed
-            ? "a citation credits the passages before it in its column, back to the previous citation or the "
+        let closes = if headed {
+            "a citation credits the passages before it in its column, back to the previous citation or the "
                 + "column's heading"
-            : "a citation credits every passage before it, back to the previous citation"
+        } else if reading.layout == .twoColumn {
+            "on two columns with no headings, a citation credits only the prose block just before it, which "
+                + "is a column of its own"
+        } else {
+            "a citation credits every passage before it, back to the previous citation"
+        }
         // Blocks that name no frame take the one before them, so a move
         // can carry them into another.
         let inherited = "Name the frame of any block that has none before moving it, since it takes the frame "
@@ -1135,13 +1140,18 @@ public enum LampPresentationDeckValidator {
         }
         // A column runs from its heading to the next, in the blocks' order,
         // whatever frames they stand in: a passage in a frame with a heading
-        // of its own belongs under one of them.
+        // of its own belongs under one of them, and one in a frame with none
+        // doesn't belong to a heading whose own frame holds the column's
+        // other passages. A heading standing alone in a frame above its
+        // passages is a column too.
         if headed {
             let headingFrames = Set(columns.compactMap { $0.heading.flatMap { frameOf[$0.id] } })
             for column in columns {
                 let headingFrame = column.heading.flatMap { frameOf[$0.id] }
+                let besideHeading = column.prose.contains { frameOf[$0.id] == headingFrame }
                 for passage in column.prose {
-                    guard let frame = frameOf[passage.id], headingFrames.contains(frame), frame != headingFrame
+                    guard let frame = frameOf[passage.id], let headingFrame, frame != headingFrame,
+                          headingFrames.contains(frame) || besideHeading
                     else { continue }
                     issues.append((
                         .warning,
