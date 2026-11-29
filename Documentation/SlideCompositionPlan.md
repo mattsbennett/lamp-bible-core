@@ -85,13 +85,13 @@ picture or video behind the slide.**
 4. **A slide's own theme (record 0065, built).** A partial theme on the slide: colours,
    typefaces, highlights and type. Its ground stays `backgroundColor`, so a
    shipped phone keeps it.
-5. **`survey_backdrop`.** Where a picture is busy or calm, and the cover each ink
+5. **`survey_backdrop` (record 0078, built; see "Item 5 at build level").** Where a picture is busy or calm, and the cover each ink
    needs there, from the renderer's own measure. A pure function in core,
    exposed as a deck tool.
-6. **A video's tones.** `videoRange`, written by `render_animation`,
+6. **A video's tones (record 0072, built).** `videoRange`, written by `render_animation`,
    `prepare_video` and Studio's Choose Video, replaces judging a video against
    every grey. Also a still-only `render_animation`.
-7. **Studio.**
+7. **Studio (records 0076 and 0077, built; dragging frames deferred).**
    - Frame outlines on the preview.
    - A Frame menu on each block.
    - Backing, rule and ink controls; when Lamp overrules an ink, Studio says
