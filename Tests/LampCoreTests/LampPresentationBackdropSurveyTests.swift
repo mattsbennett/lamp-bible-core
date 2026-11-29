@@ -169,7 +169,7 @@ struct LampPresentationBackdropSurveyTests {
         #expect(laid.text == Self.theme.foregroundColor)
         #expect(laid.scrimOpacity > own)
         #expect(laid.scrimOpacity <= survey.cover(of: light, under: rect), "\(laid.scrimOpacity) against \(survey.cover(of: light, under: rect))")
-        #expect(light.moving == .init(greys: .range(0...0.2), everyGreyCells: 16 * 9))
+        #expect(light.moving == .init(greys: .range(0...0.2), tinted: false, everyGreyCells: 16 * 9))
     }
 
     /// Each ink says how a video's greys were judged: its range, with the
@@ -187,6 +187,11 @@ struct LampPresentationBackdropSurveyTests {
         tinted.greyTint = .ramp(dark: Self.grey(0.1), light: Self.grey(0.9))
         let underTint = tinted.survey(theme: Self.theme, tones: .range(0...0.2))
         #expect(underTint.inks.allSatisfy { $0.moving?.greys == .everyGreyTinted })
-        #expect(underTint.inks.allSatisfy { $0.clear.isEmpty })
+        #expect(underTint.inks.allSatisfy { $0.clear.isEmpty && $0.moving?.tinted == true })
+        // With no range, every grey either way, but drawn in the tint.
+        let tintedAny = tinted.survey(theme: Self.theme, tones: .any)
+        #expect(tintedAny.inks.allSatisfy { $0.moving?.greys == .everyGreyWithoutARange && $0.moving?.tinted == true })
+        #expect(Self.half.survey(theme: Self.theme, tones: .any).inks.allSatisfy { $0.moving?.tinted == false })
+        #expect(tintedAny.inks.map(\.cover) != Self.half.survey(theme: Self.theme, tones: .any).inks.map(\.cover))
     }
 }

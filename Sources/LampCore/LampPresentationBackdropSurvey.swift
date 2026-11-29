@@ -36,6 +36,10 @@ extension LampPresentationBackdrop {
             }
 
             public var greys: Greys
+            /// Whether the greys judged are drawn in the picture's tint, as
+            /// the video plays in it: every grey after tinting is not every
+            /// grey untinted.
+            public var tinted: Bool
             /// Cells judged against every grey though a range is read,
             /// because cover is needed there and a range holds only where
             /// none is laid.
@@ -130,11 +134,12 @@ extension LampPresentationBackdrop {
                 return max(own, own > 0 ? moves.covered : moves.free)
             }
             let moving = tones.map { tones -> Survey.Moving in
+                let tinted = greyTint != nil
                 if let range = rangeRead(of: tones) {
-                    return .init(greys: .range(range), everyGreyCells: cover.filter { $0 > 0 }.count)
+                    return .init(greys: .range(range), tinted: tinted, everyGreyCells: cover.filter { $0 > 0 }.count)
                 }
-                return .init(greys: greyTint != nil && tones != .any ? .everyGreyTinted : .everyGreyWithoutARange,
-                             everyGreyCells: cover.count)
+                return .init(greys: tinted && tones != .any ? .everyGreyTinted : .everyGreyWithoutARange,
+                             tinted: tinted, everyGreyCells: cover.count)
             }
             return Survey.Ink(
                 ink: pair.inkHex,

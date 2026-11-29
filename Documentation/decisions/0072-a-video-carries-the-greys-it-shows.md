@@ -128,6 +128,29 @@ shows, measured, and the size of the file measured.**
   uncovered, and under a 35% green floor fell to about 3.6:1 (Codex). The range still does its work where it matters
   most: white words over a dark loop, or dark over a pale one, with
   nothing behind them.
+- **No range for a video that is see-through.** The frames are measured on
+  black with their alpha set aside, but the canvas draws a see-through video
+  over the slide's ground, which shows through: a dark `.mov` with clear
+  parts would measure dark while light ground lay under white words. So
+  `LampVideoPreparation.videoRange(of:)`, which `render_animation`,
+  `prepare_video` and Studio's Choose Video all measure with, writes none
+  where the track says its pictures carry alpha (an alpha channel, or
+  ProRes 4444's 32 bits a pixel), and the words over it are judged against
+  every grey. `prepare_video` lays a see-through source on black, so what it
+  writes carries none and is measured; `render_animation` writes only
+  opaque frames; a see-through file Choose Video keeps as it is gets no
+  range.
+- **A forced cover's search starts where the words need none.** A shade's
+  or floor's cover is raised from `leastScrim`'s answer, which is 0 where the
+  words read on the picture uncovered, and a cover can lower the contrast
+  of an ink between the grounds. The trigger: a mid-grey ink, such as
+  `#757575`, over a near-black duotone, which passes uncovered but falls to
+  about 3.4:1 under the default 14% shade; Lamp then rejects the ink where
+  about 99% would pass (Codex). It stays: it needs an author's mid-grey ink
+  on a picture dark enough to read uncovered, the same contrived mid-grey as
+  the edges recorded above; the failure is a rejection, never a short
+  contrast drawn; and finding the high cover would mean searching every
+  cover rather than raising from the least.
 - **Only from 0 to 1.** A range a caller passes past 0 to 1, or not finite,
   is every grey, as no range is.
 - **Only the size is checked.** A file replaced by another of the same size
