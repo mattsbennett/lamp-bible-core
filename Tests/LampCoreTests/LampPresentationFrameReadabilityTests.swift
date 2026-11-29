@@ -297,4 +297,27 @@ struct LampPresentationFrameReadabilityTests {
         let faint = try #require(LampPresentationFrame(name: "f", ink: "#2A3040").plainLook(on: theme.backgroundColor, theme: theme))
         #expect(faint.inkOverruled)
     }
+
+    /// Over a picture every frame has a cover, Lamp's own where it names no
+    /// backing, so frames that overlap there are warned of; on a plain
+    /// ground, frames with no backing draw none and are not.
+    @Test func framesOverAPictureAreWarnedOfOverlappingWithoutABacking() {
+        func slide(picture: Bool) -> LampPresentationSlide {
+            LampPresentationSlide(layout: .titleAndBody, blocks: (picture ? [
+                LampPresentationBlock(kind: .image, assetPath: "Assets/a.jpg", altText: "A", placement: .background),
+            ] : []) + [
+                .init(kind: .title, text: "A", frame: "a"),
+                .init(kind: .title, text: "B", frame: "b"),
+            ], composition: .init(frames: [
+                .init(name: "a", x: 0, y: 0, width: 0.5, height: 0.5),
+                .init(name: "b", x: 0.4, y: 0.4, width: 0.3, height: 0.3),
+            ]))
+        }
+        func paths(_ slide: LampPresentationSlide) -> [String] {
+            LampPresentationDeckValidator.validate(LampPresentationDeck(title: "D", slides: [slide])).map(\.path)
+        }
+        #expect(paths(slide(picture: true)).contains("slides[0].composition.frames[0].backing"))
+        #expect(paths(slide(picture: true)).contains("slides[0].composition.frames[1].backing"))
+        #expect(!paths(slide(picture: false)).contains { $0.hasSuffix(".backing") })
+    }
 }

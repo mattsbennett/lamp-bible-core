@@ -242,7 +242,9 @@ extension LampPresentationSlideCanvas {
                     scrim: treatment.scrim, opacity: covered ? strength : 0, overAnything: overAnything
                 ) ?? 0) >= LampPresentationBackdrop.accentContrast
             }
-            bar.colorHex = reads(treatment.accent) ? treatment.accent : treatment.text
+            // The theme's own accent first: the frame's may have been
+            // replaced for what lies behind the words, not behind the rule.
+            bar.colorHex = [style.theme.accentColor, treatment.accent].first(where: reads) ?? treatment.text
             return bar
         }
         return FrameLook(
@@ -266,6 +268,7 @@ extension LampPresentationSlideCanvas {
                     usedPreferred: treatment.usedPreferred,
                     inkOverruled: treatment.inkOverruled,
                     colorOverruled: treatment.colorOverruled,
+                    inkKept: inkResolves(frame?.ink, to: treatment.text),
                     treatment: treatment
                 )
             }
@@ -320,10 +323,14 @@ extension LampPresentationSlideCanvas {
             var bar = bar
             let onPlate = cover.map { $0.covered.insetBy(dx: -0.5, dy: -0.5).contains(bar.rect) } ?? false
             let under = onPlate ? reading : ground
-            let reads = LampPresentationColor(hex: accentHex).flatMap { accent in
-                LampPresentationColor(hex: under).map { LampPresentationColor.contrast(accent, $0) }
-            }.map { $0 >= LampPresentationBackdrop.accentContrast } ?? false
-            bar.colorHex = reads ? accentHex : text
+            let reads = { (hex: String) in
+                LampPresentationColor(hex: hex).flatMap { accent in
+                    LampPresentationColor(hex: under).map { LampPresentationColor.contrast(accent, $0) }
+                }.map { $0 >= LampPresentationBackdrop.accentContrast } ?? false
+            }
+            // The theme's own accent first: the frame's may have been
+            // replaced for the plate behind the words, not behind the rule.
+            bar.colorHex = [theme.accentColor, accentHex].first(where: reads) ?? text
             return bar
         }
         let contrast = LampPresentationColor(hex: text).flatMap { ink in
@@ -350,10 +357,19 @@ extension LampPresentationSlideCanvas {
                         && (frame?.ink != nil || settled?.plate != nil),
                     inkOverruled: settled?.inkOverruled ?? false,
                     colorOverruled: settled?.colorOverruled ?? false,
+                    inkKept: inkResolves(frame?.ink, to: text),
                     treatment: nil
                 )
             }
         )
+    }
+
+    /// Whether the ink a frame names is a colour the theme reads as `drawn`:
+    /// kept, rather than a name Lamp couldn't read with its own drawn instead.
+    func inkResolves(_ named: String?, to drawn: String) -> Bool {
+        guard let hex = style.theme.frameColor(named), let asked = LampPresentationColor(hex: hex),
+              let color = LampPresentationColor(hex: drawn) else { return false }
+        return asked == color
     }
 
     /// A backing's corner radius, held within its padding, so a rounded
@@ -500,13 +516,17 @@ public struct LampPresentationFrameTreatment: Equatable, Sendable {
     /// were each not used; one may stand while the other is overruled.
     public var inkOverruled: Bool
     public var colorOverruled: Bool
+    /// Whether the ink the frame named is a colour Lamp read and drew: an
+    /// ink name it couldn't read is not kept, though Lamp's own may be
+    /// drawn in its place.
+    public var inkKept: Bool
     /// The picture's measure, where there is a picture.
     public var treatment: LampPresentationBackdrop.Treatment?
 
     public init(
         name: String, text: String, accent: String, scrim: String?, cover: Double,
         form: LampPresentationFrameBacking.Form, contrast: Double, askedInk: String?, askedColor: String?,
-        usedPreferred: Bool, inkOverruled: Bool = false, colorOverruled: Bool = false,
+        usedPreferred: Bool, inkOverruled: Bool = false, colorOverruled: Bool = false, inkKept: Bool = false,
         treatment: LampPresentationBackdrop.Treatment?
     ) {
         self.name = name
@@ -521,6 +541,7 @@ public struct LampPresentationFrameTreatment: Equatable, Sendable {
         self.usedPreferred = usedPreferred
         self.inkOverruled = inkOverruled
         self.colorOverruled = colorOverruled
+        self.inkKept = inkKept
         self.treatment = treatment
     }
 

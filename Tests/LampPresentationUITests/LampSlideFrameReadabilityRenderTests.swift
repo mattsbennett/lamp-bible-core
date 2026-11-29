@@ -109,9 +109,10 @@ struct LampSlideFrameReadabilityRenderTests {
         step: Int? = nil,
         direction: LayoutDirection = .leftToRight,
         frames: ((([LampPresentationFrameTreatment]) -> Void))? = nil,
-        backdrop: ((LampPresentationBackdrop.Treatment) -> Void)? = nil
+        backdrop: ((LampPresentationBackdrop.Treatment) -> Void)? = nil,
+        theme: LampPresentationTheme = .lampDark
     ) throws -> Pixels {
-        let deck = LampPresentationDeck(title: "D", slides: [slide])
+        let deck = LampPresentationDeck(title: "D", theme: theme, slides: [slide])
         let renderer = ImageRenderer(
             content: LampPresentationSlideCanvas(
                 slide: slide,
@@ -443,5 +444,35 @@ struct LampSlideFrameReadabilityRenderTests {
         let bounds = try #require(try render(slide, picture: url).bounds(of: plate))
         #expect(bounds.minY >= frame.minY * 900 - 1 && bounds.maxY <= frame.maxY * 900 + 1, "\(bounds)")
         #expect(bounds.minX >= frame.minX * 1_600 - 1 && bounds.maxX <= frame.maxX * 1_600 + 1, "\(bounds)")
+    }
+
+    /// A rule beside a plate stands on what lies outside it, so the theme's
+    /// own accent is tried there first: Parchment's brown, replaced for the
+    /// dark plate behind the words, still reads on the parchment beside it.
+    @Test(arguments: [false, true])
+    func aRuleOutsideItsPlateTakesTheThemesAccent(overPicture: Bool) throws {
+        let parchment = LampPresentationTheme.parchment
+        let context = try #require(CGContext(
+            data: nil, width: 1_600, height: 900, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        context.setFillColor(CGColor(srgbRed: 0xF4 / 255.0, green: 0xEB / 255.0, blue: 0xD8 / 255.0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 1_600, height: 900))
+        let url = try write(context)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let frame = CGRect(x: 0.3, y: 0.3, width: 0.4, height: 0.4)
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: (overPicture ? [Self.picture] : []) + [
+            .init(kind: .title, text: "Grace", frame: "f"),
+            .init(kind: .citation, text: "Ephesians 2:8", frame: "f"),
+        ], composition: .init(frames: [
+            .init(name: "f", x: frame.minX, y: frame.minY, width: frame.width, height: frame.height, size: 48,
+                  backing: .init(form: "plate", padding: 0, color: "#111827"), rule: .init(edge: "leading", weight: 8)),
+        ]))
+        var reports: [LampPresentationFrameTreatment] = []
+        let drawn = try render(slide, picture: overPicture ? url : nil, frames: { reports = $0 }, theme: parchment)
+        // Behind the words, on the dark plate, the brown gave way.
+        #expect(reports.first?.accent != parchment.accentColor)
+        let rule = try #require(drawn.bounds(of: parchment.accentColor, tolerance: 12))
+        #expect(rule.maxX < frame.minX * 1_600 && rule.width <= 9 && rule.height > 40, "\(rule)")
     }
 }

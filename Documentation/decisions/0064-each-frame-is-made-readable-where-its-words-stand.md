@@ -74,8 +74,10 @@ by its layout keeps its bands, unchanged.
 - **A `rule`** is a bar beside the words, sized from all of them, so it
   doesn't grow as they arrive: on the leading side (the right, right to
   left), or above or below them, 16 units off, shown with the frame's first
-  part. It is coloured where it stands: the frame's accent where that keeps
-  3:1 over the picture and cover under the rule, else the words' colour.
+  part. It is coloured where it stands: the theme's own accent where that
+  keeps 3:1 over the picture and cover under the rule, else the frame's
+  accent, else the words' colour; the frame's may have given way for a
+  plate the rule stands outside.
 - **Lenient, and written back.** A frame's `ink`, `backing` and `rule`, and
   each backing and rule field, decode as 0058's fields do: an unknown word
   draws the default, a value of the wrong type reads as absent and is
@@ -85,15 +87,18 @@ by its layout keeps its bands, unchanged.
 - **Both validators warn, never error,** of an unknown `form`, `fit` or
   `edge`, a number out of range, an `ink` or `color` that is neither a
   theme colour's name nor `#RRGGBB`, and a named ink that reaches 4.5:1 on
-  neither of the theme's grounds, and of a frame whose backing overlaps
-  another drawn frame, since a frame's cover is kept only within its own. A
+  neither of the theme's grounds, and of a frame whose cover overlaps
+  another drawn frame, since a frame's cover is kept only within its own:
+  one with a backing, or any frame over a picture, where Lamp lays its own. A
   highlight's name compares canonically in both, as Swift's strings do.
 - **`render_deck` reports each frame** (`frames`: ink, accent, scrim, cover,
   form, the contrast at that cover, the ink asked for, and which of the ink
   and the backing colour was overruled), and names only what was: "Frame
   'x' asked for ink #…, which doesn't read here, so Lamp used #…", or the
   same of its backing, or of both. An ink kept because the theme has none
-  that reads better is not called replaced: the note says it falls short.
+  that reads better is not called replaced: the note says it falls short,
+  and is said to be kept only where the ink named is the colour drawn; a
+  name Lamp couldn't read leaves the shortfall Lamp's own colour's.
   Its slide-wide `background` is the frame covered most as drawn.
 - **A frame's treatment is remembered by its whole request,** its form and
   floor with its colours, since they set the cover the words are checked

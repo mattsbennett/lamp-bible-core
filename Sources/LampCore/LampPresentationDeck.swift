@@ -1305,9 +1305,11 @@ public enum LampPresentationDeckValidator {
         }
         // Readability (record 0064): a backing is kept within its own frame,
         // but a frame lying over another can still put it under that
-        // frame's words.
+        // frame's words. Over a picture every frame has a cover, its own
+        // backing or Lamp's automatic one.
         let drawn = drawnIndex.values.sorted()
-        for index in drawn where composition.frames[index].backing != nil {
+        let covered = composed?.background != nil
+        for index in drawn where covered || composition.frames[index].backing != nil {
             let frame = composition.frames[index]
             guard let other = drawn.first(where: { $0 != index && Self.overlap(frame, composition.frames[$0]) }) else {
                 continue
@@ -1315,8 +1317,8 @@ public enum LampPresentationDeckValidator {
             issues.append((
                 .warning,
                 "\(base).frames[\(index)].backing",
-                "This frame's backing overlaps frame '\(composition.frames[other].trimmedName ?? "")', and can lie "
-                    + "under its words; keep a frame with a backing clear of the others."
+                "This frame's cover overlaps frame '\(composition.frames[other].trimmedName ?? "")', and can lie "
+                    + "under its words; keep a frame with a backing, or any frame over a picture, clear of the others."
             ))
         }
         if let composed {
