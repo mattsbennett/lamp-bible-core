@@ -131,4 +131,26 @@ struct LampPresentationSlidePlaybackTests {
         let arranged = Case(behind: .none, beside: .loop, behindHere: true, besideHere: true, arranged: true)
         #expect(Self.playback(arranged) == .init())
     }
+
+    /// Each movie is a look at the files: asked for one, the other's file
+    /// isn't looked at (Codex: the canvas resolved both, twice, and probed
+    /// the loop under Reduce Motion).
+    @Test func onlyTheKindAskedForIsLookedFor() {
+        let both = Case(behind: .fileClip, beside: .loop, behindHere: true, besideHere: true, arranged: false)
+        func looks(_ kinds: LampPresentationSlidePlayback.Kinds) -> (count: Int, played: LampPresentationSlidePlayback) {
+            var count = 0
+            let played = Self.slide(both).playback(
+                locate: { URL(fileURLWithPath: "/deck/\($0.assetPath ?? "")") },
+                exists: { _ in count += 1; return true },
+                kinds: kinds
+            )
+            return (count, played)
+        }
+        let clip = looks(.clip)
+        #expect(clip.count == 1 && clip.played.clip?.blockID == "behind" && clip.played.loop == nil)
+        let loop = looks(.loop)
+        #expect(loop.count == 1 && loop.played.loop?.blockID == "beside" && loop.played.clip == nil)
+        let all = looks(.all)
+        #expect(all.count == 2 && all.played.clip != nil && all.played.loop != nil)
+    }
 }

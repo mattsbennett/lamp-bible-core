@@ -1323,10 +1323,11 @@ public struct LampPresentationSlideCanvas: View {
         }
     }
 
-    /// What the slide plays with the files that are here, asked of core,
-    /// which Slide Studio asks too (record 0069).
-    private var slidePlayback: LampPresentationSlidePlayback {
-        slide.playback(locate: assetURL, exists: { FileManager.default.fileExists(atPath: $0.path) })
+    /// What the slide plays with the files that are here, of `kinds`
+    /// alone, asked of core, which Slide Studio asks too (record 0069).
+    /// Each look at the files is one kind's, made only where it is needed.
+    private func slidePlayback(_ kinds: LampPresentationSlidePlayback.Kinds) -> LampPresentationSlidePlayback {
+        slide.playback(locate: assetURL, exists: { FileManager.default.fileExists(atPath: $0.path) }, kinds: kinds)
     }
 
     /// The video to play while this slide is presented: the slide's loop
@@ -1334,7 +1335,7 @@ public struct LampPresentationSlideCanvas: View {
     /// everywhere but in front of the room, and with Reduce Motion on, which
     /// shows the still.
     private var playing: LampPresentationPlayingVideo? {
-        guard isPresenting, !reduceMotion, let loop = slidePlayback.loop else { return nil }
+        guard isPresenting, !reduceMotion, let loop = slidePlayback(.loop).loop else { return nil }
         return LampPresentationPlayingVideo(blockID: loop.blockID, url: loop.url, tint: loop.tint)
     }
 
@@ -1342,7 +1343,7 @@ public struct LampPresentationSlideCanvas: View {
     /// slide's clip (`LampPresentationSlide.playback`). Nil where it has
     /// none, or it is a file that is not here.
     private var clipToPlay: LampPresentationPlayingClip? {
-        guard isPresenting, let clip = slidePlayback.clip else { return nil }
+        guard isPresenting, let clip = slidePlayback(.clip).clip else { return nil }
         let origin: LampPresentationPlayingClip.Origin = switch clip.source {
         case .file(let url): .file(url)
         case .streamed(let streamed): .streamed(streamed)

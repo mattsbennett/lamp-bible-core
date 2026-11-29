@@ -52,6 +52,16 @@ public struct LampPresentationSlidePlayback: Equatable, Sendable {
         self.clip = clip
         self.loop = loop
     }
+
+    /// Which of a slide's movies to resolve: each is a look at the files,
+    /// so a caller that needs one asks for that one alone.
+    public struct Kinds: OptionSet, Sendable {
+        public let rawValue: Int
+        public init(rawValue: Int) { self.rawValue = rawValue }
+        public static let clip = Kinds(rawValue: 1)
+        public static let loop = Kinds(rawValue: 2)
+        public static let all: Kinds = [.clip, .loop]
+    }
 }
 
 extension LampPresentationSlide {
@@ -69,9 +79,13 @@ extension LampPresentationSlide {
     ///   Lamp can't play, plays no loop, and the next is asked; so is one
     ///   whose loop is in a format Lamp doesn't play. A loop Lamp plays
     ///   whose file is not here stops the search: nothing loops.
+    ///
+    /// Only the `kinds` asked for are resolved, and their files looked at;
+    /// the other is nil.
     public func playback(
         locate: (LampPresentationBlock) -> URL?,
-        exists: (URL) -> Bool
+        exists: (URL) -> Bool,
+        kinds: LampPresentationSlidePlayback.Kinds = .all
     ) -> LampPresentationSlidePlayback {
         func found(_ block: LampPresentationBlock, at path: String) -> URL? {
             var asMovie = block
@@ -81,7 +95,7 @@ extension LampPresentationSlide {
         }
 
         var clip: LampPresentationSlidePlayback.Clip?
-        if let block = playedClip, let played = block.clip {
+        if kinds.contains(.clip), let block = playedClip, let played = block.clip {
             let source: LampPresentationSlidePlayback.Clip.Source? = switch played.origin {
             case .file(let path): found(block, at: path).map { .file($0) }
             case .youtube, .vimeo: .streamed(played.origin)
@@ -91,6 +105,7 @@ extension LampPresentationSlide {
         }
 
         var loop: LampPresentationSlidePlayback.Loop?
+        guard kinds.contains(.loop) else { return .init(clip: clip) }
         let plan = self.plan
         // A composed slide draws no picture beside its words, so loops none.
         let pictures = composedPlan == nil ? [plan.background, plan.image] : [plan.background]
