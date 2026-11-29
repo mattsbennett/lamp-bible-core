@@ -543,6 +543,44 @@ The checks passed after the last fix.
 - **Revision history that cannot be written.** A conflicted file's unsaved
   text is filed with errors ignored, so a read-only `.lamp/revisions`
   loses it with no word to the writer.
-- **Agent import, and a turn's undo and restore**, as listed under
-  "Building the revised item 5": another pass.
+- **Typing during an undo or restore's own reconciler pass**, after its
+  take-in, is still replaced, as it was before this work. Closing it means
+  checking the live text again after the restore is already written and
+  recorded, which needs a design of its own.
+- **The agent pane's opening pass does not read the page.** It runs outside
+  the job queue, where a keystroke's sync could land during a wait and put
+  back an older marker.
+- **Two windows on the same writing.** If a second window's agent pane opens
+  before the first window's autosave, its opening pass replaces `draft.md`
+  without filing the first window's synced text, and a restore in the first
+  window then drops it. This is how the opening pass treats a writing open
+  in two windows, older than this work. It needs a pane opened within the
+  900 ms autosave window and a restore within the 400 ms poll.
+
+### Agent import, undo and restore
+
+Built after all, beyond the plan's items (Mac `ad9307d8`, `eb4d7014`, and the
+take-in fix after them). The agent pane reads the editor's page before a
+pass that would replace the writing (a take or an adopt) applies it. If the
+writer typed, the existing "typed while the pass ran" path drops the
+outcome, and its next pass files the draft in history. Undo and restore
+read the page, and sync the live text to the workspace until it holds still,
+before they take the writing; a sync that fails, or text that keeps moving,
+stops the job and leaves the editor as it is. A dropped adopt keeps the
+marker from before it and syncs the writer's text, filing the other
+window's as it is replaced. The "marks, then text, with nothing awaited
+between" stretch is untouched: every wait comes before it.
+
+Reviewed by Codex as it came in, its findings fixed: a dropped adopt's
+marker, typing during the take-in's sync (on the page as well as in the
+editor), and a failed sync.
+
+**Integration rounds 7 and 8, and a closing review** over everything
+together. They fixed: the early history filing holding up the writing's
+save; keeping edits, and a refused save, re-reading the page on the way
+out; and the take-in's page re-read. Round 7's guard against a conflict
+over identical words was removed in round 8, because it compared with the
+host's provisional copy of the file and hid a conflict that was needed. The
+closing review's remaining finding is the two-window issue above. It is
+dispositioned as older than this work, so it does not reopen the loop.
 
