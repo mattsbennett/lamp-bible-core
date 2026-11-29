@@ -285,7 +285,7 @@ arrives while the switch reads the page, `collectVisualEditorText`'s
 drops it. A plain tab switch reaches it; a chat link's click is one more
 way in. Rounds 1, 3, 4 and 6 each found a defect in this hand-off of the
 page's text around a switch, so it goes back to planning rather than
-another patch.
+another patch. Planned in `PageTextHandOffPlan.md`.
 
 Left: **a click read slowly while the writer goes to another tab and back**
 still switches to the link's tab; the check compares only where the writer

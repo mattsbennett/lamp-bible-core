@@ -1,0 +1,194 @@
+# Writing page text hand-off plan
+
+Planned by Fable on 2026-11-28, against Mac `572072b`, core `fc0956d` and
+iOS `7c4b6fd`. The coordinator checked its code claims against main the
+same day; all held. Not yet approved to build.
+
+## Why
+
+The writing chat links pass (`WritingChatLinksPlan.md`) went six Codex
+rounds, and four of them found a defect in one place: how the Mac takes
+the visual page's text as it leaves a document. Round 6 left one open.
+
+That open defect: the writer types, pauses, types again, then switches.
+`collectVisualEditorText` refuses the page's newer text because the
+binding no longer equals `textBefore`. The older report changed the
+binding, and it may have landed before the read, not only during it. The
+newer text is lost.
+
+## How the text travels today
+
+The page holds the latest text while a document is edited visually. The
+host's copy trails by a whole typing burst, because the page reports only
+after a 300 ms pause (`scheduleContentUpdate`).
+
+Four roads carry it, each with its own rules:
+
+- **Report.** `receiveFromReadyPage` sets `lastKnownMarkdown` at once. The
+  binding is written a main-queue turn later (`bindingUpdater`).
+- **Read.** `getEditedContent` updates the coordinator. The host then
+  writes the text itself, to a document it works out from the selection,
+  if a string comparison with `textBefore` passes.
+- **Push.** `updateNSView` sends the binding to the page whenever it
+  differs from `lastKnownMarkdown`.
+- **Release.** `detach()` reads nothing, and the pool's `giveBack` empties
+  the page or tears it down.
+
+The read is a second road for the same text. Both what it delivers to and
+whether it delivers are worked out by the host from state the async answer
+outlives. Each defect found was one more thing moving under that answer:
+the selection, the coordinator held, and now the binding. Because release
+reads nothing, nothing is safe unless every way out remembers to read
+first.
+
+More holes in the same hand-off, found by reading and checked against the
+code:
+
+- **F1. Close, quit and Done (⇧⌘E).** `flushPendingSaves` saves the binding
+  and never asks the page, so typing since the last pause is lost.
+- **F2. A read's answer can be dropped.** `getEditedContent` holds its
+  coordinator weakly and answers nil once it is gone. A page torn down
+  rather than pooled may never answer.
+- **F3. The page is reverted.** After a refused read, if the page stays on
+  screen (a mode switch, or a chat click on the same tab),
+  `lastKnownMarkdown` already holds the newer text. The next `updateNSView`
+  pushes the older binding back into the page.
+- **F4. A stale report after a push.** The page's token changes only on its
+  first load. A report sent before an in-place `setContent` and delivered
+  after it is taken for an edit.
+- **F5. A fourth reader.** `readPage` has its own rules, and skips entirely
+  while companion documents are open.
+- **F6. Selection set directly.** Two places set `selectedWorkspaceDocumentID`
+  with no read first.
+
+## Design: the coordinator owns the road end to end
+
+No change to the page bundles. The phone's note editor already reads its
+page as it lets go of it (`TipTapPage.detach`).
+
+1. **One road.** Every text the page yields enters one coordinator method
+   and leaves by one sink, the binding the page was made with. The texts are
+   a report, a read's answer, and the read made as the page is let go.
+   - The method applies the rule that a document only looked at is not
+     rewritten, sets `hasEdits`, skips text equal to `lastKnownMarkdown`,
+     and writes the sink in the same turn as `lastKnownMarkdown`.
+   - The host never receives page text and never compares strings.
+   - The binding is already per document: `activeTextBinding` captures the
+     document by value, and `.id` gives each document its own page.
+2. **A read is a flush.** `flush(then:)` replaces `getEditedContent`. The
+   answer goes down the road, then `then` runs. The closure holds the
+   coordinator strongly.
+3. **Letting go reads.** `detach()` reads the page and empties it in one
+   script, and the answer goes down the same road. A page the pool will not
+   keep is read on its own and torn down in the completion. This is opt-in,
+   by a `documentKey` on `TipTapEditorView`: the notes inspector's binding is
+   not per note, so it stays as it is.
+4. **A document's next page waits for its last page's text.** A small
+   tracker counts the release reads owed per key, and `becomeReady()` waits
+   while its key is owed. It then loads the binding as it stands, on a fresh
+   history.
+5. **A push closes the road until answered.** After any `setContent`,
+   reports are dropped until that push's read-back returns.
+6. **Host steps that use the text run after it is in.** One
+   `afterPageText { }` flushes the page and waits on the writing's owed
+   release reads.
+   - It serves the mode switch, a chat place, closing a tab, the way out,
+     and `readPage`.
+   - A turn counter, moved by every navigation, lets only the latest
+     intent's continuation run. This closes the A→C→A gap and the two-clicks
+     case left in round 6.
+   - A tab switch does not wait; it only sets the selection.
+
+Deleted: `textBefore`, `getEditedContent`, `tipTapCoordinatorDocumentID`
+(the coordinator carries its key), `clickedIn`, and `readPage`'s guards.
+
+### Rejected
+
+- **Sequence numbers from the page.** They would mean rebuilding both
+  bundles to guard an order the transport already keeps, and they do not
+  fix the open defect: the older report arrives in order. Kept as the
+  fallback if the ordering pin below ever fails.
+- **Making every switch wait on a read, and nothing else.** Safety would
+  still rest on each way out remembering. A key can land between the
+  answer and the detach, and a hung page could never be left.
+- **Keeping a comparison, against the coordinator's last delivery.** It is
+  still deciding where text came from by its contents, and it is wrong
+  whenever two texts happen to match.
+- **Sealing the page at the read** (`setMode('read')`). It drops keys WebKit
+  still holds, and the page flickers.
+
+## Order
+
+1. **One road, and the flush** (Mac). Closes the open defect, F2 and F3.
+   - In `TipTapEditorView`: the road method, called from the
+     `contentChanged` case; `flush(then:)`, checking ready and loaded when
+     asked, not when answered; `getEditedContent` deleted;
+     `bindingUpdater` made synchronous.
+   - In `DevotionalEditorView`: `collectVisualEditorText(then:)` becomes a
+     guard, then `coordinator.flush { then?() }`. `switchEditorMode` changes
+     `editorMode` in the continuation. `readPage` waits on the collect.
+   - Tests, extending the serialized `TipTapReviewMarksPageTests`, whose
+     private `editor()` helper needs widening:
+     - `aReadReachesTheDocumentThoughAnOlderReportLandsFirst`, the open
+       defect's order. One script posts a token-less `contentChanged`, then
+       edits; `flush` is called in the same turn.
+     - `aReadIsAnsweredThoughItsEditorIsLetGoOf`, failing on main.
+     - `whatTheCoordinatorKnowsIsWhatItDelivered`, failing on main.
+     - `aDocumentOnlyLookedAtIsNotDelivered`, with a `*` list.
+     - `aReadWithNoPageAnswersAtOnce`.
+2. **Letting go reads** (Mac). Closes F2's torn-down case.
+   - 2a: `documentKey`, `currentText`, the tracker (in
+     `LampBibleMacSupport`, registered in the Xcode project), the release
+     script and the wait.
+   - 2b: `selectWorkspaceDocument` drops its read, and
+     `tipTapCoordinatorDocumentID` goes.
+   - Tests: `textNotYetReportedIsDeliveredAsThePageIsLetGo` (failing on
+     main), and the same with the spare slot taken;
+     `aPageLetGoIsEmptiedInTheStepItIsRead`;
+     `aPageOnlyLookedAtDeliversNothingAsItIsLetGo`;
+     `aDocumentsNextPageWaitsForItsLastPagesText` (loaded once, and Undo
+     changes nothing); `aKeylessEditorIsLetGoAsBefore`; pure tracker tests.
+3. **A push closes the road** (Mac). Closes F4. Test:
+   `aReportFromBeforeTheHostsTextIsNotTakenForAnEdit`, which posts the
+   report and calls `setContent` in the same turn, failing on main.
+4. **Host turns** (Mac). Closes F5 and F6.
+   - `afterPageText` and the turn counter; every selection write through
+     one function; `showChatPlace` and closing a tab run after the text is
+     in.
+   - Tests: pure counter tests for A→C→A, two clicks, and a tab chosen
+     during a mode switch. The view wiring is checked by reading and by
+     hand.
+5. **The way out** (Mac). Closes F1.
+   - `onDisappear` and the `LampPendingWrites` hook call `begin()`, then
+     `afterPageText { flushPendingSaves(); end() }`.
+   - Tests: a tracker and pending-writes test that quitting waits for an
+     owed read. By hand: type a word, press ⇧⌘E within 300 ms, reopen.
+6. **Record and docs.** A decision record, Proposed with item 1 and
+   Accepted with item 5. 0062 to 0064 are taken and a peer has reserved up
+   to 0066, so agree the number with peers when it is written. A README
+   line, and the open item in `WritingChatLinksPlan.md` closed.
+
+Optional pins, which pass today, in `tiptap-editor/webkit/check.swift`:
+
+- A message posted before a script returns arrives before its answer.
+- `getContent()` includes an edit whose report is still pending.
+
+## To verify while building
+
+- **WebKit delivers a page's messages and script answers in the order they
+  were produced.** Main already relies on this, in the comment above
+  `setContent`'s read-back.
+- **A dead web process still completes its pending evaluations.** If it
+  doesn't, a document whose page hung stays blank, because the wait in item
+  4 of the design has no timeout. Settle this with evidence in 2a.
+- **A binding write from a WebKit callback raises no SwiftUI warning.**
+
+## Not covered
+
+- **A key WebKit still holds when a read is answered.** No host protocol can
+  order it. On a mode switch it arrives late by the road, unless Markdown
+  typing has replaced it by then.
+- **Host writes over an unreported burst.** Agent import, a disk reload of a
+  document that looks clean, and ⌘S all act on the trailing copy.
+  `afterPageText` is the cure, in another pass.
+- **The notes inspector on a verse change.**
