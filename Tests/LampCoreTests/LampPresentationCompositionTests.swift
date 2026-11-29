@@ -275,6 +275,18 @@ struct LampPresentationCompositionTests {
         let groups = slide.layoutProjection.plan.quoteGroups
         #expect(groups.map { $0.quotations.map(\.id) } == [["a"], ["b"]])
         #expect(groups.map { $0.citation?.id } == ["ca", "cb"])
+
+        // A frame that cites nothing doesn't lend its passage to the next
+        // frame's citation.
+        let uncited = Self.composed([
+            .init(id: "q", kind: .quotation, text: "Cited passage", frame: "second"),
+            .init(id: "c", kind: .citation, text: "Source", frame: "second"),
+            .init(id: "u", kind: .quotation, text: "Uncited passage", frame: "first"),
+        ], frames: [Self.frame("first"), Self.frame("second", x: 0.55)])
+        let flat = uncited.layoutProjection.plan.quoteGroups
+        let citedBy = Dictionary(uniqueKeysWithValues: flat.flatMap { group in group.quotations.map { ($0.id, group.citation?.id) } })
+        #expect(citedBy["q"] == "c")
+        #expect(citedBy["u"] == .some(nil))
     }
 
     @Test func removingAnArrangementForgetsAFrameItCouldNotRead() throws {

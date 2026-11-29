@@ -481,7 +481,16 @@ extension LampPresentationSlide {
         // frame, so each passage keeps the citation its frame pairs it with
         // once the frames are gone. A caption in a frame is words there, and
         // goes as words; the credit of the picture behind is the only caption.
-        var words = composed.frames.flatMap(\.blocks).map { block -> LampPresentationBlock in
+        // A layout closes a passage only at a citation, so a frame ending on
+        // passages its own frame doesn't cite would lend them to the next
+        // frame's citation. Such frames go last, where no citation follows.
+        func endsUncited(_ placed: LampPresentationComposedPlan.Placed) -> Bool {
+            guard let last = placed.blocks.last(where: { $0.kind != .title && $0.kind != .subtitle && $0.kind != .caption })
+            else { return false }
+            return last.kind != .citation
+        }
+        let ordered = composed.frames.filter { !endsUncited($0) } + composed.frames.filter(endsUncited)
+        var words = ordered.flatMap(\.blocks).map { block -> LampPresentationBlock in
             var block = block
             block.removeFrame()
             if block.kind == .caption { block.kind = .body }
