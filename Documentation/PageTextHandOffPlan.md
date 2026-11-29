@@ -2,7 +2,8 @@
 
 Planned by Fable on 2026-11-28, against Mac `572072b`, core `fc0956d` and
 iOS `7c4b6fd`. The coordinator checked its code claims against main the
-same day; all held. Not yet approved to build.
+same day; all held. The owner approved building it the same day.
+Decision record 0067. Built: item 1.
 
 ## Why
 
