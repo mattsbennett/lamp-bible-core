@@ -54,8 +54,8 @@ of the writing editor performance pass (`../WritingEditorPerformancePlan.md`).
 0058 comes out of the slide composition pass of 2026-11-28
 (`../SlideCompositionPlan.md`), and so do 0071 (each frame made readable;
 it was 0064, then 0068, as origin took each first), 0065 (a slide's own
-theme) and 0066 (type by role), its items 2, 4 and 3, and MMMM (Studio
-sets a slide's look), item 7's Look; 0069 (what a slide
+theme) and 0066 (type by role), its items 2, 4 and 3, and 0076 (Studio
+edits a slide's frames) and 0077 (Studio sets a slide's look), its item 7; 0069 (what a slide
 plays) and 0070 (attribution follows the stored order) come out of its
 revision after five review rounds, and 0072 (a video carries the greys it
 shows) out of its item 6.

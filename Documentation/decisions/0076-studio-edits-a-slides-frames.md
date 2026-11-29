@@ -1,4 +1,4 @@
-# NNNN. Studio edits a slide's frames
+# 0076. Studio edits a slide's frames
 
 Status: Accepted, 2026-11-28. Built (core:
 `LampPresentationComposedPlan.home(of:)`, `LampPresentationFrame.unitRect`,

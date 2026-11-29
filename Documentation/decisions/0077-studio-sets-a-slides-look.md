@@ -1,4 +1,4 @@
-# MMMM. Studio sets a slide's look
+# 0077. Studio sets a slide's look
 
 Status: Accepted, 2026-11-28. Built (core:
 `LampPresentationSlideThemeChoice`, `LampPresentationSlide.themeChoice(over:)`
