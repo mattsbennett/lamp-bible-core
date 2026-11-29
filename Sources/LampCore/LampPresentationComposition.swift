@@ -497,9 +497,10 @@ extension LampPresentationSlide {
         // A layout closes a passage only at a citation, so a frame ending on
         // passages its own frame doesn't cite would lend them to the next
         // frame's citation. Such frames go last, where no citation follows.
+        // Only a title stands apart from the passages: a layout may group a
+        // subtitle with them, and a framed caption goes as body.
         func endsUncited(_ placed: LampPresentationComposedPlan.Placed) -> Bool {
-            guard let last = placed.blocks.last(where: { $0.kind != .title && $0.kind != .subtitle && $0.kind != .caption })
-            else { return false }
+            guard let last = placed.blocks.last(where: { $0.kind != .title }) else { return false }
             return last.kind != .citation
         }
         let ordered = composed.frames.filter { !endsUncited($0) } + composed.frames.filter(endsUncited)

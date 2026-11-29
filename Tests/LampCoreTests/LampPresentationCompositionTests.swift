@@ -287,6 +287,18 @@ struct LampPresentationCompositionTests {
         let citedBy = Dictionary(uniqueKeysWithValues: flat.flatMap { group in group.quotations.map { ($0.id, group.citation?.id) } })
         #expect(citedBy["q"] == "c")
         #expect(citedBy["u"] == .some(nil))
+
+        // Nor its subtitle or caption, which the layout may group with the
+        // passages.
+        for kind in [LampPresentationBlockKind.subtitle, .caption] {
+            let trailing = Self.composed([
+                .init(id: "q", kind: .quotation, text: "Cited passage", frame: "second"),
+                .init(id: "c", kind: .citation, text: "Source", frame: "second"),
+                .init(id: "u", kind: kind, text: "Trailing words", frame: "first"),
+            ], frames: [Self.frame("first"), Self.frame("second", x: 0.55)])
+            let words = trailing.layoutProjection.blocks.map(\.id)
+            #expect(words.firstIndex(of: "u")! > words.firstIndex(of: "c")!, "\(kind)")
+        }
     }
 
     @Test func removingAnArrangementForgetsAFrameItCouldNotRead() throws {
