@@ -80,3 +80,5 @@ that kept an old file's date.
 was replying in the writing.
 0085 (the Mac book reader indexes a section through core) follows 0079 once
 core's index read a figure by its parts (core 1820e7a).
+0086 (a writing chat can be sent with full access) is an owner request of
+2026-11-29, planned by Fable and revised twice after review; native steering, its release 2, follows in its own record.
