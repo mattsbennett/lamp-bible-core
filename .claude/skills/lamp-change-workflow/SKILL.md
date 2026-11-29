@@ -67,15 +67,21 @@ rather than implementing anyway.
 One item at a time, each landing green. Per item:
 
 - **Measure first** if the item claims a cost, and measure the same workload
-  the same way afterwards — same sizes, same build configuration. Check the
-  machine is quiet immediately before each run (`uptime`, and no
-  `swift-frontend`); a number taken during someone else's build measures
-  their build.
-- Build and test under the machine's lock:
+  the same way afterwards — same sizes, same build configuration, and on this
+  Mac (`--here`, below). Check the machine is quiet immediately before each
+  run (`uptime`, and no `swift-frontend`); a number taken during someone
+  else's build measures their build.
+- Build and test with `anybuild`, which takes whichever build lock is free,
+  this Mac's or minitail's:
 
   ```
-  ~/.claude/bin/buildlock --name lamp-core-work -- swift test
+  ~/.claude/bin/anybuild --name lamp-core-work --root <dir> --repo lamp-bible-core -- swift test
   ```
+
+  `<dir>` holds the three checkouts side by side: `Personal Repos` itself, or
+  a worktree set. Add `--here` for any run whose numbers you will compare,
+  for anything to install, and for a simulator build. Timings from minitail
+  measure a different machine.
 
   It forwards the child's exit code. **Exit 75 is the lock timing out, not a
   test failure**: wait and retry, never build without it.
@@ -83,7 +89,7 @@ One item at a time, each landing green. Per item:
   Release benchmark in core is a different thing from a universal app build.
 - A new test must **bite**: break the fix, watch the test fail, restore. A
   test that passes either way reads as cover and is worse than none.
-- **Measure again after.** This is where a performance change's real defects
+- **Measure again after**, on this Mac as before. This is where a performance change's real defects
   appear, and where a benchmark that measures the wrong thing gets caught.
 
 ## 3. Review — Codex, the latest Sol, xhigh
