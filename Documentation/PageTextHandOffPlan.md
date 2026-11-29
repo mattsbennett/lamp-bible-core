@@ -292,3 +292,18 @@ Left:
   neither answers nor dies; the page is torn down, and nothing waits on it
   after two seconds.
 
+**Round 3.** Fixed in `36dd8d9`:
+
+- **P1, as raised.** A tab closed between choosing another tab and SwiftUI
+  taking the old page down: its release read was not owed yet, so the
+  close went ahead unread. Those are two clicks, with SwiftUI's update
+  between them, so it is not thought reachable by hand. A step waiting on
+  the page's text now starts a turn later anyway, once such a page owes its
+  read.
+- A report from a page the host had not yet given its newer text, such as
+  a report landing just after a Markdown keystroke, was taken over that
+  text. Reports now face the same check as reads, and one repeating what a
+  read already delivered is dropped.
+- Choosing the tab already in front did not cancel a chat link waiting to
+  go elsewhere.
+
