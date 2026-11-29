@@ -48,7 +48,11 @@ its words, since that is what the layout's picture beside the words is.
   judged on what lies under its own frame, so where it reached a
   neighbour's plate it would be judged off the surface drawn under it
   (Codex); refusing the hold keeps one rule for every frame's rule, where
-  keeping that one ring inside its frame would make a second. A rule's
+  keeping that one ring inside its frame would make a second. A rule is
+  drawn only beside words, so its reach counts only where its frame draws
+  some as the blocks are placed with the picture held: not the picture
+  frame's rule with no caption in it, nor an empty neighbour's (Codex's
+  second round, after its first found the check too lenient). A rule's
   reach is twice its gap and its weight (`LampPresentationFrameRule.reach`,
   48 design units at the heaviest), taken across on a standard slide's
   1,200 units and down on 900, so it holds at either ratio. Otherwise the
@@ -94,10 +98,17 @@ its words, since that is what the layout's picture beside the words is.
   `drawsPictureBeside`, `credit(of:)` and `home(of:)` answer for a held
   picture, so Studio places a new picture by core: beside the words of an
   arranged slide that holds one, taking a held still's place as on a laid
-  out slide, and never a movie there, which a frame doesn't play.
+  out slide, and never a movie there, which a frame doesn't play. A held
+  still offers no video or clip of its own, which would leave the slide
+  drawing neither, and says to add the movie behind the slide; and its
+  Placement offers "Beside the text" wherever core would hold it beside
+  the words again (`offersBeside`), so moving it behind the slide can be
+  undone with the same control, while `drawsPictureBeside` stays what the
+  slide draws now.
 - **Missing files.** A held picture's missing file is a problem of the
-  slide's in `render_deck`'s notes, said missing rather than drawn as a
-  placeholder, since its caption may leave the placeholder no room.
+  slide's in `render_deck`'s notes and in both validators, said to be drawn
+  as a placeholder only where the frame leaves it room, since its caption
+  may leave none.
 
 ## What follows
 

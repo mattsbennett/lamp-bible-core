@@ -224,6 +224,36 @@ struct LampPresentationHeldPictureTests {
         #expect(!issues.contains { $0.path == "slides[0].blocks[\(index)].frame" }, "\(name)")
     }
 
+    /// A rule is drawn only beside words, so one whose frame draws none
+    /// refuses nothing (Codex, round 2): the picture's own with no caption
+    /// in its frame, or with its caption standing in another, and an empty
+    /// neighbour's. The same rules beside words still refuse.
+    @Test func onlyARuleBesideWordsRefusesTheHold() throws {
+        let ruledPicture = Self.frame("picture", x: 0.42, y: 0.1, rule: .init(weight: 16))
+        // Its own rule, no caption at all.
+        let bare = Self.slide(caption: nil, frames: [Self.frames[0], ruledPicture])
+        #expect(bare.composedPlan?.heldPicture?.id == "pic", "\(String(describing: bare.composedPlan?.refusals))")
+        // Its own rule, its caption in the words' frame.
+        let elsewhere = Self.slide(
+            caption: .init(id: "cap", kind: .caption, text: "Photo: someone", frame: "words"),
+            frames: [Self.frames[0], ruledPicture]
+        )
+        #expect(elsewhere.composedPlan?.heldPicture?.id == "pic")
+        #expect(elsewhere.composedPlan?.blocks(in: "picture").isEmpty == true)
+        // Its own rule beside its caption still refuses.
+        #expect(Self.slide(frames: [Self.frames[0], ruledPicture]).composedPlan?.refusals["pic"] == .ruleReaches("words"))
+
+        // A ruled neighbour within reach of the picture's frame, empty.
+        let ruled = Self.frame("ruled", x: 0.2, y: 0.5, width: 0.33, height: 0.3, rule: .init(weight: 16))
+        let empty = Self.slide(frames: Self.frames + [ruled])
+        #expect(empty.composedPlan?.heldPicture?.id == "pic", "\(String(describing: empty.composedPlan?.refusals))")
+        // With words in it, its rule refuses the hold.
+        var worded = empty
+        worded.blocks.append(.init(id: "more", kind: .body, text: "More words", frame: "ruled"))
+        #expect(worded.composedPlan?.refusals["pic"] == .withinRuleReach("ruled"))
+        #expect(worded.composedPlan?.blocks(in: "ruled").map(\.id) == ["more"])
+    }
+
     /// Words a frame refuses go where they would have gone; clear of a
     /// rule's reach the picture is held; a picture behind naming a frame is
     /// said to fill the slide.

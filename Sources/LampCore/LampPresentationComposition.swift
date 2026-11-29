@@ -601,12 +601,6 @@ extension LampPresentationSlide {
                     refusals[block.id] = .moving
                 } else if let other = rest.first(where: { frame.overlaps($0) }) {
                     refusals[block.id] = .overlaps(other.trimmedName ?? "")
-                } else if let other = rest.first(where: { frame.overlaps($0.withRuleReach) }) {
-                    refusals[block.id] = .withinRuleReach(other.trimmedName ?? "")
-                } else if let other = rest.first(where: { frame.withRuleReach.overlaps($0) }) {
-                    // Its own rule, by its caption, judged on what lies
-                    // under its own frame, must not reach another's cover.
-                    refusals[block.id] = .ruleReaches(other.trimmedName ?? "")
                 } else {
                     holding = named
                 }
@@ -617,6 +611,23 @@ extension LampPresentationSlide {
         var placing = place(holding: holding)
         if placing == nil, let holding, let image = plan.image {
             refusals[image.id] = .wordsInFrame(holding)
+        }
+        // A rule is drawn only beside words, so its reach counts only where
+        // its frame draws some, as the blocks are placed with the picture
+        // held: another frame's rule reaching into the picture's frame, or
+        // the picture's own, by its caption, reaching another frame, where
+        // it would be judged off what lies there (record 0080).
+        if let placed = placing?.placed, let holding, let image = plan.image,
+           let frame = frames.first(where: { $0.trimmedName == holding }) {
+            let rest = frames.filter { $0.trimmedName != holding }
+            func drawsWords(_ frame: LampPresentationFrame) -> Bool { !(placed[frame.trimmedName ?? ""] ?? []).isEmpty }
+            if let other = rest.first(where: { drawsWords($0) && frame.overlaps($0.withRuleReach) }) {
+                refusals[image.id] = .withinRuleReach(other.trimmedName ?? "")
+                placing = nil
+            } else if drawsWords(frame), let other = rest.first(where: { frame.withRuleReach.overlaps($0) }) {
+                refusals[image.id] = .ruleReaches(other.trimmedName ?? "")
+                placing = nil
+            }
         }
         let held = placing == nil ? nil : holding
         if placing == nil { placing = place(holding: nil) }

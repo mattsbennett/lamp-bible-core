@@ -1669,8 +1669,14 @@ public enum LampPresentationDeckValidator {
                         severity: .warning,
                         path: "slides[\(slideIndex)].blocks[\(blockIndex)].assetPath",
                         message: leftOut(block, assetPath, what: "shows a placeholder for it")
-                            ?? "No file at '\(assetPath)'. The slide renders a placeholder "
-                                + "until the image is delivered beside the deck."
+                            // A held picture's placeholder takes only the
+                            // room its caption leaves, which may be none.
+                            ?? (block.id == slide.composedPlan?.heldPicture?.id
+                                ? "No file at '\(assetPath)'. The picture a frame holds can't be shown until the "
+                                    + "image is delivered beside the deck; Lamp draws a placeholder where the frame "
+                                    + "leaves it room."
+                                : "No file at '\(assetPath)'. The slide renders a placeholder "
+                                    + "until the image is delivered beside the deck.")
                     ))
                 }
                 if let path = block.clip?.assetPath, !assetExists(path) {
