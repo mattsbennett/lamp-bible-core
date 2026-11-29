@@ -590,7 +590,7 @@ public struct LampPresentationSlideCanvas: View {
             height: size.height
         )
         // Softened behind every shown block, whatever its cover's strength:
-        // its words were judged on the picture softened (record 0068).
+        // its words were judged on the picture softened (record 0071).
         let reach = Self.profile(
             around: frames,
             strengths: frames.map { _ in 1 },
@@ -660,7 +660,7 @@ public struct LampPresentationSlideCanvas: View {
     ) -> (frames: [CGRect], strengths: [Double]) {
         // Every block joins, one needing no cover too: a citation beside a
         // covered quotation is read with it, and left out it stood in the
-        // band's fade, half covered, judged uncovered (record 0068). A band
+        // band's fade, half covered, judged uncovered (record 0071). A band
         // that needs none draws none.
         let blocks = zip(frames, strengths)
             .filter { !$0.0.isNull && !$0.0.isEmpty }

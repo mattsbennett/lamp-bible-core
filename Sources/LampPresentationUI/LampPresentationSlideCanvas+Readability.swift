@@ -64,7 +64,7 @@ extension LampPresentationSlideCanvas {
         var colorHex: String
         var isShown: Bool
         /// What a reader sees the rule against: its rect and the gap around
-        /// it, which is judged, and softened as words are (record 0068).
+        /// it, which is judged, and softened as words are (record 0071).
         var ring: CGRect
     }
 
@@ -204,7 +204,7 @@ extension LampPresentationSlideCanvas {
     }
 
     /// The credit of the picture behind, where a frame's cover lies under
-    /// it: judged on that cover, as a rule is (record 0068), not on the bare
+    /// it: judged on that cover, as a rule is (record 0071), not on the bare
     /// picture its own treatment read, in the best of its own ink and the
     /// theme's grounds; and, held wholly within the frame's cover, with no
     /// cover of its own laid over that one.
@@ -587,7 +587,7 @@ extension LampPresentationSlideCanvas {
     ) -> some View {
         let drawn = looks.compactMap(\.cover).filter { $0.isShown && $0.strength > 0 }
         // Softened under every shown word, whatever the cover's strength:
-        // the words were judged on the picture softened (record 0068), and
+        // the words were judged on the picture softened (record 0071), and
         // a cover of none still lies under words to be read.
         let blurred = looks.compactMap(\.cover).filter { $0.isShown && $0.blurs }
         let rules = hidesWords ? [] : looks.compactMap(\.rule).filter(\.isShown)
@@ -675,7 +675,7 @@ public struct LampPresentationFrameTreatment: Equatable, Sendable {
     /// or the slide gives none.
     public var inheritedInk: String?
     /// The contrast the frame's rule keeps where it stands, in the best
-    /// colour Lamp had; nil where it has no rule (record 0068).
+    /// colour Lamp had; nil where it has no rule (record 0071).
     public var ruleContrast: Double?
     /// Whether that falls short of 3:1 in every colour Lamp had.
     public var ruleIsShort: Bool { ruleContrast.map { $0 < LampPresentationBackdrop.accentContrast } ?? false }

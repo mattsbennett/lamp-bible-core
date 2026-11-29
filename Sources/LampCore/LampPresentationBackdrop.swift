@@ -112,7 +112,7 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         /// The cover each region's words were judged at, in the order the
         /// regions were given (one a block, for a picture that moves): what
         /// the treatment's own checks assumed, for a caller that verifies
-        /// marks against the same surface (record 0068).
+        /// marks against the same surface (record 0071).
         public var judgedOpacities: [Double]
         /// On a laid-out slide, the least cover each region's words may be
         /// drawn at: its own band alone, as a reveal shows it before the
@@ -516,7 +516,7 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         // The cover drawn behind each block: on a laid-out slide its band's
         // (`bandOpacities`), as the canvas draws it; on a frame one cover
         // for all its words. Asked explicitly (`laidOut`), not read from
-        // whether colours were asked for (record 0068).
+        // whether colours were asked for (record 0071).
         func drawnOpacities(_ option: Option) -> [Double] {
             laidOut
                 ? Self.bandOpacities(Array(regions.prefix(blockCount)), needs: option.opacities)
