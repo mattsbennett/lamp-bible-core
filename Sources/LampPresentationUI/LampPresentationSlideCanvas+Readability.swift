@@ -129,7 +129,9 @@ extension LampPresentationSlideCanvas {
         guard let reportsBackdrop else { return }
         // The words covered most as drawn, the credit's included, stand for
         // the slide where one treatment is asked for.
-        let worst = looks.compactMap(\.treatment).max { a, b in
+        // Only words on the slide by now: a frame whose parts are all to come
+        // draws no cover yet.
+        let worst = looks.filter { $0.cover?.isShown != false }.compactMap(\.treatment).max { a, b in
             a.drawnOpacity != b.drawnOpacity ? a.drawnOpacity < b.drawnOpacity : a.drawnContrast > b.drawnContrast
         }
         if let worst {
@@ -366,7 +368,9 @@ extension LampPresentationSlideCanvas {
                     text: treatment.text,
                     accent: treatment.accent,
                     scrim: treatment.scrim,
-                    cover: cover == nil ? 0 : strength,
+                    // Only a cover drawn: a plate before its frame's first
+                    // part arrives is not.
+                    cover: cover?.isShown == true ? strength : 0,
                     form: form,
                     contrast: treatment.drawnContrast,
                     askedInk: frame?.ink,
@@ -424,6 +428,11 @@ extension LampPresentationSlideCanvas {
         // on the slide is: on its own ground's ink, else the theme's.
         let lampInk = slide.groundInk(over: deckTheme)
         let text = settled?.ink?.text ?? lampInk?.text ?? theme.foregroundColor
+        // The slide's own words' colour, where the frame names none Lamp can
+        // read, and whether the settle turned it down (record 0071): it says
+        // what was done, not what the frame wrote.
+        let inheritedInk = frame != nil && theme.frameColor(frame?.ink) == nil ? slide.readingPreference?.ink : nil
+        let inheritedRefused = inheritedInk.map { LampPresentationColor(hex: $0) != LampPresentationColor(hex: text) } ?? false
         let accentHex = settled?.ink?.accent ?? lampInk?.accent ?? theme.accentColor
         let reading = settled?.reading ?? ground
         let cover = settled?.plate.flatMap { plate in
@@ -483,17 +492,18 @@ extension LampPresentationSlideCanvas {
                     text: text,
                     accent: accentHex,
                     scrim: settled?.plate,
-                    cover: cover == nil ? 0 : settled?.plateOpacity ?? 0,
+                    cover: cover?.isShown == true ? settled?.plateOpacity ?? 0 : 0,
                     form: backing?.drawnForm ?? .auto,
                     contrast: contrast,
                     askedInk: frame?.ink,
                     askedColor: backing?.color,
                     usedPreferred: (settled?.inkOverruled == false && settled?.colorOverruled == false)
                         && (frame?.ink != nil || settled?.plate != nil),
-                    inkOverruled: settled?.inkOverruled ?? false,
+                    inkOverruled: inheritedInk == nil ? settled?.inkOverruled ?? false : inheritedRefused,
                     colorOverruled: settled?.colorOverruled ?? false,
                     inkKept: inkResolves(frame?.ink, to: text),
                     treatment: nil,
+                    inheritedInk: inheritedInk,
                     ruleContrast: marks.first { $0.kind == .rule }?.contrast
                 )
             },

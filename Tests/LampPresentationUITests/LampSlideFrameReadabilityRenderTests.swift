@@ -475,4 +475,47 @@ struct LampSlideFrameReadabilityRenderTests {
         let rule = try #require(drawn.bounds(of: parchment.accentColor, tolerance: 12))
         #expect(rule.maxX < frame.minX * 1_600 && rule.width <= 9 && rule.height > 40, "\(rule)")
     }
+
+    /// A plate whose frame has shown nothing yet draws no cover, so its
+    /// frame reports none and the slide's treatment isn't its (record 0071).
+    @Test func aPlateNotYetShownReportsNoCover() throws {
+        let url = try halves()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
+            Self.picture,
+            .init(kind: .body, text: "First, over the dark.", frame: "a"),
+            .init(kind: .body, text: "Then, on a plate.", frame: "b"),
+        ], reveal: .stepwise, composition: .init(frames: [
+            .init(name: "a", x: 0.06, y: 0.3, width: 0.35, height: 0.3, size: 40),
+            .init(name: "b", x: 0.59, y: 0.3, width: 0.35, height: 0.3, size: 40,
+                  backing: .init(form: "plate", color: "#1D2A44")),
+        ]))
+        var reports: [LampPresentationFrameTreatment] = []
+        var slideWide: LampPresentationBackdrop.Treatment?
+        _ = try render(slide, picture: url, step: 0, frames: { reports = $0 }, backdrop: { slideWide = $0 })
+        #expect(reports.first { $0.name == "b" }?.cover == 0)
+        #expect(try #require(slideWide).drawnOpacity < 1)
+        _ = try render(slide, picture: url, step: 1, frames: { reports = $0 })
+        #expect(reports.first { $0.name == "b" }?.cover == 1)
+    }
+
+    /// A frame naming an ink Lamp can't read takes the slide's own; the
+    /// report says it was the slide's that was turned down (record 0071).
+    @Test func anUnknownInkReportsTheSlidesInheritedInk() throws {
+        let url = try halves()
+        defer { try? FileManager.default.removeItem(at: url) }
+        var slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
+            Self.picture,
+            .init(kind: .title, text: "Light", frame: "f"),
+        ], composition: .init(frames: [
+            .init(name: "f", x: 0.59, y: 0.3, width: 0.35, height: 0.3, size: 48, ink: "silver"),
+        ]))
+        // A mid-grey, which reads on neither of the theme's grounds, so no
+        // cover makes it read.
+        slide.theme = .init(foregroundColor: "#7A7A7A")
+        var reports: [LampPresentationFrameTreatment] = []
+        _ = try render(slide, picture: url, frames: { reports = $0 })
+        let report = try #require(reports.first)
+        #expect(report.askedInk == "silver" && report.inheritedInk == "#7A7A7A" && report.inkOverruled)
+    }
 }

@@ -1516,6 +1516,12 @@ public enum LampPresentationDeckValidator {
             word("backing.fit", backing.fit, unreadable: bad.contains("fit"),
                  known: LampPresentationFrameBacking.Fit.allCases.map(\.rawValue), what: "backing fit",
                  otherwise: "This frame's backing fits its text.")
+            // A shade, and Lamp's own cover, lie around the words shown; only
+            // a plate fills its frame (record 0071).
+            if let fit = backing.fit, LampPresentationFrameBacking.Fit(rawValue: fit) != nil, backing.drawnForm != .plate {
+                warn("backing.fit", "A backing's fit is a plate's; this frame's \(backing.drawnForm.rawValue) lies around "
+                    + "its words whatever its fit. Make it a plate to fill the frame.")
+            }
             number("backing.padding", backing.padding, unreadable: bad.contains("padding"),
                    range: LampPresentationFrameBacking.paddings, what: "backing padding",
                    drawn: "This frame's is drawn at \(Self.plain(backing.drawnPadding)) design units.")

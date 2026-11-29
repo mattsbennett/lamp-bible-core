@@ -320,4 +320,22 @@ struct LampPresentationFrameReadabilityTests {
         #expect(paths(slide(picture: true)).contains("slides[0].composition.frames[1].backing"))
         #expect(!paths(slide(picture: false)).contains { $0.hasSuffix(".backing") })
     }
+
+    /// A fit is a plate's: a shade or Lamp's own cover lies around the words
+    /// whatever it says, and is warned of (record 0071).
+    @Test func aFitOnAShadeIsWarnedOf() {
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
+            .init(kind: .title, text: "A", frame: "a"),
+            .init(kind: .title, text: "B", frame: "b"),
+            .init(kind: .title, text: "C", frame: "c"),
+        ], composition: .init(frames: [
+            .init(name: "a", x: 0, y: 0, width: 0.3, height: 0.3, backing: .init(form: "shade", fit: "frame")),
+            .init(name: "b", x: 0.35, y: 0, width: 0.3, height: 0.3, backing: .init(fit: "text")),
+            .init(name: "c", x: 0.7, y: 0, width: 0.3, height: 0.3, backing: .init(form: "plate", fit: "frame")),
+        ]))
+        let paths = LampPresentationDeckValidator.validate(LampPresentationDeck(title: "D", slides: [slide])).map(\.path)
+        #expect(paths.contains("slides[0].composition.frames[0].backing.fit"))
+        #expect(paths.contains("slides[0].composition.frames[1].backing.fit"))
+        #expect(!paths.contains("slides[0].composition.frames[2].backing.fit"))
+    }
 }
