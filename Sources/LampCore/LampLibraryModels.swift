@@ -752,10 +752,21 @@ public struct LampCommentaryUnit: Identifiable, Equatable, Sendable {
     /// after the first verse; nil for an
     /// untitled section or pericope. Both readers label a row this way.
     public var verseLabel: String? {
+        Self.verseLabel(
+            title: title, unitType: unitType, startReference: startReference,
+            endReference: endReference, suffix: suffix
+        )
+    }
+
+    /// The same label from a unit's stored fields, for a reader that holds
+    /// a row rather than a `LampCommentaryUnit`.
+    public static func verseLabel(
+        title: String?, unitType: String, startReference: Int, endReference: Int?, suffix: String?
+    ) -> String? {
         if let title, !title.isEmpty { return title }
         guard unitType == "verse" else { return nil }
         let start = startReference % 1000
-        let suffix = self.suffix ?? ""
+        let suffix = suffix ?? ""
         guard let endReference, endReference != startReference else { return "v. \(start)\(suffix)" }
         // A range into another chapter names both chapters: by verse
         // numbers alone, 1 Chronicles 21:1–22:1 read as "v. 1". Found by

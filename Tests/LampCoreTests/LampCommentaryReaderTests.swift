@@ -277,6 +277,10 @@ struct LampCommentaryReaderTests {
         #expect(unit("verse", 13_021_001, 13_022_001).verseLabel == "vv. 21:1\u{2013}22:1")
         #expect(unit("verse", 13_021_030, 13_022_001, suffix: "b").verseLabel == "vv. 21:30b\u{2013}22:1")
         #expect(unit("pericope", 41_001_001, 41_001_008).verseLabel == nil)
+        // The static form, for a reader holding a stored row, answers alike.
+        #expect(LampCommentaryUnit.verseLabel(
+            title: nil, unitType: "verse", startReference: 13_021_001, endReference: 13_022_001, suffix: nil
+        ) == "vv. 21:1\u{2013}22:1")
         #expect(unit("section", 41_001_001, nil, title: "Prologue").verseLabel == "Prologue")
     }
 
