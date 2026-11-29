@@ -3,7 +3,7 @@ import LampCore
 import SwiftUI
 
 /// One mark on a slide over a picture, as the readability agreement test
-/// sees it (record 0068): where it is drawn, the ink chosen for it, and the
+/// sees it (record 0071): where it is drawn, the ink chosen for it, and the
 /// surface the check that chose that ink assumed lay under it, so the test
 /// can read back what is really drawn there and compare. Internal: a test
 /// hook, reported only through `reportsMarks`.

@@ -28,13 +28,13 @@ extension LampPresentationSlideCanvas {
                     if let x = placed.frame.x, let y = placed.frame.y,
                        let frameWidth = placed.frame.width, let frameHeight = placed.frame.height {
                         // A shade's or a plate's padding lies inside the
-                        // frame, so the backing stays within it (record 0068).
+                        // frame, so the backing stays within it (record 0071).
                         let inset = CGFloat(placed.frame.wordsInset(onGrid: Double(width / unit))) * unit
                         let inner = (
                             width: max(frameWidth * width - 2 * inset, unit),
                             height: max(frameHeight * height - 2 * inset, unit)
                         )
-                        // In the frame's own colours (record 0068).
+                        // In the frame's own colours (record 0071).
                         inked(frame: placed.id).framed(placed, unit: unit, across: inner.width / unit)
                             .frame(
                                 width: inner.width,

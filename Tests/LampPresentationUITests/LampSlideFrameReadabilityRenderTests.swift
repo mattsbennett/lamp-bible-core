@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 @testable import LampCore
 @testable import LampPresentationUI
 
-/// Readability frame by frame on a composed slide (record 0068), drawn and
+/// Readability frame by frame on a composed slide (record 0071), drawn and
 /// read back pixel by pixel: each frame's words in their own ink, the
 /// picture covered behind them and nowhere else, a plate that hugs its
 /// words, and a rule in the accent.

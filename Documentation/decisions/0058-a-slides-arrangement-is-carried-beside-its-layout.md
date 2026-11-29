@@ -62,7 +62,7 @@ that doesn't know composition draws.
   past it), and `render_deck` names a frame that was overrun, or that set its
   words small, frame by frame rather than by the slide's median line.
 - **Lamp still colours the words.** It reads the picture under them, as on any
-  slide. Frame by frame, with a cover behind each frame's words, since 0068.
+  slide. Frame by frame, with a cover behind each frame's words, since 0071.
 - **Lenient decoding.** An unknown key is ignored, and a malformed value reads
   as absent, a block's `frame` included. An unknown `align` or `anchor` draws
   the default, and a frame that isn't an object keeps its place in the list. A
@@ -111,7 +111,7 @@ that doesn't know composition draws.
 ## What follows
 
 - **Readability is per frame:** an ink and a cover for each frame's words,
-  and a backing, a rule and an ink the agent may name (0068).
+  and a backing, a rule and an ink the agent may name (0071).
 - **Type is the role's.** Weight, case, spacing and the heading scale are
   fixed until the plan's type tokens. A frame sets only where its words go and
   how large.

@@ -77,7 +77,7 @@ public struct LampPresentationFrame: Codable, Equatable, Sendable {
     /// The frame's prose size in design units on the 900-high grid; see
     /// `drawnSize`.
     public var size: Double?
-    // Readability (record 0068): the frame's ink, backing and rule.
+    // Readability (record 0071): the frame's ink, backing and rule.
     /// The words' colour: a theme colour's name or `#RRGGBB`, used only
     /// where it reads (`readabilityPreference(theme:)`). Absent, Lamp
     /// chooses.

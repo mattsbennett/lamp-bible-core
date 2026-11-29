@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 @testable import LampCore
 @testable import LampPresentationUI
 
-/// Whether Lamp draws the surface it measured (record 0068, the plan's
+/// Whether Lamp draws the surface it measured (record 0071, the plan's
 /// "Revision after five review rounds", item 3, step 1): each slide is drawn
 /// without its words or rules, and under every mark (words, accent,
 /// highlight, rule, credit) the pixels really drawn are compared with the

@@ -1,4 +1,4 @@
-# 0068. Each frame is made readable where its words stand
+# 0071. Each frame is made readable where its words stand
 
 Status: Accepted, 2026-11-28. Built (core: `LampPresentationFrameBacking`,
 `LampPresentationFrameRule`, a frame's `ink`, the treatment's `Preference`,

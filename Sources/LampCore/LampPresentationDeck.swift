@@ -1420,10 +1420,10 @@ public enum LampPresentationDeckValidator {
                     "'\(anchor)' is not an anchor Lamp draws; use top, middle or bottom. This frame's words start at the top."
                 ))
             }
-            // Readability (record 0068).
+            // Readability (record 0071).
             issues += readabilityIssues(frame, theme: theme, grounds: grounds, path: framePath)
         }
-        // Readability (record 0068): a backing is kept within its own frame,
+        // Readability (record 0071): a backing is kept within its own frame,
         // but a frame lying over another can still put it under that
         // frame's words. Over a picture every frame has a cover, its own
         // backing or Lamp's automatic one.
@@ -1456,7 +1456,7 @@ public enum LampPresentationDeckValidator {
         return issues
     }
 
-    /// What is wrong with a frame's ink, backing and rule (record 0068), at
+    /// What is wrong with a frame's ink, backing and rule (record 0071), at
     /// `path`, the frame's. Warnings all: Lamp draws a default for each.
     static func readabilityIssues(
         _ frame: LampPresentationFrame,

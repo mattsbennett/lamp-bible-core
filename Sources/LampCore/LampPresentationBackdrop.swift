@@ -97,7 +97,7 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         public var contrast: Double
         /// Whether the colours are the ones a `Preference` asked for. False
         /// where none was asked, and where Lamp overruled one that would not
-        /// read (record 0068).
+        /// read (record 0071).
         public var usedPreferred: Bool
         /// Whether an ink the `Preference` named was not used, and whether
         /// a scrim it named was not: each said apart, since Lamp's own
@@ -141,7 +141,7 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
     }
 
     /// What a composed slide's frame asks of its words' look (record
-    /// 0068): the colours it names, which Lamp uses only where they read,
+    /// 0071): the colours it names, which Lamp uses only where they read,
     /// each `#RRGGBB`, and the backing's form and floor, which set the
     /// cover drawn.
     public struct Preference: Equatable, Hashable, Sendable {
@@ -297,7 +297,7 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
     public static let coverMargin = 0.14
 
     /// The cover a composed slide's frame draws where its words need
-    /// `need` (record 0068): `auto` covers only where the words need it,
+    /// `need` (record 0071): `auto` covers only where the words need it,
     /// `shade` always, and a `plate` is solid unless its author asks for
     /// less; each at least at `floor`, and none below what reading needs.
     public static func drawnCover(need: Double, form: LampPresentationFrameBacking.Form, floor: Double?) -> Double {
@@ -381,7 +381,7 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
     /// that none between is far from one judged, so the words read whatever
     /// a frame shows and never change colour as it plays.
     ///
-    /// `preferred` is an author's ink and scrim (record 0068). They are used
+    /// `preferred` is an author's ink and scrim (record 0071). They are used
     /// where the ink reaches the target against the scrim itself and the
     /// words reach it at a cover short of hiding the picture, or with a
     /// plate (`solid`) at any cover; otherwise Lamp's own choice stands, and

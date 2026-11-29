@@ -7,8 +7,8 @@ e.g. video/image backgrounds with intelligently placed text and dynamic
 contrast rules for readability"). Fable planned it in three rounds. Each item
 is reviewed by Codex under the change workflow's loop
 (`.claude/skills/lamp-change-workflow/SKILL.md`, step 4), and its record is
-written, and numbered, as it lands: item 1's is 0058, item 2's 0068 (origin
-had taken 0064), item 3's 0066 and item 4's 0065.
+written, and numbered, as it lands: item 1's is 0058, item 2's 0071 (origin
+had taken 0064 and then 0068), item 3's 0066 and item 4's 0065.
 
 ## The shape
 
@@ -69,7 +69,7 @@ picture or video behind the slide.**
    - `render_deck` can draw a slide as a phone that doesn't know composition
      shows it.
    - Readability used today's bands until item 2.
-2. **Readability per frame (record 0068).** Built.
+2. **Readability per frame (record 0071).** Built.
    - Cover local to each frame, and an ink per frame.
    - The frame's `backing` (`auto`, `shade` or `plate`, with fit, padding,
      radius, colour, and an opacity floor) and `rule`.
@@ -153,7 +153,7 @@ replanned them; the claims below were checked against the code.
    - Tests: a property test over generated arranged slides, the same corpus
      through the validators' agreement test.
    - 0058's projection paragraph is superseded in part by 0070.
-3. **Lamp draws only what it verified (in 0068).** Readability measured one
+3. **Lamp draws only what it verified (in 0071).** Readability measured one
    surface and drew another, eight times over by four mechanisms: covers
    bleeding into other frames, ink judged at the least cover, rules and the
    credit judged off their own ground, a blur skipped where sampling
@@ -178,6 +178,41 @@ replanned them; the claims below were checked against the code.
      surface's contrast and is at target or flagged.
    - Before moving the geometry, the agreement test is written against
      today's code, to count what remains.
+
+## Items 6 and 7 at build level (Fable, 2026-11-28)
+
+**Item 6, a video's tones (record 0072).** `videoRange: {"low", "high",
+"bytes"}` on a picture block: the grey levels its loop or file clip shows,
+and the size of the file measured. Core judges the still plus the greys in
+the range, falling back to every grey, as today, where the range is absent
+or unreadable, the clip is streamed, or `bytes` doesn't match the file.
+- Before item 3's readability fix lands: the lenient model and
+  `LampPresentationBlock.movingTones` (`nil`, `.any`, `.range`); one Mac
+  measure that runs each frame through `LampPresentationBackdropSampler`,
+  widened a grey step; `render_animation`, `prepare_video` and Studio's
+  Choose Video writing it, Remove Video clearing it; both validators' checks
+  (order, 0 to 1, a block that plays no file, stale `bytes`); and a
+  still-only `render_animation` (`still: true`, `at`).
+- After it: `treatment` takes tones in place of `overAnything`, `everyGrey`
+  becomes `greys(in:)` through the tint, the cache key carries the range,
+  the four `video != nil || clip != nil` copies become `movingTones`, and a
+  video row joins the agreement matrix.
+- The range is the whole picture's, so a video with black and white anywhere
+  gains nothing; the record says so.
+
+**Item 7, Studio.** First a core step, once item 3's report settles:
+`LampPresentationFrameTreatment.verdicts` (ink replaced, inherited ink
+replaced, backing replaced, short, rule short), which `render_deck`'s notes
+and Studio both format; the canvas's report as a SwiftUI preference; and
+`composedPlan.home(of:)`, `frame.unitRect`, the theme's frame colour names
+and `slide.themeChoice(over:)`. Then two pieces, each its own file:
+- **Frames** (`SlideStudioFrames.swift`): outlines on the preview, a Frame
+  menu per block, backing, rule and ink controls, and "Not readable here;
+  Lamp is using …" from `verdicts`.
+- **Look** (`SlideStudioLook.swift`): type controls by role, and Deck's,
+  Inverted or Custom for a slide's theme.
+- No Studio file calls `contrast(`, `treatment(` or `plainLook(`, and a
+  source test holds it. Dragging frames stays deferred.
 
 ## Item 1 in detail
 

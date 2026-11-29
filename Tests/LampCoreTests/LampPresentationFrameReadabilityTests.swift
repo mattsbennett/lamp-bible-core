@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import LampCore
 
-/// A composed slide's frame's ink, backing and rule (record 0068): read
+/// A composed slide's frame's ink, backing and rule (record 0071): read
 /// leniently and written back whole, checked by the validator, and an ink
 /// its author names used only where it reads.
 struct LampPresentationFrameReadabilityTests {
