@@ -1365,7 +1365,10 @@ public struct LampPresentationSlideCanvas: View {
 
     /// How the picture behind the slide is shown: its focus and its tint.
     var backdropLook: LampPresentationAssetImageCache.BackdropLook {
-        .init(focus: plan.background?.focus, tint: plan.background?.tint, theme: style.theme)
+        // A clip streamed from YouTube or Vimeo plays untinted over the
+        // tinted poster.
+        let streams = plan.background?.clip.map { if case .file = $0.origin { false } else { true } } ?? false
+        return .init(focus: plan.background?.focus, tint: plan.background?.tint, theme: style.theme, movesTinted: !streams)
     }
 
     /// The picture behind the slide, in its tint.

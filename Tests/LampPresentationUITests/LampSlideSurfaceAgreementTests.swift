@@ -721,6 +721,69 @@ struct LampSlideSurfaceAgreementTests {
         #expect(judged.cover > 0 && judged.cover == none.cover, "\(judged.cover) \(none.cover)")
     }
 
+    /// `color` as Lamp's tint draws it in `theme`.
+    private static func tinted(
+        _ color: LampPresentationColor, _ tint: LampPresentationImageTint, theme: LampPresentationTheme
+    ) throws -> LampPresentationColor {
+        var pixels = [UInt8](repeating: 0, count: 16)
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let context = try #require(CGContext(
+            data: &pixels, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8, space: space,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        context.setFillColor(CGColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
+        let image = try #require(context.makeImage())
+        let drawn = try #require(LampPresentationTint.tinted(image, tint, theme: theme))
+        var out = [UInt8](repeating: 0, count: 16)
+        let reader = try #require(CGContext(
+            data: &out, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8, space: space,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        reader.draw(drawn, in: CGRect(x: 0, y: 0, width: 2, height: 2))
+        return .init(red: Double(out[0]) / 255, green: Double(out[1]) / 255, blue: Double(out[2]) / 255)
+    }
+
+    /// A tinted video's range is of its file untinted, and the tint moves a
+    /// saturated colour from the grey it measured (Codex): pure red, a mid
+    /// grey, desaturates near black in Parchment's duotone. So the words
+    /// read over the frame as the tint draws it.
+    @Test func aTintedVideosSaturatedFrameReads() throws {
+        let theme = LampPresentationTheme.parchment
+        let red = LampPresentationColor(red: 1, green: 0, blue: 0)
+        let frame = try Self.tinted(red, .duotone, theme: theme)
+        let light = try Self.tinted(.init(red: 1, green: 1, blue: 1), .duotone, theme: theme)
+        var still = LampPresentationBackdrop.uniform(light)
+        still.greyTint = try #require(.init(.duotone, theme: theme))
+        let range = try #require(LampPresentationVideoRange.measured(darkest: red.luminance, lightest: red.luminance, bytes: 1).greys)
+        let treatment = still.treatment(for: [CGRect(x: 0, y: 0, width: 1, height: 1)], theme: theme, tones: .range(range))
+        let ink = try #require(LampPresentationColor(hex: treatment.text))
+        let scrim = try #require(LampPresentationColor(hex: treatment.scrim))
+        let contrast = LampPresentationColor.contrast(ink, frame.under(scrim, opacity: treatment.drawnOpacity))
+        #expect(contrast >= LampPresentationBackdrop.targetContrast * (1 - Self.tolerance), "#\(frame.hex) at \(contrast)")
+    }
+
+    /// A clip streamed over a tinted picture plays untinted, so its words
+    /// are set to read over every grey as drawn, white among them (Codex).
+    @Test func aStreamedClipOverATintIsJudgedUntinted() throws {
+        let url = try Self.darkLoop()
+        defer { try? FileManager.default.removeItem(at: url) }
+        var picture = LampPresentationBlock(
+            id: "picture", kind: .image, assetPath: "Assets/p.png", altText: "P", placement: .background
+        )
+        picture.clip = .init(source: "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        picture.tint = .duotone
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
+            picture, .init(id: "title", kind: .title, text: "Grace", frame: "f"),
+        ], composition: .init(frames: [.init(name: "f", x: 0.3, y: 0.3, width: 0.4, height: 0.3, size: 44)]))
+        let report = try #require(Self.render(slide, picture: url).frames.first)
+        let treatment = try #require(report.treatment)
+        let ink = try #require(LampPresentationColor(hex: treatment.text))
+        let scrim = try #require(LampPresentationColor(hex: treatment.scrim))
+        let white = LampPresentationColor(red: 1, green: 1, blue: 1).under(scrim, opacity: report.cover)
+        #expect(LampPresentationColor.contrast(ink, white) >= LampPresentationBackdrop.targetContrast, "\(report.cover)")
+    }
+
     /// A video's greys are judged in its tint as Lamp's tint draws them.
     @Test func aVideosGreysAreTintedAsThePictureIs() throws {
         for tint in [LampPresentationImageTint.duotone, .muted] {

@@ -237,7 +237,8 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
     /// Row by row from the top left.
     public let cells: [Cell]
     /// How the picture's tint draws a grey, for the greys it may show
-    /// while it moves (`greys(in:)`); nil where it is untinted.
+    /// while it moves (`greys(in:)`); nil where it is untinted, or plays
+    /// untinted, as a streamed clip does.
     public var greyTint: GreyTint?
 
     /// How a picture's tint draws a grey (record 0072), as Lamp's tint
@@ -427,17 +428,19 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
     /// below its low to the step at or above its high. Snapped outward to
     /// the steps, a narrower range only ever drops a grey, never adds one
     /// between, so it never asks more cover than a wider.
+    ///
+    /// A range is read only for an untinted picture, and only from 0 to 1:
+    /// it is measured from the file as made, and a tint moves colours of one
+    /// grey apart (pure red, a mid grey, desaturates to a dark one), so a
+    /// tinted picture is judged against every grey its tint draws.
     public func greys(in tones: LampPresentationMovingTones) -> [Cell] {
         let steps = 18
-        let span: ClosedRange<Int> = switch tones {
-        case .any:
-            0...steps
-        case .range(let greys):
-            {
-                let low = min(max(Int((greys.lowerBound * Double(steps) + 1e-9).rounded(.down)), 0), steps)
-                let high = max(min(Int((greys.upperBound * Double(steps) - 1e-9).rounded(.up)), steps), low)
-                return low...high
-            }()
+        var span = 0...steps
+        if case .range(let greys) = tones, greyTint == nil,
+           (0...1).contains(greys.lowerBound), (0...1).contains(greys.upperBound) {
+            let low = Int((greys.lowerBound * Double(steps) + 1e-9).rounded(.down))
+            let high = max(Int((greys.upperBound * Double(steps) - 1e-9).rounded(.up)), low)
+            span = min(low, steps)...min(high, steps)
         }
         return span.map { step in
             let grey = Double(step) / Double(steps)

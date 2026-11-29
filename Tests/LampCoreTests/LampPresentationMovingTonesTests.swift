@@ -83,7 +83,11 @@ struct LampPresentationMovingTonesTests {
             let wider = backdrop.treatment(for: regions, theme: theme, tones: .range(wide))
             let narrower = backdrop.treatment(for: regions, theme: theme, tones: .range(narrow))
             #expect(narrower.drawnOpacity <= wider.drawnOpacity, "\(wide) then \(narrow)")
-            for (a, b) in zip(narrower.scrimOpacities, wider.scrimOpacities) { #expect(a <= b, "\(wide) then \(narrow)") }
+            // Block by block only in the same colours: a narrower range may
+            // let the other ink win, with its own spread of covers.
+            if narrower.text == wider.text, narrower.scrim == wider.scrim {
+                for (a, b) in zip(narrower.scrimOpacities, wider.scrimOpacities) { #expect(a <= b, "\(wide) then \(narrow)") }
+            }
             let ink = "#" + Self.color(&random).hex
             let scrim = "#" + Self.color(&random).hex
             let opacity = Double.random(in: 0...1, using: &random)
@@ -93,5 +97,13 @@ struct LampPresentationMovingTonesTests {
                 "\(ink) on \(scrim) at \(opacity): \(wide) then \(narrow)"
             )
         }
+    }
+
+    /// A range past 0 to 1, as a library caller may pass, is every grey,
+    /// not a trap.
+    @Test func aRangePastOneIsEveryGrey() {
+        let backdrop = LampPresentationBackdrop.uniform(.init(red: 0.3, green: 0.3, blue: 0.3))
+        #expect(backdrop.greys(in: .range(0...Double.infinity)) == Self.everyGrey)
+        #expect(backdrop.greys(in: .range(-2...0.5)) == Self.everyGrey)
     }
 }

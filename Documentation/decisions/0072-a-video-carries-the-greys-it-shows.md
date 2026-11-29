@@ -103,15 +103,20 @@ shows, measured, and the size of the file measured.**
   half a second; the widening step covers what was drawn near those
   measured, not what wasn't. `render_animation`, which draws every frame,
   misses nothing.
-- **A tint applies after the measure.** The range is of the file as made,
-  and its greys are judged as the picture's tint draws them (`GreyTint`: a
-  duotone's ramp from its dark end to its light, a muted picture's wash of
-  the ground), the same filter that draws the video. Every grey, where no
-  range is known, is tinted too, as the video shown is: a tinted video with
-  no range is judged against fewer and nearer greys than before.
-
-## Rejected
-
+- **A tinted picture sets its range aside.** The range is of the file as
+  made, and a tint moves colours of one grey apart: pure red measures a mid
+  grey and desaturates in a duotone to a dark one, where the words would
+  fall to about 3.4:1 (Codex). Measuring through the tint would mean a range
+  per tint and theme, so a tinted picture is judged against every grey as
+  its tint draws them (`GreyTint`: a duotone's ramp from its dark end to its
+  light, a muted picture's wash of the ground), the same filter that draws
+  the video. A clip streamed from YouTube or Vimeo plays untinted over its
+  tinted poster, so its greys are untinted (`BackdropLook.movesTinted`).
+- **Only from 0 to 1.** A range a caller passes past 0 to 1, or not finite,
+  is every grey, as no range is.
+- **Only the size is checked.** A file replaced by another of the same size
+  keeps a range not its own; the tools write a new range with every file
+  they make, and the deck's reference says to measure again on replacing one.
 - **A range per region or per frame:** the words' frames move with an
   arrangement Studio may change, and a per-frame record is the video again.
   The whole picture's range is one fact that holds for any arrangement.

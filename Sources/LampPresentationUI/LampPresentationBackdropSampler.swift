@@ -131,7 +131,8 @@ enum LampPresentationBackdropSampler {
         aspectRatio: LampPresentationAspectRatio,
         focus: LampPresentationFocus? = nil,
         tint: LampPresentationImageTint? = nil,
-        theme: LampPresentationTheme? = nil
+        theme: LampPresentationTheme? = nil,
+        movesTinted: Bool = true
     ) -> LampPresentationBackdrop? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(
@@ -146,8 +147,9 @@ enum LampPresentationBackdropSampler {
         else { return nil }
         let shown = theme.flatMap { LampPresentationTint.tinted(image, tint, theme: $0) } ?? image
         var read = backdrop(from: shown, aspectRatio: aspectRatio, focus: focus)
-        // The greys a video may show, drawn in the same tint (record 0072).
-        read?.greyTint = theme.flatMap { LampPresentationBackdrop.GreyTint(tint, theme: $0) }
+        // The greys a video may show, drawn in the same tint where it plays
+        // in it (record 0072); a streamed clip plays untinted.
+        read?.greyTint = movesTinted ? theme.flatMap { LampPresentationBackdrop.GreyTint(tint, theme: $0) } : nil
         return read
     }
 }

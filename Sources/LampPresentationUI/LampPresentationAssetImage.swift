@@ -117,6 +117,7 @@ enum LampPresentationAssetImageCache {
         let focus = look.focus.flatMap { $0.isValid ? $0 : nil }
             .map { "\(Int(($0.x * 1_000).rounded())),\(Int(($0.y * 1_000).rounded()))" } ?? "-"
         return "\(url.path)@\(modified)#\(aspectRatio.rawValue)#\(focus)#\(LampPresentationTint.key(look.tint, theme: look.theme))"
+            + (look.movesTinted ? "" : "#moves-untinted")
     }
 
     /// How a picture behind a slide is shown: where its crop sits, and how it
@@ -125,6 +126,9 @@ enum LampPresentationAssetImageCache {
         var focus: LampPresentationFocus?
         var tint: LampPresentationImageTint?
         var theme: LampPresentationTheme
+        /// Whether what it shows while it moves is drawn in the tint too: a
+        /// streamed clip is not (record 0072).
+        var movesTinted = true
     }
 
     /// How words in `regions` are set over the picture at `url`, remembered.
@@ -194,7 +198,8 @@ enum LampPresentationAssetImageCache {
             aspectRatio: aspectRatio,
             focus: look.focus,
             tint: look.tint,
-            theme: look.theme
+            theme: look.theme,
+            movesTinted: look.movesTinted
         ) else { return nil }
         backdrops.setObject(BackdropBox(backdrop), forKey: key)
         return backdrop
