@@ -160,6 +160,17 @@ by its layout keeps its bands, unchanged.
   ink's. It stays: judging every step would mean judging each subset of the
   slide's parts, the cost rises with them, and Lamp's own themes pair a
   light ink with a dark ground, where a cover only ever helps.
+- **Left, an edge (Codex): a fallback ink ranked before its blocks join a
+  band.** Where the asked ink is turned down, Lamp's own are ranked by each
+  block's least cover, not at the strength of the band the blocks are then
+  joined into. A mid-grey such as `#767676`, ranked first where a block
+  needs little cover, can fall to about 1.5:1 once that block joins a 64%
+  band laid for a brighter neighbour. It takes such a grey among the
+  theme's inks, a laid-out slide whose blocks' needs differ enough to merge
+  into a stronger band, and a picture the band pulls toward the grey. It
+  stays for the reason the edge above does: Lamp's themes pair a light ink
+  with a dark ground, where a stronger band only helps, and ranking at the
+  joined band means solving the bands before the ink they are solved for.
 - **The full surface model waits** (a core surface of ordered, composited
   layers that the canvas draws as they are): until a second mark needs
   layers composited, as overlapping frames would, or the plan's item 8

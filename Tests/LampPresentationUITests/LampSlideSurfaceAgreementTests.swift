@@ -567,6 +567,44 @@ struct LampSlideSurfaceAgreementTests {
         #expect(drawn.frames.contains { $0.treatment == chosen }, "\(chosen.drawnOpacity)")
     }
 
+    /// A credit settled on a frame's plate has its emphasis judged there
+    /// too (Codex): gold read over black is lost on a white plate.
+    @Test func aCreditsHighlightIsJudgedOnThePlateItSettlesOn() throws {
+        // Black, so the credit's own treatment keeps its gold.
+        let url = try Self.picture(from: 0, 0) { context, rect in
+            context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+            context.fill(rect)
+        }
+        defer { try? FileManager.default.removeItem(at: url) }
+        var slide = Self.creditSlide(plate: .init(form: "plate", fit: "frame", color: "#FFFFFF", opacity: 0.9))
+        slide.blocks[2].emphasis = [.init(text: "test pattern", highlight: "gold")]
+        let (pixels, marks, _) = try Self.render(slide, picture: url)
+        let gold = try #require(marks.first { $0.kind == .highlight && $0.frame == nil })
+        let drawn = try #require(Self.drawnUnder(gold, in: pixels))
+        #expect(drawn.contrast >= LampPresentationBackdrop.accentContrast * (1 - Self.tolerance), "\(drawn)")
+    }
+
+    /// A rounded plate's corner is cut away, so a credit standing in it is
+    /// partly on bare picture and keeps its own cover (Codex): the plate's
+    /// corner, ten points past the credit's, rounds 48 inward.
+    @Test func aCreditInARoundedCornerKeepsItsCover() throws {
+        let url = try Self.picture(from: 1_600, 900) { _, _ in }
+        defer { try? FileManager.default.removeItem(at: url) }
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
+            .init(id: "picture", kind: .image, assetPath: "Assets/p.png", altText: "P", placement: .background),
+            .init(id: "title", kind: .title, text: "Grace", frame: "low"),
+            .init(id: "credit", kind: .caption, text: "Photo: a test pattern of the agreement test"),
+        ], composition: .init(frames: [
+            .init(name: "low", x: 0.35, y: 0.62, width: 0.63125, height: 0.362222, size: 28,
+                  backing: .init(form: "plate", fit: "frame", padding: 48, radius: 48, color: "#111827", opacity: 0.85)),
+        ]))
+        let (_, marks, _) = try Self.render(slide, picture: url)
+        let credit = try #require(marks.first { $0.kind == .credit })
+        #expect(credit.rect.maxX > 1_555 && credit.rect.maxY > 869, "\(credit.rect)")
+        // Under its own cover, laid over the plate and alone on the corner.
+        #expect(credit.surfaces.count == 2 && credit.surfaces.contains { !$0.below.isEmpty }, "\(credit.surfaces.count)")
+    }
+
     /// A frame filling the slide's foot with `plate`, its words at its top
     /// over the white, and the credit of the picture behind under it.
     private static func creditSlide(plate: LampPresentationFrameBacking) -> LampPresentationSlide {

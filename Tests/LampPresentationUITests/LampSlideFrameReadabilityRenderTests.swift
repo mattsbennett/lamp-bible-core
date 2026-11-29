@@ -499,6 +499,26 @@ struct LampSlideFrameReadabilityRenderTests {
         #expect(reports.first { $0.name == "b" }?.cover == 1)
     }
 
+    /// A shade whose words are all to come lays no cover yet, so the
+    /// slide's treatment is the shown frame's, not its (Codex).
+    @Test func aShadeNotYetShownIsNotTheSlidesTreatment() throws {
+        let url = try halves()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
+            Self.picture,
+            .init(kind: .body, text: "First, over the dark.", frame: "a"),
+            .init(kind: .body, text: "Then, over the light.", frame: "b"),
+        ], reveal: .stepwise, composition: .init(frames: [
+            .init(name: "a", x: 0.06, y: 0.3, width: 0.35, height: 0.3, size: 40),
+            .init(name: "b", x: 0.59, y: 0.3, width: 0.35, height: 0.3, size: 40, backing: .init(form: "shade")),
+        ]))
+        var reports: [LampPresentationFrameTreatment] = []
+        var slideWide: LampPresentationBackdrop.Treatment?
+        _ = try render(slide, picture: url, step: 0, frames: { reports = $0 }, backdrop: { slideWide = $0 })
+        let shown = try #require(reports.first { $0.name == "a" })
+        #expect(try #require(slideWide) == shown.treatment)
+    }
+
     /// A frame naming an ink Lamp can't read takes the slide's own; the
     /// report says it was the slide's that was turned down (record 0071).
     @Test func anUnknownInkReportsTheSlidesInheritedInk() throws {

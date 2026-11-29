@@ -31,6 +31,8 @@ extension LampPresentationSlideCanvas {
         /// Every mark of these words, judged (`judge`), for the agreement
         /// test; the rule's always, the words' only when it asks.
         var marks: [LampSlideMark] = []
+        /// Whether any of these words are on the slide yet.
+        var isShown = true
     }
 
     /// What lies behind a frame's words, on the page.
@@ -56,6 +58,18 @@ extension LampPresentationSlideCanvas {
             guard let clip else { return rect }
             let kept = rect.intersection(clip)
             return kept.isNull ? .zero : kept
+        }
+
+        /// Whether `inner` lies wholly where it covers at full strength,
+        /// its rounded corners kept: a corner's cut leaves bare picture.
+        func holds(_ inner: CGRect) -> Bool {
+            guard covered.insetBy(dx: -0.5, dy: -0.5).contains(inner) else { return false }
+            guard radius > 0 else { return true }
+            let shape = Path(roundedRect: rect.insetBy(dx: -0.5, dy: -0.5), cornerRadius: radius, style: .continuous)
+            return [
+                CGPoint(x: inner.minX, y: inner.minY), CGPoint(x: inner.maxX, y: inner.minY),
+                CGPoint(x: inner.minX, y: inner.maxY), CGPoint(x: inner.maxX, y: inner.maxY),
+            ].allSatisfy { shape.contains($0) }
         }
     }
 
@@ -131,7 +145,7 @@ extension LampPresentationSlideCanvas {
         // the slide where one treatment is asked for.
         // Only words on the slide by now: a frame whose parts are all to come
         // draws no cover yet.
-        let worst = looks.filter { $0.cover?.isShown != false }.compactMap(\.treatment).max { a, b in
+        let worst = looks.filter(\.isShown).compactMap(\.treatment).max { a, b in
             a.drawnOpacity != b.drawnOpacity ? a.drawnOpacity < b.drawnOpacity : a.drawnContrast > b.drawnContrast
         }
         if let worst {
@@ -187,10 +201,12 @@ extension LampPresentationSlideCanvas {
         let accented = Set(bounds.filter(\.accented).compactMap(\.blockID))
         var looks = composed.frames.compactMap { placed -> FrameLook? in
             guard let mine = parts[placed.id], !mine.isEmpty else { return nil }
-            return look(
+            var look = look(
                 name: placed.id, frame: placed.frame, parts: mine, frameRect: frameRects[placed.id],
                 in: proxy.size, unit: unit, backdrop: backdrop, accented: accented
             )
+            look.isShown = mine.contains(where: \.isShown)
+            return look
         }
         if !credit.isEmpty {
             var creditLook = look(
@@ -198,6 +214,7 @@ extension LampPresentationSlideCanvas {
                 accented: accented
             )
             creditLook = underFrames(creditLook, parts: credit, frames: looks, in: proxy.size, backdrop: backdrop)
+            creditLook.isShown = credit.contains(where: \.isShown)
             looks.append(creditLook)
         }
         return looks
@@ -215,7 +232,7 @@ extension LampPresentationSlideCanvas {
         let under = frames.compactMap(\.cover).filter { $0.isShown && $0.strength > 0 && $0.covered.intersects(rect) }
         guard !under.isEmpty else { return credit }
         let regions = sampled([Self.fraction(rect, of: size)], over: backdrop, in: size)
-        let held = under.contains { $0.covered.insetBy(dx: -0.5, dy: -0.5).contains(rect) }
+        let held = under.contains { $0.holds(rect) }
         let picture = LampPresentationAssetImageCache.backdrop(at: backdrop, aspectRatio: style.aspectRatio, look: backdropLook)
         let candidates = [treatment.text, readingTheme.foregroundColor, readingTheme.backgroundColor]
         func settle(_ surfaces: [LampSlideSurface]) -> LampSlideMark {
@@ -225,6 +242,29 @@ extension LampPresentationSlideCanvas {
             )
         }
         var look = credit
+        // Its emphasis, judged again on what now lies under it, else in its
+        // settled colour: a highlight read on its own cover may not read on
+        // the frame's.
+        func emphasise(on surfaces: [LampSlideSurface], text: String) {
+            func best(_ kind: LampSlideMark.Kind, _ hex: String, blockID: String?, rect: CGRect, isShown: Bool) -> LampSlideMark {
+                judge(
+                    kind, frame: nil, blockID: blockID, rect: rect, on: surfaces, candidates: [hex, text],
+                    target: LampPresentationBackdrop.accentContrast, isShown: isShown, picture: picture
+                )
+            }
+            let whole = (blockID: parts.first?.blockID, rect: rect, isShown: parts.contains(where: \.isShown))
+            if let ink = Color(lampDeckHex: best(.accent, treatment.accent, blockID: whole.blockID, rect: whole.rect, isShown: whole.isShown).ink) {
+                look.ink?.accent = ink
+            }
+            for (name, hex) in treatment.highlights {
+                let judged = best(.highlight, hex, blockID: whole.blockID, rect: whole.rect, isShown: whole.isShown)
+                look.ink?.highlights[name] = Color(lampDeckHex: judged.ink)
+            }
+            look.marks = look.marks.map { mark in
+                guard mark.kind == .accent || mark.kind == .highlight else { return mark }
+                return best(mark.kind, mark.ink, blockID: mark.blockID, rect: mark.rect, isShown: mark.isShown)
+            }
+        }
         // Held within the frame's cover, and reading on it alone: the
         // credit lays no cover of its own over the frame's, and with none
         // drawn its treatment stands for nothing on the slide.
@@ -234,6 +274,7 @@ extension LampPresentationSlideCanvas {
             look.cover = nil
             look.treatment = nil
             look.marks = look.marks.filter { $0.kind != .credit } + [alone]
+            emphasise(on: alone.surfaces, text: alone.ink)
             return look
         }
         // Else its own cover stays, laid over the frame's where they meet
@@ -246,6 +287,7 @@ extension LampPresentationSlideCanvas {
         let judged = settle(surfaces)
         look.ink?.text = Color(lampDeckHex: judged.ink) ?? foreground
         look.marks = look.marks.filter { $0.kind != .credit } + [judged]
+        emphasise(on: surfaces, text: judged.ink)
         return look
     }
 
