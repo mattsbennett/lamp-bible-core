@@ -113,12 +113,14 @@ extension LampPresentationBlock {
 
     /// What this picture may show while it moves, as its measured range
     /// says, nil where it doesn't move. Its range counts where it is
-    /// readable and the file it plays is a file; a streamed clip shows
+    /// readable, with the size of the file measured, and the file it plays
+    /// is a file; a streamed clip shows
     /// anything. Whether the file is still the one measured is
     /// `movingTones(fileBytes:)`.
     public var movingTones: LampPresentationMovingTones? {
         guard video != nil || clip != nil else { return nil }
-        guard movingFile != nil, let greys = videoRange?.greys else { return .any }
+        guard movingFile != nil, let greys = videoRange?.greys,
+              let bytes = videoRange?.bytes, bytes >= 0 else { return .any }
         return .range(greys)
     }
 
@@ -127,7 +129,8 @@ extension LampPresentationBlock {
     /// the same.
     public func movingTones(fileBytes: Int64?) -> LampPresentationMovingTones? {
         guard let tones = movingTones else { return nil }
-        guard let fileBytes, fileBytes == videoRange?.bytes else { return .any }
+        guard case .range = tones, let fileBytes, let measured = videoRange?.bytes, fileBytes == measured
+        else { return .any }
         return tones
     }
 }

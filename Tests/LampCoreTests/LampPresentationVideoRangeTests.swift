@@ -47,6 +47,14 @@ struct LampPresentationVideoRangeTests {
         // A file of another size, or one not known, isn't the one measured.
         #expect(loop.movingTones(fileBytes: 101) == .any)
         #expect(loop.movingTones(fileBytes: nil) == .any)
+        // A range without the size of the file it was measured from, or with
+        // one no file has, is not trusted, with or without the file's size.
+        for bytes in [nil, -1] as [Int64?] {
+            var unsized = loop
+            unsized.videoRange = .init(low: 0.2, high: 0.6, bytes: bytes)
+            #expect(unsized.movingTones == .any, "\(String(describing: bytes))")
+            #expect(unsized.movingTones(fileBytes: bytes ?? 100) == .any, "\(String(describing: bytes))")
+        }
         loop.videoRange = nil
         #expect(loop.movingTones == .any)
         let file = LampPresentationBlock(kind: .image, assetPath: "Assets/s.jpg", clip: .init(source: "Assets/clip.mp4"), videoRange: range)

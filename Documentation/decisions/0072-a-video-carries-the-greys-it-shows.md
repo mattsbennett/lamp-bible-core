@@ -35,10 +35,15 @@ shows, measured, and the size of the file measured.**
   behind words softened and in cells, and a slide may show a small part of
   it, cropped to the slide's shape and closed in by a drift; the smaller the
   part, the less a spot in it is smoothed away. So the range is not read
-  through the backdrop sampler: each frame's darkest and lightest pixels are
-  kept (`LampPresentationToneMeter`), which bound what any crop reads, since
-  softening and cells only average them. An average of two hues can be a
-  little darker than either, less than the step below.
+  through the backdrop sampler, but from every pixel of every frame, at the
+  video's own size (`LampPresentationToneMeter`). Softening and cells mix
+  pixels in sRGB as written, not in light, so a mix is never lighter than
+  its lightest pixel, which is the top; but it can be darker than every
+  pixel (red `#FF0000` and green `#009400`, each a mid grey, mix half and
+  half to 0.34). So the floor is the darkest any mix of the colours seen
+  could be, bounded from below: luminance is convex in written sRGB, and
+  Frank and Wolfe's method finds, from the colours alone, a bound beneath
+  every mix of them.
   `low` and `high` are grey levels, as sRGB writes a grey, widened by one of
   the eighteen steps Lamp judges an unknown video in, so a frame between
   those measured, or one encoded a little apart from what was drawn, still

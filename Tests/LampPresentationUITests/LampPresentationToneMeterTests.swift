@@ -92,4 +92,44 @@ struct LampPresentationToneMeterTests {
         #expect(darkest < 0.2 && lightest > 0.8)
         #expect(greys.contains(darkest) && greys.contains(lightest), "\(greys) against \(darkest)...\(lightest)")
     }
+
+    /// Red and green, each about a mid grey, mix where the canvas softens
+    /// them to a darker grey than either, since it mixes sRGB as written:
+    /// the floor holds that mix, and what every crop reads.
+    @Test func theFloorHoldsADarkerMixOfTwoHues() throws {
+        let width = 960, height = 540
+        let context = try #require(CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        // Stripes of #FF0000 and #009400, eight pixels each.
+        for stripe in 0..<(width / 8) {
+            context.setFillColor(stripe % 2 == 0
+                ? CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
+                : CGColor(srgbRed: 0, green: 0x94 / 255.0, blue: 0, alpha: 1))
+            context.fill(CGRect(x: stripe * 8, y: 0, width: 8, height: height))
+        }
+        let frame = try #require(context.makeImage())
+        var meter = LampPresentationToneMeter()
+        meter.add(frame)
+        let greys = try #require(meter.range(bytes: 1)?.greys)
+        func grey(_ colour: LampPresentationColor) -> Double { LampPresentationVideoRange.grey(ofLuminance: colour.luminance) }
+        let red = LampPresentationColor(red: 1, green: 0, blue: 0)
+        let green = LampPresentationColor(red: 0, green: 0x94 / 255.0, blue: 0)
+        // Each alone a mid grey, and their halves mixed darker by far.
+        #expect(abs(grey(red) - 0.5) < 0.02 && abs(grey(green) - 0.5) < 0.02)
+        let darkestMix = (0...100).map { Double($0) / 100 }
+            .map { grey(LampPresentationColor(red: $0, green: (1 - $0) * 0x94 / 255.0, blue: 0)) }.min()!
+        #expect(darkestMix < 0.36)
+        #expect(greys.lowerBound <= darkestMix - 1.0 / 18 + 0.002, "\(greys) against a mix of \(darkestMix)")
+        // And no lower than it need be: the mix, a step down.
+        #expect(greys.lowerBound >= darkestMix - 1.0 / 18 - 0.01)
+        // Every crop the canvas reads of it lies inside.
+        for ratio in [LampPresentationAspectRatio.widescreen, .standard] {
+            let backdrop = try #require(LampPresentationBackdropSampler.backdrop(from: frame, aspectRatio: ratio))
+            for cell in backdrop.cells {
+                #expect(greys.contains(grey(cell.darkest)) && greys.contains(grey(cell.lightest)))
+            }
+        }
+    }
 }
