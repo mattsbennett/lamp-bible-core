@@ -129,19 +129,31 @@ opinions. For each, decide and say which:
 - **Real but misdiagnosed** — fix the actual cause, and say so.
 - **Not a defect** — say why, in the record if someone will raise it again.
 
-Then review again, against the **pre-change base**: re-running `--commit` on
-the original sha misses the fixes, and `--uncommitted` misses the original
-change.
+**Then decide whether the change needs another round.** Run the checks
+either way. A fix is not by itself a reason to review again: the round has
+already read the diff, and a cheap fix with a test that bites is checked by
+the suite.
 
-**Keep going round until a completed review of the final diff leaves no
-unresolved P0 or P1, and what remains is only rare, low-impact edge cases**:
-input or state that real use seldom reaches, where the failure costs little.
-A P2 that ordinary use hits is not an edge case, and neither is a rare one
-that loses data or corrupts state. Fix those and review again. Fix the cheap
-edge cases too. For each one left, write down its trigger, its impact and why
-it stays, in the plan or the record, so leaving it is a decision, not an
-oversight. The checks must pass after the last fix. A review that failed or
-was cut short is an outstanding review, not a pass.
+- **Review again** when this round's fixes resolved:
+  - a P0 or P1 (one dispositioned as unreachable doesn't count);
+  - a P2 that ordinary use hits;
+  - a rare finding that loses data or corrupts state;
+  - a change to a shape, or to code another caller relies on, such as a
+    shared helper or a projection two kinds use. A fix there can break what
+    the round never looked at.
+- **Otherwise the loop is closed** once the checks pass after the last fix.
+  That is when the round found no unresolved P0 or P1, and what it found is
+  only rare, low-impact edge cases: input or state that real use seldom
+  reaches, where the failure costs little. Fix the cheap ones. For each one
+  left, write down its trigger, its impact and why it stays, in the plan or
+  the record, so leaving it is a decision, not an oversight. Don't start
+  another round because the fixes changed the diff: it only finds the next
+  edge case, at half an hour a round.
+
+When you do review again, review against the **pre-change base**. Re-running
+`--commit` on the original sha misses the fixes, and `--uncommitted` misses
+the original change. A review that failed or was cut short is an outstanding
+review, not a pass.
 
 The P-levels are Codex's: it tags each finding P0 (drop everything) through
 P3 (nice to have). Take the tag as its opinion, not the rule, and judge reach
