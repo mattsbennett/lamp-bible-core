@@ -1,4 +1,4 @@
-# 0082. Studio offers a picture only the choices that keep what the slide draws
+# 0084. Studio offers a picture only the choices that keep what the slide draws
 
 Status: Accepted, 2026-11-29. Built (`lamp-bible-macos`:
 `SlideStudioPictureChoices`, its `lost(from:to:)`, `offers(for:on:)`,

@@ -103,7 +103,7 @@ its words, since that is what the layout's picture beside the words is.
   picture, so Studio places a new picture by core: beside the words of an
   arranged slide that holds one, taking a held still's place as on a laid
   out slide, and never a movie there, which a frame doesn't play. What
-  Studio offers a picture otherwise, a held still among them, is 0082's:
+  Studio offers a picture otherwise, a held still among them, is 0084's:
   only the choices whose slide loses nothing it draws.
 - **Missing files.** A held picture's missing file is a problem of the
   slide's in `render_deck`'s notes and in both validators, said to be drawn

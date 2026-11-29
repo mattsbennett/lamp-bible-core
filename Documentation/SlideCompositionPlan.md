@@ -214,7 +214,7 @@ already decodes `frame` and only the validator refused it on a non-word.
      controls copied core's rules one at a time. Now a choice on a
      picture's row is offered only where the slide it makes loses nothing
      drawn, imports are judged the same way when they finish, and what
-     isn't drawn is said from the slide in core's words (record 0082).
+     isn't drawn is said from the slide in core's words (record 0084).
   2. **A chart in a frame,** on a solid plate filling it, in the frame's
      ink, its marks judged; its own record. Enables Add Chart on an
      arranged slide.
