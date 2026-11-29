@@ -285,4 +285,16 @@ struct LampPresentationFrameReadabilityTests {
         #expect(!paths.contains("slides[0].composition.frames[2].backing"))
         #expect(!paths.contains("slides[0].composition.frames[1].backing"))
     }
+
+    /// An ink the theme has nothing better than is kept, not called
+    /// replaced, though it falls short of the target.
+    @Test func anInkKeptBecauseNothingReadsBetterIsNotOverruled() throws {
+        let theme = LampPresentationTheme.lampDark
+        let frame = LampPresentationFrame(name: "f", ink: theme.foregroundColor)
+        let look = try #require(frame.plainLook(on: "#777777", theme: theme))
+        #expect(look.ink?.text == theme.foregroundColor && !look.inkOverruled)
+        // One that is replaced is said to be.
+        let faint = try #require(LampPresentationFrame(name: "f", ink: "#2A3040").plainLook(on: theme.backgroundColor, theme: theme))
+        #expect(faint.inkOverruled)
+    }
 }

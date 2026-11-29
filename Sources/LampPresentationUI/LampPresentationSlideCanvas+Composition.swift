@@ -29,7 +29,7 @@ extension LampPresentationSlideCanvas {
                        let frameWidth = placed.frame.width, let frameHeight = placed.frame.height {
                         // A shade's or a plate's padding lies inside the
                         // frame, so the backing stays within it (record 0064).
-                        let inset = CGFloat(placed.frame.wordsInset) * unit
+                        let inset = CGFloat(placed.frame.wordsInset(onGrid: Double(width / unit))) * unit
                         let inner = (
                             width: max(frameWidth * width - 2 * inset, unit),
                             height: max(frameHeight * height - 2 * inset, unit)
@@ -291,7 +291,7 @@ extension LampPresentationSlideCanvas {
             guard !placed.blocks.isEmpty else { return nil }
             let measured = probes.filter { $0.name == placed.id }
             guard !measured.isEmpty else { return nil }
-            let across = Double(slideWidth) * (placed.frame.width ?? 0) - 2 * placed.frame.wordsInset
+            let across = Double(slideWidth) * (placed.frame.width ?? 0) - 2 * placed.frame.wordsInset(onGrid: Double(slideWidth))
             if let fitting = measured.filter(\.fits).map(\.size).max(),
                widestWord(of: placed, at: fitting, theme: theme, unit: unit) <= across {
                 return .init(name: placed.id, size: fitting, overflows: false)

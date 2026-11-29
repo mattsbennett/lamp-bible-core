@@ -34,7 +34,9 @@ by its layout keeps its bands, unchanged.
   not across the slide, and is cut at the frame's edge, so one frame's
   backing never lies under another frame's words. A shade's or a plate's
   words stand in from the frame by the padding (`wordsInset`), so the
-  padding lies inside it. A shade fades out over 24 units past the padding;
+  padding lies inside it, held to what leaves the words a unit of room
+  (`wordsInset(onGrid:)`), so a frame too small for its padding is still
+  the frame declared. A shade fades out over 24 units past the padding;
   a plate's edge is sharp. The radius is held within the padding, so a
   rounded corner never cuts away the cover under the words.
 - **A `backing` the agent may ask for, never less than reading needs.**
@@ -90,8 +92,12 @@ by its layout keeps its bands, unchanged.
   form, the contrast at that cover, the ink asked for, and which of the ink
   and the backing colour was overruled), and names only what was: "Frame
   'x' asked for ink #…, which doesn't read here, so Lamp used #…", or the
-  same of its backing, or of both. Its slide-wide `background` is the frame
-  covered most as drawn.
+  same of its backing, or of both. An ink kept because the theme has none
+  that reads better is not called replaced: the note says it falls short.
+  Its slide-wide `background` is the frame covered most as drawn.
+- **A frame's treatment is remembered by its whole request,** its form and
+  floor with its colours, since they set the cover the words are checked
+  at.
 
 ## What follows
 

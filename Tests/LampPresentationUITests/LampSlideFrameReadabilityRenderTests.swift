@@ -402,4 +402,46 @@ struct LampSlideFrameReadabilityRenderTests {
         #expect(left.cover == 0.5)
         #expect(left.contrast == measured.drawnContrast && left.contrast < measured.contrast)
     }
+
+    /// Two frames alike but for their backing's floor each draw their own:
+    /// the remembered treatment is keyed on the whole request.
+    @Test func framesDifferingOnlyInTheirFloorAreNotConfused() throws {
+        let url = try halves()
+        defer { try? FileManager.default.removeItem(at: url) }
+        func slide(_ floor: Double) -> LampPresentationSlide {
+            LampPresentationSlide(layout: .titleAndBody, blocks: [
+                Self.picture,
+                .init(kind: .title, text: "Darkness", frame: "left"),
+            ], composition: .init(frames: [
+                .init(name: "left", x: 0.06, y: 0.3, width: 0.35, height: 0.3, size: 48,
+                      backing: .init(form: "shade", opacity: floor)),
+            ]))
+        }
+        for floor in [0.3, 0.8] {
+            var reports: [LampPresentationFrameTreatment] = []
+            _ = try render(slide(floor), picture: url) { reports = $0 }
+            #expect(reports.first?.cover == floor)
+        }
+    }
+
+    /// A frame too small for its padding holds the padding to the room it
+    /// has, so its plate stays within the frame as declared, never reaching
+    /// into the slide below it.
+    @Test func aFrameTooSmallForItsPaddingKeepsItsPlateWithinIt() throws {
+        let url = try grey()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let plate = "#3355AA"
+        // 100 design units high, with 64 of padding asked on each side.
+        let frame = CGRect(x: 0.2, y: 0.3, width: 0.5, height: 100.0 / 900)
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
+            Self.picture,
+            .init(kind: .body, text: "Grace", frame: "f"),
+        ], composition: .init(frames: [
+            .init(name: "f", x: frame.minX, y: frame.minY, width: frame.width, height: frame.height, size: 20,
+                  backing: .init(form: "plate", fit: "frame", padding: 64, color: plate)),
+        ]))
+        let bounds = try #require(try render(slide, picture: url).bounds(of: plate))
+        #expect(bounds.minY >= frame.minY * 900 - 1 && bounds.maxY <= frame.maxY * 900 + 1, "\(bounds)")
+        #expect(bounds.minX >= frame.minX * 1_600 - 1 && bounds.maxX <= frame.maxX * 1_600 + 1, "\(bounds)")
+    }
 }

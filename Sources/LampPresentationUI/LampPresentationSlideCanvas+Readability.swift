@@ -137,8 +137,12 @@ extension LampPresentationSlideCanvas {
         var parts: [String: [(rect: CGRect, isShown: Bool)]] = [:]
         var credit: [(rect: CGRect, isShown: Bool)] = []
         var frameRects: [String: CGRect] = [:]
+        // The inset as the page held it, so the words' place with it around
+        // them is the frame as declared.
+        let grid = style.aspectRatio == .widescreen ? 1_600.0 : 1_200.0
         let insets = Dictionary(
-            composed.frames.map { ($0.id, CGFloat($0.frame.wordsInset) * unit) }, uniquingKeysWith: { first, _ in first }
+            composed.frames.map { ($0.id, CGFloat($0.frame.wordsInset(onGrid: grid)) * unit) },
+            uniquingKeysWith: { first, _ in first }
         )
         for bound in bounds {
             var rect = proxy[bound.anchor]

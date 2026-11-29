@@ -161,7 +161,11 @@ enum LampPresentationAssetImageCache {
             places.joined(separator: ";"),
             "\(moments)",
             "\(overAnything)",
-            preferred.map { "\($0.ink ?? "-"),\($0.scrim ?? "-"),\($0.solid)" } ?? "-",
+            // The whole request: its form and floor set the cover the words
+            // are checked at, so two frames that differ only in them differ.
+            preferred.map {
+                "\($0.ink ?? "-"),\($0.scrim ?? "-"),\($0.form.rawValue),\($0.floor.map { String($0.bitPattern) } ?? "-")"
+            } ?? "-",
         ].joined(separator: "|") as NSString
         if let cached = treatments.object(forKey: key) { return cached.treatment }
         guard let backdrop = backdrop(at: url, aspectRatio: aspectRatio, look: look) else { return nil }

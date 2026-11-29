@@ -237,6 +237,16 @@ extension LampPresentationFrame {
         return backing.drawnPadding
     }
 
+    /// `wordsInset` as the frame can hold it on a slide `gridWidth` design
+    /// units wide and 900 high: no more than leaves a unit of room for its
+    /// words across and down, so the words with their padding never run
+    /// past the frame as it was declared.
+    public func wordsInset(onGrid gridWidth: Double) -> Double {
+        let across = (width ?? 0) * gridWidth
+        let down = (height ?? 0) * 900
+        return max(0, min(wordsInset, (across - 1) / 2, (down - 1) / 2))
+    }
+
     /// The frame's words' colours on a plain `ground`, where nothing lies
     /// behind them to measure: the ink the author names where it reaches
     /// 4.5:1 on it, else the theme's that reads (`LampPresentationTheme
@@ -302,7 +312,7 @@ extension LampPresentationFrame {
             }
             return .init(
                 ink: chosen.ink, plate: nil, plateOpacity: 0, reading: ground,
-                inkOverruled: !chosen.usedPreferred, colorOverruled: false
+                inkOverruled: Self.replaced(named, by: chosen.ink.text), colorOverruled: false
             )
         }
         let least = backing?.drawnOpacity ?? 1
@@ -324,7 +334,7 @@ extension LampPresentationFrame {
             if let lamp = theme.ink(on: reading(at: opacity)), lamp.contrast >= target {
                 return .init(
                     ink: lamp, plate: plate, plateOpacity: opacity, reading: reading(at: opacity),
-                    inkOverruled: named != nil, colorOverruled: false
+                    inkOverruled: Self.replaced(named, by: lamp.text), colorOverruled: false
                 )
             }
         }
@@ -335,8 +345,16 @@ extension LampPresentationFrame {
         let chosen = ink(on: best, theme: theme)
         return .init(
             ink: chosen?.ink ?? theme.ink(on: best), plate: best, plateOpacity: 1, reading: best,
-            inkOverruled: named != nil && chosen?.usedPreferred != true,
+            inkOverruled: Self.replaced(named, by: chosen?.ink.text ?? theme.ink(on: best)?.text),
             colorOverruled: true
         )
+    }
+
+    /// Whether an ink the frame named was replaced by another: an ink kept
+    /// because the theme has none that reads better is not.
+    static func replaced(_ named: String?, by drawn: String?) -> Bool {
+        guard let named else { return false }
+        guard let drawn else { return true }
+        return !LampPresentationBackdrop.sameHex(named, drawn)
     }
 }
