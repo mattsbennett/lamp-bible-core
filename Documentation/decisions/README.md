@@ -73,3 +73,6 @@ step 6 (M1), and 0082 the Mac commentary pane's rows (M2's first part).
 0081 (a scratch copy sits in a folder made for it) is a sync fix of
 2026-11-29, out of no plan: the phone's launch sweep could take a scratch copy
 that kept an old file's date.
+0083 (Launch asks to stop a writing's chat) is an owner request of
+2026-11-29, out of no plan: Launch in Terminal mode did nothing while a chat
+was replying in the writing.
