@@ -330,7 +330,7 @@ public struct LampSyncBundlePass {
         // to it, so this is what it actually holds.
         let gathered = try await gathering()
 
-        func folded(_ path: String) -> String { path.precomposedStringWithCanonicalMapping.lowercased() }
+        func folded(_ path: String) -> String { Self.folded(path) }
         // A refusal has to be known before the listing, which asks the
         // server for a revision it was not given — on a folder store that is
         // a read of the body, and a read that fails takes the pass with it,
@@ -611,6 +611,11 @@ public struct LampSyncBundlePass {
             toPublish[path] = .ifRevision(fetchedRevisions[path] ?? revision)
         }
         var written: [String: (revision: String?, previous: String?)] = [:]
+        // Pictures found already on the server, the same as this client's,
+        // that the bundle did not name: named at the update, each only if the
+        // bundle it then merges into names no spelling of it
+        // (`recoversMembership`).
+        var recovered: [String: String?] = [:]
         // Media first, then everything else, each in path order. A writing
         // must never land on another device before the picture it names, and
         // a book before its plates. The alphabet doesn't promise it: since
@@ -784,7 +789,8 @@ public struct LampSyncBundlePass {
                     // same write every time and is refused every time — which
                     // is what two deck images did, on every pass, for ever.
                     try await settleExistingMedia(
-                        at: path, ours: digest, records: &records, outcome: &outcome
+                        at: path, ours: digest, manifest: manifest,
+                        records: &records, written: written.keys, recovered: &recovered, outcome: &outcome
                     )
                 case .refused:
                     // Another device wrote first; the next pass plans again
@@ -831,7 +837,7 @@ public struct LampSyncBundlePass {
             }
             do {
                 snapshot = try await update(
-                    adopt: adopt, tombstone: tombstone, written: written, listing: listing,
+                    adopt: adopt, tombstone: tombstone, written: written, recovered: recovered, listing: listing,
                     supersede: plan.supersede,
                     time: time, mergingVersion: mergingVersion, patience: patience,
                     attempts: attempts, contributing: contributing
@@ -947,6 +953,7 @@ public struct LampSyncBundlePass {
         adopt: [String: String],
         tombstone: [String: Int64],
         written: [String: (revision: String?, previous: String?)],
+        recovered: [String: String?],
         listing: [String: String],
         supersede: [String: Int64],
         time: Int64,
@@ -971,7 +978,20 @@ public struct LampSyncBundlePass {
                     at: supersede[path].map { max(time, $0 + 1) } ?? time
                 )
             }
-            for (path, revision) in adopt where written[path] == nil {
+            // Checked again against the bundle this attempt merges into, not
+            // only the one the pass read: two passes at once on a server that
+            // ignores case can each recover one file under its own spelling,
+            // and the second to land would name it twice. Sorted, so one of
+            // two spellings recovered by this pass is named, not both.
+            // Found by Codex.
+            for (path, revision) in recovered.sorted(by: { $0.key < $1.key })
+            where Self.recoversMembership(of: path, manifest: bundle.manifest, written: [String]()) {
+                bundle.manifest = try bundle.manifest.recordingWrite(
+                    path, revision: revision, replacing: nil,
+                    at: supersede[path].map { max(time, $0 + 1) } ?? time
+                )
+            }
+            for (path, revision) in adopt where written[path] == nil && recovered[path] == nil {
                 bundle.manifest = try bundle.manifest.adopting(path, revision: revision, at: time)
             }
             for (path, deletedAt) in tombstone {
@@ -1010,14 +1030,25 @@ public struct LampSyncBundlePass {
     /// there, at a path whose bytes never change.
     ///
     /// Reading it is the only way to tell the two cases apart. If it is the
-    /// same file, this client simply had no record of having sent it — so it
-    /// records one, and the path is finished with. If it is a different file,
-    /// that is a real clash at an immutable path: reported, never
-    /// overwritten, because the other copy is as much somebody's as this one.
+    /// same file, it is this pass's write as surely as one it made
+    /// (`settleByBytes`): this client records it, and the path is finished
+    /// with. If it is a different file, that is a real clash at an immutable
+    /// path: reported, never overwritten, because the other copy is as much
+    /// somebody's as this one.
+    ///
+    /// The same file the bundle does not name is named, as a write of this
+    /// pass's (`recoversMembership`): a copy an earlier pass sent before its
+    /// bundle write failed was never a member otherwise, since media is
+    /// never listed, so nothing adopted it, no other device fetched it, and
+    /// this one read it back in full on every pass. Found by the Mac's
+    /// session.
     private func settleExistingMedia(
         at path: String,
         ours digest: String,
+        manifest: LampSyncLibraryManifest,
         records: inout LampSyncFileRecords,
+        written: some Sequence<String>,
+        recovered: inout [String: String?],
         outcome: inout Outcome
     ) async throws {
         try await LampSyncScratchFile.with { scratch in
@@ -1037,9 +1068,46 @@ public struct LampSyncBundlePass {
             records.confirmRecorded(
                 theirs.revision.map { [path: $0] } ?? [:], in: source
             )
+            if Self.recoversMembership(of: path, manifest: manifest, written: Array(written) + recovered.keys) {
+                recovered[path] = theirs.revision
+            }
             outcome.alreadyInStep.append(path)
         }
     }
+
+    /// Whether a picture found already on the server, the same as this
+    /// client's, is named in the bundle as this pass's write.
+    ///
+    /// Not where the bundle names it already: its stamp is left as it is. A
+    /// server whose reads of media name no revision leaves this client none
+    /// to record, so the same upload is offered, refused and settled on
+    /// every pass, and naming it each time moved its stamp and wrote the
+    /// bundle for nothing. Found by Codex.
+    ///
+    /// Nor where the bundle names another spelling of it, or this pass has
+    /// written one, differing only as the pass folds paths (`folded`): on a
+    /// server that ignores case the refused write and the read both met that
+    /// other file, and naming this spelling too would give a fresh client
+    /// two members it may take neither of (`decisions/0013`). Found by Codex.
+    ///
+    /// Nor where the bundle holds a deletion of another spelling: that file,
+    /// a deck image whose reap failed say, was deleted, and the bytes this
+    /// client offers under its own spelling are those deleted bytes, which
+    /// must not come back as a new member. Found by Codex. A deletion of
+    /// this very spelling does not stop it: the plan asks to send a file
+    /// over its own tombstone only to supersede it, with a copy saved since.
+    static func recoversMembership(
+        of path: String, manifest: LampSyncLibraryManifest, written: some Sequence<String>
+    ) -> Bool {
+        guard manifest.entry(at: path)?.isMember != true else { return false }
+        let spelling = folded(path)
+        let others = Array(manifest.paths) + Array(written)
+        return !others.contains { $0 != path && folded($0) == spelling }
+    }
+
+    /// A path as the pass compares spellings: composed, and lowercased, as a
+    /// case- and normalization-insensitive server or volume sees it.
+    static func folded(_ path: String) -> String { path.precomposedStringWithCanonicalMapping.lowercased() }
 
     private func reconcile(
         _ merge: [String: String],

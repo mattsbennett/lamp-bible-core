@@ -2075,6 +2075,213 @@ struct LampSyncBundlePassTests {
         #expect(second.deletionsNotCarriedOut.isEmpty, "said once, not for ever")
     }
 
+    // MARK: - A picture sent before its bundle write failed
+
+    /// A pass sends a picture and then fails to write its bundle, so the
+    /// picture is on the server and named nowhere. The next pass's upload
+    /// is refused, the copy there is the same, and the pass names it in
+    /// the bundle as a write of its own: a second device then fetches it,
+    /// and the pass after does not read it back again. Recorded and not
+    /// named, it was never a member, since media is never listed, and the
+    /// publisher read it back in full on every pass.
+    func aPictureSentBeforeItsBundleFailedIsNamedTheNextPass(_ path: String) async throws {
+        let store = FakeStore()
+        store.bodies[bundlePath] = try LampSyncSettingsBundle().encoded()
+        store.revisions[bundlePath] = "\"bundle-1\""
+        let url = try makeFile("a picture")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let picture = local(path, url, "a picture")
+        var records = LampSyncFileRecords()
+        let pass = LampSyncBundlePass(store: store, library: StubLibrary(), source: source, now: { 2_000 })
+
+        store.refusedWrites = [bundlePath]
+        _ = try? await pass.run(gathering: { gathered([picture]) }, records: &records, patience: immediate)
+        try #require(store.bodies[path] != nil, "the picture went up")
+        try #require(try LampSyncSettingsBundle.decode(store.bodies[bundlePath]!).manifest.entry(at: path) == nil,
+                     "and its bundle did not")
+
+        store.refusedWrites = []
+        let next = try await pass.run(gathering: { gathered([picture]) }, records: &records, patience: immediate)
+        #expect(next.alreadyInStep == [path])
+        #expect(try LampSyncSettingsBundle.decode(store.bodies[bundlePath]!).manifest.entry(at: path)?.isMember == true)
+
+        var theirs = LampSyncFileRecords()
+        let other = try await LampSyncBundlePass(
+            store: store, library: StubLibrary(), source: source, now: { 3_000 }
+        ).run(gathering: { gathered([]) }, records: &theirs, patience: immediate)
+        #expect(other.installed == [path], "a second device fetches it")
+
+        store.operations.removeAll()
+        _ = try await pass.run(gathering: { gathered([picture]) }, records: &records, patience: immediate)
+        #expect(!store.operations.contains("read \(path)"), "and nothing reads it back again")
+        #expect(!store.operations.contains("write \(path)"))
+    }
+
+    @Test func aBookPictureSentBeforeItsBundleFailedIsNamedTheNextPass() async throws {
+        try await aPictureSentBeforeItsBundleFailedIsNamedTheNextPass("BookMedia/atonement/plate.jpg")
+    }
+
+    /// A picture the bundle already names keeps its stamp when it is
+    /// settled again. A server whose reads of media name no revision leaves
+    /// the client none to record, so the same upload is offered and settled
+    /// on every pass: naming it each time would write the bundle for
+    /// nothing, pass after pass.
+    @Test func aSettledPictureTheBundleNamesIsNotStampedAgain() async throws {
+        let path = "BookMedia/atonement/plate.jpg"
+        let store = FakeStore()
+        store.namesNoRevision = { $0.hasPrefix("BookMedia/") }
+        store.bodies[bundlePath] = try LampSyncSettingsBundle().encoded()
+        store.revisions[bundlePath] = "\"bundle-1\""
+        let url = try makeFile("a picture")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let picture = local(path, url, "a picture")
+        var records = LampSyncFileRecords()
+        let pass = LampSyncBundlePass(store: store, library: StubLibrary(), source: source, now: { 2_000 })
+        store.refusedWrites = [bundlePath]
+        _ = try? await pass.run(gathering: { gathered([picture]) }, records: &records, patience: immediate)
+        store.refusedWrites = []
+        _ = try await pass.run(gathering: { gathered([picture]) }, records: &records, patience: immediate)
+        let named = try LampSyncSettingsBundle.decode(store.bodies[bundlePath]!).manifest.entry(at: path)
+        try #require(named?.isMember == true, "recovered")
+
+        for later in [3_000, 4_000] as [Int64] {
+            store.operations.removeAll()
+            let quiet = LampSyncBundlePass(store: store, library: StubLibrary(), source: source, now: { later })
+            let outcome = try await quiet.run(gathering: { gathered([picture]) }, records: &records, patience: immediate)
+            #expect(outcome.alreadyInStep == [path], "settled again, with no revision to record")
+            #expect(!store.operations.contains("write \(bundlePath)"), "no bundle written at \(later)")
+            #expect(try LampSyncSettingsBundle.decode(store.bodies[bundlePath]!).manifest.entry(at: path) == named)
+        }
+    }
+
+    /// A picture the bundle names as `Plate.jpg`, offered again as
+    /// `plate.jpg` with the same bytes to a server that ignores case: the
+    /// refused write and the read both meet `Plate.jpg`, and the pass names
+    /// no second spelling, which no fresh client could take.
+    @Test func aPictureSettledUnderAnotherSpellingIsNotNamedAgain() async throws {
+        let named = "BookMedia/atonement/Plate.jpg"
+        let offered = "BookMedia/atonement/plate.jpg"
+        let store = try seededMedia(at: named)
+        store.sameFileAs[offered] = named
+        let url = try makeFile("a picture")
+        defer { try? FileManager.default.removeItem(at: url) }
+        var records = LampSyncFileRecords()
+
+        let outcome = try await LampSyncBundlePass(
+            store: store, library: StubLibrary(), source: source, now: { 2_000 }
+        ).run(gathering: { gathered([local(offered, url, "a picture")]) }, records: &records, patience: immediate)
+
+        #expect(outcome.alreadyInStep == [offered])
+        let manifest = try LampSyncSettingsBundle.decode(store.bodies[bundlePath]!).manifest
+        #expect(manifest.entry(at: offered) == nil)
+        #expect(manifest.members.map(\.path) == [named])
+        #expect(LampSyncBundlePass.recoversMembership(of: offered, manifest: manifest, written: []) == false)
+        #expect(LampSyncBundlePass.recoversMembership(of: offered, manifest: .init(), written: [named]) == false)
+        #expect(LampSyncBundlePass.recoversMembership(of: offered, manifest: .init(), written: []) == true)
+    }
+
+    /// One picture sent and named nowhere, on a server that ignores case,
+    /// settled at once by two devices under two spellings: the one whose
+    /// bundle lands second finds the other's spelling named by then, and
+    /// names nothing. One entry for one file.
+    @Test func twoPassesRecoveringOnePictureUnderTwoSpellingsNameItOnce() async throws {
+        let first = "BookMedia/atonement/Plate.jpg"
+        let second = "BookMedia/atonement/plate.jpg"
+        let store = FakeStore()
+        store.bodies[bundlePath] = try LampSyncSettingsBundle().encoded()
+        store.revisions[bundlePath] = "\"bundle-1\""
+        store.bodies[first] = Data("a picture".utf8)
+        store.revisions[first] = "\"pic-1\""
+        store.sameFileAs[second] = first
+        let urlA = try makeFile("a picture")
+        let urlB = try makeFile("a picture")
+        defer {
+            try? FileManager.default.removeItem(at: urlA)
+            try? FileManager.default.removeItem(at: urlB)
+        }
+        var recordsA = LampSyncFileRecords()
+        var recordsB = LampSyncFileRecords()
+        let passA = LampSyncBundlePass(store: store, library: StubLibrary(), source: source, now: { 2_000 })
+        let passB = LampSyncBundlePass(store: store, library: StubLibrary(), source: source, now: { 2_100 })
+
+        // B reads the bundle, and A's whole pass lands before B's update.
+        var aRan = false
+        let outcomeB = try await passB.run(
+            gathering: { gathered([local(second, urlB, "a picture")]) }, records: &recordsB, patience: immediate,
+            receiving: { _ in
+                guard !aRan else { return }
+                aRan = true
+                let outcomeA = try await passA.run(
+                    gathering: { gathered([local(first, urlA, "a picture")]) }, records: &recordsA, patience: immediate
+                )
+                #expect(outcomeA.alreadyInStep == [first])
+            }
+        )
+
+        #expect(aRan)
+        #expect(outcomeB.alreadyInStep == [second])
+        let manifest = try LampSyncSettingsBundle.decode(store.bodies[bundlePath]!).manifest
+        #expect(manifest.members.map(\.path) == [first])
+        #expect(manifest.entry(at: second) == nil)
+    }
+
+    /// A deck image deleted whose reap failed, offered again by another
+    /// client under another spelling to a server that ignores case: the
+    /// bytes it settles are the deleted ones, and they do not come back as
+    /// a member. A deletion of the very spelling offered does not stop it.
+    @Test func aPictureDeletedUnderAnotherSpellingIsNotNamedAgain() async throws {
+        let deleted = "Workspaces/Presentations/Assets/A1.jpg"
+        let offered = "Workspaces/Presentations/Assets/a1.jpg"
+        let store = try seeded(path: deleted, revision: "\"asset-1\"", deletedAt: 1_500)
+        store.bodies[deleted] = Data("a picture".utf8)
+        store.sameFileAs[offered] = deleted
+        let url = try makeFile("a picture")
+        defer { try? FileManager.default.removeItem(at: url) }
+        var records = LampSyncFileRecords()
+
+        let outcome = try await LampSyncBundlePass(
+            store: store, library: StubLibrary(), source: source, now: { 2_000 }
+        ).run(gathering: { gathered([local(offered, url, "a picture")]) }, records: &records, patience: immediate)
+
+        #expect(outcome.alreadyInStep == [offered])
+        let manifest = try LampSyncSettingsBundle.decode(store.bodies[bundlePath]!).manifest
+        #expect(manifest.entry(at: offered) == nil)
+        #expect(manifest.entry(at: deleted)?.isMember == false)
+        #expect(LampSyncBundlePass.recoversMembership(of: offered, manifest: manifest, written: []) == false)
+        let ownDeletion = try LampSyncLibraryManifest()
+            .recordingWrite(offered, revision: "\"x\"", replacing: nil, at: 1_000)
+            .removing(offered, at: 1_500, revision: "\"x\"")
+        #expect(LampSyncBundlePass.recoversMembership(of: offered, manifest: ownDeletion, written: []))
+    }
+
+    /// Settling one picture leaves a withheld member as it was: still a
+    /// member, never fetched, sent or recorded.
+    @Test func awithheldMemberSurvivesAPassThatSettlesAnotherPicture() async throws {
+        let withheld = "BookMedia/creeds/cover.jpg"
+        let path = "BookMedia/atonement/plate.jpg"
+        let store = try seededMedia(at: withheld)
+        store.bodies[path] = Data("a picture".utf8)
+        store.revisions[path] = "\"pic-2\""
+        let url = try makeFile("a picture")
+        defer { try? FileManager.default.removeItem(at: url) }
+        var records = LampSyncFileRecords()
+
+        let outcome = try await LampSyncBundlePass(
+            store: store, library: StubLibrary(), source: source, now: { 2_000 }
+        ).run(
+            gathering: { gathered([local(path, url, "a picture")], withheld: [withheld]) },
+            records: &records, patience: immediate
+        )
+
+        #expect(outcome.alreadyInStep == [path])
+        let manifest = try LampSyncSettingsBundle.decode(store.bodies[bundlePath]!).manifest
+        #expect(manifest.entry(at: path)?.isMember == true)
+        #expect(manifest.entry(at: withheld)?.isMember == true)
+        #expect(manifest.entry(at: withheld)?.revision == "\"pic-1\"")
+        #expect(outcome.installed.isEmpty && records.record(withheld, in: source) == nil)
+        #expect(!store.operations.contains { $0.hasSuffix(withheld) })
+    }
+
     // MARK: - A path the client withholds
 
     /// A withheld member is left out of the plan entirely: not fetched, not
@@ -2797,6 +3004,11 @@ private final class FakeStore: LampSyncRemoteStore, @unchecked Sendable {
     private var reads: [String: Int] = [:]
     private var lagging: [String: (left: Int, revision: String?)] = [:]
     private var counter = 0
+    /// Paths whose reads and revision asks name no revision, as a WebDAV
+    /// server that gives the bundle an ETag and its media none.
+    var namesNoRevision: (String) -> Bool = { _ in false }
+    /// A path a server that ignores case takes for another spelling's file.
+    var sameFileAs: [String: String] = [:]
 
     func list(directory: String) async throws -> [LampSyncRemoteEntry]? {
         operations.append("list \(directory)")
@@ -2818,8 +3030,9 @@ private final class FakeStore: LampSyncRemoteStore, @unchecked Sendable {
         operations.append("read \(path)")
         beforeRead?(path, reads[path, default: 0])
         reads[path, default: 0] += 1
-        guard let data = bodies[path] else { return nil }
-        return LampSyncRemoteFile(data: data, revision: revisions[path])
+        let file = sameFileAs[path] ?? path
+        guard let data = bodies[file] else { return nil }
+        return LampSyncRemoteFile(data: data, revision: namesNoRevision(file) ? nil : revisions[file])
     }
 
     /// Dates each file read out to this, as a folder store's read keeps the
@@ -2845,7 +3058,8 @@ private final class FakeStore: LampSyncRemoteStore, @unchecked Sendable {
             lagging[path] = (lag.left - 1, lag.revision)
             return lag.revision
         }
-        return revisions[path]
+        let file = sameFileAs[path] ?? path
+        return namesNoRevision(file) ? nil : revisions[file]
     }
 
     /// The file each upload was sent from, so a test can show that it was
@@ -2877,7 +3091,7 @@ private final class FakeStore: LampSyncRemoteStore, @unchecked Sendable {
             throw LampSyncConditionalWrite.WriteError.conflict
         }
         switch condition {
-        case .ifAbsent where bodies[path] != nil:
+        case .ifAbsent where bodies[sameFileAs[path] ?? path] != nil:
             throw LampSyncConditionalWrite.WriteError.conflict
         case .ifRevision(let expected) where revisions[path] != expected:
             throw LampSyncConditionalWrite.WriteError.conflict
