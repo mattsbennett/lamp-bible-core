@@ -72,7 +72,7 @@ public struct LampPresentationSlideCanvas: View {
 
     /// Told how each of a composed slide's frames set its words to be read:
     /// its ink, its cover, and whether an ink its author named was used or
-    /// overruled (record 0064). Called while the slide is drawn.
+    /// overruled (record 0068). Called while the slide is drawn.
     public var reportsFrameTreatments: (([LampPresentationFrameTreatment]) -> Void)?
 
     /// Where the slide's author placed its words, when the slide is
@@ -84,7 +84,7 @@ public struct LampPresentationSlideCanvas: View {
     /// theme's own.
     var ink: Ink?
     /// A composed slide's colours frame by frame, by name, each chosen for
-    /// what lies under that frame's words alone (record 0064), and the
+    /// what lies under that frame's words alone (record 0068), and the
     /// credit's at the slide's foot.
     var frameInks: [String: Ink] = [:]
     var creditInk: Ink?
@@ -403,7 +403,7 @@ public struct LampPresentationSlideCanvas: View {
     @ViewBuilder
     private func words(unit: CGFloat, over backdrop: URL?) -> some View {
         if let composed {
-            // Frame by frame, each with its own ink and cover (record 0064).
+            // Frame by frame, each with its own ink and cover (record 0068).
             composedWords(composed, unit: unit, over: backdrop)
         } else if let backdrop {
             measuring().page(unit: unit)
@@ -2022,7 +2022,7 @@ struct LampSlideTextBound {
     /// The frame the words are cut to, on a composed slide.
     var clip: Anchor<CGRect>? = nil
     /// The name of that frame, whose ink and cover the words take (record
-    /// 0064).
+    /// 0068).
     var frame: String? = nil
 }
 

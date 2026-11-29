@@ -7,7 +7,8 @@ e.g. video/image backgrounds with intelligently placed text and dynamic
 contrast rules for readability"). Fable planned it in three rounds. Each item
 is reviewed by Codex under the change workflow's loop
 (`.claude/skills/lamp-change-workflow/SKILL.md`, step 4), and its record is
-written, and numbered, as it lands: item 1's is 0058, item 2's 0064.
+written, and numbered, as it lands: item 1's is 0058, item 2's 0068 (origin
+had taken 0064), item 3's 0066 and item 4's 0065.
 
 ## The shape
 
@@ -68,7 +69,7 @@ picture or video behind the slide.**
    - `render_deck` can draw a slide as a phone that doesn't know composition
      shows it.
    - Readability used today's bands until item 2.
-2. **Readability per frame (record 0064).** Built.
+2. **Readability per frame (record 0068).** Built.
    - Cover local to each frame, and an ink per frame.
    - The frame's `backing` (`auto`, `shade` or `plate`, with fit, padding,
      radius, colour, and an opacity floor) and `rule`.
@@ -108,6 +109,72 @@ picture or video behind the slide.**
 Two more records go with these: one that what follows the words is drawn and
 what does not is baked, and one that older-Mac rewrites aren't designed for
 while there is one Mac.
+
+## Revision after five review rounds (2026-11-28)
+
+Codex's rounds on items 1 to 4 found no P0 or P1, but three classes came back
+in every round, which the change workflow reads as a hole in the plan. Fable
+replanned them; the claims below were checked against the code.
+
+1. **Studio's movie placement (first to build; record 0069).** Studio
+   re-implemented the canvas's playback rules, and each round found another
+   way the two differed (clip or loop, a chart in the slot, an unplayable
+   format, a clip blocking a loop, a missing file). The rules that bit are
+   between blocks, so the block is the wrong unit.
+   - Core: `LampPresentationSlide.playback(locate:exists:)` returns the
+     slide's clip and loop as the canvas plays them, built on `playedClip`,
+     which stays file-blind so reveal steps match a remote with other files.
+     The canvas keeps only its gates: presenting, and Reduce Motion.
+   - Studio tries its edits in order (behind, beside, in place of the
+     slot's picture) and takes the first whose resulting slide draws the new
+     picture, plays the new movie and stops no other.
+   - Tests: a core table of what lies behind and beside, file present or
+     missing, plain or arranged; the Mac crosses it with the new movie's kind.
+2. **One attribution: the stored order's (owner's decision, 2026-11-28;
+   record 0070).** A passage's citation was decided twice: by the layout from
+   the stored order, which is what a shipped phone draws, and per frame by
+   the composed reveal. The remote projection's reorder rules alternated
+   between the two, and the phone pairs by stored order whatever the remote
+   shows. Now:
+   - A slide's attribution is its layout's reading of its stored blocks,
+     exposed once in core. Frames place words; they don't pair them.
+   - The projection is the stored order, less what the arrangement leaves
+     out, with no reordering; `.blank` only where the layout would drop
+     framed words.
+   - The composed reveal brings a citation with the passage attribution
+     gives it, whichever frame holds it.
+   - Both validators warn where the frames contradict it: a citation closing
+     passages from two frames, or a passage whose next citation in its frame
+     isn't its own. The fix is always a reorder. The "quotations share one
+     citation" warning applies to arranged slides too.
+   - Tests: a property test over generated arranged slides, the same corpus
+     through the validators' agreement test.
+   - 0058's projection paragraph is superseded in part by 0070.
+3. **Lamp draws only what it verified (in 0068).** Readability measured one
+   surface and drew another, eight times over by four mechanisms: covers
+   bleeding into other frames, ink judged at the least cover, rules and the
+   credit judged off their own ground, a blur skipped where sampling
+   blurred. Cover depends on ink and ink on cover, so it is propose, then
+   verify:
+   - A core `LampPresentationSurface`: the picture's cells, sharp and
+     softened, and ordered layers (rect, clip, colour, opacity, feather,
+     blurs, shown).
+   - `treatment` still proposes. The geometry now in SwiftUI (`look`,
+     `plainLook`, `coverRect`, `ruleBar`, bands) becomes a pure core
+     function from word rects to a surface.
+   - One pass settles every mark (words, accent, highlights, rule, credit)
+     against the composite under its own rect, cell by cell, an edge cell
+     both ways. Candidates run asked, inherited, the theme's, then the ground
+     ink that reads best there; a mark still short is flagged.
+   - The canvas draws the surface's layers as they are and takes its inks
+     only from the settle. `render_deck`'s report is the settle's trail,
+     printed as it is, which ends the misattributed notes of rounds 3 to 5.
+   - Tests: drawn without words (text drawing isn't stable enough between
+     renders to compare), the pixel under each mark matches the model's
+     composite within a tolerance; and every settled mark reports the
+     surface's contrast and is at target or flagged.
+   - Before moving the geometry, the agreement test is written against
+     today's code, to count what remains.
 
 ## Item 1 in detail
 

@@ -2,7 +2,7 @@ import Foundation
 import LampCore
 import SwiftUI
 
-/// Readability frame by frame on a composed slide (record 0064): each
+/// Readability frame by frame on a composed slide (record 0068): each
 /// frame's words take their own ink, chosen over the picture under those
 /// words alone, and the picture is covered behind them, not in a band
 /// across the slide. A slide drawn by its layout keeps its bands.
@@ -519,7 +519,7 @@ extension LampPresentationSlideCanvas {
     }
 }
 
-/// How a composed slide's frame set its words to be read (record 0064).
+/// How a composed slide's frame set its words to be read (record 0068).
 public struct LampPresentationFrameTreatment: Equatable, Sendable {
     public var name: String
     /// The words' colour, `#RRGGBB`.

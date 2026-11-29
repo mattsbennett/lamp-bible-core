@@ -1,7 +1,7 @@
 import Foundation
 
 /// What lies behind a composed slide's frame of words, as its author asks
-/// for it (record 0064). Lamp still measures the picture under the words and
+/// for it (record 0068). Lamp still measures the picture under the words and
 /// covers it as far as reading needs: a backing can ask for more cover than
 /// that, never less.
 ///
@@ -107,7 +107,7 @@ public struct LampPresentationFrameBacking: Codable, Equatable, Sendable {
 }
 
 /// A bar beside a composed slide's frame of words, in the frame's accent
-/// (record 0064).
+/// (record 0068).
 public struct LampPresentationFrameRule: Codable, Equatable, Sendable {
     /// `leading`, `top` or `bottom`, kept as written; see `drawnEdge`.
     public var edge: String?
@@ -196,7 +196,7 @@ extension LampPresentationTheme {
 
     /// The `#RRGGBB` a frame's `ink` or a backing's `color` names: one of
     /// `frameColorNames`, a highlight's name, or `#RRGGBB` itself. Nil for
-    /// anything else, which Lamp ignores (record 0064).
+    /// anything else, which Lamp ignores (record 0068).
     public func frameColor(_ named: String?) -> String? {
         guard let named else { return nil }
         switch named {
@@ -231,7 +231,7 @@ extension LampPresentationFrame {
     /// How far, in design units, the frame's words stand in from each of
     /// its edges: a shade's or a plate's padding, which lies inside the
     /// frame so the backing stays within it and never reaches under another
-    /// frame's words (record 0064); none otherwise.
+    /// frame's words (record 0068); none otherwise.
     public var wordsInset: Double {
         guard let backing, backing.drawnForm != .auto else { return 0 }
         return backing.drawnPadding
@@ -294,7 +294,7 @@ extension LampPresentationFrame {
 }
 
 /// A composed slide's frame on the slide's plain ground, where there is no
-/// picture to measure (record 0064): the plate laid there, if any, and the
+/// picture to measure (record 0068): the plate laid there, if any, and the
 /// words' colours on it.
 public struct LampPresentationPlainFrameLook: Equatable, Sendable {
     /// The words' colours; nil leaves them to the slide, as any word on it.
@@ -310,7 +310,7 @@ public struct LampPresentationPlainFrameLook: Equatable, Sendable {
 }
 
 extension LampPresentationFrame {
-    /// The frame's look on a plain `ground` (record 0064). Only a plate in a
+    /// The frame's look on a plain `ground` (record 0068). Only a plate in a
     /// colour of its own shows there. A named ink is kept where it reaches
     /// 4.5:1 on what it is read on, else the theme's ink that does; a plate
     /// is raised from its opacity as far as reading needs, and where no
