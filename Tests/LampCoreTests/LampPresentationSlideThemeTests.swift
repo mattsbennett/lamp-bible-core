@@ -277,7 +277,7 @@ struct LampPresentationSlideThemeTests {
     /// Today's shipped phone reads a deck, its theme and its slides with
     /// these shapes and nothing more; frozen here so a new required field or
     /// enum value can't slip in.
-    private struct ShippedDeck: Decodable {
+    struct ShippedDeck: Decodable {
         var schemaVersion: Int
         var id: String
         var title: String
@@ -286,7 +286,7 @@ struct LampPresentationSlideThemeTests {
         var slides: [ShippedSlide]
     }
 
-    private struct ShippedTheme: Decodable {
+    struct ShippedTheme: Decodable {
         var id: String
         var backgroundColor: String
         var foregroundColor: String
@@ -296,7 +296,7 @@ struct LampPresentationSlideThemeTests {
         var highlights: [String: String]?
     }
 
-    private struct ShippedSlide: Decodable {
+    struct ShippedSlide: Decodable {
         var id: String
         var layout: LampPresentationSlideLayout
         var blocks: [ShippedBlock]
@@ -306,7 +306,7 @@ struct LampPresentationSlideThemeTests {
         var variant: LampPresentationSlideVariant?
     }
 
-    private struct ShippedBlock: Decodable {
+    struct ShippedBlock: Decodable {
         var id: String
         var kind: LampPresentationBlockKind
         var text: String
