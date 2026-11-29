@@ -517,7 +517,11 @@ extension LampPresentationSlide {
             guard let last = placed.blocks.last(where: { $0.kind != .title }) else { return false }
             return last.kind != .citation
         }
-        let ordered = composed.frames.filter { !endsUncited($0) } + composed.frames.filter(endsUncited)
+        // Two columns are set apart by their headings, not their citations,
+        // so there a frame moved would move its words under another heading.
+        let ordered = slide.layout == .twoColumn
+            ? composed.frames
+            : composed.frames.filter { !endsUncited($0) } + composed.frames.filter(endsUncited)
         var words = ordered.flatMap(\.blocks).map { block -> LampPresentationBlock in
             var block = block
             block.removeFrame()

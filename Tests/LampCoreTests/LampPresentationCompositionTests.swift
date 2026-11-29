@@ -299,6 +299,17 @@ struct LampPresentationCompositionTests {
             let words = trailing.layoutProjection.blocks.map(\.id)
             #expect(words.firstIndex(of: "u")! > words.firstIndex(of: "c")!, "\(kind)")
         }
+
+        // Two columns keep their frames' order, so an unheaded column's body
+        // stays its own column rather than joining the headed one after it.
+        var columns = Self.composed([
+            .init(id: "b", kind: .body, text: "Unheaded column", frame: "first"),
+            .init(id: "h", kind: .subtitle, text: "Heading", frame: "second"),
+            .init(id: "q", kind: .quotation, text: "Cited passage", frame: "second"),
+            .init(id: "c", kind: .citation, text: "Source", frame: "second"),
+        ], frames: [Self.frame("first"), Self.frame("second", x: 0.55)])
+        columns.layout = .twoColumn
+        #expect(columns.layoutProjection.blocks.map(\.id) == ["b", "h", "q", "c"])
     }
 
     @Test func removingAnArrangementForgetsAFrameItCouldNotRead() throws {
