@@ -78,3 +78,5 @@ that kept an old file's date.
 0083 (Launch asks to stop a writing's chat) is an owner request of
 2026-11-29, out of no plan: Launch in Terminal mode did nothing while a chat
 was replying in the writing.
+0085 (the Mac book reader indexes a section through core) follows 0079 once
+core's index read a figure by its parts (core 1820e7a).
