@@ -3,7 +3,7 @@
 Status: **Proposed; the schema signed off by the owner on 2026-11-26.**
 Revised once (below) for the owner's decisions and the converter's
 measurements. Steps 1 to 5 of the commentary track's order of work are in the
-code (step 5 on 2026-11-28); 6a is under way, and 6, 7 and 8 are not yet.
+code (step 5 and 6a on 2026-11-28); 6, 7 and 8 are under way.
 Planned 2026-11-26 (Fable), every load-bearing claim checked
 against the code before this was written (see "Verified").
 
@@ -758,7 +758,7 @@ and a search for a chart's words finds it in both modules.
    from a book core built, and refuses a book with a figure until then.
 6a. **Before step 6, its own commit and review:** a writing import checks
    the links the reader draws, by asking the reader (decision 0073).
-   Planned by Fable, in two commits:
+   Planned by Fable, in two commits, the second taken out:
    1. `LampProse.links(in:)` lists every run's `link` in the blocks
       `LampProse.blocks(content, options: .writing)` gives, and the import
       checks those `URL`s, filtered by `LampApplicationLink.isLampLink`,
@@ -773,7 +773,17 @@ and a search for a chart's words finds it in both modules.
       repaired to `%252`.
    2. Check the links in a writing's footnotes field too, which the
       Markdown import moves a trailing `---` or `### Footnotes` section
-      into, and which nothing checked.
+      into. Built and taken out after three review rounds, each finding
+      another way it judged links no reader draws: the field read as its own
+      document, its definitions resolving references; a label defined more
+      than once, which the Mac reads by its first definition and the phone
+      by its last; a legacy `- **1:**` entry the import keeps; an HTML
+      comment in one note hiding the next. The readers do not read the
+      field one way, so there was no reader to ask. Follow-up, its own
+      change: the apps read the field one way, through core, and the import
+      checks that reading. Until then the field is unchecked, as before.
+   **Step 6a is done** (2026-11-28), with `LampProse` reading a footnote's
+   definition as the page does.
    The question is narrowed, not ended: the phone's writing view is the
    TipTap page (markdown-it in a web view, `DevotionalView.swift`
    `tiptapWebView`), not `LampProse`, and so is the Mac's reading page; the
@@ -783,11 +793,24 @@ and a search for a chart's words finds it in both modules.
    inline `<a href>`, `^[x](…)` and a Markdown link inside an HTML block
    are links on some reader and characters in `LampProse`, so unchecked;
    a destination `URL(string:)` cannot build, a link with no text and
-   `![x](lampbible://…)` are drawn as no link, so no longer refused; a
-   footnote whose text begins with a code fence is read by `LampProse` as
-   code and by the editor page line by line as inline text, so a link on its
-   continuation is unchecked (found by Codex; a parity edge, held app-side,
-   not patched in the import).
+   `![x](lampbible://…)` are drawn as no link, so no longer refused.
+   Review found `LampProse` reading a footnote's definition as one document
+   where the editor page (`definitionHTML`) reads it a line at a time as
+   inline text, in two rounds: a note opening with a fence was code here,
+   and a link split over two lines a link here. `LampProse` now reads a note
+   as the page does, in its own commit before 6a's second, and finds a
+   definition after up to three spaces, as the page does. Recorded edge: a
+   footnote's continuation that opens a fence (`>` then three backticks)
+   is still a fence to `LampProse`'s pre-pass, so a definition after it is
+   read as code there and as a note on the page; its link is unchecked.
+   The loop closed at review round 4 with three more of the pre-pass's
+   corners recorded, each a link unchecked or a definition lost, never a
+   writing refused that a reader opens: a fence opened inside a quote and
+   never closed stays open past the quote, so a definition after it is
+   missed; a definition indented by a tab after a blank line is taken for
+   indented code; and `  [^a b]: …`, a label with a space, which Lamp's
+   footnote grammar refuses, is taken for a note where Markdown read it as
+   a link's definition.
 6. Core readers: blocks, media, front matter, front-matter search, link
    resolution. A 2.3 row is filed by its own verse, so its parent may be in
    another chapter (step 4, commit 6): a reader's outline above a note

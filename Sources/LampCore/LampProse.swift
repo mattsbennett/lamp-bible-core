@@ -110,15 +110,15 @@ public enum LampProse {
     public static func blocks(
         _ text: String, options: LampProseOptions = .writing
     ) -> [LampProseBlock] {
-        let prepared = markingQuoteLineBreaks(standingInForLoneTildes(literalMediaCaptions(text)))
-        let (body, notes) = footnotesTakenOut(of: prepared)
+        // The quote breaks marked in the body alone: a note's lines are
+        // broken already, a line at a time, and a mark left in one was drawn
+        // as a backslash. Found by Codex.
+        let (unmarked, notes) = footnotesTakenOut(of: standingInForLoneTildes(literalMediaCaptions(text)))
+        let body = markingQuoteLineBreaks(unmarked)
         // A footnote's own words are read on their own, as the editor reads
         // them, line by line with nothing from the body.
         let footnotes = notes.map { note in
-            LampProseBlock.footnote(
-                label: restored(note.label),
-                blocks: children(of: document(note.source), options: options)
-            )
+            LampProseBlock.footnote(label: restored(note.label), blocks: footnoteBlocks(note.source, options: options))
         }
         return placing(footnotes, in: children(of: document(body), options: options))
     }
@@ -251,6 +251,45 @@ public enum LampProse {
     /// off. No `.parseBlockDirectives`: `@someone **word**` is a DocC
     /// directive to swift-markdown and loses its inline content, where the
     /// editor gives a plain paragraph.
+    /// A footnote's words as the editor draws them (its `definitionHTML`):
+    /// each line read alone as inline text, the lines joined by breaks, so
+    /// nothing in a note spans a line and nothing in it opens a block — a
+    /// fence, a list, a heading, a quotation or a link's definition. Parsed
+    /// as one document, a note beginning with a fence was code here and
+    /// words there, and a link split over two lines was one here and words
+    /// there (found by Codex, step 6a). One paragraph, or none for a note
+    /// with no words; a blank line between two is an empty line, and blank
+    /// lines at its end are the body's. Spaces and tabs before a line are
+    /// dropped, as before; a writer's own no-break space is kept.
+    private static func footnoteBlocks(_ source: String, options: LampProseOptions) -> [LampProseBlock] {
+        var lines = source.components(separatedBy: "\n").map { line in
+            String(line.drop { $0 == " " || $0 == "\t" })
+        }
+        while lines.last?.isEmpty == true { lines.removeLast() }
+        guard !lines.isEmpty else { return [] }
+        var out = AttributedString()
+        for (index, line) in lines.enumerated() {
+            if index > 0 { append("\n", to: &out, intent: .lineBreak, link: nil, image: nil) }
+            out += inlineLine(line, options: options)
+        }
+        return [.paragraph(LampProseText(out))]
+    }
+
+    /// One line read as inline text alone. Led by a no-break space, which is
+    /// no indentation to the parser, the line opens no block of any kind,
+    /// and is whitespace before it for emphasis as a line's start is; the
+    /// space is taken off again, as a scalar, so a combining mark that
+    /// begins the line is not taken with it.
+    private static func inlineLine(_ line: String, options: LampProseOptions) -> AttributedString {
+        guard !line.isEmpty else { return AttributedString() }
+        guard let paragraph = document("\u{A0}" + line).children.first(where: { _ in true }) as? Paragraph else {
+            return AttributedString(restored(line))
+        }
+        var text = Self.text(of: paragraph, options: options).text
+        if text.unicodeScalars.first == "\u{A0}" { text.unicodeScalars.removeFirst() }
+        return text
+    }
+
     private static func document(_ source: String) -> Document {
         Document(parsing: source, options: [.disableSmartOpts])
     }
@@ -719,7 +758,11 @@ public enum LampProse {
     }
 
     /// `[^label]: text`, at the start of a line.
-    private static func footnoteOpening(_ line: String) -> (label: String, text: String)? {
+    private static func footnoteOpening(_ written: String) -> (label: String, text: String)? {
+        // After up to three spaces or tabs, as the editor reads one
+        // (`DEFINITION` in its footnote numbering). Found by Codex.
+        let indent = written.prefix(3).prefix { $0 == " " || $0 == "\t" }.count
+        let line = written.dropFirst(indent)
         guard line.hasPrefix("[^"), let close = line.firstIndex(of: "]") else { return nil }
         let afterClose = line.index(after: close)
         guard afterClose < line.endIndex, line[afterClose] == ":" else { return nil }

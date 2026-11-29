@@ -145,6 +145,24 @@ struct LampWritingImportLinkTests {
         #expect(Self.errors("    [x](\(Self.bad))").count == 1)
     }
 
+    /// A footnote read as the editor page draws it, line by line: a note
+    /// opening with a fence still draws the link on its next line, which is
+    /// checked; a link split over two lines draws as words, which passes.
+    /// Found by Codex.
+    @Test func afootnotesLinksAreItsLinesOwn() {
+        let fenced = Self.errors("A claim.[^1]\n\n[^1]: ```\n    [bad](\(Self.bad))")
+        #expect(fenced.count == 1 && fenced[0].contains("not a verse"), "\(fenced)")
+        let split = Self.errors("A claim.[^1]\n\n[^1]: [bad]\n    (\(Self.bad))")
+        #expect(split.isEmpty, "\(split)")
+    }
+
+    /// A footnote defined after up to three spaces is the editor's, and
+    /// its link is checked. Found by Codex.
+    @Test func anIndentedDefinitionsLinkIsChecked() {
+        let errors = Self.errors("A claim.[^1]\n\n  [^1]: [bad](\(Self.bad))")
+        #expect(errors.count == 1 && errors[0].contains("not a verse"), "\(errors)")
+    }
+
     /// Errors in reading order, each link once: two links written
     /// against their order by name, the first written again later.
     /// Found by Codex.
