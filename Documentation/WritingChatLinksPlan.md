@@ -226,3 +226,25 @@ Left:
   An agent seldom writes two links with nothing between them.
 - **The phone draws `` `draft.md` `` as written**: it relabels links only,
   not code spans. Cosmetic; it opens nothing either way.
+
+Round 4. No P0 or P1. Fixed:
+
+- **Drawing a reply could ask the disk** whether a linked path was a
+  folder, which a stalled mount would hold. It is said to be a file.
+- **A click still reading the page** switched tabs over a tab the writer
+  chose meanwhile. The writer's choice wins.
+- **The last document's page, reporting ready late,** could take the next
+  tab's reveal. Only the page made for that document takes it.
+- **`//host/…`** was read as a path on this machine.
+- **A refused reveal stayed armed** for a later load. A page reveal is
+  tried once.
+- **`./draft.md`**, an encoded en dash in `#L134–L136`, and a column only
+  at a range's end (`#L36-L40C2`) were misread.
+
+Left:
+
+- **A CRLF soft wrap** is two spaces to the search and one in the label, so
+  a phrase across it matches only elsewhere, or the line decides. Lamp
+  writes LF; it needs a CRLF document with the phrase repeated.
+- **A flash already drawn** lasts its 1.4 s if the page is handed to another
+  tab meanwhile.

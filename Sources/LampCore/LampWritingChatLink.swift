@@ -36,7 +36,8 @@ public enum LampWritingChatLink {
 
         var fragmentLines: ClosedRange<Int>?
         if let hash = text.lastIndex(of: "#") {
-            fragmentLines = lines(inFragment: String(text[text.index(after: hash)...]))
+            let fragment = String(text[text.index(after: hash)...])
+            fragmentLines = lines(inFragment: fragment.removingPercentEncoding ?? fragment)
             text = String(text[..<hash])
         }
 
@@ -56,6 +57,8 @@ public enum LampWritingChatLink {
                !text[..<colon].contains("/"), !text[..<colon].contains(".") {
                 return nil
             }
+            // `//host/…` names a host, not a path on this machine.
+            guard !text.hasPrefix("//") else { return nil }
             path = text
         }
 
@@ -71,8 +74,9 @@ public enum LampWritingChatLink {
             }
             path = String(path[..<range.lowerBound])
         }
-        // Decoded once its lines are off it.
+        // Decoded once its lines are off it, and `./` is the workspace itself.
         path = path.removingPercentEncoding ?? path
+        while path.hasPrefix("./") { path.removeFirst(2) }
         guard !path.isEmpty else { return nil }
         return Target(path: path, lines: fragmentLines ?? suffixLines)
     }
@@ -80,19 +84,16 @@ public enum LampWritingChatLink {
     /// `L36`, `L134-L136`, `L134-136`, `L36C2`: GitHub's form, which agents
     /// copy.
     static func lines(inFragment fragment: String) -> ClosedRange<Int>? {
-        guard let match = fragment.range(
-            of: #"^L(\d+)(?:C\d+)?(?:[-–]L?(\d+)(?:C\d+)?)?$"#, options: [.regularExpression, .caseInsensitive]
+        // A line, its column if any, then the same for the range's end.
+        guard let regex = try? NSRegularExpression(
+            pattern: #"^L(\d+)(?:C\d+)?(?:[-–]L?(\d+)(?:C\d+)?)?$"#, options: .caseInsensitive
         ) else { return nil }
-        let numbers = fragment[match].split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
-        let hasColumn = fragment.uppercased().contains("C")
-        guard let first = numbers.first else { return nil }
-        // With columns the numbers alternate line, column.
-        let last: Int
-        if fragment.contains("-") || fragment.contains("–") {
-            last = hasColumn ? (numbers.count >= 3 ? numbers[2] : first) : (numbers.count >= 2 ? numbers[1] : first)
-        } else {
-            last = first
-        }
+        let ns = fragment as NSString
+        guard let match = regex.firstMatch(in: fragment, range: NSRange(location: 0, length: ns.length)),
+              let first = Int(ns.substring(with: match.range(at: 1)))
+        else { return nil }
+        let end = match.range(at: 2)
+        let last = end.location == NSNotFound ? first : (Int(ns.substring(with: end)) ?? first)
         return first <= last ? first...last : nil
     }
 

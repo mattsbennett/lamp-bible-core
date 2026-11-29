@@ -29,6 +29,10 @@ struct LampWritingChatLinkTests {
         #expect(LampWritingChatLink.target(of: "outline.md#L4-L9") == .init(path: "outline.md", lines: 4...9))
         #expect(LampWritingChatLink.target(of: "outline.md") == .init(path: "outline.md", lines: nil))
         #expect(LampWritingChatLink.target(of: "<draft.md>") == .init(path: "draft.md", lines: nil))
+        #expect(LampWritingChatLink.target(of: "./draft.md#L36") == .init(path: "draft.md", lines: 36...36))
+        #expect(LampWritingChatLink.target(of: "draft.md#L134%E2%80%93L136") == .init(path: "draft.md", lines: 134...136))
+        #expect(LampWritingChatLink.target(of: "draft.md#L36-L40C2") == .init(path: "draft.md", lines: 36...40))
+        #expect(LampWritingChatLink.target(of: "draft.md#L36C1-L40C2") == .init(path: "draft.md", lines: 36...40))
     }
 
     @Test func whatNamesNoFileIsNoTarget() {
@@ -39,6 +43,8 @@ struct LampWritingChatLinkTests {
         #expect(LampWritingChatLink.target(of: "#L3") == nil)
         #expect(LampWritingChatLink.target(of: "tel:5551234") == nil)
         #expect(LampWritingChatLink.target(of: "Makefile:12") == nil)
+        #expect(LampWritingChatLink.target(of: "//Users/someone/w/draft.md#L36") == nil)
+        #expect(LampWritingChatLink.target(of: "//example.com/help") == nil)
     }
 
     /// An encoded `:` or `#` is part of the file's name, not a line.
