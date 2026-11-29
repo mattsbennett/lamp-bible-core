@@ -52,7 +52,11 @@ Records 0001–0017 come out of the scalability pass of 2026-11-24, and 0018–0
 0056 is the writing editor fixes of 2026-11-28, and 0057 and 0061 come out
 of the writing editor performance pass (`../WritingEditorPerformancePlan.md`).
 0058 comes out of the slide composition pass of 2026-11-28
-(`../SlideCompositionPlan.md`).
+(`../SlideCompositionPlan.md`), and so do 0071 (each frame made readable;
+it was 0064, then 0068, as origin took each first), 0065 (a slide's own
+theme) and 0066 (type by role), its items 2, 4 and 3; 0069 (what a slide
+plays) and 0070 (attribution follows the stored order) come out of its
+revision after five review rounds.
 0059, 0060 and 0063 come out of the writing chat links pass of 2026-11-28
 (`../WritingChatLinksPlan.md`); its first record took 0058 at the same
 moment as the slides record and was renumbered 0063.
