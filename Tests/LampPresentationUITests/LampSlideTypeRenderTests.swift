@@ -359,6 +359,25 @@ struct LampSlideTypeRenderTests {
         #expect(named.text == "#FFFFFF" && !named.wasOverruled)
     }
 
+    /// A backing the frame names is not turned down along with the slide's
+    /// colour it only inherited (Codex, round 4): Lamp Dark, a dark-red
+    /// slide colour, and a frame asking for a black plate over a white
+    /// photo keeps its plate, in the deck's light words, and says the
+    /// slide's colour was the one that didn't read.
+    @Test func aNamedBackingStandsWhereTheInheritedInkFails() throws {
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
+            .init(kind: .image, assetPath: "Assets/p.png", altText: "Snow", placement: .background),
+            .init(kind: .title, text: "Grace", frame: "f"),
+        ], composition: .init(frames: [
+            .init(name: "f", x: 0.1, y: 0.1, width: 0.6, height: 0.4, backing: .init(form: "plate", color: "#000000")),
+        ]), theme: .init(foregroundColor: "#8B1A1A"))
+        let report = try #require(try drawn(slide, picture: try solid("#FFFFFF")).frames.first)
+        #expect(report.scrim == "#000000")
+        #expect(report.text == LampPresentationTheme.lampDark.foregroundColor)
+        #expect(!report.colorOverruled)
+        #expect(report.inkOverruled && report.askedInk == nil && report.inheritedInk == "#8B1A1A")
+    }
+
     /// A frame with no ink of its own, or one Lamp turns down, is drawn in
     /// the slide's colour where it reads, and said to be: the drawing and
     /// the report make one choice.

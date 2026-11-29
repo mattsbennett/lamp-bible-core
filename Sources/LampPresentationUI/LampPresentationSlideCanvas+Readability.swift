@@ -194,20 +194,35 @@ extension LampPresentationSlideCanvas {
         let regions = parts.map { Self.fraction($0.rect, of: size) }
         let sampled = sampled(regions, over: backdrop, in: size)
         let overAnything = plan.background?.video != nil || plan.background?.clip != nil
-        guard let treatment = LampPresentationAssetImageCache.treatment(
-            for: sampled,
-            over: backdrop,
-            aspectRatio: style.aspectRatio,
-            theme: readingTheme,
-            look: backdropLook,
-            moments: regions.isEmpty ? 1 : sampled.count / regions.count,
-            // A video's frames are not known ahead, so the words are set to
-            // read over anything one shows.
-            overAnything: overAnything,
-            preferred: preference(for: frame)
-        ) else {
+        func solved(_ preferred: LampPresentationBackdrop.Preference?) -> LampPresentationBackdrop.Treatment? {
+            LampPresentationAssetImageCache.treatment(
+                for: sampled,
+                over: backdrop,
+                aspectRatio: style.aspectRatio,
+                theme: readingTheme,
+                look: backdropLook,
+                moments: regions.isEmpty ? 1 : sampled.count / regions.count,
+                // A video's frames are not known ahead, so the words are set
+                // to read over anything one shows.
+                overAnything: overAnything,
+                preferred: preferred
+            )
+        }
+        // The slide's own words' colour, where the frame names no ink and
+        // takes the slide's (record 0065).
+        let own = frame?.readabilityPreference(theme: style.theme)
+        let asked = preference(for: frame)
+        let inheritedInk = own != nil && own?.ink == nil ? asked?.ink : nil
+        guard var treatment = solved(asked) else {
             return plainLook(name: name, frame: frame, parts: parts, frameRect: frameRect, in: size, unit: unit)
         }
+        // A backing the frame named isn't turned down for a colour it only
+        // inherited: asked again without the slide's ink, it stands where
+        // Lamp's own reads on it (Codex, round 4).
+        if inheritedInk != nil, treatment.colorOverruled, let alone = solved(own), !alone.colorOverruled {
+            treatment = alone
+        }
+        let inheritedRefused = inheritedInk.map { LampPresentationColor(hex: $0) != LampPresentationColor(hex: treatment.text) } ?? false
         let backing = frame?.backing
         let form = backing?.drawnForm ?? .auto
         // As the treatment measured it: the cover the words are checked at
@@ -266,10 +281,11 @@ extension LampPresentationSlideCanvas {
                     askedInk: frame?.ink,
                     askedColor: backing?.color,
                     usedPreferred: treatment.usedPreferred,
-                    inkOverruled: treatment.inkOverruled,
+                    inkOverruled: inheritedInk == nil ? treatment.inkOverruled : inheritedRefused,
                     colorOverruled: treatment.colorOverruled,
                     inkKept: inkResolves(frame?.ink, to: treatment.text),
-                    treatment: treatment
+                    treatment: treatment,
+                    inheritedInk: inheritedInk
                 )
             }
         )
@@ -523,8 +539,13 @@ public struct LampPresentationFrameTreatment: Equatable, Sendable {
     /// Whether what was asked for was used. False where nothing was asked,
     /// and where Lamp overruled it.
     public var usedPreferred: Bool
-    /// Whether the ink the frame named, and the backing colour it named,
-    /// were each not used; one may stand while the other is overruled.
+    /// The slide theme's `foregroundColor`, asked for in the frame's place
+    /// where it names no ink (record 0065); nil where the frame names one,
+    /// or the slide gives none.
+    public var inheritedInk: String?
+    /// Whether the ink the frame named, or inherited, and the backing
+    /// colour it named, were each not used; one may stand while the other
+    /// is overruled.
     public var inkOverruled: Bool
     public var colorOverruled: Bool
     /// Whether the ink the frame named is a colour Lamp read and drew: an
@@ -538,8 +559,9 @@ public struct LampPresentationFrameTreatment: Equatable, Sendable {
         name: String, text: String, accent: String, scrim: String?, cover: Double,
         form: LampPresentationFrameBacking.Form, contrast: Double, askedInk: String?, askedColor: String?,
         usedPreferred: Bool, inkOverruled: Bool = false, colorOverruled: Bool = false, inkKept: Bool = false,
-        treatment: LampPresentationBackdrop.Treatment?
+        treatment: LampPresentationBackdrop.Treatment?, inheritedInk: String? = nil
     ) {
+        self.inheritedInk = inheritedInk
         self.name = name
         self.text = text
         self.accent = accent
