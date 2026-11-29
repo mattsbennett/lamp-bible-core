@@ -51,7 +51,7 @@ extension LampPresentationSlide {
     /// written when the deck's changes.
     ///
     /// A Custom theme always carries `highlights`, empty where it sets none
-    /// (`customMark`), which draws nothing and is never Inverted's: so a
+    /// (`markAsCustom()`), which draws nothing and is never Inverted's: so a
     /// Custom slide whose values are all taken back stays Custom.
     public func themeChoice(over deck: LampPresentationTheme) -> LampPresentationSlideThemeChoice {
         guard let theme else { return .deck }
