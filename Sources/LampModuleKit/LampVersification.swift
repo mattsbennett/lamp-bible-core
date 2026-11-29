@@ -48,7 +48,43 @@ public struct LampVersification: Sendable {
 
     public let scheme: Scheme
     /// The highest verse of each chapter, by book number and then chapter.
+    /// A translation's departures raise it to the highest verse they name.
     public let verseCounts: [Int: [Int: Int]]
+    /// Verses this scheme leaves out although their chapter runs past them:
+    /// the file's `-GEN 35:21` lines, all of them the Septuagint's. An
+    /// omission wins over a mapping line that names the verse, as
+    /// `EZR 13:1-32 = NEH 3:1-32` names verses the Septuagint omits.
+    private let omitted: Set<Int>
+    /// What this numbering is, once its departures are applied: its
+    /// mappings in order, its chapters and its omissions. Two numberings of
+    /// one scheme with the same are the same numbering, however their lines
+    /// were given: one call or two can leave different mappings.
+    private let numbering: Numbering
+
+    /// `numbering`'s parts, hashed once when built, and shared by every copy
+    /// of the struct, so a standard scheme is the same as itself at a glance.
+    private final class Numbering: Sendable {
+        let pairs: [Int]
+        let verseCounts: [Int: [Int: Int]]
+        let omitted: Set<Int>
+        let hash: Int
+
+        init(pairs: [(verse: Int, original: Int)], verseCounts: [Int: [Int: Int]], omitted: Set<Int>) {
+            self.pairs = pairs.flatMap { [$0.verse, $0.original] }
+            self.verseCounts = verseCounts
+            self.omitted = omitted
+            var hasher = Hasher()
+            hasher.combine(self.pairs)
+            hasher.combine(verseCounts)
+            hasher.combine(omitted)
+            hash = hasher.finalize()
+        }
+
+        func isSame(as other: Numbering) -> Bool {
+            self === other || (hash == other.hash && pairs == other.pairs
+                && verseCounts == other.verseCounts && omitted == other.omitted)
+        }
+    }
     /// Every mapping, in the order that decides between two for one verse:
     /// a translation's own departures first, then the scheme's lines as the
     /// file lists them.
@@ -98,7 +134,16 @@ public struct LampVersification: Sendable {
         let named = Set(own.map(\.verse))
         let namedOriginals = Set(own.map(\.original))
         let kept = pairs.filter { !named.contains($0.verse) && !namedOriginals.contains($0.original) }
-        return LampVersification(scheme: scheme, verseCounts: verseCounts, pairs: own + kept)
+        // A verse the lines name is one this text has: the WEB's Romans 14
+        // runs to 26, past the English scheme's 23.
+        var counts = verseCounts
+        for verse in named where verse % 1_000 > 0 {
+            let book = verse / 1_000_000, chapter = verse / 1_000 % 1_000
+            counts[book, default: [:]][chapter] = max(counts[book]?[chapter] ?? 0, verse % 1_000)
+        }
+        return LampVersification(
+            scheme: scheme, verseCounts: counts, omitted: omitted.subtracting(named), pairs: own + kept
+        )
     }
 
     /// The original-language verse `reference` in this scheme is.
@@ -113,6 +158,101 @@ public struct LampVersification: Sendable {
         return toOriginal[original] == nil ? original : nil
     }
 
+    /// Whether `verse` is a verse of this scheme.
+    ///
+    /// - Verses 1 to its chapter's last are, but for those the scheme omits.
+    /// - A verse 0 is only where a line of this scheme gives it an original
+    ///   verse the original numbers: the English Psalm 51:0 is the
+    ///   original's 51:1 and 51:2, but the Septuagint's 50:0 is the
+    ///   original's 51:0, which is no verse, so the Septuagint has none.
+    public func has(_ verse: Int) -> Bool {
+        guard let last = lastVerse(ofChapterOf: verse) else { return false }
+        let number = verse % 1_000
+        guard number > 0 else {
+            let original = Self.standard(.original)
+            return (toOriginals[verse] ?? []).contains { $0 % 1_000 > 0 && original.has($0) }
+        }
+        return number <= last && !omitted.contains(verse)
+    }
+
+    /// The verses of this scheme from `first` through `last`, in reading
+    /// order, across chapters and books: only those it `has`.
+    public func verses(from first: Int, through last: Int) -> [Int] {
+        guard first <= last else { return [] }
+        var found: [Int] = []
+        let firstBook = first / 1_000_000, lastBook = last / 1_000_000
+        for book in firstBook...lastBook {
+            guard let chapters = verseCounts[book], let lastChapter = chapters.keys.max() else { continue }
+            let from = book == firstBook ? first / 1_000 % 1_000 : 0
+            let through = book == lastBook ? min(last / 1_000 % 1_000, lastChapter) : lastChapter
+            guard from <= through else { continue }
+            for chapter in from...through {
+                guard let final = chapters[chapter] else { continue }
+                let base = book * 1_000_000 + chapter * 1_000
+                let low = max(base, first), high = min(base + final, last)
+                guard low <= high else { continue }
+                for verse in low...high where has(verse) {
+                    found.append(verse)
+                }
+            }
+        }
+        return found
+    }
+
+    /// What a verse is, in terms every scheme can look up: the original
+    /// verses it is, or, for a verse the original doesn't number, the verse
+    /// itself in its own scheme alone.
+    ///
+    /// An original verse can be in a book Lamp doesn't number, as the
+    /// Septuagint and the Russian Orthodox scheme both make their Psalm 151
+    /// the book `PS2`. Such a verse is an anchor (`isAnchor(_:)`): two
+    /// schemes meet at it, but no scheme has it, so it is never a verse to
+    /// open.
+    private enum Key: Hashable {
+        case original(Int)
+        case own(Scheme, Int)
+    }
+
+    /// What `verse` is (`Key`).
+    ///
+    /// 1. A verse this scheme's lines name is the original verses they give
+    ///    it, those the original numbers or that are anchors.
+    /// 2. Any other is the original verse of its own number, where the
+    ///    original numbers one and no line here gives that original to
+    ///    another verse.
+    /// 3. Otherwise, or where its lines give it only originals that are no
+    ///    verse, it is numbered here only: the English Isaiah 64:1, which the
+    ///    original makes the end of 63:19 and the English scheme has no line
+    ///    for, or the Russian canonical Psalm 89:1, whose line gives it the
+    ///    original's 90:0. Five English verses are numbered so, and open
+    ///    nothing in a scheme of another numbering: Nehemiah 7:68,
+    ///    Psalm 13:6, Isaiah 64:1, Acts 19:41 and 2 Corinthians 13:14. The
+    ///    English file gives them no line, and the original's verse of the
+    ///    same number is another verse or none; that is deliberate here, and
+    ///    waits on a decision about the data, not on this code.
+    private func keys(of verse: Int) -> [Key] {
+        let original = Self.standard(.original)
+        if let named = toOriginals[verse] {
+            let kept = named.filter { original.has($0) || Self.isAnchor($0) }
+            if !kept.isEmpty { return kept.map { .original($0) } }
+        } else if fromOriginals[verse] == nil, original.has(verse) {
+            return [.original(verse)]
+        }
+        return [.own(scheme, verse)]
+    }
+
+    /// The verses of this scheme `key` is: `keys(of:)` read backwards, over
+    /// the verses this scheme has.
+    private func verses(for key: Key) -> [Int] {
+        switch key {
+        case .original(let original):
+            if let named = fromOriginals[original] { return named.filter(has) }
+            return toOriginals[original] == nil && has(original) ? [original] : []
+        case .own(let owner, let verse):
+            return owner == scheme && has(verse) && keys(of: verse) == [key] ? [verse] : []
+        }
+    }
+
     /// Every verse `target` numbers for `reference` in this one, in order.
     ///
     /// Empty where the target has no counterpart for it. *Several* where one
@@ -121,18 +261,22 @@ public struct LampVersification: Sendable {
     /// Psalm 51:0 is the Septuagint's 50:1 and 50:2 both. Anything that
     /// counts, crosses or lists verses wants all of them; `opens(_:in:)` is
     /// for the one question that wants a single answer.
+    ///
+    /// Only verses the target has: one that a mapping names but its chapter
+    /// doesn't reach, or that it omits, is none. And it is one relation both
+    /// ways: `t` is a counterpart of `r` exactly when `r` is one of `t`.
     public func counterparts(of reference: Int, in target: LampVersification) -> [Int] {
+        // A verse this scheme omits, or past its chapter's end, is no verse,
+        // whatever a line says of it: the Septuagint omits Ezra 13:7 though
+        // its line for Ezra 13 names the English Nehemiah 3:7.
+        guard has(reference) else { return [] }
+        // The same numbering is the same verses, whatever its lines say: the
+        // Vulgate gives its Daniel 13:65 and 14:1 both to `BEL 1:1`, but its
+        // 14:1 is still its 14:1, not 13:65.
+        if scheme == target.scheme, numbering.isSame(as: target.numbering) { return [reference] }
         var found: [Int] = []
-        for original in toOriginals[reference] ?? [reference] {
-            let there: [Int]
-            if let mapped = target.fromOriginals[original] {
-                there = mapped
-            } else {
-                // Not listed: numbered as the original numbers it, unless the
-                // target spends that number on another verse.
-                there = target.toOriginals[original] == nil ? [original] : []
-            }
-            for verse in there where !found.contains(verse) { found.append(verse) }
+        for key in keys(of: reference) {
+            for verse in target.verses(for: key) where !found.contains(verse) { found.append(verse) }
         }
         return found
     }
@@ -147,13 +291,78 @@ public struct LampVersification: Sendable {
         counterparts(of: reference, in: target).first
     }
 
+    /// Where a reader shows a passage in the translation it is reading.
+    public struct ReaderPlace: Equatable, Sendable {
+        /// The verse to open at, in the translation's numbering.
+        public let start: Int
+        /// The passage's last verse there, or nil for one verse.
+        public let end: Int?
+
+        public init(start: Int, end: Int?) {
+            self.start = start
+            self.end = end
+        }
+    }
+
+    /// Where to open a passage Lamp names, `reference` through `end` in the
+    /// English scheme, in a translation numbered by `target`; nil where the
+    /// translation has no verse for `reference`, so the reader stays where
+    /// it is rather than opening a verse that is something else.
+    ///
+    /// The one rule for a link that opens a passage in the reader, as a
+    /// link to a commentary's note does until a note can open by itself.
+    ///
+    /// - A verse the English scheme doesn't number, such as Psalm 3:9, is a
+    ///   mistyped link, not a verse to map: a start opens nothing, an end
+    ///   is dropped. A verse 0 is one where the English scheme titles it.
+    /// - The start is the first of its counterparts, and the end
+    ///   the last of its own, so a range that ends on a psalm's title keeps
+    ///   both of the title's verses in the Septuagint.
+    /// - The end stays only where the passage is one ordered run in the
+    ///   translation: every verse of the range maps inside it, and none of
+    ///   its verses is a verse outside the range. Exodus 20:13–14 is the
+    ///   Septuagint's 20:15 and 20:13, and the run between them would take
+    ///   in its 20:14, which is the English 20:15. Where it isn't one run,
+    ///   or the end has no counterpart, the start opens alone: the passage
+    ///   still begins there, though this translation can't draw it whole.
+    /// - A psalm's title is verse 0. Where the mapped verse is 0 and the
+    ///   translation holds no such row, it keeps the title as a heading over
+    ///   verse 1, and verse 1 opens; where it holds one, as the ESV does, the
+    ///   title is the verse. `holds` is asked only about a verse 0.
+    public static func readerOpens(
+        _ reference: Int,
+        through end: Int? = nil,
+        in target: LampVersification,
+        holds: (Int) -> Bool
+    ) -> ReaderPlace? {
+        let english = standard(.english)
+        /// The verses of `target` an English verse is, in order.
+        func forward(_ verse: Int) -> [Int] { english.counterparts(of: verse, in: target) }
+        /// The English verses a verse of `target` is.
+        func backward(_ verse: Int) -> [Int] { target.counterparts(of: verse, in: english) }
+        func shown(_ verse: Int) -> Int {
+            verse % 1_000 == 0 && !holds(verse) ? verse + 1 : verse
+        }
+
+        guard english.has(reference), let start = forward(reference).first else { return nil }
+        guard let end, end >= reference, english.has(end),
+              let last = forward(end).last, last >= start else {
+            return ReaderPlace(start: shown(start), end: nil)
+        }
+        let passage = english.verses(from: reference, through: end)
+        let mapsInside = passage.allSatisfy { forward($0).allSatisfy { (start...last).contains($0) } }
+        let nothingElse = target.verses(from: start, through: last).allSatisfy {
+            backward($0).allSatisfy { (reference...end).contains($0) }
+        }
+        guard mapsInside, nothingElse else { return ReaderPlace(start: shown(start), end: nil) }
+        return ReaderPlace(start: shown(start), end: shown(last))
+    }
+
     /// Whether this scheme has `reference` as a verse: its book's chapter, and
-    /// a verse from 1 to that chapter's last. A source that cites a verse past
-    /// a chapter's end has miscited it.
+    /// a verse from 1 to that chapter's last that it doesn't omit. A source
+    /// that cites a verse past a chapter's end has miscited it.
     public func numbers(_ reference: Int) -> Bool {
-        let verse = reference % 1_000
-        guard verse >= 1, let last = lastVerse(ofChapterOf: reference) else { return false }
-        return verse <= last
+        reference % 1_000 >= 1 && has(reference)
     }
 
     /// The last verse of `reference`'s chapter in this scheme, or nil where the
@@ -186,17 +395,28 @@ public struct LampVersification: Sendable {
 
     // MARK: - Reading the schemes
 
-    private init(scheme: Scheme, verseCounts: [Int: [Int: Int]], pairs: [(verse: Int, original: Int)]) {
+    private init(
+        scheme: Scheme,
+        verseCounts: [Int: [Int: Int]],
+        omitted: Set<Int>,
+        pairs: [(verse: Int, original: Int)]
+    ) {
         self.scheme = scheme
         self.verseCounts = verseCounts
+        self.omitted = omitted
         self.pairs = pairs
+        self.numbering = Numbering(pairs: pairs, verseCounts: verseCounts, omitted: omitted)
         var toOriginal: [Int: Int] = [:]
         var fromOriginal: [Int: Int] = [:]
         var toOriginals: [Int: [Int]] = [:]
         var fromOriginals: [Int: [Int]] = [:]
         for (verse, original) in pairs {
-            if toOriginal[verse] == nil { toOriginal[verse] = original }
-            if fromOriginal[original] == nil { fromOriginal[original] = verse }
+            // The single answers are verse numbers, so an anchor, which is
+            // a key and no verse, stays out of them.
+            if !Self.isAnchor(original) {
+                if toOriginal[verse] == nil { toOriginal[verse] = original }
+                if fromOriginal[original] == nil { fromOriginal[original] = verse }
+            }
             // Kept whole, where the single maps keep only the first. The
             // order is the file's, so the halves of a title stay in the
             // order they are read in.
@@ -225,7 +445,13 @@ public struct LampVersification: Sendable {
                 counts[book, default: [:]][chapter] = last
             }
         }
-        return LampVersification(scheme: scheme, verseCounts: counts, pairs: mappings(in: text, books: books))
+        var omitted = Set<Int>()
+        for line in contentLines(of: text) where line.hasPrefix("-") {
+            omitted.formUnion(verses(in: String(line.dropFirst()), books: books) ?? [])
+        }
+        return LampVersification(
+            scheme: scheme, verseCounts: counts, omitted: omitted, pairs: mappings(in: text, books: books)
+        )
     }
 
     /// The text's lines with comments taken off, and blank ones left out.
@@ -244,7 +470,9 @@ public struct LampVersification: Sendable {
     /// where one scheme joins two psalms the other keeps apart, they pair as
     /// far as both go and the longer side's rest goes to the other's last
     /// verse. Parts of a verse (`3a`, `3b`) map as the whole verse: Lamp's
-    /// references have no parts. Books Lamp doesn't number are passed over.
+    /// references have no parts. A verse in a book Lamp doesn't number is
+    /// passed over on this scheme's side, and kept as an anchor on the
+    /// original's (`anchorBook(_:)`).
     private static func mappings(
         in text: String,
         books: [String: Int]
@@ -256,7 +484,7 @@ public struct LampVersification: Sendable {
             let sides = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
             guard sides.count == 2,
                   let from = verses(in: sides[0], books: books),
-                  let to = verses(in: sides[1], books: originalBooks),
+                  let to = verses(in: sides[1], books: originalBooks) ?? verses(in: sides[1], anchoring: true),
                   !from.isEmpty, !to.isEmpty else { continue }
             for (index, verse) in from.enumerated() {
                 result.append((verse, to[min(index, to.count - 1)]))
@@ -266,9 +494,12 @@ public struct LampVersification: Sendable {
     }
 
     /// The verses one side of a mapping line names: `PSA 3:0-8`, `JOL 3:1`.
-    private static func verses(in side: String, books: [String: Int]) -> [Int]? {
+    /// Anchoring, a book Lamp doesn't number is read as its anchor book.
+    private static func verses(in side: String, books: [String: Int] = [:], anchoring: Bool = false) -> [Int]? {
         let parts = side.split(separator: " ")
-        guard parts.count == 2, let book = books[String(parts[0])] else { return nil }
+        guard parts.count == 2 else { return nil }
+        let code = String(parts[0])
+        guard let book = anchoring ? anchorBook(code) : books[code] else { return nil }
         let place = parts[1].split(separator: ":")
         guard place.count == 2, let chapter = Int(place[0]) else { return nil }
         let range = place[1].split(separator: "-").map { Int($0.filter(\.isNumber)) }
@@ -291,6 +522,37 @@ public struct LampVersification: Sendable {
             books["DAG"] = books["DAN"]
         }
         return books
+    }
+
+    /// A number for a book Lamp doesn't number, from its three-character
+    /// code, past every book Lamp does: the same code is the same book in
+    /// every scheme, so schemes that both name `PS2 1:3` meet there. Only a
+    /// code the schemes' files use for such a book is one, so a mistyped
+    /// code, `GEN 1:1 = GNE 1:1`, is a line passed over as before.
+    private static func anchorBook(_ code: String) -> Int? {
+        let digits = Array("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+        guard anchorCodes.contains(code) else { return nil }
+        var number = 0
+        for character in code {
+            guard let digit = digits.firstIndex(of: character) else { return nil }
+            number = number * 36 + digit
+        }
+        return 1_000 + number
+    }
+
+    /// The codes the schemes' files give, on the original's side, to books
+    /// Lamp doesn't number. Six are reached from a book Lamp does: `PS2`
+    /// (Psalm 151), `S3Y`, `SUS`, `BEL` and `DAG` (the Greek Daniel) and
+    /// `MAN` (the Prayer of Manasseh). The rest stand only on lines whose
+    /// other side Lamp doesn't number either.
+    private static let anchorCodes: Set<String> = [
+        "PS2", "S3Y", "SUS", "BEL", "DAG", "MAN",
+        "1ES", "2ES", "1MA", "2MA", "ESG", "EZA", "LJE", "WIS",
+    ]
+
+    /// Whether `verse` is in an anchor book (`anchorBook(_:)`).
+    private static func isAnchor(_ verse: Int) -> Bool {
+        verse / 1_000_000 >= 1_000
     }
 
     private static let canonicalBookNumbers: [String: Int] = Dictionary(

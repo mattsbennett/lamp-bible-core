@@ -146,6 +146,261 @@ struct LampVersificationTests {
         #expect(english.verseCounts[17]?[10] == 3)
     }
 
+    /// A note on a psalm's title names verse 0. A translation that keeps the
+    /// title as a heading over verse 1 opens there; one that keeps it as a
+    /// verse-0 row, as the ESV does, opens the title; and the Septuagint,
+    /// which numbers the title verse 1 itself, opens that, never having been
+    /// asked about a verse 0 at all.
+    @Test func opensAPsalmsTitleWhereTheTranslationKeepsIt() {
+        let septuagint = LampVersification.standard(.septuagint)
+        let title = ref(19, 3, 0)
+        #expect(LampVersification.readerOpens(title, in: english, holds: { _ in false })
+            == .init(start: ref(19, 3, 1), end: nil), "a heading over verse 1")
+        #expect(LampVersification.readerOpens(title, in: english, holds: { $0 == title })
+            == .init(start: title, end: nil), "a verse-0 row")
+        var asked: [Int] = []
+        #expect(LampVersification.readerOpens(title, in: septuagint, holds: { asked.append($0); return true })
+            == .init(start: ref(19, 3, 1), end: nil), "the Septuagint's own verse 1")
+        #expect(asked.isEmpty)
+        // A title the Septuagint numbers as two verses opens at the first.
+        #expect(LampVersification.readerOpens(ref(19, 51, 0), in: septuagint, holds: { _ in false })
+            == .init(start: ref(19, 50, 1), end: nil))
+    }
+
+    /// A Septuagint-numbered translation, such as Brenton's, opens a note on
+    /// the English Psalm 51:1 at its own 50:3, after the two verses of its
+    /// title. Its 51:1 is the English 52:0, another psalm.
+    @Test func opensAPassageInTheTranslationsNumbering() {
+        let septuagint = LampVersification.standard(.septuagint)
+        #expect(LampVersification.readerOpens(ref(19, 51, 1), in: septuagint, holds: { _ in false })
+            == .init(start: ref(19, 50, 3), end: nil))
+        #expect(LampVersification.readerOpens(ref(19, 51, 1), through: ref(19, 51, 3), in: septuagint,
+            holds: { _ in false }) == .init(start: ref(19, 50, 3), end: ref(19, 50, 5)))
+        // A passage that is only a title keeps both of its halves.
+        #expect(LampVersification.readerOpens(ref(19, 51, 0), through: ref(19, 51, 0), in: septuagint,
+            holds: { _ in false }) == .init(start: ref(19, 50, 1), end: ref(19, 50, 2)))
+        // An end on a title takes the same rule as a start.
+        #expect(LampVersification.readerOpens(ref(19, 3, 0), through: ref(19, 3, 0), in: english,
+            holds: { _ in false }) == .init(start: ref(19, 3, 1), end: ref(19, 3, 1)))
+        #expect(LampVersification.readerOpens(ref(19, 3, 0), through: ref(19, 3, 0), in: english,
+            holds: { $0 == ref(19, 3, 0) }) == .init(start: ref(19, 3, 0), end: ref(19, 3, 0)))
+    }
+
+    /// No verse of the Septuagint answers to Exodus 36:9: its scheme spends
+    /// that number on the original's 39:2. A link to it opens nothing,
+    /// rather than that other verse; a passage that only ends there opens
+    /// where it begins.
+    @Test func opensNothingWhereTheTranslationHasNoCounterpart() {
+        let septuagint = LampVersification.standard(.septuagint)
+        #expect(english.counterparts(of: ref(2, 36, 9), in: septuagint).isEmpty)
+        #expect(LampVersification.readerOpens(ref(2, 36, 9), in: septuagint, holds: { _ in true }) == nil)
+        let start = english.opens(ref(2, 36, 8), in: septuagint)
+        #expect(start != nil)
+        #expect(LampVersification.readerOpens(ref(2, 36, 8), through: ref(2, 36, 9), in: septuagint,
+            holds: { _ in true }) == start.map { .init(start: $0, end: nil) })
+    }
+
+    /// The English scheme has no line for Isaiah 64:1, the original's
+    /// 63:19b. A round trip through the original used to land on 64:2,
+    /// whose line names the original's 64:1. The verse is numbered in
+    /// English alone, so an English-numbered translation keeps it as it is,
+    /// but for its own departures.
+    @Test func keepsAVerseWhereTheTranslationNumbersAsEnglishDoes() {
+        #expect(english.opens(ref(23, 64, 1), in: english) == ref(23, 64, 1))
+        #expect(LampVersification.readerOpens(ref(23, 64, 1), through: ref(23, 64, 2), in: english,
+            holds: { _ in false }) == .init(start: ref(23, 64, 1), end: ref(23, 64, 2)))
+        let web = english.departing(by: ["ROM 14:24-26 = ROM 16:25-27"])
+        #expect(LampVersification.readerOpens(ref(23, 64, 1), in: web, holds: { _ in false })
+            == .init(start: ref(23, 64, 1), end: nil))
+        // Its own departures still move a verse, past its scheme's chapter end.
+        #expect(LampVersification.readerOpens(ref(45, 16, 25), through: ref(45, 16, 27), in: web,
+            holds: { _ in false }) == .init(start: ref(45, 14, 24), end: ref(45, 14, 26)))
+        #expect(LampVersification.readerOpens(ref(45, 14, 23), in: web, holds: { _ in false })
+            == .init(start: ref(45, 14, 23), end: nil))
+    }
+
+    /// The Septuagint's Exodus 37 ends at verse 21. The English 37:22 maps
+    /// to a 37:22 there all the same, which isn't a verse to open.
+    @Test func opensNothingPastTheTranslationsChapterEnd() {
+        let septuagint = LampVersification.standard(.septuagint)
+        #expect(septuagint.lastVerse(ofChapterOf: ref(2, 37, 1)) == 21)
+        #expect(LampVersification.readerOpens(ref(2, 37, 22), in: septuagint, holds: { _ in true }) == nil)
+        let start = LampVersification.readerOpens(ref(2, 37, 21), in: septuagint, holds: { _ in true })
+        #expect(start != nil)
+        #expect(LampVersification.readerOpens(ref(2, 37, 21), through: ref(2, 37, 22), in: septuagint,
+            holds: { _ in true }) == start)
+    }
+
+    /// The Septuagint orders the commandments differently: the English
+    /// Exodus 20:13–14 is its 20:15 and 20:13, and its 20:14 between them is
+    /// the English 20:15. A passage that isn't one ordered run there opens
+    /// at its start alone; one that is keeps its end, across a chapter and a
+    /// psalm's title.
+    @Test func keepsAnEndOnlyWhereThePassageIsOneRunInTheTranslation() {
+        let septuagint = LampVersification.standard(.septuagint)
+        #expect(LampVersification.readerOpens(ref(2, 20, 13), through: ref(2, 20, 14), in: septuagint,
+            holds: { _ in true }) == .init(start: ref(2, 20, 15), end: nil))
+        // In order, but taking in a verse from outside the passage.
+        #expect(LampVersification.readerOpens(ref(2, 20, 14), through: ref(2, 20, 16), in: septuagint,
+            holds: { _ in true }) == .init(start: ref(2, 20, 13), end: nil))
+        #expect(LampVersification.readerOpens(ref(19, 51, 19), through: ref(19, 52, 1), in: septuagint,
+            holds: { _ in false }) == .init(start: ref(19, 50, 21), end: ref(19, 51, 3)))
+    }
+
+    /// English Psalm 3 has eight verses. A link to 3:9 is mistyped, and the
+    /// original's 3:9, the English 3:8, is not what it meant.
+    @Test func opensNothingForAVerseEnglishDoesNotNumber() {
+        #expect(LampVersification.readerOpens(ref(19, 3, 9), in: original, holds: { _ in true }) == nil)
+        #expect(LampVersification.readerOpens(ref(19, 3, 1), through: ref(19, 3, 9), in: original,
+            holds: { _ in true }) == .init(start: ref(19, 3, 2), end: nil))
+        #expect(LampVersification.readerOpens(ref(19, 3, 1), through: ref(19, 3, 8), in: original,
+            holds: { _ in true }) == .init(start: ref(19, 3, 2), end: ref(19, 3, 9)))
+    }
+
+    /// A scheme has the verses its chapters run to, less those it omits,
+    /// and a verse 0 only where it titles a psalm the original numbers.
+    @Test func hasTheVersesASchemeNumbers() {
+        let septuagint = LampVersification.standard(.septuagint)
+        #expect(!septuagint.has(ref(1, 35, 21)), "-GEN 35:21")
+        #expect(septuagint.has(ref(1, 35, 20)))
+        #expect(septuagint.has(ref(1, 35, 22)))
+        #expect(english.has(ref(19, 51, 0)))
+        #expect(!septuagint.has(ref(19, 50, 0)), "the original's 51:0, which is no verse")
+        #expect(!english.has(ref(1, 1, 0)))
+        #expect(!original.has(ref(19, 3, 0)))
+        #expect(!septuagint.has(ref(2, 37, 22)), "past the chapter's end")
+        #expect(septuagint.verses(from: ref(1, 35, 19), through: ref(1, 35, 23))
+            == [ref(1, 35, 19), ref(1, 35, 20), ref(1, 35, 22), ref(1, 35, 23)])
+        #expect(english.verses(from: ref(19, 50, 23), through: ref(19, 51, 1))
+            == [ref(19, 50, 23), ref(19, 51, 0), ref(19, 51, 1)])
+        // A departure's verses are the text's, past its scheme's chapter end,
+        // and a departure takes back a verse its scheme omits.
+        let web = english.departing(by: ["ROM 14:24-26 = ROM 16:25-27"])
+        #expect(!english.has(ref(45, 14, 24)))
+        #expect(web.has(ref(45, 14, 26)))
+        #expect(!web.has(ref(45, 14, 27)))
+        #expect(septuagint.departing(by: ["GEN 35:21 = GEN 35:21"]).has(ref(1, 35, 21)))
+        // A line giving a verse only the original's 10:0, which is no verse,
+        // leaves it answering to nothing: not to the Vulgate's 9:22, which
+        // is that 10:0 and the original's 10:1 as well.
+        let unnumbered = english.departing(by: ["PSA 10:1 = PSA 10:0"])
+        #expect(unnumbered.has(ref(19, 10, 1)))
+        #expect(unnumbered.counterparts(of: ref(19, 10, 1), in: vulgate).isEmpty)
+    }
+
+    /// The Septuagint and the Russian Orthodox scheme both make their
+    /// Psalm 151 the book `PS2`, which Lamp doesn't number. They still meet
+    /// there, and nothing else opens it.
+    @Test func meetsAtABookLampDoesNotNumber() {
+        let septuagint = LampVersification.standard(.septuagint)
+        let orthodox = LampVersification.standard(.russianOrthodox)
+        #expect(septuagint.counterparts(of: ref(19, 151, 3), in: orthodox) == [ref(19, 151, 3)])
+        #expect(orthodox.counterparts(of: ref(19, 151, 3), in: septuagint) == [ref(19, 151, 3)])
+        #expect(septuagint.counterparts(of: ref(19, 151, 3), in: english).isEmpty)
+        #expect(septuagint.counterparts(of: ref(19, 151, 3), in: original).isEmpty)
+        // A mistyped code is no such book: the line is passed over, and
+        // Genesis 1:1 keeps its own mapping.
+        let typo = english.departing(by: ["GEN 1:1 = GNE 1:1"])
+        #expect(typo.counterparts(of: ref(1, 1, 1), in: original) == [ref(1, 1, 1)])
+    }
+
+    /// Lines given in one call and in two can leave different numberings:
+    /// a second call's line takes back the original the first one gave. Two
+    /// such texts aren't the same numbering, so neither is a verse itself in
+    /// the other just because their lines read the same.
+    @Test func comparesNumberingsByWhatTheirLinesLeave() {
+        let lines = ["ROM 14:24 = ROM 16:25", "ROM 14:25 = ROM 16:25"]
+        let batched = english.departing(by: lines)
+        let chained = english.departing(by: [lines[0]]).departing(by: [lines[1]])
+        #expect(batched.counterparts(of: ref(45, 14, 24), in: english) == [ref(45, 16, 25)])
+        #expect(chained.counterparts(of: ref(45, 14, 24), in: english).isEmpty)
+        #expect(batched.counterparts(of: ref(45, 14, 24), in: chained) == [ref(45, 14, 25)])
+        // Built apart, the same lines in the same calls are one numbering.
+        #expect(batched.counterparts(of: ref(45, 14, 24), in: english.departing(by: lines))
+            == [ref(45, 14, 24)])
+    }
+
+    /// The Russian canonical Psalm 89:1 is a verse, though its only line
+    /// gives it the original's 90:0, which is none. It is itself, there,
+    /// and in a translation of that scheme with lines of its own.
+    /// And a verse a scheme omits answers to nothing, though a line names
+    /// it: the Septuagint's Ezra 13:7.
+    @Test func keepsAVerseWhoseOnlyLineNamesNoVerse() {
+        let canonical = LampVersification.standard(.russianCanonical)
+        #expect(canonical.has(ref(19, 89, 1)))
+        #expect(canonical.counterparts(of: ref(19, 89, 1), in: canonical) == [ref(19, 89, 1)])
+        let departing = canonical.departing(by: ["GEN 1:1 = GEN 1:1"])
+        #expect(canonical.counterparts(of: ref(19, 89, 1), in: departing) == [ref(19, 89, 1)])
+        let septuagint = LampVersification.standard(.septuagint)
+        #expect(!septuagint.has(ref(15, 13, 7)))
+        #expect(septuagint.counterparts(of: ref(15, 13, 7), in: english).isEmpty)
+    }
+
+    /// Every verse of every scheme against every other: each counterpart is
+    /// a verse its scheme has, and the relation reads the same both ways.
+    /// In English, every verse is itself.
+    @Test func mapsEveryVerseOntoRealVersesBothWays() {
+        let schemes = LampVersification.Scheme.allCases.map(LampVersification.standard)
+        var unreal: [String] = []
+        var oneWay: [String] = []
+        var fromNothing: [String] = []
+        for from in schemes {
+            for verse in from.verses(from: ref(1, 1, 0), through: ref(66, 999, 999)) {
+                for to in schemes {
+                    for mapped in from.counterparts(of: verse, in: to) {
+                        if !to.has(mapped) { unreal.append("\(from.scheme) \(verse) → \(to.scheme) \(mapped)") }
+                        if !to.counterparts(of: mapped, in: from).contains(verse) {
+                            oneWay.append("\(from.scheme) \(verse) → \(to.scheme) \(mapped)")
+                        }
+                    }
+                }
+            }
+            // What a scheme omits, its untitled verse 0s and the verse past
+            // each chapter's end answer to nothing, whatever a line says.
+            for (book, chapters) in from.verseCounts {
+                for (chapter, last) in chapters {
+                    let base = ref(book, chapter, 0)
+                    for verse in base...(base + last + 1) where !from.has(verse) {
+                        for to in schemes where !from.counterparts(of: verse, in: to).isEmpty {
+                            fromNothing.append("\(from.scheme) \(verse) → \(to.scheme)")
+                        }
+                    }
+                }
+            }
+        }
+        #expect(unreal.isEmpty, "\(unreal.count): \(unreal.prefix(10))")
+        #expect(oneWay.isEmpty, "\(oneWay.count): \(oneWay.prefix(10))")
+        #expect(fromNothing.isEmpty, "\(fromNothing.count): \(fromNothing.prefix(10))")
+        // In its own numbering every verse is itself alone, and the single
+        // answers are never an anchor, which is a key and no verse number.
+        var moved: [String] = []
+        var anchored: [String] = []
+        for scheme in schemes {
+            for verse in scheme.verses(from: ref(1, 1, 0), through: ref(66, 999, 999)) {
+                if scheme.counterparts(of: verse, in: scheme) != [verse] { moved.append("\(scheme.scheme) \(verse)") }
+                if scheme.original(of: verse) / 1_000_000 > 66 { anchored.append("\(scheme.scheme) \(verse) original") }
+                if let back = scheme.reference(forOriginal: verse), back / 1_000_000 > 66 {
+                    anchored.append("\(scheme.scheme) \(verse) reference")
+                }
+            }
+        }
+        #expect(moved.isEmpty, "\(moved.count): \(moved.prefix(10))")
+        #expect(anchored.isEmpty, "\(anchored.count): \(anchored.prefix(10))")
+    }
+
+    /// The Vulgate gives its Daniel 13:65 and 14:1 both to Bel 1:1, but in
+    /// the Vulgate its 14:1 is 14:1. A translation's own lines still apply
+    /// against a numbering without them, and not against its own.
+    @Test func keepsAVerseInItsOwnNumbering() {
+        #expect(vulgate.counterparts(of: ref(27, 14, 1), in: vulgate) == [ref(27, 14, 1)])
+        #expect(vulgate.opens(ref(27, 13, 65), in: vulgate) == ref(27, 13, 65))
+        let web = english.departing(by: ["ROM 14:24-26 = ROM 16:25-27"])
+        let again = english.departing(by: ["ROM 14:24-26 = ROM 16:25-27"])
+        #expect(web.counterparts(of: ref(45, 14, 24), in: again) == [ref(45, 14, 24)])
+        #expect(web.counterparts(of: ref(45, 14, 24), in: english) == [ref(45, 16, 25)])
+        #expect(LampVersification.standard(.septuagint).original(of: ref(19, 151, 3)) == ref(19, 151, 3))
+    }
+
     @Test func readsTheNamesModuleSourcesGiveASchemes() {
         #expect(LampVersification.Scheme(moduleValue: nil) == .english)
         #expect(LampVersification.Scheme(moduleValue: "standard") == .english)
