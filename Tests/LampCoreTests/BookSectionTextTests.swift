@@ -3,8 +3,8 @@ import Testing
 @testable import LampCore
 
 /// A book section's plain words, which agents and the Mac's filter of a
-/// book's sections read: as today's readers draw its
-/// blocks, not every string the JSON holds.
+/// book's sections read: as search reads its blocks, not every string the
+/// JSON holds.
 struct BookSectionTextTests {
     @Test func asectionReadsAsItsDrawnWords() {
         let json = #"""
@@ -15,12 +15,14 @@ struct BookSectionTextTests {
           {"type": "table", "columnCount": 2, "rows": [{"cells": [
             {"column": 0, "content": {"text": "Cellword"}},
             {"column": 0, "content": {"text": "Hiddencell"}}
-          ]}]},
+          ]}], "legend": [{"label": "g", "title": "Legendword"}]},
           {"type": "figure", "role": "map", "id": "figureid", "children": [], "content": {"text": "Figurewords"}}
         ]
         """#
         let text = LampModuleText.bookSectionText(fromContentJSON: json)
-        for word in ["Paragraphword", "Listword", "Pictured", "Cellword", "Figurewords"] {
+        // A table's legend too, which both apps' book readers draw as its
+        // key.
+        for word in ["Paragraphword", "Listword", "Pictured", "Cellword", "Legendword", "Figurewords"] {
             #expect(text.contains(word), "\(word): \(text)")
         }
         // Nothing a reader does not draw: a list's kind, a picture's id or

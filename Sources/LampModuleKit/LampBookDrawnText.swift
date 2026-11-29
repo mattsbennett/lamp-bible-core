@@ -18,9 +18,11 @@ import Foundation
 /// media entry's caption — so only the caption on the block, which both show,
 /// is taken.
 public enum LampBookDrawnText {
-    /// How a figure is read: as its stored `content`, as today's readers
-    /// draw it, or as its own parts — title, second line, caption, each
-    /// child, notes — which is what a compiler projects into that content.
+    /// How a figure is read: as its stored `content`, as a reader from
+    /// before figures draws it and search reads it, or as its own parts —
+    /// title, second line, caption, each child, notes, legend — as both
+    /// apps' book readers now draw it, and as a compiler projects it into
+    /// that content. Every other block reads the same either way.
     public enum Figures: Sendable {
         case asContent, asParts
     }
@@ -102,17 +104,20 @@ public enum LampBookDrawnText {
                     placement.cell.map { Field(column: placement.column, text: $0.content, isCell: true) }
                 })
             }
-            if figures == .asParts { legendLines(of: block, body) }
+            // Its key under its rows, either way: both apps' book readers
+            // now draw a table's legend, so search finds its words.
+            legendLines(of: block, body)
         case "image", "audio":
             if let caption = block.caption?.annotatedText { body([Field(text: caption)]) }
         case "figure":
             switch figures {
             case .asContent:
-                // As the readers draw one today: they know no figures, and
-                // draw a block of a type they do not know as its `content` —
-                // the projection the book compiler writes there of the
-                // figure's own words (`LampBookStoredContent`). Indexed from its
-                // parts, a hit opened onto a figure drawn blank, and words
+                // As a reader from before figures draws one: a block of a
+                // type it does not know, as its `content` — the projection
+                // the book compiler writes there of the figure's own words
+                // (`LampBookStoredContent`), which are the words both apps
+                // now draw from its parts. Indexed from its parts, a hit on
+                // an older reader opened onto a figure drawn blank, and words
                 // drawn were not found. Found by Codex.
                 if let content = block.content { body([Field(text: content)]) }
             case .asParts:
@@ -134,10 +139,45 @@ public enum LampBookDrawnText {
         }
     }
 
-    /// A legend's titles, a line each, as a reader that draws blocks shows
-    /// the key to a table's or figure's labels: left out, an older reader
-    /// and search lost what the labels mean. Found by Codex. Read only with
-    /// a block's parts: today's book readers draw no legend.
+    /// Whether a book reader draws a figure as its stored `content` after
+    /// all: one with no parts that draw — no title, second line, caption or
+    /// note that puts something on the page (words, a footnote marker, a
+    /// page marker, or a picture or recording its `media` annotation
+    /// places), no child (a picture counts, words or not), no legend entry
+    /// with a title — and a `content` that draws something, words or a
+    /// marker. A book compiled before core 8e69210 stores such a figure
+    /// with only its authored `content`, which a reader from before figures
+    /// drew and its parts would draw as nothing. The one statement of the
+    /// rule, for both apps and the section index: the phone's rule, except
+    /// an empty part draws nothing, so an empty title beside the content no
+    /// longer leaves it blank. Found by Codex.
+    public static func drawsContentInstead(_ figure: LampBookContentBlock) -> Bool {
+        // A part draws what its projection keeps, the figure's stored words
+        // and the Mac's part check alike: a marker clamped into it, a page
+        // marker the resolver draws, a picture at a point or on words. A
+        // media annotation only where it names a media item: one naming
+        // none draws nothing, and kept the content from being drawn. Found
+        // by Codex.
+        func draws(_ part: LampBookAnnotatedText?) -> Bool {
+            guard let part else { return false }
+            if !part.text.isEmpty || !part.footnoteReferences.isEmpty { return true }
+            return projection(
+                of: [LampBookContentBlock(type: "paragraph", content: part)], figures: .asParts,
+                keeping: { $0.type != "media" || $0.data?.mediaID?.isEmpty == false }, mediaPoints: true
+            ) != LampBookAnnotatedText(text: "")
+        }
+        guard figure.type == "figure", let content = figure.content,
+              ![figure.title, figure.subtitle, figure.caption].contains(where: { draws($0?.annotatedText) }),
+              !figure.notes.contains(where: { draws($0) }),
+              figure.children.isEmpty,
+              !figure.legend.contains(where: { !$0.title.isEmpty })
+        else { return false }
+        return !content.text.isEmpty || !content.annotations.isEmpty || !content.footnoteReferences.isEmpty
+    }
+
+    /// A legend's titles, a line each, as both apps' book readers show the
+    /// key to a table's or figure's labels: left out, an older reader and
+    /// search lost what the labels mean. Found by Codex.
     private static func legendLines(of block: LampBookContentBlock, _ body: ([Field]) -> Void) {
         for entry in block.legend where !entry.title.isEmpty {
             body([Field(text: LampBookAnnotatedText(text: entry.title))])

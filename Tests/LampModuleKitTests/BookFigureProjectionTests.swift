@@ -4,8 +4,9 @@ import Testing
 @testable import LampModuleKit
 
 /// A book's figure stored with its own words projected into its `content`
-/// (decision 0068), which today's readers draw for a block they do not know
-/// and search reads: one figure, whichever reader opens it.
+/// (decision 0068), which a reader from before figures draws for a block it
+/// does not know and search reads, and which both apps now draw from its
+/// parts: one figure, whichever reader opens it.
 struct BookFigureProjectionTests {
     /// A section holding a figure with every part that has words, a figure
     /// with none, and blocks around them.
@@ -150,6 +151,31 @@ struct BookFigureProjectionTests {
         // Found by Codex.
         #expect(!compiled.searchText.contains("\n") && !compiled.searchText.contains("  "), "\(compiled.searchText.debugDescription)")
         #expect(try found("hiddencell OR altword OR onlyalt") == 0, "\(compiled.searchText)")
+    }
+
+    /// A table's legend outside any figure is found by search: both apps'
+    /// book readers draw it as the table's key, so a word only it holds is
+    /// a word a reader shows.
+    @Test func searchFindsAWordOnlyATablesLegendHolds() throws {
+        let book = #"""
+        {
+          "meta": {"schemaVersion": "1.0", "id": "figure_book", "type": "book", "title": "Kings", "language": "en"},
+          "sections": [{
+            "id": "maps", "type": "chapter", "title": "Kings",
+            "content": [
+              {"type": "table", "columnCount": 1, "rows": [{"label": "g", "cells": [{"column": 0, "content": {"text": "Asa"}}]}],
+               "legend": [{"label": "g", "title": "Keyword king"}]}
+            ]
+          }]
+        }
+        """#
+        let compiled = try Self.compile(book)
+        defer { compiled.cleanup() }
+        let found = try compiled.queue.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM book_sections_fts WHERE book_sections_fts MATCH ?", arguments: ["keyword"]) ?? 0
+        }
+        #expect(found == 1, "\(compiled.searchText)")
+        #expect(compiled.searchText == "Kings Asa Keyword king", "\(compiled.searchText)")
     }
 
     /// A figure's own `content` is replaced by its parts' words, and the

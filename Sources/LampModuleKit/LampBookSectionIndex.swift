@@ -27,9 +27,11 @@ public struct LampBookSectionIndex: Equatable, Sendable {
     /// from the book (`LampBookFootnoteNumbering`), not from this order.
     public let footnoteIDs: [String]
     /// Every annotated text in the section's blocks, in reading order, for an
-    /// app that sets them ahead of time.
+    /// app that sets them ahead of time: a figure's are its parts'.
     public let annotatedTexts: [LampBookAnnotatedText]
 
+    /// The section's blocks as both apps' book readers draw them, a figure
+    /// by its parts: give it the blocks as decoded, figures and all.
     public init(blocks: [LampBookContentBlock]) {
         var collector = Collector()
         for (index, block) in blocks.enumerated() {
@@ -58,10 +60,23 @@ public struct LampBookSectionIndex: Equatable, Sendable {
         private var citedFootnotes: Set<String> = []
 
         mutating func collect(_ block: LampBookContentBlock) {
+            // A figure as the readers draw one: by its parts, through the
+            // walk that projects them, and not by a `content` beside them,
+            // which may be stale; read as its content, a book built before
+            // core 8e69210 listed nothing its parts cite. By its `content`
+            // only where that is what is drawn, a figure with no parts
+            // (`LampBookDrawnText.drawsContentInstead`). Found by Codex.
+            if block.type == "figure" {
+                if LampBookDrawnText.drawsContentInstead(block), let content = block.content {
+                    collect(content)
+                } else {
+                    LampBookDrawnText.forEachLine(of: block, figures: .asParts) { line in
+                        for field in line { collect(field.text) }
+                    }
+                }
+                return
+            }
             if let content = block.content { collect(content) }
-            // A figure is drawn as its `content` alone, so its caption cites
-            // nothing a reader sees. Found by Codex.
-            guard block.type != "figure" else { return }
             if let caption = block.caption?.annotatedText { collect(caption) }
             for item in block.items { collect(item) }
             // A table's cells as the readers place them, and only a table's:
@@ -86,31 +101,19 @@ public struct LampBookSectionIndex: Equatable, Sendable {
 
         private mutating func collect(_ content: LampBookAnnotatedText) {
             texts.append(content)
-            // In the order they appear, whichever kind cites them.
-            var citations: [(offset: Int, footnoteID: String?, passages: [LampBookPassage])] = []
-            for annotation in content.annotations {
-                switch annotation.type {
-                case "scripture":
-                    citations.append((annotation.start, nil, LampBookPassage.passages(of: annotation)))
-                case "footnote":
-                    if let id = annotation.data?.footnoteID {
-                        citations.append((annotation.start, id, []))
+            // What the resolver draws, in the order it draws it, from its own
+            // output (`LampBookTextResolver.drawnCitations`): placed here a
+            // second time, a span past its text or one another covers listed
+            // a note no one could open, and markers and spans were listed in
+            // an order no reader shows. Found by Codex.
+            for citation in LampBookTextResolver.drawnCitations(in: content) {
+                switch citation {
+                case .footnote(let id):
+                    if citedFootnotes.insert(id).inserted { footnoteIDs.append(id) }
+                case .passages(let cited):
+                    for passage in cited where citedPassages.insert(passage).inserted {
+                        passages.append(passage)
                     }
-                default:
-                    break
-                }
-            }
-            for reference in content.footnoteReferences {
-                citations.append((reference.offset, reference.id, []))
-            }
-            for citation in citations.enumerated().sorted(by: {
-                ($0.element.offset, $0.offset) < ($1.element.offset, $1.offset)
-            }).map(\.element) {
-                for passage in citation.passages where citedPassages.insert(passage).inserted {
-                    passages.append(passage)
-                }
-                if let id = citation.footnoteID, citedFootnotes.insert(id).inserted {
-                    footnoteIDs.append(id)
                 }
             }
         }

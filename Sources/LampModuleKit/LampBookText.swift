@@ -316,6 +316,122 @@ public enum LampBookTextResolver {
         return value
     }
 
+    /// A citation `resolve` draws: a footnote, by a marker or on words, or
+    /// the passages of a scripture annotation, every one it cites, though
+    /// `resolve` links only its first.
+    enum DrawnCitation: Hashable, Sendable {
+        case footnote(String)
+        case passages([LampBookPassage])
+    }
+
+    /// The footnotes and passages `resolve` draws in `content`, each once,
+    /// in the order first drawn: a span another of its kind covers, a span
+    /// past its text, and a marker clamped to an end listed as they are
+    /// drawn. Placed again by the section index, citations were listed
+    /// that no one could open, and out of order, twice. Found by Codex.
+    ///
+    /// Read from what `resolve` draws (`resolvedCitations`) only where that
+    /// can differ from placing each citation by the resolver's own bounds
+    /// (`placedCitations`): where two spans of one kind overlap, and the
+    /// later is drawn over the earlier. Resolved for every text that cited
+    /// anything, a chapter thick with passages took about 70 ms to index
+    /// rather than 1, and the reader resolved it again to draw. A
+    /// differential test holds the two to each other. Found by Codex.
+    ///
+    /// A text with no footnote or scripture to draw is not read at all: a
+    /// references section that cites nothing took 52 ms to index rather
+    /// than 3. Found by Codex. `resolving` is `resolve`, given to count calls.
+    static func drawnCitations(
+        in content: LampBookAnnotatedText,
+        resolving: (LampBookAnnotatedText) -> AttributedString = { LampBookTextResolver.resolve($0, footnoteNumbers: [:]) }
+    ) -> [DrawnCitation] {
+        guard !content.footnoteReferences.isEmpty
+                || content.annotations.contains(where: { $0.type == "footnote" || $0.type == "scripture" })
+        else { return [] }
+        return placedCitations(in: content) ?? resolvedCitations(in: content, resolving: resolving)
+    }
+
+    /// The citations `resolve` draws, placed by its own bounds: a span where
+    /// `coveredScalars` puts it, a marker at `markerOffset`; ordered by that
+    /// offset, then a marker before a footnote span before a passage at one
+    /// offset (a marker is inserted before the words there, and a run gives
+    /// its footnote first), then as listed; each once. Nil where two footnote
+    /// spans, or two scripture spans, that `resolve` draws overlap: it draws
+    /// the later over the earlier, so only its output says what is where.
+    static func placedCitations(in content: LampBookAnnotatedText) -> [DrawnCitation]? {
+        let length = content.text.unicodeScalars.count
+        var placed: [(offset: Int, rank: Int, order: Int, citation: DrawnCitation)] = []
+        var footnoteSpans: [Range<Int>] = []
+        var scriptureSpans: [Range<Int>] = []
+        for (order, annotation) in content.annotations.enumerated() {
+            guard annotation.type == "footnote" || annotation.type == "scripture",
+                  let covered = coveredScalars(annotation.start, annotation.end, length: length)
+            else { continue }
+            // Only a span `resolve` gives its attribute: a note named, a
+            // passage cited.
+            if annotation.type == "footnote" {
+                guard let id = annotation.data?.footnoteID else { continue }
+                footnoteSpans.append(covered)
+                placed.append((covered.lowerBound, 1, order, .footnote(id)))
+            } else {
+                let passages = LampBookPassage.passages(of: annotation)
+                guard !passages.isEmpty else { continue }
+                scriptureSpans.append(covered)
+                placed.append((covered.lowerBound, 2, order, .passages(passages)))
+            }
+        }
+        func overlap(_ spans: [Range<Int>]) -> Bool {
+            let sorted = spans.sorted { $0.lowerBound < $1.lowerBound }
+            return zip(sorted, sorted.dropFirst()).contains { $1.lowerBound < $0.upperBound }
+        }
+        guard !overlap(footnoteSpans), !overlap(scriptureSpans) else { return nil }
+        for (order, reference) in content.footnoteReferences.enumerated() {
+            placed.append((markerOffset(reference.offset, length: length), 0, order, .footnote(reference.id)))
+        }
+        placed.sort { ($0.offset, $0.rank, $0.order) < ($1.offset, $1.rank, $1.order) }
+        return once(placed.map(\.citation))
+    }
+
+    /// The citations `resolve` draws, read from its runs. Each scripture
+    /// annotation that draws a passage is resolved with its place among
+    /// them as its passage, so a run names the annotation it is drawn from,
+    /// and with it every passage that one cites. A run's footnote is listed
+    /// before its passage. Only those two kinds are resolved: each sets its
+    /// own attributes, so the others change nothing read here.
+    static func resolvedCitations(
+        in content: LampBookAnnotatedText,
+        resolving: (LampBookAnnotatedText) -> AttributedString = { LampBookTextResolver.resolve($0, footnoteNumbers: [:]) }
+    ) -> [DrawnCitation] {
+        let citing = content.annotations.filter { $0.type == "footnote" || $0.type == "scripture" }
+        var cited: [[LampBookPassage]] = []
+        let tagged = citing.map { annotation -> LampBookAnnotation in
+            guard annotation.type == "scripture" else { return annotation }
+            let passages = LampBookPassage.passages(of: annotation)
+            let data = passages.isEmpty ? nil : LampBookAnnotationData(startReference: cited.count)
+            if !passages.isEmpty { cited.append(passages) }
+            return LampBookAnnotation(
+                type: annotation.type, start: annotation.start, end: annotation.end,
+                text: annotation.text, data: data
+            )
+        }
+        let resolved = resolving(
+            LampBookAnnotatedText(text: content.text, annotations: tagged, footnoteReferences: content.footnoteReferences)
+        )
+        var citations: [DrawnCitation] = []
+        for run in resolved.runs {
+            if let mark = run.bookFootnote { citations.append(.footnote(mark.id)) }
+            if let passage = run.bookScripture, cited.indices.contains(passage.start) {
+                citations.append(.passages(cited[passage.start]))
+            }
+        }
+        return once(citations)
+    }
+
+    private static func once(_ citations: [DrawnCitation]) -> [DrawnCitation] {
+        var seen: Set<DrawnCitation> = []
+        return citations.filter { seen.insert($0).inserted }
+    }
+
     /// Whether an annotation covers any of its text, as `resolve` reads it:
     /// one that covers none is applied to nothing, and a link on it is never
     /// tappable.

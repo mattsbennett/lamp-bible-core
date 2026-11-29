@@ -268,7 +268,7 @@ object's child order. Old readers see one
 projection — title, subtitle, caption, each child, notes — in a commentary's
 `commentary_json`, and in a book in the stored figure's `content`, which both
 book readers draw for an unknown block type (iOS `BookModuleView.swift:1439-1444`,
-Mac `BookModulesView.swift:1680-1683`). An old book reader shows a figure's
+the Mac's book reader). An old book reader shows a figure's
 words but not its pictures; accepted. (`plainText`'s keys were to gain
 `cells`, `subtitle` and `notes`; step 3's walk, `LampBookDrawnText`, read
 books instead, and `plainText` no longer reads them.)

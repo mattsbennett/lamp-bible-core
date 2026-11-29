@@ -3,13 +3,13 @@ import Foundation
 /// A book section's content as the compiler stores it: each block as
 /// written, but a figure's `content`, which is the compiler's.
 ///
-/// Today's book readers know no figures, and draw a block of a type they do
-/// not know as its `content` (iOS `BookModuleView`, Mac `BookModulesView`);
-/// search reads a section as they draw it (`LampBookDrawnText`, with
-/// `.asContent`). So a figure is stored with its own words projected there —
-/// its title, subtitle and caption, each child, its notes and legend, as a
-/// reader that knows figures draws them (`.asParts`) — and a reader of
-/// either kind, and search, read one figure (decision 0068). The parts are
+/// Both apps' book readers now draw a figure by its parts (`.asParts` in
+/// `LampBookDrawnText`). A reader from before figures draws a block of a
+/// type it does not know as its `content`, and search reads a section so
+/// (`.asContent`). So a figure is stored with its own words projected
+/// there — its title, subtitle and caption, each child, its notes and
+/// legend, as the apps draw them — and a reader of either kind, and search,
+/// read one figure (decision 0068). The parts are
 /// the one source: a `content` the author gave beside them is replaced, as
 /// two truths would draw one figure two ways.
 ///

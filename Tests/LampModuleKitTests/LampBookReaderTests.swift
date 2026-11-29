@@ -311,6 +311,347 @@ struct LampBookSectionIndexTests {
             "Item", "John again", "Cell", "Prose",
         ])
     }
+
+    /// A figure as both apps draw it, by its parts: title, caption, each
+    /// child, notes. Not by a stored `content`.
+    static let figure = #"""
+    [{"type": "figure",
+      "title": {"text": "Kings", "annotations": [{"type": "scripture", "start": 0, "end": 5, "data": {"sv": 11015009}}]},
+      "caption": {"text": "Asa's reign", "footnote_refs": [{"id": "caption-note", "offset": 11}]},
+      "children": [
+        {"type": "table", "columnCount": 1, "rows": [{"cells": [{"column": 0, "content": {"text": "Asa",
+          "annotations": [{"type": "footnote", "start": 0, "end": 3, "data": {"footnoteId": "cell-note"}}]}}]}]},
+        {"type": "paragraph", "content": {"text": "See John", "annotations": [{"type": "scripture", "start": 4, "end": 8, "data": {"sv": 43003016}}]}}
+      ],
+      "notes": [{"text": "A note", "footnote_refs": [{"id": "figure-note", "offset": 6}]}]}]
+    """#
+    static let figurePassages = [LampBookPassage(start: 11_015_009), LampBookPassage(start: 43_003_016)]
+    static let figureFootnotes = ["caption-note", "cell-note", "figure-note"]
+    static let figureTexts = ["Kings", "Asa's reign", "Asa", "See John", "A note"]
+
+    /// A figure stored with no `content`, as a book compiled before core
+    /// 8e69210 stores one, lists the footnotes and passages its parts cite.
+    @Test func afigureWithoutStoredContentIsIndexedByItsParts() {
+        let blocks = LampPortableBookJSON.decodeArray(Self.figure, as: LampBookContentBlock.self).items
+        #expect(blocks.first?.content == nil)
+        let index = LampBookSectionIndex(blocks: blocks)
+        #expect(index.passages == Self.figurePassages)
+        #expect(index.footnoteIDs == Self.figureFootnotes)
+        #expect(index.annotatedTexts.map(\.text) == Self.figureTexts)
+    }
+
+    /// One stored with the compiler's projection of its parts lists each
+    /// once, and its texts are its parts', not that projection; a stale
+    /// `content` cites nothing a reader draws.
+    @Test func afigureWithStoredContentListsEachOnce() throws {
+        let given = try #require(try JSONSerialization.jsonObject(with: Data(Self.figure.utf8)) as? [Any])
+        let stored = LampBookStoredContent.blocks(given).stored
+        let blocks = try JSONDecoder().decode([LampBookContentBlock].self, from: JSONSerialization.data(withJSONObject: stored))
+        #expect(blocks.first?.content?.footnoteReferences.isEmpty == false)
+        let index = LampBookSectionIndex(blocks: blocks)
+        #expect(index.passages == Self.figurePassages)
+        #expect(index.footnoteIDs == Self.figureFootnotes)
+        #expect(index.annotatedTexts.map(\.text) == Self.figureTexts)
+        var stale = try #require(stored.first as? [String: Any])
+        stale["content"] = ["text": "Old words", "footnote_refs": [["id": "stale-note", "offset": 9]]]
+        let staleBlocks = try JSONDecoder().decode([LampBookContentBlock].self, from: JSONSerialization.data(withJSONObject: [stale]))
+        #expect(staleBlocks.first?.content?.text == "Old words")
+        #expect(LampBookSectionIndex(blocks: staleBlocks).footnoteIDs == Self.figureFootnotes)
+    }
+
+    /// A figure with no parts and only its authored `content`, as a book
+    /// built before core 8e69210 may store one, is drawn as that content,
+    /// so lists what it cites. Found by Codex.
+    @Test func afigureDrawnAsItsContentListsItsContentsCitations() throws {
+        let blocks = LampPortableBookJSON.decodeArray(#"""
+        [{"type": "figure", "role": "chart", "content": {"text": "Old figure, see John",
+          "annotations": [{"type": "scripture", "start": 16, "end": 20, "data": {"sv": 43003016}}],
+          "footnote_refs": [{"id": "old-note", "offset": 10}]}}]
+        """#, as: LampBookContentBlock.self).items
+        let figure = try #require(blocks.first)
+        #expect(LampBookDrawnText.drawsContentInstead(figure))
+        let index = LampBookSectionIndex(blocks: blocks)
+        #expect(index.footnoteIDs == ["old-note"])
+        #expect(index.passages == [LampBookPassage(start: 43_003_016)])
+        #expect(index.annotatedTexts.map(\.text) == ["Old figure, see John"])
+        // A part beside it, even a picture with no words, is drawn instead.
+        let withPicture = LampPortableBookJSON.decodeArray(#"""
+        [{"type": "figure", "children": [{"type": "image", "mediaId": "m1"}],
+          "content": {"text": "Old", "footnote_refs": [{"id": "old-note", "offset": 3}]}}]
+        """#, as: LampBookContentBlock.self).items
+        #expect(!LampBookDrawnText.drawsContentInstead(try #require(withPicture.first)))
+        #expect(LampBookSectionIndex(blocks: withPicture).footnoteIDs.isEmpty)
+        // Content that draws nothing is no figure drawn.
+        #expect(!LampBookDrawnText.drawsContentInstead(LampBookContentBlock(type: "figure", content: LampBookAnnotatedText(text: ""))))
+        #expect(!LampBookDrawnText.drawsContentInstead(LampBookContentBlock(type: "paragraph", content: LampBookAnnotatedText(text: "Words"))))
+    }
+
+    /// A citation is listed only where the resolver draws it, by its own
+    /// bounds, in the order it draws them: a span starting at or past its
+    /// text's end, or before its start, links nothing; markers past the end
+    /// are drawn there in the order listed, and a marker before the words a
+    /// span at its offset covers. In a figure's part, and in any text.
+    /// Found by Codex.
+    @Test func onlyWhatTheResolverDrawsIsListedInItsOrder() throws {
+        let text = #"""
+        {"text": "Abc",
+         "annotations": [
+           {"type": "footnote", "start": 3, "end": 5, "data": {"footnoteId": "past-end"}},
+           {"type": "footnote", "start": 0, "end": 3, "data": {"footnoteId": "span-note"}},
+           {"type": "scripture", "start": -1, "end": 2, "data": {"sv": 43003016}},
+           {"type": "scripture", "start": 3, "end": 4, "data": {"sv": 45003023}}
+         ],
+         "footnote_refs": [{"id": "late", "offset": 20}, {"id": "early", "offset": 10}, {"id": "first", "offset": 0}]}
+        """#
+        for json in [#"[{"type": "figure", "notes": [\#(text)]}]"#, #"[{"type": "paragraph", "content": \#(text)}]"#] {
+            let blocks = LampPortableBookJSON.decodeArray(json, as: LampBookContentBlock.self).items
+            #expect(blocks.count == 1, "\(json)")
+            let index = LampBookSectionIndex(blocks: blocks)
+            #expect(index.footnoteIDs == ["first", "span-note", "late", "early"], "\(json)")
+            #expect(index.passages.isEmpty, "\(json)")
+            // What the resolver draws, for the record: the markers in that
+            // order, and no passage.
+            let drawn = LampBookTextResolver.resolve(try #require(index.annotatedTexts.first), footnoteNumbers: ["first": 1, "span-note": 2, "late": 3, "early": 4])
+            #expect(String(drawn.characters) == "[1]Abc[3][4]", "\(json)")
+            #expect(!drawn.runs.contains { $0.bookScripture != nil }, "\(json)")
+        }
+    }
+
+    /// Spans of one kind over the same words: the resolver draws the later,
+    /// so only it is listed; a later span over the start of an earlier one
+    /// is drawn first, then what is left of the earlier. Found by Codex.
+    @Test func overlappingSpansAreListedAsTheResolverDrawsThem() {
+        func footnoteIDs(_ json: String) -> [String] {
+            LampBookSectionIndex(blocks: LampPortableBookJSON.decodeArray(json, as: LampBookContentBlock.self).items).footnoteIDs
+        }
+        #expect(footnoteIDs(#"""
+        [{"type": "paragraph", "content": {"text": "Abc", "annotations": [
+          {"type": "footnote", "start": 0, "end": 3, "data": {"footnoteId": "earlier"}},
+          {"type": "footnote", "start": 0, "end": 3, "data": {"footnoteId": "later"}}]}}]
+        """#) == ["later"])
+        #expect(footnoteIDs(#"""
+        [{"type": "figure", "caption": {"text": "Abcdef", "annotations": [
+          {"type": "footnote", "start": 0, "end": 6, "data": {"footnoteId": "outer"}},
+          {"type": "footnote", "start": 0, "end": 3, "data": {"footnoteId": "inner"}}]}}]
+        """#) == ["inner", "outer"])
+    }
+
+    /// A figure beside an empty title, second line, caption or note is
+    /// still drawn as its content: an empty part draws nothing, nor does a
+    /// style on no words, a page that names none or a picture that names no
+    /// media item. One whose title holds
+    /// only a footnote marker draws that title, and one whose caption holds
+    /// only a page marker or a picture draws that caption, as the Mac's
+    /// part check does. Found by Codex.
+    @Test func anEmptyPartLeavesAFigureDrawnAsItsContent() throws {
+        let content = #""content": {"text": "Old figure", "footnote_refs": [{"id": "old-note", "offset": 10}]}"#
+        for empty in [
+            #""title": """#, #""subtitle": {"text": ""}"#, #""caption": """#, #""notes": [{"text": ""}]"#,
+            #""caption": {"text": "", "annotations": [{"type": "bold", "start": 0, "end": 0}]}"#,
+            #""caption": {"text": "", "annotations": [{"type": "page", "start": 0, "end": 0}]}"#,
+            // A picture naming no media item, which draws nothing.
+            #""caption": {"text": "", "annotations": [{"type": "media", "start": 0, "end": 0, "data": {"mediaType": "image"}}]}"#,
+        ] {
+            let blocks = LampPortableBookJSON.decodeArray("[{\"type\": \"figure\", \(empty), \(content)}]", as: LampBookContentBlock.self).items
+            let figure = try #require(blocks.first, "\(empty)")
+            #expect(LampBookDrawnText.drawsContentInstead(figure), "\(empty)")
+            #expect(LampBookSectionIndex(blocks: blocks).footnoteIDs == ["old-note"], "\(empty)")
+        }
+        let marked = LampPortableBookJSON.decodeArray(
+            "[{\"type\": \"figure\", \"title\": {\"text\": \"\", \"footnote_refs\": [{\"id\": \"title-note\", \"offset\": 0}]}, \(content)}]",
+            as: LampBookContentBlock.self
+        ).items
+        #expect(!LampBookDrawnText.drawsContentInstead(try #require(marked.first)))
+        #expect(LampBookSectionIndex(blocks: marked).footnoteIDs == ["title-note"])
+        for drawn in [
+            #""caption": {"text": "", "annotations": [{"type": "page", "start": 0, "end": 0, "data": {"pageNum": "12"}}]}"#,
+            #""caption": {"text": "", "annotations": [{"type": "media", "start": 0, "end": 0, "data": {"mediaId": "m1", "mediaType": "image"}}]}"#,
+        ] {
+            let blocks = LampPortableBookJSON.decodeArray("[{\"type\": \"figure\", \(drawn), \(content)}]", as: LampBookContentBlock.self).items
+            #expect(!LampBookDrawnText.drawsContentInstead(try #require(blocks.first, "\(drawn)")), "\(drawn)")
+            #expect(LampBookSectionIndex(blocks: blocks).footnoteIDs.isEmpty, "\(drawn)")
+        }
+    }
+}
+
+/// What the resolver draws a text's citations as, read from what it
+/// resolves: the one placement the section index lists by.
+struct LampBookDrawnCitationsTests {
+    /// A text is resolved only where two spans of one kind overlap: one that
+    /// cites nothing, or cites without overlap, is placed by the resolver's
+    /// bounds. Resolving every text made indexing a long section many times
+    /// slower. Found by Codex.
+    @Test func atextIsResolvedOnlyWhereSpansOverlap() {
+        var calls = 0
+        func counted(_ text: LampBookAnnotatedText) -> [LampBookTextResolver.DrawnCitation] {
+            LampBookTextResolver.drawnCitations(in: text) { calls += 1; return LampBookTextResolver.resolve($0, footnoteNumbers: [:]) }
+        }
+        let plain = LampBookAnnotatedText(text: "Pinker, S. 2018. Enlightenment Now.", annotations: [
+            annotation("italic", 17, 34), annotation("page", 0, 0, LampBookAnnotationData(pageNumber: "411")),
+            annotation("link", 0, 6, LampBookAnnotationData(url: "https://example.org")),
+        ])
+        #expect(counted(plain).isEmpty)
+        #expect(calls == 0)
+        #expect(counted(LampBookAnnotatedText(text: "Cites", footnoteReferences: [LampBookFootnoteReference(id: "n", offset: 5)])) == [.footnote("n")])
+        #expect(counted(LampBookAnnotatedText(text: "John", annotations: [annotation("scripture", 0, 4, LampBookAnnotationData(startReference: 43_003_016))]))
+            == [.passages([LampBookPassage(start: 43_003_016)])])
+        #expect(calls == 0)
+        #expect(counted(LampBookAnnotatedText(text: "Abc", annotations: [
+            annotation("footnote", 0, 3, LampBookAnnotationData(footnoteID: "earlier")),
+            annotation("footnote", 1, 2, LampBookAnnotationData(footnoteID: "later")),
+        ])) == [.footnote("earlier"), .footnote("later")])
+        #expect(calls == 1)
+    }
+
+    /// The resolver's bounds place what it draws wherever no two spans of
+    /// one kind overlap: held to its own output over generated texts — spans
+    /// in bounds and out, markers clamped and repeated, passages of several
+    /// ranges, empty texts — and declined, so resolved, wherever two do.
+    @Test func placingByTheBoundsIsWhatTheResolverDraws() {
+        var random = SplitMix(seed: 0x1a3b_5c7d)
+        let ids = ["a", "b", "c"]
+        let verses = [43_003_016, 45_003_023, 45_006_023, 1_001_001]
+        var accepted = 0, declined = 0
+        for _ in 0..<8_000 {
+            let length = random.int(0...10)
+            let text = String((0..<length).map { _ in Character(Unicode.Scalar(UInt8(97 + random.int(0...25)))) })
+            var annotations: [LampBookAnnotation] = []
+            for _ in 0..<random.int(0...6) {
+                // Mostly within the text, so spans nest and overlap often;
+                // sometimes before or past it.
+                let start = random.int(0...4) == 0 ? random.int(-2...(length + 2)) : random.int(0...max(length - 1, 0))
+                let end = start + random.int(-1...5)
+                switch random.int(0...5) {
+                case 0, 1:
+                    annotations.append(annotation("footnote", start, end, random.int(0...5) == 0 ? nil : LampBookAnnotationData(footnoteID: ids[random.int(0...2)])))
+                case 2, 3:
+                    let data: LampBookAnnotationData? = switch random.int(0...4) {
+                    case 0: nil
+                    case 1: LampBookAnnotationData(startReference: verses[random.int(0...3)], references: [
+                        LampBookVerseRange(startReference: verses[random.int(0...3)]),
+                        LampBookVerseRange(startReference: verses[random.int(0...3)]),
+                    ])
+                    default: LampBookAnnotationData(startReference: verses[random.int(0...3)])
+                    }
+                    annotations.append(annotation("scripture", start, end, data))
+                case 4:
+                    annotations.append(annotation("bold", start, end))
+                default:
+                    annotations.append(annotation("page", start, start, LampBookAnnotationData(pageNumber: "4")))
+                }
+            }
+            let references = (0..<random.int(0...4)).map { _ in
+                LampBookFootnoteReference(id: ids[random.int(0...2)], offset: random.int(-3...(length + 3)))
+            }
+            let content = LampBookAnnotatedText(text: text, annotations: annotations, footnoteReferences: references)
+            check(content, accepted: &accepted, declined: &declined)
+        }
+        // Both kinds of text were made, many of each.
+        print("DIFFERENTIAL generated accepted=\(accepted) declined=\(declined)")
+        #expect(accepted > 1_000 && declined > 500, "\(accepted) accepted, \(declined) declined")
+    }
+
+    /// The same over every text of the rich commentary example, and of the
+    /// bundled books where `LAMP_BIBLE_MODULES` names the modules
+    /// repository: 142 MB of them, too slow for every run.
+    @Test func placingByTheBoundsIsWhatTheResolverDrawsInRealTexts() throws {
+        var accepted = 0, declined = 0
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let example = root.appendingPathComponent("Schemas/commentary_rich_example.json")
+        try forEachText(in: Data(contentsOf: example)) { check($0, accepted: &accepted, declined: &declined) }
+        #expect(accepted > 0)
+        guard let modules = ProcessInfo.processInfo.environment["LAMP_BIBLE_MODULES"] else { return }
+        let books = URL(fileURLWithPath: modules).appendingPathComponent("outputs/books")
+        let names = try FileManager.default.contentsOfDirectory(atPath: books.path)
+        var bookCount = 0
+        for name in names.sorted() where name.hasSuffix(".json") {
+            try forEachText(in: Data(contentsOf: books.appendingPathComponent(name))) { check($0, accepted: &accepted, declined: &declined) }
+            bookCount += 1
+        }
+        print("DIFFERENTIAL books=\(bookCount) accepted=\(accepted) declined=\(declined)")
+    }
+
+    /// Every annotated text a JSON document holds: each object with a
+    /// string `text` that decodes as one.
+    private func forEachText(in data: Data, _ body: (LampBookAnnotatedText) -> Void) throws {
+        func walk(_ value: Any) {
+            if let object = value as? [String: Any] {
+                if object["text"] is String,
+                   object["annotations"] != nil || object["footnote_refs"] != nil,
+                   let encoded = try? JSONSerialization.data(withJSONObject: object),
+                   let text = try? JSONDecoder().decode(LampBookAnnotatedText.self, from: encoded) {
+                    body(text)
+                }
+                object.values.forEach(walk)
+            } else if let array = value as? [Any] {
+                array.forEach(walk)
+            }
+        }
+        walk(try JSONSerialization.jsonObject(with: data))
+    }
+
+    private func check(_ content: LampBookAnnotatedText, accepted: inout Int, declined: inout Int) {
+        let length = content.text.unicodeScalars.count
+        func overlap(_ type: String, draws: (LampBookAnnotation) -> Bool) -> Bool {
+            let spans = content.annotations.filter { $0.type == type && draws($0) }
+                .compactMap { LampBookTextResolver.coveredScalars($0.start, $0.end, length: length) }
+            return spans.indices.contains { i in spans.indices.contains { j in i < j && spans[i].overlaps(spans[j]) } }
+        }
+        let overlapping = overlap("footnote") { $0.data?.footnoteID != nil }
+            || overlap("scripture") { !LampBookPassage.passages(of: $0).isEmpty }
+        let placed = LampBookTextResolver.placedCitations(in: content)
+        if let placed {
+            accepted += 1
+            #expect(placed == LampBookTextResolver.resolvedCitations(in: content), "\(content)")
+        } else {
+            declined += 1
+        }
+        #expect((placed == nil) == overlapping, "\(content)")
+    }
+}
+
+/// A small seeded generator, so a failing text is made again.
+private struct SplitMix {
+    var state: UInt64
+    init(seed: UInt64) { state = seed }
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+    mutating func int(_ range: ClosedRange<Int>) -> Int {
+        range.lowerBound + Int(next() % UInt64(range.count))
+    }
+}
+
+extension LampBookDrawnCitationsTests {
+
+    @Test func theCitationsAreThoseResolvedInDrawnOrder() {
+        let text = LampBookAnnotatedText(
+            text: "Abcdefgh",
+            annotations: [
+                annotation("footnote", 0, 6, LampBookAnnotationData(footnoteID: "outer")),
+                annotation("footnote", 0, 3, LampBookAnnotationData(footnoteID: "inner")),
+                annotation("footnote", 8, 9, LampBookAnnotationData(footnoteID: "past-end")),
+                annotation("scripture", 6, 8, LampBookAnnotationData(
+                    startReference: 45_003_023, references: [LampBookVerseRange(startReference: 45_006_023)]
+                )),
+                annotation("footnote", 2, 2, LampBookAnnotationData(footnoteID: "covers-nothing")),
+            ],
+            footnoteReferences: [LampBookFootnoteReference(id: "late", offset: 20), LampBookFootnoteReference(id: "first", offset: 0)]
+        )
+        #expect(LampBookTextResolver.drawnCitations(in: text) == [
+            .footnote("first"), .footnote("inner"), .footnote("outer"),
+            .passages([LampBookPassage(start: 45_003_023), LampBookPassage(start: 45_006_023)]),
+            .footnote("late"),
+        ])
+        // Each as `resolve` draws it.
+        let drawn = LampBookTextResolver.resolve(text, footnoteNumbers: [:])
+        #expect(drawn.runs.compactMap { $0.bookFootnote?.id } == ["first", "inner", "outer", "late"])
+        #expect(drawn.runs.compactMap { $0.bookScripture } == [LampBookPassage(start: 45_003_023)])
+    }
 }
 
 struct LampBookTableLayoutTests {
@@ -688,8 +1029,8 @@ struct LampBookRichBlockTests {
         let words = LampBookDrawnText.projection(of: [figure], figures: .asParts).text
             .split(whereSeparator: { $0.isWhitespace || $0 == "\u{2502}" || $0 == "\u{200E}" }).joined(separator: " ")
         #expect(words == "The Table of Nations c. 2200 B.C. Peoples descended from Noah. Part two Asa 41 years Dates are approximate. Good")
-        // … and its words as the readers draw it today, which know no
-        // figures: its `content`, which here it has none of.
+        // … and its words as a reader from before figures draws it, and
+        // search reads it: its `content`, which here it has none of.
         #expect(LampBookDrawnText.text(of: [figure]) == "")
         let projected = try #require(blocks(#"[{"type": "figure", "children": [], "content": {"text": "The words drawn"}}]"#).first)
         #expect(LampBookDrawnText.text(of: [projected]) == "The words drawn")
@@ -1033,7 +1374,7 @@ struct LampBookProjectionTests {
             #expect(resolved.runs.contains { $0.bookLinkTarget != nil })
             #expect(resolved.runs.contains { $0.bookScriptureTarget != nil })
         }
-        // Its words are the words search takes, as today's readers draw them,
+        // Its words are the words search takes, a figure as its content,
         // once a NUL is a space, as search text makes it, and with the
         // columns' visible separators taken out.
         let words = { (text: String) in

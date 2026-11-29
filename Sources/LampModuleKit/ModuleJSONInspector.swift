@@ -333,8 +333,9 @@ public struct ModuleJSONInspector: Sendable {
     /// the texts a reader reads: the block's lines as `LampBookDrawnText`
     /// walks them, a figure by its parts — what a reader that knows figures
     /// draws, and what a compiler projects — and by its stored `content`,
-    /// which today's readers draw. Read its own way, the check took
-    /// a title, second line or notes on any block, which no reader draws.
+    /// which a reader from before figures draws. Read its own way, the
+    /// check took a title, second line or notes on any block, which no
+    /// reader draws.
     /// Found by Codex, over three reviews, and in planning step 4.
     static func warnAboutDeadLinks(
         _ block: [String: Any]?, path: String, containingKind: String, issues: inout [ModuleValidationIssue]
@@ -344,7 +345,7 @@ public struct ModuleJSONInspector: Sendable {
               let decoded = try? JSONDecoder().decode(LampBookContentBlock.self, from: data)
         else { return }
         // A figure by its parts, as a reader that knows figures draws it:
-        // the `content` today's readers draw is projected from them when a
+        // the `content` an older reader draws is projected from them when a
         // book is stored (decision 0068), and a commentary's is refused.
         let texts = LampBookDrawnText.lines(of: decoded, figures: .asParts).joined().map(\.text)
         Self.warnAboutDeadLinks(in: texts, path: path, containingKind: containingKind, issues: &issues)

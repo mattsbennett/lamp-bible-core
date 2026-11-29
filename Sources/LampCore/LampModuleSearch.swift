@@ -1209,9 +1209,10 @@ enum LampModuleText {
         }
     }
 
-    /// A book section's words, as today's readers draw its blocks
+    /// A book section's words, as search reads its blocks
     /// (`LampBookDrawnText`, a figure by its stored `content`): paragraphs
-    /// apart, a list an item a line, a table a row a line. Read key by key,
+    /// apart, a list an item a line, a table a row a line and its legend's
+    /// titles a line each. Read key by key,
     /// a list gave "bullet", a picture its media id and a figure its role,
     /// to agents and the Mac's filter of a book's sections. Content no block
     /// of which decodes is read as before, as the Mac then shows it. (The

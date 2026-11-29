@@ -422,7 +422,16 @@ struct CommentaryRichUnitTests {
         let legendOnly = try build(#"[{"chapter": 1, "verses": [{"sv": 43001001, "blocks": [{"type": "table", "rows": [{"label": "g", "cells": [{"column": 0, "content": {"text": "Asa"}}]}], "legend": [{"label": "g", "title": "Good king"}]}]}]}]"#, rich: true)
         #expect(legendOnly.units.first?.commentaryJSON?.contains("Good king") == true)
         #expect(legendOnly.units.first?.searchText.contains("Good king") == true)
-        #expect(!LampBookDrawnText.text(ofContentJSON: #"[{"type": "table", "rows": [], "legend": [{"label": "g", "title": "Good king"}]}]"#).contains("Good king"))
+        // A commentary's projections are as they were: its older reader,
+        // which draws no legend, is given the titles as lines of text under
+        // the rows, and search takes the same.
+        let legendUnit = try #require(legendOnly.units.first)
+        #expect(legendUnit.searchText == "Asa\nGood king", "\(legendUnit.searchText.debugDescription)")
+        #expect(legendUnit.commentaryJSON == #"{"text":"Asa\nGood king"}"#, "\(String(describing: legendUnit.commentaryJSON))")
+        // A book's search takes a table's own legend too, now that both
+        // apps' book readers draw one as the table's key; before they did,
+        // search left it out, to hold only words a reader showed.
+        #expect(LampBookDrawnText.text(ofContentJSON: #"[{"type": "table", "rows": [], "legend": [{"label": "g", "title": "Good king"}]}]"#) == "Good king")
         // A table's legend in a figure, too. Found by Codex.
         let figureLegend = try build(#"[{"chapter": 1, "verses": [{"sv": 43001001, "blocks": [{"type": "figure", "title": "Kings", "children": [{"type": "table", "rows": [{"label": "g", "cells": [{"column": 0, "content": {"text": "Asa"}}]}], "legend": [{"label": "g", "title": "Good king"}]}]}]}]}]"#, rich: true)
         #expect(figureLegend.issues.isEmpty, "\(figureLegend.issues)")
