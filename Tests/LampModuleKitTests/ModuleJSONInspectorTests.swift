@@ -252,9 +252,11 @@ struct ModuleJSONInspectorTests {
            ]}
          ]}]}
         """#.utf8))
-        // Warned for its table, and for having no content to be drawn as.
+        // Warned for its table; its words are projected into its content
+        // when it is built (decision 0068), so it is not warned for having
+        // none.
         #expect(Set(inFigure.issues.filter { $0.severity == .warning }.map(\.path))
-            == ["/sections/0/content/0/children/0", "/sections/0/content/0"])
+            == ["/sections/0/content/0/children/0"])
 
         // Another block's `children` is never drawn, so never warned about.
         let notFigure = try inspector.inspect(Data(#"""
@@ -328,9 +330,12 @@ struct ModuleJSONInspectorTests {
         }.map(\.path))
             == ["/sections/0/content/0", "/sections/0/content/2", "/sections/0/content/3",
                 "/sections/0/content/5", "/footnotes/0/content",
-                "/sections/0/content/8", "/sections/0/content/9", "/sections/0/content/10",
-                "/sections/0/content/11"],
+                "/sections/0/content/8", "/sections/0/content/9", "/sections/0/content/10"],
                 "\(dead.issues)")
+        // A figure's own `content`, which its parts replace when it is built
+        // (decision 0068): told so, and its link, which no reader will draw,
+        // not judged.
+        #expect(dead.issues.contains { $0.path == "/sections/0/content/11" && $0.message == LampBookStoredContent.replacedContent }, "\(dead.issues)")
 
         // A fractional span is no clipping: readers cannot decode the table
         // at all, and the warning says so.

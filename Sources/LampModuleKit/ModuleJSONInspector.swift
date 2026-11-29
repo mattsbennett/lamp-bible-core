@@ -343,11 +343,10 @@ public struct ModuleJSONInspector: Sendable {
               let data = try? JSONSerialization.data(withJSONObject: block),
               let decoded = try? JSONDecoder().decode(LampBookContentBlock.self, from: data)
         else { return }
-        // A figure both ways: by its parts, as a reader that knows figures
-        // draws it and a compiler projects it, and by the `content` stored
-        // beside them, which today's readers draw. Found by Codex.
-        let readings: [LampBookDrawnText.Figures] = decoded.type == "figure" ? [.asParts, .asContent] : [.asParts]
-        let texts = readings.flatMap { LampBookDrawnText.lines(of: decoded, figures: $0).joined().map(\.text) }
+        // A figure by its parts, as a reader that knows figures draws it:
+        // the `content` today's readers draw is projected from them when a
+        // book is stored (decision 0068), and a commentary's is refused.
+        let texts = LampBookDrawnText.lines(of: decoded, figures: .asParts).joined().map(\.text)
         Self.warnAboutDeadLinks(in: texts, path: path, containingKind: containingKind, issues: &issues)
     }
 
@@ -609,7 +608,13 @@ public struct ModuleJSONInspector: Sendable {
                         message: "Expected an array."
                     ))
                 }
-                for (blockIndex, block) in (content ?? []).enumerated() {
+                // Judged as it is stored, a figure's words in its `content`
+                // (decision 0068), and what storing it finds told.
+                let storing = LampBookStoredContent.blocks(content ?? [])
+                for finding in storing.findings {
+                    issues.append(.init(severity: .warning, path: "\(sectionPath)/content/\(finding.index)", message: finding.message))
+                }
+                for (blockIndex, block) in storing.stored.enumerated() {
                     let blockPath = "\(sectionPath)/content/\(blockIndex)"
                     Self.warnAboutTableLayout(object(block), path: blockPath, issues: &issues)
                     Self.warnAboutDeadLinks(object(block), path: blockPath, containingKind: "book", issues: &issues)
@@ -621,20 +626,6 @@ public struct ModuleJSONInspector: Sendable {
                             Self.warnAboutTableLayout(
                                 object(child), path: "\(blockPath)/children/\(childIndex)", issues: &issues
                             )
-                        }
-                        // Until a compiler writes a figure's words into its
-                        // `content`, the readers draw that and nothing else.
-                        // Found by Codex.
-                        // Read as the readers read it: a figure whose fallback
-                        // cannot be decoded is dropped whole. Found by Codex.
-                        let decoded = object(block).flatMap { try? JSONSerialization.data(withJSONObject: $0) }
-                            .flatMap { try? JSONDecoder().decode(LampBookContentBlock.self, from: $0) }
-                        if decoded?.content?.text.isEmpty != false {
-                            issues.append(.init(
-                                severity: .warning,
-                                path: blockPath,
-                                message: "Readers draw a figure as its content, which this one has none of; give it the words to show."
-                            ))
                         }
                     }
                 }

@@ -895,7 +895,7 @@ Book
 │       ├── title, subtitle
 │       ├── order               # Optional explicit sibling order
 │       ├── keyScriptures[]     # Optional { sv, ev?, label } references
-│       ├── content[]           # Paragraph/list/quote/heading/table/media blocks
+│       ├── content[]           # Paragraph/list/quote/heading/table/media/figure blocks
 │       └── sections[]          # Nested sections
 │
 ├── footnotes[]                 # Book-wide footnote definitions
@@ -1001,6 +1001,26 @@ the inspector warns of it: a span never hides what a cell holds.
   ]
 }
 ```
+
+### Figures
+
+A `figure` block is one printed object, such as a map, chart or diagram, with its
+parts: an optional `id`, `role` (not interpreted), `title`, `subtitle`,
+`caption` (one, over all its images), `children` (images, paragraphs, lists,
+tables and headings, in printed order; never a figure), `notes` and a
+`legend`. Several images are consecutive `image` children carrying only their
+`alt`. A later titled part of a figure starts with a `heading` child.
+
+Today's book readers know no figures, and draw a block of a type they don't
+know as its `content`. So when a book is built, the compiler writes a figure's
+own words into its stored `content`: its title, subtitle and caption, each
+child, its notes and legend, as a reader that knows figures draws them, with
+their annotations. A row's cells are joined by `│` there, and by a space in
+search text. Search reads the stored `content` too. A figure's `content` is the compiler's: one given beside the
+parts is replaced, and `lamp-module inspect` warns of it. A figure with no
+words, only pictures, is stored with no `content`, and today's readers show
+nothing for it. Every other block, and every other key of a figure, is stored
+as written.
 
 ### In a compiled module
 

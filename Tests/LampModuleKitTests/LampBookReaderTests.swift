@@ -649,9 +649,11 @@ struct LampBookRichBlockTests {
         #expect(row.cells.first?.label == "reign-start")
         #expect(figure.notes.map(\.text) == ["Dates are approximate."])
         #expect(figure.legend == [LampBookLegendEntry(label: "good-king", title: "Good")])
-        // Its own words, as a reader that knows figures draws them …
-        #expect(LampBookDrawnText.figureText(of: figure)
-            == "The Table of Nations c. 2200 B.C. Peoples descended from Noah. Part two Asa 41 years Dates are approximate. Good")
+        // Its own words, as a reader that knows figures draws them, and a
+        // compiler projects them into its `content` …
+        let words = LampBookDrawnText.projection(of: [figure], figures: .asParts).text
+            .split(whereSeparator: { $0.isWhitespace || $0 == "\u{2502}" || $0 == "\u{200E}" }).joined(separator: " ")
+        #expect(words == "The Table of Nations c. 2200 B.C. Peoples descended from Noah. Part two Asa 41 years Dates are approximate. Good")
         // … and its words as the readers draw it today, which know no
         // figures: its `content`, which here it has none of.
         #expect(LampBookDrawnText.text(of: [figure]) == "")

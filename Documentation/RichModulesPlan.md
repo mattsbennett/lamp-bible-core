@@ -722,7 +722,22 @@ and a search for a chart's words finds it in both modules.
    migration landed with commit 8.
    Step 4 does not unblock a book module's figures: a figure's `content`,
    which today's book readers and search read, is step 5's projection.
-5. Book compiler: figure projection, search keys.
+5. Book compiler: figure projection, search keys. Planned by Fable, in
+   three commits. "Search keys" was the first plan's: `cells`, `subtitle`
+   and `notes` added to `plainText`'s keys, which step 3's walk replaced. A
+   section's search text is its stored content as drawn.
+   1. **Write a book figure's words into its stored content** (decision
+      0068): `LampBookStoredContent`, called by the compiler and the
+      inspector; `figureText` removed. ESVSB-Library (322 figures, none
+      with a `content`, 139 with no picture) waits on it.
+   2. Tell an author what a figure's projection leaves out: warnings, from
+      `LampBookUnread.paths` and the undrawn-field check, which moves out
+      of `LampCommentaryBlocks` so both kinds share it.
+   3. Read a section's plain text by the walk: `LampBookSection.content`
+      (LampCore) drew a list as "bullet", an image as its `mediaId`, a
+      figure as its `role`.
+   The Python bundler copies `content_json` and `search_text` per section
+   from a book core built, and refuses a book with a figure until then.
 6a. **Before step 6, its own commit and review:** a writing import checks
    the links the reader draws, by asking the reader — every link URL in
    `LampProse.blocks(content, options: .writing)`, footnote blocks

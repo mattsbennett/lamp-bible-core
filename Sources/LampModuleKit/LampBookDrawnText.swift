@@ -110,8 +110,8 @@ public enum LampBookDrawnText {
             case .asContent:
                 // As the readers draw one today: they know no figures, and
                 // draw a block of a type they do not know as its `content` —
-                // the projection a compiler writes there of the figure's own
-                // words (`RichModulesPlan.md`, step 5). Indexed from its
+                // the projection the book compiler writes there of the
+                // figure's own words (`LampBookStoredContent`). Indexed from its
                 // parts, a hit opened onto a figure drawn blank, and words
                 // drawn were not found. Found by Codex.
                 if let content = block.content { body([Field(text: content)]) }
@@ -154,11 +154,25 @@ public enum LampBookDrawnText {
     /// A NUL in the words is a space here: bound as search text it ended the
     /// string there, and every word after it — a whole later paragraph — was
     /// lost from the index. Found by Codex.
+    ///
+    /// A row's cells in a figure's stored `content`, joined there by
+    /// `cellSeparator`, are joined here by a space, as a table's are: a
+    /// snippet is cut from these words, and marked a quoted phrase across
+    /// cells only where nothing but space stands between them. Found by
+    /// Codex.
     public static func text(of blocks: [LampBookContentBlock]) -> String {
         var words: [String] = []
         for block in blocks {
             forEachLine(of: block, figures: .asContent) { line in
-                words += line.map(\.text.text).filter { !$0.isEmpty }
+                // A figure's every separator one space, so a phrase across
+                // its parts or a sparse row's gap is found by a search that
+                // matches words with spaces between them. Found by Codex.
+                words += line.map {
+                    block.type == "figure"
+                        ? $0.text.text.replacingOccurrences(of: "\0", with: " ").replacingOccurrences(of: cellSeparator, with: " ")
+                            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                        : $0.text.text
+                }.filter { !$0.isEmpty }
             }
         }
         return words.joined(separator: " ").replacingOccurrences(of: "\0", with: " ")
@@ -167,18 +181,6 @@ public enum LampBookDrawnText {
     /// The words of a section's stored content, decoded block by block.
     public static func text(ofContentJSON json: String?) -> String {
         text(of: LampPortableBookJSON.decodeArray(json, as: LampBookContentBlock.self).items)
-    }
-
-    /// A figure's own words, as a reader that knows figures draws them: its
-    /// title and second line, its caption, each child, then its notes. What
-    /// a compiler projects into the figure's `content`.
-    public static func figureText(of figure: LampBookContentBlock) -> String {
-        words(lines(of: figure, figures: .asParts))
-    }
-
-    private static func words(_ lines: [[Field]]) -> String {
-        lines.joined().map(\.text.text).filter { !$0.isEmpty }.joined(separator: " ")
-            .replacingOccurrences(of: "\0", with: " ")
     }
 
     /// The blocks as one annotated text, for a reader that knows only one:
@@ -201,7 +203,8 @@ public enum LampBookDrawnText {
     public static func projection(
         of blocks: [LampBookContentBlock],
         figures: Figures,
-        keeping: (LampBookAnnotation) -> Bool = { _ in true }
+        keeping: (LampBookAnnotation) -> Bool = { _ in true },
+        mediaPoints: Bool = false
     ) -> LampBookAnnotatedText {
         // Appended to a `String`, the scalars counted beside it: appended to
         // a `UnicodeScalarView`, a long projection took time growing as its
@@ -232,6 +235,12 @@ public enum LampBookDrawnText {
                     covered = LampBookTextResolver.coveredScalars(annotation.start, annotation.end, length: pieceLength)
                         ?? LampBookTextResolver.pageMarker(annotation, length: pieceLength)
                             .map { $0.offset..<$0.offset }
+                } else if mediaPoints, annotation.type == "media", annotation.start == annotation.end, (0...pieceLength).contains(annotation.start) {
+                    // A picture or sound at a point, as the media schema
+                    // allows and a book reader draws by its id: dropped, a
+                    // rebuilt figure lost it. A book's only: a commentary's
+                    // older-reader text leaves pictures out. Found by Codex.
+                    covered = annotation.start..<annotation.start
                 } else {
                     covered = LampBookTextResolver.coveredScalars(annotation.start, annotation.end, length: pieceLength)
                 }

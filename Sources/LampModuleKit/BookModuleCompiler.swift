@@ -71,7 +71,9 @@ extension LampModuleCompiler {
                     }
                     let sectionType = try JSONSupport.requiredString(section["type"], path: "\(path)/type")
                     let sectionTitle = try JSONSupport.requiredString(section["title"], path: "\(path)/title")
-                    let content = JSONSupport.array(section["content"]) ?? []
+                    // Each figure's words projected into its `content`, which
+                    // today's readers draw (decision 0068).
+                    let content = LampBookStoredContent.blocks(JSONSupport.array(section["content"]) ?? []).stored
                     let children = JSONSupport.array(section["sections"]) ?? []
                     let storageID = "\(moduleID):\(sectionID)"
                     let number = JSONSupport.string(section["number"])

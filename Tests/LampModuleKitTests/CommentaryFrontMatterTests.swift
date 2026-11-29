@@ -304,6 +304,16 @@ struct CommentaryFrontMatterTests {
         #expect(!errors(unit).isEmpty, "\(unit.issues)")
     }
 
+    /// A picture at a point beside a page marker at the same place builds,
+    /// and an older reader's copy leaves the picture out, as it leaves out
+    /// any picture. Found by Codex.
+    @Test func aPictureAtAPointBesideAPageBuilds() throws {
+        let built = try build(chapters: #"[{"chapter": 1, "verses": [{"sv": 43001001, "blocks": [{"type": "paragraph", "content": {"text": "See it", "annotations": [{"type": "media", "start": 0, "end": 0, "data": {"mediaId": "m1", "mediaType": "image"}}, {"type": "page", "start": 0, "end": 0, "data": {"pageNum": "5"}}]}}]}]}]"#, media: "[\(Self.image)]")
+        #expect(errors(built).isEmpty, "\(built.issues)")
+        let older = try #require(built.units.first?.commentaryJSON)
+        #expect(!older.contains("\"media\""), "\(older)")
+    }
+
     /// A 2.3 unit's title keeps its words past a NUL, a heading's as a
     /// verse's. Found by Codex.
     @Test func aTitlesWordsPastANulAreKept() throws {
