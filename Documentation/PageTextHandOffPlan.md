@@ -307,3 +307,14 @@ Left:
 - Choosing the tab already in front did not cancel a chat link waiting to
   go elsewhere.
 
+**Round 4.** Fixed in `51e5b99`:
+
+- **P1, introduced by round 3.** The duplicate check round 3 added dropped
+  an Undo back to the text last delivered, so a restore the writer undid,
+  or a note's edit undone after ⌘S, could be saved as it was before the
+  Undo. Removed: the report guard already covers the case it was added for.
+- A keystroke landing in the instant of a switch to Markdown could miss a
+  quit that followed within 300 ms. The page is read when hidden behind the
+  Markdown view too.
+- A release read's timer held its finished page for two seconds.
+
