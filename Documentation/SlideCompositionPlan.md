@@ -209,6 +209,12 @@ already decodes `frame` and only the validator refused it on a non-word.
      its caption fitted first; the agreement test's probe hiding words, not
      the picture; both validators, `render_deck`'s notes and missing files,
      Studio's sentence and the skill.
+     Studio's side was revised by the planner after three review rounds
+     each found a Studio edit that left a held picture undrawn: Studio's
+     controls copied core's rules one at a time. Now a choice on a
+     picture's row is offered only where the slide it makes loses nothing
+     drawn, imports are judged the same way when they finish, and what
+     isn't drawn is said from the slide in core's words (record 0082).
   2. **A chart in a frame,** on a solid plate filling it, in the frame's
      ink, its marks judged; its own record. Enables Add Chart on an
      arranged slide.

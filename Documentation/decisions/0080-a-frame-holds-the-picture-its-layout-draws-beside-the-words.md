@@ -102,13 +102,9 @@ its words, since that is what the layout's picture beside the words is.
   `drawsPictureBeside`, `credit(of:)` and `home(of:)` answer for a held
   picture, so Studio places a new picture by core: beside the words of an
   arranged slide that holds one, taking a held still's place as on a laid
-  out slide, and never a movie there, which a frame doesn't play. A held
-  still offers no video or clip of its own, which would leave the slide
-  drawing neither, and says to add the movie behind the slide; and its
-  Placement offers "Beside the text" wherever core would hold it beside
-  the words again (`offersBeside`), so moving it behind the slide can be
-  undone with the same control, while `drawsPictureBeside` stays what the
-  slide draws now.
+  out slide, and never a movie there, which a frame doesn't play. What
+  Studio offers a picture otherwise, a held still among them, is 0082's:
+  only the choices whose slide loses nothing it draws.
 - **Missing files.** A held picture's missing file is a problem of the
   slide's in `render_deck`'s notes and in both validators, said to be drawn
   as a placeholder only where the frame leaves it room, since its caption
