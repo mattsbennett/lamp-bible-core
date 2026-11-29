@@ -104,12 +104,20 @@ extension LampPresentationSlide {
             }
             blocks[index].emphasis = emphasis
         }
+        // A frame's colour names a highlight only where it isn't one of the
+        // theme's own colour names or a hex spelling, which come first
+        // (`frameColor(_:)`): those stay as written.
+        func namesOwn(_ value: String?) -> String? {
+            guard let value, own.contains(value), !LampPresentationTheme.frameColorNames.contains(value),
+                  !LampPresentationTheme.isFrameHex(value) else { return nil }
+            return value
+        }
         guard var composition else { return }
         for index in composition.frames.indices {
-            if let ink = composition.frames[index].ink, own.contains(ink) {
+            if let ink = namesOwn(composition.frames[index].ink) {
                 composition.frames[index].ink = drawn[ink]
             }
-            if let color = composition.frames[index].backing?.color, own.contains(color) {
+            if let color = namesOwn(composition.frames[index].backing?.color) {
                 composition.frames[index].backing?.color = drawn[color]
             }
         }

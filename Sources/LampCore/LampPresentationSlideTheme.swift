@@ -99,6 +99,16 @@ public struct LampPresentationSlideTheme: Codable, Equatable, Sendable {
     }
 }
 
+extension LampPresentationSlideTheme {
+    /// Whether this theme gives no value at all: at most the empty
+    /// `highlights` that mark a slide's theme as its own (`markAsCustom()`).
+    /// A slide with such a theme is drawn as one with none.
+    public var givesNothing: Bool {
+        foregroundColor == nil && accentColor == nil && typeface == nil && headingTypeface == nil
+            && (highlights ?? [:]).isEmpty && type == nil && unreadable.isEmpty && !namesGround
+    }
+}
+
 extension LampPresentationTheme {
     /// This theme as `slide`, a slide's own, sets it apart: each colour it
     /// gives as `#RRGGBB` in place of this one's, each typeface it names,
@@ -173,13 +183,14 @@ extension LampPresentationSlide {
     /// where they reach 3:1, else the deck's of the same role where that
     /// does, else the words' colour.
     public func groundInk(over deck: LampPresentationTheme, on given: String? = nil) -> LampPresentationInk? {
+        let drawsOwnTheme = theme.map { !$0.givesNothing } ?? false
         let own = backgroundColor.flatMap { LampPresentationTheme.isHexColor($0) ? $0 : nil }
         let ground: String
         if let given {
             ground = given
         } else if let own {
             ground = own
-        } else if theme != nil {
+        } else if drawsOwnTheme {
             ground = deck.backgroundColor
         } else if let backgroundColor {
             // A ground that isn't a colour, and no theme: as before.
@@ -190,7 +201,9 @@ extension LampPresentationSlide {
         let reading = readingTheme(over: deck)
         guard var ink = reading.ink(on: ground, preferring: theme), let groundColor = LampPresentationColor(hex: ground)
         else { return nil }
-        guard theme != nil else { return ink }
+        // A theme that gives nothing, such as Custom's mark alone, is drawn
+        // as no theme: the deck's ink, unchosen.
+        guard drawsOwnTheme else { return ink }
         func reads(_ hex: String?) -> Bool {
             hex.flatMap(LampPresentationColor.init(hex:)).map { LampPresentationColor.contrast($0, groundColor) >= 3 } ?? false
         }

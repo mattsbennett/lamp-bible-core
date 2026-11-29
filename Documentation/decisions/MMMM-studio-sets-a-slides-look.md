@@ -38,14 +38,24 @@ one of the three as well.
 - **Why an empty `highlights`:** the mark must change nothing drawn and pass
   both validators quietly. An empty set lays no highlight over the deck's
   (`applying(_:)`, and `drawn_theme` in the deck skill), so the drawn
-  theme, the reading theme and the ground's ink are the ones the slide had,
-  and both validators check only the highlights it gives. It also says what
-  Custom is, a slide with its own palette that may set none yet.
+  theme and the reading theme are the ones the slide had, and both
+  validators check only the highlights it gives. A theme that gives nothing
+  else is drawn as no theme (`givesNothing`): `groundInk(over:)` gave a
+  palette to any slide with a theme, which turned a deck accent or
+  highlight under 3:1 on its own ground into the words' colour the moment
+  Custom was chosen (Codex). It also says what Custom is, a slide with its
+  own palette that may set none yet.
 - **Leaving Custom** drops the slide's own highlights, so in the same change
   what names one the deck doesn't give is resolved: an emphasis takes the
   accent, as one naming none does, and a frame's `ink` or backing `color`
   takes the colour itself, which a frame may give as `#RRGGBB`. A name the
-  deck gives too stays, now the deck's colour.
+  deck gives too stays, now the deck's colour, and so does a frame colour
+  spelt as one of the theme's names (`foreground`, `background`,
+  `accent`) or as hex, which `frameColor(_:)` reads before any highlight
+  of that name.
+- **"Use the Deck's" is offered on a highlight only where the deck gives
+  it.** One only the slide gives has no deck colour to go back to, and
+  taking it away would orphan what names it.
 - Custom shows the slide theme's words' colour, accent, each of the deck's
   highlights by name (and any only the slide gives), its two faces, and its
   type. Each well shows what the slide draws where it gives nothing: a

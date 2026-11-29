@@ -92,15 +92,54 @@ struct LampPresentationSlideThemeChoiceTests {
                 #expect(custom.drawnTheme(over: theme) == start.drawnTheme(over: theme), "\(theme.id)")
                 #expect(custom.readingTheme(over: theme) == start.readingTheme(over: theme))
                 #expect(custom.backgroundColor == start.backgroundColor)
-                let ink = custom.groundInk(over: theme)
-                let before = start.groundInk(over: theme)
-                #expect(ink?.text == (before?.text ?? theme.foregroundColor))
-                #expect(ink?.accent == (before?.accent ?? theme.accentColor))
+                #expect(custom.groundInk(over: theme) == start.groundInk(over: theme), "\(theme.id)")
                 // An accent set and taken back, as Studio's well does.
                 custom.theme?.accentColor = "#1E5A8C"
                 custom.theme?.accentColor = nil
                 #expect(custom.themeChoice(over: theme) == .custom)
             }
+        }
+    }
+
+    /// Custom's mark alone is drawn as no theme: on a deck whose accent and
+    /// highlight don't reach 3:1 on its own ground, they stay as the deck
+    /// draws them, not turned to the words' colour.
+    @Test func customsMarkAloneIsDrawnAsNoTheme() {
+        var theme = LampPresentationTheme.lampDark
+        theme.accentColor = "#3A3F4B"
+        theme.highlights = ["grace": "#2A3040"]
+        let plain = LampPresentationSlide(layout: .titleAndBody, blocks: [.init(kind: .title, text: "Grace")])
+        var custom = plain
+        custom.setThemeChoice(.custom, over: theme)
+        #expect(custom.theme == LampPresentationSlideTheme(highlights: [:]))
+        #expect(custom.groundInk(over: theme) == plain.groundInk(over: theme))
+        #expect(custom.groundInk(over: theme) == nil)
+        // Given anything, it is the slide's own palette, as before.
+        custom.theme?.typeface = "system-serif"
+        #expect(custom.groundInk(over: theme)?.accent == theme.foregroundColor)
+    }
+
+    /// A frame's colour that is one of the theme's names or a hex spelling
+    /// is that, never a highlight the slide happens to call so, and stays
+    /// as written when the slide leaves Custom; an emphasis naming such a
+    /// highlight is still resolved.
+    @Test func leavingCustomKeepsReservedFrameColours() {
+        let theme = Self.themes[1]
+        var slide = LampPresentationSlide(
+            layout: .titleAndBody,
+            blocks: [.init(kind: .body, text: "By grace", emphasis: [.init(text: "grace", highlight: "accent")], frame: "words")],
+            theme: .init(highlights: ["accent": "#3F6B2A", "#999999": "#6B3F8C"])
+        )
+        slide.composition = .init(frames: [
+            .init(name: "words", x: 0.1, y: 0.1, width: 0.8, height: 0.5, ink: "accent"),
+            .init(name: "credit", x: 0.1, y: 0.7, width: 0.8, height: 0.2, backing: .init(form: "plate", color: "#999999")),
+        ])
+        for choice in [LampPresentationSlideThemeChoice.deck, .inverted] {
+            var left = slide
+            left.setThemeChoice(choice, over: theme)
+            #expect(left.composition?.frames[0].ink == "accent")
+            #expect(left.composition?.frames[1].backing?.color == "#999999")
+            #expect(left.blocks[0].emphasis?.first?.highlight == nil)
         }
     }
 
