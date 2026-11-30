@@ -2,7 +2,7 @@
 
 Status: Accepted, 2026-11-30. Two decisions. The owner's, that the panel
 may stand apart from the reader's chapter when it lands from a link: built
-on the phone (iOS, sha to follow); the Mac's comes with M4. The
+on the phone (iOS 2deb3ac..61197b6); the Mac's comes with M4. The
 coordinator refined when it is away the same day, to a note outside the
 chapters the panel shows. Core's, the
 mapping the panel reads by while a reader reads on: core 859657d
@@ -39,7 +39,7 @@ differ from the reader's, or the note may be filed under no chapter at all
   chapter. Verse sync is off while it is away: the reader's verse is in
   another chapter, or the page has none to follow. Ordinary reading is
   unchanged by this: the panel follows the reader's chapter, now by the
-  mapping below. The phone built it (iOS, sha to follow). The Mac's comes
+  mapping below. The phone built it (iOS 2deb3ac..61197b6). The Mac's comes
   with M4, its links, which already planned to use the note's own chapter.
 - **Away means the note is not among the chapters the panel shows**
   (the coordinator's refinement of 2026-11-30). The panel shows

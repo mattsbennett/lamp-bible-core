@@ -3,15 +3,17 @@
 Status: Accepted, 2026-11-30. The translation track of
 `../RichModulesPlan.md`, in core: beb8168 (1, today's import pinned),
 47bc619 (4a, a heading's kind stored and read) and 86ba816 (4b, a verse's
-cross-references stored and read), on main; and 112ee77 (2, code points),
-a044308 (3, poetry lines), 06ae2e0 (5, kinds given on import), 1bd8771 (6,
-cross-references read on import, markers placed in a verse's runs),
-47e11e0 (the apparatus decoder for an app without a library), 63bbbb2
-(a footnote no mark names, marked at the verse's end), bb031a3 (7, styled
-footnotes) and 9e18854 (8, USFM and OSIS note styles); the track's ninth
-commit is this record, the docs and the example. The last eight hashes are
-the local stack's, to be replaced here with the landed ones when it is
-pushed. Held by `TranslationCompiledShapeTests` (the pins, each later
+cross-references stored and read), with the phone's v47 (iOS 2d0c6de..b28e63b);
+then, landed together on 2026-11-30 as a09b96e..2accb83: 63e804b (2, code
+points), 7a4afe2 (3, poetry lines), e76655b (5, kinds given on import),
+91c859b (6, cross-references read on import, markers placed in a verse's
+runs), 435fa9e (the apparatus decoder for an app without a library),
+bfe595e (a footnote no mark names, marked at the verse's end), 5037eac (7,
+styled footnotes), 0b4b975 (8, USFM and OSIS note styles) and 2accb83 (this
+record, the docs and the example). The apps' halves of commit 2 landed the
+same day: the Mac's footnotes by code point (Mac 297f852d..d55e7dac, its
+record 0098) and the phone's tags, lines, markers and note sheets (iOS
+61197b6..8c5663d and 8c5663d..11b474d). Held by `TranslationCompiledShapeTests` (the pins, each later
 commit holding them with its own addition taken out), `LampVerseOffsetsTests`,
 `TranslationCodePointOffsetTests`, `LampLibraryTranslationImportTests`,
 `TranslationPoetryLinesTests`, `LampVerseLinesTests`,

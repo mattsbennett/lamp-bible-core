@@ -181,14 +181,15 @@ target inside a book module with only `section` is a book section.
 
 ## Translation track
 
-Done in core (record 0090, Accepted). The stack's hashes below are the
-local branch's, to be replaced with the landed ones when it is pushed:
+Done in core (record 0090, Accepted), the stack landed on 2026-11-30 as
+a09b96e..2accb83, with both apps' halves of commit 2 the same day (Mac
+297f852d..d55e7dac; iOS 61197b6..8c5663d and 8c5663d..11b474d):
 
 1. beb8168: today's translation import pinned (`TranslationCompiledShapeTests`).
-2. 112ee77: offsets count code points. The collector counts Characters
+2. 63e804b: offsets count code points. The collector counts Characters
    inside and converts once, where a verse leaves it; `LampVerseOffsets`
    gives both apps the conversions and the grapheme rule.
-3. a044308: poetry lines, `poetry.lines: [{ offset, indent, stanzaBreak? }]`
+3. 7a4afe2: poetry lines, `poetry.lines: [{ offset, indent, stanzaBreak? }]`
    in `poetry_json` (no SQL change). Text stays joined by single spaces, so
    search and Strong's offsets do not move. Read by `LampVersePoetry.lines`,
    kept only where `LampVerseLines.usable` keeps them, laid out by
@@ -199,16 +200,16 @@ local branch's, to be replaced with the landed ones when it is pushed:
    (`[{ label?, offset, refs: [{ sv, ev? }], text? }]`, not footnotes, or old
    apps would draw every letter as a footnote marker), each nullable, stored
    and read.
-5. 06ae2e0: the import gives each heading its kind; a verse a source numbers
+5. e76655b: the import gives each heading its kind; a verse a source numbers
    0 stays verse 0.
-6. 1bd8771: the import reads USFM `\x` and OSIS cross-reference notes,
+6. 91c859b: the import reads USFM `\x` and OSIS cross-reference notes,
    passages only where they read exactly, text always; `LampVerseLayout.runs`
    places a verse's footnote and cross-reference markers in its runs.
-   Then 47e11e0, `LampVerseApparatus.decode`, for an app without a library,
-   and 63bbbb2, a footnote no mark names marked at the verse's end.
-7. bb031a3: footnotes take the shared inline set (`italic`, `bold`,
+   Then 435fa9e, `LampVerseApparatus.decode`, for an app without a library,
+   and bfe595e, a footnote no mark names marked at the verse's end.
+7. 5037eac: footnotes take the shared inline set (`italic`, `bold`,
    `smallcaps`, `scripture`, `link`), read by `LampTranslationNoteText`.
-8. 9e18854: the import reads USFM and OSIS note styles into them.
+8. 0b4b975: the import reads USFM and OSIS note styles into them.
 9. The docs, the schema README's translation section and
    `Schemas/translation_example.json`, and 0090 to Accepted.
 
