@@ -2,8 +2,51 @@ import Foundation
 import LampModuleKit
 
 public enum LampPresentationDeckValidator {
+    /// Every issue in `deck`, in a fixed order: the deck's own, then each
+    /// slide's and, after it, each of its blocks'.
+    ///
+    /// Each part is a function of its own, never inlined, and the deepest
+    /// calls (a slide's composed plan, its reading and reveal, and its
+    /// attribution) are made from here rather than from under a slide's
+    /// checks. One function holding every check had a Debug frame of 200 KB,
+    /// and reached within 21 KB of the end of a 512 KB thread (record 0100);
+    /// `LampPresentationDeckValidatorStackTests` holds it to a budget.
     public static func validate(_ deck: LampPresentationDeck) -> [LampPresentationDeckIssue] {
         var issues: [LampPresentationDeckIssue] = []
+        deckIssues(deck, into: &issues)
+        for (slideIndex, slide) in deck.slides.enumerated() {
+            let slidePath = "slides[\(slideIndex)]"
+            // The deepest of a slide's plans are asked here, where the frame
+            // is small, and handed down: under a slide's checks, each ran
+            // the stack 100 KB deeper (record 0100). An arranged slide is
+            // read as its projection is, by the layout it is projected as
+            // (record 0070).
+            let composed = slide.composedPlan
+            let read = composed == nil ? slide : slide.layoutReading
+            let reveal = slide.revealPlan
+            slideIssues(slide, path: slidePath, composed: composed, in: deck, into: &issues)
+            // Frames place words and never pair them: where they set a
+            // passage beside a citation the stored order doesn't give it,
+            // the room and a phone that draws the layout read different
+            // credits (record 0070).
+            if let composed {
+                for (severity, path, message) in attributionIssues(slide, composed: composed, path: slidePath) {
+                    issues.append(.init(severity: severity, path: path, message: message))
+                }
+            }
+            slideContentIssues(
+                slide, path: slidePath, composed: composed, reading: read, reveal: reveal, in: deck, into: &issues
+            )
+            for (blockIndex, block) in slide.blocks.enumerated() {
+                blockIssues(block, at: blockIndex, on: slide, path: slidePath, composed: composed, in: deck, into: &issues)
+            }
+        }
+        return issues
+    }
+
+    /// The deck's own issues: its fields, its theme, its notes and its slide IDs.
+    @inline(never)
+    static func deckIssues(_ deck: LampPresentationDeck, into issues: inout [LampPresentationDeckIssue]) {
         func issue(
             _ severity: LampPresentationDeckIssue.Severity,
             _ path: String,
@@ -134,422 +177,458 @@ public enum LampPresentationDeckValidator {
         for duplicate in duplicates(in: slideIDs) {
             issue(.error, "slides", "Slide ID '\(duplicate)' is duplicated.")
         }
+    }
 
-        for (slideIndex, slide) in deck.slides.enumerated() {
-            let slidePath = "slides[\(slideIndex)]"
-            if slide.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                issue(.error, "\(slidePath).id", "A slide ID is required.")
-            }
-            if slide.layout != .blank && slide.blocks.isEmpty {
-                issue(.error, "\(slidePath).blocks", "This layout needs at least one content block.")
-            }
-            if slide.speakerNotes.count > 5_000 {
-                issue(.warning, "\(slidePath).speakerNotes", "Speaker notes exceed 5,000 characters.")
-            }
+    /// A slide's issues before its attribution's: its ID, its blocks and notes,
+    /// and its composition.
+    @inline(never)
+    static func slideIssues(
+        _ slide: LampPresentationSlide, path slidePath: String, composed: LampPresentationComposedPlan?,
+        in deck: LampPresentationDeck, into issues: inout [LampPresentationDeckIssue]
+    ) {
+        func issue(
+            _ severity: LampPresentationDeckIssue.Severity,
+            _ path: String,
+            _ message: String
+        ) {
+            issues.append(.init(severity: severity, path: path, message: message))
+        }
 
-            // Blocks a layout will never draw. The deck is still valid — an
-            // older deck should not stop opening — but the author has said
-            // something the slide cannot show, and silence here is what sent
-            // deck authors reading the renderer to find out.
-            let plan = slide.plan
-            let composed = slide.composedPlan
-            if let composition = slide.composition {
-                compositionIssues(
-                    composition, composed: composed, slide: slide, deck: deck.theme, aspectRatio: deck.aspectRatio,
-                    path: slidePath
-                ).forEach { issue($0.0, $0.1, $0.2) }
+        if slide.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            issue(.error, "\(slidePath).id", "A slide ID is required.")
+        }
+        if slide.layout != .blank && slide.blocks.isEmpty {
+            issue(.error, "\(slidePath).blocks", "This layout needs at least one content block.")
+        }
+        if slide.speakerNotes.count > 5_000 {
+            issue(.warning, "\(slidePath).speakerNotes", "Speaker notes exceed 5,000 characters.")
+        }
+
+        if let composition = slide.composition {
+            compositionIssues(
+                composition, composed: composed, slide: slide, deck: deck.theme, aspectRatio: deck.aspectRatio,
+                path: slidePath
+            ).forEach { issue($0.0, $0.1, $0.2) }
+        }
+    }
+
+    /// A slide's issues after its attribution's: what it doesn't draw, its
+    /// passages and crowding, its form, ground and theme, its reveal, what it
+    /// plays, and its block IDs.
+    @inline(never)
+    static func slideContentIssues(
+        _ slide: LampPresentationSlide, path slidePath: String, composed: LampPresentationComposedPlan?,
+        reading read: LampPresentationSlide, reveal: LampPresentationRevealPlan,
+        in deck: LampPresentationDeck, into issues: inout [LampPresentationDeckIssue]
+    ) {
+        func issue(
+            _ severity: LampPresentationDeckIssue.Severity,
+            _ path: String,
+            _ message: String
+        ) {
+            issues.append(.init(severity: severity, path: path, message: message))
+        }
+
+        // Blocks a layout will never draw. The deck is still valid — an
+        // older deck should not stop opening — but the author has said
+        // something the slide cannot show, and silence here is what sent
+        // deck authors reading the renderer to find out.
+        let plan = slide.plan
+        // A composed slide draws its words in frames, one picture
+        // behind them and the picture beside them a frame holds,
+        // whatever its layout would leave out; a picture or chart not
+        // drawn is said to be, with why (record 0080).
+        for ignored in composed?.ignored ?? [] {
+            let index = slide.blocks.firstIndex(of: ignored).map(String.init) ?? "?"
+            issue(.warning, "\(slidePath).blocks[\(index)]", composed?.undrawnMessage(for: ignored) ?? "")
+        }
+        for ignored in composed == nil ? plan.ignored : [] {
+            let index = slide.blocks.firstIndex(of: ignored).map(String.init) ?? "?"
+            issue(
+                .warning,
+                "\(slidePath).blocks[\(index)]",
+                "A \(slide.layout.rawValue) slide does not draw \(ignored.kind.rawValue) "
+                    + "content\(ignoredHint(for: ignored, layout: slide.layout)). "
+                    + "Move it to another slide or change the layout."
+            )
+        }
+
+        // Several passages sharing one attribution read as one passage with
+        // a list of sources under it.
+        // Only quoted matter counts. A slide with a bulleted list, one
+        // quotation and its citation has one thing quoted, not two.
+        // The group's own citation, not any: a citation standing alone
+        // before them credits none of the quotations after it. An
+        // arranged slide is read as its projection is, by the layout it
+        // is projected as (record 0070): `read`.
+        let quoted = read.plan.quoteGroups
+            .map { group in
+                (group.quotations.filter { $0.kind == .quotation || $0.kind == .scripture }, group.citation)
             }
-            // Frames place words and never pair them: where they set a
-            // passage beside a citation the stored order doesn't give it,
-            // the room and a phone that draws the layout read different
-            // credits (record 0070).
-            if let composed {
-                attributionIssues(slide, composed: composed, path: slidePath).forEach { issue($0.0, $0.1, $0.2) }
-            }
-            // A composed slide draws its words in frames, one picture
-            // behind them and the picture beside them a frame holds,
-            // whatever its layout would leave out; a picture or chart not
-            // drawn is said to be, with why (record 0080).
-            for ignored in composed?.ignored ?? [] {
-                let index = slide.blocks.firstIndex(of: ignored).map(String.init) ?? "?"
-                issue(.warning, "\(slidePath).blocks[\(index)]", composed?.undrawnMessage(for: ignored) ?? "")
-            }
-            for ignored in composed == nil ? plan.ignored : [] {
-                let index = slide.blocks.firstIndex(of: ignored).map(String.init) ?? "?"
+            .filter { !$0.0.isEmpty }
+        // On an arranged slide too: its passages are paired by the
+        // stored order, as a layout's are (record 0070).
+        if quoted.count == 1,
+           let only = quoted.first?.0,
+           only.count > 1,
+           quoted.first?.1 != nil,
+           read.layout == .scripture || read.layout == .quotation
+               || read.layout == .titleAndBody || read.layout == .title
+               || read.layout == .closing {
+            issue(
+                .warning,
+                "\(slidePath).blocks",
+                "\(only.count) quotations share one citation. Give each "
+                    + "its own, directly after it, or join passages from the same "
+                    + "place into one quotation with an ellipsis."
+            )
+        }
+
+        // Text scales down to 45% before it is clipped, so an over-full
+        // slide passes every other check and simply becomes unreadable.
+        if composed == nil, let crowding = crowdingMessage(for: plan, layout: slide.layout) {
+            issue(.warning, "\(slidePath).blocks", crowding)
+        }
+
+        // A variant on a layout that has no such form draws the plain
+        // layout, which the author should know.
+        if let variant = slide.variant, variant != .none, !variant.layouts.contains(slide.layout) {
+            let names = variant.layouts.map(\.rawValue).sorted().joined(separator: " or ")
+            issue(
+                .warning,
+                "\(slidePath).variant",
+                "A \(variant.rawValue) is a form of a \(names) slide; this \(slide.layout.rawValue) slide is drawn plain."
+            )
+        }
+        if slide.drawnVariant == .comparison, plan.columnGroups.count < 2 {
+            issue(
+                .warning,
+                "\(slidePath).variant",
+                "A comparison marks the words in which columns differ, and this slide has fewer than two."
+            )
+        }
+
+        // A slide's own ground is held to the theme's own floor for words,
+        // since the words can only take one of the theme's two grounds.
+        if let ground = slide.backgroundColor {
+            if !isHexColor(ground) {
+                issue(.error, "\(slidePath).backgroundColor", "Use a six-digit hexadecimal colour such as #111827.")
+            } else if let ink = deck.theme.ink(on: ground), ink.contrast < 4.5 {
                 issue(
                     .warning,
-                    "\(slidePath).blocks[\(index)]",
-                    "A \(slide.layout.rawValue) slide does not draw \(ignored.kind.rawValue) "
-                        + "content\(ignoredHint(for: ignored, layout: slide.layout)). "
-                        + "Move it to another slide or change the layout."
+                    "\(slidePath).backgroundColor",
+                    "Neither of the theme's colours reads well on this background: the words "
+                        + "contrast at only \(formattedRatio(ink.contrast)):1; aim for 4.5:1 or more."
                 )
             }
+        }
 
-            // Several passages sharing one attribution read as one passage with
-            // a list of sources under it.
-            // Only quoted matter counts. A slide with a bulleted list, one
-            // quotation and its citation has one thing quoted, not two.
-            // The group's own citation, not any: a citation standing alone
-            // before them credits none of the quotations after it. An
-            // arranged slide is read as its projection is, by the layout it
-            // is projected as (record 0070).
-            let read = composed == nil ? slide : slide.layoutReading
-            let quoted = read.plan.quoteGroups
-                .map { group in
-                    (group.quotations.filter { $0.kind == .quotation || $0.kind == .scripture }, group.citation)
-                }
-                .filter { !$0.0.isEmpty }
-            // On an arranged slide too: its passages are paired by the
-            // stored order, as a layout's are (record 0070).
-            if quoted.count == 1,
-               let only = quoted.first?.0,
-               only.count > 1,
-               quoted.first?.1 != nil,
-               read.layout == .scripture || read.layout == .quotation
-                   || read.layout == .titleAndBody || read.layout == .title
-                   || read.layout == .closing {
+        // A slide's own theme (record 0065) is laid over the deck's and
+        // never stops a deck opening, so every fault is a warning.
+        if slide.$theme.isUnreadable {
+            issue(
+                .warning,
+                "\(slidePath).theme",
+                "A slide's theme is an object of colours, typefaces, highlights and type; this one isn't, "
+                    + "so the slide takes the deck's."
+            )
+        }
+        if let override = slide.theme {
+            let ground = slide.backgroundColor.flatMap { isHexColor($0) ? $0 : nil } ?? deck.theme.backgroundColor
+            slideThemeIssues(override, ground: ground, path: "\(slidePath).theme").forEach { issue($0.0, $0.1, $0.2) }
+        }
+
+        // A reveal with nothing to bring in a part at a time leaves the
+        // slide arriving whole; said, so no one rehearses clicks that
+        // will not come.
+        if slide.reveal == .stepwise, reveal.units.isEmpty {
+            issue(
+                .warning,
+                "\(slidePath).reveal",
+                slide.layout == .image
+                    ? "An image slide arrives whole. Reveal brings in passages, list items and columns."
+                    : "This slide has only one part to bring in, so it arrives whole. Reveal brings in "
+                        + "each passage, list item or column in turn."
+            )
+        }
+        if slide.revealsEmphasis == true, !reveal.emphasisStep {
+            issue(
+                .warning,
+                "\(slidePath).revealsEmphasis",
+                "No words on this slide are emphasised, or only a zoomed timeline's, which are lit "
+                    + "throughout, so there is nothing to light up."
+            )
+        }
+
+        // One video plays on a slide: the picture behind it's, else the
+        // first that has one, of those Lamp can play (the others are
+        // warned of as unplayable below).
+        // A composed slide plays what it draws: the picture behind it and
+        // the one a frame holds (record 0069, amended), its
+        // `pictureBehind` and `pictureBeside`, as `playedClip` and
+        // `playback` ask them, read here from the plans already made.
+        // Asked inside the closure, whose frame is its own, so that this
+        // function's Debug frame stays small (record 0100).
+        let drawnMedia = { (index: Int) in
+            composed == nil || [plan.background?.id, composed?.heldPicture?.id].contains(slide.blocks[index].id)
+        }
+        // Those that may loop, as `playback` asks it: a picture with a
+        // clip plays the clip, and is said to below.
+        let videos = slide.blocks.indices.filter(drawnMedia).filter {
+            slide.blocks[$0].playableLoop.map(isSafeAssetPath) == true
+        }
+        let playedVideo = videos.first { slide.blocks[$0].isBackground } ?? videos.first
+        for index in videos where index != playedVideo {
+            issue(
+                .warning,
+                "\(slidePath).blocks[\(index)].video",
+                "A slide plays one video, the picture behind it's or else the first; this picture is shown still."
+            )
+        }
+
+        // One clip plays on a slide, chosen as its video is.
+        let clips = slide.blocks.indices.filter(drawnMedia).filter {
+            slide.blocks[$0].kind == .image && slide.blocks[$0].clip.map { $0.origin != .unplayable } == true
+        }
+        let playedClip = clips.first { slide.blocks[$0].isBackground } ?? clips.first
+        for index in clips where index != playedClip {
+            issue(
+                .warning,
+                "\(slidePath).blocks[\(index)].clip",
+                "A slide plays one clip, the picture behind it's or else the first; this picture is shown still."
+            )
+        }
+
+        let blockIDs = slide.blocks.map(\.id)
+        for duplicate in duplicates(in: blockIDs) {
+            issue(.error, "\(slidePath).blocks", "Block ID '\(duplicate)' is duplicated.")
+        }
+    }
+
+    /// One block's issues, at `blockIndex` on `slide`.
+    @inline(never)
+    static func blockIssues(
+        _ block: LampPresentationBlock, at blockIndex: Int, on slide: LampPresentationSlide, path slidePath: String,
+        composed: LampPresentationComposedPlan?, in deck: LampPresentationDeck,
+        into issues: inout [LampPresentationDeckIssue]
+    ) {
+        func issue(
+            _ severity: LampPresentationDeckIssue.Severity,
+            _ path: String,
+            _ message: String
+        ) {
+            issues.append(.init(severity: severity, path: path, message: message))
+        }
+
+        let blockPath = "\(slidePath).blocks[\(blockIndex)]"
+        if block.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            issue(.error, "\(blockPath).id", "A content block ID is required.")
+        }
+        // A video's tones (record 0072): never an error, since the
+        // words are then judged against every grey, as before.
+        if let message = Self.videoRangeIssue(block) {
+            issue(.warning, "\(blockPath).videoRange", message)
+        }
+        if let focus = block.focus {
+            if !focus.isValid {
+                issue(.error, "\(blockPath).focus", "A focus's x and y each run from 0 to 1.")
+            } else if block.kind != .image {
+                issue(.warning, "\(blockPath).focus", "Only a picture has a focus.")
+            } else if !block.isBackground {
                 issue(
                     .warning,
-                    "\(slidePath).blocks",
-                    "\(only.count) quotations share one citation. Give each "
-                        + "its own, directly after it, or join passages from the same "
-                        + "place into one quotation with an ellipsis."
+                    "\(blockPath).focus",
+                    "A focus moves a picture behind the slide, which is cropped to fill it. "
+                        + "A picture beside the words is shown whole."
                 )
             }
-
-            // Text scales down to 45% before it is clipped, so an over-full
-            // slide passes every other check and simply becomes unreadable.
-            if composed == nil, let crowding = crowdingMessage(for: plan, layout: slide.layout) {
-                issue(.warning, "\(slidePath).blocks", crowding)
-            }
-
-            // A variant on a layout that has no such form draws the plain
-            // layout, which the author should know.
-            if let variant = slide.variant, variant != .none, !variant.layouts.contains(slide.layout) {
-                let names = variant.layouts.map(\.rawValue).sorted().joined(separator: " or ")
+        }
+        if let figure = block.figure, figure != .none {
+            figureIssues(figure, block: block, path: blockPath).forEach { issue($0.0, $0.1, $0.2) }
+            if block.kind == .body, composed?.drawn.contains(where: { $0.id == block.id }) == true {
                 issue(
                     .warning,
-                    "\(slidePath).variant",
-                    "A \(variant.rawValue) is a form of a \(names) slide; this \(slide.layout.rawValue) slide is drawn plain."
+                    "\(blockPath).figure",
+                    "In a frame a figure's lines are drawn as text; give the figure a slide of its own to draw it."
                 )
-            }
-            if slide.drawnVariant == .comparison, plan.columnGroups.count < 2 {
+            } else if block.kind == .body, !LampPresentationFigure.isDrawn(on: slide.layout) {
                 issue(
                     .warning,
-                    "\(slidePath).variant",
-                    "A comparison marks the words in which columns differ, and this slide has fewer than two."
+                    "\(blockPath).figure",
+                    "A \(slide.layout.rawValue) slide draws a figure's lines as a list; "
+                        + "a figure is drawn on title-and-body, blank, scripture and quotation slides."
                 )
             }
-
-            // A slide's own ground is held to the theme's own floor for words,
-            // since the words can only take one of the theme's two grounds.
-            if let ground = slide.backgroundColor {
-                if !isHexColor(ground) {
-                    issue(.error, "\(slidePath).backgroundColor", "Use a six-digit hexadecimal colour such as #111827.")
-                } else if let ink = deck.theme.ink(on: ground), ink.contrast < 4.5 {
-                    issue(
-                        .warning,
-                        "\(slidePath).backgroundColor",
-                        "Neither of the theme's colours reads well on this background: the words "
-                            + "contrast at only \(formattedRatio(ink.contrast)):1; aim for 4.5:1 or more."
-                    )
-                }
-            }
-
-            // A slide's own theme (record 0065) is laid over the deck's and
-            // never stops a deck opening, so every fault is a warning.
-            if slide.$theme.isUnreadable {
+        }
+        if block.$frame.isUnreadable {
+            issue(
+                .warning,
+                "\(blockPath).frame",
+                "This block's frame isn't a name Lamp can read, so Lamp reads the block as naming no frame."
+            )
+        }
+        if let name = block.frame {
+            if block.isBackground {
                 issue(
                     .warning,
-                    "\(slidePath).theme",
-                    "A slide's theme is an object of colours, typefaces, highlights and type; this one isn't, "
-                        + "so the slide takes the deck's."
+                    "\(blockPath).frame",
+                    "A picture behind the slide fills it, so its frame is not read; a frame holds words, "
+                        + "and the picture or chart the layout draws beside them."
                 )
-            }
-            if let override = slide.theme {
-                let ground = slide.backgroundColor.flatMap { isHexColor($0) ? $0 : nil } ?? deck.theme.backgroundColor
-                slideThemeIssues(override, ground: ground, path: "\(slidePath).theme").forEach { issue($0.0, $0.1, $0.2) }
-            }
-
-            // A reveal with nothing to bring in a part at a time leaves the
-            // slide arriving whole; said, so no one rehearses clicks that
-            // will not come.
-            let reveal = slide.revealPlan
-            if slide.reveal == .stepwise, reveal.units.isEmpty {
-                issue(
-                    .warning,
-                    "\(slidePath).reveal",
-                    slide.layout == .image
-                        ? "An image slide arrives whole. Reveal brings in passages, list items and columns."
-                        : "This slide has only one part to bring in, so it arrives whole. Reveal brings in "
-                            + "each passage, list item or column in turn."
-                )
-            }
-            if slide.revealsEmphasis == true, !reveal.emphasisStep {
-                issue(
-                    .warning,
-                    "\(slidePath).revealsEmphasis",
-                    "No words on this slide are emphasised, or only a zoomed timeline's, which are lit "
-                        + "throughout, so there is nothing to light up."
-                )
-            }
-
-            // One video plays on a slide: the picture behind it's, else the
-            // first that has one, of those Lamp can play (the others are
-            // warned of as unplayable below).
-            // A composed slide plays what it draws: the picture behind it and
-            // the one a frame holds (record 0069, amended), its
-            // `pictureBehind` and `pictureBeside`, as `playedClip` and
-            // `playback` ask them, read here from the plans already made.
-            // Asked inside the closure, whose frame is its own: `validate`'s
-            // Debug frame is within a few kilobytes of a test thread's stack.
-            let drawnMedia = { (index: Int) in
-                composed == nil || [plan.background?.id, composed?.heldPicture?.id].contains(slide.blocks[index].id)
-            }
-            // Those that may loop, as `playback` asks it: a picture with a
-            // clip plays the clip, and is said to below.
-            let videos = slide.blocks.indices.filter(drawnMedia).filter {
-                slide.blocks[$0].playableLoop.map(isSafeAssetPath) == true
-            }
-            let playedVideo = videos.first { slide.blocks[$0].isBackground } ?? videos.first
-            for index in videos where index != playedVideo {
-                issue(
-                    .warning,
-                    "\(slidePath).blocks[\(index)].video",
-                    "A slide plays one video, the picture behind it's or else the first; this picture is shown still."
-                )
-            }
-
-            // One clip plays on a slide, chosen as its video is.
-            let clips = slide.blocks.indices.filter(drawnMedia).filter {
-                slide.blocks[$0].kind == .image && slide.blocks[$0].clip.map { $0.origin != .unplayable } == true
-            }
-            let playedClip = clips.first { slide.blocks[$0].isBackground } ?? clips.first
-            for index in clips where index != playedClip {
-                issue(
-                    .warning,
-                    "\(slidePath).blocks[\(index)].clip",
-                    "A slide plays one clip, the picture behind it's or else the first; this picture is shown still."
-                )
-            }
-
-            let blockIDs = slide.blocks.map(\.id)
-            for duplicate in duplicates(in: blockIDs) {
-                issue(.error, "\(slidePath).blocks", "Block ID '\(duplicate)' is duplicated.")
-            }
-            for (blockIndex, block) in slide.blocks.enumerated() {
-                let blockPath = "\(slidePath).blocks[\(blockIndex)]"
-                if block.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    issue(.error, "\(blockPath).id", "A content block ID is required.")
-                }
-                // A video's tones (record 0072): never an error, since the
-                // words are then judged against every grey, as before.
-                if let message = Self.videoRangeIssue(block) {
-                    issue(.warning, "\(blockPath).videoRange", message)
-                }
-                if let focus = block.focus {
-                    if !focus.isValid {
-                        issue(.error, "\(blockPath).focus", "A focus's x and y each run from 0 to 1.")
-                    } else if block.kind != .image {
-                        issue(.warning, "\(blockPath).focus", "Only a picture has a focus.")
-                    } else if !block.isBackground {
-                        issue(
-                            .warning,
-                            "\(blockPath).focus",
-                            "A focus moves a picture behind the slide, which is cropped to fill it. "
-                                + "A picture beside the words is shown whole."
-                        )
-                    }
-                }
-                if let figure = block.figure, figure != .none {
-                    figureIssues(figure, block: block, path: blockPath).forEach { issue($0.0, $0.1, $0.2) }
-                    if block.kind == .body, composed?.drawn.contains(where: { $0.id == block.id }) == true {
-                        issue(
-                            .warning,
-                            "\(blockPath).figure",
-                            "In a frame a figure's lines are drawn as text; give the figure a slide of its own to draw it."
-                        )
-                    } else if block.kind == .body, !LampPresentationFigure.isDrawn(on: slide.layout) {
-                        issue(
-                            .warning,
-                            "\(blockPath).figure",
-                            "A \(slide.layout.rawValue) slide draws a figure's lines as a list; "
-                                + "a figure is drawn on title-and-body, blank, scripture and quotation slides."
-                        )
-                    }
-                }
-                if block.$frame.isUnreadable {
+            } else if !block.kind.isFramed {
+                // A picture or chart a frame doesn't hold is said
+                // not to be drawn, with why, at the block itself.
+                if composed == nil {
+                    // Its layout's own warning says whether it
+                    // draws the block at all.
                     issue(
                         .warning,
                         "\(blockPath).frame",
-                        "This block's frame isn't a name Lamp can read, so Lamp reads the block as naming no frame."
+                        "This slide has no frame Lamp draws, so this block's frame is not read."
                     )
                 }
-                if let name = block.frame {
-                    if block.isBackground {
-                        issue(
-                            .warning,
-                            "\(blockPath).frame",
-                            "A picture behind the slide fills it, so its frame is not read; a frame holds words, "
-                                + "and the picture or chart the layout draws beside them."
-                        )
-                    } else if !block.kind.isFramed {
-                        // A picture or chart a frame doesn't hold is said
-                        // not to be drawn, with why, at the block itself.
-                        if composed == nil {
-                            // Its layout's own warning says whether it
-                            // draws the block at all.
-                            issue(
-                                .warning,
-                                "\(blockPath).frame",
-                                "This slide has no frame Lamp draws, so this block's frame is not read."
-                            )
-                        }
-                    } else if composed == nil {
-                        issue(
-                            .warning,
-                            "\(blockPath).frame",
-                            "This slide has no frame Lamp draws, so the block is drawn by its layout."
-                        )
-                    } else if let composed, composed.strays.contains(where: { $0.id == block.id }) {
-                        // Where it went, as the plan placed it: with the
-                        // block before it among the frames that hold no
-                        // picture, else the first of those, or under the
-                        // picture it captions (record 0080).
-                        let home = if case .frame(let frame) = composed.home(of: block.id) { frame } else { "" }
-                        let under = composed.pictureCaption?.id == block.id
-                            && composed.frames.first { $0.id == home }?.picture != nil
-                        issue(
-                            .warning,
-                            "\(blockPath).frame",
-                            "This slide draws no frame named '\(name)'; the block is drawn in frame '\(home)'"
-                                + (under ? ", under the \(composed.heldPicture?.kind == .chart ? "chart" : "picture") it captions." : ".")
-                        )
-                    }
-                }
-                if block.map != nil, block.figure != .map {
-                    issue(.warning, "\(blockPath).map", "Only a map figure reads map options; this block is drawn without them.")
-                }
-                if let zoom = block.zoom {
-                    zoomIssues(zoom, block: block, path: blockPath).forEach { issue($0.0, $0.1, $0.2) }
-                }
-                if let tint = block.tint, tint != .none, block.kind != .image {
-                    issue(.warning, "\(blockPath).tint", "Only a picture can be tinted.")
-                }
-                if let motion = block.motion, motion != .none, block.kind != .image {
-                    issue(.warning, "\(blockPath).motion", "Only a picture can drift.")
-                }
-                if let clip = block.clip {
-                    clipIssues(clip, block: block).forEach { issue($0.0, "\(blockPath).clip", $0.1) }
-                }
-                if let video = block.video {
-                    if !isSafeAssetPath(video) {
-                        issue(
-                            .error,
-                            "\(blockPath).video",
-                            "Use a relative path inside the presentation folder, such as Assets/clip.mp4."
-                        )
-                    } else if block.kind != .image {
-                        issue(.warning, "\(blockPath).video", "Only a picture can play a video; this one is not played.")
-                    } else if !LampPresentationVideo.isPlayable(video) {
-                        issue(
-                            .warning,
-                            "\(blockPath).video",
-                            "Lamp plays .mp4, .mov and .m4v video; this picture is shown still."
-                        )
-                    }
-                }
-                if block.kind == .image {
-                    if block.assetPath?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
-                        issue(.error, "\(blockPath).assetPath", "An image block needs an asset path.")
-                    } else if let assetPath = block.assetPath,
-                              !isSafeAssetPath(assetPath) {
-                        // Decks travel between machines, so a path that climbs
-                        // out of the presentations directory is refused here
-                        // rather than at every reader.
-                        issue(
-                            .error,
-                            "\(blockPath).assetPath",
-                            "Use a relative path inside the presentation folder, such as Assets/photo.jpg."
-                        )
-                    }
-                    if block.altText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
-                        issue(.warning, "\(blockPath).altText", "Describe the picture. VoiceOver reads the description while presenting, an untitled slide is listed by it, and an agent working on the deck learns from it what the picture shows.")
-                    }
-                } else if block.kind == .chart {
-                    // A chart's text is an optional heading over its bars.
-                    for (severity, path, message) in chartIssues(block.chart) {
-                        issue(severity, "\(blockPath).\(path)", message)
-                    }
-                } else if block.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    issue(.error, "\(blockPath).text", "This content block cannot be empty.")
-                }
-                if block.chart != nil && block.kind != .chart {
-                    issue(.error, "\(blockPath).chart", "A chart is supported on chart content.")
-                }
-                if LampPresentationQuoteTypography.applies(to: block, layout: slide.layout),
-                   hasTypedOuterQuotationMarks(block.text) {
-                    issue(
-                        .warning,
-                        "\(blockPath).text",
-                        "Lamp adds the quotation marks; remove these. Set "
-                            + "\"typography\": \"verbatim\" to draw the text exactly as stored."
-                    )
-                }
-                if block.manuscriptCheck != nil {
-                    let checkable = block.kind == .quotation || block.kind == .scripture
-                    if !checkable {
-                        issue(
-                            .warning,
-                            "\(blockPath).manuscriptCheck",
-                            "Only quotation and scripture content is checked against the "
-                                + "manuscript, so this has no effect."
-                        )
-                    }
-                }
-                if block.listStyle != nil && block.kind != .body {
-                    issue(.error, "\(blockPath).listStyle", "List formatting is supported on body content.")
-                }
-                if block.placement != nil && block.kind != .image {
-                    issue(.error, "\(blockPath).placement", "Placement is supported on image content.")
-                }
-                if let reference = block.scriptureReference {
-                    if block.kind != .scripture {
-                        issue(
-                            .error,
-                            "\(blockPath).scriptureReference",
-                            "A scripture reference is supported on scripture content."
-                        )
-                    }
-                    if reference.translationID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        issue(.error, "\(blockPath).scriptureReference.translationID", "A translation ID is required.")
-                    }
-                    if reference.bookNumber < 1 {
-                        issue(.error, "\(blockPath).scriptureReference.bookNumber", "A book number is required.")
-                    }
-                    if reference.chapterNumber < 1 {
-                        issue(.error, "\(blockPath).scriptureReference.chapterNumber", "A chapter number is required.")
-                    }
-                    if reference.startVerse < 1 || reference.endVerse < reference.startVerse {
-                        issue(
-                            .error,
-                            "\(blockPath).scriptureReference",
-                            "Use a positive verse range in ascending order."
-                        )
-                    }
-                }
-                for (path, message) in emphasisIssues(in: block, theme: slide.drawnTheme(over: deck.theme)) {
-                    issue(.warning, "\(blockPath).\(path)", message)
-                }
-                if block.kind == .title && block.text.count > 90 {
-                    issue(.warning, "\(blockPath).text", "This title may be too long for a slide.")
-                }
-                if block.kind == .body && block.shownTextLength(on: slide.layout) > 700 {
-                    issue(.warning, "\(blockPath).text", "This body may be too dense for a slide.")
-                }
+            } else if composed == nil {
+                issue(
+                    .warning,
+                    "\(blockPath).frame",
+                    "This slide has no frame Lamp draws, so the block is drawn by its layout."
+                )
+            } else if let composed, composed.strays.contains(where: { $0.id == block.id }) {
+                // Where it went, as the plan placed it: with the
+                // block before it among the frames that hold no
+                // picture, else the first of those, or under the
+                // picture it captions (record 0080).
+                let home = if case .frame(let frame) = composed.home(of: block.id) { frame } else { "" }
+                let under = composed.pictureCaption?.id == block.id
+                    && composed.frames.first { $0.id == home }?.picture != nil
+                issue(
+                    .warning,
+                    "\(blockPath).frame",
+                    "This slide draws no frame named '\(name)'; the block is drawn in frame '\(home)'"
+                        + (under ? ", under the \(composed.heldPicture?.kind == .chart ? "chart" : "picture") it captions." : ".")
+                )
             }
         }
-        return issues
+        if block.map != nil, block.figure != .map {
+            issue(.warning, "\(blockPath).map", "Only a map figure reads map options; this block is drawn without them.")
+        }
+        if let zoom = block.zoom {
+            zoomIssues(zoom, block: block, path: blockPath).forEach { issue($0.0, $0.1, $0.2) }
+        }
+        if let tint = block.tint, tint != .none, block.kind != .image {
+            issue(.warning, "\(blockPath).tint", "Only a picture can be tinted.")
+        }
+        if let motion = block.motion, motion != .none, block.kind != .image {
+            issue(.warning, "\(blockPath).motion", "Only a picture can drift.")
+        }
+        if let clip = block.clip {
+            clipIssues(clip, block: block).forEach { issue($0.0, "\(blockPath).clip", $0.1) }
+        }
+        if let video = block.video {
+            if !isSafeAssetPath(video) {
+                issue(
+                    .error,
+                    "\(blockPath).video",
+                    "Use a relative path inside the presentation folder, such as Assets/clip.mp4."
+                )
+            } else if block.kind != .image {
+                issue(.warning, "\(blockPath).video", "Only a picture can play a video; this one is not played.")
+            } else if !LampPresentationVideo.isPlayable(video) {
+                issue(
+                    .warning,
+                    "\(blockPath).video",
+                    "Lamp plays .mp4, .mov and .m4v video; this picture is shown still."
+                )
+            }
+        }
+        if block.kind == .image {
+            if block.assetPath?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
+                issue(.error, "\(blockPath).assetPath", "An image block needs an asset path.")
+            } else if let assetPath = block.assetPath,
+                      !isSafeAssetPath(assetPath) {
+                // Decks travel between machines, so a path that climbs
+                // out of the presentations directory is refused here
+                // rather than at every reader.
+                issue(
+                    .error,
+                    "\(blockPath).assetPath",
+                    "Use a relative path inside the presentation folder, such as Assets/photo.jpg."
+                )
+            }
+            if block.altText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
+                issue(.warning, "\(blockPath).altText", "Describe the picture. VoiceOver reads the description while presenting, an untitled slide is listed by it, and an agent working on the deck learns from it what the picture shows.")
+            }
+        } else if block.kind == .chart {
+            // A chart's text is an optional heading over its bars.
+            for (severity, path, message) in chartIssues(block.chart) {
+                issue(severity, "\(blockPath).\(path)", message)
+            }
+        } else if block.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            issue(.error, "\(blockPath).text", "This content block cannot be empty.")
+        }
+        if block.chart != nil && block.kind != .chart {
+            issue(.error, "\(blockPath).chart", "A chart is supported on chart content.")
+        }
+        if LampPresentationQuoteTypography.applies(to: block, layout: slide.layout),
+           hasTypedOuterQuotationMarks(block.text) {
+            issue(
+                .warning,
+                "\(blockPath).text",
+                "Lamp adds the quotation marks; remove these. Set "
+                    + "\"typography\": \"verbatim\" to draw the text exactly as stored."
+            )
+        }
+        if block.manuscriptCheck != nil {
+            let checkable = block.kind == .quotation || block.kind == .scripture
+            if !checkable {
+                issue(
+                    .warning,
+                    "\(blockPath).manuscriptCheck",
+                    "Only quotation and scripture content is checked against the "
+                        + "manuscript, so this has no effect."
+                )
+            }
+        }
+        if block.listStyle != nil && block.kind != .body {
+            issue(.error, "\(blockPath).listStyle", "List formatting is supported on body content.")
+        }
+        if block.placement != nil && block.kind != .image {
+            issue(.error, "\(blockPath).placement", "Placement is supported on image content.")
+        }
+        if let reference = block.scriptureReference {
+            if block.kind != .scripture {
+                issue(
+                    .error,
+                    "\(blockPath).scriptureReference",
+                    "A scripture reference is supported on scripture content."
+                )
+            }
+            if reference.translationID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                issue(.error, "\(blockPath).scriptureReference.translationID", "A translation ID is required.")
+            }
+            if reference.bookNumber < 1 {
+                issue(.error, "\(blockPath).scriptureReference.bookNumber", "A book number is required.")
+            }
+            if reference.chapterNumber < 1 {
+                issue(.error, "\(blockPath).scriptureReference.chapterNumber", "A chapter number is required.")
+            }
+            if reference.startVerse < 1 || reference.endVerse < reference.startVerse {
+                issue(
+                    .error,
+                    "\(blockPath).scriptureReference",
+                    "Use a positive verse range in ascending order."
+                )
+            }
+        }
+        for (path, message) in emphasisIssues(in: block, theme: slide.drawnTheme(over: deck.theme)) {
+            issue(.warning, "\(blockPath).\(path)", message)
+        }
+        if block.kind == .title && block.text.count > 90 {
+            issue(.warning, "\(blockPath).text", "This title may be too long for a slide.")
+        }
+        if block.kind == .body && block.shownTextLength(on: slide.layout) > 700 {
+            issue(.warning, "\(blockPath).text", "This body may be too dense for a slide.")
+        }
     }
 
     /// Where an arranged slide's frames contradict its attribution, the
