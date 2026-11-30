@@ -110,6 +110,9 @@ vowel points therefore counts each point: בְּרֵאשִׁית is 11, not 6.
 `LampVerseOffsets` (LampModuleKit) turns one into a `String.Index`, a UTF-16
 location or a Character offset, and back.
 
+A verse's footnote that no `footnote_refs` entry names is read as marked at
+the verse's end, after the marks given, in the order the notes are stored.
+
 A reader never splits a grapheme cluster. Lamp's importer writes offsets on
 cluster boundaries, so one inside a cluster comes from other data, and a
 reader snaps it: a footnote marker (an insertion point) forward to the end

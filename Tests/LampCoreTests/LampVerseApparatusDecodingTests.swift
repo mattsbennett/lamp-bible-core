@@ -21,7 +21,8 @@ struct LampVerseApparatusDecodingTests {
             {"v": 2, "ref": 43001002, "content": {"text": "He was in the beginning with God"},
              "crossReferences": [{"offset": 6, "refs": [], "text": "Compare Proverbs 8"}, {"offset": 32, "refs": [], "later": {"kept": true}}]},
             {"v": 3, "ref": 43001003, "content": {"text": "Café light"}, "crossReferences": [{"label": "d", "offset": 4, "refs": [{"sv": 43001005}]}]},
-            {"v": 4, "ref": 43001004, "content": {"text": "In him was life"}}
+            {"v": 4, "ref": 43001004, "content": {"text": "In him was life"},
+             "footnotes": [{"id": "f3", "content": "Or in it"}, {"id": "f4", "content": "Or was the life"}]}
           ]}]}]
         }
         """#
@@ -91,6 +92,12 @@ struct LampVerseApparatusDecodingTests {
                     #expect(Array(text).count == 10 && text.unicodeScalars.count == 11)
                     #expect(!LampVerseOffsets(text).isCharacterBoundary(scalar: 4))
                     #expect(cafe.crossReferences.map(\.offset) == [4])
+                    // Notes with no marks, marked at the verse's end, in order.
+                    let life = try #require(decoded.first { $0.reference == 43_001_004 })
+                    #expect(life.footnoteReferences == [
+                        LampVerseFootnoteReference(footnoteID: "f3", offset: 15),
+                        LampVerseFootnoteReference(footnoteID: "f4", offset: 15),
+                    ])
                 }
                 let read = try await library.chapterApparatus(moduleID: id, bookNumber: book, chapterNumber: chapter)
                 #expect(decoded.filter { !$0.isEmpty } == read, "\(id) \(book):\(chapter)")
@@ -103,6 +110,44 @@ struct LampVerseApparatusDecodingTests {
             }
         }
         #expect(compared == 10 && withCrossReferences == 6, "\(compared) verses, \(withCrossReferences) with cross-references")
+    }
+
+    /// A note no mark names is marked at the verse's end, its text's length
+    /// in code points (13 here, in 12 Characters), after the marks stored,
+    /// in the notes' order. A stored mark is kept, one naming no note too.
+    @Test func anoteWithNoMarkIsMarkedAtTheVersesEnd() {
+        let text = "Cafe\u{301} au lait"
+        let notes = #"[{"id": "a", "content": "One"}, {"id": "b", "content": "Two"}]"#
+        func decode(_ marks: String?) -> [LampVerseFootnoteReference] {
+            LampVerseApparatus.decode(
+                footnotesJSON: notes, footnoteRefsJSON: marks, crossReferencesJSON: nil,
+                verseText: text, translationID: "TST", reference: 1_001_001
+            ).footnoteReferences
+        }
+        let mark = { (id: String, offset: Int) in LampVerseFootnoteReference(footnoteID: id, offset: offset) }
+        #expect(decode(nil) == [mark("a", 13), mark("b", 13)])
+        #expect(decode(#"[{"id": "b", "offset": 2}, {"id": "z", "offset": 1}]"#) == [mark("b", 2), mark("z", 1), mark("a", 13)])
+        #expect(decode(#"[{"id": "a", "offset": 3}, {"id": "b", "offset": 9}]"#) == [mark("a", 3), mark("b", 9)])
+    }
+
+    /// Laid out, the marks given at the end are drawn on the last line,
+    /// footnotes before a cross-reference at the same place.
+    @Test func endMarksAreDrawnOnTheLastLineFootnotesFirst() {
+        let text = "Cafe\u{301} au lait"
+        let apparatus = LampVerseApparatus.decode(
+            footnotesJSON: #"[{"id": "a", "content": "One"}, {"id": "b", "content": "Two"}]"#,
+            footnoteRefsJSON: nil,
+            crossReferencesJSON: #"[{"label": "x", "offset": 13, "refs": [{"sv": 1001001}]}]"#,
+            verseText: text, translationID: "TST", reference: 1_001_001
+        )
+        let runs = LampVerseLayout.runs(
+            LampVerseOffsets(text), lines: [LampVerseLine(offset: 0, indent: 1), LampVerseLine(offset: 6, indent: 2)],
+            indent: 1, stanzaBreak: false, apparatus: apparatus
+        )
+        #expect(runs.map(\.marks) == [[], [
+            .init(kind: .footnote, index: 0, offset: 13), .init(kind: .footnote, index: 1, offset: 13),
+            .init(kind: .crossReference, index: 0, offset: 13),
+        ]])
     }
 
     /// Values that do not read are none, never a trap: not JSON, not an

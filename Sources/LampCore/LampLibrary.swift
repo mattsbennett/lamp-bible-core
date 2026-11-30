@@ -7153,6 +7153,12 @@ public actor LampLibrary {
     /// missing or does not read is none, and so is any entry in one that
     /// does not; nothing here traps. Each cross-reference's passages carry
     /// `translationID`.
+    ///
+    /// A footnote no mark names is given one at the verse's end (its text's
+    /// length in code points), after the marks stored, in the notes' order,
+    /// so a reader draws every note: a source that gives notes without
+    /// marks (the bundled KJV, 5,844 verses) has them placed. A stored mark
+    /// is kept as it is, one naming no note among them.
     static func verseApparatus(
         footnotesJSON: String?,
         footnoteRefsJSON: String?,
@@ -7161,11 +7167,18 @@ public actor LampLibrary {
         translationID: String,
         reference: Int
     ) -> LampVerseApparatus {
-        LampVerseApparatus(
+        let footnotes = verseFootnotes(from: footnotesJSON)
+        var marks = verseFootnoteReferences(from: footnoteRefsJSON)
+        var marked = Set(marks.map(\.footnoteID))
+        let end = verseText.unicodeScalars.count
+        for footnote in footnotes where marked.insert(footnote.id).inserted {
+            marks.append(LampVerseFootnoteReference(footnoteID: footnote.id, offset: end))
+        }
+        return LampVerseApparatus(
             translationID: translationID,
             reference: reference,
-            footnotes: verseFootnotes(from: footnotesJSON),
-            footnoteReferences: verseFootnoteReferences(from: footnoteRefsJSON),
+            footnotes: footnotes,
+            footnoteReferences: marks,
             crossReferences: verseCrossReferences(
                 from: crossReferencesJSON,
                 verseText: verseText,
