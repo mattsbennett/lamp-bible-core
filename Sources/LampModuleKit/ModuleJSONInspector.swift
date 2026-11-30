@@ -289,7 +289,7 @@ public struct ModuleJSONInspector: Sendable {
         // A whole book number, 1 to 66, told once, and only such a number
         // used: `43.5` was read as 43, and 67.5 told twice. Found by Codex.
         let given = JSONSupport.integer(root["bookNumber"])
-        let whole = LampCommentaryBlocks.wholeNumber(root["bookNumber"])
+        let whole = LampJSONNumber.wholeNumber(root["bookNumber"])
         let bookNumber = whole.flatMap { (1...66).contains($0) ? $0 : nil }
         if given != nil, bookNumber == nil {
             issues.append(.init(severity: .error, path: "/bookNumber", message: "A 2.3 volume's book is a whole number, 1 to 66."))
@@ -954,7 +954,7 @@ public struct ModuleJSONInspector: Sendable {
                 continue
             }
 
-            if let offset = LampVerseCrossReferences.wholeNumber(entry["offset"]), offset >= 0 {
+            if let offset = LampJSONNumber.wholeNumber(entry["offset"]), offset >= 0 {
                 // Without the verse's text, which the structure check
                 // refuses, there is no length to hold the offset to.
                 if let verseText {
@@ -1037,13 +1037,13 @@ public struct ModuleJSONInspector: Sendable {
             issues.append(.init(severity: severity, path: path, message: "Expected an object with an sv verse reference."))
             return
         }
-        guard let start = LampVerseCrossReferences.wholeNumber(target["sv"]),
+        guard let start = LampJSONNumber.wholeNumber(target["sv"]),
               LampVerseCrossReferences.isVerseReference(start) else {
             issues.append(.init(severity: severity, path: "\(path)/sv", message: expected))
             return
         }
         guard let given = target["ev"] else { return }
-        guard let end = LampVerseCrossReferences.wholeNumber(given),
+        guard let end = LampJSONNumber.wholeNumber(given),
               LampVerseCrossReferences.isVerseReference(end) else {
             issues.append(.init(severity: severity, path: "\(path)/ev", message: expected))
             return
@@ -1194,16 +1194,13 @@ public struct ModuleJSONInspector: Sendable {
     }
 
     /// Whether the phone's `JSONDecoder` reads `value` as an `Int`, as it
-    /// reads a marker's `offset`: a number, not a Boolean, whose value as a
-    /// Double is whole and fits. Looser than `wholeNumber`, which the
-    /// offsets a reader draws by keep to: the phone reads
-    /// 1.000000000000000001 as 1, and a marker no reader draws is refused
-    /// only where the phone cannot decode it (`TranslationNoteTextTests`).
+    /// reads a marker's `offset` (`LampJSONNumber.phoneInteger`). Looser
+    /// than `wholeNumber`, which the offsets a reader draws by keep to: the
+    /// phone reads 1.000000000000000001 as 1, and a marker no reader draws
+    /// is refused only where the phone cannot decode it
+    /// (`TranslationNoteTextTests`).
     static func phoneReadsAnInteger(_ value: Any?) -> Bool {
-        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return false }
-        if LampVerseCrossReferences.wholeNumber(number) != nil { return true }
-        let double = number.doubleValue
-        return double.isFinite && double.rounded() == double && Int(exactly: double) != nil
+        LampJSONNumber.phoneInteger(value) != nil
     }
 
     private func refuseNul(in text: String, path: String, issues: inout [ModuleValidationIssue]) {
@@ -1246,7 +1243,7 @@ public struct ModuleJSONInspector: Sendable {
 
             var bounds: [Int] = []
             for key in ["start", "end"] {
-                if let offset = LampVerseCrossReferences.wholeNumber(annotation[key]), offset >= 0 {
+                if let offset = LampJSONNumber.wholeNumber(annotation[key]), offset >= 0 {
                     bounds.append(offset)
                 } else {
                     tell("\(annotationPath)/\(key)", "Expected a non-negative whole number, in code points into the note's text; the annotation is passed over.")

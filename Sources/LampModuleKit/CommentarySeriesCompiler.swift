@@ -280,7 +280,7 @@ extension LampModuleCompiler {
                     error("\(path)/\(key)", "Expected a string.")
                 }
             }
-            if let year = entry["year"], Self.wholeNumber(year) == nil {
+            if let year = entry["year"], LampJSONNumber.wholeNumber(year) == nil {
                 error("\(path)/year", "Expected a whole year.")
             }
         }
@@ -355,22 +355,10 @@ extension LampModuleCompiler {
     /// A book number as written: an integer from 1 to 66, not a Boolean,
     /// a fraction, or a string. Read loosely, `2.5` was filed under Exodus
     /// and `true` under Genesis. Found by Codex.
-    /// A whole number as JSON writes one: `2001`, `2001.0` or `2.001e3`,
-    /// which Foundation may read as floating point, but not a fraction or a
-    /// Boolean. Found by Codex.
-    static func wholeNumber(_ value: Any?) -> Int? {
-        guard let number = value as? NSNumber,
-              CFGetTypeID(number) != CFBooleanGetTypeID(),
-              number.doubleValue.rounded() == number.doubleValue,
-              abs(number.doubleValue) < 9.0e15
-        else { return nil }
-        return Int(number.doubleValue)
-    }
-
     static func bookNumber(_ value: Any?) -> Int? {
         // Whole, as JSON's integers are: `2.0` and `2e0` are 2, which
         // Foundation reads as floating point. Found by Codex.
-        guard let book = wholeNumber(value), (1...66).contains(book) else { return nil }
+        guard let book = LampJSONNumber.wholeNumber(value), (1...66).contains(book) else { return nil }
         return book
     }
 

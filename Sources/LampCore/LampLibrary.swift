@@ -7461,19 +7461,19 @@ public actor LampLibrary {
         let length = verseText.unicodeScalars.count
         return values.compactMap { value in
             guard let object = value as? [String: Any],
-                  let offset = LampVerseCrossReferences.wholeNumber(object["offset"]),
+                  let offset = LampJSONNumber.wholeNumber(object["offset"]),
                   (0...length).contains(offset) else {
                 return nil
             }
             let references = ((object["refs"] as? [Any]) ?? []).compactMap { value -> LampTranslationPassage? in
                 guard let target = value as? [String: Any],
-                      let start = LampVerseCrossReferences.wholeNumber(target["sv"]),
+                      let start = LampJSONNumber.wholeNumber(target["sv"]),
                       LampVerseCrossReferences.isVerseReference(start) else {
                     return nil
                 }
                 var end: Int?
                 if let given = target["ev"] {
-                    guard let whole = LampVerseCrossReferences.wholeNumber(given),
+                    guard let whole = LampJSONNumber.wholeNumber(given),
                           LampVerseCrossReferences.isVerseReference(whole), whole >= start else {
                         return nil
                     }

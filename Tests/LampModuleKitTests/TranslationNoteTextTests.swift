@@ -510,7 +510,7 @@ struct TranslationNoteTextTests {
     /// cross-references is held in `LampCrossReferenceReaderTests`). Found by
     /// Codex.
     @Test func aWholeNumberIsExactlyWhole() throws {
-        let whole = LampVerseCrossReferences.wholeNumber
+        let whole = LampJSONNumber.wholeNumber
         #expect(whole(NSDecimalNumber(string: "1.000000000000000001")) == nil)
         #expect(whole(NSDecimalNumber(string: "0.999999999999999999")) == nil)
         #expect(whole(NSDecimalNumber(string: "2")) == 2)

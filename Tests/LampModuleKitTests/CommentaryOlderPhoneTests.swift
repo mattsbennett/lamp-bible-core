@@ -20,6 +20,17 @@ struct CommentaryOlderPhoneTests {
     private struct Annotation { let type: String; let start: Int; let end: Int; let id: String?; let sv: Int? }
     private struct Text { let text: String; let annotations: [Annotation]; let markers: [(id: String, offset: Int)] }
 
+    /// A number as the phone's `JSONDecoder` reads an `Int`: loosely, by the
+    /// nearest Double, so 1.000000000000000001 is 1 (as
+    /// `LampJSONNumber.phoneInteger` reads it for the compiler's older-reader
+    /// checks), kept here as the test's own model of the phone.
+    private static func phoneInteger(_ value: Any?) -> Int? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        if let whole = LampJSONNumber.wholeNumber(number) { return whole }
+        let double = number.doubleValue
+        return double.isFinite && double.rounded() == double ? Int(exactly: double) : nil
+    }
+
     /// A text as the phone decodes one: its words a string, each annotation
     /// of a type it knows read or passed over alone, its markers all or none.
     private static func phoneText(_ value: Any?) -> Text? {
@@ -28,8 +39,8 @@ struct CommentaryOlderPhoneTests {
         for value in (object["annotations"] as? [Any]) ?? [] {
             guard let annotation = value as? [String: Any], let type = annotation["type"] as? String,
                   phoneTypes.contains(type),
-                  let start = LampCommentaryBlocks.wholeNumber(annotation["start"]),
-                  let end = LampCommentaryBlocks.wholeNumber(annotation["end"]),
+                  let start = phoneInteger(annotation["start"]),
+                  let end = phoneInteger(annotation["end"]),
                   annotation["id"] == nil || annotation["id"] is NSNull || annotation["id"] is String
             else { continue }
             let data = annotation["data"] as? [String: Any]
@@ -40,7 +51,7 @@ struct CommentaryOlderPhoneTests {
             guard let list = references as? [Any] else { return nil }
             for value in list {
                 guard let reference = value as? [String: Any], let id = reference["id"] as? String,
-                      let offset = LampCommentaryBlocks.wholeNumber(reference["offset"]) else { return nil }
+                      let offset = phoneInteger(reference["offset"]) else { return nil }
                 markers.append((id, offset))
             }
         }

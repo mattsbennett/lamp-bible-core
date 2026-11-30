@@ -126,8 +126,8 @@ public enum LampTranslationNoteText {
     private static func annotation(from value: Any) -> LampBookAnnotation? {
         guard let object = value as? [String: Any],
               let type = object["type"] as? String, types.contains(type),
-              let start = LampVerseCrossReferences.wholeNumber(object["start"]),
-              let end = LampVerseCrossReferences.wholeNumber(object["end"])
+              let start = LampJSONNumber.wholeNumber(object["start"]),
+              let end = LampJSONNumber.wholeNumber(object["end"])
         else { return nil }
         let data = object["data"] as? [String: Any]
         switch type {
@@ -167,10 +167,10 @@ public enum LampTranslationNoteText {
     /// (`LampVerseCrossReferences.isVerseReference`), the end not before the
     /// start; an end the same as the start is one verse.
     static func passage(from data: [String: Any]?) -> (start: Int, end: Int?)? {
-        guard let start = LampVerseCrossReferences.wholeNumber(data?["sv"]),
+        guard let start = LampJSONNumber.wholeNumber(data?["sv"]),
               LampVerseCrossReferences.isVerseReference(start) else { return nil }
         guard let given = data?["ev"] else { return (start, nil) }
-        guard let end = LampVerseCrossReferences.wholeNumber(given),
+        guard let end = LampJSONNumber.wholeNumber(given),
               LampVerseCrossReferences.isVerseReference(end), end >= start else { return nil }
         return (start, end == start ? nil : end)
     }

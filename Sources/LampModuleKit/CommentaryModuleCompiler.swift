@@ -10,7 +10,7 @@ extension LampModuleCompiler {
         let meta = try JSONSupport.requiredObject(root["meta"], path: "/meta")
         let bookNumber = try JSONSupport.requiredInteger(root["bookNumber"], path: "/bookNumber")
         // A 2.3 book a whole number: `43.5` was read as 43. Found by Codex.
-        if JSONSupport.string(meta["schemaVersion"]) == "2.3", LampCommentaryBlocks.wholeNumber(root["bookNumber"]) == nil {
+        if JSONSupport.string(meta["schemaVersion"]) == "2.3", LampJSONNumber.wholeNumber(root["bookNumber"]) == nil {
             throw ModuleCompilationError.invalidValue(path: "/bookNumber", expected: "a whole book number, 1 to 66")
         }
         let chapters = try JSONSupport.requiredArray(root["chapters"], path: "/chapters")
@@ -496,7 +496,7 @@ struct CommentaryUnitBuilder {
                     let pericope = try JSONSupport.requiredObject(value, path: "/chapters/pericopae")
                     // A printed place is a whole number: quoted it was read as
                     // none, a fraction as the whole below it. Found by Codex.
-                    if rich, let given = pericope["sourceOrder"], !(given is NSNull), LampCommentaryBlocks.wholeNumber(given) == nil {
+                    if rich, let given = pericope["sourceOrder"], !(given is NSNull), LampJSONNumber.wholeNumber(given) == nil {
                         issues.append(.init(
                             severity: .error, path: "/chapters/\(chapterIndex)/pericopae/\(index)/sourceOrder",
                             message: "A printed order is a whole number."
@@ -537,7 +537,7 @@ struct CommentaryUnitBuilder {
     /// A 2.2 chapter is read as it was.
     private func chapterNumber(of chapter: [String: Any], path: String, legacyPath: String) throws -> Int {
         guard rich else { return try JSONSupport.requiredInteger(chapter["chapter"], path: legacyPath) }
-        guard let number = LampCommentaryBlocks.wholeNumber(chapter["chapter"]) else {
+        guard let number = LampJSONNumber.wholeNumber(chapter["chapter"]) else {
             throw ModuleCompilationError.invalidValue(path: path, expected: "a whole chapter number")
         }
         // One its book has, or 0: a verse made from chapter 22 of John, for
@@ -677,7 +677,7 @@ struct CommentaryUnitBuilder {
                     issues.append(.init(severity: .error, path: "/meta/\(key)", message: "A volume's \(key) is words, with no NUL."))
                 }
             }
-            if let year = meta["year"], !(year is NSNull), LampCommentaryBlocks.wholeNumber(year) == nil {
+            if let year = meta["year"], !(year is NSNull), LampJSONNumber.wholeNumber(year) == nil {
                 issues.append(.init(severity: .error, path: "/meta/year", message: "A volume's year is a whole number."))
             }
             // An id given names the module and its file: words that can.
@@ -1035,7 +1035,7 @@ struct CommentaryUnitBuilder {
                 return given.doubleValue.isFinite ? given.doubleValue : nil
             }
             for (key, least) in [("size", 0), ("width", 1), ("height", 1), ("created", Int.min)] where entry[key] != nil {
-                guard let whole = LampCommentaryBlocks.wholeNumber(entry[key]), whole >= least else {
+                guard let whole = LampJSONNumber.wholeNumber(entry[key]), whole >= least else {
                     refuse(key, "A media entry's \(key) is a whole number\(least == Int.min ? "" : " of at least \(least)").")
                     continue
                 }
@@ -1078,7 +1078,7 @@ struct CommentaryUnitBuilder {
         var start = inherited
         for key in ["sv", "ev"] {
             guard let given = unit[key], !(given is NSNull) else { continue }
-            guard let verse = LampCommentaryBlocks.wholeNumber(given), verse > 0 else {
+            guard let verse = LampJSONNumber.wholeNumber(given), verse > 0 else {
                 issues.append(.init(
                     severity: .error, path: "\(path)/\(key)",
                     message: "A verse is a whole number: book × 1,000,000 + chapter × 1,000 + verse."
@@ -1140,7 +1140,7 @@ struct CommentaryUnitBuilder {
     /// review rounds running. Found by Codex.
     private mutating func refuseStartBeforeParent(_ unit: [String: Any], parentID: String?, path: String) {
         guard rich, !sourceOrdered, let parentID, let parentStart = startByRowID[parentID],
-              let start = LampCommentaryBlocks.wholeNumber(unit["sv"]), start < parentStart else { return }
+              let start = LampJSONNumber.wholeNumber(unit["sv"]), start < parentStart else { return }
         issues.append(.init(
             severity: .error, path: "\(path)/sv",
             message: "A unit starts no earlier than the one it is written under (\(parentStart)); \(start) is before it."
@@ -1151,7 +1151,7 @@ struct CommentaryUnitBuilder {
     /// gives one in this book, so a reader looking up that chapter finds it
     /// wherever the volume wrote it. A 2.2 unit keeps the chapter it is in.
     private func filed(_ unit: [String: Any], in chapter: Int) -> Int {
-        guard rich, let verse = LampCommentaryBlocks.wholeNumber(unit["sv"]), verse > 0, verse / 1_000_000 == bookNumber else {
+        guard rich, let verse = LampJSONNumber.wholeNumber(unit["sv"]), verse > 0, verse / 1_000_000 == bookNumber else {
             return chapter
         }
         return verse / 1_000 % 1_000
@@ -1435,7 +1435,7 @@ struct CommentaryUnitBuilder {
                             && (JSONSupport.array(sourceText["annotations"]) ?? []).isEmpty
                             && (JSONSupport.array(sourceText["footnote_refs"]) ?? []).isEmpty
                         Self.collectMediaIDs(inText: sourceText, path: "\(path)/content/\(index)/content", into: &namedMedia, olderReaderChecked: true)
-                        if (JSONSupport.integer(block["displayPrefixLength"]) ?? 0) > 0 || titleOnly {
+                        if (trimmedNumber(block["displayPrefixLength"]) ?? 0) > 0 || titleOnly {
                             _ = writtenForOlderReaders(sourceText, path: "\(path)/content/\(index)")
                         }
                         // A whole count of scalars within the text: a fraction
@@ -1443,17 +1443,20 @@ struct CommentaryUnitBuilder {
                         // the whole body. Found by Codex.
                         if let given = block["displayPrefixLength"], !(given is NSNull) {
                             let length = (sourceText["text"] as? String)?.unicodeScalars.count ?? 0
-                            if let count = LampCommentaryBlocks.wholeNumber(given), count >= 0, count <= length {
+                            if let count = trimmedNumber(given), count >= 0, count <= length {
                                 // A note span within the label is trimmed with
                                 // it, its citation lost. Found by Codex.
                                 for (spanIndex, value) in ((sourceText["annotations"] as? [Any]) ?? []).enumerated() {
                                     // Only what the trim drops, by `displayContent`'s
                                     // own rule: a point at its boundary is kept,
                                     // anything else ending within it is not.
+                                    // Found by Codex. Its bounds read as the trim
+                                    // reads them (`trimmedNumber`): read another
+                                    // way, a span the trim drops went untold.
                                     // Found by Codex.
                                     guard let annotation = value as? [String: Any], let type = annotation["type"] as? String,
-                                          let end = LampCommentaryBlocks.wholeNumber(annotation["end"]),
-                                          !(end > count || (LampCommentaryBlocks.wholeNumber(annotation["start"]) == count && end == count))
+                                          let end = trimmedNumber(annotation["end"]),
+                                          !(end > count || (trimmedNumber(annotation["start"]) == count && end == count))
                                     else { continue }
                                     if type == "footnote" {
                                         issues.append(.init(
@@ -1477,7 +1480,7 @@ struct CommentaryUnitBuilder {
                             }
                         }
                     }
-                    text = displayContent(sourceText, prefixLength: JSONSupport.integer(block["displayPrefixLength"]) ?? 0)
+                    text = displayContent(sourceText, prefixLength: trimmedNumber(block["displayPrefixLength"]) ?? 0)
                 }
                 let start = JSONSupport.integer(block["sv"]) ?? parentStart
                 // A 2.3 entry on its own verse ends there unless it says
@@ -1545,6 +1548,14 @@ struct CommentaryUnitBuilder {
     /// Canonical blocks retain printed verse labels for source verification.
     /// The reader projection removes that label, adjusting Python/code-point
     /// offsets (not Swift grapheme-cluster or UTF-16 offsets) at the same time.
+    /// A label's length and a span's bounds, read one way by the trim
+    /// (`displayContent`) and the check of what it drops: in 2.3 as the
+    /// phone reads them (`LampJSONNumber.phoneInteger`), since the trimmed
+    /// text is the older reader's copy; in 2.2 as it was built.
+    private func trimmedNumber(_ value: Any?) -> Int? {
+        rich ? LampJSONNumber.phoneInteger(value) : JSONSupport.integer(value)
+    }
+
     private func displayContent(_ original: [String: Any], prefixLength: Int) -> [String: Any] {
         guard prefixLength > 0, let originalText = JSONSupport.string(original["text"]) else { return original }
         let scalars = Array(originalText.unicodeScalars)
@@ -1555,8 +1566,8 @@ struct CommentaryUnitBuilder {
         if let annotations = JSONSupport.array(original["annotations"]) {
             result["annotations"] = annotations.compactMap { value -> [String: Any]? in
                 guard var annotation = JSONSupport.object(value),
-                      let start = JSONSupport.integer(annotation["start"]),
-                      let end = JSONSupport.integer(annotation["end"]),
+                      let start = trimmedNumber(annotation["start"]),
+                      let end = trimmedNumber(annotation["end"]),
                       // A 2.3 page marked at the first kept character is kept
                       // there, at 0: dropped, the newer reader lost it.
                       // Found by Codex.
@@ -1617,7 +1628,7 @@ struct CommentaryUnitBuilder {
         // No `ev` is an end at `sv`, as a lookup reads it. Found by Codex.
         // An entry's verse rows count too: a passage link opened whichever
         // came first. Found by Codex.
-        let passage = Array("\(startVerse)|\(LampCommentaryBlocks.wholeNumber(verse["ev"]) ?? startVerse)|\(suffix)".utf8)
+        let passage = Array("\(startVerse)|\(LampJSONNumber.wholeNumber(verse["ev"]) ?? startVerse)|\(suffix)".utf8)
         if rich, !versePassages.insert(passage).inserted || entryPassages.contains(passage) {
             issues.append(.init(
                 severity: .error, path: path,

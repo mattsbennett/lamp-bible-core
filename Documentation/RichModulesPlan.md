@@ -1171,7 +1171,7 @@ the follow-up is to refuse such an archive at import. (0074)
 - `wholeNumber` copies: `LampCommentaryBlocks` and
   `CommentarySeriesCompiler` keep their own, the series one rounding a
   float. Consolidate onto the exact `LampVerseCrossReferences.wholeNumber`.
-  (0090)
+  (0090) Done 2026-11-30: one exact `LampJSONNumber.wholeNumber`.
 - The book resolver styles spans and inserts markers by raw scalars, so an
   offset inside a grapheme splits it. Fix `coveredScalars`,
   `markerOffset`, `placedCitations` and `drawnCitations` together, by

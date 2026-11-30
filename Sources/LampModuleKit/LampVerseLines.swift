@@ -66,8 +66,8 @@ public enum LampVerseLines {
         lines.reserveCapacity(values.count)
         for value in values {
             guard let object = value as? [String: Any],
-                  let offset = wholeNumber(object["offset"]),
-                  let indent = wholeNumber(object["indent"]) else { return nil }
+                  let offset = LampJSONNumber.wholeNumber(object["offset"]),
+                  let indent = LampJSONNumber.wholeNumber(object["indent"]) else { return nil }
             let stanzaBreak: Bool
             switch object["stanzaBreak"] {
             case nil, is NSNull:
@@ -89,12 +89,6 @@ public enum LampVerseLines {
             if line.stanzaBreak { object["stanzaBreak"] = true }
             return object
         }
-    }
-
-    private static func wholeNumber(_ value: Any?) -> Int? {
-        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-              let whole = value as? Int, number.doubleValue == Double(whole) else { return nil }
-        return whole
     }
 }
 

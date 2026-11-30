@@ -302,6 +302,17 @@ Recorded edges and follow-ups, each left on purpose:
   commentary series compiler keep their own copies, which read
   1.000000000000000001 as 1; they should use the exact
   `LampVerseCrossReferences.wholeNumber`.
+  *Done, 2026-11-30:* what core reads is read by the one exact rule,
+  moved to `LampJSONNumber.wholeNumber` in LampModuleKit
+  (`LampJSONNumberTests`). A commentary's older-reader text is still judged
+  as the phone reads it, 1.000000000000000001 as 1, by
+  `LampJSONNumber.phoneInteger`, which the translation note's marker check
+  shares: refused only where the phone cannot read it, so no new compile
+  error.
+- **A commentary's schema refuses what the phone reads.** The schema
+  validator (`DraftSevenEvaluator`) reads an exact decimal exactly, so an
+  annotation offset of 1.000000000000000001, which compiles and the phone
+  reads as 1, is told "Expected integer". Pre-existing (2026-11-30).
 - **Personal highlights skip verse 0 on import** (`LampLibrary`, a
   highlight with verse 0 is passed over), which matters now that psalm
   titles stay verse 0. Pre-existing.

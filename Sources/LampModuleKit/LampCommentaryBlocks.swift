@@ -21,25 +21,19 @@ enum LampCommentaryBlocks {
         "page", "lexicon-ref", "bold", "italic", "emphasis", "media",
     ]
 
-    /// A whole number as the phone's `Decodable` reads one: not a fraction,
-    /// and not a JSON `true` or `false`, which Foundation would read as 1 or
-    /// 0. Found by Codex.
-    static func wholeNumber(_ value: Any?) -> Int? {
-        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-              let whole = value as? Int, number.doubleValue == Double(whole) else { return nil }
-        return whole
-    }
-
     /// Whether the phone decodes an annotation, as its `CommentaryAnnotation`
     /// does — a type it knows, whole-number offsets, a word `id` and `text`,
     /// and each data field it reads of the kind it reads — or passes over it
     /// whole. A footnote span it passes over opens nothing, so is no
-    /// citation. Found by Codex.
+    /// citation. Found by Codex. A whole number as the phone reads one
+    /// (`LampJSONNumber.phoneInteger`), 1.000000000000000001 as 1: refused
+    /// only where the phone cannot read it (record 0090), as every check in
+    /// this older-reader text is.
     static func phoneReads(_ annotation: [String: Any]) -> Bool {
         func absentOr<T>(_ value: Any?, _ type: T.Type) -> Bool { value == nil || value is NSNull || value is T }
-        func absentOrWhole(_ value: Any?) -> Bool { value == nil || value is NSNull || wholeNumber(value) != nil }
+        func absentOrWhole(_ value: Any?) -> Bool { value == nil || value is NSNull || LampJSONNumber.phoneInteger(value) != nil }
         guard let type = annotation["type"] as? String, legacyTypes.contains(type),
-              wholeNumber(annotation["start"]) != nil, wholeNumber(annotation["end"]) != nil,
+              LampJSONNumber.phoneInteger(annotation["start"]) != nil, LampJSONNumber.phoneInteger(annotation["end"]) != nil,
               absentOr(annotation["id"], String.self), absentOr(annotation["text"], String.self),
               // A JSON boolean only: "false" is words. Found by Codex.
               annotation["implicit"] == nil || annotation["implicit"] is NSNull
@@ -55,7 +49,7 @@ enum LampCommentaryBlocks {
         if let refs = fields["refs"], !(refs is NSNull) {
             guard let list = refs as? [Any] else { return false }
             for value in list {
-                guard let range = value as? [String: Any], wholeNumber(range["sv"]) != nil, absentOrWhole(range["ev"]) else { return false }
+                guard let range = value as? [String: Any], LampJSONNumber.phoneInteger(range["sv"]) != nil, absentOrWhole(range["ev"]) else { return false }
             }
         }
         return true
@@ -224,13 +218,13 @@ enum LampCommentaryBlocks {
         var placed: [(at: Int, kind: Int, index: Int, id: String)] = []
         for (index, reference) in ((text["footnote_refs"] as? [Any]) ?? []).enumerated() {
             guard let marker = reference as? [String: Any], let id = marker["id"] as? String,
-                  let offset = wholeNumber(marker["offset"]), offset >= 0, offset <= length else { continue }
+                  let offset = LampJSONNumber.phoneInteger(marker["offset"]), offset >= 0, offset <= length else { continue }
             placed.append((offset, 0, index, id))
         }
         for (index, value) in ((text["annotations"] as? [Any]) ?? []).enumerated() {
             guard let annotation = value as? [String: Any], annotation["type"] as? String == "footnote",
                   phoneReads(annotation),
-                  let start = wholeNumber(annotation["start"]), let end = wholeNumber(annotation["end"]),
+                  let start = LampJSONNumber.phoneInteger(annotation["start"]), let end = LampJSONNumber.phoneInteger(annotation["end"]),
                   start >= 0, start < end, end <= length else { continue }
             // Both, where a span gives an id and a note that differ.
             for id in [annotation["id"] as? String, (annotation["data"] as? [String: Any])?["footnoteId"] as? String] {
@@ -288,7 +282,7 @@ enum LampCommentaryBlocks {
     /// runs past it, covering some of it: one that covers none of it is
     /// drawn nowhere. Found by Codex.
     static func spanBounds(of annotation: [String: Any], in textLength: Int, path: String, clipped: Bool, issues: inout [ModuleValidationIssue]) {
-        guard annotation["type"] as? String != "footnote", let start = wholeNumber(annotation["start"]), let end = wholeNumber(annotation["end"]) else { return }
+        guard annotation["type"] as? String != "footnote", let start = LampJSONNumber.phoneInteger(annotation["start"]), let end = LampJSONNumber.phoneInteger(annotation["end"]) else { return }
         let outside = clipped
             ? (start < 0 || end < start || start > textLength || (start == textLength && end > start))
             : !(0 <= start && start <= end && end <= textLength)
@@ -328,12 +322,12 @@ enum LampCommentaryBlocks {
             let marker = reference as? [String: Any]
             // Within its text: past it, one reader hides it and another
             // draws a marker at the end that opens nothing. Found by Codex.
-            if let offset = wholeNumber(marker?["offset"]), offset < 0 || offset > length {
+            if let offset = LampJSONNumber.phoneInteger(marker?["offset"]), offset < 0 || offset > length {
                 issues.append(.init(severity: .error, path: path, message: "A footnote marker falls outside its text (offset \(offset) in \(length))."))
             }
             // A whole number as the phone reads one: 1.5 is not one, though
             // read loosely it was taken as 1. Found by Codex.
-            if !(marker?["id"] is String) || wholeNumber(marker?["offset"]) == nil {
+            if !(marker?["id"] is String) || LampJSONNumber.phoneInteger(marker?["offset"]) == nil {
                 issues.append(.init(
                     severity: .error, path: path,
                     message: "A footnote marker needs an id, as words, and a whole-number offset; an older reader shows none of this text otherwise."
@@ -361,7 +355,7 @@ enum LampCommentaryBlocks {
             // bounds check below and left a span no reader draws. Found by
             // Codex.
             // (A tapping one's are told by the phone's rule below.)
-            if !Self.tappingTypes.contains(annotation["type"] as? String ?? ""), wholeNumber(annotation["start"]) == nil || wholeNumber(annotation["end"]) == nil {
+            if !Self.tappingTypes.contains(annotation["type"] as? String ?? ""), LampJSONNumber.phoneInteger(annotation["start"]) == nil || LampJSONNumber.phoneInteger(annotation["end"]) == nil {
                 issues.append(.init(severity: .error, path: path, message: "An annotation's start and end are whole numbers."))
             }
             spanBounds(of: annotation, in: textLength, path: path, clipped: clipped, issues: &issues)
@@ -392,7 +386,7 @@ enum LampCommentaryBlocks {
             // A note span over words of its own text: one running past it is
             // skipped by one reader and cut short by another. Found by Codex.
             if annotation["type"] as? String == "footnote",
-               let start = wholeNumber(annotation["start"]), let end = wholeNumber(annotation["end"]),
+               let start = LampJSONNumber.phoneInteger(annotation["start"]), let end = LampJSONNumber.phoneInteger(annotation["end"]),
                !(start >= 0 && start < end && end <= length) {
                 issues.append(.init(severity: .error, path: path, message: "A footnote span covers no words of its text (\(start)–\(end) in \(length))."))
             }
@@ -436,7 +430,7 @@ enum LampCommentaryBlocks {
             // encoded span moves by adding to it, past `Int.max`: the phone
             // traps, in its offset reader in iOS ModuleModels.swift. Found
             // by Codex.
-            if [annotation["start"], annotation["end"]].contains(where: { (wholeNumber($0) ?? 0) > Int(Int32.max) }) {
+            if [annotation["start"], annotation["end"]].contains(where: { (LampJSONNumber.phoneInteger($0) ?? 0) > Int(Int32.max) }) {
                 issues.append(.init(
                     severity: .error, path: path,
                     message: "An annotation's offset is past any text's length (\(Int32.max)); an older reader cannot move it."
