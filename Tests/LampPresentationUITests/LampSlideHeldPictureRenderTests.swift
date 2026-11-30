@@ -91,7 +91,7 @@ struct LampSlideHeldPictureRenderTests {
     }
 
     private func render(
-        _ slide: LampPresentationSlide, standard: Bool, rightToLeft: Bool,
+        _ slide: LampPresentationSlide, standard: Bool, rightToLeft: Bool, presenting: Bool = false,
         fits: ((([LampPresentationFrameFit]) -> Void))? = nil
     ) throws -> Rendered {
         var deck = LampPresentationDeck(title: "D", slides: [slide])
@@ -108,6 +108,7 @@ struct LampSlideHeldPictureRenderTests {
                 },
                 reportsFrames: fits
             )
+            .presenting(presenting)
             .frame(width: standard ? 1_200 : 1_600, height: 900)
             .environment(\.layoutDirection, rightToLeft ? .rightToLeft : .leftToRight)
         )
@@ -235,5 +236,25 @@ struct LampSlideHeldPictureRenderTests {
         case "middle": #expect(abs(stackMiddle - (frameTop + frameBottom) / 2) <= 3, "\(stackMiddle)")
         default: #expect(Double(caption.rect.maxY) <= frameBottom + 0.5 && Double(caption.rect.maxY) > frameBottom - 6, "\(caption.rect)")
         }
+    }
+
+    /// A held picture that plays a loop or a clip from a file (0069,
+    /// amended at the composition plan's item 8, step 3) is held, and drawn
+    /// as its still in its frame and nowhere else: always where the slide
+    /// isn't presented, and presented where its movie's file isn't here,
+    /// which plays nothing.
+    @Test(arguments: [("loop", false), ("loop", true), ("clip", false), ("clip", true), ("streamed", false)])
+    func aHeldPictureThatPlaysDrawsItsStill(motion: String, presenting: Bool) throws {
+        var slide = Self.slide(behind: true, caption: true)
+        switch motion {
+        case "loop": slide.blocks[2].video = "Assets/missing.mp4"
+        case "clip": slide.blocks[2].clip = .init(source: "Assets/missing.mp4")
+        default: slide.blocks[2].clip = .init(source: "https://youtu.be/dQw4w9WgXcQ")
+        }
+        #expect(slide.composedPlan?.heldPicture?.id == "pic")
+        let rendered = try render(slide, standard: false, rightToLeft: false, presenting: presenting)
+        let counted = rendered.magenta(inside: Self.pictureFrame)
+        #expect(counted.inside > 10_000, "\(motion) \(presenting): \(counted)")
+        #expect(counted.outside == 0, "\(motion) \(presenting): \(counted)")
     }
 }

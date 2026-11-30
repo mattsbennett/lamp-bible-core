@@ -3,7 +3,10 @@
 Status: Accepted, 2026-11-29. Supersedes in part 0058's "Words only"
 bullet: a composed slide may now draw the still picture its layout draws
 beside the words, in a frame. Extended by 0094: a frame holds the chart its
-layout draws beside the words too, on a solid plate over a picture. Built (core: `LampPresentationComposedPlan`'s
+layout draws beside the words too, on a solid plate over a picture. Amended
+2026-11-30 by the plan's step 3 (0069, amended): a held picture may play its
+video or clip, and is no longer refused for one (**What follows**, "Moving
+pictures"). Built (core: `LampPresentationComposedPlan`'s
 `Placed.picture`, `heldPicture`, `pictureCaption`, `refusals` and
 `undrawnMessage(for:)`, `LampPresentationFrame.overlaps(_:)` and
 `withRuleReach`, `LampPresentationFrameRule.reach`, the canvas's
@@ -45,7 +48,7 @@ its words, since that is what the layout's picture beside the words is.
   names it, and words that name no frame never fall back into it), no other
   drawn frame overlaps it, no other frame's rule can reach into it nor its
   own rule into another frame, and, until the plan's step 3, the picture
-  plays no `video` or `clip`. Its own rule stands by its caption and is
+  plays no `video` or `clip` (gone at step 3, 2026-11-30). Its own rule stands by its caption and is
   judged on what lies under its own frame, so where it reached a
   neighbour's plate it would be judged off the surface drawn under it
   (Codex); refusing the hold keeps one rule for every frame's rule, where
@@ -65,7 +68,7 @@ its words, since that is what the layout's picture beside the words is.
 - **Why is said once.** Each picture or chart left out carries its reason
   (`refusals`): it names no frame, a frame the slide doesn't draw, a frame
   words would share, one another frame overlaps or a rule reaches, its own
-  rule reaches another frame, it moves, it is not the layout's picture, or the layout has
+  rule reaches another frame, it moves (until step 3), it is not the layout's picture, or the layout has
   none (a chart was refused too, until 0094). `undrawnMessage(for:)` words it, and both validators and
   `render_deck`'s notes say it; the deck skill's Python validator mirrors
   the rule, held by `DeckValidatorAgreementTests`. A picture or chart naming
@@ -103,7 +106,8 @@ its words, since that is what the layout's picture beside the words is.
   `drawsPictureBeside`, `credit(of:)` and `home(of:)` answer for a held
   picture, so Studio places a new picture by core: beside the words of an
   arranged slide that holds one, taking a held still's place as on a laid
-  out slide, and never a movie there, which a frame doesn't play. What
+  out slide, and, until step 3, never a movie there, which a frame didn't
+  play (since, a movie takes a held still's place as on a laid-out slide). What
   Studio offers a picture otherwise, a held still among them, is 0084's:
   only the choices whose slide loses nothing it draws.
 - **Missing files.** A held picture's missing file is a problem of the
@@ -113,9 +117,12 @@ its words, since that is what the layout's picture beside the words is.
 
 ## What follows
 
-- **Moving pictures wait.** A held picture that plays a video or clip is
-  step 3; until then it is refused with its reason. A chart in a frame is
-  0094's.
+- **Moving pictures** waited for step 3, refused with their reason until
+  then. Built 2026-11-30 (0069, amended): a held picture plays its video or
+  clip where it is drawn, one of each a slide as on any slide, the picture
+  behind's chosen first; the `moving` refusal is no longer produced by
+  either validator (its case kept in core until the Mac stops naming it), and the canvas draws its playback in the layout's own
+  image area, as it always had. A chart in a frame is 0094's.
 - **Studio can't yet give the picture a frame.** Its Frame menu is for
   words; opening it to the layout's picture is step 4, as is the survey's
   echo of the held frame. An agent's arrangement is drawn and edited in

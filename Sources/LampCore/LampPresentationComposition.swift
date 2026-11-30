@@ -412,11 +412,12 @@ public struct LampPresentationComposedPlan: Equatable, Sendable {
         public var frame: LampPresentationFrame
         /// The frame's words, in the order the slide lists them.
         public var blocks: [LampPresentationBlock]
-        /// The still picture or chart the frame holds: the one the slide's
-        /// layout draws beside its words, drawn above the frame's words,
-        /// which are then its caption alone (records 0080 and 0094). A
-        /// picture is drawn whole; a chart over a picture behind the slide
-        /// stands on a solid plate filling the frame (`frame`'s backing).
+        /// The picture or chart the frame holds: the one the slide's layout
+        /// draws beside its words, drawn above the frame's words, which are
+        /// then its caption alone (records 0080 and 0094). A picture is
+        /// drawn whole, and plays its video or clip as the layout's would
+        /// (0069, amended); a chart over a picture behind the slide stands
+        /// on a solid plate filling the frame (`frame`'s backing).
         public var picture: LampPresentationBlock?
         /// The slide's layout, by which a block's quotation marks are drawn.
         public var layout: LampPresentationSlideLayout
@@ -449,9 +450,9 @@ public struct LampPresentationComposedPlan: Equatable, Sendable {
     }
 
     /// Why a picture or chart a composed slide carries is not drawn
-    /// (record 0080). A frame holds only the still picture or chart the
-    /// layout draws beside the words, where nothing else on the slide can
-    /// lie over it.
+    /// (record 0080). A frame holds only the picture or chart the layout
+    /// draws beside the words, where nothing else on the slide can lie over
+    /// it.
     public enum Refusal: Equatable, Sendable {
         /// It names no frame, so nothing holds it.
         case unframed
@@ -467,8 +468,10 @@ public struct LampPresentationComposedPlan: Equatable, Sendable {
         /// Its frame's own rule, beside or above the caption, can reach
         /// into the drawn frame named.
         case ruleReaches(String)
-        /// It is a picture that plays a video or a clip, which a frame
-        /// doesn't yet.
+        /// It is a picture that plays a video or a clip. No longer produced
+        /// since the composition plan's item 8, step 3 (record 0069,
+        /// amended): a frame holds a moving picture as a still one. Kept,
+        /// with its message, until the Mac no longer names it, then removed.
         case moving
         /// Its layout draws another picture or chart beside the words, the
         /// only one a frame can hold.
@@ -668,11 +671,9 @@ extension LampPresentationSlide {
                 refusals[block.id] = .unframed
             } else if let named, let frame = frames.first(where: { $0.trimmedName == named }) {
                 let rest = frames.filter { $0.trimmedName != named }
-                // A chart's stray `video` plays nothing (the validator says
-                // so), so only a picture is moving.
-                if block.kind == .image, block.video != nil || block.clip != nil {
-                    refusals[block.id] = .moving
-                } else if let other = rest.first(where: { frame.overlaps($0) }) {
+                // A picture that plays a video or clip is held as a still
+                // one is, and plays where it is drawn (0069, amended).
+                if let other = rest.first(where: { frame.overlaps($0) }) {
                     refusals[block.id] = .overlaps(other.trimmedName ?? "")
                 } else {
                     holding = named
@@ -736,8 +737,10 @@ extension LampPresentationSlide {
     public var pictureBehind: LampPresentationBlock? { plan.background }
 
     /// The picture or chart drawn beside the words: on an arranged slide,
-    /// the still picture or chart a frame holds, the one its layout draws
-    /// beside the words (records 0080 and 0094).
+    /// the picture or chart a frame holds, the one its layout draws beside
+    /// the words (records 0080 and 0094). What a slide plays is asked of
+    /// this and `pictureBehind` (record 0069), so a held picture plays
+    /// where it is drawn.
     public var pictureBeside: LampPresentationBlock? {
         guard let composed = composedPlan else { return plan.image }
         return composed.heldPicture

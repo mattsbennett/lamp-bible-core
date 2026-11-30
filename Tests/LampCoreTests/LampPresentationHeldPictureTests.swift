@@ -2,9 +2,10 @@ import Foundation
 import Testing
 @testable import LampCore
 
-/// A frame holds the still picture its slide's layout draws beside the
-/// words (record 0080): only that one, only where nothing else on the slide
-/// can lie over it, and so an arranged slide draws a picture only where its
+/// A frame holds the picture its slide's layout draws beside the words
+/// (record 0080), still or moving (0069, amended at the composition plan's
+/// item 8, step 3): only that one, only where nothing else on the slide can
+/// lie over it, and so an arranged slide draws a picture only where its
 /// stored layout draws the same block.
 struct LampPresentationHeldPictureTests {
     private static func frame(
@@ -41,12 +42,32 @@ struct LampPresentationHeldPictureTests {
 
     // MARK: - Which picture is held
 
-    /// Over the eight layouts: a framed picture is held exactly where the
-    /// layout draws that block beside its words, with its caption under it;
-    /// a layout with no such place says so.
-    @Test(arguments: LampPresentationSlideLayout.allCases)
-    func aFrameHoldsThePictureOnlyWhereTheLayoutDrawsItBesideTheWords(layout: LampPresentationSlideLayout) throws {
-        let slide = Self.slide(layout)
+    /// How a held picture moves: not at all, a loop, or a clip from a file
+    /// or streamed.
+    enum Motion: String, CaseIterable, Sendable {
+        case still, loop, clip, streamed
+
+        func applied(to block: LampPresentationBlock) -> LampPresentationBlock {
+            var block = block
+            switch self {
+            case .still: break
+            case .loop: block.video = "Assets/p.mp4"
+            case .clip: block.clip = .init(source: "Assets/p.mp4")
+            case .streamed: block.clip = .init(source: "https://youtu.be/dQw4w9WgXcQ")
+            }
+            return block
+        }
+    }
+
+    /// Over the eight layouts, still and moving: a framed picture is held
+    /// exactly where the layout draws that block beside its words, with its
+    /// caption under it, whether it plays or not; a layout with no such
+    /// place says so.
+    @Test(arguments: LampPresentationSlideLayout.allCases, Motion.allCases)
+    func aFrameHoldsThePictureOnlyWhereTheLayoutDrawsItBesideTheWords(
+        layout: LampPresentationSlideLayout, motion: Motion
+    ) throws {
+        let slide = Self.slide(layout, picture: motion.applied(to: Self.still))
         let composed = try #require(slide.composedPlan)
         let beside = slide.plan.image?.id == "pic"
         #expect([.titleAndBody, .blank, .scripture, .quotation, .image].contains(layout) == beside)
@@ -59,6 +80,8 @@ struct LampPresentationHeldPictureTests {
             #expect(slide.pictureBeside?.id == "pic" && slide.drawsPictureBeside && slide.draws(slide.blocks[2]))
             #expect(slide.credit(of: "pic")?.id == "cap")
             #expect(composed.ignored.isEmpty)
+            #expect(LampPresentationDeckValidator.validate(Self.deck(slide)).allSatisfy { !$0.path.hasPrefix("slides[0].blocks[2]") },
+                    "\(layout) \(motion)")
         } else {
             #expect(composed.refusals["pic"] == .noSideSlot)
             #expect(composed.home(of: "pic") == .undrawn)
@@ -77,6 +100,7 @@ struct LampPresentationHeldPictureTests {
         let names: [String?] = [nil, "words", "picture", "near", "nowhere"]
         var held = 0
         var heldCharts = 0
+        var heldMoving = 0
         var checked = 0
         for layout in layouts {
             for first in names { for second in names { for chartFirst in [false, true] {
@@ -122,8 +146,9 @@ struct LampPresentationHeldPictureTests {
                             #expect(picture.id == slide.plan.image?.id)
                             if picture.kind == .chart {
                                 heldCharts += 1
-                            } else {
-                                #expect(picture.video == nil && picture.clip == nil)
+                            } else if picture.video != nil {
+                                // Held moving as still (0069, amended).
+                                heldMoving += 1
                             }
                             // Its frame holds no words but the caption.
                             let frame = composed.frames.first { $0.picture != nil }
@@ -136,6 +161,9 @@ struct LampPresentationHeldPictureTests {
                         for block in composed.ignored where !block.kind.isFramed && !block.isBackground {
                             #expect(composed.refusals[block.id] != nil, "\(layout) \(block.id)")
                         }
+                        // `moving` is kept only for the Mac's sake, and never
+                        // produced (record 0069, amended).
+                        #expect(!composed.refusals.values.contains(.moving), "\(layout)")
                         checked += 1
                     }}
                 }}}
@@ -144,6 +172,7 @@ struct LampPresentationHeldPictureTests {
         #expect(checked > 10_000)
         #expect(held > 200)
         #expect(heldCharts > 100)
+        #expect(heldMoving > 50)
     }
 
     // MARK: - Why a picture isn't held
@@ -196,12 +225,10 @@ struct LampPresentationHeldPictureTests {
         ]
     }
 
-    /// Refusals by what the picture is, or what it names.
+    /// Refusals by what the picture is, or what it names. A video or clip
+    /// is none of them (0069, amended): a moving picture is held as a still
+    /// one is.
     private static func pictureRefusals() -> [RefusalCase] {
-        var video = still
-        video.video = "Assets/p.mp4"
-        var clip = still
-        clip.clip = .init(source: "Assets/p.mp4")
         var second = Self.slide()
         second.blocks.insert(.init(id: "first", kind: .image, assetPath: "Assets/f.jpg", altText: "F"), at: 0)
         var undrawn = still
@@ -209,8 +236,6 @@ struct LampPresentationHeldPictureTests {
         var unframed = still
         unframed.frame = nil
         return [
-            .init("moving: a loop", Self.slide(picture: video), "pic", .moving),
-            .init("moving: a clip", Self.slide(picture: clip), "pic", .moving),
             .init("a second picture", second, "pic", .notBeside),
             .init("an undrawn frame", Self.slide(picture: undrawn), "pic", .undrawnFrame("elsewhere")),
             .init("no frame", Self.slide(picture: unframed), "pic", .unframed),
@@ -450,5 +475,70 @@ struct LampPresentationHeldPictureTests {
         #expect(composed.pictureCaption?.id == "cap")
         #expect(elsewhere.revealPlan.units == [[.block("b")], [.block("more")]])
         #expect(elsewhere.layoutProjection.blocks.first { $0.id == "cap" }?.kind == .caption)
+    }
+
+    // MARK: - A held picture plays
+
+    /// A slide whose frame holds a picture playing a clip that starts on a
+    /// click, with words after the heading, stepwise or not. Built apart
+    /// from the tests, as `placeRefusals` is: built inline, one test's
+    /// Debug build ran out of stack (SIGBUS).
+    private static func heldClip(stepwise: Bool) -> LampPresentationSlide {
+        var slide = Self.slide(picture: Motion.clip.applied(to: Self.still))
+        slide.blocks.append(.init(id: "more", kind: .body, text: "More words", frame: "words"))
+        if stepwise { slide.reveal = .stepwise }
+        return slide
+    }
+
+    /// A held picture's clip that starts on a click plays on a step of its
+    /// own once the words have arrived, as a layout's picture beside the
+    /// words does (0069, amended), and not before.
+    @Test(arguments: [false, true])
+    func aHeldClipPlaysOnItsOwnStep(stepwise: Bool) throws {
+        let slide = Self.heldClip(stepwise: stepwise)
+        #expect(slide.composedPlan?.heldPicture?.id == "pic")
+        #expect(slide.playedClip?.id == "pic")
+        let plan = slide.revealPlan
+        let words: [[LampPresentationRevealPlan.Part]] = stepwise ? [[.block("b")], [.block("more")]] : [[]]
+        #expect(plan.units == words + [[.play("pic")]], "\(plan.units)")
+        let pic = slide.blocks[2]
+        #expect(!plan.isPlaying(pic, atStep: plan.stepCount - 1))
+        #expect(plan.isPlaying(pic, atStep: plan.stepCount))
+    }
+
+    /// The layout a shipped remote draws plays the held clip at the same
+    /// moment as the arranged slide.
+    @Test(arguments: [false, true])
+    func aHeldClipPlaysOnTheRemoteWhenItDoesHere(stepwise: Bool) throws {
+        let slide = Self.heldClip(stepwise: stepwise)
+        let pic = slide.blocks[2]
+        let plan = slide.revealPlan
+        for step in 0...plan.stepCount {
+            let sent = LampPresentationRemoteState.sent(slide, at: step)
+            let projected = try #require(sent.slide)
+            #expect(projected.playedClip?.id == "pic")
+            let phone = projected.revealPlan.isPlaying(pic, atStep: sent.step)
+            #expect(phone == plan.isPlaying(pic, atStep: step), "\(step)")
+        }
+    }
+
+    /// A held clip that starts on arrival takes no step; and where the
+    /// picture behind the slide has a clip, that one plays, on its step,
+    /// and the validator says the held one is shown still.
+    @Test func aHeldClipOnArrivalTakesNoStepAndOneBehindIsPlayedFirst() {
+        var arrival = Self.heldClip(stepwise: true)
+        arrival.blocks[2].clip?.starts = .arrival
+        #expect(arrival.playedClip?.id == "pic")
+        #expect(!arrival.revealPlan.units.contains { $0.contains(.play("pic")) })
+
+        var behind = Self.heldClip(stepwise: true)
+        behind.blocks.append(.init(id: "bg", kind: .image, assetPath: "Assets/b.jpg", altText: "B",
+                                   placement: .background, clip: .init(source: "Assets/b.mp4")))
+        #expect(behind.composedPlan?.heldPicture?.id == "pic")
+        #expect(behind.playedClip?.id == "bg")
+        #expect(behind.revealPlan.units.last == [.play("bg")])
+        let paths = LampPresentationDeckValidator.validate(Self.deck(behind))
+            .filter { $0.message.hasPrefix("A slide plays one clip") }.map(\.path)
+        #expect(paths == ["slides[0].blocks[2].clip"])
     }
 }

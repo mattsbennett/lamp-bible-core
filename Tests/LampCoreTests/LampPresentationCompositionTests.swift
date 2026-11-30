@@ -62,7 +62,8 @@ struct LampPresentationCompositionTests {
         var credited = slide
         credited.blocks.removeAll { $0.id == "side" || $0.id == "chart" }
         #expect(credited.composedPlan?.credit?.id == "credit")
-        // Nor does a composed slide play a picture beside its words.
+        // Nor does a composed slide play a picture beside its words that
+        // no frame holds.
         var clipped = slide
         clipped.blocks[2].clip = LampPresentationClip(source: "Assets/c.mov")
         #expect(clipped.playedClip == nil)
@@ -169,14 +170,16 @@ struct LampPresentationCompositionTests {
     /// a remote that draws only layouts is sent a slide with no arrangement
     /// and nothing it leaves out, whose clip is the Mac's and plays when the
     /// Mac's does by the phone's own reckoning, and which draws nothing the
-    /// arranged slide doesn't.
+    /// arranged slide doesn't. A held picture's clip, played where it is
+    /// drawn (0069, amended), is the projection's too.
     @Test func aLayoutsRemoteIsSentWhatTheArrangedSlideDraws() throws {
         let layouts: [LampPresentationSlideLayout] = [.titleAndBody, .title, .image, .scripture, .blank, .twoColumn]
         var checked = 0
         var held = 0
+        var heldClips = 0
         var heldCharts = 0
         for layout in layouts {
-            for caption in 0..<3 { for side in 0..<5 { for behind in 0..<4 { for extras in 0..<4 {
+            for caption in 0..<3 { for side in 0..<6 { for behind in 0..<4 { for extras in 0..<4 {
                 for stepwise in [false, true] { for reversed in [false, true] {
                     var blocks: [LampPresentationBlock] = [
                         .init(id: "t", kind: .title, text: "Heading", frame: "a"),
@@ -191,10 +194,11 @@ struct LampPresentationCompositionTests {
                     } else if side > 0 {
                         // The third a still in a frame of its own, held
                         // where the layout draws a picture beside the
-                        // words (record 0080).
+                        // words (record 0080); the fifth one playing a clip
+                        // there.
                         blocks.append(.init(id: "side", kind: .image, assetPath: "Assets/s.jpg", altText: "S",
-                                            clip: side == 2 ? .init(source: "Assets/s.mp4", starts: .click) : nil,
-                                            frame: side == 3 ? "p" : nil))
+                                            clip: side == 2 || side == 5 ? .init(source: "Assets/s.mp4", starts: .click) : nil,
+                                            frame: side == 3 || side == 5 ? "p" : nil))
                     }
                     if behind > 0 {
                         let clip: LampPresentationClip? = switch behind {
@@ -243,6 +247,7 @@ struct LampPresentationCompositionTests {
                             #expect(projected.plan.caption?.id == composed.pictureCaption?.id)
                             held += 1
                             if side == 4 { heldCharts += 1 }
+                            if side == 5, slide.playedClip?.id == "side" { heldClips += 1 }
                         }
                         #expect((0...projected.revealPlan.stepCount).contains(sent.step))
                         #expect(sent.composed == slide && sent.composedStep == step)
@@ -254,6 +259,7 @@ struct LampPresentationCompositionTests {
         #expect(checked > 1_000)
         #expect(held > 100)
         #expect(heldCharts > 50)
+        #expect(heldClips > 50)
     }
 
     /// The projection is the same slide to a phone: its id, so the phone's
@@ -582,9 +588,9 @@ struct LampPresentationCompositionTests {
             .contains(LampPresentationComposedPlan.Refusal.wordsInFrame("a").reason) == true)
     }
 
-    /// A composed slide plays only the picture behind it, so a side
-    /// picture's video or clip is said not to be drawn, never to be "shown
-    /// still" as though another were played in its place.
+    /// A composed slide plays only what it draws, so the video or clip of
+    /// a side picture no frame holds is said not to be drawn, never to be
+    /// "shown still" as though another were played in its place.
     @Test func aComposedSlidesMediaWarningsAreForWhatItDraws() {
         let slide = Self.composed([
             .init(kind: .image, assetPath: "Assets/a.jpg", altText: "A", placement: .background,

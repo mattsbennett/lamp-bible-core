@@ -103,8 +103,9 @@ picture or video behind the slide.**
    - Dragging frames is deferred until the owner has seen agent-built slides.
 
 8. **A frame holds a picture or chart** (see "Item 8 at build level"). Step
-   1, a still picture, is built (record 0080), and step 2, a chart (record
-   0094); a moving picture and Studio's Frame menu for it are steps 3 and 4. A frame holds only the
+   1, a still picture, is built (record 0080), step 2, a chart (record
+   0094), and step 3, a held picture that plays (0069, amended); Studio's
+   Frame menu for it is step 4. A frame holds only the
    picture or chart the layout draws beside the words, so the layout and the
    arrangement still never draw different things (0058's content parity,
    from Fable's third round).
@@ -197,7 +198,7 @@ already decodes `frame` and only the validator refused it on a non-word.
   picture's caption (and unframed words never fall back into it); no other
   drawn frame meeting it, counting a rule's reach either way, twice the gap
   and the rule's weight, taken on the 1,200 grid; and, until step 3, no
-  `video` or `clip`. The caption stands directly under the fitted picture. Otherwise it stays in `ignored`, as before.
+  `video` or `clip` (step 3 took that away). The caption stands directly under the fitted picture. Otherwise it stays in `ignored`, as before.
 - **Readability:** `judge` is untouched, since no other mark can lie over a
   held picture (frames disjoint, covers clipped to their frames, rules kept
   off by the reach, no foot credit beside a side picture, the caption
@@ -282,9 +283,57 @@ already decodes `frame` and only the validator refused it on a non-word.
        from its frame's place where all its ink is cut. The least room
        for a held chart is now title-and-body's chart slot, 0.64 of the
        slide down, not 0.5.
-  3. **A held picture plays** its video or clip: the refusal goes, and
-     what a slide plays takes the picture beside as well as behind.
-     Extends 0069, no new record.
+  3. **A held picture plays** its video or clip (0069, amended, built
+     2026-11-30; no new record). What a slide plays is asked of
+     `[pictureBehind, pictureBeside]` at the three places that choose it:
+     `playedClip`, the loop in `playback(locate:exists:)`, and the
+     validator's one video and one clip a slide (`drawnMedia`), mirrored in
+     `validate_deck.py`'s `drawn_media`. So an arranged slide plays the
+     picture a frame holds where it is drawn, and one no frame holds
+     nowhere. The `moving` refusal is no longer produced by either
+     validator. Core keeps the case and its message (Codex, round 1): the
+     Mac on origin still names it, and core lands first.
+     - **After Codex's first round:** both validators count as a slide's
+       loops only what `playback` would loop, a picture with no clip and a
+       video Lamp plays (core's `playableLoop`, which `playback` now asks
+       too; Python's mirror checks the same). A picture behind with a clip
+       and a video had made both say a held loop was shown still, though
+       it plays. Laid-out slides had the same mismatch, and the same
+       predicate fixed it there.
+     - **Follow-up:** remove `Refusal.moving` once the Mac's step 3 commit
+       is on origin and nothing names it.
+     - **The canvas needed nothing.** `heldPicture(unit:)` is the layout's
+       own `imageArea`, which already laid `playback(of:)` and a streamed
+       clip over the still, in the picture's rounded clip; it draws a
+       held picture's movie as the layout draws one beside the words.
+     - **The reveal needed nothing more:** the composed `revealPlan`
+       already asked `playedClip` for its play step, so a held clip that
+       starts on a click plays on its own step, last, and the remote's
+       projection plays it at the same moment.
+     - **Readability is untouched:** no words lie over a held picture, and
+       `movingTones` still reads the picture behind alone.
+     - **The validator reads the two from the plans it already has**
+       (`plan.background` and `composed.heldPicture`, what the accessors
+       answer), inside its `drawnMedia` closure. Asked in `validate`'s own
+       body, through the accessors or a helper, its Debug frame grew by 4
+       to 8 KB, and the Mac's agreement test ran a test thread out of stack
+       (SIGBUS, in `bothValidatorsWarnAlikeWhereFramesContradictAttribution`):
+       `validate`'s frame is about 200 KB and the attribution path under it
+       (`attributionIssues`, `layoutReading`, `composedPlan` at 100 KB,
+       `plan`) about 300 KB, of a 512 KB cooperative thread. A closure's
+       frame is its own. That margin is a standing risk for any change to
+       `validate`.
+     - **Studio** lost only `.moving`'s reason. `offers` now offers a held
+       still a video and a clip wherever the slide each makes loses
+       nothing, and `placing`, which judges by `playback`, puts a new movie
+       in a held still's place as on a laid-out slide, before the picture
+       behind's (it used to take the picture behind's). `attaching`'s drop
+       is no longer reached by any known slide, and is kept so a rule core
+       adds reaches an import.
+     - **Readers of `playedClip`** (the remote's `sent`, the Mac's
+       `SlidePresentationView`, iOS's `DeckViewerView` and
+       `PresentationRemoteView`) ask only whether and when the slide's clip
+       plays, never where it is, so they follow unchanged.
   4. **Studio's Frame menu for the side-slot block**, one undo, and
      `survey_backdrop` echoing the held frame's rect.
 - **Rejected:** baking the side picture into the background (the phone

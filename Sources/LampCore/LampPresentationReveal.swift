@@ -221,14 +221,13 @@ extension LampPresentationSlide {
     }
 
     /// The picture whose clip this slide plays, if any: the one behind the
-    /// slide where that has a clip Lamp can play, else the framed one. The
-    /// renderer and the validator choose the same way.
+    /// slide where that has a clip Lamp can play, else the one beside the
+    /// words, where a layout frames it or a frame holds it (record 0069,
+    /// amended). The renderer and the validator choose the same way.
     public var playedClip: LampPresentationBlock? {
-        let plan = self.plan
-        // A composed slide plays no picture beside its words: a frame holds
-        // only a still one (record 0080).
-        let pictures = composedPlan == nil ? [plan.background, plan.image] : [plan.background]
-        return pictures.compactMap { $0 }.first { block in
+        // Asked of what the slide draws, so a held picture plays where it
+        // is drawn, and one a frame doesn't hold plays nowhere.
+        [pictureBehind, pictureBeside].compactMap { $0 }.first { block in
             block.kind == .image && block.clip.map { $0.origin != .unplayable } == true
         }
     }

@@ -64,6 +64,19 @@ public struct LampPresentationSlidePlayback: Equatable, Sendable {
     }
 }
 
+extension LampPresentationBlock {
+    /// The loop this block offers a slide that asks it for one (record
+    /// 0069): a picture's `video` in a format Lamp plays, on a picture with
+    /// no clip, since one with a clip, even one Lamp can't play, plays the
+    /// clip and never the loop. Nil otherwise. `playback` chooses its loop
+    /// by it, and the validator counts what may loop by it, so the two
+    /// never pick apart.
+    public var playableLoop: String? {
+        guard kind == .image, clip == nil, let video, LampPresentationVideo.isPlayable(video) else { return nil }
+        return video
+    }
+}
+
 extension LampPresentationSlide {
     /// What this slide plays (record 0069), its files found by `locate`,
     /// which is handed a picture block with the movie's path as its
@@ -75,7 +88,8 @@ extension LampPresentationSlide {
     ///   that clip's file is not here, nothing plays a clip, and the clip
     ///   does not pass to another picture.
     /// - The loop is the picture behind the slide's, else the one beside its
-    ///   words (none on an arranged slide). A picture with a clip, even one
+    ///   words (`pictureBeside`: on an arranged slide, the one a frame
+    ///   holds, record 0069 amended). A picture with a clip, even one
     ///   Lamp can't play, plays no loop, and the next is asked; so is one
     ///   whose loop is in a format Lamp doesn't play. A loop Lamp plays
     ///   whose file is not here stops the search: nothing loops.
@@ -106,12 +120,10 @@ extension LampPresentationSlide {
 
         var loop: LampPresentationSlidePlayback.Loop?
         guard kinds.contains(.loop) else { return .init(clip: clip) }
-        let plan = self.plan
-        // A composed slide plays no picture beside its words: a frame holds
-        // only a still one (record 0080).
-        let pictures = composedPlan == nil ? [plan.background, plan.image] : [plan.background]
-        for block in pictures.compactMap({ $0 }) where block.kind == .image && block.clip == nil {
-            guard let video = block.video, LampPresentationVideo.isPlayable(video) else { continue }
+        // What the slide draws behind and beside its words, so a held
+        // picture loops where it is drawn (record 0069, amended).
+        for block in [pictureBehind, pictureBeside].compactMap({ $0 }) {
+            guard let video = block.playableLoop else { continue }
             loop = found(block, at: video).map { .init(blockID: block.id, url: $0, tint: block.tint) }
             break
         }

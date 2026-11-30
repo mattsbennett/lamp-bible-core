@@ -53,8 +53,11 @@ bindings, so there is no one edit function to guard.
 
 ## What follows
 
-- A held still offers no video or clip of its own, with `.moving`'s reason;
-  a framed picture moved behind the slide can come back beside the words;
+- A held still offered no video or clip of its own, with `.moving`'s
+  reason, until 0069's amendment of 2026-11-30 took `.moving` away: it is
+  now offered both wherever the slide each makes loses nothing, judged as
+  any choice is, and that reason's wording went with it.
+  A framed picture moved behind the slide can come back beside the words;
   a picture behind isn't offered Beside while another is held.
 - A choice that would only lose a picture already undrawn is offered: it
   loses nothing drawn.

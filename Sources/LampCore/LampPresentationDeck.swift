@@ -843,11 +843,19 @@ public enum LampPresentationDeckValidator {
             // One video plays on a slide: the picture behind it's, else the
             // first that has one, of those Lamp can play (the others are
             // warned of as unplayable below).
-            // A composed slide draws, and so plays, only the picture behind it.
-            let drawnMedia = { (index: Int) in composed == nil || slide.blocks[index].id == plan.background?.id }
+            // A composed slide plays what it draws: the picture behind it and
+            // the one a frame holds (record 0069, amended), its
+            // `pictureBehind` and `pictureBeside`, as `playedClip` and
+            // `playback` ask them, read here from the plans already made.
+            // Asked inside the closure, whose frame is its own: `validate`'s
+            // Debug frame is within a few kilobytes of a test thread's stack.
+            let drawnMedia = { (index: Int) in
+                composed == nil || [plan.background?.id, composed?.heldPicture?.id].contains(slide.blocks[index].id)
+            }
+            // Those that may loop, as `playback` asks it: a picture with a
+            // clip plays the clip, and is said to below.
             let videos = slide.blocks.indices.filter(drawnMedia).filter {
-                slide.blocks[$0].kind == .image
-                    && slide.blocks[$0].video.map { isSafeAssetPath($0) && LampPresentationVideo.isPlayable($0) } == true
+                slide.blocks[$0].playableLoop.map(isSafeAssetPath) == true
             }
             let playedVideo = videos.first { slide.blocks[$0].isBackground } ?? videos.first
             for index in videos where index != playedVideo {
