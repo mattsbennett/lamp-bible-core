@@ -861,9 +861,10 @@ and a search for a chart's words finds it in both modules.
    front-matter and media reads, and a unit's `footnoteNumbers`), ea6a8a8
    and 07a4201 (`verseLabel`), 26e13b5 (one rule for whether a block
    draws, `LampBookDrawnText.draws(_:)`), 3711bc7 (every untitled row
-   labelled by its verses, and `LampLibrary.resolveCommentaryLink`), and
-   789cf12 (a resolved row's passage). Where the built code departs from
-   the text above:
+   labelled by its verses, and `LampLibrary.resolveCommentaryLink`),
+   789cf12 and 7daa065 (a resolved row's passage, read exactly), afe4d5b
+   (a blank title labelled by its verses), and d48d565 (a passage named in
+   another numbering). Where the built code departs from the text above:
    - **Printed order.** Both panels draw a page's rows in its stored order,
      `order_index` (owner, 2026-11-29), and `rows(of:)` takes the units in
      that order, once over the whole list. Core has no display-order sort,
@@ -879,6 +880,7 @@ and a search for a chart's words finds it in both modules.
      its title, or else its verses, for a unit of any kind (owner,
      2026-11-29: NIC's untitled pericopes left 120 of Mark 1's 144 rows
      unlabelled when only verse notes were labelled, the phone's rule).
+     A title of only spaces or line breaks is no title.
      The static `verseLabel(title:unitType:startReference:endReference:suffix:)`
      gives the same label to a reader holding a stored row. The Mac took
      it in place of its run headings. `footnoteNumbers` numbers a unit's
@@ -891,11 +893,14 @@ and a search for a chart's words finds it in both modules.
      `commentaryFrontMatterSection`, `commentaryMedia` and
      `resolveCommentaryLink`, the last resolving in the commentary the link
      names.
-   - **A passage opens by `LampVersification.readerOpens`**, not `opens`:
-     a verse is real only where the scheme's data says so, counterparts
-     share a key, a range keeps its end only where it is one run in the
-     translation, and a verse 0 the English scheme doesn't title is its
-     chapter's head.
+   - **A passage opens by
+     `LampVersification.readerOpens(_:through:from:in:holds:)`**, not
+     `opens`: a verse is real only where the scheme's data says so,
+     counterparts share a key, a range keeps its end only where it is one
+     run in the translation, and a verse 0 the source numbering doesn't
+     title is its chapter's head, opening where the chapter's first verse
+     does (the Septuagint's 1 Samuel 18:0 at 18:6). `from` is the
+     numbering the passage is named in, English by default.
    - **The resolver** ranks a chapter's introduction after a section when
      several units share a passage, and gives a unit's row its passage,
      `LinkedRow.startReference` and `endReference` (nil for front matter),

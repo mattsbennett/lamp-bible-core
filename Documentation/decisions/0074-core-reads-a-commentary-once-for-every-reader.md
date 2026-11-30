@@ -6,7 +6,9 @@ Status: Accepted, 2026-11-29. Step 6 of `../RichModulesPlan.md` (0029), after
 library's reads), e194675 and d501347 (6.7a), ea6a8a8 and 07a4201
 (`verseLabel`), 26e13b5 (one rule for what draws), 8dae4ad (6.7b),
 3711bc7 (every untitled row labelled, and the library's link resolver),
-789cf12 (a resolved row's passage) and 6873188 (6.6). Held by `LampCommentaryReaderTests`,
+789cf12 and 7daa065 (a resolved row's passage, read exactly), 6873188
+(6.6), afe4d5b (a blank title labelled by its verses) and d48d565 (a
+passage named in another numbering). Held by `LampCommentaryReaderTests`,
 `CommentaryStoredBodyTests`, `LampCommentaryFrontMatterReaderTests`,
 `LampCommentaryFrontMatterSearchTests`, `LampBookMediaFilesTests`,
 `LampBookSectionIndexTests`, `LampBookDrawnCitationsTests`,
@@ -76,6 +78,8 @@ id or an anchor at all.
   First built as the phone's rule, which labelled only verse notes; the
   owner extended it to every untitled unit on 2026-11-29, since NIC's
   untitled pericopes left 120 of Mark 1's 144 rows unlabelled (3711bc7).
+  A title of only spaces or line breaks is no title, and the row is
+  labelled by its verses (afe4d5b).
   A reader that holds a stored row rather than a unit, as the phone's
   search sheet does, gets the same label from
   `LampCommentaryUnit.verseLabel(title:unitType:startReference:endReference:suffix:)`
@@ -139,7 +143,9 @@ id or an anchor at all.
   rows below it in order, among the blocks a reader draws of each. A
   resolved unit's row carries its passage, `LinkedRow.startReference` and
   `endReference` (its `sv` and `ev`, nil for front matter), so a reader
-  opens it without reading a page to find it (789cf12). Every read is
+  opens it without reading a page to find it (789cf12). They, and the
+  row's book and chapter, are read as whole numbers only, a fractional
+  value as none (7daa065). Every read is
   scoped to the link's module. An app that holds no `Database`
   asks `LampLibrary.resolveCommentaryLink`, which resolves through the
   library's queue in the commentary the link names. `LampBlockAnchor` is
@@ -165,8 +171,12 @@ id or an anchor at all.
   translation. Mapping a reference already in X's numbering would move it
   a second time.
 - **A passage opens by Fable's rule.**
-  `LampVersification.readerOpens` maps a link's passage into the reading
-  translation, for both apps:
+  `LampVersification.readerOpens(_:through:from:in:holds:)` maps a
+  passage into the reading translation, for both apps. `from` is the
+  numbering the passage is named in, English by default, as every link
+  names one; a caller holding a verse in another numbering, such as a
+  Hebrew word's place in the original's, passes that (d48d565). The rule,
+  said for English:
   - A verse is real only if the scheme's data says so, with the
     Septuagint's 301 omission lines parsed. A mistyped verse opens nothing.
   - Two verses are counterparts only if they share a key, and the relation
@@ -176,8 +186,10 @@ id or an anchor at all.
     opens alone, so verses the passage doesn't name drop the end (the
     Vulgate's Daniel 3:23–4:4 opens 3:23).
   - A psalm's title opens verse 1 only where the translation keeps no
-    verse-0 row, and a verse 0 the English scheme doesn't title is its
-    chapter's head: Joel 3:0 opens the original's 4:1.
+    verse-0 row, and a verse 0 the source numbering doesn't title is its
+    chapter's head, opening where the chapter's first verse does: Joel 3:0
+    opens the original's 4:1, and the Septuagint's 1 Samuel 18:0, whose
+    chapter has no verse 1, opens where its first verse, 18:6, does.
 
   English Psalm 51:1 opens the Septuagint's (Brenton's) 50:3, and a passage
   that is only its title opens 50:1–50:2. English Isaiah 64:1 is now itself
