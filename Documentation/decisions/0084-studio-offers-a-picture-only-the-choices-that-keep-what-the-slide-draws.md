@@ -4,7 +4,10 @@ Status: Accepted, 2026-11-29. Built (`lamp-bible-macos`:
 `SlideStudioPictureChoices`, its `lost(from:to:)`, `offers(for:on:)`,
 `reason(for:on:)` and `attaching(_:to:)`, read by `SlideStudioView`'s picture
 rows, its two video imports and its movie `placing`, held by
-`SlideStudioPictureChoicesTests`). Extends 0069: what a slide plays was
+`SlideStudioPictureChoicesTests`). Extended 2026-11-30 by the composition
+plan's item 8, step 4, to the Frame menu of the picture or chart beside the
+words (`frameOffers(for:on:)`, read by `SlideStudioFrameMenu`; **What
+follows**). Extends 0069: what a slide plays was
 asked in one place; what a Studio choice would leave the slide drawing now
 is too. Planned by Fable after three Codex rounds on 0080 each found a
 Studio edit that left a held picture undrawn.
@@ -66,6 +69,67 @@ bindings, so there is no one edit function to guard.
   caption credits the block it credited, one following its own picture
   excepted (`displaced`). A second picture behind the slide put beside the
   words had taken the first's credit as its caption.
+- **The Frame menu covers the picture or chart beside the words**
+  (2026-11-30, the composition plan's item 8, step 4). On an arranged
+  slide, the block its layout draws beside the words (`plan.image`), the
+  one a frame can hold (0080, 0094), has a Frame menu: each frame the slide
+  draws, then No Frame. A frame is offered only where the slide it makes
+  draws the block there, loses nothing drawn and keeps every words block
+  where it stands; No Frame, which leaves that block undrawn on any
+  arranged slide, only where it loses nothing, so only where the block
+  isn't drawn now. So a held picture or chart isn't taken out of its frame
+  from the menu, which would hide it; Behind, or removing it, does what
+  that would. A withheld choice is shown dimmed with its reason as the
+  item's second line, the native menu item's subtitle, in core's words
+  where core has a reason, as Add Chart's is (below). Each
+  choice is one step of Studio's undo (`SlideStudioUndo.write`). Any other
+  picture or chart has no Frame menu. Held by
+  `everyOfferedFrameDrawsTheBlockAndLosesNothing`, which also finds nothing
+  withheld that would keep all of that, and five named tests.
+  After Codex's first round on it: a chart is offered a frame only where
+  the frame gives it the room a layout gives one, inside its padding as
+  drawn and on the deck's grid, core's `givesAChartItsRoom`, the question
+  the validator's size warning asks (a frame a hundredth of the slide high
+  had been offered, and the chart drawn in no height); a picture has no
+  least room, scaling whole into what its caption leaves, so its frames
+  are judged as before. Add Chart asks the same, so it never puts a chart
+  in a frame the menu would withhold. After Codex's third round: where
+  the chart's caption will stand under it in the frame, the frame must
+  also leave the chart that room past one line of the caption, measured
+  (0094's `LampHeldChartCaption`), else it is withheld saying so; and a
+  frame value that isn't a name, such as a number, counts as stored, like
+  a stale name, so No Frame clears it. Add Chart says a hidden or moved
+  block before a frame too small, since a larger frame would still hide
+  or move it. After Codex's fourth round: that holds only for a frame big
+  enough for a chart; one too small by its size is said to be, even where
+  it would also move words, and a frame whose only fault is its room is
+  named before it (pinning words a too-small frame would move had left Add
+  Chart withheld, where enlarging the empty frame beside it would not
+  have). And the Frame menu works its choices out only as it opens: closed,
+  its label is where the picture is drawn, and SwiftUI evaluates a menu's
+  content only as it builds it (measured: on a slide of 252 frames an edit
+  elsewhere on it re-rendered the closed menu in 0.17 seconds before, 0.002
+  after, in Debug). And a block naming a frame the slide doesn't draw,
+  or a blank name, shows no choice as made, so No Frame clears the name
+  (it had shown as chosen, and choosing it again did nothing).
+- **A withheld menu item says why in the item** (Codex's second round on
+  item 8's step 4). The reasons on Add Content's Chart and Picture, Add
+  Video's three items and the Frame menu had been each item's `.help`, a
+  tooltip, and this record and 0094 said hover showed it and VoiceOver
+  read it as the hint. That was wrong for menus: macOS shows no tooltip on
+  a disabled menu item, so the reason was never seen. It is now the item's
+  second `Text`, which SwiftUI gives AppKit as the item's subtitle, drawn
+  under its title and wrapped; `.help` stays. Checked by building the
+  native menu from Studio's own item views (`NSHostingMenu`) and reading
+  each item's subtitle, enabled state and check mark back
+  (`aWithheldMenuItemSaysWhyAsItsSubtitle`).
+- **Left: a picture can be offered a frame too small to show it** (Codex's
+  second round on item 8's step 4, declined). A held picture's caption is
+  fitted first and the picture takes what is left, so in a frame a
+  hundredth of the slide high it can have no room at all. A picture has no
+  least room without measuring its caption's text, which Studio can't do;
+  the result shows at once in the preview and is one undo away. A later
+  fix could give a held picture a least inner height.
 - Studio's `placing` line is defensive: no way it tries was found that
   draws the new movie and loses another picture.
 

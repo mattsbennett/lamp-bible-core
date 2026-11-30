@@ -387,7 +387,8 @@ extension LampPresentationSlideCanvas {
             // caption, then what the chart is drawn in.
             let least = LampPresentationFrame.leastChartSize
             let down = (placed.frame.height ?? 0) * 900 - 2 * inset
-            let small = across + 0.001 < least.width * Double(slideWidth) || down + 0.001 < least.height * 900
+            let slack = LampPresentationFrame.chartRoomSlack
+            let small = across + slack < least.width * Double(slideWidth) || down + slack < least.height * 900
             let read = probes.first { $0.name == placed.id && $0.chartRoom }?.height
             guard !placed.blocks.isEmpty else {
                 var fit = LampPresentationFrameFit(
@@ -567,6 +568,78 @@ struct LampHeldChartLayout: Layout {
         let budget = height.map { Self.captionBudget(inner: $0, unit: unit) }
         guard subviews.count > 1 else { return (.zero, width, height, budget) }
         return (subviews[1].sizeThatFits(ProposedViewSize(width: width, height: budget)), width, height, budget)
+    }
+}
+
+/// The least room a held chart's caption takes in its frame (record 0094):
+/// the room above it, the canvas's own `pictureGap`, and one line at the
+/// smallest size a frame draws a caption at, measured as the canvas
+/// measures words. So a frame that leaves the chart a layout's room past
+/// that is one whose caption, at its shortest, doesn't crowd it; a longer
+/// caption is caught by the fit report (`captionTakesIt`). Studio asks it
+/// before offering a chart a frame, since it can't lay the slide out
+/// (Codex, round 3 on the composition plan's item 8, step 4).
+///
+/// Asked on the main actor, where the canvas measures and draws: a first
+/// `NSFont` set up off it while SwiftUI renders on it deadlocks, since
+/// `+[NSFont initialize]` posts a defaults change SwiftUI's observer takes
+/// its update lock for, and the render holding that lock waits on the font
+/// class (a test run hung so, Studio's choices on the cooperative pool
+/// beside an `ImageRenderer` test on the main thread).
+@MainActor
+public enum LampHeldChartCaption {
+    /// The size, in design units, a frame's caption is drawn at with the
+    /// frame's prose at its smallest: the caption's role size there.
+    public static var smallestSize: Double {
+        Double(LampPresentationSlideCanvas.roleSize(of: .caption, at: CGFloat(LampPresentationFrame.sizes.lowerBound)))
+    }
+
+    /// The least height, in design units, `caption` takes under the chart
+    /// `placed` holds, drawn in `theme` (the slide's drawn theme): the room
+    /// above it, and one line at `smallestSize` in the face, weight,
+    /// emphasis, case and spacing the frame draws it in, measured with
+    /// CoreText as the canvas measures a frame's words, and rounded up to a
+    /// whole unit, so what SwiftUI adds to a line is inside it. One line
+    /// whatever its breaks: they are measured as spaces (the caption is
+    /// drawn with them), so a caption written over two lines asks the least
+    /// a caption takes, as any other does (Codex, round 4 on item 8's step
+    /// 4); more is the fit report's to say.
+    public static func leastHeight(
+        of caption: LampPresentationBlock, in placed: LampPresentationComposedPlan.Placed, theme: LampPresentationTheme
+    ) -> Double {
+        let type = LampPresentationSlideCanvas.type(of: placed, theme: theme)
+        let setting = LampTypeSetting(
+            caption, weight: LampPresentationSlideCanvas.framedWeight(of: caption.kind),
+            as: placed.isWord(caption) ? .exempt : .kind, in: type
+        )
+        let runs = caption.drawnRuns(on: placed.layout).map {
+            LampPresentationTextRun(
+                text: setting.textCase.shown($0.text).components(separatedBy: .newlines).joined(separator: " "),
+                mark: $0.mark
+            )
+        }
+        let size = CGFloat(smallestSize)
+        let line = LampPresentationTextMeasure.size(
+            runs, family: theme.typeface, size: size, weight: setting.measuredWeight,
+            emphasis: setting.measuredEmphasis, tracking: setting.tracking * size,
+            smallCaps: setting.textCase == .smallCaps, floor: 0, rounded: true
+        ).height
+        return Double(LampPresentationSlideCanvas.pictureGap(of: placed.frame) + line)
+    }
+
+    /// Whether the frame `placed`, holding a chart with `caption` under it,
+    /// leaves the chart the room a layout gives one (`leastChartSize`)
+    /// down, inside its padding as drawn and past `leastHeight`, on the grid
+    /// of a deck of `aspectRatio`. The frame's own size is
+    /// `LampPresentationFrame.givesAChartItsRoom`'s question, asked first.
+    public static func leavesTheChartItsRoom(
+        _ placed: LampPresentationComposedPlan.Placed, caption: LampPresentationBlock,
+        theme: LampPresentationTheme, aspectRatio: LampPresentationAspectRatio
+    ) -> Bool {
+        let inset = placed.frame.wordsInset(onGrid: LampPresentationFrame.gridWidth(of: aspectRatio))
+        let inner = (placed.frame.height ?? 0) * 900 - 2 * inset
+        return inner - leastHeight(of: caption, in: placed, theme: theme) + LampPresentationFrame.chartRoomSlack
+            >= LampPresentationFrame.leastChartSize.height * 900
     }
 }
 

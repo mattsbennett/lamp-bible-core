@@ -352,6 +352,10 @@ struct LampPresentationHeldChartTests {
         .init(width: 0.395, height: 0.7, behind: true, standard: false, warned: false),
         .init(width: 0.395, height: 0.7, behind: true, standard: true, warned: true),
         .init(width: 0.38, height: 0.7, behind: true, standard: false, warned: true),
+        // Exactly the room, which floating point makes 431.99999999999994 of
+        // 432 across (Codex, round 2 on item 8's step 4), and a hair less.
+        .init(width: 0.41, height: 0.8, backing: .init(form: "plate", padding: 30, color: "accent"), behind: false, warned: false),
+        .init(width: 0.4099, height: 0.8, backing: .init(form: "plate", padding: 30, color: "accent"), behind: false, warned: true),
     ]
 
     @Test(arguments: sizeCases)

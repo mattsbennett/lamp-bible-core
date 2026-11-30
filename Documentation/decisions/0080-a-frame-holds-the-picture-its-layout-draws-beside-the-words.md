@@ -126,7 +126,8 @@ its words, since that is what the layout's picture beside the words is.
 - **Studio can't yet give the picture a frame.** Its Frame menu is for
   words; opening it to the layout's picture is step 4, as is the survey's
   echo of the held frame. An agent's arrangement is drawn and edited in
-  Studio as any other.
+  Studio as any other. Built 2026-11-30: the menu is 0084's (**What
+  follows**), and `survey_backdrop`'s `held` is 0078's.
 - **Left: a caption that fills the frame leaves the picture no room.** The
   caption is fitted first and the picture takes what is left, which can be
   nothing; `render_deck` shows it. Size the frame for both.

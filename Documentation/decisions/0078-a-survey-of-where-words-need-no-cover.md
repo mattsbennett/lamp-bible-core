@@ -66,6 +66,21 @@ words need no cover, from the renderer's own measure.**
 
 - A frame inside a clear rect reports a cover of 0, and what is drawn under
   its words is what was judged (the agreement test of record 0071).
+- **The frame holding the picture beside the words is echoed**
+  (2026-11-30, the composition plan's item 8, step 4). Where a frame holds
+  the picture or chart the slide's layout draws beside the words (0080,
+  0094), the report's `held` gives that frame's name, the block's kind, its
+  stored rect and a note: no other frame may overlap it, whatever `clear`
+  says there, an empty one included, and a frame with a rule and words
+  keeps farther off by the rule's reach, else Lamp stops holding it. (The
+  note first spoke of frames of words alone, but any drawn frame over the
+  rect unholds it, as 0080 says; Codex's second round.) Read from the slide's composed plan
+  (`LampDeckTools.heldFrame(on:)`, held by `DeckToolTests`); the survey
+  itself is unchanged. The reach is said as fractions of the slide, at the
+  default rule and the heaviest, each rounded up to the thousandth past at
+  least half a thousandth more (`clearance`), so a frame placed at it keeps
+  the hold: 38 of 900 rows had printed as 0.042, short of 0.0422 by more
+  than a frame's tolerance (Codex's first round on it).
 - A survey is coarser than the treatment: a cell with one bright speck
   needs cover in the survey where the treatment would forgive it. Outside
   `clear`, the surveyed cover is a guide to what an `auto` backing needs,

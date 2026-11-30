@@ -1609,11 +1609,7 @@ public enum LampPresentationDeckValidator {
         // over a picture, else as written, on the deck's own grid, as the
         // canvas lays it out (Codex, round 2 on 0094).
         let least = LampPresentationFrame.leastChartSize
-        let drawn = composed.background != nil ? frame.standingAChart : frame
-        let grid = LampPresentationFrame.gridWidth(of: aspectRatio)
-        let inset = drawn.wordsInset(onGrid: grid)
-        if (frame.width ?? 0) * grid - 2 * inset < least.width * grid
-            || (frame.height ?? 0) * 900 - 2 * inset < least.height * 900 {
+        if !frame.givesAChartItsRoom(overAPicture: composed.background != nil, aspectRatio: aspectRatio) {
             issues.append((
                 .warning,
                 framePath,

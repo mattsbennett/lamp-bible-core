@@ -369,6 +369,50 @@ struct LampSlideHeldChartRenderTests {
         }
     }
 
+    /// The least room a held chart's caption takes, as Studio asks it
+    /// (`LampHeldChartCaption`), is the room the canvas draws a one-line
+    /// caption at its smallest in, rounded up to under a unit and a half
+    /// more; so a frame of a layout's room past it leaves the chart enough,
+    /// and two units lower, too little, as the fit report says (Codex,
+    /// round 3 on the composition plan's item 8, step 4).
+    @Test func aHeldChartsLeastCaptionIsWhatTheCanvasDraws() throws {
+        var slide = Self.slide(behind: false)
+        slide.blocks[2].text = "Counted"
+        let theme = slide.drawnTheme(over: .lampDark)
+        func held() throws -> (LampPresentationComposedPlan.Placed, LampPresentationBlock) {
+            let plan = try #require(slide.composedPlan)
+            return (try #require(plan.frames.first { $0.id == "chart" }), try #require(plan.pictureCaption))
+        }
+        // Drawn at its smallest in a frame lower than a chart's least room.
+        slide.composition?.frames[1].height = 0.4
+        let (placed, caption) = try held()
+        let least = LampHeldChartCaption.leastHeight(of: caption, in: placed, theme: theme)
+        let measured = try #require(try divided(slide).fit.captionHeight)
+        #expect(measured <= least + 0.01 && least - measured < 1.5, "least \(least), drawn \(measured)")
+        #expect(LampHeldChartCaption.smallestSize == 14)
+        // One line whatever its breaks (Codex, round 4 on item 8's step 4):
+        // a caption written over lines asks what the same words on one do.
+        for broken in ["Counted\nin the test\ntranslation", "Counted\r\nagain", "Counted\u{2028}there"] {
+            var lines = caption
+            lines.text = broken
+            var one = caption
+            one.text = broken.components(separatedBy: .newlines).joined(separator: " ")
+            #expect(LampHeldChartCaption.leastHeight(of: lines, in: placed, theme: theme)
+                == LampHeldChartCaption.leastHeight(of: one, in: placed, theme: theme), "\(broken.debugDescription)")
+        }
+        var twoLines = caption
+        twoLines.text = "Counted\nin the test translation"
+        #expect(LampHeldChartCaption.leastHeight(of: twoLines, in: placed, theme: theme) < least + 2, "one line, not two")
+        let room = LampPresentationFrame.leastChartSize.height * 900
+        for (extra, expected) in [(0.0, LampPresentationFrameFit.ChartRoom.enough), (-2, .captionTakesIt)] {
+            slide.composition?.frames[1].height = (room + least + extra) / 900
+            #expect(try divided(slide).fit.chartRoom == expected, "\(extra)")
+            let (at, _) = try held()
+            #expect(LampHeldChartCaption.leavesTheChartItsRoom(at, caption: caption, theme: theme, aspectRatio: .widescreen)
+                == (expected == .enough), "\(extra)")
+        }
+    }
+
     /// A frame holding a chart and no caption has its room said by its size
     /// alone: at a layout's room, enough; narrower or lower, too small. And
     /// a frame too narrow is the frame's doing, whatever its caption.

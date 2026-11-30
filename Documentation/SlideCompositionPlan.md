@@ -102,10 +102,11 @@ picture or video behind the slide.**
    - (Remove Arrangement moved into item 1.)
    - Dragging frames is deferred until the owner has seen agent-built slides.
 
-8. **A frame holds a picture or chart** (see "Item 8 at build level"). Step
-   1, a still picture, is built (record 0080), step 2, a chart (record
-   0094), and step 3, a held picture that plays (0069, amended); Studio's
-   Frame menu for it is step 4. A frame holds only the
+8. **A frame holds a picture or chart** (built 2026-11-30; see "Item 8 at
+   build level"). Step 1, a still picture (record 0080), step 2, a chart
+   (record 0094), step 3, a held picture that plays (0069, amended), and
+   step 4, Studio's Frame menu for it (0084) and `survey_backdrop`'s echo
+   of its frame (0078). A frame holds only the
    picture or chart the layout draws beside the words, so the layout and the
    arrangement still never draw different things (0058's content parity,
    from Fable's third round).
@@ -335,7 +336,75 @@ already decodes `frame` and only the validator refused it on a non-word.
        `PresentationRemoteView`) ask only whether and when the slide's clip
        plays, never where it is, so they follow unchanged.
   4. **Studio's Frame menu for the side-slot block**, one undo, and
-     `survey_backdrop` echoing the held frame's rect.
+     `survey_backdrop` echoing the held frame's rect (built 2026-11-30; no
+     new record, dated lines on 0084, 0078 and 0080). Item 8 is done.
+     - **Studio.** `SlideStudioFrameMenu` opens past its `isFramed` gate
+       to the block `SlideStudioPictureChoices.frameOffers(for:on:)`
+       answers for: on an arranged slide, the layout's `plan.image` alone.
+       Its choices are each drawn frame and No Frame, as checkmarked items:
+       a frame offered where the slide it makes draws the block there and
+       neither `lost` nor `displaced` finds anything; No Frame, which no
+       arranged slide draws, only where it loses nothing, so only where the
+       block isn't drawn now. A held block therefore can't be unframed from
+       the menu. Withheld items are dimmed with the reason as their second
+       line (after Codex's second round; it had been their help, which a
+       disabled menu item never shows): core's refusal where the frame
+       wouldn't hold it, else what would be hidden or moved. One
+       `SlideStudioUndo.write` a choice.
+     - **The survey.** Core's survey is unchanged; the tool's report gains
+       `held` (the frame, the block's kind, its stored rect and a note
+       saying word frames keep clear of it, a rule's reach included, with
+       the reach's numbers from core's constants), read from the composed
+       plan. Mirrored in the tool's description, the format reference and
+       the skill.
+     - **After Codex's first round:** a chart is offered a frame only where
+       core's `givesAChartItsRoom` (new, the validator's size question,
+       now asked there too) says the frame gives it a layout's room; a
+       picture's frames are unchanged, a picture having no least room. A
+       stale or blank frame name shows no choice as made, so No Frame
+       clears it. The survey's reach fractions are rounded up past half a
+       thousandth more (0.042 for 38/900 left a frame placed there inside
+       the reach), and the heaviest rule's are given too.
+     - **Add Chart is held to the room too**, so it and the Frame menu
+       agree: it passes over a frame that fails `givesAChartItsRoom`, on
+       the deck's ratio, which both its call sites in `SlideStudioView` now
+       pass, and where every frame that would draw the chart is too small,
+       it is withheld with the menu's room sentence.
+     - **After Codex's second round:** every withheld menu item in Studio
+       (Add Content's Chart and Picture, Add Video's three, the Frame menu)
+       says why as its subtitle, not only its tooltip; the survey's note
+       says no other frame, an empty one included, may overlap the held
+       frame, with the rule's reach apart; `givesAChartItsRoom` allows the
+       canvas's `chartRoomSlack`. Declined, as left in 0084: a picture
+       offered a frame its caption leaves no room in.
+     - **After Codex's third round:** a chart's caption following it into
+       a frame counts in the frame's room: Studio measures one line of it
+       at its smallest with the canvas's own means and gap
+       (`LampHeldChartCaption`, in LampPresentationUI) and withholds a frame
+       that leaves the chart less than a layout's room past it. The
+       validator stays on frame size, `render_deck`'s fit report catching
+       a captioned frame that is short (0094). A frame value that isn't a
+       name counts as stored, so No Frame clears it. The planned "constants
+       the layout uses" held for the gap and the smallest size; a line's
+       height has no constant, being the face's, so it is measured.
+     - **After the rebase onto the Studio fixes:** Add Chart's one search
+       keeps the room check after its hide and move checks, reading each
+       probe's plan once (`chartCrowded` takes the probe's `Reading`). A
+       test run deadlocked on the first `NSFont` set up off the main
+       thread beside a SwiftUI render on it; `LampHeldChartCaption` and
+       the Studio functions that reach it are `@MainActor`, and so is the
+       choices' test suite.
+     - **After Codex's fourth round:** the Frame menu probes its frames
+       only as it opens (`SlideStudioHoldingMenuContent`; 0.17 s to 0.002 s
+       an edit on a 252-frame slide, Debug); a caption's line is measured
+       whatever its breaks; Add Chart lets a hide or move fault come first
+       only for a frame big enough for a chart, and names a frame whose only
+       fault is its room before one too small that would also move words.
+     - **Departure from the brief:** the brief asked that every offered
+       choice give a slide that draws the block. No Frame never does on an
+       arranged slide, so it is held to 0084's rule instead (loses nothing
+       drawn) and is offered as the current choice or for a block not
+       drawn now, such as one naming a frame that overlaps another.
 - **Rejected:** baking the side picture into the background (the phone
   lays the layout's words over it, and a chart can't be baked); a new key
   or placement value; words over a held picture (needs the surface model);

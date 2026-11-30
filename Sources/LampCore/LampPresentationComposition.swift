@@ -288,6 +288,30 @@ public struct LampPresentationFrame: Codable, Equatable, Sendable {
     /// `leastChartSize`'s height as said to an author, to two places.
     public static var leastChartHeightSaid: Double { (leastChartSize.height * 100).rounded() / 100 }
 
+    /// How far, in design units, a frame's room for a chart may fall short
+    /// of `leastChartSize` and still be that room: what floating point
+    /// takes from a sum of fractions (0.41 of 1,200 less 60 is
+    /// 431.99999999999994, not 432; Codex, round 2 on item 8's step 4). The
+    /// canvas's fit report and `givesAChartItsRoom` both allow it, so the
+    /// validator, Studio and `render_deck` agree at the edge.
+    public static let chartRoomSlack = 0.001
+
+    /// Whether this frame, holding a chart, gives it at least the room a
+    /// layout gives one (`leastChartSize`) inside its padding as drawn: on
+    /// its plate over a picture behind the slide (`standingAChart`), else as
+    /// written, measured on the grid of a deck of `aspectRatio`, as the
+    /// canvas lays it out (record 0094). The validator warns of a frame
+    /// that doesn't, and Studio offers a chart no frame that doesn't.
+    public func givesAChartItsRoom(overAPicture: Bool, aspectRatio: LampPresentationAspectRatio) -> Bool {
+        let least = Self.leastChartSize
+        let drawn = overAPicture ? standingAChart : self
+        let grid = Self.gridWidth(of: aspectRatio)
+        let inset = drawn.wordsInset(onGrid: grid)
+        let slack = Self.chartRoomSlack
+        return !((width ?? 0) * grid - 2 * inset + slack < least.width * grid
+            || (height ?? 0) * 900 - 2 * inset + slack < least.height * 900)
+    }
+
     /// This frame as it is drawn holding a chart over a picture behind the
     /// slide (record 0094): on a solid plate filling it, in its backing's
     /// colour, else the theme's background, so the picture never chooses

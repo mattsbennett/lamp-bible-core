@@ -184,7 +184,9 @@ measured under the chart.
   stands in the layout's side slot over the picture, in the slide's ink.
 - **Left: Add Chart's withheld reason is the menu item's help** (Codex's
   first round): hover shows it and VoiceOver reads it as the hint, as for
-  0084's withheld picture choices.
+  0084's withheld picture choices. Wrong, found 2026-11-30 (Codex's second
+  round on item 8's step 4): macOS shows no tooltip on a disabled menu
+  item. The reason is now the item's subtitle (0084).
 - **Left: a held chart's accent isn't judged on the deck's own ground**
   (Codex's second round). On a slide with no ground or theme of its own,
   every word takes the deck theme's colours unchosen, as a laid-out chart
@@ -249,6 +251,40 @@ measured under the chart.
   height each kind of chart states for its own content is the likely fix,
   with the chart work to come. SwiftUI can't measure it for them: four of
   the five kinds draw into whatever height they are offered.
+- **The room is asked in one place** (2026-11-30, the composition plan's
+  item 8, step 4): `LampPresentationFrame.givesAChartItsRoom(overAPicture:
+  aspectRatio:)` is the size warning's question, and Studio's Frame menu
+  offers a chart no frame that fails it (0084). Add Chart passes such a
+  frame over, and where every frame that would draw the chart fails it,
+  is withheld saying the frame is smaller than a layout's room for one.
+  The room may fall short by `chartRoomSlack`, a thousandth of a design
+  unit, the slack the canvas's fit report already allowed, so a frame of
+  exactly the room isn't refused for floating point (0.41 of 1,200 less
+  60 is 431.99999999999994; Codex's second round on it).
+- **A caption in the frame counts** (Codex's third round on item 8's step
+  4). A chart's caption under it takes the room above it and its own
+  lines out of the frame before the chart is drawn (`LampHeldChartLayout`),
+  so a frame of the room exactly crowds the chart. The validator stays on
+  the frame's size alone: it can't measure text, and a short captioned
+  frame is caught by `render_deck`'s fit report (`captionTakesIt`), which
+  measures the caption as drawn, a longer caption too. Studio withholds
+  such a frame by measuring one line: `LampHeldChartCaption` gives the
+  room above the caption, the canvas's own `pictureGap`, and one line of
+  it at the smallest size a frame draws a caption at (14), measured with
+  CoreText as the canvas measures a frame's words and rounded up; Studio
+  asks it, after the frame's size, wherever the caption will stand under
+  the chart in that frame. A render test holds it to what the canvas
+  draws: within a unit and a half above a one-line caption at its
+  smallest, and the fit report says enough at a layout's room past it and
+  too little two units lower. One line whatever its breaks: a caption's
+  hard line breaks are measured as spaces, so one written over lines asks
+  the least a caption takes as any other does, the drawn caption keeping
+  them (Codex's fourth round). It is asked on the main actor, as the
+  canvas measures: after the rebase onto the Studio fixes a test run hung,
+  Studio's choices measuring on the cooperative pool setting up the first
+  `NSFont` (whose `+initialize` posts a defaults change that SwiftUI's
+  observer takes its update lock for) while an `ImageRenderer` test on the
+  main thread held that lock and waited on the font class.
 - **Left: the quiet judgement is at 0.65 alone.** Mixed toward a ground of
   another hue, the ink's contrast need not rise with its share, so 0.7 could
   in principle read a little worse than 0.65; no built-in theme comes near
