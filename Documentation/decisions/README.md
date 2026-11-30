@@ -97,3 +97,6 @@ the Trash. They were written as 0087 to 0089 while origin was taking 0087 and
 0095 (the Mac syncs a commentary's pictures from Media/Commentaries) is the
 rich modules plan's step 7.2, the Mac's half beside core's 7.1 and the
 phone's 7.3, landed the same day.
+0096 (Stop interrupts an OpenCode turn, which runs on the shared service) is an
+owner request of 2026-11-29, out of no plan: Stop left OpenCode's step running
+on its shared service.
