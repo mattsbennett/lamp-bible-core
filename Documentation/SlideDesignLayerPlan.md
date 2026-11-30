@@ -1,0 +1,198 @@
+# Slide design layer plan
+
+The owner's deck "Why Are There So Many Bible Versions?" (library deck
+3583373A) is the quality Lamp should make easy to reach. Claude Code and
+Antigravity built it on 2026-11-29 under the owner's steering, and on
+2026-11-29/30 the owner asked for:
+
+- "Lamp's implementation was too restrictive in some areas that I think we
+  need to loosen/improve";
+- the deck to be treated as golden output, so ordinary users can reach its
+  visual design and typography;
+- "the design colors i landed on are not as important - that part should be
+  dynamic, though it's fine to use them for one theme";
+- "I also love the custom drawn backgrounds".
+
+62 of the deck's 91 slides sit on HTML canvas pages, rendered to stills, with
+Lamp's native frames placed over them by hand. What that cost the agents was
+the hand-alignment, the readability panels ("scrims") and the type limits.
+Native text cost them nothing.
+
+Fable planned this pass on 2026-11-30. The owner first chose fully HTML-native
+slides, with words in HTML components drawn by WebKit. Fable argued against
+that words half, and the owner then chose **"Design layer, gate words"**.
+
+The records are numbered as each item lands, from 0096 onwards: check origin's
+`decisions/` first. Each item goes through the change workflow's review loop
+(`.claude/skills/lamp-change-workflow/SKILL.md`).
+
+## The shape
+
+**An HTML design layer drawn from a Lamp kit, with native words.**
+
+- **The kit.**
+  - Lamp's own, served at `/lamp/kit/` from a manifest, as three.js is
+    (`LampAnimationRenderer`, record 0027).
+  - CSS first: card, band, grid, table, steps, timeline, rule and quote mark.
+    JavaScript only for the lit ground (glow, vignette, grain) and for picture
+    tone (duotone, ghost, wash).
+  - Lamp injects the theme as tokens at document start: `--lamp-ground`,
+    `--lamp-ink`, `--lamp-accent`, `--lamp-highlight-<name>`,
+    `--lamp-face-body`, `--lamp-face-heading` and `--lamp-unit`, with
+    `window.lampSettings` beside them.
+  - Derived colours (surface, hairline, quiet ink) are `color-mix` of those
+    tokens, so a theme change re-colours the page.
+- **What Lamp reads from the page**, through its own injected script, never
+  the page's:
+  - `data-lamp-frame="name"` gives a frame's rect, with optional `-align`,
+    `-anchor`, `-size` and `-takes`;
+  - a `<script type="application/lamp-settings+json">` schema (toggle, count,
+    amount, choice, picture) gives Studio its controls.
+- **The deck.** A lenient slide key:
+  `design: { page, settings, still, drawn: { with: <fingerprint>, frames } }`.
+  - The page's geometry is written into `composition.frames`, so every device
+    draws without the page.
+  - Core draws `design.still` as the picture behind the slide, with no
+    softening blur, since the blur smeared the agents' baked rules.
+  - The sampler, judge, survey, thumbnails, presenter and PDF all follow
+    unchanged.
+- **Words stay blocks.** Scripture, quotation, citation, reveal, notes,
+  attribution and VoiceOver keep reading `slide.blocks`.
+- **Readability.**
+  - The native judge on each device stays the guarantee.
+  - "Darken before flipping the ink" becomes a stored whole-picture `wash`
+    toward the theme's ground. It is a new lenient key, not a `tint` value,
+    because `tint` is a strict enum and a new case would fail decks on shipped
+    phones.
+  - `survey_backdrop` solves the least wash at which no frame needs cover.
+- **Studio.**
+  - Controls are built from the settings schema, and the page is re-rendered
+    on a change of setting or theme.
+  - Undo comes free, since history is the whole deck.
+  - A template gallery offers the golden deck's nine slide types.
+  - Studio asks the page's report for geometry and never works it out itself.
+- **Phones.**
+  - New phones draw the still plus native frames, with no protocol change.
+  - Shipped iPhones (1.2.1, which knows no composition) draw the plain layout.
+    Where a design has no frames, the still is also written as an ordinary
+    background block.
+- **Tools.** `render_design` generalises `renderStill` and returns the still,
+  the frames and the settings schema. `render_deck` and PDF export are
+  unchanged.
+- **Sync.**
+  - `referencedAssetNames` and `importAssets` gain the design files in the same
+    commit that first writes them.
+  - Page sources become a source asset class that phones don't fetch.
+  - Asset names are fingerprinted, since the assets folder is flat and shared.
+- **Sandbox.**
+  - Pages render only on a Mac, at build or edit time: never while presenting,
+    never on a phone.
+  - Since page sources now sync, a CSP header comes from the scheme handler,
+    and a record replaces the renderer's "not a wall" stance.
+  - Open: whether a deck this Mac didn't build should re-render only on an
+    explicit action.
+
+## Rejected
+
+- **Words in HTML components drawn by WebKit, as the end state.** This was
+  the owner's first choice. It is now a gated trial (item 11). Against it:
+  - Every check reads `slide.blocks`, so it would need an HTML parser in core
+    and in the Python mirror, or a second source of truth. That is the
+    "decided twice" class that records 0069, 0070 and 0084 removed.
+  - It would run agent HTML on phones while presenting, though "nothing of the
+    agent's runs while a deck is presented" (`LampAnimationRenderer.swift`).
+  - The readability guarantee would weaken from "judged per device" to "judged
+    once on the Mac's render".
+  - It needs a second word renderer, while LampPresentationUI's must stay for
+    phones that lag.
+- **WebKit live on every device**, for the same reasons.
+- **Native design primitives**, such as panels and bands as frame fields. The
+  owner asked to keep drawn backgrounds, and the composition plan already
+  rejected an open-ended vocabulary.
+- **Shipping the agents' `vespers.js` as it is.** It hard-codes about 30
+  colours; the token kit replaces it.
+- **Lamp darkening automatically at draw time.** A stored `wash` can be seen
+  and reviewed, and no two devices can disagree about it.
+
+## Cheap loosenings, ranked
+
+1. **Rewrite the skill's guidance** (`SKILL.md`'s "do not darken"): survey
+   first, darken or duotone the picture, sizes for a room, rules for copy.
+2. **MCP deck tools take a file path**, confined to the workspace and refusing
+   links.
+3. **`render_deck` names `survey_backdrop`** where a frame needs heavy cover.
+4. **A label role** with small caps and tracking, and **the title scale cap
+   raised to about 3.5**. Both must apply wherever text is drawn and wherever
+   it is measured (0066).
+5. **Comparison marks for column 1**, opt-in.
+6. **A quieter overlap warning:** in the validator only for shade, plate or a
+   floor.
+7. **The CLI reads bundled translations**, keeping the agent access policy.
+8. **An opt-in `plain` check.** Deferred until item 9: it is the only guard
+   for shipped iPhones until the design layer lands.
+9. **3:1 contrast for large type.** Not cheap: it weakens a guarantee. Do it
+   after the wash, only if frames still need cover, and after a projector
+   test.
+10. **A feathered frame clip.** Not cheap, because the hard clip holds 0071.
+    Ship only a "cover is cut" note.
+
+## Order
+
+0. Push item 8's step 4 (done: core 77491f0, Mac f6d6d86b).
+1. **Split the deck validator.**
+   - The validator moves out of `LampPresentationDeck.swift` verbatim, into
+     `LampPresentationDeckValidator.swift`.
+   - `validate` is split into `deckIssues`, `slideIssues` and `blockIssues`,
+     each `@inline(never)`, appending to one `inout` list in today's order.
+   - Tests:
+     - a pin fixture holding the full ordered issue list, landed before the
+       split;
+     - a stack budget: `validate` on a 512 KB thread with the worst slide,
+       held under 160 KB.
+   - Record: the validator is a function a check, held to a stack budget. Its
+     Debug frame of about 200 KB crashed the Mac suite twice during item 8.
+2. Loosenings 1 to 3 (Mac only).
+3. Loosenings 4 to 6.
+4. Loosening 7.
+5. **The wash, and its solve in the survey.** Then re-count the golden deck's
+   frames that still need cover, and decide loosenings 9 and 10 from that.
+6. **`render_design`** (Mac only, no format change). Its first commit is the
+   G1 to G3 measurements.
+7. **Kit v1:** the tokens, the nine templates, and "Vespers Candlelight" as
+   one built-in theme. Each template is tested in each theme: frames inside
+   their surfaces, and no cover needed.
+8. **Core's `design` key:**
+   - the still as the ground, with no softening;
+   - the asset classes;
+   - both validators;
+   - the frozen shipped shapes extended;
+   - an iOS Release build in the loop.
+9. The opt-in `plain` check (loosening 8).
+10. **Studio:** settings, re-render and the template gallery.
+11. **The gate:** one slide type, the banded table, with WebKit-set words.
+    Adopted only on G4.
+
+## Gates
+
+- **G1, render time.** The target is 150 ms warm per slide. Past 300 ms,
+  Studio's re-render is debounced. Past 1 s, designs render at build time
+  only.
+- **G2, geometry.** Native words in frames read from the DOM stay inside the
+  drawn surfaces on every template.
+- **G3, drift.** Fingerprint the inputs, not the output bytes. Tests compare
+  the sampled backdrop.
+- **G4, snapshot judging.** It must give the same verdict as the native judge
+  on every frame of a native-words corpus, or WebKit-set words stop.
+
+## Follow-ups found during item 8
+
+- A share chart with many slices on one side lifts its first labels above its
+  area, even in a layout's own slot. A per-kind least height would let a probe
+  catch it.
+- Core's image cache holds 64 entries, and the golden deck has 91 pictures.
+- The first sight of an unseen slide in Studio's strip costs 60–130 ms once.
+- `LampAnimationWebGPUTests` and `LampAnimationCaptureTests` time out under
+  load on the renderer's wall-clock `readyTimeout`. They should be made to
+  wait for the page's ready signal.
+- `Refusal.moving` is no longer produced. Remove it now that the Mac's
+  step 3 is on origin.
