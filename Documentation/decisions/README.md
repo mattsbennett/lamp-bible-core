@@ -82,3 +82,6 @@ was replying in the writing.
 core's index read a figure by its parts (core 1820e7a).
 0086 (a writing chat can be sent with full access) is an owner request of
 2026-11-29, planned by Fable and revised twice after review; native steering, its release 2, follows in its own record.
+0087 (the Mac commentary pane draws rows in printed order, each note
+labelled) follows 0082 from the rich modules plan, by the owner's choices of
+printed order and a label on each note.
