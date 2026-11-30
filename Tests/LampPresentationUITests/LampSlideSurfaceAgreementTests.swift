@@ -331,16 +331,23 @@ struct LampSlideSurfaceAgreementTests {
         }
     }
 
+    /// `locate`, where given, finds the slide's files in place of the
+    /// picture's `url` for anything behind and `heldURL` for the held one.
     private static func render(
         _ slide: LampPresentationSlide, picture url: URL?, step: Int? = nil, standard: Bool = false,
-        rightToLeft: Bool = false, theme: LampPresentationTheme = Self.theme
+        rightToLeft: Bool = false, theme: LampPresentationTheme = Self.theme,
+        locate: ((LampPresentationBlock) -> URL?)? = nil, presenting: Bool = false
     ) throws -> (pixels: Pixels, marks: [LampSlideMark], frames: [LampPresentationFrameTreatment]) {
-        try renderReporting(slide, picture: url, step: step, standard: standard, rightToLeft: rightToLeft, theme: theme).drawn
+        try renderReporting(
+            slide, picture: url, step: step, standard: standard, rightToLeft: rightToLeft, theme: theme,
+            locate: locate, presenting: presenting
+        ).drawn
     }
 
     private static func renderReporting(
         _ slide: LampPresentationSlide, picture url: URL?, step: Int? = nil, standard: Bool = false,
-        rightToLeft: Bool = false, theme: LampPresentationTheme = Self.theme
+        rightToLeft: Bool = false, theme: LampPresentationTheme = Self.theme,
+        locate: ((LampPresentationBlock) -> URL?)? = nil, presenting: Bool = false
     ) throws -> (drawn: (pixels: Pixels, marks: [LampSlideMark], frames: [LampPresentationFrameTreatment]),
                  slideWide: LampPresentationBackdrop.Treatment?) {
         var deck = LampPresentationDeck(title: "D", theme: theme, slides: [slide])
@@ -350,9 +357,11 @@ struct LampSlideSurfaceAgreementTests {
         var slideWide: LampPresentationBackdrop.Treatment?
         let renderer = ImageRenderer(
             content: LampPresentationSlideCanvas(
-                slide: slide, style: .init(deck: deck), assetURL: { $0.isBackground ? url : $0.id == "held" ? Self.heldURL : nil },
+                slide: slide, style: .init(deck: deck),
+                assetURL: locate ?? { $0.isBackground ? url : $0.id == "held" ? Self.heldURL : nil },
                 reportsBackdrop: { slideWide = $0 }, reportsFrameTreatments: { frames = $0 }
             )
+                .presenting(presenting)
                 .probingMarks { marks = $0 }
                 .revealed(atStep: step)
                 .frame(width: standard ? 1_200 : 1_600, height: 900)
@@ -838,6 +847,40 @@ struct LampSlideSurfaceAgreementTests {
         let judged = try #require(Self.render(Self.loopSlide(stale), picture: url).frames.first)
         let none = try #require(Self.render(Self.loopSlide(nil), picture: url).frames.first)
         #expect(judged.cover > 0 && judged.cover == none.cover, "\(judged.cover) \(none.cover)")
+    }
+
+    /// A loop whose file isn't on this device plays nothing, and the canvas
+    /// draws the still, presented or not; so the words are judged on the
+    /// still, its range set aside with the file (record 0072, amended): over
+    /// a dark still, the light ink with no cover, as with a range the file
+    /// matches, not the cover every grey asks. The phone without deck
+    /// 3583373A's video laid a cream plate at 0.68 under dark ink.
+    @Test func aLoopWhoseFileIsntHereIsJudgedOnItsStill() throws {
+        let url = try Self.darkLoop()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent("lamp-surface-gone-\(UUID().uuidString).mp4")
+        let ranged = LampPresentationVideoRange(low: 0, high: 0.2, bytes: Self.fileSize(url))
+        for range in [ranged, nil] as [LampPresentationVideoRange?] {
+            let slide = Self.loopSlide(range)
+            // Found where the library would keep it, with nothing there; or
+            // not found at all.
+            for movie in [missing, nil] as [URL?] {
+                let locate: (LampPresentationBlock) -> URL? = { $0.assetPath == "Assets/loop.mp4" ? movie : url }
+                for presenting in [false, true] {
+                    let drawn = try Self.render(slide, picture: url, locate: locate, presenting: presenting)
+                    let words = try #require(drawn.frames.first)
+                    let said = "\(String(describing: range)) \(String(describing: movie)) \(presenting)"
+                    #expect(words.text == Self.theme.foregroundColor && words.cover == 0, "\(words.text) \(words.cover) \(said)")
+                    // The still is what is drawn behind the words.
+                    let corner = drawn.pixels.color(40, 40)
+                    #expect(abs(corner.red - 0x10 / 255) < 0.02 && abs(corner.blue - 0x10 / 255) < 0.02, "\(corner) \(said)")
+                }
+            }
+        }
+        // The file here again, of another size: every grey, as before.
+        let stale = LampPresentationVideoRange(low: 0, high: 0.2, bytes: Self.fileSize(url) + 1)
+        let judged = try #require(Self.render(Self.loopSlide(stale), picture: url).frames.first)
+        #expect(judged.cover > 0, "\(judged.cover)")
     }
 
     /// `color` as Lamp's tint draws it in `theme`.

@@ -1351,18 +1351,16 @@ public struct LampPresentationSlideCanvas: View {
     private var imageBlock: LampPresentationBlock? { plan.image }
 
     /// What the picture behind the slide may show while it moves (record
-    /// 0072): nil where it doesn't; its measured range where the file it
-    /// plays, found as the picture's own is, is still the size measured;
-    /// any grey otherwise.
+    /// 0072): nil where it doesn't, or where the file it plays is not here,
+    /// since then only the still is drawn; its measured range where that
+    /// file, found as the slide's playback finds it, is still the size
+    /// measured; any grey otherwise.
     var movingTones: LampPresentationMovingTones? {
-        guard let background = plan.background else { return nil }
-        guard let path = background.movingFile else { return background.movingTones }
-        var file = background
-        file.assetPath = path
-        let bytes = assetURL(file)
-            .flatMap { try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize }
-            .map(Int64.init)
-        return background.movingTones(fileBytes: bytes)
+        plan.background?.movingTones(
+            locate: assetURL,
+            exists: { FileManager.default.fileExists(atPath: $0.path) },
+            size: { url in (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) }
+        )
     }
 
     /// How the picture behind the slide is shown: its focus and its tint.
