@@ -7337,7 +7337,8 @@ public actor LampLibrary {
                 return nil
             }
             let data = object["data"] as? [String: Any]
-            var text = stringValue(object["text"])
+            let stored = stringValue(object["text"])
+            var text = stored
             if text == nil {
                 let verseOffsets = offsets ?? ScalarOffsets(verseText)
                 offsets = verseOffsets
@@ -7352,7 +7353,8 @@ public actor LampLibrary {
                 morphology: stringValue(data?["morphology"] ?? object["morphology"]),
                 lemma: stringValue(data?["lemma"] ?? object["lemma"]),
                 startReference: integerValue(data?["sv"] ?? object["sv"]),
-                endReference: integerValue(data?["ev"] ?? object["ev"])
+                endReference: integerValue(data?["ev"] ?? object["ev"]),
+                textIsStored: stored != nil
             )
         }
     }

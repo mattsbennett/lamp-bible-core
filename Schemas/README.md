@@ -109,6 +109,8 @@ A verse's text may not hold a NUL, which the compiled module would cut the text 
 
 Every offset into a verse counts Unicode scalars (code points) into `content.text`: annotation `start` and `end`, `footnote_refs[].offset`, a poetry line's `offset` and a cross-reference's `offset`, and a footnote's own spans into the footnote's text. These are Python `str` indices, not UTF-16 units, bytes, or grapheme clusters, as in a book module. A Hebrew word with vowel points therefore counts each point: בְּרֵאשִׁית is 11, not 6. `LampVerseOffsets` (LampModuleKit) turns one into a `String.Index`, a UTF-16 location or a Character offset, and back.
 
+An annotation's `text` is optional. Where a tag gives none, core cuts it from the verse by its offsets, and `LampVerseAnnotation.textIsStored` says which a tag's text is: only stored text tells which unit a verse's offsets were written in.
+
 A reader never splits a grapheme cluster. Lamp's importer writes offsets on cluster boundaries, so one inside a cluster comes from other data, and a reader snaps it: a marker (an insertion point) forward to the end of the cluster holding it; an annotation's `start` back and its `end` forward, so it covers every cluster it touches. A poetry line's `offset` is not snapped: it must fall on a cluster boundary, and a list with one that does not is no list, the verse set by its `indent` alone.
 
 ### Poetry Lines

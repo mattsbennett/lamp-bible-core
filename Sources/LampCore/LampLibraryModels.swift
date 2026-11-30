@@ -460,7 +460,14 @@ public struct LampVerseAnnotation: Identifiable, Equatable, Sendable {
     public let lemma: String?
     public let startReference: Int?
     public let endReference: Int?
+    /// Whether `text` is the tag's own, as stored, rather than cut from the
+    /// verse by its offsets where the tag stores none. A check that judges
+    /// which unit a verse's offsets count by whether each tag's text
+    /// matches them reads only stored text: text core cut by code points
+    /// matches code points whatever the offsets meant (record 0090).
+    public let textIsStored: Bool
 
+    /// `textIsStored` is, unless said, whether `text` is given.
     public init(
         kind: String,
         startOffset: Int,
@@ -470,7 +477,8 @@ public struct LampVerseAnnotation: Identifiable, Equatable, Sendable {
         morphology: String? = nil,
         lemma: String? = nil,
         startReference: Int? = nil,
-        endReference: Int? = nil
+        endReference: Int? = nil,
+        textIsStored: Bool? = nil
     ) {
         self.kind = kind
         self.startOffset = startOffset
@@ -481,6 +489,7 @@ public struct LampVerseAnnotation: Identifiable, Equatable, Sendable {
         self.lemma = lemma
         self.startReference = startReference
         self.endReference = endReference
+        self.textIsStored = textIsStored ?? (text != nil)
     }
 
     public var scriptureDescription: String? {

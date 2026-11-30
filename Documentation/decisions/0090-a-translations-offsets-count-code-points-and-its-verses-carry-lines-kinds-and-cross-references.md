@@ -347,6 +347,15 @@ Recorded edges and follow-ups, each left on purpose:
   validator (`DraftSevenEvaluator`) reads an exact decimal exactly, so an
   annotation offset of 1.000000000000000001, which compiles and the phone
   reads as 1, is told "Expected integer". Pre-existing (2026-11-30).
+- **Core-cut tag text read as stored** (2026-11-30). Core cuts a tag's
+  missing `text` from the verse by code points, and both apps' check of an
+  old import, which judges a verse's offset unit by whether each tag's
+  text matches by Characters or by code points, counted that text as
+  evidence, so a verse with combining marks and partly stored text could
+  be misread. *Done, 2026-11-30:* `LampVerseAnnotation.textIsStored` says
+  which a tag's text is, for a verse as imported and in the combined
+  layout (`LampVerseAnnotationStoredTextTests`), for the apps' checks to
+  read only stored text.
 - **Personal highlights skip verse 0 on import** (`LampLibrary`, a
   highlight with verse 0 is passed over), which matters now that psalm
   titles stay verse 0. Pre-existing.
