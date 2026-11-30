@@ -200,6 +200,15 @@ public struct LampSearchQuery: Equatable, Sendable {
         }
     }
 
+    /// The same rule over a row's fields, as a full-text index matches a
+    /// row of several columns: each term in any one field, so two terms may
+    /// fall in two fields, but a quoted phrase whole within one.
+    func matchesWordPrefixes(inAnyOf fields: [String]) -> Bool {
+        terms.allSatisfy { term in
+            fields.contains { !term.ranges(in: $0, wordStartsOnly: true, maximumMatches: 1).isEmpty }
+        }
+    }
+
     public var plainText: String {
         terms.map(\.text).joined(separator: " ")
     }

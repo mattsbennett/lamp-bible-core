@@ -32,6 +32,8 @@ struct LampSyncFormatFourMoveTests {
             // Format 3 held nothing in format 4's folders.
             ("Writing/writing.lamp", nil),
             ("WritingMedia/writing/w1/a.jpg", nil),
+            // Nor in one added since.
+            ("CommentaryMedia/study/plate.jpg", nil),
             // Nor these, which neither layout holds.
             ("Devotionals/daily.md", nil),
             ("Devotionals/daily.json", nil),

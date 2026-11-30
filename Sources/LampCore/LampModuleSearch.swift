@@ -67,7 +67,12 @@ public enum LampModuleSearch {
     /// Without `snippets`, each result carries a stand-in for its snippet
     /// (`rankingSnippet`), for `commentarySnippets` to replace once a merge
     /// has chosen the results kept: cutting one for every unit each database
-    /// offers, most of them then dropped, was most of a search's time.
+    /// offers, most of them then dropped, was most of a search's time. So
+    /// with its `place`: a result without its snippet has no place yet, and
+    /// `commentarySnippets` gives it the place its row names where that
+    /// place opens the unit (`place(_:opening:in:)`), as a search with
+    /// snippets does at once. A place is never one that may open another
+    /// unit on the same passage.
     public static func commentary(
         in db: Database,
         modules: [LampSearchedModule],
@@ -103,9 +108,15 @@ public enum LampModuleSearch {
             arguments += [match]
         }
         if sharesDatabase {
-            conditions.append("u.module_id IN (\(modules.map { _ in "?" }.joined(separator: ", ")))")
+            // By its bytes, whatever collation the file declares, as each
+            // unit's place is checked and its snippet read again.
+            conditions.append("u.module_id COLLATE BINARY IN (\(modules.map { _ in "?" }.joined(separator: ", ")))")
             arguments += StatementArguments(modules.map(\.id))
         }
+        // A unit whose id holds a NUL is passed over, as the resolver passes
+        // it over: its id would be read only up to the NUL, and so as
+        // another unit's, whose snippet and place it would take.
+        conditions.append("instr(u.id, char(0)) = 0")
         if fullFTS {
             // Matched above, in the same query as the modules and before the
             // limit, so a database of several loses none of their units.
@@ -136,6 +147,11 @@ public enum LampModuleSearch {
         }
 
         let module = sharesDatabase ? "u.module_id" : "NULL AS module_id"
+        // What a link names a unit by besides its passage, where the file
+        // keeps it: a file built before step 4 has no declared ids.
+        let placeColumns = ["suffix", "declared_id"]
+            .map { columns.contains($0) ? "u.\($0)" : "NULL AS \($0)" }
+            .joined(separator: ", ")
         // The units' text, where it is needed now: to check a match found
         // without the index, or to cut snippets.
         let readsText = snippets || !fullFTS
@@ -160,7 +176,7 @@ public enum LampModuleSearch {
             order = "u.book, u.chapter, u.order_index, u.rowid"
         }
         let rows = try Row.fetchCursor(db, sql: """
-            SELECT u.rowid AS unit_rowid, u.id, \(module), u.sv, u.ev, u.title\(text)
+            SELECT u.rowid AS unit_rowid, u.id, \(module), u.sv, u.ev, u.title, \(placeColumns)\(text)
             FROM \(source)
             WHERE \(conditions.joined(separator: " AND "))
             ORDER BY \(order)
@@ -169,7 +185,9 @@ public enum LampModuleSearch {
 
         // Snippets are cut once it is known which units hold the words
         // together, so that the rest aren't read again looking for them.
-        var found: [(rowid: Int64, result: LampModuleSearchResult, shown: String?)] = []
+        var found: [(
+            rowid: Int64, unitID: String, candidate: LampApplicationLink?, result: LampModuleSearchResult, shown: String?
+        )] = []
         while found.count < limit, let row = try rows.next() {
             var holdsPhrase = false
             var shown: String?
@@ -187,8 +205,14 @@ public enum LampModuleSearch {
             let moduleID: String = sharesDatabase ? row["module_id"] : modules[0].id
             let start: Int = row["sv"]
             let end: Int? = row["ev"]
-            found.append((row["unit_rowid"], LampModuleSearchResult(
-                id: "commentary:\(moduleID):\(row["id"] as String)",
+            let unitID: String = row["id"]
+            // The place the passage names, kept beside the result until it
+            // is checked: only a result cut now is kept, and checked.
+            let candidate = snippets
+                ? unitPlace(moduleID: moduleID, start: start, end: end, suffix: row["suffix"], declaredID: row["declared_id"])
+                : nil
+            found.append((row["unit_rowid"], unitID, candidate, LampModuleSearchResult(
+                id: "commentary:\(moduleID):\(unitID)",
                 kind: .commentary, moduleID: moduleID, moduleName: names[moduleID] ?? moduleID,
                 title: title?.isEmpty == false ? title! : LampBibleReferenceFormatter.describeRange(from: start, to: end ?? start),
                 subtitle: LampBibleReferenceFormatter.describeRange(from: start, to: end ?? start),
@@ -200,10 +224,12 @@ public enum LampModuleSearch {
         let together = fullFTS
             ? try rowidsHoldingPhrase(found.map(\.rowid), index: "commentary_units_fts", query: query, in: db)
             : []
-        return found.map { item in
+        return try found.map { item in
             let result = together.contains(item.rowid) ? item.result.withPhrase() : item.result
             guard let shown = item.shown else { return result }
-            return result.withSnippet(query.markedSnippet(shown, findingPhrase: result.holdsPhrase))
+            return result
+                .withSnippet(query.markedSnippet(shown, findingPhrase: result.holdsPhrase))
+                .withPlace(try place(item.candidate, opening: item.unitID, in: db))
         }
     }
 
@@ -254,9 +280,253 @@ public enum LampModuleSearch {
             """, arguments: arguments))
     }
 
+    /// Where a unit opens, as a link names it (`LampLinkTarget`): by its
+    /// passage and suffix, and by its declared id where it has one, which
+    /// tells it from another unit on the same passage. Nil where no link can
+    /// name it. An empty declared id is none, as an empty suffix is.
+    static func unitPlace(
+        moduleID: String, start: Int, end: Int?, suffix: String?, declaredID: String?
+    ) -> LampApplicationLink? {
+        let target = LampLinkTarget(
+            kind: "commentary", module: moduleID, startReference: start, endReference: end,
+            suffix: suffix, unit: declaredID?.isEmpty == false ? declaredID : nil
+        )
+        return LampApplicationLink(target: target, containingKind: "commentary", containingModuleID: moduleID)
+    }
+
+    /// Where a front-matter section opens, as a link names it: by its book
+    /// and section id. Nil where no link can name it.
+    static func frontMatterPlace(moduleID: String, book: Int, sectionID: String) -> LampApplicationLink? {
+        let target = LampLinkTarget(kind: "commentary", module: moduleID, book: book, section: sectionID)
+        return LampApplicationLink(target: target, containingKind: "commentary", containingModuleID: moduleID)
+    }
+
+    /// `place` where it opens the row whose stored id is `rowID`, compared
+    /// by its bytes, as `LampCommentaryReader.resolve` follows it; else nil.
+    /// A passage can name two rows, as a chapter's introduction and an
+    /// unsuffixed note on its first verse may share one, and its link opens
+    /// the note, so the introduction's hit is given no place rather than
+    /// the note's. One resolve a hit, a few indexed reads, for at most the
+    /// limit's hits.
+    static func place(_ place: LampApplicationLink?, opening rowID: String, in db: Database) throws -> LampApplicationLink? {
+        guard let place, let destination = try LampCommentaryReader.resolve(place, in: db) else { return nil }
+        switch destination {
+        case .unit(let row, _), .frontMatter(let row, _):
+            return LampExactID(row.id) == LampExactID(rowID) ? place : nil
+        case .passage:
+            return nil
+        }
+    }
+
+    /// How much a match counts toward a front-matter section's rank by the
+    /// column it falls in, as for a book section.
+    static let commentaryFrontMatterColumnWeights: [String: Double] = [
+        "title": 5,
+        "search_text": 1,
+    ]
+
+    /// The columns of `commentary_front_matter` a search of it reads.
+    private static let frontMatterSearchColumns: Set<String> = [
+        "id", "book_number", "section_id", "title", "order_index", "search_text",
+    ]
+
+    /// A commentary's front-matter sections matching `query` in `db`, at
+    /// most `limit` of them: the best-ranked where its index can answer,
+    /// else in reading order, each section's title and text matched in
+    /// Swift, accents folded, as the index folds them. Without `snippets`,
+    /// as `commentary`, for `commentarySnippets` to replace.
+    ///
+    /// Each result is of the commentary kind, and opens its section by
+    /// `place`, as a link to it does. Its `id` names the section, never a
+    /// unit, so an app that opens a commentary result by its unit's id asks
+    /// for these only once it can open a section
+    /// (`LampModuleSearchRequest.includesCommentaryFrontMatter`).
+    ///
+    /// A volume's file, a series file without `module_id` and a database of
+    /// several modules are each read scoped to the modules asked for. A file
+    /// built before step 4 has no front-matter table, and one without a
+    /// column read here finds none.
+    public static func commentaryFrontMatter(
+        in db: Database,
+        modules: [LampSearchedModule],
+        query: LampSearchQuery,
+        limit: Int,
+        snippets: Bool = true
+    ) throws -> [LampModuleSearchResult] {
+        guard limit > 0, !modules.isEmpty, !query.isEmpty, !query.plainText.isEmpty else { return [] }
+        let tables = try LampModuleText.tableNames(in: db)
+        guard tables.contains("commentary_front_matter") else { return [] }
+        let columns = try LampModuleText.columnNames(in: db, table: "commentary_front_matter")
+        guard columns.isSuperset(of: frontMatterSearchColumns) else { return [] }
+        let ftsColumns = tables.contains("commentary_front_matter_fts")
+            ? try LampModuleText.orderedColumnNames(in: db, table: "commentary_front_matter_fts") : []
+        let asked = ftsColumns.contains("title") && ftsColumns.contains("search_text")
+            ? try indexQuery(query, index: "commentary_front_matter_fts", in: db) : nil
+        if case .nothing = asked { return [] }
+        let hasFTS = asked?.match != nil
+        let sharesDatabase = columns.contains("module_id")
+        let names = Dictionary(modules.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+
+        var conditions: [String] = []
+        var arguments = StatementArguments()
+        if let match = asked?.match {
+            conditions.append("commentary_front_matter_fts MATCH ?")
+            arguments += [match]
+        }
+        if sharesDatabase {
+            // By its bytes, as the resolver scopes a section
+            // (`sectionCondition`), whatever collation the file declares.
+            conditions.append("f.module_id COLLATE BINARY IN (\(modules.map { _ in "?" }.joined(separator: ", ")))")
+            arguments += StatementArguments(modules.map(\.id))
+        }
+        // Only a section a link can name, so the limit counts none that
+        // would then be dropped: a Bible book, a section id given, and a row
+        // id without a NUL, which would be read only up to it and so as
+        // another row's id. A table without a key may still hold a section
+        // twice, and the copy its link does not open, ranked first, then
+        // counts toward the limit and is dropped: such a table is for an
+        // import's checks to refuse.
+        conditions.append("f.book_number BETWEEN 1 AND 66 AND f.section_id <> '' AND instr(f.id, char(0)) = 0")
+        let source: String
+        let order: String
+        var limitClause = ""
+        if hasFTS {
+            let weights = ftsColumns
+                .map { LampModuleText.number(commentaryFrontMatterColumnWeights[$0] ?? 1) }
+                .joined(separator: ", ")
+            source = "commentary_front_matter_fts JOIN commentary_front_matter f ON f.rowid = commentary_front_matter_fts.rowid"
+            order = "bm25(commentary_front_matter_fts, \(weights)), f.rowid"
+            limitClause = "LIMIT ?"
+            arguments += [limit]
+        } else {
+            // Every section of the modules asked for is read and matched in
+            // Swift, without a `LIKE` first: `LIKE` compares accents, so it
+            // turned away `résurrection` for `*esurr`, which the index and
+            // the matcher both find. A commentary's front matter is a few
+            // sections a volume.
+            source = "commentary_front_matter f"
+            // In reading order, by columns alone: an imported table may have
+            // no `rowid`.
+            order = "f.book_number, f.order_index, f.section_id"
+        }
+        let readsText = snippets || !hasFTS
+        let standIn = snippets ? "" : rankingSnippet(for: query)
+        let rows = try Row.fetchCursor(db, sql: """
+            SELECT \(hasFTS ? "f.rowid" : "NULL") AS section_rowid, \(sharesDatabase ? "f.module_id" : "NULL AS module_id"),
+                   f.id, f.book_number, f.section_id, f.title\(readsText ? ", f.search_text" : "")
+            FROM \(source)
+            WHERE \(conditions.joined(separator: " AND "))
+            ORDER BY \(order)
+            \(limitClause)
+            """, arguments: arguments)
+
+        // Snippets are cut once it is known which sections hold the words
+        // together, as for commentary.
+        var found: [(rowid: Int64?, result: LampModuleSearchResult, shown: String?)] = []
+        while found.count < limit, let row = try rows.next() {
+            var holdsPhrase = false
+            var shown: String?
+            let title: String = row["title"]
+            if readsText {
+                let text: String = row["search_text"] ?? ""
+                if !hasFTS {
+                    // Each term in either field, as the index matches a
+                    // row, a quoted one whole within one; the words held
+                    // together within one, as the index holds a phrase.
+                    // Joined, the title and the text, which starts with the
+                    // title, made a phrase of the title's last word and its
+                    // first.
+                    guard query.matchesWordPrefixes(inAnyOf: [title, text]) else { continue }
+                    holdsPhrase = query.holdsPhrase(title) || query.holdsPhrase(text)
+                }
+                if snippets { shown = text }
+            }
+            let moduleID: String = sharesDatabase ? row["module_id"] : modules[0].id
+            let book: Int = row["book_number"]
+            let sectionID: String = row["section_id"]
+            // A section whose link opens another row, as one of two rows a
+            // table without a key holds under one section id, is passed
+            // over: a front-matter hit opens only by its place.
+            guard let place = try Self.place(
+                frontMatterPlace(moduleID: moduleID, book: book, sectionID: sectionID), opening: row["id"], in: db
+            ) else { continue }
+            found.append((row["section_rowid"], LampModuleSearchResult(
+                id: "commentary-front-matter:" + LampCommentaryFrontMatterSection.id(
+                    moduleID: moduleID, bookNumber: book, sectionID: sectionID
+                ),
+                kind: .commentary, moduleID: moduleID, moduleName: names[moduleID] ?? moduleID,
+                title: title, subtitle: LampBibleReferenceFormatter.bookName(book),
+                snippet: standIn, holdsPhrase: holdsPhrase, place: place
+            ), shown))
+        }
+        let together = hasFTS
+            ? try rowidsHoldingPhrase(
+                found.compactMap(\.rowid), index: "commentary_front_matter_fts", query: query, in: db
+            )
+            : []
+        return found.map { item in
+            let result = item.rowid.map(together.contains) == true ? item.result.withPhrase() : item.result
+            guard let shown = item.shown else { return result }
+            return result.withSnippet(query.markedSnippet(shown, findingPhrase: result.holdsPhrase))
+        }
+    }
+
     /// The snippets of commentary results found without them, read again
-    /// from the database they were found in.
+    /// from the database they were found in: a unit's from its row, and a
+    /// front-matter section's (`commentaryFrontMatter`) from its own.
     public static func commentarySnippets(
+        for results: [LampModuleSearchResult],
+        in db: Database,
+        query: LampSearchQuery
+    ) throws -> [LampModuleSearchResult] {
+        let isFrontMatter = results.map { result -> Bool in
+            if case .commentaryFrontMatter = result.place { true } else { false }
+        }
+        guard isFrontMatter.contains(true) else { return try unitSnippets(for: results, in: db, query: query) }
+        let units = try unitSnippets(
+            for: results.indices.filter { !isFrontMatter[$0] }.map { results[$0] }, in: db, query: query
+        )
+        let sections = try frontMatterSnippets(
+            for: results.indices.filter { isFrontMatter[$0] }.map { results[$0] }, in: db, query: query
+        )
+        var unit = units.makeIterator(), section = sections.makeIterator()
+        return isFrontMatter.map { $0 ? section.next()! : unit.next()! }
+    }
+
+    /// The snippets of front-matter results found without them, each read
+    /// from its section's row, found by the module, book and section id its
+    /// `place` names.
+    private static func frontMatterSnippets(
+        for results: [LampModuleSearchResult],
+        in db: Database,
+        query: LampSearchQuery
+    ) throws -> [LampModuleSearchResult] {
+        guard !results.isEmpty else { return results }
+        let columns = try LampModuleText.columnNames(in: db, table: "commentary_front_matter")
+        guard columns.isSuperset(of: ["id", "book_number", "section_id", "order_index", "search_text"]) else { return results }
+        let scoped = columns.contains("module_id")
+        return try results.map { result in
+            guard case .commentaryFrontMatter(let moduleID, let book, let sectionID, _) = result.place else { return result }
+            // The row the hit's place was found to open: found as the
+            // resolver finds it (`sectionCondition`), by the bytes of the
+            // module and section id, the first in reading order of a row
+            // whose id holds no NUL, so a file that declares its ids
+            // `NOCASE` gives no other row's words.
+            let found = LampCommentaryReader.sectionCondition(
+                alias: "", scoped: scoped, moduleID: moduleID, bookNumber: book, sectionID: sectionID
+            )
+            guard let text = try String.fetchOne(db, sql: """
+                SELECT search_text FROM commentary_front_matter
+                WHERE \(found.sql) AND instr(id, char(0)) = 0 AND book_number IS NOT NULL
+                ORDER BY order_index
+                LIMIT 1
+                """, arguments: found.arguments) else { return result }
+            return result.withSnippet(query.markedSnippet(text, findingPhrase: result.holdsPhrase))
+        }
+    }
+
+    /// The snippets of commentary unit results found without them.
+    private static func unitSnippets(
         for results: [LampModuleSearchResult],
         in db: Database,
         query: LampSearchQuery
@@ -265,21 +535,47 @@ public enum LampModuleSearch {
         let columns = try LampModuleText.columnNames(in: db, table: "commentary_units")
         let hasSearchText = columns.contains("search_text")
         let hasFootnotesText = columns.contains("footnotes_text")
-        let byModule = columns.contains("module_id") ? " AND u.module_id = ?" : ""
+        // The row found by the bytes of its id and module, whatever collation
+        // the file declares: a file that declares its ids `NOCASE` holds
+        // `sib` and `SIB` as two units, and either would answer for both.
+        let byModule = columns.contains("module_id") ? " AND u.module_id = ? COLLATE BINARY" : ""
+        // What a link names the unit by, read with its text, where the file
+        // keeps it, as `commentary` reads it.
+        let placeColumns = ["suffix", "declared_id"]
+            .map { columns.contains($0) ? "u.\($0)" : "NULL AS \($0)" }
+            .joined(separator: ", ")
         let sql = """
-            SELECT \(commentaryTextColumns(hasSearchText: hasSearchText, hasFootnotesText: hasFootnotesText))
+            SELECT u.sv, u.ev, \(placeColumns),
+                   \(commentaryTextColumns(hasSearchText: hasSearchText, hasFootnotesText: hasFootnotesText))
             FROM commentary_units u
-            WHERE u.id = ?\(byModule)
+            WHERE u.id = ? COLLATE BINARY\(byModule)
             """
         return try results.map { result in
-            let unit = String(result.id.dropFirst("commentary:\(result.moduleID):".count))
+            let unit = unitID(of: result)
             let arguments: StatementArguments = byModule.isEmpty ? [unit] : [unit, result.moduleID]
-            guard let row = try Row.fetchOne(db, sql: sql, arguments: arguments) else { return result }
+            // A unit no longer found has no snippet to cut and no place.
+            guard let row = try Row.fetchOne(db, sql: sql, arguments: arguments) else { return result.withPlace(nil) }
             let texts = commentaryTexts(
                 of: row, hasSearchText: hasSearchText, hasFootnotesText: hasFootnotesText, query: query
             )
-            return result.withSnippet(query.markedSnippet(texts.shown, findingPhrase: result.holdsPhrase))
+            // Kept, so given its place here: the one its row names, where
+            // that place opens this row.
+            let candidate = unitPlace(
+                moduleID: result.moduleID, start: row["sv"], end: row["ev"],
+                suffix: row["suffix"], declaredID: row["declared_id"]
+            )
+            return result
+                .withSnippet(query.markedSnippet(texts.shown, findingPhrase: result.holdsPhrase))
+                .withPlace(try place(candidate, opening: unit, in: db))
         }
+    }
+
+    /// A unit hit's stored row id, from its `id`, by its bytes: dropped by
+    /// characters, a row id starting with a combining mark joined the
+    /// prefix's last character and lost it.
+    private static func unitID(of result: LampModuleSearchResult) -> String {
+        let prefix = "commentary:\(result.moduleID):"
+        return String(decoding: result.id.utf8.dropFirst(prefix.utf8.count), as: UTF8.self)
     }
 
     /// The columns a unit's text is read from: its search projection where it
@@ -1293,7 +1589,7 @@ extension LampModuleSearchResult {
             title: title, subtitle: subtitle, snippet: snippet,
             startReference: startReference, endReference: endReference,
             highlightColor: highlightColor, highlightStyle: highlightStyle, holdsPhrase: holdsPhrase, entryKey: entryKey,
-            glosses: glosses
+            glosses: glosses, place: place
         )
     }
 
@@ -1304,7 +1600,18 @@ extension LampModuleSearchResult {
             title: title, subtitle: subtitle, snippet: snippet,
             startReference: startReference, endReference: endReference,
             highlightColor: highlightColor, highlightStyle: highlightStyle, holdsPhrase: true, entryKey: entryKey,
-            glosses: glosses
+            glosses: glosses, place: place
+        )
+    }
+
+    /// The same result, opening `place`.
+    func withPlace(_ place: LampApplicationLink?) -> LampModuleSearchResult {
+        LampModuleSearchResult(
+            id: id, kind: kind, moduleID: moduleID, moduleName: moduleName,
+            title: title, subtitle: subtitle, snippet: snippet,
+            startReference: startReference, endReference: endReference,
+            highlightColor: highlightColor, highlightStyle: highlightStyle, holdsPhrase: holdsPhrase, entryKey: entryKey,
+            glosses: glosses, place: place
         )
     }
 }

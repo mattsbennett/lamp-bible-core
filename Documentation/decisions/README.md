@@ -65,11 +65,14 @@ keep what the slide draws) out of its item 8, step 1.
 0059, 0060 and 0063 come out of the writing chat links pass of 2026-11-28
 (`../WritingChatLinksPlan.md`); its first record took 0058 at the same
 moment as the slides record and was renumbered 0063.
-0029, 0062, 0068, 0073, 0079 and 0082 come out of the rich modules plan
+0029, 0062, 0068, 0073, 0074, 0079 and 0082 come out of the rich modules plan
 (`../RichModulesPlan.md`): 0029 the plan's decision, 0062 its step 4,
 commentary 2.3, 0068 its step 5, a book figure's stored content, 0073
-its step 6a, a writing import's links, 0079 the Mac book reader of its
-step 6 (M1), and 0082 the Mac commentary pane's rows (M2's first part).
+its step 6a, a writing import's links, 0074 its step 6, core's commentary
+reader, 0079 the Mac book reader of its
+step 6 (M1), 0082 the Mac commentary pane's rows (M2's first part), and
+0090 its translation track (a translation's offsets count code points, and
+its verses carry lines, heading kinds and cross-references).
 0067 comes out of the writing page text hand-off plan of 2026-11-28
 (`../PageTextHandOffPlan.md`).
 0081 (a scratch copy sits in a folder made for it) is a sync fix of
@@ -82,8 +85,10 @@ was replying in the writing.
 core's index read a figure by its parts (core 1820e7a).
 0086 (a writing chat can be sent with full access) is an owner request of
 2026-11-29, planned by Fable and revised twice after review; native steering, its release 2, follows in its own record.
-0091 to 0093 come out of the writing tabs pass of 2026-11-29 (taken as 0087
-to 0089, which origin had begun to fill)
-(`../WritingTabsPlan.md`): conflicts answered where the file is, a closed
+0087 (the Mac commentary pane draws rows in printed order, each note
+labelled) follows 0082 from the rich modules plan, by the owner's choices of
+printed order and a label on each note.
+0091 to 0093 come out of the writing tabs pass of 2026-11-29 
+(`../WritingTabsPlan.md`), taken as 0087 to 0089 while origin was filling them: conflicts answered where the file is, a closed
 tab still watched with ⌘W closing the tab in front, and a writer's delete to
 the Trash.

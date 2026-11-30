@@ -73,6 +73,47 @@ struct LampPresentationVideoRangeTests {
         }
     }
 
+    /// On a device, what is drawn is judged (record 0072, amended): a file
+    /// that isn't here plays nothing, so the words are judged on the still;
+    /// one here of another size, or of a size that can't be read, against
+    /// every grey; one of the size measured, against its range.
+    @Test func aMovingPicturesTonesOnADeviceAreWhatItDraws() {
+        let range = LampPresentationVideoRange(low: 0.2, high: 0.6, bytes: 100)
+        let folder = URL(fileURLWithPath: "/deck")
+        func tones(
+            _ block: LampPresentationBlock, here: Set<String>, size: Int64? = 100, resolves: Bool = true
+        ) -> LampPresentationMovingTones? {
+            block.movingTones(
+                locate: { resolves ? $0.assetPath.map { folder.appendingPathComponent($0) } : nil },
+                exists: { here.contains($0.lastPathComponent) },
+                size: { $0.lastPathComponent == "s.jpg" ? 7 : size }
+            )
+        }
+        let loop = LampPresentationBlock(kind: .image, assetPath: "Assets/s.jpg", video: "Assets/sea.mp4", videoRange: range)
+        let clip = LampPresentationBlock(kind: .image, assetPath: "Assets/s.jpg", clip: .init(source: "Assets/clip.mp4"), videoRange: range)
+        for (block, file) in [(loop, "sea.mp4"), (clip, "clip.mp4")] {
+            // Not here, or not found: the still alone is drawn, so judged
+            // as a still, though the still itself is here.
+            #expect(tones(block, here: ["s.jpg"]) == nil, "\(file)")
+            #expect(tones(block, here: ["s.jpg", file], resolves: false) == nil, "\(file)")
+            // Here: the range where the size is the one measured, the size
+            // of the file it plays and not of the still.
+            #expect(tones(block, here: ["s.jpg", file]) == .range(0.2...0.6), "\(file)")
+            #expect(tones(block, here: [file], size: 101) == .any, "\(file)")
+            #expect(tones(block, here: [file], size: nil) == .any, "\(file)")
+        }
+        // No range: every grey where the file is here, the still where not.
+        var unranged = loop
+        unranged.videoRange = nil
+        #expect(tones(unranged, here: ["sea.mp4"]) == .any)
+        #expect(tones(unranged, here: []) == nil)
+        // A streamed clip plays without a file: every grey, as before.
+        let streamed = LampPresentationBlock(kind: .image, assetPath: "Assets/s.jpg", clip: .init(source: "https://youtu.be/dQw4w9WgXcQ"), videoRange: range)
+        #expect(tones(streamed, here: []) == .any)
+        // A still is a still.
+        #expect(tones(LampPresentationBlock(kind: .image, assetPath: "Assets/s.jpg"), here: ["s.jpg"]) == nil)
+    }
+
     @Test func theValidatorWarnsOfARangeItCantUse() throws {
         func said(_ block: LampPresentationBlock) -> [LampPresentationDeckIssue] {
             LampPresentationDeckValidator.validate(LampPresentationDeck(title: "D", slides: [

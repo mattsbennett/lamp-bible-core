@@ -34,6 +34,55 @@ struct LampSyncReferencedMediaTests {
         #expect(try Data(contentsOf: first.localURL) == Data("first body".utf8))
     }
 
+    /// A folder where a picture goes is not the picture: it is left as it
+    /// is, nothing is asked of the server for it, the phase says why it is
+    /// not complete, and the other files still arrive.
+    @Test func aFolderWhereAFileGoesIsReportedAndLeftAlone() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lamp-media-folder-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let blocked = LampSyncReferencedMedia.Item(remotePath: "CommentaryMedia/c/plate.jpg", localURL: root.appendingPathComponent("plate.jpg"))
+        let other = LampSyncReferencedMedia.Item(remotePath: "CommentaryMedia/c/map.jpg", localURL: root.appendingPathComponent("map.jpg"))
+        try FileManager.default.createDirectory(at: blocked.localURL, withIntermediateDirectories: false)
+        try Data("kept".utf8).write(to: blocked.localURL.appendingPathComponent("inside"))
+        var asked: [String] = []
+
+        await #expect(throws: LampSyncReferencedMedia.DownloadError.placeIsAFolder("CommentaryMedia/c/plate.jpg")) {
+            try await LampSyncReferencedMedia.downloadMissing([blocked, other]) { path in
+                asked.append(path)
+                return Data("a picture".utf8)
+            }
+        }
+
+        #expect(asked == ["CommentaryMedia/c/map.jpg"])
+        #expect(try Data(contentsOf: other.localURL) == Data("a picture".utf8))
+        #expect(try Data(contentsOf: blocked.localURL.appendingPathComponent("inside")) == Data("kept".utf8))
+        #expect(LampSyncReferencedMedia.DownloadError.placeIsAFolder("x").localizedDescription.contains("folder"))
+    }
+
+    /// A folder in the way of one picture and a failed read of another: the
+    /// read is what the phase reports, so a caller that waits on a folder
+    /// as "not there yet" does not take the failed read for that too.
+    @Test func aFailedReadIsReportedOverAFolderInTheWay() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lamp-media-folder-read-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let blocked = LampSyncReferencedMedia.Item(remotePath: "CommentaryMedia/c/a.jpg", localURL: root.appendingPathComponent("a.jpg"))
+        let unread = LampSyncReferencedMedia.Item(remotePath: "CommentaryMedia/c/b.jpg", localURL: root.appendingPathComponent("b.jpg"))
+        try FileManager.default.createDirectory(at: blocked.localURL, withIntermediateDirectories: false)
+
+        await #expect(throws: TransferFailure.unavailable) {
+            try await LampSyncReferencedMedia.downloadMissing([blocked, unread]) { _ in
+                throw TransferFailure.unavailable
+            }
+        }
+        await #expect(throws: LampSyncReferencedMedia.DownloadError.placeIsAFolder("CommentaryMedia/c/a.jpg")) {
+            try await LampSyncReferencedMedia.downloadMissing([blocked, unread]) { _ in Data("b".utf8) }
+        }
+    }
+
     @Test func failedUploadKeepsBatchIncompleteAfterLaterFilePublishes() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("lamp-media-upload-\(UUID().uuidString)", isDirectory: true)

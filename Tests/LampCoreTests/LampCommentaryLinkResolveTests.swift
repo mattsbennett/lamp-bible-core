@@ -281,6 +281,78 @@ extension LampApplicationLinkTests {
         }
     }
 
+    /// Each row a link of the matrix opens, and each row holding its
+    /// anchor, carries its unit's passage as stored, so a reader opens it
+    /// without reading a page; a front-matter row carries none.
+    @Test func aLinkedRowCarriesItsUnitsPassage() throws {
+        let fixture = try Volumes.Fixture()
+        let queue = try fixture.database(try Volumes.richExample())
+        try queue.read { (db: Database) throws in
+            func stored(_ row: LampCommentaryReader.LinkedRow) throws -> [Int?] {
+                let found = try #require(try Row.fetchOne(db, sql: "SELECT sv, ev FROM commentary_units WHERE id = ? COLLATE BINARY", arguments: [row.id]))
+                return [found["sv"], found["ev"]]
+            }
+            var units = 0, below = 0, front = 0
+            for (fields, _) in Volumes.matrix {
+                let link = try #require(try Volumes.links(fields, module: Volumes.rich).url)
+                switch try LampCommentaryReader.resolve(link, in: db) {
+                case let .unit(row, block)?:
+                    #expect([row.startReference, row.endReference] == (try stored(row)), "\(fields)")
+                    units += 1
+                    if let block, LampExactID(block.row.id) != LampExactID(row.id) {
+                        #expect([block.row.startReference, block.row.endReference] == (try stored(block.row)), "\(fields)")
+                        below += 1
+                    }
+                case let .frontMatter(row, block)?:
+                    #expect(row.startReference == nil && row.endReference == nil, "\(fields)")
+                    #expect(block.map { $0.row.startReference == nil && $0.row.endReference == nil } ?? true, "\(fields)")
+                    front += 1
+                default:
+                    continue
+                }
+            }
+            #expect(units > 5 && below > 0 && front > 2, "\(units) \(below) \(front)")
+            // As stored: the prologue on 1:1–2:25, the first sign below it on
+            // 2:1–11, the verse note on 1:1 with no end.
+            guard case let .unit(prologue, sign?)? = try LampCommentaryReader.resolve(
+                .commentaryPassage(moduleID: Volumes.rich, reference: 43_001_001, endReference: nil, suffix: nil, unit: "prologue", anchor: "first-sign"), in: db
+            ) else {
+                Issue.record("no prologue")
+                return
+            }
+            #expect(prologue.startReference == 43_001_001 && prologue.endReference == 43_002_025)
+            #expect(sign.row.startReference == 43_002_001 && sign.row.endReference == 43_002_011)
+            guard case let .unit(verse, nil)? = try LampCommentaryReader.resolve(
+                .commentaryPassage(moduleID: Volumes.rich, reference: 43_001_001, endReference: nil, suffix: nil, unit: nil, anchor: nil), in: db
+            ) else {
+                Issue.record("no verse")
+                return
+            }
+            #expect(verse.startReference == 43_001_001 && verse.endReference == nil)
+        }
+    }
+
+    /// A passage that is not a whole verse is none: a REAL `ev` is not
+    /// truncated to the verse before it, and a whole REAL is that verse.
+    @Test func aFractionalPassageIsNone() throws {
+        let fixture = try Volumes.Fixture()
+        let queue = try fixture.database(try Volumes.richExample())
+        try queue.write { db in
+            try db.execute(sql: "UPDATE commentary_units SET ev = 43002025.5 WHERE sv = 43001001 AND ev = 43002025")
+            try db.execute(sql: "UPDATE commentary_units SET sv = CAST(43002001 AS REAL), ev = 43002011.5 WHERE sv = 43002001 AND ev = 43002011")
+        }
+        try queue.read { (db: Database) throws in
+            guard case let .unit(prologue, sign?)? = try LampCommentaryReader.resolve(
+                .commentaryPassage(moduleID: Volumes.rich, reference: 43_001_001, endReference: nil, suffix: nil, unit: "prologue", anchor: "first-sign"), in: db
+            ) else {
+                Issue.record("no prologue")
+                return
+            }
+            #expect(prologue.startReference == 43_001_001 && prologue.endReference == nil, "\(prologue)")
+            #expect(sign.row.startReference == 43_002_001 && sign.row.endReference == nil, "\(sign.row)")
+        }
+    }
+
     /// A verse note before a pericope before a section on one passage, and
     /// a chapter's introduction after them all; a unit named opens itself
     /// whatever else is there.

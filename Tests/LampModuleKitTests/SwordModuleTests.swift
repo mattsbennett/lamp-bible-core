@@ -261,7 +261,7 @@ struct SwordModuleTests {
 
 /// A SWORD module written to a temporary folder: a conf in `mods.d` and its
 /// verses under the conf's DataPath, compressed and enciphered as SWORD does.
-private struct SwordFixture {
+struct SwordFixture {
     enum Driver { case zText, zText4, rawText, rawText4 }
 
     let root: URL

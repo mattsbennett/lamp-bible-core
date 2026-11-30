@@ -15,7 +15,9 @@ on readability's surface (record 0071), judges the words against the range
 `contrast(of:in:…)` taking `tones`, the canvas's `movingTones`; held by
 `LampPresentationMovingTonesTests` and the ranged video rows and loop tests
 of `LampSlideSurfaceAgreementTests`). Planned by Fable
-(`../SlideCompositionPlan.md`, item 6).
+(`../SlideCompositionPlan.md`, item 6). Amended 2026-11-29, the deck
+owner's ruling: a video whose file isn't on the device is judged as the
+still it shows (**What follows**, "Judged as drawn").
 
 ## Context
 
@@ -94,6 +96,17 @@ shows, measured, and the size of the file measured.**
   greys measured. The canvas asks `movingTones(fileBytes:)` with the size of
   the file it plays, found as the picture's own file is, so a stale `bytes`
   is judged against every grey; the treatment cache's key carries the tones.
+- **Judged as drawn** (amended 2026-11-29). A video whose file isn't on
+  the device plays nothing, and the canvas draws the still, so the words
+  are judged on the still, as any picture's, and its range is set aside
+  with the file (`movingTones(locate:exists:size:)`, found as
+  `LampPresentationSlide.playback` finds it, a file clip's alike). Before,
+  a missing file read as one of unknown size, every grey: a phone without
+  a deck's large video laid a cream plate at 0.68 under dark ink over a
+  still that never rises past luminance 0.08, where the Mac, with the
+  file, drew light ink uncovered. A file that is there but of another
+  size, or whose size can't be read, is still every grey; a streamed clip,
+  which plays without a file, too.
 - **Snapped outward to Lamp's eighteen steps.** `greys(in:)` judges the
   steps from the one at or below `low` to the one at or above `high`, not
   `low` and `high` themselves: a narrower range then only ever drops a grey

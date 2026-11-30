@@ -126,11 +126,34 @@ extension LampPresentationBlock {
 
     /// As `movingTones`, with the range counting only where `fileBytes`, the
     /// size of the file it plays now, is the size measured. Unknown is not
-    /// the same.
+    /// the same. For a file that is here: where it may not be,
+    /// `movingTones(locate:exists:size:)`.
     public func movingTones(fileBytes: Int64?) -> LampPresentationMovingTones? {
         guard let tones = movingTones else { return nil }
         guard case .range = tones, let fileBytes, let measured = videoRange?.bytes, fileBytes == measured
         else { return .any }
         return tones
+    }
+
+    /// What this picture may show behind the words where it is drawn, its
+    /// files found by `locate` and `exists` as a slide's playback finds them
+    /// (`LampPresentationSlide.playback`): handed this block with the file
+    /// it plays as its `assetPath`. Where that file is not here, nothing
+    /// plays and only the still is drawn, so nil, as for a still (record
+    /// 0072, amended). Where it is, as `movingTones(fileBytes:)` with the
+    /// size `size` reads: a size that can't be read, nil, is every grey. A
+    /// picture that plays no file, a streamed clip among them, is
+    /// `movingTones`.
+    public func movingTones(
+        locate: (LampPresentationBlock) -> URL?,
+        exists: (URL) -> Bool,
+        size: (URL) -> Int64?
+    ) -> LampPresentationMovingTones? {
+        guard let tones = movingTones else { return nil }
+        guard let path = movingFile else { return tones }
+        var asMovie = self
+        asMovie.assetPath = path
+        guard let url = locate(asMovie), exists(url) else { return nil }
+        return movingTones(fileBytes: size(url))
     }
 }

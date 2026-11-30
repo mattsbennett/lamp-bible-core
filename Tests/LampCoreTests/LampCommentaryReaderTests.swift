@@ -274,6 +274,8 @@ struct LampCommentaryReaderTests {
         #expect(unit("verse", 41_001_005, nil, suffix: "b").verseLabel == "v. 5b")
         #expect(unit("verse", 41_001_005, nil, title: "Baptism").verseLabel == "Baptism")
         #expect(unit("verse", 41_001_005, nil, title: "").verseLabel == "v. 5")
+        #expect(unit("verse", 41_001_005, nil, title: " \n\t").verseLabel == "v. 5")
+        #expect(unit("verse", 41_001_005, nil, title: "\u{3000}").verseLabel == "v. 5")
         #expect(unit("verse", 13_021_001, 13_022_001).verseLabel == "vv. 21:1\u{2013}22:1")
         #expect(unit("verse", 13_021_030, 13_022_001, suffix: "b").verseLabel == "vv. 21:30b\u{2013}22:1")
         // An untitled pericope or section is labelled by its verses too.

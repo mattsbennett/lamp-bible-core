@@ -141,6 +141,10 @@ public struct LampVerse: Identifiable, Equatable, Sendable {
     public let annotations: [LampVerseAnnotation]
     public let hasFootnotes: Bool
     public let poetry: LampVersePoetry?
+    /// Whether the verse has a cross-reference a reader can draw: one with
+    /// refs or text, at an offset in its text. `LampLibrary.chapterApparatus`
+    /// reads them.
+    public let hasCrossReferences: Bool
 
     public init(
         id: Int,
@@ -149,7 +153,8 @@ public struct LampVerse: Identifiable, Equatable, Sendable {
         beginsParagraph: Bool,
         annotations: [LampVerseAnnotation] = [],
         hasFootnotes: Bool = false,
-        poetry: LampVersePoetry? = nil
+        poetry: LampVersePoetry? = nil,
+        hasCrossReferences: Bool = false
     ) {
         self.id = id
         self.number = number
@@ -158,6 +163,7 @@ public struct LampVerse: Identifiable, Equatable, Sendable {
         self.annotations = annotations
         self.hasFootnotes = hasFootnotes
         self.poetry = poetry
+        self.hasCrossReferences = hasCrossReferences
     }
 }
 
@@ -174,14 +180,24 @@ public struct LampVersePoetry: Equatable, Sendable {
 public struct LampHeading: Identifiable, Equatable, Sendable {
     public let id: Int
     public let beforeVerse: Int
+    /// Still what orders headings before one verse, whatever their kinds.
     public let level: Int
     public let text: String
+    /// The kind as stored, kept as written: a kind a later Lamp adds is
+    /// here though `kind` reads it as a section. Nil for a section, and in
+    /// a translation written before kinds.
+    public let rawKind: String?
 
-    public init(id: Int, beforeVerse: Int, level: Int, text: String) {
+    /// What the heading is. None, and a kind this build does not know, read
+    /// as a section.
+    public var kind: LampHeadingKind { LampHeadingKind(stored: rawKind) }
+
+    public init(id: Int, beforeVerse: Int, level: Int, text: String, rawKind: String? = nil) {
         self.id = id
         self.beforeVerse = beforeVerse
         self.level = level
         self.text = text
+        self.rawKind = rawKind
     }
 }
 
@@ -366,6 +382,14 @@ public struct LampModuleSearchResult: Identifiable, Equatable, Sendable {
     /// it goes by in the search's language, which the merge ranks as names
     /// (`LampModuleSearch.glossNames`). Empty for everything else.
     public let glosses: [String]
+    /// The place the result opens, as a link names it: a commentary unit by
+    /// its passage, with its suffix and declared id where it has them, or a
+    /// commentary's front-matter section by its book and section id. Nil for
+    /// every other kind, and for a unit no link can name, such as one whose
+    /// passage has no chapter, or whose link opens another row
+    /// (`LampCommentaryReader.resolve`), as a chapter's introduction that
+    /// shares its passage with a note on the first verse.
+    public let place: LampApplicationLink?
 
     public init(
         id: String,
@@ -381,7 +405,8 @@ public struct LampModuleSearchResult: Identifiable, Equatable, Sendable {
         highlightStyle: LampHighlightStyle? = nil,
         holdsPhrase: Bool = false,
         entryKey: String? = nil,
-        glosses: [String] = []
+        glosses: [String] = [],
+        place: LampApplicationLink? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -397,6 +422,7 @@ public struct LampModuleSearchResult: Identifiable, Equatable, Sendable {
         self.holdsPhrase = holdsPhrase
         self.entryKey = entryKey
         self.glosses = glosses
+        self.place = place
     }
 
     public var referenceDescription: String? {
@@ -480,25 +506,124 @@ public struct LampVerseFootnoteReference: Identifiable, Equatable, Sendable {
     }
 }
 
+/// One passage a translation's cross-reference names, in that translation's
+/// own numbering. A reader opens it in that translation, unmapped (0074's
+/// link rule): mapping it from English would move it a second time.
+public struct LampTranslationPassage: Identifiable, Equatable, Hashable, Sendable {
+    public var id: String { "\(translationID):\(startReference):\(endReference ?? startReference)" }
+
+    /// The translation whose numbering the passage is in.
+    public let translationID: String
+    public let startReference: Int
+    /// Nil for a single verse.
+    public let endReference: Int?
+
+    public init(translationID: String, startReference: Int, endReference: Int? = nil) {
+        self.translationID = translationID
+        self.startReference = startReference
+        self.endReference = endReference == startReference ? nil : endReference
+    }
+
+    /// The link that opens it: a verse link naming its translation.
+    public var link: LampApplicationLink {
+        .verse(reference: startReference, endReference: endReference, translationID: translationID)
+    }
+
+    public var displayDescription: String {
+        LampBibleReferenceFormatter.describeRange(from: startReference, to: endReference ?? startReference)
+    }
+}
+
+/// A cross-reference printed in a translation's verse
+/// (`LampVerseCrossReferences`): its letter, where it stands, the passages
+/// it names and the entry as printed.
+public struct LampVerseCrossReference: Equatable, Sendable {
+    /// The printed letter, where the translation gives one.
+    public let label: String?
+    /// Where the marker stands, in code points into the verse's text. At
+    /// one offset a footnote marker comes before it.
+    public let offset: Int
+    /// The passages it names, each with the translation's id. Empty where
+    /// only the printed text is kept.
+    public let references: [LampTranslationPassage]
+    /// The entry as printed, where the translation gives it.
+    public let text: String?
+
+    public init(label: String? = nil, offset: Int, references: [LampTranslationPassage], text: String? = nil) {
+        self.label = label
+        self.offset = offset
+        self.references = references
+        self.text = text
+    }
+}
+
+/// What a translation prints beside one verse's text: its footnotes, where
+/// their markers stand, and its cross-references. What
+/// `LampLibrary.chapterApparatus` reads for each verse of a chapter that
+/// has any, and what `LampVerseStudyData` holds of one verse.
+public struct LampVerseApparatus: Equatable, Sendable {
+    public let translationID: String
+    public let reference: Int
+    public let footnotes: [LampVerseFootnote]
+    public let footnoteReferences: [LampVerseFootnoteReference]
+    /// In the order stored.
+    public let crossReferences: [LampVerseCrossReference]
+
+    public init(
+        translationID: String,
+        reference: Int,
+        footnotes: [LampVerseFootnote],
+        footnoteReferences: [LampVerseFootnoteReference],
+        crossReferences: [LampVerseCrossReference]
+    ) {
+        self.translationID = translationID
+        self.reference = reference
+        self.footnotes = footnotes
+        self.footnoteReferences = footnoteReferences
+        self.crossReferences = crossReferences
+    }
+
+    /// Whether there is anything to draw.
+    public var isEmpty: Bool {
+        footnotes.isEmpty && footnoteReferences.isEmpty && crossReferences.isEmpty
+    }
+}
+
 public struct LampVerseStudyData: Equatable, Sendable {
     public let translationID: String
     public let reference: Int
     public let annotations: [LampVerseAnnotation]
     public let footnotes: [LampVerseFootnote]
     public let footnoteReferences: [LampVerseFootnoteReference]
+    /// In the order stored.
+    public let crossReferences: [LampVerseCrossReference]
 
     public init(
         translationID: String,
         reference: Int,
         annotations: [LampVerseAnnotation],
         footnotes: [LampVerseFootnote],
-        footnoteReferences: [LampVerseFootnoteReference]
+        footnoteReferences: [LampVerseFootnoteReference],
+        crossReferences: [LampVerseCrossReference] = []
     ) {
         self.translationID = translationID
         self.reference = reference
         self.annotations = annotations
         self.footnotes = footnotes
         self.footnoteReferences = footnoteReferences
+        self.crossReferences = crossReferences
+    }
+
+    /// Its footnotes and cross-references, as `LampLibrary.chapterApparatus`
+    /// reads them for a whole chapter.
+    public var apparatus: LampVerseApparatus {
+        LampVerseApparatus(
+            translationID: translationID,
+            reference: reference,
+            footnotes: footnotes,
+            footnoteReferences: footnoteReferences,
+            crossReferences: crossReferences
+        )
     }
 
     public var lexicalAnnotations: [LampVerseAnnotation] {
@@ -747,10 +872,10 @@ public struct LampCommentaryUnit: Identifiable, Equatable, Sendable {
     }
 
     /// The line a commentary panel draws at the head of the unit's row:
-    /// its title where it has one, otherwise its verses, whatever kind of
-    /// unit it is, `v. 5` or `vv. 5–7`, or `vv. 21:1–22:1` across a
-    /// chapter, a suffix after the first verse. Both readers label a row
-    /// this way.
+    /// its title where it has one (a blank one is none), otherwise its
+    /// verses, whatever kind of unit it is, `v. 5` or `vv. 5–7`, or
+    /// `vv. 21:1–22:1` across a chapter, a suffix after the first verse.
+    /// Both readers label a row this way.
     public var verseLabel: String? {
         Self.verseLabel(
             title: title, unitType: unitType, startReference: startReference,
@@ -764,7 +889,8 @@ public struct LampCommentaryUnit: Identifiable, Equatable, Sendable {
     public static func verseLabel(
         title: String?, unitType: String, startReference: Int, endReference: Int?, suffix: String?
     ) -> String? {
-        if let title, !title.isEmpty { return title }
+        // A title of only spaces or line breaks shows nothing: it is none.
+        if let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return title }
         let start = startReference % 1000
         let suffix = suffix ?? ""
         guard let endReference, endReference != startReference else { return "v. \(start)\(suffix)" }

@@ -60,7 +60,7 @@ Module (one file per translation)
             └── Chapter
                 ├── chapter         # Chapter number
                 ├── headings[]      # Section headings
-                │   └── { text, beforeVerse, level }
+                │   └── { text, beforeVerse, level, kind? }
                 └── verses[]
                     └── Verse
                         ├── v           # Verse number
@@ -68,7 +68,8 @@ Module (one file per translation)
                         ├── content     # Text with annotations
                         ├── footnotes[] # Verse footnotes
                         ├── paragraph   # Paragraph start marker
-                        └── poetry      # Poetry formatting
+                        ├── poetry      # Poetry formatting
+                        └── crossReferences[] # { label?, offset, refs: [{ sv, ev? }], text? }
 ```
 
 ### Verse Content
@@ -122,12 +123,54 @@ Headings are stored separately from verse text and reference which verse they pr
 {
   "chapter": 1,
   "headings": [
-    { "text": "Psalms 1–41", "beforeVerse": 1, "level": 1 },
+    { "text": "Psalms 1–41", "beforeVerse": 1, "level": 1, "kind": "division" },
     { "text": "The Two Paths", "beforeVerse": 1, "level": 2 }
   ],
   "verses": [...]
 }
 ```
+
+A heading's `kind` says what it is; without one it is a section. `level` still orders the headings before one verse.
+
+| Kind | What it is |
+|------|------------|
+| `section` | A translators' section heading. The default. |
+| `division` | A major division of a book, such as a book of the Psalms. |
+| `superscription` | A psalm's title, only where the source gives titles as headings. A title given as verse text stays verse 0. |
+| `acrostic` | An acrostic letter, as over each stanza of Psalm 119. |
+| `speaker` | Who speaks, as in the Song of Songs. |
+| `note` | An editors' textual note set as a heading. |
+
+- A `kind` that is not a string is an error. One a reader does not know is a warning, and it is drawn as a section.
+- Compiled, it is `headings.kind`, NULL for a section, so a translation of sections alone writes the rows it did before kinds. A translation compiled before kinds has no such column, and every heading in it is a section.
+- Core reads it as `LampHeading.kind`, a `LampHeadingKind`, and keeps the stored name as `rawKind`.
+
+### Cross-References
+
+A verse's `crossReferences` are the cross-references printed in it, in the order stored:
+
+```json
+{
+  "v": 3,
+  "ref": 43001003,
+  "content": { "text": "All things were made through him." },
+  "crossReferences": [
+    { "label": "a", "offset": 32, "refs": [{ "sv": 1001001 }, { "sv": 58001002, "ev": 58001003 }], "text": "Gen. 1:1; Heb. 1:2-3" }
+  ]
+}
+```
+
+| Field | What it is |
+|-------|------------|
+| `offset` | Where the marker stands, in code points into `content.text`, from 0 to its length. At one offset a footnote marker comes before a cross-reference. |
+| `refs` | The passages it names, `{ sv, ev? }`, in the translation's own numbering. `ev` is given only where it differs from `sv`. Empty where only the printed text is kept. |
+| `label` | The printed letter. Optional. |
+| `text` | The entry as printed. Optional. |
+
+- An error: an offset that is not a whole number from 0 to the text's length; `refs` missing, or holding an `sv` or `ev` that is not a verse reference in a book from 1 to 66 with a chapter, or an `ev` before its `sv`; a `label` or `text` that is not a string.
+- A warning: an entry with neither refs nor text, which a reader passes over, and an offset inside a character, which is drawn at that character's end. A key a reader does not know is passed over.
+- Compiled, they are `verses.cross_references_json`, NULL for a verse with none, so a translation without them writes the rows it did before. A translation compiled before them has no such column, and reads as having none. Search indexes the verse's text alone, never a cross-reference.
+- Core says whether a verse has any as `LampVerse.hasCrossReferences`, and reads them as `LampVerseCrossReference`: for one verse in `verseStudyData`, and for a chapter, with its footnotes, in `chapterApparatus`. Each passage is a `LampTranslationPassage` carrying the translation's id, whose `link` opens it in that translation unmapped.
 
 ### Translation ID Conventions
 
@@ -469,6 +512,14 @@ A 2.3 volume (`meta.schemaVersion: "2.3"`) is read whole: a field nothing reads 
 **In a series.** `lamp-module build-series` installs each volume under the series' id and names, so a volume's `meta.id`, `name`, `seriesAbbrev` and `seriesFull` give way to the series'. A series keeps no volume's own `meta.description`, so a 2.3 volume that gives one is refused there.
 
 Compiled, a 2.3 volume's units carry `blocks_json` and `declared_id`, its book `media_json`, and its front matter `commentary_front_matter` with its own search index.
+
+**How a compiled volume is read.** Both apps and the agent read a commentary through core's reader (`LampCommentaryReader`), from a volume's file, a series file or a database holding several modules, every read scoped to the module asked for. A file built before 2.3 reads as having no blocks, front matter or media.
+- **A unit's body.** Its blocks take the place of the column their older reader's copy is in, a section's `introduction_json` and any other unit's `commentary_json`, and every other text column is drawn as stored. Where none of the blocks draws anything (`blocks_json` malformed, blocks a reader cannot decode or of a kind it does not know with no content, one empty paragraph), that column's copy is drawn instead.
+- **Notes.** A unit's notes are its row's `footnotes_json`, each read on its own, so one a reader cannot decode is left out and the rest kept. Their markers are numbered from 1 in the order the row stores them; an id given twice keeps its first number. A footnote span names its note by `data.footnoteId`, or by its own `id` where the data names none.
+- **Front matter.** Each book's sections are read in reading order, each naming the section it sits under by that section's `id`, and one section with its blocks, read as a book section's are. Search finds front matter only where the search asks for it, a quoted phrase within a section's title or its text, not across the two. A commentary hit, of a unit or a section, carries the link that opens it, given only where that link opens the row the hit was found in.
+- **Media.** Each volume's `media_json`; across a series, each media `id` once. The files are found on the device, under their plain names, in the folders the app keeps for that commentary (on a Mac, `Media/Commentaries/<module>/`).
+- **Links.** A target with `unit` opens the unit at `sv` that declares that id, at its `ev` where one is given. Without `unit`, it opens the unit on exactly that passage and suffix: a verse note, then a pericope, then a section, a chapter's introduction last. Where nothing matches, the passage opens in the reader, mapped into the reading translation's numbering: a verse that translation lacks opens nothing, a range keeps its end only where it is one run there, and a psalm's title (verse 0) opens verse 1 where the translation keeps no verse-0 row. A front-matter target opens its section by `{ book, section }`, or nothing where the volume has no such section. An `anchor` names a block, or a figure's child, among the blocks a reader draws of the row found, and then of the rows below it, in order.
+- **Ids** (a unit's declared id, a section's, a block's, the module's) are compared byte for byte, as they are stored: a composed and a decomposed accent are two ids. A link whose module, unit, section or suffix holds a NUL opens nothing.
 
 ---
 
@@ -1370,6 +1421,7 @@ travel by their own sync path:
 - **Books**: `BookMedia/<module>/<path>`, landing in the app's `Media/Books/<module>/`.
 - **Devotionals**: `DevotionalMedia/<module>/<writing>/<file>`.
 - **Notes**: `NoteMedia/<module>/<verse>/<file>`.
+- **Commentaries** (2.3): each file under its plain name in the commentary's own folder, `Media/Commentaries/<module>/` in a Mac library. They have no sync path yet.
 
 In the compiled database, devotional content and notes link a file as `![caption](media/<id>)`,
 and the matching entries are in `devotional_entries.media_json` and `note_entries.media_json`.

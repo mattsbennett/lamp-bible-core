@@ -19,6 +19,40 @@ struct LampSyncFolderLibraryTests {
         #expect(LampSyncFolderLayout.remoteModuleID(of: "WritingMedia/m/w/a.png") == "m")
     }
 
+    /// A commentary's picture is one plain name in its module's folder, a
+    /// series' volumes sharing it. Media as a book's is: never listed,
+    /// never deleted as a file, its digest kept against the file.
+    @Test func aCommentarysPictureIsOnePlainNameInItsModulesFolder() throws {
+        let path = "CommentaryMedia/study/plate-1.jpg"
+        #expect(LampSyncFolderLayout.kind(of: path) == .commentaryMedia)
+        #expect(try LampSyncFolderLayout.commentaryMediaPath(moduleID: "study", filename: "plate-1.jpg") == path)
+        #expect(LampSyncFolderLayout.remoteModuleID(of: path) == "study")
+        let kind = LampSyncFileKind.commentaryMedia
+        #expect(kind.isMedia && !kind.isListed && kind.keepsDigestAgainstIdentity && !kind.isTakenInTogether)
+        #expect(LampSyncLocalDeletion.target(of: path) == .unsupported)
+        for other in [
+            "CommentaryMedia/study", "CommentaryMedia/study/maps/plate-1.jpg",
+            "CommentaryMedia/study/Plate 1.jpg", "CommentaryMedia/study/plate%201.jpg",
+            "CommentaryMedia/study/pla\u{0301}te.jpg", "CommentaryMedia/study/.plate.jpg",
+            "CommentaryMedia/.study/plate.jpg",
+            // The module's part is one plain ASCII name too.
+            "CommentaryMedia/Caf\u{e9}/plate.jpg", "CommentaryMedia/Cafe\u{301}/plate.jpg",
+            "CommentaryMedia/NIC_1 Cor/plate.jpg", "CommentaryMedia/study:notes/plate.jpg",
+        ] {
+            #expect(LampSyncFolderLayout.kind(of: other) == nil, "\(other)")
+            #expect(LampSyncFolderLayout.remoteModuleID(of: other) == nil, "\(other)")
+        }
+        #expect(throws: LampSyncFolderLayout.PathError.self) {
+            try LampSyncFolderLayout.commentaryMediaPath(moduleID: "study", filename: "maps/plate-1.jpg")
+        }
+        #expect(throws: LampSyncFolderLayout.PathError.self) {
+            try LampSyncFolderLayout.commentaryMediaPath(moduleID: "Caf\u{e9}", filename: "plate-1.jpg")
+        }
+        for id in ["ESVSB", "NIC", "TSKe", "XRef", "nic_rebuild-2.1"] {
+            #expect(LampSyncFolderLayout.kind(of: "CommentaryMedia/\(id)/plate.jpg") == .commentaryMedia, "\(id)")
+        }
+    }
+
     /// Placeholders, legacy formats, the bundle and anything unsafe are
     /// outside the library, so a listing can never adopt them.
     @Test func whatIsOutsideTheLayoutIsNothing() {

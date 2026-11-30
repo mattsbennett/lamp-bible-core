@@ -2,8 +2,9 @@
 
 Status: **Proposed; the schema signed off by the owner on 2026-11-26.**
 Revised once (below) for the owner's decisions and the converter's
-measurements. Steps 1 to 5 of the commentary track's order of work are in the
-code (step 5 and 6a on 2026-11-28); 6, 7 and 8 are under way.
+measurements. Steps 1 to 6 of the commentary track's order of work are in the
+code (step 5 and 6a on 2026-11-28, step 6 on 2026-11-29); 7 and 8 are under
+way.
 Planned 2026-11-26 (Fable), every load-bearing claim checked
 against the code before this was written (see "Verified").
 
@@ -109,6 +110,11 @@ target inside a book module with only `section` is a book section.
   `data.target`: an old reader opens the passage, a new one opens the note.
 - URLs: `lampbible://commentary?module=&sv=[&ev=][&suffix=][&unit=][&anchor=]` (new);
   `lampbible://book?module=&section=[&anchor=]` (one new parameter).
+- A verse link's numbering (settled in step 6, 0074): a link that names a
+  translation (`?translation=X`) gives its reference in X's own numbering
+  and opens in X unmapped; one that names none, as a commentary passage
+  names none, is in English numbering and opens through
+  `LampVersification.readerOpens` in the reading translation.
 
 ## Commentary 2.3
 
@@ -159,8 +165,10 @@ target inside a book module with only `section` is a book section.
   compilation refuses two volumes naming one `filename` for different
   media, or one media `id` for different files, rather than let
   upload-only-where-absent keep whichever came first (found by Codex).
-- Mac: `Media/Commentaries/<module>/`, a reserved name.
+- Mac: `Media/Commentaries/<module>/`, a reserved name (built in step 6).
 - Phone: its session chooses; today's cache is one folder per ID across kinds.
+  Since settled for step 7: `CommentaryMediaCache/<module>/`, beside that
+  cache (see step 7).
 - No web addresses: an `http(s)` filename is refused, so reading a personal
   module fetches nothing.
 - A personal module is listed `restricted` in the modules repo's
@@ -347,6 +355,8 @@ commentary).
 - `CommentaryMedia` refuses an ID another kind holds, as book media does; the
   phone takes an item list from `media_json` in `LampSyncReferencedMedia`'s
   form, with the same safe-path check, into `ModuleMediaCache/<module>/`.
+  (Changed for step 7: into `CommentaryMediaCache/<module>/`, a folder only
+  commentaries use; see step 7.)
 
 **From the converter's run of today's tools.** Today's inspector calls a
 commentary declaring `schemaVersion` 2.3 valid, and today's compiler ignores
@@ -832,9 +842,75 @@ and a search for a chart's words finds it in both modules.
    wrong, for the core rule to get right (found by Codex on the Mac): the
    fallback to verse 1 only where the translation has no verse-0 row (ESV
    keeps a psalm's title as one, which the fallback skips); and the
-   passage mapped to the active translation's numbering through
-   `LampVersification.opens` (with Brenton selected, a note on Psalm 51:1
-   opens Brenton's 51:1, not its 50:3).
+   passage mapped to the active translation's numbering: with Brenton
+   selected, a note on the English Psalm 51:1 opens Brenton's 50:3, which is
+   the original's 51:3, after the two verses of its title. Both copies
+   opened Brenton's 51:1, the English 52:0, another psalm.
+   **Step 6 is done** (2026-11-29), its record 0074, planned by Fable in
+   seven commits and built in this order: 6.3 aaa3d77, a footnote span's
+   `id` read as its note; 6.2 9c8d06b, a stored unit's parts, and its
+   LampCore half e058c39, a unit drawn from its row; 6.5 7861651, a
+   commentary's pictures found on the device; 6.1 37d7d5f, a page read once
+   with its ancestors, and the shared outline; 6.4 9d6c8e1, front matter
+   and media read; 6.7a e194675 and d501347, a passage opened in the
+   reading translation; 6.7b 8dae4ad, a link resolved to one row and its
+   anchor, ids compared by bytes; 6.6 6873188, front-matter search where
+   asked, and a hit's `place`. With them: 1820e7a (a book's section index
+   reads a figure by its parts, and its citations from the resolver's own
+   output), 5216ea7 (the library's
+   front-matter and media reads, and a unit's `footnoteNumbers`), ea6a8a8
+   and 07a4201 (`verseLabel`), 26e13b5 (one rule for whether a block
+   draws, `LampBookDrawnText.draws(_:)`), 3711bc7 (every untitled row
+   labelled by its verses, and `LampLibrary.resolveCommentaryLink`),
+   789cf12 and 7daa065 (a resolved row's passage, read exactly), afe4d5b
+   (a blank title labelled by its verses), and d48d565 (a passage named in
+   another numbering). Where the built code departs from the text above:
+   - **Printed order.** Both panels draw a page's rows in its stored order,
+     `order_index` (owner, 2026-11-29), and `rows(of:)` takes the units in
+     that order, once over the whole list. Core has no display-order sort,
+     which 0082 had proposed for the Mac.
+   - **No sibling folds.** Step 4 commit 6 recorded two sibling sections at
+     one verse folding as an edge. The built rule folds no siblings
+     anywhere, which the owner chose on 2026-11-29: 919 of NIC's 1,057
+     adjacent title-only pairs are siblings, and each is now two rows. A
+     row also opens with the sections it starts inside that the list
+     lacks (`Row.opening`), once each, by unit id.
+   - **A row's label and its notes' numbers are core's.**
+     `LampCommentaryUnit.verseLabel` gives the line at the head of a row:
+     its title, or else its verses, for a unit of any kind (owner,
+     2026-11-29: NIC's untitled pericopes left 120 of Mark 1's 144 rows
+     unlabelled when only verse notes were labelled, the phone's rule).
+     A title of only spaces or line breaks is no title.
+     The static `verseLabel(title:unitType:startReference:endReference:suffix:)`
+     gives the same label to a reader holding a stored row. The Mac took
+     it in place of its run headings. `footnoteNumbers` numbers a unit's
+     notes from 1 in stored order. Neither was planned; each app had its
+     own.
+   - **The library wraps the readers.** The readers take a GRDB
+     `Database`, as Fable planned them. For the Mac, which holds none, `LampLibrary`
+     gives the same answers: `commentaryPages`,
+     `commentaryFrontMatterBooks`, `commentaryFrontMatterSections`,
+     `commentaryFrontMatterSection`, `commentaryMedia` and
+     `resolveCommentaryLink`, the last resolving in the commentary the link
+     names.
+   - **A passage opens by
+     `LampVersification.readerOpens(_:through:from:in:holds:)`**, not
+     `opens`: a verse is real only where the scheme's data says so,
+     counterparts share a key, a range keeps its end only where it is one
+     run in the translation, and a verse 0 the source numbering doesn't
+     title is its chapter's head, opening where the chapter's first verse
+     does (the Septuagint's 1 Samuel 18:0 at 18:6). `from` is the
+     numbering the passage is named in, English by default.
+   - **The resolver** ranks a chapter's introduction after a section when
+     several units share a passage, and gives a unit's row its passage,
+     `LinkedRow.startReference` and `endReference` (nil for front matter),
+     so a reader opens it without reading a page. A front-matter link whose section the
+     module lacks opens nothing, since no passage stands in for it. A
+     search hit carries `place` only where that link opens the hit's own
+     row.
+   - **Media** on the phone are in whatever folders the phone hands in;
+     step 7 settles them (below).
+   Recorded edges, the open follow-ups among them, are in 0074.
 7. `CommentaryMedia/` kind with the Lean tables, agreed with both apps
    **before any file is written under it**. The Mac's engine keys folder
    listings by name and every synced kind needs explicit membership, or a
@@ -842,6 +918,16 @@ and a search for a chart's words finds it in both modules.
    one (lamp-bible-macos-bd, via the converter's session). The converter
    uploads nothing under `CommentaryMedia/` or `BookMedia/` for the study
    Bible until the kind is agreed.
+   Settled since step 6, for step 7's first commit: a `CommentaryMedia`
+   path is exactly `CommentaryMedia/<module>/<file>`, the module id and the
+   file each one plain ASCII name by the filename rule, so every reader
+   and file system takes one spelling of it; a commentary whose id is not
+   such a name syncs no pictures. The phone keeps a commentary's pictures
+   in `CommentaryMediaCache/<module>/`, beside `ModuleMediaCache`, a folder
+   only commentaries use: in the cache every kind shares, a removed book's
+   leftover pictures would be published as a same-id commentary's. Core
+   builds the phone's folders as it builds the Mac's. See 0074 for what
+   step 6 left open here (module removal leaves its media).
 8. Docs and hand-off.
 
 Follow-up for the modules repository, now step 5 is done: the Python bundler

@@ -624,16 +624,25 @@ public actor LampLibrary {
                     ? "footnote_refs_json" : "NULL AS footnote_refs_json"
                 let poetry = verseColumns.contains("poetry_json")
                     ? "poetry_json" : "NULL AS poetry_json"
+                // A verse's cross-references from the translation track's
+                // step 4; a translation written before it has none.
+                let crossReferences = verseColumns.contains("cross_references_json")
+                    ? "cross_references_json" : "NULL AS cross_references_json"
                 verses = try Row.fetchAll(db, sql: """
                     SELECT ref AS id, verse AS number, text, paragraph,
-                           \(annotations), \(footnotes), \(footnoteReferences), \(poetry)
+                           \(annotations), \(footnotes), \(footnoteReferences), \(poetry),
+                           \(crossReferences)
                     FROM verses
                     WHERE book = ? AND chapter = ?
                     ORDER BY verse
                     """, arguments: [bookNumber, chapterNumber]).map(makeVerse)
                 if tables.contains("headings") {
+                    // A heading's kind from the translation track's step 4;
+                    // a translation written before it has none.
+                    let kind = try columnNames(in: db, table: "headings").contains("kind")
+                        ? "kind" : "NULL AS kind"
                     headings = try Row.fetchAll(db, sql: """
-                        SELECT id, before_verse, level, text
+                        SELECT id, before_verse, level, text, \(kind)
                         FROM headings
                         WHERE book = ? AND chapter = ?
                         ORDER BY before_verse, level, id
@@ -659,16 +668,22 @@ public actor LampLibrary {
                     ? "footnote_refs_json" : "NULL AS footnote_refs_json"
                 let poetry = verseColumns.contains("poetry_json")
                     ? "poetry_json" : "NULL AS poetry_json"
+                // Added by the phone's v47 migration.
+                let crossReferences = verseColumns.contains("cross_references_json")
+                    ? "cross_references_json" : "NULL AS cross_references_json"
                 verses = try Row.fetchAll(db, sql: """
                     SELECT ref AS id, verse AS number, text, paragraph,
-                           \(annotations), \(footnotes), \(footnoteReferences), \(poetry)
+                           \(annotations), \(footnotes), \(footnoteReferences), \(poetry),
+                           \(crossReferences)
                     FROM translation_verses
                     WHERE translation_id = ? AND book = ? AND chapter = ?
                     ORDER BY verse
                     """, arguments: [moduleID, bookNumber, chapterNumber]).map(makeVerse)
                 if tables.contains("translation_headings") {
+                    let kind = try columnNames(in: db, table: "translation_headings").contains("kind")
+                        ? "kind" : "NULL AS kind"
                     headings = try Row.fetchAll(db, sql: """
-                        SELECT id, before_verse, level, text
+                        SELECT id, before_verse, level, text, \(kind)
                         FROM translation_headings
                         WHERE translation_id = ? AND book = ? AND chapter = ?
                         ORDER BY before_verse, level, id
@@ -725,7 +740,8 @@ public actor LampLibrary {
                 SELECT text,
                        \(projection("annotations_json")),
                        \(projection("footnotes_json")),
-                       \(projection("footnote_refs_json"))
+                       \(projection("footnote_refs_json")),
+                       \(projection("cross_references_json"))
                 FROM \(table)
                 WHERE \(condition)
                 LIMIT 1
@@ -734,16 +750,70 @@ public actor LampLibrary {
             }
 
             let annotationsJSON: String? = row["annotations_json"]
-            let footnotesJSON: String? = row["footnotes_json"]
-            let footnoteReferencesJSON: String? = row["footnote_refs_json"]
             let verseText: String = row["text"]
+            let apparatus = makeVerseApparatus(row, reference: reference, translationID: requested)
             return LampVerseStudyData(
                 translationID: requested,
                 reference: reference,
                 annotations: verseAnnotations(from: annotationsJSON, verseText: verseText),
-                footnotes: verseFootnotes(from: footnotesJSON),
-                footnoteReferences: verseFootnoteReferences(from: footnoteReferencesJSON)
+                footnotes: apparatus.footnotes,
+                footnoteReferences: apparatus.footnoteReferences,
+                crossReferences: apparatus.crossReferences
             )
+        }
+    }
+
+    /// Each verse of a chapter that has footnotes or cross-references, with
+    /// them, in verse order, in one query: what `verseStudyData` reads of
+    /// each (`LampVerseStudyData.apparatus`), without a read per verse.
+    /// A verse with none is left out.
+    ///
+    /// Each cross-reference's passages carry `requested`, the translation
+    /// whose numbering they are in, for a reader to open them in it
+    /// unmapped. A file lacking a column reads as having none of it, so a
+    /// translation written before cross-references reads its footnotes.
+    public func chapterApparatus(
+        moduleID requested: String,
+        bookNumber: Int,
+        chapterNumber: Int
+    ) throws -> [LampVerseApparatus] {
+        let moduleID = heldTranslationID(requested)
+        let queue = try openDatabase(moduleID: moduleID)
+        return try queue.read { db in
+            let tables = try tableNames(in: db)
+            let table: String
+            var condition: String
+            let arguments: StatementArguments
+
+            if tables.contains("translation_meta") && tables.contains("verses") {
+                table = "verses"
+                condition = "book = ? AND chapter = ?"
+                arguments = [bookNumber, chapterNumber]
+            } else if tables.contains("translation_verses") {
+                table = "translation_verses"
+                condition = "translation_id = ? AND book = ? AND chapter = ?"
+                arguments = [moduleID, bookNumber, chapterNumber]
+            } else {
+                throw LampLibraryError.notATranslation(moduleID)
+            }
+
+            let columns = try columnNames(in: db, table: table)
+            let apparatusColumns = ["footnotes_json", "footnote_refs_json", "cross_references_json"]
+            let present = apparatusColumns.filter(columns.contains)
+            guard !present.isEmpty else { return [] }
+            // Only the rows that hold any, which in most chapters is few.
+            condition += " AND (" + present.map { "\($0) IS NOT NULL" }.joined(separator: " OR ") + ")"
+            let projection = apparatusColumns
+                .map { columns.contains($0) ? $0 : "NULL AS \($0)" }
+                .joined(separator: ", ")
+            return try Row.fetchAll(db, sql: """
+                SELECT ref, text, \(projection)
+                FROM \(table)
+                WHERE \(condition)
+                ORDER BY verse, ref
+                """, arguments: arguments)
+                .map { makeVerseApparatus($0, reference: $0["ref"], translationID: requested) }
+                .filter { !$0.isEmpty }
         }
     }
 
@@ -1641,10 +1711,12 @@ public actor LampLibrary {
 
     /// Each installed commentary's page of a chapter, as
     /// `LampCommentaryReader.page` reads it: its units, and the units above
-    /// them it lacks, for an outline.
+    /// them it lacks, for an outline. A nil `chapterNumber` reads each one's
+    /// units of the book filed under no whole chapter, and ignores
+    /// `includingEarlierPassages`.
     public func commentaryPages(
         bookNumber: Int,
-        chapterNumber: Int,
+        chapterNumber: Int?,
         reference: Int? = nil,
         moduleIDs: Set<String>? = nil,
         includingEarlierPassages: Bool = false
@@ -2871,12 +2943,14 @@ public actor LampLibrary {
         highlightThemes: Set<LampHighlightMark>? = nil,
         listsHighlights: Bool = false,
         devotionalCriteria: LampDevotionalSearchCriteria = .init(),
+        includesCommentaryFrontMatter: Bool = false,
         limit: Int = 200
     ) throws -> [LampModuleSearchResult] {
         let request = LampModuleSearchRequest(
             query: query, kinds: kinds, moduleIDs: moduleIDs, bookRange: bookRange, strongsKey: strongsKey,
             highlightColors: highlightColors, highlightStyles: highlightStyles, highlightThemes: highlightThemes,
-            listsHighlights: listsHighlights, devotionalCriteria: devotionalCriteria
+            listsHighlights: listsHighlights, devotionalCriteria: devotionalCriteria,
+            includesCommentaryFrontMatter: includesCommentaryFrontMatter
         )
         // Nothing to look for: the library isn't read.
         guard request.asksForAnything else { return [] }
@@ -2905,6 +2979,11 @@ public actor LampLibrary {
     /// `alsoInTranslationIDs`). Searched together, every translation put the
     /// same verse on the page once each. For a page of every kind; a page of
     /// Scripture alone wants every translation, and passes nil.
+    ///
+    /// `includesCommentaryFrontMatter` searches each commentary's front
+    /// matter too, as `searchModules` does with it: the request's flag
+    /// (`LampModuleSearchRequest.includesCommentaryFrontMatter`), off unless
+    /// the app can open a section.
     public func searchModulesByKind(
         query: String,
         kinds: Set<LampModuleKind>? = nil,
@@ -2917,6 +2996,7 @@ public actor LampLibrary {
         listsHighlights: Bool = false,
         devotionalCriteria: LampDevotionalSearchCriteria = .init(),
         preferredTranslationID: String? = nil,
+        includesCommentaryFrontMatter: Bool = false,
         limit: Int = 200
     ) throws -> [LampModuleSearchKindResults] {
         // At most 499, so one past it fits under the 500 every kind's own
@@ -2926,7 +3006,8 @@ public actor LampLibrary {
             query: query, kinds: kinds, moduleIDs: moduleIDs, bookRange: bookRange, strongsKey: strongsKey,
             highlightColors: highlightColors, highlightStyles: highlightStyles, highlightThemes: highlightThemes,
             listsHighlights: listsHighlights, devotionalCriteria: devotionalCriteria,
-            preferredTranslationID: preferredTranslationID
+            preferredTranslationID: preferredTranslationID,
+            includesCommentaryFrontMatter: includesCommentaryFrontMatter
         )
         guard request.asksForAnything else { return [] }
         let reads = ModuleSearchReads()
@@ -7038,8 +7119,43 @@ public actor LampLibrary {
             annotations: verseAnnotations(from: annotationsJSON, verseText: text),
             hasFootnotes: hasJSONArrayEntries(footnotesJSON)
                 || hasJSONArrayEntries(footnoteReferencesJSON),
-            poetry: versePoetry(from: poetryJSON)
+            poetry: versePoetry(from: poetryJSON),
+            // Whether any reads, so a verse that says it has some has one
+            // to draw; the translation is the passages', not asked here.
+            hasCrossReferences: !verseCrossReferences(
+                from: Self.storedCrossReferences(row["cross_references_json"]),
+                verseText: text,
+                translationID: ""
+            ).isEmpty
         )
+    }
+
+    /// A verse's footnotes, their marks and its cross-references, from a row
+    /// that selects `text`, `footnotes_json`, `footnote_refs_json` and
+    /// `cross_references_json`.
+    private func makeVerseApparatus(_ row: Row, reference: Int, translationID: String) -> LampVerseApparatus {
+        let footnotesJSON: String? = row["footnotes_json"]
+        let footnoteReferencesJSON: String? = row["footnote_refs_json"]
+        return LampVerseApparatus(
+            translationID: translationID,
+            reference: reference,
+            footnotes: verseFootnotes(from: footnotesJSON),
+            footnoteReferences: verseFootnoteReferences(from: footnoteReferencesJSON),
+            crossReferences: verseCrossReferences(
+                from: Self.storedCrossReferences(row["cross_references_json"]),
+                verseText: row["text"],
+                translationID: translationID
+            )
+        )
+    }
+
+    /// A verse's `cross_references_json` only where it is stored as text.
+    /// Anything else, a BLOB of UTF-8 JSON among them, is none: a typed
+    /// `String?` read traps on an integer and decodes a BLOB. As
+    /// `storedHeadingKind` reads a heading's kind.
+    static func storedCrossReferences(_ value: DatabaseValue) -> String? {
+        if case .string(let text) = value.storage { return text }
+        return nil
     }
 
     private func makeHeading(_ row: Row) -> LampHeading {
@@ -7047,8 +7163,17 @@ public actor LampLibrary {
             id: row["id"],
             beforeVerse: row["before_verse"],
             level: row["level"],
-            text: row["text"]
+            text: row["text"],
+            rawKind: Self.storedHeadingKind(row["kind"])
         )
+    }
+
+    /// A heading's kind only where it is stored as text. Anything else,
+    /// a BLOB of UTF-8 among them, is none, and so a section: a typed
+    /// `String?` read traps on an integer and decodes a BLOB. Found by Codex.
+    static func storedHeadingKind(_ value: DatabaseValue) -> String? {
+        if case .string(let text) = value.storage { return text }
+        return nil
     }
 
     /// A dictionary entry's senses from its `senses_json`. Static, so a
@@ -7270,6 +7395,58 @@ public actor LampLibrary {
                 return nil
             }
             return LampVerseFootnoteReference(footnoteID: id, offset: offset)
+        }
+    }
+
+    /// A verse's `cross_references_json` (`LampVerseCrossReferences`), each
+    /// passage with `translationID`, in the order stored.
+    ///
+    /// Read as the inspection judges it, passing over what it would refuse
+    /// rather than trapping: a value that is not a JSON array is none; an
+    /// entry whose offset is not a whole number from 0 to the text's length
+    /// in code points is none; a passage that is not a verse reference, or
+    /// whose end comes before its start, is none; and an entry left with
+    /// neither passages nor text is none. A key this build does not know is
+    /// passed over. An offset inside a Character is kept as stored, for the
+    /// reader to draw at that Character's end (the translation track's
+    /// grapheme rule).
+    private func verseCrossReferences(
+        from json: String?,
+        verseText: String,
+        translationID: String
+    ) -> [LampVerseCrossReference] {
+        guard let values = jsonArray(from: json), !values.isEmpty else { return [] }
+        let length = verseText.unicodeScalars.count
+        return values.compactMap { value in
+            guard let object = value as? [String: Any],
+                  let offset = LampVerseCrossReferences.wholeNumber(object["offset"]),
+                  (0...length).contains(offset) else {
+                return nil
+            }
+            let references = ((object["refs"] as? [Any]) ?? []).compactMap { value -> LampTranslationPassage? in
+                guard let target = value as? [String: Any],
+                      let start = LampVerseCrossReferences.wholeNumber(target["sv"]),
+                      LampVerseCrossReferences.isVerseReference(start) else {
+                    return nil
+                }
+                var end: Int?
+                if let given = target["ev"] {
+                    guard let whole = LampVerseCrossReferences.wholeNumber(given),
+                          LampVerseCrossReferences.isVerseReference(whole), whole >= start else {
+                        return nil
+                    }
+                    end = whole
+                }
+                return LampTranslationPassage(translationID: translationID, startReference: start, endReference: end)
+            }
+            let text = (object["text"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            guard !references.isEmpty || text != nil else { return nil }
+            return LampVerseCrossReference(
+                label: (object["label"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                offset: offset,
+                references: references,
+                text: text
+            )
         }
     }
 

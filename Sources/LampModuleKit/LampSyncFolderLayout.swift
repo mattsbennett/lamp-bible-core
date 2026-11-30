@@ -10,6 +10,9 @@ public enum LampSyncFileKind: Hashable, Sendable {
     case noteMedia
     /// An image a book shows.
     case bookMedia
+    /// A picture or a sound a commentary shows, kept beside its module as a
+    /// book's are. A series is one module, so its volumes share one folder.
+    case commentaryMedia
     case deck
     /// An image a deck shows. Decks share one flat folder of them, under
     /// generated names.
@@ -32,7 +35,7 @@ public enum LampSyncFileKind: Hashable, Sendable {
     /// different copy on the server is a conflict to report.
     public var isMedia: Bool {
         switch self {
-        case .devotionalMedia, .noteMedia, .bookMedia, .deckAsset: true
+        case .devotionalMedia, .noteMedia, .bookMedia, .commentaryMedia, .deckAsset: true
         case .module, .deck, .writingDocument, .workspaceFile, .writingReview: false
         }
     }
@@ -62,7 +65,7 @@ public enum LampSyncFileKind: Hashable, Sendable {
     /// a 1.8 s pass at 250 workspaces.
     public var keepsDigestAgainstIdentity: Bool {
         switch self {
-        case .module, .devotionalMedia, .noteMedia, .bookMedia, .deckAsset: true
+        case .module, .devotionalMedia, .noteMedia, .bookMedia, .commentaryMedia, .deckAsset: true
         case .deck, .writingDocument, .workspaceFile, .writingReview: false
         }
     }
@@ -82,7 +85,8 @@ public enum LampSyncFileKind: Hashable, Sendable {
     public var isListed: Bool {
         switch self {
         case .module, .deck, .writingReview: true
-        case .devotionalMedia, .noteMedia, .bookMedia, .deckAsset, .writingDocument, .workspaceFile: false
+        case .devotionalMedia, .noteMedia, .bookMedia, .commentaryMedia, .deckAsset, .writingDocument,
+             .workspaceFile: false
         }
     }
 }
@@ -97,6 +101,7 @@ public enum LampSyncFileKind: Hashable, Sendable {
 /// | Writing media | `WritingMedia/<module>/<writing>/<file>` |
 /// | Note media | `NoteMedia/<module>/<verse>/<file>` |
 /// | Book images | `BookMedia/<module>/<path>` |
+/// | Commentary media | `CommentaryMedia/<module>/<file>` |
 /// | A deck | `Workspaces/Presentations/<id>.lampdeck` |
 /// | A deck image | `Workspaces/Presentations/Assets/<file>` |
 /// | A writing's document | `Workspaces/Writing/<folder>/Documents/<name>` |
@@ -125,6 +130,7 @@ public enum LampSyncFolderLayout {
     public static let devotionalMediaDirectory = "WritingMedia"
     public static let noteMediaDirectory = "NoteMedia"
     public static let bookMediaDirectory = "BookMedia"
+    public static let commentaryMediaDirectory = "CommentaryMedia"
     public static let workspacesDirectory = LampPortableBackupLayout.workspacesDirectory
     public static let decksDirectory = "\(workspacesDirectory)/Presentations"
     /// The Mac's writing workspaces, one folder each, under the workspace
@@ -175,6 +181,14 @@ public enum LampSyncFolderLayout {
         let components = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         guard let filename = components.last else { throw PathError.unsafe(path) }
         return try checked([bookMediaDirectory, moduleID] + components.dropLast(), filename)
+    }
+
+    /// `filename` is one plain name, as a commentary's compiler requires of
+    /// every media file it names (`isPlainMediaPath`): no folders, so no
+    /// file is another's folder. `moduleID` is one too: a commentary whose
+    /// ID is not syncs no pictures.
+    public static func commentaryMediaPath(moduleID: String, filename: String) throws -> String {
+        try checked([commentaryMediaDirectory, moduleID], filename)
     }
 
     public static func deckPath(deckID: String) throws -> String {
@@ -375,6 +389,16 @@ public enum LampSyncFolderLayout {
         if head == bookMediaDirectory {
             return components.count >= 3 ? .bookMedia : nil
         }
+        if head == commentaryMediaDirectory {
+            // Three exactly, the module and the file each one plain name:
+            // a commentary names its files so, and a path of any other shape
+            // is no commentary's. A plain ID is ASCII, so `==`, a `Set`,
+            // SQLite and a volume that normalizes names all take it as one
+            // spelling, and no `/` a combining mark follows, which `split`
+            // does not part at, can be in it.
+            return components.count == 3 && LampBookMediaFiles.isPlainMediaPath(components[1])
+                && LampBookMediaFiles.isPlainMediaPath(components[2]) ? .commentaryMedia : nil
+        }
         if head == writingReviewDirectory {
             return writingID(ofReviewPath: path) == nil ? nil : .writingReview
         }
@@ -413,7 +437,7 @@ public enum LampSyncFolderLayout {
         let components = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         switch kind(of: path) {
         case .module: return String(components[1].dropLast(moduleExtension.count + 1))
-        case .devotionalMedia, .noteMedia, .bookMedia: return components[1]
+        case .devotionalMedia, .noteMedia, .bookMedia, .commentaryMedia: return components[1]
         default: return nil
         }
     }
@@ -476,8 +500,10 @@ public enum LampSyncFolderLayout {
             }
             if workspaceFolder == writingWorkspacesDirectory { return nil }
         }
-        // Folders format 4 added held nothing of format 3's.
-        if head == LampSyncContentKind.devotionals.folder || head == devotionalMediaDirectory { return nil }
+        // Folders format 4 added held nothing of format 3's, and nor does
+        // one added since: `CommentaryMedia` came within format 4.
+        if head == LampSyncContentKind.devotionals.folder || head == devotionalMediaDirectory
+            || head == commentaryMediaDirectory { return nil }
         return kind(of: path) == nil ? nil : path
     }
 

@@ -202,21 +202,28 @@ public enum LampModuleCompiledSchema {
                 columns: [
                     "id", "ref", "book", "chapter", "verse", "text",
                     "annotations_json", "footnotes_json", "footnote_refs_json",
-                    "paragraph", "poetry_json",
+                    "paragraph", "poetry_json", "cross_references_json",
                 ],
                 // Standalone translations written before modules 8c2a7f6 have
                 // no footnote_refs_json, and the iPhone still accommodates
                 // those files; requiring it would reject a module that
-                // imports today.
-                mayBeAbsent: ["footnote_refs_json"],
+                // imports today. A verse's cross-references
+                // (`LampVerseCrossReferences`) are from the translation
+                // track's step 4, and NULL where a verse has none.
+                mayBeAbsent: ["footnote_refs_json", "cross_references_json"],
                 mayBeNull: [
                     "annotations_json", "footnotes_json",
-                    "footnote_refs_json", "poetry_json",
+                    "footnote_refs_json", "poetry_json", "cross_references_json",
                 ]
             ),
             LampModuleTableShape(
                 table: "headings",
-                columns: ["id", "book", "chapter", "before_verse", "level", "text"]
+                columns: ["id", "book", "chapter", "before_verse", "level", "text", "kind"],
+                // What a heading is (`LampHeadingKind`), from the translation
+                // track's step 4. NULL is a section, and every heading
+                // written before it is one.
+                mayBeAbsent: ["kind"],
+                mayBeNull: ["kind"]
             ),
         ]
 
