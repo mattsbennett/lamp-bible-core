@@ -1158,7 +1158,7 @@ public actor LampLibrary {
             inserting: { db, row, lastModified in
                 // Its text and footnotes, as the phone searches a note.
                 let content: String = row["content"]
-                let searchText = ([content] + verseFootnotes(from: row["footnotes_json"]).map(\.content))
+                let searchText = ([content] + Self.verseFootnotes(from: row["footnotes_json"]).map(\.content))
                     .joined(separator: " ")
                 try db.execute(sql: """
                     INSERT INTO note_entries (id, module_id, verse_id, title, content, search_text, last_modified)
@@ -6106,7 +6106,7 @@ public actor LampLibrary {
             title: row["title"],
             content: row["content"],
             verseReferences: references,
-            footnotes: verseFootnotes(from: footnotesJSON),
+            footnotes: Self.verseFootnotes(from: footnotesJSON),
             mediaJSON: row.hasColumn("media_json") ? row["media_json"] : nil,
             lastModified: Date(timeIntervalSince1970: TimeInterval(modifiedTimestamp ?? 0))
         )
@@ -6632,7 +6632,7 @@ public actor LampLibrary {
                         title: row["title"],
                         content: row["content"],
                         verseReferences: verseReferences,
-                        footnotes: verseFootnotes(from: footnotesJSON),
+                        footnotes: Self.verseFootnotes(from: footnotesJSON),
                         lastModified: Date(timeIntervalSince1970: TimeInterval(modifiedTimestamp ?? 0))
                     )
                 }
@@ -7122,7 +7122,7 @@ public actor LampLibrary {
             poetry: versePoetry(from: poetryJSON, text: text),
             // Whether any reads, so a verse that says it has some has one
             // to draw; the translation is the passages', not asked here.
-            hasCrossReferences: !verseCrossReferences(
+            hasCrossReferences: !Self.verseCrossReferences(
                 from: Self.storedCrossReferences(row["cross_references_json"]),
                 verseText: text,
                 translationID: ""
@@ -7132,18 +7132,43 @@ public actor LampLibrary {
 
     /// A verse's footnotes, their marks and its cross-references, from a row
     /// that selects `text`, `footnotes_json`, `footnote_refs_json` and
-    /// `cross_references_json`.
+    /// `cross_references_json`: the columns as stored, read by
+    /// `verseApparatus`, the cross-references only where they are text.
     private func makeVerseApparatus(_ row: Row, reference: Int, translationID: String) -> LampVerseApparatus {
-        let footnotesJSON: String? = row["footnotes_json"]
-        let footnoteReferencesJSON: String? = row["footnote_refs_json"]
-        return LampVerseApparatus(
+        Self.verseApparatus(
+            footnotesJSON: row["footnotes_json"],
+            footnoteRefsJSON: row["footnote_refs_json"],
+            crossReferencesJSON: Self.storedCrossReferences(row["cross_references_json"]),
+            verseText: row["text"],
+            translationID: translationID,
+            reference: reference
+        )
+    }
+
+    /// A verse's footnotes, their marks and its cross-references from its
+    /// stored `footnotes_json`, `footnote_refs_json` and
+    /// `cross_references_json` texts: the one reading, for `verseStudyData`,
+    /// `chapterApparatus` and a reader of a database the library doesn't
+    /// open, the phone's (`LampVerseApparatus.decode`). A value that is
+    /// missing or does not read is none, and so is any entry in one that
+    /// does not; nothing here traps. Each cross-reference's passages carry
+    /// `translationID`.
+    static func verseApparatus(
+        footnotesJSON: String?,
+        footnoteRefsJSON: String?,
+        crossReferencesJSON: String?,
+        verseText: String,
+        translationID: String,
+        reference: Int
+    ) -> LampVerseApparatus {
+        LampVerseApparatus(
             translationID: translationID,
             reference: reference,
             footnotes: verseFootnotes(from: footnotesJSON),
-            footnoteReferences: verseFootnoteReferences(from: footnoteReferencesJSON),
+            footnoteReferences: verseFootnoteReferences(from: footnoteRefsJSON),
             crossReferences: verseCrossReferences(
-                from: Self.storedCrossReferences(row["cross_references_json"]),
-                verseText: row["text"],
+                from: crossReferencesJSON,
+                verseText: verseText,
                 translationID: translationID
             )
         )
@@ -7370,7 +7395,7 @@ public actor LampLibrary {
         }
     }
 
-    private func verseFootnotes(from json: String?) -> [LampVerseFootnote] {
+    private static func verseFootnotes(from json: String?) -> [LampVerseFootnote] {
         guard let values = jsonArray(from: json) else { return [] }
         return values.compactMap { value in
             guard let object = value as? [String: Any],
@@ -7386,7 +7411,7 @@ public actor LampLibrary {
         }
     }
 
-    private func verseFootnoteReferences(from json: String?) -> [LampVerseFootnoteReference] {
+    private static func verseFootnoteReferences(from json: String?) -> [LampVerseFootnoteReference] {
         guard let values = jsonArray(from: json) else { return [] }
         return values.compactMap { value in
             guard let object = value as? [String: Any],
@@ -7410,7 +7435,7 @@ public actor LampLibrary {
     /// passed over. An offset inside a Character is kept as stored, for the
     /// reader to draw at that Character's end (the translation track's
     /// grapheme rule).
-    private func verseCrossReferences(
+    private static func verseCrossReferences(
         from json: String?,
         verseText: String,
         translationID: String
@@ -7534,9 +7559,7 @@ public actor LampLibrary {
     }
 
     private func jsonArray(from json: String?) -> [Any]? {
-        guard let json,
-              let data = json.data(using: .utf8) else { return nil }
-        return try? JSONSerialization.jsonObject(with: data) as? [Any]
+        Self.jsonArray(from: json)
     }
 
     private func stringValue(_ value: Any?) -> String? {
@@ -7545,6 +7568,27 @@ public actor LampLibrary {
 
     private func integerValue(_ value: Any?) -> Int? {
         LampModuleText.integerValue(value)
+    }
+
+    // The same, for the static readings a reader without a library shares
+    // (`verseApparatus`).
+
+    private static func jsonArray(from json: String?) -> [Any]? {
+        guard let json,
+              let data = json.data(using: .utf8) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data) as? [Any]
+    }
+
+    private static func stringValue(_ value: Any?) -> String? {
+        LampModuleText.stringValue(value)
+    }
+
+    private static func integerValue(_ value: Any?) -> Int? {
+        LampModuleText.integerValue(value)
+    }
+
+    private static func plainText(from value: Any?, decodingEncodedSpans: Bool = false) -> String? {
+        LampModuleText.plainText(from: value, decodingEncodedSpans: decodingEncodedSpans)
     }
 
     private func plainText(fromJSONString json: String?, decodingEncodedSpans: Bool = false) -> String? {
