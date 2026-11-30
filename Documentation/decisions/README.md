@@ -111,3 +111,7 @@ stack.
 0099 (the Mac commentary pane draws a 2.3 unit's blocks) is M2's second half
 on the Mac, after 0082 and 0087: prose as the pane's own text, figures, tables
 and pictures as the book reader's views in TextKit 2 attachments.
+0100 (the deck validator is a function a check, held to a stack budget) is
+item 1 of the slide design layer pass of 2026-11-30
+(`../SlideDesignLayerPlan.md`), whose records are numbered from here as each
+item lands.

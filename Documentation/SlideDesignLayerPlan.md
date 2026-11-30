@@ -139,21 +139,38 @@ The records are numbered as each item lands, from 0096 onwards: check origin's
 ## Order
 
 0. Push item 8's step 4 (done: core 77491f0, Mac f6d6d86b).
-1. **Split the deck validator.**
-   - The validator moves out of `LampPresentationDeck.swift` verbatim, into
+1. **Split the deck validator** (done: core 82250eb, 7cc9d8d, 11cae71;
+   record 0100).
+   - The validator moved out of `LampPresentationDeck.swift` verbatim, into
      `LampPresentationDeckValidator.swift`.
-   - `validate` is split into `deckIssues`, `slideIssues` and `blockIssues`,
-     each `@inline(never)`, appending to one `inout` list in today's order.
+   - `validate` is a short driver over `deckIssues`, `slideIssues`,
+     `slideContentIssues` and `blockIssues`, each `@inline(never)`,
+     appending to one `inout` list in the old order. The driver asks the
+     deepest calls itself (the composed plan, the reading, the reveal and
+     the attribution) and hands their answers down.
    - Tests:
      - a pin fixture holding the full ordered issue list, landed before the
        split;
-     - a stack budget: `validate` on a 512 KB thread with the worst slide,
-       held under 160 KB.
-   - Record: the validator is a function a check, held to a stack budget. Its
-     Debug frame of about 200 KB crashed the Mac suite twice during item 8.
+     - a stack budget: `validate` on a 512 KB thread with the worst slide
+       measured, held under 405 KB.
+   - Measured on that slide, Debug: 502,728 bytes before, 331,368 after.
+     Release: 190,688 before (186 KiB of 512, so the hazard was mainly
+     Debug's: tests and development builds), 140,000 after.
+   - This plan first named a 160 KB budget. It isn't reachable by splitting
+     `validate`: the attribution path alone is 308 KB, in helpers and
+     shared getters the split moves unchanged. That target is item 1b.
 2. Loosenings 1 to 3 (Mac only).
 3. Loosenings 4 to 6.
 4. Loosening 7.
+
+**1b. Shrink the shared plan getters' Debug frames (`composedPlan`, `plan`,
+`place`, `layoutReading`) toward a 160 KB validator budget.** Their Debug
+frames are 100, 87, 61 and 22 KB, and `compositionIssues`' is 65 KB; on
+its own `composedPlan` reaches 226 KB, `plan` 128 KB and `layoutReading`
+246 KB. They are renderer code both apps share, so each change needs the
+iOS Release build in the loop. Lower the stack test's budget as they
+shrink (record 0100).
+
 5. **The wash, and its solve in the survey.** Then re-count the golden deck's
    frames that still need cover, and decide loosenings 9 and 10 from that.
 6. **`render_design`** (Mac only, no format change). Its first commit is the
