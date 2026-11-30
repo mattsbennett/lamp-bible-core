@@ -103,7 +103,9 @@ differ from the reader's, or the note may be filed under no chapter at all
   the Septuagint's 147:0 and 147:1, and lands on 147:1 in a reader that
   keeps the title as a heading; where the title's only counterpart is a
   verse 0 the reader keeps as a heading, the row lands on that chapter's
-  verse 1, as `readerOpens` opens it. A row on a chapter's head (a verse
+  verse 1, as `readerOpens` opens it; `holds`, as in `readerOpens`, says
+  whether the translation keeps a verse-0 row at all, so a title a
+  reading left out is not taken for a heading (the phone's Codex). A row on a chapter's head (a verse
   0 English does not title, where an introduction is filed) is read from
   the chapter's verse 1. An end in another book than the start is the
   start alone, and the walk covers only the books a scheme holds, so a

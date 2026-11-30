@@ -491,7 +491,11 @@ public struct LampVersification: Sendable {
     /// - A verse 0 counterpart counts where the reader keeps that row
     ///   (`loaded` is asked about it as about any verse); where the
     ///   translation keeps the title only as a heading, the row lands on
-    ///   that chapter's verse 1, as `readerOpens` opens it.
+    ///   that chapter's verse 1, as `readerOpens` opens it. `holds`, as in
+    ///   `readerOpens`, says whether the translation keeps a verse-0 row at
+    ///   all: where it does, an unloaded title is one a reading left out,
+    ///   and the row does not move to verse 1. Without `holds`, every
+    ///   unloaded title is taken as kept only as a heading.
     /// - A row on a chapter's head, a verse 0 English does not title, is
     ///   read from that chapter's verse 1.
     /// - An end in another book than the start is the start alone, and the
@@ -503,7 +507,8 @@ public struct LampVersification: Sendable {
         forEnglish start: Int,
         through end: Int? = nil,
         in source: LampVersification,
-        loaded: (Int) -> Bool
+        loaded: (Int) -> Bool,
+        holds: ((Int) -> Bool)? = nil
     ) -> Int? {
         let english = LampVersification.standard(.english)
         // A chapter's head, a verse 0 English does not title (where a
@@ -520,8 +525,11 @@ public struct LampVersification: Sendable {
             for there in english.counterparts(of: verse, in: source).sorted() {
                 if loaded(there) { return there }
                 // A title the reader keeps only as a heading, over verse 1,
-                // as `readerOpens` opens it.
-                if there % 1_000 == 0, loaded(there + 1) { return there + 1 }
+                // as `readerOpens` opens it. Where `holds` says the reader
+                // keeps the title as a verse, an unloaded title is a verse a
+                // reading left out, and the row stays where it is (the
+                // phone's Codex).
+                if there % 1_000 == 0, holds?(there) != true, loaded(there + 1) { return there + 1 }
             }
         }
         return nil

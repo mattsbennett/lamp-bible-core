@@ -180,4 +180,19 @@ struct LampVersificationReaderVerseTests {
         #expect(LampVersification.readerVerse(forEnglish: ref(19, 3, 0), in: departed,
             loaded: headingOnly) == ref(19, 3, 1))
     }
+
+    /// A title the reader keeps as a verse but a reading left out stays
+    /// left out: the row does not fall to verse 1. Found by the phone's
+    /// Codex (a plan reading from a psalm's verse 1 in a translation that
+    /// stores titles as verse 0).
+    @Test func atitleAReadingLeftOutIsNotTakenForAHeading() {
+        let departed = english.departing(by: ["ROM 14:24-26 = ROM 16:25-27"])
+        let readingFromVerse1: (Int) -> Bool = { $0 % 1_000 != 0 }
+        #expect(LampVersification.readerVerse(forEnglish: ref(19, 3, 0), in: departed,
+            loaded: readingFromVerse1, holds: { _ in true }) == nil)
+        #expect(LampVersification.readerVerse(forEnglish: ref(19, 3, 0), in: departed,
+            loaded: readingFromVerse1, holds: { _ in false }) == ref(19, 3, 1))
+        #expect(LampVersification.readerVerse(forEnglish: ref(19, 3, 0), in: departed,
+            loaded: readingFromVerse1) == ref(19, 3, 1))
+    }
 }
