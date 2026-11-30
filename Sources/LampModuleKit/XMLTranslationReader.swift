@@ -85,6 +85,10 @@ enum XMLTranslationReader {
 private class XMLBibleDelegate: NSObject, XMLParserDelegate {
     enum Capture {
         case note(text: String, kind: String)
+        /// An OSIS `<note type="crossReference">`: its `n`, its words as
+        /// printed, and the passages its `<reference>`s name, nil once one
+        /// names none that reads.
+        case crossReference(label: String?, text: String, passages: [ImportedPassage]?)
         case heading(text: String, level: Int, kind: LampHeadingKind, beforeVerse: Int?)
         case metadata(key: String, text: String)
         case skipped
@@ -153,6 +157,8 @@ private class XMLBibleDelegate: NSObject, XMLParserDelegate {
             switch captures.popLast() {
             case .note(let text, let kind):
                 collector.addFootnote(text, kind: kind)
+            case .crossReference(let label, let text, let passages):
+                collector.addCrossReference(label: label, refs: passages ?? [], text: text)
             case .heading(let text, let level, let kind, let beforeVerse):
                 collector.addHeading(text, level: level, kind: kind, beforeVerse: beforeVerse)
             case .metadata(let key, let text):
@@ -188,6 +194,8 @@ private class XMLBibleDelegate: NSObject, XMLParserDelegate {
         switch capture {
         case .note(let text, let kind):
             captures[captures.count - 1] = .note(text: text + string, kind: kind)
+        case .crossReference(let label, let text, let passages):
+            captures[captures.count - 1] = .crossReference(label: label, text: text + string, passages: passages)
         case .heading(let text, let level, let kind, let beforeVerse):
             captures[captures.count - 1] = .heading(text: text + string, level: level, kind: kind, beforeVerse: beforeVerse)
         case .metadata(let key, let text):
@@ -202,7 +210,7 @@ private class XMLBibleDelegate: NSObject, XMLParserDelegate {
     func beginCapture(_ capture: Capture) -> Effect {
         if let last = captures.last {
             switch last {
-            case .heading, .note, .skipped:
+            case .heading, .note, .crossReference, .skipped:
                 captures.append(.skipped)
                 return .endCapture
             case .metadata:
@@ -272,6 +280,11 @@ private final class OSISDelegate: XMLBibleDelegate {
         /// A milestone `div`, by its `sID`.
         case milestone(String)
     }
+    /// The work the text's `osisID`s are in, and the one its `osisRef`s
+    /// are in, from `<osisText>`; and the header's work being read.
+    private var textWork: String?
+    private var referenceWork: String?
+    private var headerWork: String?
 
     override func start(_ name: String, attributes: [String: String]) -> Effect {
         if name == "header" {
@@ -289,7 +302,24 @@ private final class OSISDelegate: XMLBibleDelegate {
         let isContainer = attributes["sID"] == nil && attributes["eID"] == nil
 
         switch name {
-        case "osis", "osisCorpus", "reference", "hi", "foreign", "name", "abbr", "rdg", "catchWord",
+        case "reference":
+            // A note's origin (USFM's `\xo`) is neither a target, so no note
+            // links back to its own verse, nor part of the text as printed.
+            // Found by Codex.
+            if attributes["type"] == "annotateRef", case .crossReference? = captures.last {
+                return beginCapture(.skipped)
+            }
+            // A cross-reference's passage, read only from its `osisRef`: one
+            // without one, or with one that does not read, leaves the note
+            // with its text alone.
+            if case .crossReference(let label, let text, let passages)? = captures.last {
+                let read = attributes["osisRef"].flatMap(TranslationCrossReferenceReading.passages(osisRef:))
+                captures[captures.count - 1] = .crossReference(
+                    label: label, text: text, passages: read.flatMap { read in passages.map { $0 + read } }
+                )
+            }
+            return .none
+        case "osis", "osisCorpus", "hi", "foreign", "name", "abbr", "rdg", "catchWord",
              "inscription", "mentioned", "date", "a", "salute", "signed", "closer":
             return .none
         case "transChange":
@@ -297,6 +327,8 @@ private final class OSISDelegate: XMLBibleDelegate {
         case "seg":
             return attributes["type"] == "x-selah" ? .closeSpan(collector.openSpan(.selah)) : .none
         case "osisText":
+            textWork = attributes["osisIDWork"]
+            referenceWork = attributes["osisRefWork"]
             metadata["abbreviation"] = metadata["abbreviation"] ?? attributes["osisIDWork"]
             metadata["language"] = metadata["language"] ?? attributes["xml:lang"]
             return .none
@@ -339,7 +371,11 @@ private final class OSISDelegate: XMLBibleDelegate {
             return beginCapture(.heading(text: "", level: 2, kind: .speaker, beforeVerse: nil))
         case "note":
             if attributes["type"] == "crossReference" {
-                return beginCapture(.skipped)
+                // Passages in another versification would open the wrong
+                // verse: such a note keeps its text alone.
+                return beginCapture(.crossReference(
+                    label: attributes["n"], text: "", passages: referencesAreInTheTextsVersification ? [] : nil
+                ))
             }
             return beginCapture(.note(text: "", kind: Self.footnoteKind(attributes["type"])))
         case "figure", "index", "caption":
@@ -391,13 +427,32 @@ private final class OSISDelegate: XMLBibleDelegate {
         }
     }
 
+    /// Whether the text's `osisRef`s are in the versification of its own
+    /// `osisID`s: they are where `<osisText>` names no other `osisRefWork`,
+    /// or the header gives both works the same `refSystem`. Where it gives
+    /// either none, or different ones, they are not, and a cross-reference
+    /// keeps its text alone, since read as they stand they would open the
+    /// wrong verse. Found by Codex. Mapping them through `LampVersification`
+    /// is the follow-up.
+    private var referencesAreInTheTextsVersification: Bool {
+        guard let referenceWork, referenceWork != textWork else { return true }
+        guard let textWork, let textSystem = metadata[Self.refSystemKey(textWork)],
+              let referenceSystem = metadata[Self.refSystemKey(referenceWork)] else { return false }
+        return textSystem == referenceSystem
+    }
+
+    private static func refSystemKey(_ work: String) -> String { "refSystem \(work)" }
+
     private func startInHeader(_ name: String, attributes: [String: String]) -> Effect {
         switch name {
         case "work":
             readingWork = !finishedWork
+            headerWork = attributes["osisWork"]
             return .none
         case "title", "language", "rights":
             return readingWork ? beginCapture(.metadata(key: name, text: "")) : .none
+        case "refSystem":
+            return headerWork.map { beginCapture(.metadata(key: Self.refSystemKey($0), text: "")) } ?? .none
         default:
             return .none
         }

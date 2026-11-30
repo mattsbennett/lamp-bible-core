@@ -82,10 +82,24 @@ struct TranslationCompiledShapeTests {
         )
     }
 
+    /// What cross-references add, and only that: the rows above are each
+    /// source's with them taken out, and beside those rows each verse's
+    /// `cross_references_json` is NULL but where `crossReferencePins` gives
+    /// it, as its verse's JSON gives it. The verse's text, compared whole
+    /// above, is the text it had before them.
+    @Test(arguments: TranslationShapeFixtures.all.map(\.name))
+    func asourceGainsOnlyItsCrossReferences(_ name: String) throws {
+        let fixture = try #require(TranslationShapeFixtures.all.first { $0.name == name })
+        let imported = try fixture.read()
+        let stored = try Self.crossReferenceRows(of: imported)
+        #expect(stored == (Self.crossReferencePins[name] ?? []), "compiled \(name):\n\(stored.map { "\"\($0)\"," }.joined(separator: "\n"))")
+    }
+
     @Test func everySourceIsPinned() {
         #expect(Set(TranslationShapeFixtures.all.map(\.name)) == Set(Self.pinned.keys))
         #expect(Set(Self.linePins.keys).isSubset(of: Set(Self.pinned.keys)))
         #expect(Set(Self.kindPins.keys).isSubset(of: Set(Self.pinned.keys)))
+        #expect(Set(Self.crossReferencePins.keys).isSubset(of: Set(Self.pinned.keys)))
         #expect(TranslationShapeFixtures.all.count == Set(TranslationShapeFixtures.all.map(\.name)).count)
     }
 
@@ -139,10 +153,17 @@ struct TranslationCompiledShapeTests {
     /// inspector passes, and drawn and joined with single spaces are its
     /// text. Headings are digested without their kinds, which are counted
     /// instead, and the inspection finds nothing at all.
+    /// `LAMP_TRANSLATION_DIGESTS_STRIP_CROSS_REFERENCES=1` says the earlier
+    /// run is from before cross-references, which are then taken out of this
+    /// one's verses before they are digested. Each source's cross-references
+    /// are counted, and laid out with its footnotes every marker is in one
+    /// run.
     @Test func theOpenBiblesDigestAsTheyDid() throws {
         let environment = ProcessInfo.processInfo.environment
         guard let modules = environment["LAMP_BIBLE_MODULES"] else { return }
         let (output, base) = try Self.digestFiles(environment)
+        let strippingCrossReferences = environment["LAMP_TRANSLATION_DIGESTS_STRIP_CROSS_REFERENCES"] == "1"
+        var misplaced: [String] = []
         let bibles = URL(fileURLWithPath: modules).appendingPathComponent("sources/bibles")
         let sources: [(name: String, path: String, septuagint: Bool)] = [
             ("WEB", "WEB_usfm", false),
@@ -160,11 +181,14 @@ struct TranslationCompiledShapeTests {
             let imported = try LampTranslationImporter(isSeptuagint: source.septuagint)
                 .read(bibles.appendingPathComponent(source.path))
             let root = imported.moduleRoot(id: source.name, name: source.name, abbreviation: source.name)
-            let digests = try Self.digests(of: root, name: source.name)
+            let digests = try Self.digests(
+                of: strippingCrossReferences ? Self.droppingCrossReferences(root) : root, name: source.name
+            )
             lines += digests.full
             withoutLines += digests.withoutLines
             var verses = 0, lined = 0, aboveZero = 0, gained = 0, flush = 0, stanzas = 0, most = 0, doubled = 0
             var kinds: [String: Int] = [:]
+            var entries = 0, withRefs = 0, textOnly = 0, passages = 0, ranges = 0, labelled = 0, mostEntries = 0
             for book in root["books"] as? [[String: Any]] ?? [] {
                 for chapter in book["chapters"] as? [[String: Any]] ?? [] {
                     for heading in chapter["headings"] as? [[String: Any]] ?? [] {
@@ -173,6 +197,33 @@ struct TranslationCompiledShapeTests {
                     for verse in chapter["verses"] as? [[String: Any]] ?? [] {
                         let text = (verse["content"] as? [String: Any])?["text"] as? String ?? ""
                         let key = "\(source.name) \(verse["ref"] as? Int ?? 0)"
+                        let crossReferences = verse["crossReferences"] as? [[String: Any]] ?? []
+                        entries += crossReferences.count
+                        mostEntries = max(mostEntries, crossReferences.count)
+                        for entry in crossReferences {
+                            let refs = entry["refs"] as? [[String: Any]] ?? []
+                            if refs.isEmpty { textOnly += 1 } else { withRefs += 1 }
+                            passages += refs.count
+                            ranges += refs.filter { $0["ev"] != nil }.count
+                            if entry["label"] != nil { labelled += 1 }
+                        }
+                        let footnoteOffsets = ((verse["content"] as? [String: Any])?["footnote_refs"] as? [[String: Any]] ?? [])
+                            .compactMap { $0["offset"] as? Int }
+                        let crossReferenceOffsets = crossReferences.compactMap { $0["offset"] as? Int }
+                        if !(footnoteOffsets.isEmpty && crossReferenceOffsets.isEmpty) {
+                            let poetry = verse["poetry"] as? [String: Any]
+                            let offsets = LampVerseOffsets(text)
+                            let laidOut = LampVerseLayout.runs(
+                                offsets, lines: poetry?["lines"].flatMap(LampVerseLines.lines(fromJSON:)),
+                                indent: poetry?["indent"] as? Int ?? 0, stanzaBreak: poetry?["stanzaBreak"] as? Bool ?? false,
+                                footnoteOffsets: footnoteOffsets, crossReferenceOffsets: crossReferenceOffsets
+                            )
+                            let marks = laidOut.flatMap(\.marks)
+                            if marks.count != footnoteOffsets.count + crossReferenceOffsets.count
+                                || marks.contains(where: { !offsets.isCharacterBoundary(scalar: $0.offset) }) {
+                                misplaced.append(key)
+                            }
+                        }
                         let stripped = Self.droppingLines(verse: verse)
                         if text.contains("  ") { doubled += 1 }
                         verses += 1
@@ -210,11 +261,16 @@ struct TranslationCompiledShapeTests {
             print("TRANSLATION INSPECTION \(source.name) issues=\(inspection.issues.count)")
             print("TRANSLATION KINDS \(source.name) \(kinds.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))")
             #expect(doubled == 0, "\(source.name): \(doubled) verses with two spaces together")
+            let crossReferenceIssues = inspection.issues.filter { $0.path.contains("/crossReferences") }
+            #expect(crossReferenceIssues.isEmpty, "\(source.name): \(crossReferenceIssues.prefix(5))")
+            print("TRANSLATION XREFS \(source.name) entries=\(entries) withRefs=\(withRefs) textOnly=\(textOnly) passages=\(passages) ranges=\(ranges) labelled=\(labelled) mostInAVerse=\(mostEntries) issues=\(crossReferenceIssues.count)")
             print("TRANSLATION DIGESTS \(source.name) verses=\(verses) doubledSpaces=\(doubled)")
             print("TRANSLATION LINES \(source.name) verses=\(lined) firstAboveZero=\(aboveZero) gainedPoetry=\(gained) flush=\(flush) stanzaInside=\(stanzas) mostLines=\(most) warned=\(warned)")
         }
         #expect(unusable.isEmpty, "lines readers pass over: \(unusable.prefix(20))")
         #expect(undrawn.isEmpty, "drawn by their lines, not their text: \(undrawn.prefix(20))")
+        #expect(misplaced.isEmpty, "a marker in no run, or inside a character: \(misplaced.prefix(20))")
+        print("TRANSLATION XREFS misplaced=\(misplaced.count) stripped=\(strippingCrossReferences)")
         print("TRANSLATION LINES unusable=\(unusable.count) undrawn=\(undrawn.count)")
         try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: output)
         print("TRANSLATION DIGESTS written=\(lines.count) to \(output.path)")
@@ -420,13 +476,16 @@ struct TranslationCompiledShapeTests {
     /// `droppingLines` takes poetry lines out again, as `droppingLines(_:)`
     /// does, from the JSON and from each verse's `poetry_json`, and
     /// `droppingKinds` takes kinds out of the JSON and the heading rows, for
-    /// the rows as they were before them.
+    /// the rows as they were before them. Cross-references are always taken
+    /// out of the JSON (`droppingCrossReferences(_:)`); no row's columns hold
+    /// them, and `asourceGainsOnlyItsCrossReferences` holds what they add.
     static func rows(
         of imported: LampImportedTranslation, droppingLines: Bool = false, droppingKinds: Bool = false
     ) throws -> [String] {
         var json = try JSONSerialization.jsonObject(
             with: imported.moduleJSON(id: "TST", name: "Test", abbreviation: "TST")
         ) as? [String: Any] ?? [:]
+        json = Self.droppingCrossReferences(json)
         if droppingLines {
             json = Self.droppingLines(json)
         }
@@ -499,6 +558,61 @@ struct TranslationCompiledShapeTests {
             root["meta"] = meta
         }
         return root
+    }
+
+    /// A module root without cross-references: each verse's
+    /// `crossReferences` taken out, as the import wrote verses before them.
+    static func droppingCrossReferences(_ root: [String: Any]) -> [String: Any] {
+        var root = root
+        root["books"] = (root["books"] as? [[String: Any]])?.map { book in
+            var book = book
+            book["chapters"] = (book["chapters"] as? [[String: Any]])?.map { chapter in
+                var chapter = chapter
+                chapter["verses"] = (chapter["verses"] as? [[String: Any]])?.map { verse in
+                    var verse = verse
+                    verse["crossReferences"] = nil
+                    return verse
+                }
+                return chapter
+            }
+            return book
+        }
+        return root
+    }
+
+    /// Each verse row `imported` compiles to whose `cross_references_json`
+    /// is not NULL, as `ref|cross_references_json`, after checking that the
+    /// column is the verse's `crossReferences` as its JSON gives them.
+    static func crossReferenceRows(of imported: LampImportedTranslation) throws -> [String] {
+        let json = try JSONSerialization.jsonObject(
+            with: imported.moduleJSON(id: "TST", name: "Test", abbreviation: "TST")
+        ) as? [String: Any] ?? [:]
+        var given: [Int: Any] = [:]
+        for book in json["books"] as? [[String: Any]] ?? [] {
+            for chapter in book["chapters"] as? [[String: Any]] ?? [] {
+                for verse in chapter["verses"] as? [[String: Any]] ?? [] {
+                    if let entries = verse["crossReferences"], let ref = verse["ref"] as? Int { given[ref] = entries }
+                }
+            }
+        }
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lamp-translation-xrefs-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let result = try imported.compile(into: directory, id: "TST", name: "Test", abbreviation: "TST")
+        let database = directory.appendingPathComponent("translation.sqlite")
+        try ((Data(contentsOf: result.outputURL) as NSData).decompressed(using: .zlib) as Data).write(to: database)
+        let queue = try DatabaseQueue(path: database.path)
+        let stored = try queue.read { db in
+            try Row.fetchAll(db, sql: "SELECT ref, cross_references_json FROM verses WHERE cross_references_json IS NOT NULL ORDER BY id")
+                .map { (ref: $0["ref"] as Int, json: $0["cross_references_json"] as String) }
+        }
+        #expect(Set(stored.map(\.ref)) == Set(given.keys), "stored for exactly the verses that give them")
+        for row in stored {
+            let column = try JSONSerialization.jsonObject(with: Data(row.json.utf8))
+            #expect(try digest(column) == digest(given[row.ref] ?? NSNull()), "\(row.ref) stored as given")
+        }
+        return try stored.map { "\($0.ref)|\(String(decoding: try JSONSerialization.data(withJSONObject: JSONSerialization.jsonObject(with: Data($0.json.utf8)), options: [.sortedKeys]), as: UTF8.self))" }
     }
 
     /// A verse without its `poetry.lines`, and without a `poetry` object
@@ -922,6 +1036,18 @@ struct TranslationCompiledShapeTests {
         "osis-stanzas": [
             #"books fdf4132b459c"#,
             #"verse i:19001001|s:Blessed is the man who walks not astray.|∅|∅|∅|i:0|s:{"indent":1,"lines":[{"indent":1,"offset":0},{"indent":1,"offset":19}]}"#,
+        ],
+    ]
+
+    // MARK: What cross-references add
+
+    /// Each source's stored cross-references, for
+    /// `asourceGainsOnlyItsCrossReferences`: `ref|cross_references_json`,
+    /// keys sorted. The one source with any gives a note whose reference
+    /// has no `osisRef`, so it keeps its text alone.
+    static let crossReferencePins: [String: [String]] = [
+        "osis-milestones-header-markup": [
+            #"40005003|[{"offset":68,"refs":[],"text":"Luke 6:20"}]"#,
         ],
     ]
 }

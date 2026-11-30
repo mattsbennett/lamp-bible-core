@@ -103,15 +103,56 @@ public enum LampVerseLines {
 ///
 /// Where the verse has no usable lines (`LampVerseLines.usable(_:in:)`) it is
 /// one run, set as its `poetry.indent` and `poetry.stanzaBreak` say, as a
-/// reader before lines set it. The runs cover the text end to end, so a
-/// footnote or cross-reference marker at any offset falls in exactly one
-/// run's `scalarRange`, or at the verse's end in the last's; a marker at a
-/// line's last word, before the space, is that line's. Markers are not
-/// placed here yet: a run is where they will join.
+/// reader before lines set it. The runs cover the text end to end.
+///
+/// Given a verse's footnote and cross-reference markers, each run carries
+/// those it draws (`Run.marks`), and every marker inside the text is in
+/// exactly one run:
+///
+/// - A marker belongs to the run whose code points begin before it and end
+///   at or after it: a run's `scalarRange` with its end, not its start. So a
+///   marker at a line's start belongs to the end of the line before, and a
+///   note written after a line's last word stays on that line, whether it
+///   was stored before the space that parts the lines or after it. A marker
+///   at 0 is the first run's, and one at the verse's end the last's.
+/// - A marker inside a Character is drawn at that Character's end (the
+///   translation track's grapheme rule), and one past the text is dropped.
+/// - A run's marks are in the order drawn: by offset, and at one offset its
+///   footnotes before its cross-references, each in the order stored.
+///
+/// The text and the ranges drawn are the same with markers as without.
 public enum LampVerseLayout {
+    /// A footnote's or a cross-reference's marker, placed in a run.
+    public struct Mark: Equatable, Sendable {
+        public enum Kind: Int, Comparable, Sendable {
+            case footnote
+            case crossReference
+
+            public static func < (lhs: Kind, rhs: Kind) -> Bool { lhs.rawValue < rhs.rawValue }
+        }
+
+        public let kind: Kind
+        /// Which of the verse's markers of its kind it is, in the order they
+        /// were given: a `LampVerseApparatus`'s `footnoteReferences` or
+        /// `crossReferences`, or a verse's `footnote_refs` or
+        /// `crossReferences` as stored.
+        public let index: Int
+        /// Where it is drawn, in code points into the verse's text: the
+        /// offset given, moved to a Character's end where it falls inside
+        /// one, and held inside the run's `drawnRange`, so one stored after
+        /// the space that parts two lines is drawn at the end of the first.
+        public let offset: Int
+
+        public init(kind: Kind, index: Int, offset: Int) {
+            self.kind = kind
+            self.index = index
+            self.offset = offset
+        }
+    }
+
     public struct Run: Equatable, Sendable {
-        /// The run's code points, up to the next run's: what an offset into
-        /// the verse falls in.
+        /// The run's code points, up to the next run's. A marker at its end
+        /// is its own, and one at its start the run before's.
         public let scalarRange: Range<Int>
         /// The code points drawn: `scalarRange` without the space that
         /// parts it from the next line, trimmed by whole whitespace
@@ -124,27 +165,81 @@ public enum LampVerseLayout {
         public let indent: Int
         /// Whether a stanza starts with the run.
         public let stanzaBreak: Bool
+        /// The footnote and cross-reference markers drawn in the run, in
+        /// the order drawn. Empty where none were given.
+        public let marks: [Mark]
 
-        public init(scalarRange: Range<Int>, drawnRange: Range<Int>, beginsLine: Bool, indent: Int, stanzaBreak: Bool) {
+        public init(
+            scalarRange: Range<Int>, drawnRange: Range<Int>, beginsLine: Bool, indent: Int, stanzaBreak: Bool,
+            marks: [Mark] = []
+        ) {
             self.scalarRange = scalarRange
             self.drawnRange = drawnRange
             self.beginsLine = beginsLine
             self.indent = indent
             self.stanzaBreak = stanzaBreak
+            self.marks = marks
         }
     }
 
     /// The runs of `text`, a verse whose `poetry` gives `indent`,
     /// `stanzaBreak` and `lines` (nil where it gives none). A verse with no
     /// `poetry` is `indent` 0 and no stanza break: one run, carrying on the
-    /// paragraph.
-    public static func runs(text: String, lines: [LampVerseLine]?, indent: Int, stanzaBreak: Bool) -> [Run] {
-        runs(LampVerseOffsets(text), lines: lines, indent: indent, stanzaBreak: stanzaBreak)
+    /// paragraph. `footnoteOffsets` and `crossReferenceOffsets` are the
+    /// verse's markers of each kind, in code points, in the order stored;
+    /// each run is given those it draws.
+    public static func runs(
+        text: String, lines: [LampVerseLine]?, indent: Int, stanzaBreak: Bool,
+        footnoteOffsets: [Int] = [], crossReferenceOffsets: [Int] = []
+    ) -> [Run] {
+        runs(
+            LampVerseOffsets(text), lines: lines, indent: indent, stanzaBreak: stanzaBreak,
+            footnoteOffsets: footnoteOffsets, crossReferenceOffsets: crossReferenceOffsets
+        )
     }
 
-    /// `runs(text:lines:indent:stanzaBreak:)` over a verse's offsets already
-    /// counted.
-    public static func runs(_ offsets: LampVerseOffsets, lines: [LampVerseLine]?, indent: Int, stanzaBreak: Bool) -> [Run] {
+    /// `runs(text:lines:indent:stanzaBreak:footnoteOffsets:crossReferenceOffsets:)`
+    /// over a verse's offsets already counted.
+    public static func runs(
+        _ offsets: LampVerseOffsets, lines: [LampVerseLine]?, indent: Int, stanzaBreak: Bool,
+        footnoteOffsets: [Int] = [], crossReferenceOffsets: [Int] = []
+    ) -> [Run] {
+        let runs = textRuns(offsets, lines: lines, indent: indent, stanzaBreak: stanzaBreak)
+        guard !(footnoteOffsets.isEmpty && crossReferenceOffsets.isEmpty) else { return runs }
+        return placing(
+            footnoteOffsets.enumerated().map { (Mark.Kind.footnote, $0.offset, $0.element) }
+                + crossReferenceOffsets.enumerated().map { (Mark.Kind.crossReference, $0.offset, $0.element) },
+            in: runs, offsets
+        )
+    }
+
+    /// `runs` with each marker placed in the one run it belongs to, by the
+    /// rules above.
+    private static func placing(
+        _ markers: [(kind: Mark.Kind, index: Int, offset: Int)], in runs: [Run], _ offsets: LampVerseOffsets
+    ) -> [Run] {
+        var marks = Array(repeating: [Mark](), count: runs.count)
+        for marker in markers {
+            guard let offset = offsets.characterEnd(atOrAfterScalar: marker.offset),
+                  // The run that ends at or after it, so one at a run's start
+                  // is the run before's; at 0, the first.
+                  let index = runs.firstIndex(where: { offset <= $0.scalarRange.upperBound }) else { continue }
+            let drawn = runs[index].drawnRange
+            marks[index].append(Mark(
+                kind: marker.kind, index: marker.index,
+                offset: min(max(offset, drawn.lowerBound), drawn.upperBound)
+            ))
+        }
+        return zip(runs, marks).map { run, marks in
+            Run(
+                scalarRange: run.scalarRange, drawnRange: run.drawnRange, beginsLine: run.beginsLine,
+                indent: run.indent, stanzaBreak: run.stanzaBreak,
+                marks: marks.sorted { ($0.offset, $0.kind, $0.index) < ($1.offset, $1.kind, $1.index) }
+            )
+        }
+    }
+
+    private static func textRuns(_ offsets: LampVerseOffsets, lines: [LampVerseLine]?, indent: Int, stanzaBreak: Bool) -> [Run] {
         let scalars = Array(offsets.text.unicodeScalars)
         func run(_ range: Range<Int>, beginsLine: Bool, indent: Int, stanzaBreak: Bool) -> Run {
             // Trimmed by whole Characters, so the range drawn ends on a

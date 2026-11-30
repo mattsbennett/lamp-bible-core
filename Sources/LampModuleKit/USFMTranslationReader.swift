@@ -3,9 +3,10 @@ import Foundation
 /// Reads USFM, one book per `\id`, into a translation.
 ///
 /// Paragraph and poetry markers, headings, words of Christ, added words, the
-/// divine name, Selah, footnotes and Strong's numbers on `\w` map onto the
-/// translation format. Introductions, cross-references, figures, published
-/// verse numbers and reference ranges have no place in it and are dropped.
+/// divine name, Selah, footnotes, cross-references (`\x`) and Strong's
+/// numbers on `\w` map onto the translation format. Introductions, figures,
+/// published verse numbers and reference ranges have no place in it and are
+/// dropped.
 struct USFMTranslationReader {
     /// Whether the source is a Septuagint, which decides what its own Esther
     /// and Daniel codes are read as. See `canonicalBook(for:)`.
@@ -45,7 +46,40 @@ struct USFMTranslationReader {
 
     private enum Note {
         case footnote(text: String, awaitingCaller: Bool, skippingReference: Bool)
+        case crossReference(CrossReferenceNote)
         case skipped
+    }
+
+    /// A `\x` being read: its caller, its words as printed, and its `\xt`s,
+    /// whose words or attributes name the passages.
+    private struct CrossReferenceNote {
+        var label: String?
+        var text = ""
+        var awaitingCaller = true
+        /// In its origin (`\xo 1:1`), which repeats where the note stands.
+        var inOrigin = false
+        /// The target whose words are being read: an `\xt`, or an `\xot`,
+        /// `\xnt` or `\xdc` section's own words outside the `\xt`s in it.
+        var target: Int?
+        /// The `\xot`, `\xnt` or `\xdc` section open: an `\xt` inside it
+        /// returns to it as it closes.
+        var section: Int?
+        var targets: [ImportedCrossReference.Target] = []
+        /// The character markers open inside the part being read
+        /// (`\xt \+w Gen|lemma="Genesis"\+w* 1:1`): a `|` inside one begins
+        /// its own attributes, not the target's, unless it is a `\ref`,
+        /// whose location is the target's.
+        var nested: [String] = []
+        /// Whose attributes the words after a `|` are, up to the next marker.
+        var attributesOwner = AttributesOwner.none
+
+        enum AttributesOwner {
+            case none
+            /// The target's own (`\xt Gen 1:1|GEN 1:1`).
+            case target(Int)
+            /// The location of the last `\ref` in the target.
+            case location(Int)
+        }
     }
 
     private struct CharacterSpan {
@@ -66,6 +100,13 @@ struct USFMTranslationReader {
     /// one holding either.
     private var bookCodes: Set<String> = []
     private var bookCount = 0
+    /// The names the source gives its books (`\h`, `\toc1` to `\toc3`), by
+    /// `TranslationCrossReferenceReading.nameKey`: what an `\xt`'s names are
+    /// read against, with Lamp's own. A name given to two books, or to one
+    /// Lamp leaves out, is 0 and names none.
+    private var bookNames: [String: Int] = [:]
+    /// The book whose names are being read: its number, or 0 for one left out.
+    private var namingBook: Int?
     private var inChapter = false
     private var block = Block.skipped
     /// What began the heading being read: an acrostic letter can come in
@@ -102,6 +143,10 @@ struct USFMTranslationReader {
                 greek: both.greek, canonical: both.canonical
             )
         }
+        // Every book's names are known now, a later book's among them.
+        let names = bookNames
+        let septuagint = isSeptuagint
+        collector.readCrossReferences { Self.passages(in: $0, bookNames: names, isSeptuagint: septuagint) }
         let books = collector.finish()
         guard !books.isEmpty else {
             throw LampTranslationImportError.noScripture(skippedBooks: collector.report.skippedBooks)
@@ -135,6 +180,8 @@ struct USFMTranslationReader {
         case .line(let name, let content):
             if name == "id" {
                 startBook(content)
+            } else if Self.bookNameLines.contains(name) {
+                nameBook(content)
             }
         case .chapter(let number):
             endBlock()
@@ -192,6 +239,7 @@ struct USFMTranslationReader {
         block = .skipped
         let code = String(content.prefix(while: { !$0.isWhitespace }).prefix(3)).uppercased()
         bookCodes.insert(code)
+        namingBook = canonicalBook(for: code)?.number ?? 0
         guard let book = canonicalBook(for: code) else {
             collector.skipBook(code, reported: !Self.peripheralBooks.contains(code))
             return
@@ -213,10 +261,69 @@ struct USFMTranslationReader {
     /// number and leaves out, so this is off unless the import was told the
     /// source is a Septuagint.
     private func canonicalBook(for code: String) -> LampCanonicalBook? {
-        if isSeptuagint, let pair = Self.septuagintBookCodes.first(where: { $0.greek == code }) {
+        Self.canonicalBook(for: code, isSeptuagint: isSeptuagint)
+    }
+
+    /// `canonicalBook(for:)` for a source that is or is not a Septuagint:
+    /// what an `\id` line's code and an `\xt` attribute's are read by.
+    static func canonicalBook(for code: String, isSeptuagint: Bool) -> LampCanonicalBook? {
+        if isSeptuagint, let pair = septuagintBookCodes.first(where: { $0.greek == code }) {
             return LampCanonicalBooks.book(usfmCode: pair.canonical)
         }
         return LampCanonicalBooks.book(usfmCode: code)
+    }
+
+    /// One of the names the open book's `\h` or `\toc` lines give it.
+    private mutating func nameBook(_ content: Substring) {
+        let key = TranslationCrossReferenceReading.nameKey(String(content))
+        guard let namingBook, !key.isEmpty else { return }
+        bookNames[key] = bookNames[key].map { $0 == namingBook ? $0 : 0 } ?? namingBook
+    }
+
+    /// The book `name` names, by the source's own names and Lamp's; none
+    /// where they disagree, or the source gives it to a book left out.
+    private static func book(named name: String, in bookNames: [String: Int]) -> Int? {
+        let lamp = LampCanonicalBooks.book(named: name)?.number
+        guard let own = bookNames[TranslationCrossReferenceReading.nameKey(name)] else { return lamp }
+        return own != 0 && (lamp == nil || lamp == own) ? own : nil
+    }
+
+    /// The passages a `\x`'s `\xt`s name: each by its attribute where it
+    /// has one, or by its words as a list. None at all unless every one
+    /// reads, so a note is never read in part. An attribute's book code is
+    /// read as an `\id` line's is (`canonicalBook(for:isSeptuagint:)`).
+    static func passages(
+        in targets: [ImportedCrossReference.Target], bookNames: [String: Int], isSeptuagint: Bool
+    ) -> [ImportedPassage] {
+        var passages: [ImportedPassage] = []
+        func code(_ code: String) -> Int? { canonicalBook(for: code, isSeptuagint: isSeptuagint)?.number }
+        for target in targets {
+            let read: [ImportedPassage]?
+            if let attribute = target.attribute {
+                read = TranslationCrossReferenceReading.passages(attribute: attribute, book: code)
+            } else if !target.locations.isEmpty {
+                // Each `\ref`'s location, and nothing outside them that
+                // could name a passage.
+                let located = target.locations.map {
+                    TranslationCrossReferenceReading.passages(attribute: $0, name: "loc", book: code)
+                }
+                read = namesNothing(target.wordsOutsideLocations) && !located.contains(where: { $0 == nil })
+                    ? located.compactMap { $0 }.flatMap { $0 } : nil
+            } else if namesNothing(target.words) {
+                // Only the space or punctuation between a section's `\xt`s.
+                continue
+            } else {
+                read = TranslationCrossReferenceReading.passages(list: target.words) { book(named: $0, in: bookNames) }
+            }
+            guard let read else { return [] }
+            passages += read
+        }
+        return passages
+    }
+
+    /// Words with no letter or digit in them, which can name no passage.
+    private static func namesNothing(_ words: String) -> Bool {
+        !words.contains { $0.isLetter || $0.isNumber }
     }
 
     // MARK: - Markers
@@ -230,9 +337,49 @@ struct USFMTranslationReader {
             // Notes in headings and introductions have no verse to belong to.
             if case .text = block, inChapter, Self.footnoteMarkers.contains(name) {
                 note = .footnote(text: "", awaitingCaller: true, skippingReference: false)
+            } else if case .text = block, inChapter, name == "x", note == nil {
+                note = .crossReference(CrossReferenceNote())
             } else {
+                // A `\x` inside another note is dropped, and the note with
+                // it, as before cross-references were read.
                 note = .skipped
             }
+            return
+        }
+        if case .crossReference(var cross) = note {
+            cross.awaitingCaller = false
+            // Only a new part changes what the words are; a word's own marker
+            // inside one (`\xt \+bk Gen\+bk* 1:1`) leaves them as they were.
+            if Self.crossReferenceOrigins.contains(name) {
+                cross.inOrigin = true
+                cross.target = nil
+                cross.section = nil
+                cross.nested = []
+                noteWordNeedsSpace = false
+            } else if Self.notePartMarkers.contains(name) {
+                cross.inOrigin = false
+                cross.nested = []
+                if name == "xt" || Self.crossReferenceSections.contains(name) {
+                    // A target: an `\xt`, or an `\xot`, `\xnt` or `\xdc`
+                    // section, whose words are read as one too, so a note
+                    // never names some of its printed targets and not others.
+                    // Found by Codex.
+                    cross.targets.append(.init(words: "", attribute: nil))
+                    cross.target = cross.targets.count - 1
+                    if name != "xt" { cross.section = cross.target }
+                } else {
+                    cross.target = nil
+                }
+                noteWordNeedsSpace = true
+            } else {
+                cross.nested.append(name)
+                if name == "ref", let target = cross.target {
+                    // USFM 3.1's explicit target: its location comes after
+                    // its `|`, and none is no location.
+                    cross.targets[target].locations.append("")
+                }
+            }
+            note = .crossReference(cross)
             return
         }
         if case .footnote(let text, _, _) = note {
@@ -340,8 +487,31 @@ struct USFMTranslationReader {
         if Self.noteMarkers.contains(name) {
             if case .footnote(let text, _, _) = note {
                 collector.addFootnote(text)
+            } else if case .crossReference(let cross) = note {
+                collector.addCrossReference(label: cross.label, refs: [], text: cross.text, targets: cross.targets)
             }
             note = nil
+            return
+        }
+        if case .crossReference(var cross) = note {
+            if let index = cross.nested.lastIndex(of: name) {
+                // A word's own marker closes, and any opened inside it.
+                cross.nested.removeSubrange(index...)
+            } else if Self.crossReferenceOrigins.contains(name) {
+                cross.inOrigin = false
+                noteWordNeedsSpace = false
+            } else if Self.crossReferenceSections.contains(name) {
+                cross.section = nil
+                cross.target = nil
+                cross.nested = []
+                noteWordNeedsSpace = false
+            } else if Self.notePartMarkers.contains(name) {
+                // Back to the section the part is in, if one is open.
+                cross.target = cross.section
+                cross.nested = []
+                noteWordNeedsSpace = false
+            }
+            note = .crossReference(cross)
             return
         }
         if case .footnote(let text, _, _) = note {
@@ -455,6 +625,59 @@ struct USFMTranslationReader {
             }
             note = .footnote(text: noteText, awaitingCaller: false, skippingReference: skippingReference)
             return
+        case .crossReference(var cross):
+            defer { note = .crossReference(cross) }
+            var text = text
+            if skippingAttributes {
+                // The rest of the attributes, up to the next marker.
+                switch cross.attributesOwner {
+                case .target(let target):
+                    cross.targets[target].attribute? += text
+                case .location(let target):
+                    cross.targets[target].locations[cross.targets[target].locations.count - 1] += text
+                case .none:
+                    break
+                }
+                return
+            }
+            if cross.awaitingCaller {
+                // The caller (+, -, or a letter) comes first: a letter is the
+                // label the reader prints, + and - ask for none.
+                cross.awaitingCaller = false
+                let caller = text.drop(while: \.isWhitespace).prefix(while: { !$0.isWhitespace })
+                if !caller.isEmpty, !["+", "-", "*"].contains(caller) { cross.label = String(caller) }
+                text = text.drop(while: \.isWhitespace).drop(while: { !$0.isWhitespace })
+            }
+            if let bar = text.firstIndex(of: "|") {
+                // The target's own attributes only where no word's marker
+                // inside it is open: those are the word's, but for a
+                // `\ref`'s, which are its location. Found by Codex.
+                let attributes = String(text[text.index(after: bar)...])
+                cross.attributesOwner = .none
+                if let target = cross.target {
+                    if cross.nested.isEmpty {
+                        cross.targets[target].attribute = attributes
+                        cross.attributesOwner = .target(target)
+                    } else if cross.nested.last == "ref", !cross.targets[target].locations.isEmpty {
+                        cross.targets[target].locations[cross.targets[target].locations.count - 1] = attributes
+                        cross.attributesOwner = .location(target)
+                    }
+                }
+                text = text[..<bar]
+                skippingAttributes = true
+            }
+            guard !cross.inOrigin else { return }
+            if noteWordNeedsSpace, let first = text.first, first.isLetter || first.isNumber || "“‘\"'(".contains(first),
+               let last = cross.text.last, !last.isWhitespace, !Self.endsInAnOpening(cross.text) {
+                cross.text += " "
+            }
+            noteWordNeedsSpace = false
+            cross.text += text
+            if let target = cross.target {
+                cross.targets[target].words += text
+                if !cross.nested.contains("ref") { cross.targets[target].wordsOutsideLocations += text }
+            }
+            return
         case .skipped:
             return
         case nil:
@@ -506,7 +729,7 @@ struct USFMTranslationReader {
 
     /// `strong="H1234" x-morph="…"`, or a bare value for the marker's
     /// default attribute (`\w gracious|grace\w*`).
-    private static func attributes(_ text: String, defaultName: String) -> [String: String] {
+    static func attributes(_ text: String, defaultName: String) -> [String: String] {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.contains("=") else {
             return text.isEmpty ? [:] : [defaultName: text]
@@ -590,10 +813,19 @@ struct USFMTranslationReader {
             .contains(String(base))
     }
 
-    /// Footnotes, endnotes, and the cross-references and figures that are
-    /// written like them but dropped.
+    /// Footnotes, endnotes, cross-references, and the extended
+    /// cross-references and figures that are written like them but dropped.
     private static let noteMarkers: Set<String> = ["f", "fe", "ef", "x", "ex", "fig"]
     private static let footnoteMarkers: Set<String> = ["f", "fe", "ef"]
+    /// A cross-reference's origin, and the origin as published: where the
+    /// note stands, which the reader shows already.
+    private static let crossReferenceOrigins: Set<String> = ["xo", "xop"]
+    /// A cross-reference's Old Testament, New Testament and deuterocanonical
+    /// parts, each holding targets, as an `\xt` does.
+    private static let crossReferenceSections: Set<String> = ["xot", "xnt", "xdc"]
+    /// The lines that name a book: its running head and its tables of
+    /// contents' long, short and abbreviated names.
+    private static let bookNameLines: Set<String> = ["h", "h1", "h2", "h3", "toc1", "toc2", "toc3"]
     /// The markers that begin a note's parts: its text, quotations, keywords,
     /// labels, verse numbers and cross-references' targets. A word after one
     /// is a new word even where the source runs it on.

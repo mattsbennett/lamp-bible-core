@@ -298,6 +298,16 @@ public struct LampImportedTranslation: Sendable {
             if !verse.lines.isEmpty { poetry["lines"] = LampVerseLines.json(verse.lines) }
             object["poetry"] = poetry
         }
+        if !verse.crossReferences.isEmpty {
+            // `refs` always, empty where only the printed text is kept;
+            // `text` wherever the source prints one (`LampVerseCrossReferences`).
+            object["crossReferences"] = verse.crossReferences.map { entry in
+                var json: [String: Any] = ["offset": entry.offset, "refs": entry.refs.map(\.json)]
+                if let label = entry.label { json["label"] = label }
+                if !entry.text.isEmpty { json["text"] = entry.text }
+                return json
+            }
+        }
         return object
     }
 }

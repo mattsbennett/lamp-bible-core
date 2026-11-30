@@ -21,6 +21,39 @@ struct ImportedFootnote: Equatable, Sendable {
     let offset: Int
 }
 
+/// A cross-reference printed in a verse: its marker's place, the passages
+/// it names where they read exactly (`TranslationCrossReferenceReading`),
+/// and the entry as printed, without its origin and caller.
+struct ImportedCrossReference: Equatable, Sendable {
+    /// A USFM `\xt`'s words and the attribute after its `|`, kept until the
+    /// whole source is read and every name it gives a book is known.
+    struct Target: Equatable, Sendable {
+        var words: String
+        var attribute: String?
+        /// The location of each USFM 3.1 `\ref` in it, empty for one with
+        /// none, and its words outside them.
+        var locations: [String] = []
+        var wordsOutsideLocations = ""
+    }
+
+    /// The printed letter, where the source gives one.
+    let label: String?
+    /// Where the marker sits: Characters inside the collector, code points
+    /// in an `ImportedVerse`, as `ImportedFootnote`.
+    let offset: Int
+    var refs: [ImportedPassage]
+    /// The entry as printed; empty where the source prints nothing.
+    let text: String
+    /// What `refs` are yet to be read from: a USFM source's `\xt`s. Empty
+    /// once they are, and for a source that gives them as it goes (OSIS).
+    var targets: [Target] = []
+
+    /// The same entry with its marker at `offset`.
+    func moved(to offset: Int) -> ImportedCrossReference {
+        ImportedCrossReference(label: label, offset: offset, refs: refs, text: text, targets: targets)
+    }
+}
+
 struct ImportedVerse: Equatable, Sendable {
     let number: Int
     let text: String
@@ -34,6 +67,8 @@ struct ImportedVerse: Equatable, Sendable {
     /// points in an `ImportedVerse`, as `ImportedAnnotation`. Empty unless
     /// it says more than `poetryIndent` does, which is all a module writes.
     var lines: [LampVerseLine] = []
+    /// In the order the source prints them.
+    var crossReferences: [ImportedCrossReference] = []
 }
 
 struct ImportedHeading: Equatable, Sendable {
@@ -264,6 +299,7 @@ struct TranslationCollector {
         var text = VerseTextBuilder()
         var annotations: [ImportedAnnotation] = []
         var footnotes: [ImportedFootnote] = []
+        var crossReferences: [ImportedCrossReference] = []
         var paragraph: Bool
         var poetryIndent: Int
         var stanzaBreak: Bool
@@ -287,7 +323,9 @@ struct TranslationCollector {
         /// many headings were waiting then: the verse's closing lines unless
         /// a new verse follows in the chapter, when they are cut off as
         /// headings over that verse, each where it came among the others.
-        var trailingStarts: [(offset: Int, headingsBefore: Int)] = []
+        /// And how many footnotes and cross-references the verse had then:
+        /// those written after are in the lines, and go with them.
+        var trailingStarts: [(offset: Int, headingsBefore: Int, footnotesBefore: Int, crossReferencesBefore: Int)] = []
         /// The last `\d` line has ended; words after it are the verse's
         /// own, and make the lines part of the verse.
         var trailingClosed = false
@@ -467,6 +505,7 @@ struct TranslationCollector {
             Self.joiningAdjacentSpans(finished.annotations),
             finished.footnotes,
             finished.writtenLines,
+            finished.crossReferences,
             of: finished.text.characters,
             written: written
         )
@@ -478,7 +517,8 @@ struct TranslationCollector {
             paragraph: finished.paragraph,
             poetryIndent: finished.poetryIndent,
             stanzaBreak: finished.stanzaBreak,
-            lines: counted.lines
+            lines: counted.lines,
+            crossReferences: counted.crossReferences
         )
     }
 
@@ -582,7 +622,7 @@ struct TranslationCollector {
     /// A `\d` begins after the open verse's words, on a line of its own.
     mutating func beginTrailingLine() {
         guard var open = verse else { return }
-        open.trailingStarts.append((open.text.length, pendingHeadings.count))
+        open.trailingStarts.append((open.text.length, pendingHeadings.count, open.footnotes.count, open.crossReferences.count))
         open.trailingClosed = false
         verse = open
         breakLine()
@@ -597,7 +637,8 @@ struct TranslationCollector {
     /// kept to what is left. Not for another part (`1b`) or copy of the open
     /// verse's own number, which continues it: the lines stay its own.
     mutating func takeTrailingLinesAsHeadings(level: Int, kind: LampHeadingKind, before number: Int) {
-        guard var open = verse, let start = open.trailingStarts.first?.offset else { return }
+        guard var open = verse, let first = open.trailingStarts.first else { return }
+        let start = first.offset
         guard number != open.number else {
             closeTrailingLine()
             return
@@ -626,9 +667,13 @@ struct TranslationCollector {
                 strongs: annotation.strongs, morphology: annotation.morphology, lemma: annotation.lemma
             )
         }
-        open.footnotes = open.footnotes.map { note in
-            ImportedFootnote(id: note.id, kind: note.kind, content: note.content, offset: min(note.offset, start))
-        }
+        // A note written in the lines goes with them: a heading has no place
+        // for one, and the verse before never had it. Those written before
+        // the lines began are the verse's, and end at or before the cut.
+        // Found by Codex: clamped to the cut, they were moved to the end of
+        // the verse before.
+        open.footnotes = Array(open.footnotes.prefix(first.footnotesBefore))
+        open.crossReferences = Array(open.crossReferences.prefix(first.crossReferencesBefore))
         // No line lands among a `\d` line's words, which leave a line marked
         // before them waiting; the cut is the text's own.
         open.lines = open.lines.filter { $0.offset < start }
@@ -716,6 +761,46 @@ struct TranslationCollector {
         ))
     }
 
+    /// A cross-reference's marker goes after the last character written,
+    /// where a footnote's would, but it leaves the text as it would be
+    /// without the note: a footnote's marker decides the spacing of the
+    /// words around it (`VerseTextBuilder.anchorNote`), and cross-references,
+    /// which were dropped before, must not move a verse's words. One with
+    /// neither passages nor text, nor a USFM `\xt` still to read, is none.
+    mutating func addCrossReference(
+        label: String?, refs: [ImportedPassage], text: String, targets: [ImportedCrossReference.Target] = []
+    ) {
+        let text = Self.collapsingWhitespace(text)
+        guard let offset = verse?.text.length, !(refs.isEmpty && text.isEmpty && targets.isEmpty) else { return }
+        let label = label.map(Self.collapsingWhitespace).flatMap { $0.isEmpty ? nil : $0 }
+        verse?.crossReferences.append(ImportedCrossReference(
+            label: label, offset: offset, refs: refs, text: text, targets: targets
+        ))
+    }
+
+    /// Reads the passages of every cross-reference whose `\xt`s waited for
+    /// the whole source (`ImportedCrossReference.targets`), by `read`, once
+    /// the last verse is finished. `read` answers none for targets that do
+    /// not all read. One left with neither passages nor text is dropped.
+    mutating func readCrossReferences(_ read: ([ImportedCrossReference.Target]) -> [ImportedPassage]) {
+        finishVerse()
+        for (book, bookChapters) in chapters {
+            for (number, chapter) in bookChapters {
+                for (verseNumber, verse) in chapter.verses where verse.crossReferences.contains(where: { !$0.targets.isEmpty }) {
+                    var verse = verse
+                    verse.crossReferences = verse.crossReferences.compactMap { entry in
+                        guard !entry.targets.isEmpty else { return entry }
+                        var entry = entry
+                        entry.refs += read(entry.targets)
+                        entry.targets = []
+                        return entry.refs.isEmpty && entry.text.isEmpty ? nil : entry
+                    }
+                    chapters[book]?[number]?.verses[verseNumber] = verse
+                }
+            }
+        }
+    }
+
     mutating func annotatePrecedingWord(with style: SpanStyle) {
         guard let range = verse?.text.precedingWordRange,
               style.kind != "strongs" || style.strongs != nil else { return }
@@ -731,6 +816,7 @@ struct TranslationCollector {
         verse?.text = VerseTextBuilder()
         verse?.annotations = []
         verse?.footnotes = []
+        verse?.crossReferences = []
         verse?.lines = []
         verse?.waitingIndent = nil
         verse?.waitingStanzaBreak = false
@@ -795,7 +881,8 @@ struct TranslationCollector {
         return joined
     }
 
-    /// A finished verse's tags, notes and lines, counted in code points.
+    /// A finished verse's tags, notes, lines and cross-references, counted
+    /// in code points.
     ///
     /// Characters inside the collector, code points out: the text builder,
     /// the spans, the notes' anchors, the lines and every cut made to an
@@ -810,14 +897,18 @@ struct TranslationCollector {
         _ annotations: [ImportedAnnotation],
         _ footnotes: [ImportedFootnote],
         _ lines: [LampVerseLine],
+        _ crossReferences: [ImportedCrossReference] = [],
         of characters: [Character],
         written text: String
-    ) -> (annotations: [ImportedAnnotation], footnotes: [ImportedFootnote], lines: [LampVerseLine]) {
+    ) -> (
+        annotations: [ImportedAnnotation], footnotes: [ImportedFootnote], lines: [LampVerseLine],
+        crossReferences: [ImportedCrossReference]
+    ) {
         // Every Character one code point, as in nearly every verse of an
         // English Bible: the offsets are the same in both.
-        guard !(annotations.isEmpty && footnotes.isEmpty && lines.isEmpty),
+        guard !(annotations.isEmpty && footnotes.isEmpty && lines.isEmpty && crossReferences.isEmpty),
               text.unicodeScalars.count != characters.count else {
-            return (annotations, footnotes, lines)
+            return (annotations, footnotes, lines, crossReferences)
         }
         let offsets = LampVerseOffsets(characters: characters)
         func codePoints(_ characters: Int) -> Int {
@@ -835,7 +926,8 @@ struct TranslationCollector {
             },
             lines.map { line in
                 LampVerseLine(offset: codePoints(line.offset), indent: line.indent, stanzaBreak: line.stanzaBreak)
-            }
+            },
+            crossReferences.map { $0.moved(to: codePoints($0.offset)) }
         )
     }
 
@@ -882,6 +974,7 @@ struct TranslationCollector {
         split.footnotes = verse.footnotes.map { note in
             ImportedFootnote(id: note.id, kind: note.kind, content: note.content, offset: max(note.offset - cut, 0))
         }
+        split.crossReferences = verse.crossReferences.map { $0.moved(to: max($0.offset - cut, 0)) }
         // The verse's first line is the one `poetryIndent` sets at its
         // start; none in the title is the verse's.
         split.lines = verse.lines.compactMap { line in

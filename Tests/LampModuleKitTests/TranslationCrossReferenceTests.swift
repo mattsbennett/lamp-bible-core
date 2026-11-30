@@ -7,9 +7,8 @@ import Testing
 /// the inspection judges them (`LampVerseCrossReferences`).
 ///
 /// The column must change nothing a translation without cross-references
-/// writes: no translation has any yet, and the collector gives none until
-/// step 6, so every verse row a source compiles to is the row it compiled to
-/// before, with a NULL beside it.
+/// writes: every verse row a source compiles to is the row it compiled to
+/// before, with a NULL beside it where the verse has none.
 struct TranslationCrossReferenceTests {
     /// The verses table as it is now: today's, with `cross_references_json`
     /// last.
@@ -51,7 +50,8 @@ struct TranslationCrossReferenceTests {
     /// the pinned ones, poetry lines and heading kinds aside, which
     /// `asourceGainsOnlyItsLines` and `asourceGainsOnlyItsKinds` hold;
     /// every column they were pinned by among them; and beside them the new
-    /// column is NULL.
+    /// column is NULL in every verse with no cross-references, which
+    /// `asourceGainsOnlyItsCrossReferences` holds.
     @Test(arguments: TranslationShapeFixtures.all.map(\.name))
     func aSourceCompilesToTheVerseRowsItAlwaysHadWithNoCrossReferences(_ name: String) throws {
         let source = try #require(TranslationShapeFixtures.all.first { $0.name == name })
@@ -64,7 +64,9 @@ struct TranslationCrossReferenceTests {
         try fixture.open(result.outputURL).read { db in
             let rows = try Row.fetchAll(db, sql: "SELECT * FROM verses ORDER BY id")
             #expect(!rows.isEmpty)
-            #expect(rows.map { Self.field($0, "cross_references_json") } == Array(repeating: "∅", count: rows.count))
+            let gaining = Set((TranslationCompiledShapeTests.crossReferencePins[name] ?? []).compactMap { Int($0.prefix { $0 != "|" }) })
+            #expect(rows.filter { !gaining.contains($0["ref"] as Int) }.map { Self.field($0, "cross_references_json") }
+                == Array(repeating: "∅", count: rows.count - gaining.count))
             #expect(try String.fetchOne(db, sql: "SELECT sql FROM sqlite_master WHERE name = 'verses'") == Self.versesDDL)
             #expect(try String.fetchAll(
                 db, sql: "SELECT sql FROM sqlite_master WHERE name IN ('verses_fts', 'verses_fts_insert') ORDER BY type"

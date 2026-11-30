@@ -107,6 +107,16 @@ public struct LampVerseOffsets: Sendable {
         return scalarOffset(ofCharacter: character) == offset
     }
 
+    /// Where a marker at `offset` is drawn: `offset` itself on a boundary,
+    /// and inside a Character, that Character's end, so a marker never
+    /// splits a letter from its marks (record 0090's grapheme rule). Nil
+    /// outside the text.
+    public func characterEnd(atOrAfterScalar offset: Int) -> Int? {
+        guard let character = characterOffset(ofScalar: offset) else { return nil }
+        let start = scalarOffset(ofCharacter: character)
+        return start == offset ? offset : scalarOffset(ofCharacter: character + 1)
+    }
+
     /// The text between two code-point offsets, or nil where either is
     /// outside it or they are out of order.
     public func substring(fromScalar start: Int, to end: Int) -> String? {
