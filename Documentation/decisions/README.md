@@ -115,3 +115,6 @@ and pictures as the book reader's views in TextKit 2 attachments.
 item 1 of the slide design layer pass of 2026-11-30
 (`../SlideDesignLayerPlan.md`), whose records are numbered from here as each
 item lands.
+0101 (the Mac reader trusts only stored tag words, and reads quiz annotations
+by code point) closes 0098's first edge after core 74fe785, and moves the quiz
+page to code points as core settled.
