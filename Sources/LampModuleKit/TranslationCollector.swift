@@ -29,6 +29,11 @@ struct ImportedVerse: Equatable, Sendable {
     let paragraph: Bool
     let poetryIndent: Int
     let stanzaBreak: Bool
+    /// Where each of the verse's lines begins, the first at 0 where
+    /// `poetryIndent` sets one there: Characters inside the collector, code
+    /// points in an `ImportedVerse`, as `ImportedAnnotation`. Empty unless
+    /// it says more than `poetryIndent` does, which is all a module writes.
+    var lines: [LampVerseLine] = []
 }
 
 struct ImportedHeading: Equatable, Sendable {
@@ -140,7 +145,11 @@ struct VerseTextBuilder {
             }
             if noteFollowsPunctuation {
                 noteFollowsPunctuation = false
-                if character.isLetter || Self.openingQuotes.contains(character) {
+                // A space already pending (a line or block marked since the
+                // note) is the word's: written here as well, it was two, and
+                // a cut that rebuilt the text with one moved every offset
+                // after it. Found by Codex.
+                if !spaceIsPending, character.isLetter || Self.openingQuotes.contains(character) {
                     characters.append(" ")
                 }
             }
@@ -229,8 +238,10 @@ struct VerseTextBuilder {
 ///
 /// Readers call the `mark…` methods where the source starts a paragraph,
 /// poetry line or stanza. Where that happens before a verse begins, the verse
-/// takes it; inside a verse it only keeps the words on either side apart,
-/// because the translation format records them for whole verses.
+/// takes it. Inside a verse it keeps the words on either side apart, and a
+/// poetry line, a stanza starting with one, or a paragraph after one is one
+/// of the verse's `lines`, starting where its first word lands. One with no
+/// words after it in the verse is the next verse's start.
 struct TranslationCollector {
     private struct Chapter {
         var headings: [ImportedHeading] = []
@@ -246,6 +257,14 @@ struct TranslationCollector {
         var paragraph: Bool
         var poetryIndent: Int
         var stanzaBreak: Bool
+        /// The lines marked inside the verse, each at its first Character:
+        /// after the line `poetryIndent` sets at its start, if it does.
+        var lines: [LampVerseLine] = []
+        /// A line marked inside the verse whose first word has not come: its
+        /// indent, once a poetry line or a paragraph after one is marked, and
+        /// whether a stanza starts with it.
+        var waitingIndent: Int?
+        var waitingStanzaBreak = false
         /// A psalm's title the source writes inside its first verse
         /// (`\d \v 1 A Psalm of David.`): open while it is being read, and
         /// then where in the verse's text it ends.
@@ -263,6 +282,44 @@ struct TranslationCollector {
         /// Whether nothing but the title has been written: a paragraph or
         /// line marked now opens the verse.
         var isAtStart: Bool { text.isEmpty || titleEnd == text.length }
+
+        /// Whether the verse has a poetry line yet, at its start or in it: a
+        /// paragraph marked after one is a line set flush.
+        var hasPoetryLine: Bool { poetryIndent > 0 || !lines.isEmpty }
+
+        /// Words have been written from `start` on: the waiting line, if
+        /// one is, begins at the first of them to land. Taken from where it
+        /// landed, not from where the text said the next one would, because
+        /// the text drops a space it was holding before closing punctuation.
+        /// A line that lands with no space before it (punctuation after a
+        /// note) carries on the line it follows, as the verse's text reads.
+        mutating func landWaitingLine(wordsFrom start: Int) {
+            guard waitingIndent != nil || waitingStanzaBreak else { return }
+            let characters = text.characters
+            var first = start
+            while first < characters.count, characters[first] == " " { first += 1 }
+            // Only a mark that joined the last letter: nothing has landed.
+            guard first < characters.count else { return }
+            if let indent = waitingIndent, first > 0, characters[first - 1] == " " {
+                lines.append(LampVerseLine(offset: first, indent: indent, stanzaBreak: waitingStanzaBreak))
+            }
+            // A stanza break with no line marked after it is lost, as it was
+            // before lines.
+            waitingIndent = nil
+            waitingStanzaBreak = false
+        }
+
+        /// The verse's lines as a module writes them: the one `poetryIndent`
+        /// sets at its start and those in it, only where they say more than
+        /// `poetryIndent` does.
+        var writtenLines: [LampVerseLine] {
+            var all = lines
+            if poetryIndent > 0 {
+                all.insert(LampVerseLine(offset: 0, indent: poetryIndent, stanzaBreak: stanzaBreak), at: 0)
+            }
+            guard all.count > 1 || all.first.map({ $0.offset > 0 }) == true else { return [] }
+            return all
+        }
     }
 
     private struct ActiveSpan {
@@ -386,6 +443,7 @@ struct TranslationCollector {
         let counted = Self.countingCodePoints(
             Self.joiningAdjacentSpans(finished.annotations),
             finished.footnotes,
+            finished.writtenLines,
             of: finished.text.characters,
             written: written
         )
@@ -396,7 +454,8 @@ struct TranslationCollector {
             footnotes: counted.footnotes,
             paragraph: finished.paragraph,
             poetryIndent: finished.poetryIndent,
-            stanzaBreak: finished.stanzaBreak
+            stanzaBreak: finished.stanzaBreak,
+            lines: counted.lines
         )
     }
 
@@ -406,6 +465,12 @@ struct TranslationCollector {
         // time is several times faster once it is Swift's own.
         var text = String(text)
         text.makeContiguousUTF8()
+        // A NUL is never a verse's words, and the database keeps a text
+        // only up to one: dropped as it arrives, before any offset counts
+        // it or it counts as words, as if the source had not written it.
+        if text.utf8.contains(0) {
+            text.removeAll { $0 == "\u{0}" }
+        }
         if text.contains(where: { !VerseTextBuilder.isSpace($0) }) {
             if verse?.trailingClosed == true {
                 verse?.trailingStarts = []
@@ -414,7 +479,8 @@ struct TranslationCollector {
         }
         // A `\d` line's words may yet be a heading over the next verse, so
         // they leave what waits for that verse as it is.
-        if verse?.trailingStarts.isEmpty == true, text.contains(where: { !VerseTextBuilder.isSpace($0) }) {
+        let isVersesOwn = verse?.trailingStarts.isEmpty == true && text.contains(where: { !VerseTextBuilder.isSpace($0) })
+        if isVersesOwn {
             // Anything still pending was marked inside this verse.
             pendingParagraph = false
             pendingPoetryIndent = 0
@@ -425,7 +491,13 @@ struct TranslationCollector {
                     .map(\.element)
             }
         }
+        let start = verse?.text.length ?? 0
         verse?.text.append(text)
+        // The words that clear what was pending for the next verse begin
+        // the line it marked in this one.
+        if isVersesOwn {
+            verse?.landWaitingLine(wordsFrom: start)
+        }
     }
 
     var lastCharacter: Character? { verse?.text.characters.last }
@@ -434,12 +506,18 @@ struct TranslationCollector {
         verse?.text.appendSpace()
     }
 
+    /// Inside a verse with a poetry line, the words after are a line set
+    /// flush (`\m` after `\q`); inside one without, they run on, and a
+    /// poetry line marked before them is not one.
     mutating func markParagraph() {
         if verse?.isAtStart == true {
             verse?.paragraph = true
         } else {
             breakLine()
             pendingParagraph = true
+            if let hasPoetryLine = verse?.hasPoetryLine {
+                verse?.waitingIndent = hasPoetryLine ? 0 : nil
+            }
         }
     }
 
@@ -450,7 +528,17 @@ struct TranslationCollector {
         } else {
             breakLine()
             pendingPoetryIndent = indent
+            verse?.waitingIndent = indent
         }
+    }
+
+    /// A poetry line a source writes as a container (OSIS `<l>…</l>`) has
+    /// closed. A line it marked with no words in it is no line, and the
+    /// words after it are not set as one; a stanza waiting stays for the
+    /// next line. What waits for the next verse is left as it always was.
+    /// Found by Codex.
+    mutating func endPoetryLine() {
+        verse?.waitingIndent = nil
     }
 
     /// Ignored before a chapter's first words, where there is no stanza to
@@ -463,6 +551,8 @@ struct TranslationCollector {
         } else {
             breakLine()
             pendingStanzaBreak = true
+            // Inside a verse, the stanza starts with the next line.
+            verse?.waitingStanzaBreak = true
         }
     }
 
@@ -516,6 +606,9 @@ struct TranslationCollector {
         open.footnotes = open.footnotes.map { note in
             ImportedFootnote(id: note.id, kind: note.kind, content: note.content, offset: min(note.offset, start))
         }
+        // No line lands among a `\d` line's words, which leave a line marked
+        // before them waiting; the cut is the text's own.
+        open.lines = open.lines.filter { $0.offset < start }
         verse = open
         // The last first, so each lands where it came among the headings
         // already waiting, before any that came after it.
@@ -600,6 +693,9 @@ struct TranslationCollector {
         verse?.text = VerseTextBuilder()
         verse?.annotations = []
         verse?.footnotes = []
+        verse?.lines = []
+        verse?.waitingIndent = nil
+        verse?.waitingStanzaBreak = false
         for index in spans.indices {
             spans[index].start = 0
         }
@@ -661,11 +757,12 @@ struct TranslationCollector {
         return joined
     }
 
-    /// A finished verse's tags and notes, counted in code points.
+    /// A finished verse's tags, notes and lines, counted in code points.
     ///
     /// Characters inside the collector, code points out: the text builder,
-    /// the spans, the notes' anchors and every cut made to an open verse
-    /// (`splittingTitle`, `takeTrailingLinesAsHeadings`) count Characters, and
+    /// the spans, the notes' anchors, the lines and every cut made to an
+    /// open verse (`splittingTitle`, `takeTrailingLinesAsHeadings`) count
+    /// Characters, and
     /// this is the one conversion, made last, where a verse leaves. A module
     /// and every reader of one count code points, so nothing after it may
     /// count Characters. The builder's own Characters are what its offsets
@@ -674,14 +771,15 @@ struct TranslationCollector {
     static func countingCodePoints(
         _ annotations: [ImportedAnnotation],
         _ footnotes: [ImportedFootnote],
+        _ lines: [LampVerseLine],
         of characters: [Character],
         written text: String
-    ) -> (annotations: [ImportedAnnotation], footnotes: [ImportedFootnote]) {
+    ) -> (annotations: [ImportedAnnotation], footnotes: [ImportedFootnote], lines: [LampVerseLine]) {
         // Every Character one code point, as in nearly every verse of an
         // English Bible: the offsets are the same in both.
-        guard !(annotations.isEmpty && footnotes.isEmpty),
+        guard !(annotations.isEmpty && footnotes.isEmpty && lines.isEmpty),
               text.unicodeScalars.count != characters.count else {
-            return (annotations, footnotes)
+            return (annotations, footnotes, lines)
         }
         let offsets = LampVerseOffsets(characters: characters)
         func codePoints(_ characters: Int) -> Int {
@@ -696,12 +794,18 @@ struct TranslationCollector {
             },
             footnotes.map { note in
                 ImportedFootnote(id: note.id, kind: note.kind, content: note.content, offset: codePoints(note.offset))
+            },
+            lines.map { line in
+                LampVerseLine(offset: codePoints(line.offset), indent: line.indent, stanzaBreak: line.stanzaBreak)
             }
         )
     }
 
+    /// A heading's or a note's text, its whitespace folded and any NUL
+    /// dropped, as a verse's text is (`appendText`).
     static func collapsingWhitespace(_ text: String) -> String {
-        text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let text = text.utf8.contains(0) ? text.filter { $0 != "\u{0}" } : text
+        return text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     private var currentChapter: Chapter? {
@@ -739,6 +843,12 @@ struct TranslationCollector {
         // A note on the title stays with the verse, at its start.
         split.footnotes = verse.footnotes.map { note in
             ImportedFootnote(id: note.id, kind: note.kind, content: note.content, offset: max(note.offset - cut, 0))
+        }
+        // The verse's first line is the one `poetryIndent` sets at its
+        // start; none in the title is the verse's.
+        split.lines = verse.lines.compactMap { line in
+            line.offset > cut
+                ? LampVerseLine(offset: line.offset - cut, indent: line.indent, stanzaBreak: line.stanzaBreak) : nil
         }
         return (title, split)
     }

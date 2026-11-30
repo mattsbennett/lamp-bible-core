@@ -103,8 +103,22 @@
           "type": "object",
           "description": "Poetry formatting (for Psalms, prophets, etc.)",
           "properties": {
-            "indent": { "type": "integer", "description": "Indent level (1, 2, etc.)" },
-            "stanzaBreak": { "type": "boolean", "description": "True if a stanza break precedes this verse" }
+            "indent": { "type": "integer", "description": "Indent level (1, 2, etc.) of the verse's first line" },
+            "stanzaBreak": { "type": "boolean", "description": "True if a stanza break precedes this verse" },
+            "lines": {
+              "type": "array",
+              "description": "Where each of the verse's lines begins, written only where it says more than indent does: more than one line, or a first line after the verse's first words. Offsets strictly ascend, each a Unicode scalar (code point) offset into content.text, as an annotation's start, inside the text and on a grapheme (Character) boundary; a line runs to the next one's offset. Words before a first offset above 0 carry on the line before, from the verse before. A list readers cannot draw (LampVerseLines.usable) is passed over, and the verse set by indent alone.",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "offset": { "type": "integer", "minimum": 0, "description": "The line's first character: a code point offset into content.text" },
+                  "indent": { "type": "integer", "minimum": 0, "description": "1 and up: a poetry line at that indent. 0: a line set flush, as prose, after a poetry line (USFM \\m after \\q); never the first" },
+                  "stanzaBreak": { "type": "boolean", "description": "True if a stanza starts with this line" }
+                },
+                "required": ["offset", "indent"]
+              }
+            }
           }
         },
         "crossReferences": {

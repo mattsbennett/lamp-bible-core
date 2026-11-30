@@ -211,7 +211,7 @@ public struct LampImportedTranslation: Sendable {
             for verse in chapter.verses {
                 if !verse.footnotes.isEmpty { features["footnotes"] = true }
                 if verse.paragraph { features["paragraphs"] = true }
-                if verse.poetryIndent > 0 || verse.stanzaBreak { features["poetry"] = true }
+                if verse.poetryIndent > 0 || verse.stanzaBreak || !verse.lines.isEmpty { features["poetry"] = true }
                 for annotation in verse.annotations {
                     if annotation.kind == "strongs" { features["strongs"] = true }
                     if annotation.kind == "red-letter" { features["redLetter"] = true }
@@ -281,10 +281,13 @@ public struct LampImportedTranslation: Sendable {
         if verse.paragraph {
             object["paragraph"] = true
         }
-        if verse.poetryIndent > 0 || verse.stanzaBreak {
+        if verse.poetryIndent > 0 || verse.stanzaBreak || !verse.lines.isEmpty {
             var poetry: [String: Any] = [:]
             if verse.poetryIndent > 0 { poetry["indent"] = verse.poetryIndent }
             if verse.stanzaBreak { poetry["stanzaBreak"] = true }
+            // Only where they say more than `indent` does (`ImportedVerse`'s
+            // `lines`): a verse of one line is written as it always was.
+            if !verse.lines.isEmpty { poetry["lines"] = LampVerseLines.json(verse.lines) }
             object["poetry"] = poetry
         }
         return object

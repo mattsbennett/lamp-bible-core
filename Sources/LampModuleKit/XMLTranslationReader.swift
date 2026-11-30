@@ -81,12 +81,19 @@ private class XMLBibleDelegate: NSObject, XMLParserDelegate {
         case closeAddition(Int)
         case endCapture
         case breakLine
+        /// A poetry line closes: the words stay apart, and a line it marked
+        /// with no words in it leaves none waiting.
+        case endLine
     }
 
     var collector = TranslationCollector()
     var metadata: [String: String] = [:]
     var effects: [Effect] = []
     var captures: [Capture] = []
+    /// Whether a note, a heading or content with no place in a verse is
+    /// being read: its paragraphs, lines and stanzas are its own, not the
+    /// verse's layout. Found by Codex.
+    var isCapturing: Bool { !captures.isEmpty }
     private var separatesNextWord = false
 
     func start(_ name: String, attributes: [String: String]) -> Effect { .none }
@@ -120,6 +127,9 @@ private class XMLBibleDelegate: NSObject, XMLParserDelegate {
             separatesNextWord = true
         case .breakLine:
             collector.breakLine()
+        case .endLine:
+            collector.breakLine()
+            collector.endPoetryLine()
         case .endCapture:
             switch captures.popLast() {
             case .note(let text, let kind):
@@ -193,7 +203,7 @@ private class XMLBibleDelegate: NSObject, XMLParserDelegate {
                 collector.closeSpan(id)
             case .endCapture:
                 _ = captures.popLast()
-            case .none, .finishVerse, .breakLine:
+            case .none, .finishVerse, .breakLine, .endLine:
                 break
             }
         }
@@ -293,10 +303,12 @@ private final class OSISDelegate: XMLBibleDelegate {
         case "divineName":
             return .closeSpan(collector.openSpan(.divineName))
         case "p":
-            if isStart { collector.markParagraph() }
+            if isStart, !isCapturing { collector.markParagraph() }
             return isContainer ? .breakLine : .none
         case "lg":
-            if isStart {
+            if isCapturing {
+                if !isStart { collector.breakLine() }
+            } else if isStart {
                 if linesInGroup > 0 { linesInPreviousGroup = linesInGroup }
                 if linesInPreviousGroup > 1 { collector.markStanzaBreak() }
                 linesInGroup = 0
@@ -306,20 +318,24 @@ private final class OSISDelegate: XMLBibleDelegate {
             return isContainer ? .breakLine : .none
         case "l":
             guard isStart else {
+                // A milestone line's end, `<l eID/>`.
                 collector.breakLine()
+                if !isCapturing { collector.endPoetryLine() }
                 return .none
             }
             if attributes["type"] == "selah" {
                 return isContainer ? .closeSpan(collector.openSpan(.selah)) : .none
             }
+            if isCapturing { return isContainer ? .breakLine : .none }
             linesInGroup += 1
             collector.markPoetryLine(indent: attributes["level"].flatMap(Int.init) ?? 1)
-            return isContainer ? .breakLine : .none
+            // A milestone `<l sID/>` ends as it starts, its line still open.
+            return isContainer ? .endLine : .none
         case "lb", "list", "item", "table", "row", "cell", "head":
             collector.breakLine()
             return isContainer ? .breakLine : .none
         case "milestone":
-            if attributes["type"] == "x-p" || attributes["type"] == "pilcrow" || attributes["marker"] == "¶" {
+            if !isCapturing, attributes["type"] == "x-p" || attributes["type"] == "pilcrow" || attributes["marker"] == "¶" {
                 collector.markParagraph()
             }
             return .none
@@ -365,7 +381,7 @@ private final class OSISDelegate: XMLBibleDelegate {
             quoteSpans = [:]
             return .none
         case "paragraph", "x-p":
-            collector.markParagraph()
+            if !isCapturing { collector.markParagraph() }
             return isContainer ? .breakLine : .none
         case "introduction", "front", "back", "preface", "titlePage", "glossary", "coverPage", "index":
             return isContainer ? beginCapture(.skipped) : .none

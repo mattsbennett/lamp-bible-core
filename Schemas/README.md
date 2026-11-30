@@ -68,7 +68,7 @@ Module (one file per translation)
                         ├── content     # Text with annotations
                         ├── footnotes[] # Verse footnotes
                         ├── paragraph   # Paragraph start marker
-                        ├── poetry      # Poetry formatting
+                        ├── poetry      # { indent, stanzaBreak, lines[] }
                         └── crossReferences[] # { label?, offset, refs: [{ sv, ev? }], text? }
 ```
 
@@ -114,7 +114,50 @@ A reader never splits a grapheme cluster. Lamp's importer writes offsets on
 cluster boundaries, so one inside a cluster comes from other data, and a
 reader snaps it: a footnote marker (an insertion point) forward to the end
 of the cluster holding it; an annotation's `start` back and its `end`
-forward, so it covers every cluster it touches.
+forward, so it covers every cluster it touches. A poetry line's `offset` is
+not snapped: it must fall on a cluster boundary, and a list with one that
+does not is no list (`LampVerseLines.usable`), the verse set by its `indent`
+alone. A verse's text may not hold a NUL, which the compiled module would
+cut the text at; the inspector refuses one.
+
+### Poetry Lines
+
+A verse's `poetry` says how it is set: `indent` for its first line, and
+`stanzaBreak` where a stanza starts with it. Where a verse holds more than
+one line, `poetry.lines` says where each begins:
+
+```json
+{
+  "v": 2,
+  "content": { "text": "Why do the nations rage and the peoples plot in vain?" },
+  "poetry": {
+    "indent": 1,
+    "lines": [
+      { "offset": 0, "indent": 1 },
+      { "offset": 24, "indent": 2 }
+    ]
+  }
+}
+```
+
+- Each `offset` is a code point into `content.text`, as an annotation's
+  `start` is: the line's first character, on a Character boundary. Offsets
+  strictly ascend, and a line runs to the next one's offset.
+- `indent` 1 and up is a poetry line. `indent: 0` is a line set flush, as
+  prose, after a poetry line in the same verse (USFM `\m` after `\q`).
+- `stanzaBreak: true` starts a stanza with the line.
+- Words before a first offset above 0 carry on the line before, from the
+  verse before; such a verse has no `indent` of its own.
+- `lines` is written only where it says more than `indent` does: more than
+  one line, or a first line above 0. A verse of one line is written as it
+  always was. `indent` and `stanzaBreak` stay what they were without lines.
+- A reader keeps a list only where `LampVerseLines.usable` (LampModuleKit)
+  does, and the module inspector warns of any other; without one the verse
+  is set by `indent` alone. `LampVerseLayout.runs` lays a verse out by its
+  lines, each run's code points and the ones it draws.
+- A reader from before lines passes over them: it starts each verse with a
+  poetry object on a line of its own, so a verse whose only poetry starts
+  inside it now starts on a new line there.
 
 ### Annotation Types
 

@@ -5,8 +5,12 @@ import is pinned (`TranslationCompiledShapeTests`, over every source the
 import tests read, and an env-gated digest of the open Bibles the bundle is
 built from), and the collector writes code points (`LampVerseOffsets`, held
 by `TranslationCodePointOffsetTests`, `LampVerseOffsetsTests` and
-`LampLibraryTranslationImportTests`). Poetry lines, heading kinds,
-cross-references and footnote styles are not yet. Planned by Fable; the owner took the four
+`LampLibraryTranslationImportTests`), and its verses carry poetry lines
+(`LampVerseLines`, `LampVerseLayout` and `LampVersePoetry.lines`, held by
+`TranslationPoetryLinesTests`, `LampVerseLinesTests`,
+`LampVerseLinesReaderTests`, `TranslationOlderReaderTests` and the pins with
+lines taken out). Heading kinds, cross-references and footnote styles are
+not yet. Planned by Fable; the owner took the four
 decisions below the same day. The plan's outline is in
 `../RichModulesPlan.md`, "Translation track". This record is completed in
 the track's last step.
@@ -103,6 +107,27 @@ that is accepted.
   one already imported keeps the old offsets until it is imported again.
 - Each annotation's own `text` is now cut by code points. It was right
   before, cut by the Characters the offsets then counted; it is unchanged.
+- **Poetry lines are written only where they say more than `indent`**: more
+  than one line, or a first line above 0. A verse of one line is written
+  byte for byte as before, and every verse's `indent` and `stanzaBreak` are
+  what they were; the pins hold with `lines` taken out, `features.poetry`
+  the one other field allowed to move. A line starts where its first word
+  lands, so one whose space the text dropped before closing punctuation
+  carries on the line before, and a verse's runs joined by single spaces are
+  its text. A `\b` inside a verse, lost before, starts its stanza with the
+  next line; `\m` after `\q` inside a verse is a line with `indent: 0`.
+  Over the open sources, verses gaining lines: WEB 7,045, BSB 8,151, LSG
+  8,445, and neither Brenton, which has no poetry markup; at most 11 lines
+  in a verse. With `lines` taken out, no verse and no heading moved.
+- **On an old build, a verse whose only poetry starts inside it gains a
+  poetry object** (`{"lines": […]}`, no `indent`), where it had none. A phone
+  from before lines then starts the verse on a new line, and a Mac from
+  before them sets it as its own paragraph. Accepted (above). Over the open
+  sources: WEB 256 verses, BSB 440, LSG 177.
+- Readers keep a verse's lines only where `LampVerseLines.usable` does; the
+  module inspector warns of any other list by the same test, so it is clean
+  exactly when the reader keeps the list. Without one, a verse is set by
+  `indent` alone, as before.
 
 ## Landing
 

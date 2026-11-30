@@ -15,19 +15,81 @@ import Testing
 /// bytes, each heading row as written, and each verse row with its text and
 /// its short columns as written and its annotations and notes by digest.
 struct TranslationCompiledShapeTests {
+    /// What the import wrote before the work began, with what later steps
+    /// add taken out again: a verse's `poetry.lines`, and a `poetry` object
+    /// left empty without them, and `features.poetry` as the verses left
+    /// say it.
     @Test(arguments: TranslationShapeFixtures.all.map(\.name))
     func asourceImportsToTheRowsItAlwaysHas(_ name: String) throws {
         let fixture = try #require(TranslationShapeFixtures.all.first { $0.name == name })
-        let rows = try Self.rows(of: fixture.read())
+        let rows = try Self.rows(of: fixture.read(), droppingLines: true)
         #expect(
             rows == Self.pinned[name],
             "compiled \(name):\n\(rows.map { "\"\($0)\"," }.joined(separator: "\n"))"
         )
     }
 
+    /// What poetry lines add, and only that: each source compiles to its
+    /// pinned rows, with only the rows `linePins` names replaced, each
+    /// verse row by one that differs from it only in its `poetry_json`, and
+    /// `books` and `meta` (by `features.poetry`) where those change.
+    @Test(arguments: TranslationShapeFixtures.all.map(\.name))
+    func asourceGainsOnlyItsLines(_ name: String) throws {
+        let fixture = try #require(TranslationShapeFixtures.all.first { $0.name == name })
+        let rows = try Self.rows(of: fixture.read())
+        let pinned = try #require(Self.pinned[name])
+        let added = Self.linePins[name] ?? []
+        let replacing = Dictionary(added.map { (Self.key(of: $0), $0) }, uniquingKeysWith: { first, _ in first })
+        #expect(replacing.count == added.count, "two line pins for one row")
+        #expect(Set(replacing.keys).isSubset(of: Set(pinned.map(Self.key(of:)))), "a line pin for no pinned row")
+        #expect(
+            rows == pinned.map { replacing[Self.key(of: $0)] ?? $0 },
+            "compiled \(name), the rows lines change:\n\(zip(rows, pinned).filter { $0 != $1 }.map { "\"\($0.0)\"," }.joined(separator: "\n"))"
+        )
+        for row in added where row.hasPrefix("verse ") {
+            let before = try #require(pinned.first { Self.key(of: $0) == Self.key(of: row) })
+            #expect(Self.withoutPoetry(row) == Self.withoutPoetry(before), "\(row)")
+            #expect(row.contains(#""lines":["#), "\(row)")
+        }
+    }
+
     @Test func everySourceIsPinned() {
         #expect(Set(TranslationShapeFixtures.all.map(\.name)) == Set(Self.pinned.keys))
+        #expect(Set(Self.linePins.keys).isSubset(of: Set(Self.pinned.keys)))
         #expect(TranslationShapeFixtures.all.count == Set(TranslationShapeFixtures.all.map(\.name)).count)
+    }
+
+    /// A verse's lines, laid out by `LampVerseLayout` and joined with single
+    /// spaces, are its text, for every verse of every source; and every
+    /// list written is one readers keep.
+    @Test(arguments: TranslationShapeFixtures.all.map(\.name))
+    func averseDrawnByItsLinesIsItsText(_ name: String) throws {
+        let fixture = try #require(TranslationShapeFixtures.all.first { $0.name == name })
+        for verse in try fixture.read().books.flatMap(\.chapters).flatMap(\.verses) where !verse.lines.isEmpty {
+            #expect(LampVerseLines.usable(verse.lines, in: verse.text), "\(verse.number): \(verse.lines)")
+            #expect(Self.drawnRuns(verse).joined(separator: " ") == verse.text, "\(verse.number): \(verse.lines)")
+        }
+    }
+
+    /// The row a pin stands for: `meta`, `books`, a heading by its place in
+    /// order, or a verse by its ref.
+    static func key(of row: String) -> String {
+        if row.hasPrefix("verse ") { return String(row.prefix { $0 != "|" }) }
+        return row.hasPrefix("heading ") ? row : String(row.prefix { $0 != " " })
+    }
+
+    /// A verse row without its last field, `poetry_json`.
+    static func withoutPoetry(_ row: String) -> String {
+        String(row[..<(row.range(of: "|", options: .backwards)?.lowerBound ?? row.endIndex)])
+    }
+
+    /// What each of a verse's runs draws, laid out by its lines.
+    static func drawnRuns(_ verse: ImportedVerse) -> [String] {
+        let offsets = LampVerseOffsets(verse.text)
+        return LampVerseLayout.runs(
+            offsets, lines: verse.lines.isEmpty ? nil : verse.lines,
+            indent: verse.poetryIndent, stanzaBreak: verse.stanzaBreak
+        ).map { offsets.substring(fromScalar: $0.drawnRange.lowerBound, to: $0.drawnRange.upperBound) ?? "" }
     }
 
     // MARK: The open Bibles the bundle is built from
@@ -37,9 +99,15 @@ struct TranslationCompiledShapeTests {
     /// headings' JSON by digest, written to `LAMP_TRANSLATION_DIGESTS` (or a
     /// file in the temporary folder) for a later step to compare against.
     /// With `LAMP_TRANSLATION_DIGESTS_BASE` naming an earlier run, it says
-    /// what moved: a verse whose text has no character of several code points
-    /// is held to its digest, and one that has is counted. A baseline that is
-    /// the file this run would write is refused before anything is read.
+    /// what moved, by `compareDigests`: a verse whose text has no character of
+    /// several code points is held to its digest, and one that has is
+    /// counted. The whole of each verse is compared, unless
+    /// `LAMP_TRANSLATION_DIGESTS_STRIP_LINES=1` says the earlier run is from
+    /// before poetry lines, when they are taken out of this one first. A
+    /// baseline that is the file this run would write is refused before
+    /// anything is read. Every verse's lines are ones readers keep, the
+    /// inspector passes, and drawn and joined with single spaces are its
+    /// text.
     @Test func theOpenBiblesDigestAsTheyDid() throws {
         let environment = ProcessInfo.processInfo.environment
         guard let modules = environment["LAMP_BIBLE_MODULES"] else { return }
@@ -52,62 +120,184 @@ struct TranslationCompiledShapeTests {
             ("LXX", "grcbrent_usfm.zip", true),
             ("LSG", "fraLSG_usfm.zip", false),
         ]
+        let strippingLines = Self.stripsLines(environment)
         var lines: [String] = []
+        var withoutLines: [String] = []
+        var unusable: [String] = []
+        var undrawn: [String] = []
         for source in sources {
             let imported = try LampTranslationImporter(isSeptuagint: source.septuagint)
                 .read(bibles.appendingPathComponent(source.path))
             let root = imported.moduleRoot(id: source.name, name: source.name, abbreviation: source.name)
-            var verses = 0
+            let digests = try Self.digests(of: root, name: source.name)
+            lines += digests.full
+            withoutLines += digests.withoutLines
+            var verses = 0, lined = 0, aboveZero = 0, gained = 0, flush = 0, stanzas = 0, most = 0, doubled = 0
             for book in root["books"] as? [[String: Any]] ?? [] {
-                let bookNumber = book["number"] as? Int ?? 0
                 for chapter in book["chapters"] as? [[String: Any]] ?? [] {
-                    let chapterNumber = chapter["chapter"] as? Int ?? 0
-                    if let headings = chapter["headings"] {
-                        lines.append("\(source.name) h\(bookNumber * 1_000 + chapterNumber) \(try Self.digest(headings)) -")
-                    }
                     for verse in chapter["verses"] as? [[String: Any]] ?? [] {
                         let text = (verse["content"] as? [String: Any])?["text"] as? String ?? ""
-                        let marked = text.unicodeScalars.count != text.count
-                        lines.append("\(source.name) \(verse["ref"] as? Int ?? 0) \(try Self.digest(verse)) \(marked ? "m" : "-")")
+                        let key = "\(source.name) \(verse["ref"] as? Int ?? 0)"
+                        let stripped = Self.droppingLines(verse: verse)
+                        if text.contains("  ") { doubled += 1 }
                         verses += 1
+                        let poetry = verse["poetry"] as? [String: Any]
+                        guard let value = poetry?["lines"] else { continue }
+                        lined += 1
+                        if stripped["poetry"] == nil { gained += 1 }
+                        guard let list = LampVerseLines.lines(fromJSON: value), LampVerseLines.usable(list, in: text) else {
+                            unusable.append(key)
+                            continue
+                        }
+                        if list[0].offset > 0 { aboveZero += 1 }
+                        if list.contains(where: { $0.indent == 0 }) { flush += 1 }
+                        if list.contains(where: { $0.stanzaBreak && $0.offset > 0 }) { stanzas += 1 }
+                        most = max(most, list.count)
+                        let offsets = LampVerseOffsets(text)
+                        let drawn = LampVerseLayout.runs(
+                            offsets, lines: list, indent: poetry?["indent"] as? Int ?? 0,
+                            stanzaBreak: poetry?["stanzaBreak"] as? Bool ?? false
+                        ).map { offsets.substring(fromScalar: $0.drawnRange.lowerBound, to: $0.drawnRange.upperBound) ?? "" }
+                        if drawn.joined(separator: " ") != text { undrawn.append(key) }
                     }
                 }
             }
-            print("TRANSLATION DIGESTS \(source.name) verses=\(verses)")
+            let inspection = try ModuleJSONInspector().inspect(
+                imported.moduleJSON(id: source.name, name: source.name, abbreviation: source.name)
+            )
+            let warned = inspection.issues.filter { $0.path.hasSuffix("/poetry/lines") }.count
+            #expect(warned == 0, "\(source.name): \(warned) verses' lines warned of")
+            #expect(doubled == 0, "\(source.name): \(doubled) verses with two spaces together")
+            print("TRANSLATION DIGESTS \(source.name) verses=\(verses) doubledSpaces=\(doubled)")
+            print("TRANSLATION LINES \(source.name) verses=\(lined) firstAboveZero=\(aboveZero) gainedPoetry=\(gained) flush=\(flush) stanzaInside=\(stanzas) mostLines=\(most) warned=\(warned)")
         }
+        #expect(unusable.isEmpty, "lines readers pass over: \(unusable.prefix(20))")
+        #expect(undrawn.isEmpty, "drawn by their lines, not their text: \(undrawn.prefix(20))")
+        print("TRANSLATION LINES unusable=\(unusable.count) undrawn=\(undrawn.count)")
         try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: output)
         print("TRANSLATION DIGESTS written=\(lines.count) to \(output.path)")
 
         guard let base else { return }
-        func entries(_ text: String) -> [String: (digest: String, marked: Bool)] {
+        let comparison = Self.compareDigests(
+            earlier: try String(contentsOf: base, encoding: .utf8),
+            full: lines, withoutLines: withoutLines, strippingLines: strippingLines
+        )
+        #expect(!comparison.rowsCameOrWent, "rows came or went")
+        print("TRANSLATION DIGESTS compared \(strippingLines ? "with lines stripped" : "whole")")
+        for source in sources {
+            print("TRANSLATION DIGESTS \(source.name) moved=\(comparison.movedMarked[source.name] ?? 0) of marked=\(comparison.marked[source.name] ?? 0)")
+        }
+        print("TRANSLATION DIGESTS movedUnmarked=\(comparison.movedUnmarked.count) \(comparison.movedUnmarked.prefix(20))")
+        #expect(comparison.movedUnmarked.isEmpty, "moved without a character of several code points: \(comparison.movedUnmarked.prefix(20))")
+    }
+
+    /// Whether the earlier run is from before poetry lines, and they are to
+    /// be taken out of this run's verses before they are compared:
+    /// `LAMP_TRANSLATION_DIGESTS_STRIP_LINES=1`. Otherwise each verse is
+    /// compared whole. Found by Codex: stripping by default hid every change
+    /// to lines from a run compared with one that had them.
+    static func stripsLines(_ environment: [String: String]) -> Bool {
+        environment["LAMP_TRANSLATION_DIGESTS_STRIP_LINES"] == "1"
+    }
+
+    /// Each chapter's headings and each verse of a module root by digest, a
+    /// line each, `name ref digest m|-`, marked m where the text has a
+    /// character of several code points: whole, as a run writes them, and with poetry
+    /// lines taken out by `droppingLines(verse:)`, to compare with a run from
+    /// before them.
+    static func digests(of root: [String: Any], name: String) throws -> (full: [String], withoutLines: [String]) {
+        var full: [String] = []
+        var withoutLines: [String] = []
+        for book in root["books"] as? [[String: Any]] ?? [] {
+            let bookNumber = book["number"] as? Int ?? 0
+            for chapter in book["chapters"] as? [[String: Any]] ?? [] {
+                let chapterNumber = chapter["chapter"] as? Int ?? 0
+                if let headings = chapter["headings"] {
+                    let line = "\(name) h\(bookNumber * 1_000 + chapterNumber) \(try digest(headings)) -"
+                    full.append(line)
+                    withoutLines.append(line)
+                }
+                for verse in chapter["verses"] as? [[String: Any]] ?? [] {
+                    let text = (verse["content"] as? [String: Any])?["text"] as? String ?? ""
+                    let mark = text.unicodeScalars.count != text.count ? "m" : "-"
+                    let key = "\(name) \(verse["ref"] as? Int ?? 0)"
+                    full.append("\(key) \(try digest(verse)) \(mark)")
+                    withoutLines.append("\(key) \(try digest(droppingLines(verse: verse))) \(mark)")
+                }
+            }
+        }
+        return (full, withoutLines)
+    }
+
+    struct DigestComparison {
+        var rowsCameOrWent = false
+        /// By translation: the verses with a character of several code
+        /// points, and those of them that moved.
+        var marked: [String: Int] = [:]
+        var movedMarked: [String: Int] = [:]
+        /// Every other row that moved, by key.
+        var movedUnmarked: [String] = []
+    }
+
+    /// This run's digests against an earlier run's: whole, or with poetry
+    /// lines taken out where `strippingLines`, as `stripsLines(_:)` reads it.
+    static func compareDigests(
+        earlier: String, full: [String], withoutLines: [String], strippingLines: Bool
+    ) -> DigestComparison {
+        func entries(_ lines: [Substring]) -> [String: (digest: String, marked: Bool)] {
             var entries: [String: (String, Bool)] = [:]
-            for line in text.split(separator: "\n") {
+            for line in lines {
                 let fields = line.split(separator: " ")
                 guard fields.count == 4 else { continue }
                 entries["\(fields[0]) \(fields[1])"] = (String(fields[2]), fields[3] == "m")
             }
             return entries
         }
-        let earlier = entries(try String(contentsOf: base, encoding: .utf8))
-        let now = entries(lines.joined(separator: "\n"))
-        #expect(Set(earlier.keys) == Set(now.keys), "rows came or went")
-        var movedMarked: [String: Int] = [:]
-        var marked: [String: Int] = [:]
-        var movedUnmarked: [String] = []
+        let before = entries(earlier.split(separator: "\n"))
+        let now = entries((strippingLines ? withoutLines : full).map { Substring($0) })
+        var comparison = DigestComparison(rowsCameOrWent: Set(before.keys) != Set(now.keys))
         for (key, entry) in now.sorted(by: { $0.key < $1.key }) {
             let translation = String(key.split(separator: " ")[0])
-            if entry.marked { marked[translation, default: 0] += 1 }
-            guard let before = earlier[key], before.digest != entry.digest else { continue }
+            if entry.marked { comparison.marked[translation, default: 0] += 1 }
+            guard let earlier = before[key], earlier.digest != entry.digest else { continue }
             if entry.marked {
-                movedMarked[translation, default: 0] += 1
+                comparison.movedMarked[translation, default: 0] += 1
             } else {
-                movedUnmarked.append(key)
+                comparison.movedUnmarked.append(key)
             }
         }
-        for source in sources {
-            print("TRANSLATION DIGESTS \(source.name) moved=\(movedMarked[source.name] ?? 0) of marked=\(marked[source.name] ?? 0)")
+        return comparison
+    }
+
+    /// Both ways of comparing, over a source whose poetry has lines: whole,
+    /// a run with lines is held to one with them, and one from before lines
+    /// shows every verse that gained them as moved; with lines stripped, a
+    /// run from before lines is held to this one, and one with them shows
+    /// them moved. The flag is read only as `1`.
+    @Test func digestsAreComparedWholeUnlessAskedToStripLines() throws {
+        let fixture = try #require(TranslationShapeFixtures.all.first { $0.name == "usfm-poetry" })
+        let root = try fixture.read().moduleRoot(id: "TST", name: "TST", abbreviation: "TST")
+        let digests = try Self.digests(of: root, name: "TST")
+        let lined = ["TST 19003001", "TST 19003002"]
+        let withLines = digests.full.joined(separator: "\n")
+        let beforeLines = digests.withoutLines.joined(separator: "\n")
+        #expect(withLines != beforeLines)
+
+        func moved(_ earlier: String, stripping: Bool) -> [String] {
+            let comparison = Self.compareDigests(
+                earlier: earlier, full: digests.full, withoutLines: digests.withoutLines, strippingLines: stripping
+            )
+            #expect(!comparison.rowsCameOrWent)
+            return comparison.movedUnmarked
         }
-        #expect(movedUnmarked.isEmpty, "moved without a character of several code points: \(movedUnmarked.prefix(20))")
+        #expect(moved(withLines, stripping: false).isEmpty)
+        #expect(moved(beforeLines, stripping: false) == lined)
+        #expect(moved(beforeLines, stripping: true).isEmpty)
+        #expect(moved(withLines, stripping: true) == lined)
+
+        #expect(!Self.stripsLines([:]))
+        #expect(!Self.stripsLines(["LAMP_TRANSLATION_DIGESTS_STRIP_LINES": "0"]))
+        #expect(Self.stripsLines(["LAMP_TRANSLATION_DIGESTS_STRIP_LINES": "1"]))
     }
 
     struct BaseIsOutput: Error, CustomStringConvertible {
@@ -183,10 +373,25 @@ struct TranslationCompiledShapeTests {
 
     // MARK: Rows
 
-    static func rows(of imported: LampImportedTranslation) throws -> [String] {
-        let json = try JSONSerialization.jsonObject(
+    /// Each row `imported` compiles to. `droppingLines` takes poetry lines
+    /// out again, as `droppingLines(_:)` does, from the JSON and from each verse's
+    /// `poetry_json`, for the rows as they were before them.
+    static func rows(of imported: LampImportedTranslation, droppingLines: Bool = false) throws -> [String] {
+        var json = try JSONSerialization.jsonObject(
             with: imported.moduleJSON(id: "TST", name: "Test", abbreviation: "TST")
         ) as? [String: Any] ?? [:]
+        if droppingLines {
+            json = Self.droppingLines(json)
+        }
+        func poetry(_ row: Row) throws -> String {
+            guard droppingLines, let text: String = row["poetry_json"],
+                  var object = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else {
+                return field(row, "poetry_json")
+            }
+            object["lines"] = nil
+            guard !object.isEmpty else { return "∅" }
+            return "s:" + String(decoding: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)
+        }
         var rows = [
             "meta \(try digest(json["meta"] ?? NSNull()))",
             "books \(try digest(json["books"] ?? NSNull()))",
@@ -211,11 +416,49 @@ struct TranslationCompiledShapeTests {
                 "verse " + [
                     field(row, "ref"), field(row, "text"),
                     digest(row, "annotations_json"), digest(row, "footnotes_json"),
-                    field(row, "footnote_refs_json"), field(row, "paragraph"), field(row, "poetry_json"),
+                    field(row, "footnote_refs_json"), field(row, "paragraph"), try poetry(row),
                 ].joined(separator: "|")
             }
         }
         return rows
+    }
+
+    /// A module root without poetry lines: each verse's `poetry.lines` taken
+    /// out, a `poetry` object left empty by that dropped, and
+    /// `features.poetry` as the verses left say it, which is how the import
+    /// said it before lines.
+    static func droppingLines(_ root: [String: Any]) -> [String: Any] {
+        var root = root
+        var hasPoetry = false
+        root["books"] = (root["books"] as? [[String: Any]])?.map { book in
+            var book = book
+            book["chapters"] = (book["chapters"] as? [[String: Any]])?.map { chapter in
+                var chapter = chapter
+                chapter["verses"] = (chapter["verses"] as? [[String: Any]])?.map { verse in
+                    let verse = droppingLines(verse: verse)
+                    if verse["poetry"] != nil { hasPoetry = true }
+                    return verse
+                }
+                return chapter
+            }
+            return book
+        }
+        if var meta = root["meta"] as? [String: Any], var features = meta["features"] as? [String: Any] {
+            features["poetry"] = hasPoetry
+            meta["features"] = features
+            root["meta"] = meta
+        }
+        return root
+    }
+
+    /// A verse without its `poetry.lines`, and without a `poetry` object
+    /// left empty by that.
+    static func droppingLines(verse: [String: Any]) -> [String: Any] {
+        guard var poetry = verse["poetry"] as? [String: Any], poetry["lines"] != nil else { return verse }
+        var verse = verse
+        poetry["lines"] = nil
+        verse["poetry"] = poetry.isEmpty ? nil : poetry
+        return verse
     }
 
     /// A column's value as stored, every kind tagged — `s:` text, `i:`
@@ -544,6 +787,46 @@ struct TranslationCompiledShapeTests {
             #"meta 50f95b82bfc5"#,
             #"books 3631d33652e3"#,
             #"verse i:66022021|s:The grace of our Lord be with you all.|∅|∅|∅|i:0|∅"#,
+        ],
+    ]
+
+    // MARK: What poetry lines change
+
+    /// The rows each source's poetry lines replace, for `asourceGainsOnlyItsLines`.
+    static let linePins: [String: [String]] = [
+        "usfm-closing-line": [
+            #"books 73525d3270a5"#,
+            #"verse i:19003001|s:Many say of me, A line marked as a title and the verse goes on.|∅|∅|∅|i:0|s:{"indent":1,"lines":[{"indent":1,"offset":0},{"indent":2,"offset":41}]}"#,
+        ],
+        "usfm-heading-inside-a-verse": [
+            #"books 9b91f7befad2"#,
+            #"verse i:22001004|s:Take me away with you. We will be glad. They are right to love you.|∅|∅|∅|i:0|s:{"indent":1,"lines":[{"indent":1,"offset":0},{"indent":1,"offset":23},{"indent":1,"offset":40}]}"#,
+        ],
+        "usfm-psalm-title-in-first-verse": [
+            #"books e0fe822b7903"#,
+            #"verse i:19003001|s:O LORD, how my foes have increased! How many rise up against me!|b3d7ee2174c3|e5e780079835|s:[{"id":"1","offset":0}]|i:0|s:{"indent":1,"lines":[{"indent":1,"offset":0},{"indent":2,"offset":36}]}"#,
+        ],
+        "usfm-poetry": [
+            #"books 5dc608eba2b9"#,
+            #"verse i:19003001|s:LORD, how are they increased that trouble me! many are they that rise up against me.|∅|∅|∅|i:0|s:{"indent":1,"lines":[{"indent":1,"offset":0},{"indent":2,"offset":46}]}"#,
+            #"verse i:19003002|s:Many there be which say of my soul, There is no help for him in God. Selah|eb1c9f345b74|∅|∅|i:0|s:{"indent":1,"lines":[{"indent":1,"offset":0},{"indent":2,"offset":36}]}"#,
+        ],
+        "usfm-descriptive-line-among-parts": [
+            #"books 6799ebb43e2a"#,
+            #"verse i:19001001|s:First. Middle. Rest.|∅|∅|∅|i:0|s:{"lines":[{"indent":1,"offset":15}]}"#,
+            #"verse i:19001002|s:Second. Closing. still verse two.|∅|∅|∅|i:0|s:{"lines":[{"indent":1,"offset":17}]}"#,
+        ],
+        "usfm-word-after-note-and-acrostic": [
+            #"books 9be226bf00aa"#,
+            #"verse i:19119008|s:I will keep Your statutes; do not utterly forsake me.|∅|∅|∅|i:0|s:{"indent":1,"lines":[{"indent":1,"offset":0},{"indent":2,"offset":27}]}"#,
+        ],
+        "osis-milestones-header-markup": [
+            #"books 84e45e37d843"#,
+            #"verse i:40005003|s:Blessed are the poor in spirit: for theirs is the kingdom of heaven.|c98320e2cefd|6a557813f0ea|s:[{"id":"1","offset":31}]|i:0|s:{"indent":1,"lines":[{"indent":1,"offset":0},{"indent":2,"offset":32}]}"#,
+        ],
+        "osis-stanzas": [
+            #"books fdf4132b459c"#,
+            #"verse i:19001001|s:Blessed is the man who walks not astray.|∅|∅|∅|i:0|s:{"indent":1,"lines":[{"indent":1,"offset":0},{"indent":1,"offset":19}]}"#,
         ],
     ]
 }

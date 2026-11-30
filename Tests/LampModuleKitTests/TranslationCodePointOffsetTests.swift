@@ -97,6 +97,32 @@ struct TranslationCodePointOffsetTests {
                 "\(marked) marked verses, \(tagsInMarkedVerses) tags and \(notesInMarkedVerses) notes in them")
     }
 
+    /// A NUL in a source is dropped as its text enters the collector, before
+    /// any offset counts it: the verse imports and compiles, its text, its
+    /// note and its heading hold none, and a `\w` around the word it was in
+    /// still cuts that word. Kept, it reached the module, which the
+    /// inspector refuses, so the import failed.
+    @Test func aNulInASourceIsDroppedBeforeItsOffsetsAreCounted() throws {
+        let imported = try read(
+            "\\id GEN\n\\c 1\n\\s1 The Cre\u{0}ation\n\\p\n"
+                + "\\v 1 In the \\w begin\u{0}ning|strong=\"H7225\"\\w*\\f + \\ft Or a begin\u{0}ning\\f* God \u{0}created.\n"
+        )
+        let chapter = try #require(imported.books.first?.chapters.first)
+        let verse = try #require(chapter.verses.first)
+        #expect(verse.text == "In the beginning God created.")
+        #expect(verse.annotations.map { [$0.start, $0.end] } == [[7, 16]])
+        #expect(storedAnnotationTexts(imported).first == ["beginning"])
+        #expect(verse.footnotes.map(\.content) == ["Or a beginning"])
+        #expect(verse.footnotes.map(\.offset) == [16])
+        #expect(chapter.headings.map(\.text) == ["The Creation"])
+
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lamp-translation-nul-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        _ = try imported.compile(into: directory, id: "TST", name: "Test", abbreviation: "TST")
+    }
+
     // MARK: Helpers
 
     private func read(_ usfm: String) throws -> LampImportedTranslation {

@@ -184,8 +184,11 @@ target inside a book module with only `section` is a book section.
 - **Poetry lines** in `poetry_json` (stored whole, no SQL change):
   `poetry.lines: [{ offset, indent, stanzaBreak? }]`. Text stays joined by
   single spaces, so search and Strong's offsets do not move. Fixed in
-  `TranslationCollector`, which the USFM, OSIS and SWORD readers share; today
-  a `\q` inside a verse only sets the next verse's indent.
+  `TranslationCollector`, which the USFM, OSIS and SWORD readers share: a
+  `\q` inside a verse was lost, unless no words followed it there, when it
+  set the next verse's indent. Read by `LampVersePoetry.lines`, kept only
+  where `LampVerseLines.usable` keeps them, laid out by `LampVerseLayout`
+  (0090).
 - **Cross-references**: `verses.cross_references_json`, a nullable column —
   not footnotes, or old apps would draw every letter as a footnote marker.
   `[{ label, offset, refs: [verseRange], text }]`. USFM `\x` fills it too.

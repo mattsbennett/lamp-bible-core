@@ -7119,7 +7119,7 @@ public actor LampLibrary {
             annotations: verseAnnotations(from: annotationsJSON, verseText: text),
             hasFootnotes: hasJSONArrayEntries(footnotesJSON)
                 || hasJSONArrayEntries(footnoteReferencesJSON),
-            poetry: versePoetry(from: poetryJSON),
+            poetry: versePoetry(from: poetryJSON, text: text),
             // Whether any reads, so a verse that says it has some has one
             // to draw; the translation is the passages', not asked here.
             hasCrossReferences: !verseCrossReferences(
@@ -7450,7 +7450,10 @@ public actor LampLibrary {
         }
     }
 
-    private func versePoetry(from json: String?) -> LampVersePoetry? {
+    /// A verse's poetry, with its lines where they can be drawn over `text`,
+    /// the verse's own (`LampVerseLines.usable(_:in:)`, the test the module
+    /// inspector warns by).
+    private func versePoetry(from json: String?, text: String) -> LampVersePoetry? {
         guard let json,
               let data = json.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -7460,7 +7463,9 @@ public actor LampLibrary {
         let stanzaBreak = (object["stanzaBreak"] as? NSNumber)?.boolValue
             ?? (object["stanza_break"] as? NSNumber)?.boolValue
             ?? false
-        return LampVersePoetry(indent: indent, stanzaBreak: stanzaBreak)
+        let lines = LampVerseLines.lines(fromJSON: object["lines"])
+            .flatMap { LampVerseLines.usable($0, in: text) ? $0 : nil }
+        return LampVersePoetry(indent: indent, stanzaBreak: stanzaBreak, lines: lines)
     }
 
     private func hasJSONArrayEntries(_ json: String?) -> Bool {

@@ -170,10 +170,16 @@ public struct LampVerse: Identifiable, Equatable, Sendable {
 public struct LampVersePoetry: Equatable, Sendable {
     public let indent: Int
     public let stanzaBreak: Bool
+    /// Where each of the verse's lines begins, in code points into its text,
+    /// where its `poetry.lines` gives a list `LampVerseLines.usable(_:in:)`
+    /// keeps; nil where it gives none, or one that cannot be drawn, when
+    /// the verse is one line set by `indent`. `LampVerseLayout` lays it out.
+    public let lines: [LampVerseLine]?
 
-    public init(indent: Int = 0, stanzaBreak: Bool = false) {
+    public init(indent: Int = 0, stanzaBreak: Bool = false, lines: [LampVerseLine]? = nil) {
         self.indent = indent
         self.stanzaBreak = stanzaBreak
+        self.lines = lines
     }
 }
 

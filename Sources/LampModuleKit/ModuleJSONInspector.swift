@@ -856,6 +856,8 @@ public struct ModuleJSONInspector: Sendable {
 
                 for (verseIndex, value) in verses.enumerated() {
                     let versePath = "/books/\(bookIndex)/chapters/\(chapterIndex)/verses/\(verseIndex)"
+                    Self.refuseNulInVerseText(object(value), path: versePath, issues: &issues)
+                    Self.warnAboutVerseLines(object(value), path: versePath, issues: &issues)
                     guard let verse = object(value) else { continue }
                     if let crossReferences = verse["crossReferences"] {
                         validateCrossReferences(
@@ -1048,6 +1050,39 @@ public struct ModuleJSONInspector: Sendable {
                 message: "End reference \(end) precedes start reference \(start)."
             ))
         }
+    }
+
+    /// An error for a verse whose text holds a NUL: the compiled database
+    /// keeps the text only up to it, so every offset past it, a tag's, a
+    /// note's or a line's, is checked here against words no reader has.
+    /// Found by Codex.
+    static func refuseNulInVerseText(_ verse: [String: Any]?, path: String, issues: inout [ModuleValidationIssue]) {
+        let content = verse?["content"]
+        let (text, textPath) = JSONSupport.object(content).map { (JSONSupport.string($0["text"]), "\(path)/content/text") }
+            ?? (JSONSupport.string(content), "\(path)/content")
+        guard let text, text.unicodeScalars.contains("\u{0}") else { return }
+        issues.append(.init(
+            severity: .error,
+            path: textPath,
+            message: "Verse text holds a NUL character; the compiled module would keep only the text before it."
+        ))
+    }
+
+    /// A warning for a verse whose `poetry.lines` readers cannot draw, by
+    /// the test they keep a list by (`LampVerseLines.usable(_:in:)`), over
+    /// the text the compiler stores: they draw the verse as one line, by its
+    /// `poetry.indent`. A warning, not an error: the verse reads as it did
+    /// before lines.
+    static func warnAboutVerseLines(_ verse: [String: Any]?, path: String, issues: inout [ModuleValidationIssue]) {
+        guard let poetry = JSONSupport.object(verse?["poetry"]), let value = poetry["lines"] else { return }
+        let content = verse?["content"]
+        let text = JSONSupport.string(JSONSupport.object(content)?["text"]) ?? JSONSupport.string(content) ?? ""
+        if let lines = LampVerseLines.lines(fromJSON: value), LampVerseLines.usable(lines, in: text) { return }
+        issues.append(.init(
+            severity: .warning,
+            path: "\(path)/poetry/lines",
+            message: "Readers cannot draw these lines, and set the verse as one line by its indent. Lines need whole-number offsets ascending inside the text, each on a Character boundary; indents of 0 or more, the first 1 or more; and more than a single line at offset 0."
+        ))
     }
 
     private func validateDictionaryKeys(
