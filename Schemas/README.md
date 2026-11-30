@@ -68,7 +68,8 @@ Module (one file per translation)
                         ├── content     # Text with annotations
                         ├── footnotes[] # Verse footnotes
                         ├── paragraph   # Paragraph start marker
-                        └── poetry      # Poetry formatting
+                        ├── poetry      # Poetry formatting
+                        └── crossReferences[] # { label?, offset, refs: [{ sv, ev? }], text? }
 ```
 
 ### Verse Content
@@ -143,6 +144,33 @@ A heading's `kind` says what it is; without one it is a section. `level` still o
 - A `kind` that is not a string is an error. One a reader does not know is a warning, and it is drawn as a section.
 - Compiled, it is `headings.kind`, NULL for a section, so a translation of sections alone writes the rows it did before kinds. A translation compiled before kinds has no such column, and every heading in it is a section.
 - Core reads it as `LampHeading.kind`, a `LampHeadingKind`, and keeps the stored name as `rawKind`.
+
+### Cross-References
+
+A verse's `crossReferences` are the cross-references printed in it, in the order stored:
+
+```json
+{
+  "v": 3,
+  "ref": 43001003,
+  "content": { "text": "All things were made through him." },
+  "crossReferences": [
+    { "label": "a", "offset": 32, "refs": [{ "sv": 1001001 }, { "sv": 58001002, "ev": 58001003 }], "text": "Gen. 1:1; Heb. 1:2-3" }
+  ]
+}
+```
+
+| Field | What it is |
+|-------|------------|
+| `offset` | Where the marker stands, in code points into `content.text`, from 0 to its length. At one offset a footnote marker comes before a cross-reference. |
+| `refs` | The passages it names, `{ sv, ev? }`, in the translation's own numbering. `ev` is given only where it differs from `sv`. Empty where only the printed text is kept. |
+| `label` | The printed letter. Optional. |
+| `text` | The entry as printed. Optional. |
+
+- An error: an offset that is not a whole number from 0 to the text's length; `refs` missing, or holding an `sv` or `ev` that is not a verse reference in a book from 1 to 66 with a chapter, or an `ev` before its `sv`; a `label` or `text` that is not a string.
+- A warning: an entry with neither refs nor text, which a reader passes over, and an offset inside a character, which is drawn at that character's end. A key a reader does not know is passed over.
+- Compiled, they are `verses.cross_references_json`, NULL for a verse with none, so a translation without them writes the rows it did before. A translation compiled before them has no such column, and reads as having none. Search indexes the verse's text alone, never a cross-reference.
+- Core says whether a verse has any as `LampVerse.hasCrossReferences`, and reads them as `LampVerseCrossReference`: for one verse in `verseStudyData`, and for a chapter, with its footnotes, in `chapterApparatus`. Each passage is a `LampTranslationPassage` carrying the translation's id, whose `link` opens it in that translation unmapped.
 
 ### Translation ID Conventions
 

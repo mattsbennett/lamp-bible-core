@@ -129,8 +129,9 @@ extension LampModuleCompiler {
                             sql: """
                                 INSERT INTO verses (
                                     ref, book, chapter, verse, text, annotations_json,
-                                    footnotes_json, footnote_refs_json, paragraph, poetry_json
-                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                    footnotes_json, footnote_refs_json, paragraph, poetry_json,
+                                    cross_references_json
+                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                                 """,
                             arguments: [
                                 reference,
@@ -143,6 +144,10 @@ extension LampModuleCompiler {
                                 try JSONSupport.jsonString(footnoteReferences),
                                 JSONSupport.bool(verse["paragraph"]) == true ? 1 : 0,
                                 try JSONSupport.jsonString(verse["poetry"]),
+                                // As given (`LampVerseCrossReferences`), and
+                                // NULL where a verse has none, so a verse
+                                // without them writes the row it always has.
+                                try JSONSupport.jsonString(verse["crossReferences"]),
                             ]
                         )
                         verseCount += 1
@@ -205,7 +210,8 @@ extension LampModuleCompiler {
                 footnotes_json TEXT,
                 footnote_refs_json TEXT,
                 paragraph INTEGER DEFAULT 0,
-                poetry_json TEXT
+                poetry_json TEXT,
+                cross_references_json TEXT
             )
             """)
         try db.execute(sql: "CREATE INDEX idx_verses_ref ON verses(ref)")

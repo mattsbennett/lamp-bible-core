@@ -106,9 +106,41 @@
             "indent": { "type": "integer", "description": "Indent level (1, 2, etc.)" },
             "stanzaBreak": { "type": "boolean", "description": "True if a stanza break precedes this verse" }
           }
+        },
+        "crossReferences": {
+          "type": "array",
+          "description": "Cross-references printed in the verse, in the order stored. At one offset a footnote marker comes before a cross-reference. A key a reader does not know is passed over.",
+          "items": { "$ref": "#/definitions/crossReference" }
         }
       },
       "required": ["v", "ref", "content"]
+    },
+
+    "crossReference": {
+      "type": "object",
+      "description": "One cross-reference printed in a verse. An entry with neither refs nor text is passed over.",
+      "properties": {
+        "label": { "type": "string", "description": "The printed letter, where the translation gives one" },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Where the marker stands, in code points into content.text, from 0 to its length. One inside a character is drawn at that character's end"
+        },
+        "refs": {
+          "type": "array",
+          "description": "The passages it names, in the translation's own numbering, so a reader opens them in this translation unmapped. Empty where only the printed text is kept",
+          "items": {
+            "type": "object",
+            "properties": {
+              "sv": { "$ref": "#/definitions/verseRef", "description": "The first verse: a BBCCCVVV reference in a book from 1 to 66, with a chapter" },
+              "ev": { "$ref": "#/definitions/verseRef", "description": "The last verse, given only where it differs from sv, and not before it" }
+            },
+            "required": ["sv"]
+          }
+        },
+        "text": { "type": "string", "description": "The entry as printed, where the translation gives it" }
+      },
+      "required": ["offset", "refs"]
     },
 
     "sectionHeading": {

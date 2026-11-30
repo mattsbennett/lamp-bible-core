@@ -141,6 +141,10 @@ public struct LampVerse: Identifiable, Equatable, Sendable {
     public let annotations: [LampVerseAnnotation]
     public let hasFootnotes: Bool
     public let poetry: LampVersePoetry?
+    /// Whether the verse has a cross-reference a reader can draw: one with
+    /// refs or text, at an offset in its text. `LampLibrary.chapterApparatus`
+    /// reads them.
+    public let hasCrossReferences: Bool
 
     public init(
         id: Int,
@@ -149,7 +153,8 @@ public struct LampVerse: Identifiable, Equatable, Sendable {
         beginsParagraph: Bool,
         annotations: [LampVerseAnnotation] = [],
         hasFootnotes: Bool = false,
-        poetry: LampVersePoetry? = nil
+        poetry: LampVersePoetry? = nil,
+        hasCrossReferences: Bool = false
     ) {
         self.id = id
         self.number = number
@@ -158,6 +163,7 @@ public struct LampVerse: Identifiable, Equatable, Sendable {
         self.annotations = annotations
         self.hasFootnotes = hasFootnotes
         self.poetry = poetry
+        self.hasCrossReferences = hasCrossReferences
     }
 }
 
@@ -500,25 +506,124 @@ public struct LampVerseFootnoteReference: Identifiable, Equatable, Sendable {
     }
 }
 
+/// One passage a translation's cross-reference names, in that translation's
+/// own numbering. A reader opens it in that translation, unmapped (0074's
+/// link rule): mapping it from English would move it a second time.
+public struct LampTranslationPassage: Identifiable, Equatable, Hashable, Sendable {
+    public var id: String { "\(translationID):\(startReference):\(endReference ?? startReference)" }
+
+    /// The translation whose numbering the passage is in.
+    public let translationID: String
+    public let startReference: Int
+    /// Nil for a single verse.
+    public let endReference: Int?
+
+    public init(translationID: String, startReference: Int, endReference: Int? = nil) {
+        self.translationID = translationID
+        self.startReference = startReference
+        self.endReference = endReference == startReference ? nil : endReference
+    }
+
+    /// The link that opens it: a verse link naming its translation.
+    public var link: LampApplicationLink {
+        .verse(reference: startReference, endReference: endReference, translationID: translationID)
+    }
+
+    public var displayDescription: String {
+        LampBibleReferenceFormatter.describeRange(from: startReference, to: endReference ?? startReference)
+    }
+}
+
+/// A cross-reference printed in a translation's verse
+/// (`LampVerseCrossReferences`): its letter, where it stands, the passages
+/// it names and the entry as printed.
+public struct LampVerseCrossReference: Equatable, Sendable {
+    /// The printed letter, where the translation gives one.
+    public let label: String?
+    /// Where the marker stands, in code points into the verse's text. At
+    /// one offset a footnote marker comes before it.
+    public let offset: Int
+    /// The passages it names, each with the translation's id. Empty where
+    /// only the printed text is kept.
+    public let references: [LampTranslationPassage]
+    /// The entry as printed, where the translation gives it.
+    public let text: String?
+
+    public init(label: String? = nil, offset: Int, references: [LampTranslationPassage], text: String? = nil) {
+        self.label = label
+        self.offset = offset
+        self.references = references
+        self.text = text
+    }
+}
+
+/// What a translation prints beside one verse's text: its footnotes, where
+/// their markers stand, and its cross-references. What
+/// `LampLibrary.chapterApparatus` reads for each verse of a chapter that
+/// has any, and what `LampVerseStudyData` holds of one verse.
+public struct LampVerseApparatus: Equatable, Sendable {
+    public let translationID: String
+    public let reference: Int
+    public let footnotes: [LampVerseFootnote]
+    public let footnoteReferences: [LampVerseFootnoteReference]
+    /// In the order stored.
+    public let crossReferences: [LampVerseCrossReference]
+
+    public init(
+        translationID: String,
+        reference: Int,
+        footnotes: [LampVerseFootnote],
+        footnoteReferences: [LampVerseFootnoteReference],
+        crossReferences: [LampVerseCrossReference]
+    ) {
+        self.translationID = translationID
+        self.reference = reference
+        self.footnotes = footnotes
+        self.footnoteReferences = footnoteReferences
+        self.crossReferences = crossReferences
+    }
+
+    /// Whether there is anything to draw.
+    public var isEmpty: Bool {
+        footnotes.isEmpty && footnoteReferences.isEmpty && crossReferences.isEmpty
+    }
+}
+
 public struct LampVerseStudyData: Equatable, Sendable {
     public let translationID: String
     public let reference: Int
     public let annotations: [LampVerseAnnotation]
     public let footnotes: [LampVerseFootnote]
     public let footnoteReferences: [LampVerseFootnoteReference]
+    /// In the order stored.
+    public let crossReferences: [LampVerseCrossReference]
 
     public init(
         translationID: String,
         reference: Int,
         annotations: [LampVerseAnnotation],
         footnotes: [LampVerseFootnote],
-        footnoteReferences: [LampVerseFootnoteReference]
+        footnoteReferences: [LampVerseFootnoteReference],
+        crossReferences: [LampVerseCrossReference] = []
     ) {
         self.translationID = translationID
         self.reference = reference
         self.annotations = annotations
         self.footnotes = footnotes
         self.footnoteReferences = footnoteReferences
+        self.crossReferences = crossReferences
+    }
+
+    /// Its footnotes and cross-references, as `LampLibrary.chapterApparatus`
+    /// reads them for a whole chapter.
+    public var apparatus: LampVerseApparatus {
+        LampVerseApparatus(
+            translationID: translationID,
+            reference: reference,
+            footnotes: footnotes,
+            footnoteReferences: footnoteReferences,
+            crossReferences: crossReferences
+        )
     }
 
     public var lexicalAnnotations: [LampVerseAnnotation] {

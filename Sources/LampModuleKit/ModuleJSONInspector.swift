@@ -855,13 +855,23 @@ public struct ModuleJSONInspector: Sendable {
                       let verses = array(chapter["verses"]) else { continue }
 
                 for (verseIndex, value) in verses.enumerated() {
-                    guard let verse = object(value), let verseNumber = integer(verse["v"]),
+                    let versePath = "/books/\(bookIndex)/chapters/\(chapterIndex)/verses/\(verseIndex)"
+                    guard let verse = object(value) else { continue }
+                    if let crossReferences = verse["crossReferences"] {
+                        validateCrossReferences(
+                            crossReferences,
+                            verseText: string(verse["content"]) ?? object(verse["content"]).flatMap { string($0["text"]) },
+                            path: "\(versePath)/crossReferences",
+                            issues: &issues
+                        )
+                    }
+                    guard let verseNumber = integer(verse["v"]),
                           let reference = integer(verse["ref"]) else { continue }
                     let expected = bookNumber * 1_000_000 + chapterNumber * 1_000 + verseNumber
                     if reference != expected {
                         issues.append(.init(
                             severity: .error,
-                            path: "/books/\(bookIndex)/chapters/\(chapterIndex)/verses/\(verseIndex)/ref",
+                            path: "\(versePath)/ref",
                             message: "Reference \(reference) does not match book \(bookNumber), chapter \(chapterNumber), verse \(verseNumber); expected \(expected)."
                         ))
                     }
@@ -908,6 +918,135 @@ public struct ModuleJSONInspector: Sendable {
                     message: "‘\(kind)’ is not a heading kind this build knows (\(known)); it is drawn as a section."
                 ))
             }
+        }
+    }
+
+    /// A verse's `crossReferences` (`LampVerseCrossReferences`).
+    ///
+    /// Refused: a list that is not one; an entry that is not an object; an
+    /// offset that is not a whole number from 0 to the text's length in code
+    /// points; `refs` missing, or not a list of `{ sv, ev? }` verse
+    /// references with `ev` not before `sv`; a `label` or `text` that is not
+    /// a string. Told: an entry with neither refs nor text, which a reader
+    /// passes over, and an offset inside a Character, which a reader draws
+    /// at that Character's end (the translation track's grapheme rule). A
+    /// key this build does not know is passed over.
+    private func validateCrossReferences(
+        _ value: Any,
+        verseText: String?,
+        path: String,
+        issues: inout [ModuleValidationIssue]
+    ) {
+        guard let entries = array(value) else {
+            issues.append(.init(severity: .error, path: path, message: "Expected an array of cross-references."))
+            return
+        }
+        var boundaries: Set<Int>?
+        for (index, value) in entries.enumerated() {
+            let entryPath = "\(path)/\(index)"
+            guard let entry = object(value) else {
+                issues.append(.init(severity: .error, path: entryPath, message: "Expected a cross-reference object."))
+                continue
+            }
+
+            if let offset = LampVerseCrossReferences.wholeNumber(entry["offset"]), offset >= 0 {
+                // Without the verse's text, which the structure check
+                // refuses, there is no length to hold the offset to.
+                if let verseText {
+                    let length = verseText.unicodeScalars.count
+                    if offset > length {
+                        issues.append(.init(
+                            severity: .error,
+                            path: "\(entryPath)/offset",
+                            message: "Offset \(offset) is past the end of the verse's text, which is \(length) code points long."
+                        ))
+                    } else {
+                        let known = boundaries ?? LampVerseCrossReferences.characterBoundaries(in: verseText)
+                        boundaries = known
+                        if !known.contains(offset) {
+                            issues.append(.init(
+                                severity: .warning,
+                                path: "\(entryPath)/offset",
+                                message: "Offset \(offset) falls inside a character; the marker is drawn at that character's end."
+                            ))
+                        }
+                    }
+                }
+            } else {
+                issues.append(.init(
+                    severity: .error,
+                    path: "\(entryPath)/offset",
+                    message: "Expected a non-negative integer offset, in code points into the verse's text."
+                ))
+            }
+
+            var hasReferences = false
+            if let given = entry["refs"] {
+                if let references = array(given) {
+                    hasReferences = !references.isEmpty
+                    for (referenceIndex, value) in references.enumerated() {
+                        validateCrossReferenceTarget(value, path: "\(entryPath)/refs/\(referenceIndex)", issues: &issues)
+                    }
+                } else {
+                    issues.append(.init(
+                        severity: .error,
+                        path: "\(entryPath)/refs",
+                        message: "Expected an array of { sv, ev? } verse references."
+                    ))
+                }
+            } else {
+                issues.append(.init(
+                    severity: .error,
+                    path: "\(entryPath)/refs",
+                    message: "Missing refs: an array of { sv, ev? } verse references, empty where only the text is kept."
+                ))
+            }
+
+            for key in ["label", "text"] {
+                if let given = entry[key], string(given) == nil {
+                    issues.append(.init(severity: .error, path: "\(entryPath)/\(key)", message: "Expected a string."))
+                }
+            }
+            if !hasReferences, string(entry["text"])?.isEmpty != false {
+                issues.append(.init(
+                    severity: .warning,
+                    path: entryPath,
+                    message: "This cross-reference has neither refs nor text, so a reader passes over it."
+                ))
+            }
+        }
+    }
+
+    /// One of a cross-reference's `refs`: `sv`, and `ev` where given, each
+    /// a verse reference (`LampVerseCrossReferences.isVerseReference`), the
+    /// end not before the start.
+    private func validateCrossReferenceTarget(
+        _ value: Any,
+        path: String,
+        issues: inout [ModuleValidationIssue]
+    ) {
+        let expected = "Expected a BBCCCVVV verse reference, in a book from 1 to 66, with a chapter."
+        guard let target = object(value) else {
+            issues.append(.init(severity: .error, path: path, message: "Expected an object with an sv verse reference."))
+            return
+        }
+        guard let start = LampVerseCrossReferences.wholeNumber(target["sv"]),
+              LampVerseCrossReferences.isVerseReference(start) else {
+            issues.append(.init(severity: .error, path: "\(path)/sv", message: expected))
+            return
+        }
+        guard let given = target["ev"] else { return }
+        guard let end = LampVerseCrossReferences.wholeNumber(given),
+              LampVerseCrossReferences.isVerseReference(end) else {
+            issues.append(.init(severity: .error, path: "\(path)/ev", message: expected))
+            return
+        }
+        if end < start {
+            issues.append(.init(
+                severity: .error,
+                path: "\(path)/ev",
+                message: "End reference \(end) precedes start reference \(start)."
+            ))
         }
     }
 
