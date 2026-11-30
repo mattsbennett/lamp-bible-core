@@ -72,8 +72,9 @@ commentary 2.3, 0068 its step 5, a book figure's stored content, 0073
 its step 6a, a writing import's links, 0074 its step 6, core's commentary
 reader, 0075 its step 7, a commentary's pictures in sync, 0079 the Mac book reader of its
 step 6 (M1), 0082 the Mac commentary pane's rows (M2's first part), and
-0090 its translation track (a translation's offsets count code points, and
-its verses carry lines, heading kinds and cross-references).
+0090 its translation track, done in core (a translation's offsets count
+code points, and its verses carry lines, heading kinds, cross-references
+and footnotes with inline styles, laid out alike for both apps).
 0067 comes out of the writing page text hand-off plan of 2026-11-28
 (`../PageTextHandOffPlan.md`).
 0081 (a scratch copy sits in a folder made for it) is a sync fix of

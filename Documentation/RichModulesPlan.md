@@ -6,7 +6,7 @@ measurements. Steps 1 to 8 of the commentary track's order of work are done
 in core (step 5 and 6a on 2026-11-28, step 6 on 2026-11-29, steps 7 and 8 on
 2026-11-30, step 7 with both apps). What the apps and the converter still
 have to do is under "Hand-off", and what core still owes under "Open
-follow-ups". The translation track has its own record, 0090.
+follow-ups". The translation track is done in core too (2026-11-30, 0090).
 Planned 2026-11-26 (Fable), every load-bearing claim checked
 against the code before this was written (see "Verified").
 
@@ -18,10 +18,10 @@ Two tracks, one shared piece:
 - **Commentary track** (record 0029): pictures, tables, lists, small caps and
   internal links in commentary notes, and where a study Bible's articles,
   standalone charts and maps live.
-- **Translation track** (its record takes the next free number when
-  written; 0030 and 0032, each named for it in turn, were taken first):
-  poetry lines within a verse, in-text
+- **Translation track** (record 0090; 0030 and 0032, each named for it in
+  turn, were taken first): poetry lines within a verse, in-text
   cross-references, inline styles in translation footnotes, heading kinds.
+  Done in core; the apps' part is listed under "Translation track".
 - **Shared:** the inline set (`italic`, `bold`, `smallcaps`, `scripture`,
   `link`) and the link address, `linkTarget`. Nothing else.
 
@@ -181,24 +181,63 @@ target inside a book module with only `section` is a book section.
 
 ## Translation track
 
-- **Poetry lines** in `poetry_json` (stored whole, no SQL change):
-  `poetry.lines: [{ offset, indent, stanzaBreak? }]`. Text stays joined by
-  single spaces, so search and Strong's offsets do not move. Fixed in
-  `TranslationCollector`, which the USFM, OSIS and SWORD readers share: a
-  `\q` inside a verse was lost, unless no words followed it there, when it
-  set the next verse's indent. Read by `LampVersePoetry.lines`, kept only
-  where `LampVerseLines.usable` keeps them, laid out by `LampVerseLayout`
-  (0090).
-- **Cross-references**: `verses.cross_references_json`, a nullable column —
-  not footnotes, or old apps would draw every letter as a footnote marker.
-  `[{ label, offset, refs: [verseRange], text }]`. USFM `\x` fills it too.
-- **Heading kinds**: `headings.kind` nullable column (`section`, `division`,
-  `superscription`, `acrostic`, `speaker`); `level` stays.
-- **Footnotes** take the shared inline set.
-- Nothing new goes in a verse's `annotations_json`: the phone decodes it as a
-  closed enum, and one unknown type blanks every tag on the verse.
-- The offset unit is code points, as core reads (0090): the collector
-  counts Characters inside and converts once, where a verse leaves it.
+Done in core (record 0090, Accepted). The stack's hashes below are the
+local branch's, to be replaced with the landed ones when it is pushed:
+
+1. beb8168: today's translation import pinned (`TranslationCompiledShapeTests`).
+2. 112ee77: offsets count code points. The collector counts Characters
+   inside and converts once, where a verse leaves it; `LampVerseOffsets`
+   gives both apps the conversions and the grapheme rule.
+3. a044308: poetry lines, `poetry.lines: [{ offset, indent, stanzaBreak? }]`
+   in `poetry_json` (no SQL change). Text stays joined by single spaces, so
+   search and Strong's offsets do not move. Read by `LampVersePoetry.lines`,
+   kept only where `LampVerseLines.usable` keeps them, laid out by
+   `LampVerseLayout`.
+4. 47bc619 (4a) and 86ba816 (4b), on main with the phone's v47 migration:
+   `headings.kind` (`section`, `division`, `superscription`, `acrostic`,
+   `speaker`, `note`; `level` stays) and `verses.cross_references_json`
+   (`[{ label?, offset, refs: [{ sv, ev? }], text? }]`, not footnotes, or old
+   apps would draw every letter as a footnote marker), each nullable, stored
+   and read.
+5. 06ae2e0: the import gives each heading its kind; a verse a source numbers
+   0 stays verse 0.
+6. 1bd8771: the import reads USFM `\x` and OSIS cross-reference notes,
+   passages only where they read exactly, text always; `LampVerseLayout.runs`
+   places a verse's footnote and cross-reference markers in its runs.
+   Then 47e11e0, `LampVerseApparatus.decode`, for an app without a library,
+   and 63bbbb2, a footnote no mark names marked at the verse's end.
+7. bb031a3: footnotes take the shared inline set (`italic`, `bold`,
+   `smallcaps`, `scripture`, `link`), read by `LampTranslationNoteText`.
+8. 9e18854: the import reads USFM and OSIS note styles into them.
+9. The docs, the schema README's translation section and
+   `Schemas/translation_example.json`, and 0090 to Accepted.
+
+Nothing new went in a verse's `annotations_json`: the phone decodes it as a
+closed enum, and one unknown type blanks every tag on the verse.
+
+Left for the apps:
+
+- **Mac:** footnote marks by code point (`LampVerseOffsets`), landing the
+  same day as commit 2; draw `poetry.lines` through `LampVerseLayout.runs`;
+  heading kinds; footnote and cross-reference markers from the runs, with a
+  cross-reference's link and popover (its printed text, one row per
+  passage); styled notes through `resolvedContent`.
+- **Phone:** its tags by code point are done and held to land the same day
+  as commit 2. Left: the footnote and cross-reference markers, wired
+  through `LampVerseApparatus.decode` and `LampVerseLayout.runs`, with an
+  apparatus attribute that offsets skip; styled notes in the note sheet.
+- **Both:** a footnote's marker is a numeral in the order markers stand in
+  the verse, a cross-reference's its label, or † where it has none; a
+  reader setting hides cross-reference markers (the owner's decision).
+- **The modules repository** (private): the bundler names its columns, so
+  it adds `headings.kind` and `verses.cross_references_json`; converters
+  write a cross-reference's printed `text` wherever the source prints one.
+
+Follow-ups in core are listed in 0090: reference styles the import does not
+yet read (Brenton's, LSG's, compact `link-href`, "4. Mose", OSIS in another
+versification), styles left plain in notes, the book resolver's grapheme
+rule, Strong's marks, the whole-number copies, and personal highlights at
+verse 0.
 
 ## Order of work
 
@@ -220,7 +259,8 @@ Commentary:
 7. Docs, record to Accepted, hand-off briefs for the apps.
 
 Translation: poetry lines; heading kinds; cross-references and `\x`;
-footnote styles (after commentary step 2); its record and docs.
+footnote styles (after commentary step 2); its record and docs. Done in core,
+in that order after the offsets: see "Translation track".
 
 ## Owner decisions
 
@@ -231,7 +271,9 @@ Decided:
 - **D3** Objects printed both inline and standalone are stored **twice**:
   in the note, and in the book module for a browsable gallery.
 - **D5** Series compilation moves **into core**.
-- **D10** Psalm superscriptions are **headings with a kind**.
+- **D10** Psalm superscriptions are **headings with a kind**. Narrowed by
+  the owner on 2026-11-29 (0090): `superscription` only where the source
+  gives titles as headings; a title given as verse text stays verse 0.
 
 Defaults kept until the owner says otherwise: D2 a second commentary series
 for verse-keyed article paragraphs; D4 concordance out; D6 a new

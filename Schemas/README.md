@@ -2,7 +2,7 @@
 
 This directory contains JSON schemas for Bible study modules used by the Lamp Bible app.
 
-`lamp-module inspect` runs lamp-bible-core's own checks of module JSON, which follow these schemas and add what JSON Schema can't express (BBCCCVVV consistency, duplicate keys, spans), and `lamp-module build` compiles it into a `.lamp`. The three commentary examples here are checked and compiled by the test suite; `commentary_rich_example.json` is a 2.3 volume.
+`lamp-module inspect` runs lamp-bible-core's own checks of module JSON, which follow these schemas and add what JSON Schema can't express (BBCCCVVV consistency, duplicate keys, spans), and `lamp-module build` compiles it into a `.lamp`. The three commentary examples here and the translation example are checked and compiled by the test suite; `commentary_rich_example.json` is a 2.3 volume, and `translation_example.json` a made-up translation.
 
 ## Overview
 
@@ -32,7 +32,7 @@ All schemas share common definitions for annotations, verse references and metad
 
 ## Translation Schema
 
-The translation schema supports Bible translations with offset-based annotations for Strong's numbers, morphology, footnotes, and formatting.
+The translation schema supports Bible translations with offset-based annotations for Strong's numbers, morphology and formatting, poetry lines within a verse, kinds of heading, cross-references, and footnotes with inline styles, passages and links. `translation_example.json` is a made-up translation showing each of these; the test suite inspects and compiles it.
 
 ### Structure
 
@@ -65,8 +65,8 @@ Module (one file per translation)
                     └── Verse
                         ├── v           # Verse number
                         ├── ref         # BBCCCVVV reference
-                        ├── content     # Text with annotations
-                        ├── footnotes[] # Verse footnotes
+                        ├── content     # { text, annotations[], footnote_refs[] }
+                        ├── footnotes[] # { id, type?, content }
                         ├── paragraph   # Paragraph start marker
                         ├── poetry      # { indent, stanzaBreak, lines[] }
                         └── crossReferences[] # { label?, offset, refs: [{ sv, ev? }], text? }
@@ -103,31 +103,17 @@ Verse content is an annotated text object:
 }
 ```
 
-Annotation `start`/`end` and `footnote_refs[].offset` are Unicode scalar
-(code point) offsets into `content.text`: Python `str` indices, not UTF-16
-units, bytes, or grapheme clusters, as in a book module. A Hebrew word with
-vowel points therefore counts each point: בְּרֵאשִׁית is 11, not 6.
-`LampVerseOffsets` (LampModuleKit) turns one into a `String.Index`, a UTF-16
-location or a Character offset, and back.
+A verse's text may not hold a NUL, which the compiled module would cut the text at; the inspector refuses one, and Lamp's importer drops a source's NUL before counting any offset.
 
-A verse's footnote that no `footnote_refs` entry names is read as marked at
-the verse's end, after the marks given, in the order the notes are stored.
+### Offsets
 
-A reader never splits a grapheme cluster. Lamp's importer writes offsets on
-cluster boundaries, so one inside a cluster comes from other data, and a
-reader snaps it: a footnote marker (an insertion point) forward to the end
-of the cluster holding it; an annotation's `start` back and its `end`
-forward, so it covers every cluster it touches. A poetry line's `offset` is
-not snapped: it must fall on a cluster boundary, and a list with one that
-does not is no list (`LampVerseLines.usable`), the verse set by its `indent`
-alone. A verse's text may not hold a NUL, which the compiled module would
-cut the text at; the inspector refuses one.
+Every offset into a verse counts Unicode scalars (code points) into `content.text`: annotation `start` and `end`, `footnote_refs[].offset`, a poetry line's `offset` and a cross-reference's `offset`, and a footnote's own spans into the footnote's text. These are Python `str` indices, not UTF-16 units, bytes, or grapheme clusters, as in a book module. A Hebrew word with vowel points therefore counts each point: בְּרֵאשִׁית is 11, not 6. `LampVerseOffsets` (LampModuleKit) turns one into a `String.Index`, a UTF-16 location or a Character offset, and back.
+
+A reader never splits a grapheme cluster. Lamp's importer writes offsets on cluster boundaries, so one inside a cluster comes from other data, and a reader snaps it: a marker (an insertion point) forward to the end of the cluster holding it; an annotation's `start` back and its `end` forward, so it covers every cluster it touches. A poetry line's `offset` is not snapped: it must fall on a cluster boundary, and a list with one that does not is no list, the verse set by its `indent` alone.
 
 ### Poetry Lines
 
-A verse's `poetry` says how it is set: `indent` for its first line, and
-`stanzaBreak` where a stanza starts with it. Where a verse holds more than
-one line, `poetry.lines` says where each begins:
+A verse's `poetry` says how it is set: `indent` for its first line, and `stanzaBreak` where a stanza starts with it. Where a verse holds more than one line, `poetry.lines` says where each begins:
 
 ```json
 {
@@ -143,24 +129,14 @@ one line, `poetry.lines` says where each begins:
 }
 ```
 
-- Each `offset` is a code point into `content.text`, as an annotation's
-  `start` is: the line's first character, on a Character boundary. Offsets
-  strictly ascend, and a line runs to the next one's offset.
-- `indent` 1 and up is a poetry line. `indent: 0` is a line set flush, as
-  prose, after a poetry line in the same verse (USFM `\m` after `\q`).
+- Each `offset` is the line's first character. Offsets strictly ascend, and a line runs to the next one's offset.
+- `indent` 1 and up is a poetry line. `indent: 0` is a line set flush, as prose, after a poetry line in the same verse (USFM `\m` after `\q`), never the first.
 - `stanzaBreak: true` starts a stanza with the line.
-- Words before a first offset above 0 carry on the line before, from the
-  verse before; such a verse has no `indent` of its own.
-- `lines` is written only where it says more than `indent` does: more than
-  one line, or a first line above 0. A verse of one line is written as it
-  always was. `indent` and `stanzaBreak` stay what they were without lines.
-- A reader keeps a list only where `LampVerseLines.usable` (LampModuleKit)
-  does, and the module inspector warns of any other; without one the verse
-  is set by `indent` alone. `LampVerseLayout.runs` lays a verse out by its
-  lines, each run's code points and the ones it draws.
-- A reader from before lines passes over them: it starts each verse with a
-  poetry object on a line of its own, so a verse whose only poetry starts
-  inside it now starts on a new line there.
+- Words before a first offset above 0 carry on the line before, from the verse before; such a verse has no `indent` of its own.
+- `lines` is written only where it says more than `indent` does: more than one line, or a first line above 0. A verse of one line is written as it always was. `indent` and `stanzaBreak` stay what they were without lines.
+- A reader keeps a list only where `LampVerseLines.usable` (LampModuleKit) does, and the module inspector warns of any other; without one the verse is set by `indent` alone.
+- A reader from before lines passes over them: it starts each verse with a poetry object on a line of its own, so a verse whose only poetry starts inside it starts on a new line there.
+- Lamp's importer keeps each line a source marks inside a verse (USFM `\q`, `\m` after `\q`, and `\b`, which starts its stanza with the next line; OSIS `<l>`). A line starts where its first word lands: one whose space the text dropped before closing punctuation carries on the line before.
 
 ### Annotation Types
 
@@ -173,6 +149,8 @@ one line, `poetry.lines` says where each begins:
 | `divine-name` | Divine name (LORD) | - |
 | `selah` | Selah marker | - |
 | `variant` | Textual variant | `reading`, `witnesses` |
+
+The set is closed: an older phone decodes a verse's annotations as these types alone, and one it does not know blanks every tag on the verse. Lines, cross-references and footnote styles each have a place of their own instead.
 
 ### Section Headings
 
@@ -194,17 +172,24 @@ A heading's `kind` says what it is; without one it is a section. `level` still o
 | Kind | What it is |
 |------|------------|
 | `section` | A translators' section heading. The default. |
-| `division` | A major division of a book, such as a book of the Psalms. |
+| `division` | A major division of a book, such as a book of the Psalms, or its label. |
 | `superscription` | A psalm's title, set as a heading: only in the Psalms, and only where the source gives titles as headings. A title given as verse text stays verse text, as a verse 0 does. A title-like heading outside the Psalms, such as Habakkuk's prayer, is a section. |
 | `acrostic` | An acrostic letter, as over each stanza of Psalm 119. |
 | `speaker` | Who speaks, as in the Song of Songs. |
 | `note` | An editors' textual note set as a heading. |
 
-- A `kind` that is not a string is an error. One a reader does not know is a warning, and it is drawn as a section.
+- A `kind` that is not a string, or holds a NUL, is an error. One a reader does not know is a warning, and it is drawn as a section.
 - Compiled, it is `headings.kind`, NULL for a section, so a translation of sections alone writes the rows it did before kinds. A translation compiled before kinds has no such column, and every heading in it is a section.
 - Core reads it as `LampHeading.kind`, a `LampHeadingKind`, and keeps the stored name as `rawKind`.
-- The translation import gives a heading its kind from the markup that made it. USFM: `\ms`, and a `\mt` inside a chapter, are divisions; `\sp` a speaker; `\qa` an acrostic letter; a `\d` set as a heading is a psalm's title, except that in the acrostic psalm, which has no title (119, or 118 in a Septuagint's numbering), each is a stanza's acrostic letter (so is one word with no small letter split off its first verse, though a title split off there, as "Alleluia.", is not), and one straight after a division's heading and followed by a section heading is that division's label, a division in a row of its own. OSIS, highest first: an acrostic title is an acrostic; a psalm title, or a title `canonical` says is part of the text, a superscription; a major section's first title with words, a division; `<speaker>` is a speaker. Anything else is a section, and so is a superscription outside the Psalms.
-- A verse a source numbers 0 is verse text and stays verse 0, all of it: no title is split off it. Only a SWORD module's verse-0 entry, the heading slot every chapter has, becomes a heading over verse 1.
+
+Lamp's importer gives a heading its kind from the markup that made it:
+
+- USFM: `\s` is a section; `\ms`, and a `\mt` inside a chapter, a division (a `\mt` before the first chapter is the book's title, and is dropped); `\sp` a speaker; `\qa` an acrostic letter.
+- A USFM `\d` set as a heading: in the acrostic psalm, which has no title, every one is a stanza's letter. That psalm follows the source's numbering: 119, or 118 in a Septuagint's, where 119 is a Song of Ascents and its `\d` a title. One straight after a division's heading and ended by a section heading is that division's label, a division in a row of its own. Any other is a psalm's title, a superscription. A word with no small letter split off the acrostic psalm's first verse is a stanza's letter; a title split off there, such as "Alleluia.", is not.
+- OSIS, highest first: an acrostic title is an acrostic; a psalm title, or a title whose `canonical` is true, a superscription; a major section's first title with words, a division; anything else a section. `<speaker>` is a speaker.
+- A superscription outside the Psalms is a section.
+- A verse a source numbers 0 (USFM `\v 0`, OSIS `.0`) is verse text and stays verse 0, all of it: no title is split off it. Only a SWORD module's verse-0 entry, the heading slot every chapter has, becomes a heading over verse 1, in the Psalms a superscription.
+- SWORD's GBF and ThML titles and Zefania's captions are sections. No markup gives `note`; a converter writes it.
 
 ### Cross-References
 
@@ -223,16 +208,22 @@ A verse's `crossReferences` are the cross-references printed in it, in the order
 
 | Field | What it is |
 |-------|------------|
-| `offset` | Where the marker stands, in code points into `content.text`, from 0 to its length. At one offset a footnote marker comes before a cross-reference. |
+| `offset` | Where the marker stands, from 0 to the text's length. |
 | `refs` | The passages it names, `{ sv, ev? }`, in the translation's own numbering. `ev` is given only where it differs from `sv`. Empty where only the printed text is kept. |
 | `label` | The printed letter. Optional. |
 | `text` | The entry as printed. Optional. |
 
 - An error: an offset that is not a whole number from 0 to the text's length; `refs` missing, or holding an `sv` or `ev` that is not a verse reference in a book from 1 to 66 with a chapter, or an `ev` before its `sv`; a `label` or `text` that is not a string.
 - A warning: an entry with neither refs nor text, which a reader passes over, and an offset inside a character, which is drawn at that character's end. A key a reader does not know is passed over.
-- Core's import fills them from USFM `\x` (the letter from its caller, the text without its `\xo` origin) and OSIS `<note type="crossReference">` (the letter from `n`). The text is always kept. `refs` are kept only where they read exactly: an OSIS `osisRef`, a USFM `\xt` attribute (`|GEN 1:1` or `link-href`), or an `\xt` list whose every part reads as `C:V` under a book name Lamp or the source's own `\h` and `\toc` lines give. Any other list keeps its text alone.
+- An entry with `text` is drawn as printed, with whatever qualifiers and bracketed notes it carries, and its `refs` are what a reader opens from it. Without `text`, a reader writes out the `refs`. A converter writes `text` wherever the source prints one.
 - Compiled, they are `verses.cross_references_json`, NULL for a verse with none, so a translation without them writes the rows it did before. A translation compiled before them has no such column, and reads as having none. Search indexes the verse's text alone, never a cross-reference.
-- Core says whether a verse has any as `LampVerse.hasCrossReferences`, and reads them as `LampVerseCrossReference`: for one verse in `verseStudyData`, and for a chapter, with its footnotes, in `chapterApparatus`. Each passage is a `LampTranslationPassage` carrying the translation's id, whose `link` opens it in that translation unmapped.
+- Core says whether a verse has any as `LampVerse.hasCrossReferences`, and reads them as `LampVerseCrossReference`. Each passage is a `LampTranslationPassage` carrying the translation's id, whose `link` opens it in that translation unmapped.
+
+Lamp's importer fills them from USFM `\x` and OSIS `<note type="crossReference">`. A wrong or partial passage must not be written; a passage missed leaves the text, which is safe:
+
+- The text is always kept, without its origin (USFM `\xo`, OSIS `<reference type="annotateRef">`) and caller. The label is a USFM caller other than `+`, `-` or `*`, or OSIS `n`.
+- `refs` are kept only where they read exactly: an OSIS `osisRef`, where the note's `osisRefWork` has the text's versification; a USFM `\xt` attribute, `|GEN 1:1` or `link-href` by that exact name, its book code read as the source's `\id` lines are; USFM 3.1's `\ref` by its location; or an `\xt` list (`\xot`, `\xnt` and `\xdc` alike) whose every part reads as `C:V` under a book name Lamp or the source's own `\h` and `\toc` lines give. A name the two disagree on, or that the source gives two books, names none.
+- Any other list keeps its text alone and is never read in part. An entry with neither passages nor text is dropped.
 
 ### Footnotes
 
@@ -263,6 +254,7 @@ A footnote's `content` is a string of plain words, or its words with annotations
 
 - `start` and `end` are code points into the note's own `text`, `end` exclusive. Annotations may come in any order and overlap. A span starting or ending inside a character is drawn over the whole character.
 - A link's `target` is a `linkTarget`, as a book's is, but a translation holds no place a link can name, so `kind` and `module` are always given: a commentary's passage (`sv`) or front matter (`book`, `section`), or a book's section (`section`, `anchor?`). Where that module is not installed, the words are drawn plain.
+- `type` is a string or null; the four the schema names are examples, and any other is read as given.
 
 One rule holds a note to what was built before:
 
@@ -274,6 +266,25 @@ Stored and read:
 
 - Compiled, a verse's notes are `verses.footnotes_json`, stored whole: a note given as a string is stored as it always was.
 - Core reads a note as `LampVerseFootnote`: `content` its plain words, as a reader that draws no styles always showed them, and `annotatedContent` the annotated text, which `resolvedContent` resolves by the resolver a book's text is drawn by (`LampTranslationNoteText`).
+
+Lamp's importer reads the styles inside a note into its annotations, and writes a note with none as a string, as it always did:
+
+- USFM: `\fq`, `\fqa` and `\fk` are italic, each to the next part, its own closing marker or the note's end; a verse number (`\fv`) inside one leaves it open. `\+bd`, `\+it` and `\+sc` inside a part are bold, italic and smallcaps. The origin (`\fr`) is no part of the words.
+- USFM `\ref` is a `scripture` span where it reads as exactly one passage, by the rule a cross-reference's `\xt` is read by: its location, or with none its words as `C:V` under a book name Lamp or the source gives. Anything else leaves its words plain.
+- OSIS: `<hi type="italic">`, `"bold"` and `"small-caps"`; `<catchWord>` and `<rdg>`, italic; `<reference osisRef>` a passage, where the note's references are in the text's versification, never the note's origin.
+- Other markup inside a note is left plain: an `\xt`, `\+bk`, `\+nd`, OSIS `<hi type="emphasis">` and `<divineName>`, and a SWORD module's note styles. A USFM `\x` inside a `\f` drops that footnote.
+
+### Markers
+
+A verse's footnote markers are its `footnote_refs`; a footnote no entry names is read as marked at the verse's end, after the marks given, in the order the notes are stored. Its cross-reference markers are each entry's `offset`.
+
+`LampVerseLayout.runs` (LampModuleKit) lays a verse out by its lines and gives each run the markers it draws, so every reader places them alike:
+
+- A marker belongs to the run whose code points begin before it and end at or after it, so one at a line's start is drawn at the end of the line before.
+- One inside a character is drawn at that character's end, and one past the text is dropped.
+- At one offset, footnotes come before cross-references, each in the order stored.
+
+Core reads a verse's footnotes, their markers and its cross-references together as a `LampVerseApparatus`: for one verse in `verseStudyData`, and for a chapter in `chapterApparatus`. An app that keeps its own copy of a translation's rows reads the same from the stored column texts with `LampVerseApparatus.decode`; a value that does not read is none, as it is for the library.
 
 ### Translation ID Conventions
 

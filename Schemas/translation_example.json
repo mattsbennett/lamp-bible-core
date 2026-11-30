@@ -1,0 +1,172 @@
+{
+  "meta": {
+    "schemaVersion": "1.0",
+    "id": "SAMPLE",
+    "type": "translation",
+    "name": "Sample Translation",
+    "abbreviation": "SAMPLE",
+    "description": "A made-up translation showing a verse's poetry lines, each heading kind, cross-references and a styled footnote. Its words are invented and are no translation's text.",
+    "language": "en",
+    "languageName": "English",
+    "textDirection": "ltr",
+    "translationPhilosophy": "optimal",
+    "license": "Public Domain",
+    "features": {
+      "footnotes": true,
+      "sectionHeadings": true,
+      "poetry": true,
+      "paragraphs": true
+    },
+    "versification": "standard"
+  },
+  "books": [
+    {
+      "id": "Ps",
+      "name": "Psalms",
+      "number": 19,
+      "testament": "OT",
+      "chapters": [
+        {
+          "chapter": 1,
+          "headings": [
+            { "text": "Book One", "beforeVerse": 1, "level": 1, "kind": "division" },
+            { "text": "Two Roads", "beforeVerse": 1, "level": 2 }
+          ],
+          "verses": [
+            {
+              "v": 1,
+              "ref": 19001001,
+              "content": {
+                "text": "The lamp is lit before the dawn, and the road lies plain beneath the feet.",
+                "footnote_refs": [{ "id": "f1", "offset": 8 }]
+              },
+              "footnotes": [
+                {
+                  "id": "f1",
+                  "type": "alternate",
+                  "content": {
+                    "text": "Or lantern; compare 3:2 and the guide's introduction",
+                    "annotations": [
+                      { "type": "italic", "start": 3, "end": 10 },
+                      { "type": "scripture", "start": 20, "end": 23, "data": { "sv": 19003002 } },
+                      {
+                        "type": "link",
+                        "start": 28,
+                        "end": 52,
+                        "data": { "target": { "kind": "book", "module": "SAMPLE-GUIDE", "section": "introduction" } }
+                      }
+                    ]
+                  }
+                }
+              ],
+              "paragraph": true,
+              "poetry": {
+                "indent": 1,
+                "lines": [
+                  { "offset": 0, "indent": 1 },
+                  { "offset": 33, "indent": 2 }
+                ]
+              },
+              "crossReferences": [
+                { "label": "a", "offset": 31, "refs": [{ "sv": 19119001 }], "text": "Ps. 119:1" },
+                { "label": "b", "offset": 74, "refs": [{ "sv": 19003001, "ev": 19003002 }], "text": "Ps. 3:1-2" },
+                { "label": "c", "offset": 74, "refs": [], "text": "Compare the evening song" }
+              ]
+            },
+            {
+              "v": 2,
+              "ref": 19001002,
+              "content": { "text": "Morning by morning the watcher sings, and evening finds the song unfinished." },
+              "footnotes": [{ "id": "f2", "type": "translation", "content": "Or watchman" }],
+              "poetry": {
+                "indent": 1,
+                "lines": [
+                  { "offset": 0, "indent": 1 },
+                  { "offset": 38, "indent": 2 }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "chapter": 3,
+          "headings": [
+            { "text": "A song for the evening.", "beforeVerse": 1, "level": 2, "kind": "superscription" },
+            { "text": "Some copies join the next line to the one before it.", "beforeVerse": 2, "level": 2, "kind": "note" }
+          ],
+          "verses": [
+            {
+              "v": 1,
+              "ref": 19003001,
+              "content": { "text": "I called from the hill at nightfall, and an answer came over the water." },
+              "paragraph": true,
+              "poetry": {
+                "indent": 1,
+                "lines": [
+                  { "offset": 0, "indent": 1 },
+                  { "offset": 37, "indent": 2 }
+                ]
+              }
+            },
+            {
+              "v": 2,
+              "ref": 19003002,
+              "content": { "text": "I lay down and the dark kept watch; I woke and the gate was still shut." },
+              "poetry": {
+                "indent": 1,
+                "lines": [
+                  { "offset": 0, "indent": 1 },
+                  { "offset": 36, "indent": 1, "stanzaBreak": true }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "chapter": 119,
+          "headings": [
+            { "text": "ALEPH", "beforeVerse": 1, "level": 2, "kind": "acrostic" }
+          ],
+          "verses": [
+            {
+              "v": 1,
+              "ref": 19119001,
+              "content": { "text": "Steady are the feet that keep to the marked way, glad the hands that hold the cord." },
+              "paragraph": true,
+              "poetry": {
+                "indent": 1,
+                "lines": [
+                  { "offset": 0, "indent": 1 },
+                  { "offset": 49, "indent": 2 }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Song",
+      "name": "Song of Songs",
+      "number": 22,
+      "testament": "OT",
+      "chapters": [
+        {
+          "chapter": 1,
+          "headings": [
+            { "text": "In the Orchard", "beforeVerse": 1, "level": 1 },
+            { "text": "The Bride", "beforeVerse": 1, "level": 2, "kind": "speaker" }
+          ],
+          "verses": [
+            {
+              "v": 1,
+              "ref": 22001001,
+              "content": { "text": "Come out to the orchard while the light is long." },
+              "paragraph": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

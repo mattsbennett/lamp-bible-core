@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Testing
 @testable import LampModuleKit
 
@@ -15,6 +16,10 @@ struct SchemaFilesTests {
         .appendingPathComponent("Schemas")
 
     static let examples = ["commentary_example.json", "commentary_simple_example.json", "commentary_rich_example.json"]
+
+    /// A made-up translation (0090): poetry lines, a heading of each kind,
+    /// cross-references, and a styled footnote with a passage and a link.
+    static let translationExample = "translation_example.json"
 
     /// The schema file for each module kind, by the name the schemas use.
     static let schemaFiles: [LampModuleKind: String] = [
@@ -71,6 +76,103 @@ struct SchemaFilesTests {
         )
         #expect(result.kind == .commentary)
         #expect((result.tableCounts["commentary_units"] ?? 0) > 0)
+    }
+
+    /// The translation example passes the inspector with no issue at all,
+    /// and compiles to rows that keep what it shows, read as readers read
+    /// them: every heading kind, lines a reader keeps, cross-references, and
+    /// a footnote whose italic, passage and link a reader draws.
+    @Test func theTranslationExampleInspectsCleanAndCompiles() throws {
+        let name = Self.translationExample
+        let data = try Data(contentsOf: Self.schemasURL.appendingPathComponent(name))
+        let inspection = try ModuleJSONInspector().inspect(data, sourceFilename: name)
+        #expect(inspection.kind == .translation)
+        #expect(inspection.issues.isEmpty, "\(inspection.issues)")
+
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SchemaFilesTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let lampURL = directory.appendingPathComponent("\(inspection.metadata.id ?? "example").lamp")
+        let result = try LampModuleCompiler().compile(data: data, sourceFilename: name, destinationURL: lampURL)
+        #expect(result.kind == .translation)
+
+        let databaseURL = directory.appendingPathComponent("example.sqlite")
+        try LampZlib.decompress(Data(contentsOf: lampURL), to: databaseURL)
+        var configuration = Configuration()
+        configuration.readonly = true
+        try DatabaseQueue(path: databaseURL.path, configuration: configuration).read { db in
+            // A section is stored as none.
+            let kinds = try String?.fetchAll(db, sql: "SELECT kind FROM headings")
+            #expect(Set(kinds.compactMap { $0 }) == Set(LampHeadingKind.allCases.map(\.rawValue)).subtracting(["section"]))
+            #expect(kinds.contains(nil))
+
+            let verses = try Row.fetchAll(db, sql: "SELECT ref, text, poetry_json FROM verses ORDER BY ref")
+            var withLines = 0
+            for verse in verses {
+                guard let poetry: String = verse["poetry_json"] else { continue }
+                let reference: Int = verse["ref"]
+                let text: String = verse["text"]
+                let object = try JSONSerialization.jsonObject(with: Data(poetry.utf8)) as? [String: Any]
+                let lines = try #require(LampVerseLines.lines(fromJSON: object?["lines"]), "\(reference)")
+                #expect(LampVerseLines.usable(lines, in: text), "\(reference)")
+                withLines += 1
+            }
+            #expect(withLines == 5)
+
+            let crossReferences = try String.fetchOne(
+                db, sql: "SELECT cross_references_json FROM verses WHERE ref = 19001001"
+            )
+            let entries = try JSONSerialization.jsonObject(with: Data(try #require(crossReferences).utf8)) as? [Any]
+            #expect(entries?.count == 3)
+
+            let footnotes = try #require(try String.fetchOne(
+                db, sql: "SELECT footnotes_json FROM verses WHERE ref = 19001001"
+            ))
+            let note = try #require((try JSONSerialization.jsonObject(with: Data(footnotes.utf8)) as? [[String: Any]])?.first)
+            let text = try #require(LampTranslationNoteText.annotatedText(from: note["content"]))
+            let drawn = LampTranslationNoteText.narrowed(text).annotations
+            #expect(drawn.map(\.type) == ["italic", "scripture", "link"])
+            let link = try #require(drawn.last)
+            #expect(LampBookTextResolver.usableTarget(
+                for: link, containingKind: LampTranslationNoteText.containingKind
+            ) != nil)
+        }
+    }
+
+    /// The example keeps to the translation schema's fixed choices in
+    /// `meta`, and gives each heading a kind the schema names.
+    @Test func theTranslationExampleKeepsToTheTranslationSchemasChoices() throws {
+        let schema = try Self.object("translation_schema.json")
+        let meta = try #require((schema["properties"] as? [String: Any])?["meta"] as? [String: Any])
+        let metaProperties = try #require(meta["properties"] as? [String: Any])
+        let example = try Self.object(Self.translationExample)
+        let exampleMeta = try #require(example["meta"] as? [String: Any])
+
+        var checked = 0
+        for (key, value) in exampleMeta {
+            let property = try #require(metaProperties[key] as? [String: Any], "meta.\(key) is not in the schema")
+            if let choices = property["enum"] as? [Any] {
+                #expect(choices.contains { "\($0)" == "\(value)" }, "meta.\(key) \(value) is not one of \(choices)")
+                checked += 1
+            }
+            if let fixed = property["const"] {
+                #expect("\(fixed)" == "\(value)", "meta.\(key) \(value) is not \(fixed)")
+                checked += 1
+            }
+        }
+        #expect(checked > 0)
+        for key in (meta["required"] as? [String]) ?? [] { #expect(exampleMeta[key] != nil, "no meta.\(key)") }
+
+        let definitions = try #require(schema["definitions"] as? [String: Any])
+        let heading = try #require(definitions["sectionHeading"] as? [String: Any])
+        let kind = try #require((heading["properties"] as? [String: Any])?["kind"] as? [String: Any])
+        let named = try #require(kind["examples"] as? [String])
+        let given = ((example["books"] as? [[String: Any]]) ?? [])
+            .flatMap { ($0["chapters"] as? [[String: Any]]) ?? [] }
+            .flatMap { ($0["headings"] as? [[String: Any]]) ?? [] }
+            .compactMap { $0["kind"] as? String }
+        #expect(Set(given) == Set(named).subtracting(["section"]))
     }
 
     /// The schema's fixed choices hold of each example, at the top and in
