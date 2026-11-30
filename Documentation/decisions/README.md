@@ -108,3 +108,6 @@ the owner's decision of 2026-11-30 on a link landing, and core's
 0098 (the Mac reader places a translation verse's offsets by code point) is
 the Mac's half of 0090's commit 2, pushed straight after core's translation
 stack.
+0099 (the Mac commentary pane draws a 2.3 unit's blocks) is M2's second half
+on the Mac, after 0082 and 0087: prose as the pane's own text, figures, tables
+and pictures as the book reader's views in TextKit 2 attachments.
