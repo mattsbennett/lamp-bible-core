@@ -401,6 +401,68 @@ public struct LampVersification: Sendable {
         return ReaderPlace(start: start, end: shownEnd)
     }
 
+    /// A chapter of one book: where a commentary files its units, by `book`
+    /// and `chapter`.
+    ///
+    /// A pair rather than a number, because a chapter's verses can cross
+    /// into another book: the Septuagint numbers Nehemiah as Ezra 11–23, so
+    /// its Ezra 13 is the English Nehemiah 3 and 4. A `BBCCC000` reference would
+    /// read as a psalm's title verse, and `book × 1000 + chapter` would be a
+    /// third way of writing a place beside the two Lamp has.
+    public struct Chapter: Hashable, Comparable, Sendable {
+        public let book: Int
+        public let chapter: Int
+
+        public init(book: Int, chapter: Int) {
+            self.book = book
+            self.chapter = chapter
+        }
+
+        public static func < (lhs: Chapter, rhs: Chapter) -> Bool {
+            (lhs.book, lhs.chapter) < (rhs.book, rhs.chapter)
+        }
+    }
+
+    /// The English-numbered chapters that hold any verse of a reader's
+    /// chapter, `chapter` of `book` as `source` numbers it, in the English
+    /// reading order.
+    ///
+    /// What a commentary panel asks for while a reader reads on, since every
+    /// commentary is keyed to the English scheme: the Septuagint's Psalm 50
+    /// is the English Psalm 51, and English Psalm 50 is another psalm. A
+    /// chapter can be two: the Septuagint's Psalm 9 is the English 9 and 10,
+    /// and the original's Malachi 3 runs on into the English Malachi 4. A
+    /// chapter can be in another book: the Septuagint's Ezra 13 is the
+    /// English Nehemiah 3 and the start of Nehemiah 4.
+    ///
+    /// - Each verse of the chapter that `source` has maps as a reader
+    ///   opening it would (`readerOpens`): every one of its counterparts
+    ///   (`counterparts(of:in:)`), a verse 0 the source titles among them,
+    ///   as the Septuagint's Psalm 147:0 is the English 147:12.
+    /// - The same numbering as English is the chapter itself, read without
+    ///   mapping a verse, as `counterparts` reads it.
+    /// - A chapter `source` lacks, or whose verses no English chapter holds,
+    ///   is no chapter: the Septuagint's Psalm 151 is in no English psalm.
+    public static func englishChapters(
+        covering chapter: Int,
+        of book: Int,
+        in source: LampVersification
+    ) -> [Chapter] {
+        let english = LampVersification.standard(.english)
+        guard source.verseCounts[book]?[chapter] != nil else { return [] }
+        if source.scheme == english.scheme, source.numbering.isSame(as: english.numbering) {
+            return [Chapter(book: book, chapter: chapter)]
+        }
+        let head = book * 1_000_000 + chapter * 1_000
+        var found = Set<Chapter>()
+        for verse in source.verses(from: head, through: head + 999) {
+            for there in source.counterparts(of: verse, in: english) {
+                found.insert(Chapter(book: there / 1_000_000, chapter: there / 1_000 % 1_000))
+            }
+        }
+        return found.sorted()
+    }
+
     /// Whether this scheme has `reference` as a verse: its book's chapter, and
     /// a verse from 1 to that chapter's last that it doesn't omit. A source
     /// that cites a verse past a chapter's end has miscited it.
