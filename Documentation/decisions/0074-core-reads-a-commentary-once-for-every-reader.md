@@ -15,7 +15,11 @@ passage named in another numbering). Held by `LampCommentaryReaderTests`,
 `LampVersificationTests`, `LampBlockAnchorTests` and the
 `LampApplicationLinkTests` matrix. Planned by Fable, built by Opus agents a
 commit at a time, each reviewed by Codex until a round found only minor
-edges.
+edges. No longer current, since step 7 (0075): a commentary's pictures now
+sync, and core builds the phone's folders (`CommentaryMediaCache/<module>`),
+where the media decision below says nothing syncs yet and the phone hands
+in its own. The follow-ups below still open are gathered in the plan's
+"Open follow-ups".
 
 ## Context
 

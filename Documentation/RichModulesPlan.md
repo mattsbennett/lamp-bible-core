@@ -2,9 +2,11 @@
 
 Status: **Proposed; the schema signed off by the owner on 2026-11-26.**
 Revised once (below) for the owner's decisions and the converter's
-measurements. Steps 1 to 7 of the commentary track's order of work are in the
-code (step 5 and 6a on 2026-11-28, step 6 on 2026-11-29, step 7 on
-2026-11-30 with both apps); 8 is under way.
+measurements. Steps 1 to 8 of the commentary track's order of work are done
+in core (step 5 and 6a on 2026-11-28, step 6 on 2026-11-29, steps 7 and 8 on
+2026-11-30, step 7 with both apps). What the apps and the converter still
+have to do is under "Hand-off", and what core still owes under "Open
+follow-ups". The translation track has its own record, 0090.
 Planned 2026-11-26 (Fable), every load-bearing claim checked
 against the code before this was written (see "Verified").
 
@@ -952,7 +954,11 @@ and a search for a chart's words finds it in both modules.
      `Media/Commentaries/<module>/`, since the converter writes neither the
      Mac's library nor the server.
    Recorded edges and follow-ups are in 0075.
-8. Docs and hand-off.
+8. Docs and hand-off. **Done** (2026-11-30): records 0074 and 0075, this
+   plan and `../Schemas/README.md` brought up to the code, and the two
+   sections below: where each app and the converter stand ("Hand-off"),
+   and every follow-up core's commentary work left, grouped by area, each
+   with the record that holds it ("Open follow-ups").
 
 Follow-up for the modules repository, now step 5 is done: the Python bundler
 walks `rows` and `cells` itself (`bundle_book_modules.py`, `extract_plain_text`),
@@ -963,7 +969,7 @@ writes. It should build a book through core (`lamp-module build`, as
 `content_json` and `search_text` from that, and refuse a book holding a figure
 until it does. No book is in the current bundle.
 
-Done in lamp-bible-modules ebe4301 (2026-11-29). Both bundlers build each
+Done in lamp-bible-modules (a private repository) ebe4301 (2026-11-29). Both bundlers build each
 book with `lamp-module build` and copy each section's `content_json` and
 `search_text` from it byte for byte, rebuilding `book_sections_fts` from the
 copied text. A book whose sections differ from core's by id, parent, type,
@@ -985,6 +991,154 @@ purpose there:
 links to a book section). A phone build before iOS 22b59eb loses every
 footnote on a verse at one unknown annotation type; by D8 those builds are not
 served, so `smallcaps` and `link` go in the footnote's `annotations`.
+
+## Hand-off
+
+Where each reader of commentary 2.3 stands, as of 2026-11-30.
+
+**Phone** (lamp-bible-ios):
+- P2, a commentary unit's blocks drawn in the panel: done and installed.
+- P3, front matter read and opened (the entry line and its links): done
+  and installed.
+- P4, links (the note sheet, landing on the row, navigation carrying its
+  numbering): done and installed (iOS ..ca71115, for P2 to P4).
+- Step 7's half, 7.3, landed with core's kind (iOS 930d787..7536042):
+  pictures in `CommentaryMediaCache/<module>/`, fetched by name at install
+  and arriving as manifest members.
+- A unit's blocks draw their pictures (iOS 1ada1d8).
+- In progress: the panel showing a note's own chapter, by the owner's
+  decision of 2026-11-30 (below, under readers).
+
+**Mac** (lamp-bible-macos):
+- M1, the book reader's figures, tables, small caps and links: done (0079).
+- M2, the commentary pane: core's rows (0082), then printed order and
+  each row labelled (0087), landed. Its body, which draws a unit's blocks
+  with their pictures through `commentaryMedia`, is in progress on the
+  Mac's `m2-body` branch, its measurement gate passed.
+- M3, front matter and its search: not started; it follows M2's body.
+- M4, links: not started; it follows M3. It will use
+  `resolveCommentaryLink`, `readerOpens`, `LampBlockAnchor.find` and the
+  note's own chapter.
+- Step 7's half, 7.2, landed (Mac f1e2a367..e5fb285d, record 0095). The
+  Mac's pictures arrive as manifest members only, and its first copies
+  are published from it.
+- The translation track on the Mac (0090): commit 2's footnote half is
+  under way. Not started: lines, heading kinds, markers with their popover
+  and the setting to hide them, `chapterApparatus` in place of the
+  per-verse footnote reads, and styled notes.
+
+**Converter** (modules-dc, in lamp-bible-modules, a private repository):
+- The study Bible is staged as 2.3, and its first picture copies are
+  published from the Mac: the owner copies the converter's staged folder
+  into the Mac's `Media/Commentaries/<module>/`, since the converter writes
+  neither the Mac's library nor the server.
+- Its translation kinds and cross-references are written (dd0bfc8).
+
+## Open follow-ups
+
+Everything core's commentary work left open, by area. Each names the
+record that holds it.
+
+**Import validation.** An imported commentary archive is checked for its
+column names only (`validateImportSchema`), so a reader can meet what no
+file core builds holds. The readers and the resolver survive each case;
+the follow-up is to refuse such an archive at import. (0074)
+- UTF-16 encoding, and `NOCASE` collations on id, module, section and
+  parent columns.
+- A BLOB id beside TEXT ids: a BLOB and a TEXT id of the same bytes are one
+  id once read as text.
+- A NUL in an id, which GRDB reads only up to the NUL.
+- Fractional numbers are settled: the page and the resolver read every
+  stored number exactly, through one `wholeNumber` (7daa065, 5a20973), and
+  a numbered page takes whole chapters only, the page of no chapter taking
+  the rest.
+- An untyped string column, such as `id`, `unit_type`, `parent_id`,
+  `title`, `suffix` or `declared_id`, holding a number or a BLOB: a GRDB
+  `String` read still stops the app on it.
+- A unit whose `level` or `order_index` isn't a whole number is skipped by
+  `page` but still opened by `resolve`.
+- A NULL book.
+- A front-matter table without a key that holds a section twice: the copy
+  its link doesn't open can take a place in the search's limit.
+- No `parent_id` index, which makes a page scan the table once per batch:
+  slow, not wrong.
+
+**Library.** (0074)
+- A module is opened by id alone (`databaseURL(moduleID:)`), which prefers
+  a local file, so a bundled commentary sharing its id with a local module
+  of another kind reads the local one.
+- `installedModules()` keys modules by `String`, which merges two ids that
+  differ only in Unicode form. Fix both for every read together.
+
+**Sync.** (0075)
+- A commentary that appears on a case-sensitive server between the Mac
+  gather's listing of `Commentaries/` and the pass's own listing can let the
+  pass install `r` and upload `R`'s first copy from their shared Mac folder.
+  Follow-up: a check at send time in the pass, which touches the Lean model
+  and the coverage boundary.
+- Record 0013's case-collision rule refuses two downloads that differ only
+  in case, but not a download against a held file of another spelling, and
+  the Mac's `unchangedSincePlanned` is true when nothing was planned. Books
+  and decks are exposed the same way. Found with the Mac's 7.2.
+- The Mac's first-poll baseline gap (Mac b218520e), from before 7.2, which
+  every kind that is never listed shares: core and the Mac.
+- `LampBookMediaFiles.swift`, where the folder-ownership rules live, has no
+  entry in `Verification/coverage.json`. Possibly deliberate: ask the
+  owner or the Verification session before adding one.
+
+**Media.** (0074, 0075)
+- Removing a module leaves its media folder, for every kind: removal
+  should delete it.
+- A failed picture is fetched by the next pass, with no retry of its own:
+  an automatic retry for books and commentaries alike.
+- Book media's orphaned cache on the phone: a manifest-named book is
+  gathered from the shared `ModuleMediaCache/<id>`, and remote-only book
+  ids are published, so a removed module's leftover files could be
+  published as a book's. Gather a remote-only book id only from a folder
+  only books use, as commentaries are.
+
+**Search.** (0074)
+- Without a usable index, book search and unit search prefilter with the
+  accent-sensitive `sqlLikePredicate`, so `*esurr` can miss `résurrection`
+  that the index finds. Front matter no longer prefilters; the same fix may
+  apply to the others.
+- Duplicate front-matter section keys: see import validation.
+
+**Versification.** (0074)
+- Five English-only verses, Nehemiah 7:68, Psalm 13:6, Isaiah 64:1,
+  Acts 19:41 and 2 Corinthians 13:14, open nothing in a translation
+  numbered otherwise. The fix is three or four Lamp-owned versification
+  lines, such as `PSA 13:6 = PSA 13:6` and `ISA 64:1 = ISA 63:19`: a data
+  change awaiting the owner.
+
+**Readers.**
+- The panel and a note's own chapter. Decided by the owner on 2026-11-30:
+  the panel may show a note's own chapter, the no-chapter page included,
+  where the note's numbering differs from the reader's or the note has no
+  chapter, marking that it is away and offering a way back. Briefed to
+  both apps; the phone's is in progress, and the Mac's comes with M4.
+- `wholeNumber` copies: `LampCommentaryBlocks` and
+  `CommentarySeriesCompiler` keep their own, the series one rounding a
+  float. Consolidate onto the exact `LampVerseCrossReferences.wholeNumber`.
+  (0090)
+- The book resolver styles spans and inserts markers by raw scalars, so an
+  offset inside a grapheme splits it. Fix `coveredScalars`,
+  `markerOffset`, `placedCitations` and `drawnCitations` together, by
+  0090's rule: a marker moves to the grapheme's end, a range's start back
+  and its end forward. (0090)
+- Personal highlight import skips a verse-0 highlight
+  (`LampLibrary`, `components.verse > 0`), so a psalm title's highlight is
+  lost. (0090)
+- The Mac fingerprints `hasBlocks` on the UI actor and should fingerprint
+  `blocksJSON`, and a figure stored with only its content draws nothing
+  there until it takes the phone's fallback. (0074)
+
+Left as recorded edges, with no fix planned: a 2.2 footnote span whose
+`id` and `data.footnoteId` differ (0074); a book whose id is `Commentaries`
+on the Mac (0074); one overlapping pair of same-kind spans sending a long
+text through the full resolve (0074); a file renamed by hand to another
+case (0075); the Mac's `EXDEV` date restore (0075); and the writing import
+leaving a writing's footnotes field unchecked (0073).
 
 ## Verified
 
