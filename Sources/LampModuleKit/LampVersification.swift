@@ -181,7 +181,10 @@ public struct LampVersification: Sendable {
         guard first <= last else { return [] }
         var found: [Int] = []
         let firstBook = first / 1_000_000, lastBook = last / 1_000_000
-        for book in firstBook...lastBook {
+        // Only the books this scheme holds, never every number between the
+        // two: a malformed end (an old commentary row's `ev` read as any
+        // integer) would otherwise walk billions of book ids. Found by Codex.
+        for book in verseCounts.keys.sorted() where book >= firstBook && book <= lastBook {
             guard let chapters = verseCounts[book], let lastChapter = chapters.keys.max() else { continue }
             let from = book == firstBook ? first / 1_000 % 1_000 : 0
             let through = book == lastBook ? min(last / 1_000 % 1_000, lastChapter) : lastChapter
@@ -485,11 +488,14 @@ public struct LampVersification: Sendable {
     ///   (the English Isaiah 63:19 is the Russian 63:19 and 64:1), and a
     ///   verse with none, such as the English Isaiah 64:1 in the original,
     ///   is passed over for the next.
-    /// - A verse 0 counterpart counts only where the reader keeps that row:
-    ///   `loaded` is asked about it as about any verse, and says no where
-    ///   the translation keeps a psalm's title only as a heading. Unlike
-    ///   `readerOpens`, it does not move to verse 1; a ranged row reaches
-    ///   verse 1 by its own next verse.
+    /// - A verse 0 counterpart counts where the reader keeps that row
+    ///   (`loaded` is asked about it as about any verse); where the
+    ///   translation keeps the title only as a heading, the row lands on
+    ///   that chapter's verse 1, as `readerOpens` opens it.
+    /// - A row on a chapter's head, a verse 0 English does not title, is
+    ///   read from that chapter's verse 1.
+    /// - An end in another book than the start is the start alone, and the
+    ///   walk covers only the books the scheme holds.
     /// - English, or a numbering the same as English, is the first of the
     ///   row's verses that `loaded` accepts, read without mapping.
     /// - `end` nil is the one verse `start`.
@@ -500,13 +506,22 @@ public struct LampVersification: Sendable {
         loaded: (Int) -> Bool
     ) -> Int? {
         let english = LampVersification.standard(.english)
-        let row = english.verses(from: start, through: end ?? start)
+        // A chapter's head, a verse 0 English does not title (where a
+        // chapter's introduction is filed), is the chapter's first verse.
+        let first = start % 1_000 == 0 && !english.has(start) ? start + 1 : start
+        // An end in another book than the start is no range a row can mean:
+        // the row is its start alone. Found by the phone's Codex.
+        let last = end.map { $0 / 1_000_000 == first / 1_000_000 ? max($0, first) : first } ?? first
+        let row = english.verses(from: first, through: last)
         if source.scheme == english.scheme, source.numbering.isSame(as: english.numbering) {
             return row.first(where: loaded)
         }
         for verse in row {
-            if let there = english.counterparts(of: verse, in: source).sorted().first(where: loaded) {
-                return there
+            for there in english.counterparts(of: verse, in: source).sorted() {
+                if loaded(there) { return there }
+                // A title the reader keeps only as a heading, over verse 1,
+                // as `readerOpens` opens it.
+                if there % 1_000 == 0, loaded(there + 1) { return there + 1 }
             }
         }
         return nil

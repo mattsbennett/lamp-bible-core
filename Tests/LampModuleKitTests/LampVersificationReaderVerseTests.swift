@@ -131,4 +131,53 @@ struct LampVersificationReaderVerseTests {
         #expect(LampVersification.readerVerse(forEnglish: ref(19, 147, 12), in: septuagint,
             loaded: noTitles) == ref(19, 147, 1))
     }
+
+    /// A malformed end, such as an old commentary row's `ev` read as any
+    /// integer, walks only the books the scheme holds, not every number up
+    /// to it. Found by Codex.
+    @Test(.timeLimit(.minutes(1))) func amalformedEndWalksOnlyTheSchemesBooks() {
+        let far = 4_000_000_000_000_000
+        let tail = english.verses(from: ref(66, 22, 20), through: far)
+        #expect(Array(tail.prefix(2)) == [ref(66, 22, 20), ref(66, 22, 21)])
+        #expect(tail.count < 100_000 && tail.allSatisfy { english.has($0) })
+    }
+
+    /// An end in another book than the start is the row's start alone.
+    /// Found by the phone's Codex.
+    @Test func anEndInAnotherBookIsTheStartAlone() {
+        let far = 4_000_000_000_000_000
+        #expect(LampVersification.readerVerse(forEnglish: ref(1, 1, 1), through: far,
+            in: russianOrthodox, loaded: { $0 == ref(1, 1, 2) }) == nil)
+        #expect(LampVersification.readerVerse(forEnglish: ref(1, 1, 1), through: ref(2, 1, 1),
+            in: russianOrthodox, loaded: { $0 == ref(1, 1, 1) }) == ref(1, 1, 1))
+        #expect(LampVersification.readerVerse(forEnglish: ref(1, 1, 1), through: ref(1, 1, 3),
+            in: russianOrthodox, loaded: { $0 == ref(1, 1, 2) }) == ref(1, 1, 2))
+    }
+
+    /// A row filed on a chapter's head, a verse 0 English does not title,
+    /// is read from the chapter's first verse.
+    @Test func achaptersHeadIsItsFirstVerse() {
+        #expect(!english.has(ref(1, 1, 0)))
+        #expect(LampVersification.readerVerse(forEnglish: ref(1, 1, 0), in: english,
+            loaded: { $0 == ref(1, 1, 1) }) == ref(1, 1, 1))
+        #expect(LampVersification.readerVerse(forEnglish: ref(1, 1, 0), in: russianOrthodox,
+            loaded: { $0 == ref(1, 1, 1) }) == ref(1, 1, 1))
+    }
+
+    /// A title the reader keeps only as a heading lands on its chapter's
+    /// verse 1, as `readerOpens` opens it.
+    @Test func atitleKeptAsAHeadingLandsOnVerseOne() {
+        // English Psalm 3's title is its 3:0; a Septuagint reader keeping
+        // titles only as headings has no 3:0 row, and lands on 3:1.
+        let headingOnly: (Int) -> Bool = { $0 % 1_000 != 0 }
+        #expect(english.has(ref(19, 3, 0)))
+        #expect(LampVersification.readerVerse(forEnglish: ref(19, 147, 12), in: septuagint,
+            loaded: { $0 == ref(19, 147, 1) }) == ref(19, 147, 1))
+        // A scheme departing from English elsewhere keeps English's Psalm 3
+        // title as its only counterpart, 3:0, so only the fallback reaches 3:1.
+        let departed = english.departing(by: ["ROM 14:24-26 = ROM 16:25-27"])
+        #expect(english.counterparts(of: ref(19, 3, 0), in: departed) == [ref(19, 3, 0)])
+        #expect(LampVersification.readerVerse(forEnglish: ref(19, 3, 0), in: departed,
+            loaded: headingOnly) == ref(19, 3, 1))
+    }
 }

@@ -101,8 +101,15 @@ differ from the reader's, or the note may be filed under no chapter at all
   reader stays where it is. A verse-0 counterpart counts only where the
   reader keeps that row, which `loaded` says: the English Psalm 147:12 is
   the Septuagint's 147:0 and 147:1, and lands on 147:1 in a reader that
-  keeps the title as a heading. English, or a numbering the same as
-  English, is the first of the row's verses `loaded` accepts.
+  keeps the title as a heading; where the title's only counterpart is a
+  verse 0 the reader keeps as a heading, the row lands on that chapter's
+  verse 1, as `readerOpens` opens it. A row on a chapter's head (a verse
+  0 English does not title, where an introduction is filed) is read from
+  the chapter's verse 1. An end in another book than the start is the
+  start alone, and the walk covers only the books a scheme holds, so a
+  malformed `ev` cannot run it on (the phone's Codex and Codex). English,
+  or a numbering the same as English, is the first of the row's verses
+  `loaded` accepts.
 
   This record first sent a row to the reader by `readerOpens` on the
   row's start. The phone's Codex found three cases where that moves the
@@ -151,7 +158,7 @@ Rejected:
 - **`readerOpens` on a row's start for sync**, as this record first said
   (the three cases above). It answers where a passage opens, not which
   loaded verse a row is.
-- **A map of every reader verse a row is** (`readerVerses(forEnglish:in:)`).
+- **A map of every reader verse a row is**, a `readerVerses(forEnglish:in:)` never built.
   `counterparts` already gives that; what the panel lacked was a choice
   among the verses the reader has loaded, which `readerVerse` makes.
 
