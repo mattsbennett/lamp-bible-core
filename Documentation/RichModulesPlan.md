@@ -1062,19 +1062,21 @@ chapter number (0097); neither reads by it yet.
 
 **Mac** (lamp-bible-macos):
 - M1, the book reader's figures, tables, small caps and links: done (0079).
-- M2, the commentary pane: core's rows (0082), then printed order and
-  each row labelled (0087), landed. Its body, which draws a unit's blocks
-  with their pictures through `commentaryMedia`, is in progress on the
-  Mac's `m2-body` branch, its measurement gate passed.
-- M3, front matter and its search: not started; it follows M2's body.
+- M2, the commentary pane: done. Core's rows (0082), printed order and
+  each row labelled (0087), and its body (0099, Mac 7335a33b..e302f63a): a
+  2.3 unit's prose drawn through `LampBookTextResolver`, its figures,
+  tables, pictures and recordings hosting the book reader's views, its
+  notes numbered by `footnoteNumbers`, `crossref` drawn as scripture by
+  core.
+- M3, front matter and its search: not started; it follows M2.
 - M4, links: not started; it follows M3. It will use
   `resolveCommentaryLink`, `readerOpens`, `LampBlockAnchor.find` and the
   note's own chapter.
 - Step 7's half, 7.2, landed (Mac f1e2a367..e5fb285d, record 0095). The
   Mac's pictures arrive as manifest members only, and its first copies
   are published from it.
-- The translation track on the Mac (0090): commit 2's footnote half is
-  under way. Not started: lines, heading kinds, markers with their popover
+- The translation track on the Mac (0090): commit 2's footnote half
+  landed (Mac 297f852d..d55e7dac, 0098). Not started: lines, heading kinds, markers with their popover
   and the setting to hide them, `chapterApparatus` in place of the
   per-verse footnote reads, and styled notes.
 
