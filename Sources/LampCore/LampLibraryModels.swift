@@ -434,6 +434,10 @@ public struct LampModuleSearchResult: Identifiable, Equatable, Sendable {
     }
 }
 
+/// A tag on a verse's words. `startOffset` and `endOffset` count code points
+/// (Unicode scalars) into the verse's text, as every translation module
+/// stores them: slice `text.unicodeScalars`, or convert with
+/// `LampVerseOffsets`, never `Array(text)`.
 public struct LampVerseAnnotation: Identifiable, Equatable, Sendable {
     public var id: String {
         [kind, String(startOffset), String(endOffset), strongs, lemma]
@@ -498,6 +502,8 @@ public struct LampVerseFootnoteReference: Identifiable, Equatable, Sendable {
     public var id: String { "\(footnoteID):\(offset)" }
 
     public let footnoteID: String
+    /// Where the note's marker sits, in code points (Unicode scalars) into
+    /// the verse's text, as `LampVerseAnnotation`'s offsets.
     public let offset: Int
 
     public init(footnoteID: String, offset: Int) {

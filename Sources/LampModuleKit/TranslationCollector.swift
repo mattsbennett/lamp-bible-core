@@ -1,5 +1,8 @@
 import Foundation
 
+/// A tag on a verse's words. Inside `TranslationCollector` its offsets count
+/// the text builder's Characters; in an `ImportedVerse`, and so in the module
+/// it becomes, they count code points into the verse's text.
 struct ImportedAnnotation: Equatable, Sendable {
     let kind: String
     let start: Int
@@ -13,7 +16,8 @@ struct ImportedFootnote: Equatable, Sendable {
     let id: String
     let kind: String
     let content: String
-    /// Where the note's marker sits in the verse text.
+    /// Where the note's marker sits in the verse text: Characters inside the
+    /// collector, code points in an `ImportedVerse`, as `ImportedAnnotation`.
     let offset: Int
 }
 
@@ -105,7 +109,10 @@ struct SpanStyle: Equatable {
 
 /// Verse text as it arrives in pieces from a source file: runs of whitespace
 /// become one space, and none is left at either end. Offsets count
-/// `Character`s, as the reader's annotation offsets do.
+/// `Character`s: a mark arriving in a piece of its own joins the letter
+/// before it, and a word is never split inside one. They are not what a
+/// module stores; a verse leaving the collector is counted again in code
+/// points (`TranslationCollector.countingCodePoints`).
 struct VerseTextBuilder {
     private(set) var characters: [Character] = []
     private var spaceIsPending = false
@@ -375,11 +382,18 @@ struct TranslationCollector {
             appendHeading(split.title, level: 2, beforeVerse: finished.number)
             finished = split.verse
         }
+        let written = finished.text.text
+        let counted = Self.countingCodePoints(
+            Self.joiningAdjacentSpans(finished.annotations),
+            finished.footnotes,
+            of: finished.text.characters,
+            written: written
+        )
         chapters[bookNumber, default: [:]][chapterNumber, default: Chapter()].verses[finished.number] = ImportedVerse(
             number: finished.number,
-            text: finished.text.text,
-            annotations: Self.joiningAdjacentSpans(finished.annotations),
-            footnotes: finished.footnotes,
+            text: written,
+            annotations: counted.annotations,
+            footnotes: counted.footnotes,
             paragraph: finished.paragraph,
             poetryIndent: finished.poetryIndent,
             stanzaBreak: finished.stanzaBreak
@@ -645,6 +659,45 @@ struct TranslationCollector {
             }
         }
         return joined
+    }
+
+    /// A finished verse's tags and notes, counted in code points.
+    ///
+    /// Characters inside the collector, code points out: the text builder,
+    /// the spans, the notes' anchors and every cut made to an open verse
+    /// (`splittingTitle`, `takeTrailingLinesAsHeadings`) count Characters, and
+    /// this is the one conversion, made last, where a verse leaves. A module
+    /// and every reader of one count code points, so nothing after it may
+    /// count Characters. The builder's own Characters are what its offsets
+    /// count, so it is they that are converted, not the finished string
+    /// segmented again.
+    static func countingCodePoints(
+        _ annotations: [ImportedAnnotation],
+        _ footnotes: [ImportedFootnote],
+        of characters: [Character],
+        written text: String
+    ) -> (annotations: [ImportedAnnotation], footnotes: [ImportedFootnote]) {
+        // Every Character one code point, as in nearly every verse of an
+        // English Bible: the offsets are the same in both.
+        guard !(annotations.isEmpty && footnotes.isEmpty),
+              text.unicodeScalars.count != characters.count else {
+            return (annotations, footnotes)
+        }
+        let offsets = LampVerseOffsets(characters: characters)
+        func codePoints(_ characters: Int) -> Int {
+            offsets.scalarOffset(ofCharacter: characters) ?? offsets.scalarCount
+        }
+        return (
+            annotations.map { annotation in
+                ImportedAnnotation(
+                    kind: annotation.kind, start: codePoints(annotation.start), end: codePoints(annotation.end),
+                    strongs: annotation.strongs, morphology: annotation.morphology, lemma: annotation.lemma
+                )
+            },
+            footnotes.map { note in
+                ImportedFootnote(id: note.id, kind: note.kind, content: note.content, offset: codePoints(note.offset))
+            }
+        )
     }
 
     static func collapsingWhitespace(_ text: String) -> String {

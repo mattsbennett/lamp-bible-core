@@ -247,13 +247,14 @@ public struct LampImportedTranslation: Sendable {
     private static func json(_ verse: ImportedVerse, book: Int, chapter: Int) -> [String: Any] {
         var content: [String: Any] = ["text": verse.text]
         if !verse.annotations.isEmpty {
-            let characters = Array(verse.text)
+            // The offsets count code points, as the collector writes them.
+            let scalars = Array(verse.text.unicodeScalars)
             content["annotations"] = verse.annotations.map { annotation in
                 var object: [String: Any] = [
                     "type": annotation.kind,
                     "start": annotation.start,
                     "end": annotation.end,
-                    "text": String(characters[annotation.start..<annotation.end]),
+                    "text": String(String.UnicodeScalarView(scalars[annotation.start..<annotation.end])),
                 ]
                 var data: [String: Any] = [:]
                 data["strongs"] = annotation.strongs

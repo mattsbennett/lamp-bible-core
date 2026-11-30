@@ -254,8 +254,10 @@ struct SwordModuleTests {
     }
 
     private func spans(_ verse: ImportedVerse, _ kind: String) -> [String] {
-        let characters = Array(verse.text)
-        return verse.annotations.filter { $0.kind == kind }.map { String(characters[$0.start..<$0.end]) }
+        // A verse's offsets count code points.
+        let scalars = Array(verse.text.unicodeScalars)
+        return verse.annotations.filter { $0.kind == kind }
+            .map { String(String.UnicodeScalarView(scalars[$0.start..<$0.end])) }
     }
 }
 

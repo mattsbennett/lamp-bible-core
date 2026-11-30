@@ -1,9 +1,12 @@
 # 0090. A translation's offsets count code points, and its verses carry lines, heading kinds and cross-references
 
-Status: Proposed, 2026-11-29. The first item is in the code: today's import
-is pinned (`TranslationCompiledShapeTests`, over every source the import
-tests read, and an env-gated digest of the open Bibles the bundle is built
-from). Nothing else is yet. Planned by Fable; the owner took the four
+Status: Proposed, 2026-11-29. The first two items are in the code: today's
+import is pinned (`TranslationCompiledShapeTests`, over every source the
+import tests read, and an env-gated digest of the open Bibles the bundle is
+built from), and the collector writes code points (`LampVerseOffsets`, held
+by `TranslationCodePointOffsetTests`, `LampVerseOffsetsTests` and
+`LampLibraryTranslationImportTests`). Poetry lines, heading kinds,
+cross-references and footnote styles are not yet. Planned by Fable; the owner took the four
 decisions below the same day. The plan's outline is in
 `../RichModulesPlan.md`, "Translation track". This record is completed in
 the track's last step.
@@ -37,6 +40,15 @@ and a commentary's do. The collector keeps counting Characters inside, where
 its text builder needs them, and converts once, at the one place a verse
 leaves it. Personal highlights (`sc`/`ec`) are a different store and stay in
 Characters.
+
+**A reader never splits a Character.** The collector writes offsets on
+Character boundaries, so an offset inside one (between a letter and its
+vowel point) can come only from outside data. A reader snaps it to a
+boundary: a marker, which is an insertion point, forward to the end of the
+Character holding it; a range's start back and its end forward, so the range
+covers every Character it touches. `LampVerseOffsets` gives the pieces
+(`characterOffset(ofScalar:)` rounds down, `isCharacterBoundary(scalar:)`
+says whether to move).
 
 One reading for both apps, in LampModuleKit: `LampVerseOffsets` turns a
 code-point offset into a `String.Index`, a UTF-16 location and a Character
@@ -75,6 +87,33 @@ poetry lines.
 Taken without asking: `indent: 0` lines inside a poetry verse; on old
 builds, a verse whose only poetry starts mid-verse gains a poetry object, and
 that is accepted.
+
+## What follows
+
+- **The next bundle build moves the offsets of the few verses with combining
+  marks.** The bundled USFM translations go through core's collector
+  (`lamp-module convert`), so a verse with a character of several code
+  points has its tags and note markers move to where code points put them,
+  and an app that still counts Characters for those (the Mac's footnote
+  marks, the phone's tags) marks them a little off until it changes. Measured
+  over the open sources (WEB, BSB, both Brentons, LSG): one verse of their
+  139,661 has such a character, the Greek Brenton's Hab 3:1, and it has no
+  tag or note, so no verse and no heading moved. A user's own imported
+  Bible with pointed Hebrew or decomposed accents moves on its next import;
+  one already imported keeps the old offsets until it is imported again.
+- Each annotation's own `text` is now cut by code points. It was right
+  before, cut by the Characters the offsets then counted; it is unchanged.
+
+## Landing
+
+The collector's code points (the track's second item) and the apps' readers
+land the same day. The Mac's footnote marks and the phone's tags count
+Characters, so against a module written in code points they put a marker
+or a tag past its word in any verse with a combining mark; each app's fix
+reads the offsets through `LampVerseOffsets` instead. The order is held by
+landing them together, not by code: nothing in core stops an app that
+counts Characters from reading a new module. Found by Codex, reviewing the
+second item.
 
 ## Rejected
 

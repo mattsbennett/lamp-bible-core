@@ -22,8 +22,8 @@
           ],
           "description": "strongs: Strong's number link; footnote: translation note; red-letter: words of Christ; added: words added for clarity (italicized in KJV-style); divine-name: YHWH/LORD; selah: Psalm marker; variant: manuscript variant"
         },
-        "start": { "type": "integer", "description": "Character offset start position in clean text" },
-        "end": { "type": "integer", "description": "Character offset end position in clean text" },
+        "start": { "type": "integer", "description": "Where the annotation begins: a Unicode scalar (code point) offset into text, a Python str index, not UTF-16 units, bytes, or grapheme clusters" },
+        "end": { "type": "integer", "description": "Where the annotation ends, exclusive: a Unicode scalar (code point) offset into text, as start" },
         "text": { "type": "string", "description": "The annotated text itself" },
         "data": {
           "type": "object",
@@ -54,7 +54,7 @@
             "type": "object",
             "properties": {
               "id": { "type": "string", "description": "Footnote ID (matches footnotes[].id)" },
-              "offset": { "type": "integer", "description": "Character offset in clean text where footnote marker belongs" }
+              "offset": { "type": "integer", "description": "Where the footnote marker belongs: a Unicode scalar (code point) offset into text, as an annotation's start" }
             },
             "required": ["id", "offset"]
           }

@@ -103,6 +103,19 @@ Verse content is an annotated text object:
 }
 ```
 
+Annotation `start`/`end` and `footnote_refs[].offset` are Unicode scalar
+(code point) offsets into `content.text`: Python `str` indices, not UTF-16
+units, bytes, or grapheme clusters, as in a book module. A Hebrew word with
+vowel points therefore counts each point: בְּרֵאשִׁית is 11, not 6.
+`LampVerseOffsets` (LampModuleKit) turns one into a `String.Index`, a UTF-16
+location or a Character offset, and back.
+
+A reader never splits a grapheme cluster. Lamp's importer writes offsets on
+cluster boundaries, so one inside a cluster comes from other data, and a
+reader snaps it: a footnote marker (an insertion point) forward to the end
+of the cluster holding it; an annotation's `start` back and its `end`
+forward, so it covers every cluster it touches.
+
 ### Annotation Types
 
 | Type | Description | Data Fields |

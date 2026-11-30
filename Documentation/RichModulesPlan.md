@@ -194,8 +194,8 @@ target inside a book module with only `section` is a book section.
 - **Footnotes** take the shared inline set.
 - Nothing new goes in a verse's `annotations_json`: the phone decodes it as a
   closed enum, and one unknown type blanks every tag on the verse.
-- The offset unit (Characters, as the collector counts, or code points, as
-  core reads) is settled in the first item.
+- The offset unit is code points, as core reads (0090): the collector
+  counts Characters inside and converts once, where a verse leaves it.
 
 ## Order of work
 
