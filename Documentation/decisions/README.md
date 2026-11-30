@@ -105,3 +105,6 @@ on its shared service.
 covers, and stands apart at a link) follows 0074 from the rich modules plan:
 the owner's decision of 2026-11-30 on a link landing, and core's
 `LampVersification.englishChapters(covering:of:in:)` for reading on.
+0098 (the Mac reader places a translation verse's offsets by code point) is
+the Mac's half of 0090's commit 2, pushed straight after core's translation
+stack.
