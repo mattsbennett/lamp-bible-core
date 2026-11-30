@@ -481,8 +481,15 @@ public enum LampStrongsContext {
         window: Int = 72
     ) -> Snippet {
         let scalars = Array(verse.unicodeScalars)
-        let start = min(max(0, startOffset), scalars.count)
-        let end = min(max(start, endOffset), scalars.count)
+        var start = min(max(0, startOffset), scalars.count)
+        var end = min(max(start, endOffset), scalars.count)
+        // Whole Characters (record 0090's grapheme rule): a start inside one
+        // moves back, an end inside one forward, so the word never ends
+        // between a pointed letter and its points, nor the words after it
+        // open on them. An empty span stays empty.
+        if end > start, let whole = LampVerseOffsets(verse).characterRange(around: start..<end) {
+            (start, end) = (whole.lowerBound, whole.upperBound)
+        }
         func text(_ slice: ArraySlice<Unicode.Scalar>) -> String {
             String(String.UnicodeScalarView(slice))
         }

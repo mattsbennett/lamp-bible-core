@@ -311,6 +311,20 @@ Recorded edges and follow-ups, each left on purpose:
   (`LampBookTextGraphemeTests`, its digest pinned from the old resolver).
 - **Strong's marks.** `LampStrongsSearch.markedText` counts code points
   but does not snap a mid-Character end forward.
+  *Done, 2026-11-30:* `markedText` and `LampStrongsContext.snippet` (found
+  by the Mac) widen a tag to whole Characters, start back and end forward
+  (`LampStrongsGraphemeTests`). And `quiz_schema.json` said a quiz
+  annotation's offsets count Characters; its writer and the phone count
+  code points, as core's quiz reader already did, and it now says so.
+- **Other schemas still say "Character offset"** (2026-11-30):
+  `commentary_schema.json` (one annotation definition, around line 341)
+  and its copy in `CommentarySchemaText.swift`, though the commentary
+  resolver counts code points; and `notes_schema.json`, whose count is
+  unchecked. Left as written.
+- **A snippet's window can cut a Character** (2026-11-30).
+  `LampStrongsContext.snippet` trims the words either side to `window`
+  code points and then to a space; with no space in the window, the cut
+  can fall inside a Character.
 - **Whole numbers.** `LampVerseLines`, `LampCommentaryBlocks` and the
   commentary series compiler keep their own copies, which read
   1.000000000000000001 as 1; they should use the exact

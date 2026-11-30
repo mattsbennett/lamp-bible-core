@@ -19,8 +19,8 @@
           "enum": ["scripture", "crossref"],
           "description": "Annotation type for quiz content"
         },
-        "start": { "type": "integer", "description": "Character offset start position" },
-        "end": { "type": "integer", "description": "Character offset end position" },
+        "start": { "type": "integer", "description": "Where the annotation begins: a Unicode scalar (code point) offset into text, a Python str index, not UTF-16 units, bytes, or grapheme clusters" },
+        "end": { "type": "integer", "description": "Where the annotation ends, exclusive: a Unicode scalar (code point) offset into text, as start" },
         "data": {
           "type": "object",
           "description": "Additional data depending on annotation type",
