@@ -93,8 +93,10 @@ extension LampPresentationSlideCanvas {
 
     @ViewBuilder
     private func composedWordsContent(_ composed: LampPresentationComposedPlan, unit: CGFloat, over backdrop: URL?) -> some View {
+        // A chart a frame holds is laid out and judged as words are, on the
+        // ground or a plate (record 0094), so there is one path for it.
         let measures = backdrop != nil || composed.frames.contains {
-            $0.frame.rule != nil || $0.frame.backing?.drawnForm == .plate
+            $0.frame.rule != nil || $0.frame.backing?.drawnForm == .plate || $0.picture?.kind == .chart
         }
         if measures {
             measuring().page(unit: unit)
@@ -150,7 +152,8 @@ extension LampPresentationSlideCanvas {
         // The words covered most as drawn, the credit's included, stand for
         // the slide where one treatment is asked for.
         // Only words on the slide by now: a frame whose parts are all to come
-        // draws no cover yet.
+        // draws no cover yet. A held chart's plate is no treatment of the
+        // picture's (record 0094), so it stands for nothing here.
         let worst = looks.filter(\.isShown).compactMap(\.treatment).max { a, b in
             a.drawnOpacity != b.drawnOpacity ? a.drawnOpacity < b.drawnOpacity : a.drawnContrast > b.drawnContrast
         }
@@ -206,12 +209,20 @@ extension LampPresentationSlideCanvas {
         // Which words were drawn in the accent, as the page drew them.
         let accented = Set(bounds.filter(\.accented).compactMap(\.blockID))
         var looks = composed.frames.compactMap { placed -> FrameLook? in
-            guard let mine = parts[placed.id], !mine.isEmpty else { return nil }
+            let mine = parts[placed.id] ?? []
+            let chart = placed.picture?.kind == .chart ? placed.picture?.id : nil
+            // Asked of the plan, not of whether the picture's file could be
+            // read: the chart stands on its plate either way (record 0094).
+            let standing = chart != nil && composed.background != nil
+            // Its plate fills the frame, so it is laid from the frame's
+            // place even where all the frame's ink is cut (Codex, round 8).
+            guard !mine.isEmpty || standing && frameRects[placed.id] != nil else { return nil }
             var look = look(
                 name: placed.id, frame: placed.frame, parts: mine, frameRect: frameRects[placed.id],
-                in: proxy.size, unit: unit, backdrop: backdrop, accented: accented
+                in: proxy.size, unit: unit, backdrop: backdrop, accented: accented, chart: chart,
+                standing: standing
             )
-            look.isShown = mine.contains(where: \.isShown)
+            look.isShown = standing || mine.contains(where: \.isShown)
             return look
         }
         if !credit.isEmpty {
@@ -313,10 +324,24 @@ extension LampPresentationSlideCanvas {
         in size: CGSize,
         unit: CGFloat,
         backdrop: URL?,
-        accented: Set<String> = []
+        accented: Set<String> = [],
+        chart: String? = nil,
+        standing: Bool = false
     ) -> FrameLook {
+        // A held chart over a picture stands on a solid plate, read as a
+        // plain ground: the picture takes no part (record 0094, Codex's
+        // fourth round), whether or not its file could be read.
+        if standing {
+            return plainLook(
+                name: name, frame: frame, parts: parts, frameRect: frameRect, in: size, unit: unit, accented: accented,
+                chart: chart, standing: true
+            )
+        }
         guard let backdrop else {
-            return plainLook(name: name, frame: frame, parts: parts, frameRect: frameRect, in: size, unit: unit, accented: accented)
+            return plainLook(
+                name: name, frame: frame, parts: parts, frameRect: frameRect, in: size, unit: unit, accented: accented,
+                chart: chart
+            )
         }
         let regions = parts.map { Self.fraction($0.rect, of: size) }
         let sampled = sampled(regions, over: backdrop, in: size)
@@ -359,6 +384,18 @@ extension LampPresentationSlideCanvas {
             accent: Color(lampDeckHex: treatment.accent) ?? accent,
             highlights: treatment.highlights.compactMapValues { Color(lampDeckHex: $0) }
         )
+        let moments = regions.isEmpty ? 1 : max(sampled.count / regions.count, 1)
+        /// What part `index` of these words was judged on: its region at each
+        /// moment, at the cover the treatment's checks assumed.
+        func surface(_ index: Int) -> LampSlideSurface {
+            LampSlideSurface(
+                regions: (0..<moments).compactMap { moment in
+                    sampled.indices.contains(moment * regions.count + index) ? sampled[moment * regions.count + index] : nil
+                },
+                scrim: treatment.scrim,
+                opacity: treatment.judgedOpacities.indices.contains(index) ? treatment.judgedOpacities[index] : 0
+            )
+        }
         let cover = coverRect(form: form, backing: backing, parts: parts, frameRect: frameRect, unit: unit).map { rect in
             Cover(
                 rect: rect,
@@ -380,68 +417,24 @@ extension LampPresentationSlideCanvas {
         // then the frame's, then the words' colour.
         let rule = ruleBar(frame, parts: parts, unit: unit).map { bar in
             var bar = bar
-            // On the cover where it lies wholly within one that stays, as a
-            // plate sized for every part does; off it where it lies outside
-            // any; and on both where it meets a cover that may not hold it,
-            // as a shade grows with a reveal while the rule, sized for every
-            // part so nothing on the slide moves, does not.
-            let regions = self.sampled([Self.fraction(bar.ring, of: size)], over: backdrop, in: size)
-            let on = LampSlideSurface(regions: regions, scrim: treatment.scrim, opacity: strength)
-            let off = LampSlideSurface(regions: regions, scrim: treatment.scrim, opacity: 0)
-            let lies = cover.map { cover -> [LampSlideSurface] in
-                guard cover.strength > 0, cover.covered.intersects(bar.ring) else { return [off] }
-                let holds = form == .plate && cover.covered.insetBy(dx: -0.5, dy: -0.5).contains(bar.ring)
-                return holds ? [on] : [on, off]
-            } ?? [off]
-            // Then the theme's grounds.
-            let candidates = [
-                style.theme.accentColor, treatment.accent, treatment.text,
-                readingTheme.foregroundColor, readingTheme.backgroundColor,
-            ]
-            var judged = judge(
-                .rule, frame: name, blockID: nil, rect: bar.ring, on: lies, candidates: candidates,
-                target: LampPresentationBackdrop.accentContrast, isShown: bar.isShown, picture: picture
+            let judged = ruleOverPicture(
+                bar, frame: name, cover: cover, form: form, scrim: treatment.scrim, strength: strength,
+                candidates: [
+                    style.theme.accentColor, treatment.accent, treatment.text,
+                    readingTheme.foregroundColor, readingTheme.backgroundColor,
+                ],
+                over: backdrop, in: size, picture: picture
             )
-            // Where none reaches 3:1 all round it, the one that reads best
-            // under the stroke itself, judged again round it so the frame's
-            // report still flags the ring (Codex).
-            if judged.isShort {
-                let regions = self.sampled([Self.fraction(bar.rect, of: size)], over: backdrop, in: size)
-                let on = LampSlideSurface(regions: regions, scrim: treatment.scrim, opacity: strength)
-                let off = LampSlideSurface(regions: regions, scrim: treatment.scrim, opacity: 0)
-                let under = cover.map { cover -> [LampSlideSurface] in
-                    guard cover.strength > 0, cover.covered.intersects(bar.rect) else { return [off] }
-                    let holds = form == .plate && cover.covered.insetBy(dx: -0.5, dy: -0.5).contains(bar.rect)
-                    return holds ? [on] : [on, off]
-                } ?? [off]
-                let stroke = judge(
-                    .rule, frame: name, blockID: nil, rect: bar.rect, on: under, candidates: candidates,
-                    target: LampPresentationBackdrop.accentContrast, isShown: bar.isShown, picture: picture
-                )
-                judged = judge(
-                    .rule, frame: name, blockID: nil, rect: bar.ring, on: lies, candidates: [stroke.ink],
-                    target: LampPresentationBackdrop.accentContrast, isShown: bar.isShown, picture: picture
-                )
-            }
             bar.colorHex = judged.ink
             marks.append(judged)
             return bar
         }
         // The words as the treatment judged them, for the agreement test.
         if reportsMarks != nil {
-            let moments = regions.isEmpty ? 1 : max(sampled.count / regions.count, 1)
             marks += wordMarks(
                 treatment, parts: parts, frame: name, accented: { id in accented.contains(id ?? "") },
                 credit: { _ in name == nil },
-                surfaces: { index in
-                    [LampSlideSurface(
-                        regions: (0..<moments).compactMap { moment in
-                            sampled.indices.contains(moment * regions.count + index) ? sampled[moment * regions.count + index] : nil
-                        },
-                        scrim: treatment.scrim,
-                        opacity: treatment.judgedOpacities.indices.contains(index) ? treatment.judgedOpacities[index] : 0
-                    )]
-                },
+                surfaces: { [surface($0)] },
                 picture: picture
             )
         }
@@ -470,12 +463,56 @@ extension LampPresentationSlideCanvas {
                     colorOverruled: treatment.colorOverruled,
                     inkKept: inkResolves(frame?.ink, to: treatment.text),
                     inkUnread: frame?.ink != nil && style.theme.frameColor(frame?.ink) == nil,
+                    colorUnread: backing?.unreadable.contains("color") == true
+                        || backing?.color != nil && style.theme.frameColor(backing?.color) == nil,
                     treatment: treatment,
                     inheritedInk: inheritedInk,
                     ruleContrast: marks.first { $0.kind == .rule }?.contrast
                 )
             },
             marks: marks
+        )
+    }
+
+    /// A rule judged where it stands over the picture (record 0071): over its
+    /// ring, on `cover` where it lies wholly within one that stays, as a
+    /// plate sized for every part does; off it where it lies outside any;
+    /// and on both where it meets a cover that may not hold it, as a shade
+    /// grows with a reveal while the rule, sized for every part so nothing
+    /// on the slide moves, does not. Where none of `candidates` reaches 3:1
+    /// all round it, the one that reads best under the stroke itself,
+    /// judged again round it so the frame's report still flags the ring
+    /// (Codex).
+    private func ruleOverPicture(
+        _ bar: RuleBar, frame name: String?, cover: Cover?, form: LampPresentationFrameBacking.Form,
+        scrim: String, strength: Double, candidates: [String], over backdrop: URL, in size: CGSize,
+        picture: LampPresentationBackdrop?
+    ) -> LampSlideMark {
+        func surfaces(under rect: CGRect) -> [LampSlideSurface] {
+            let regions = self.sampled([Self.fraction(rect, of: size)], over: backdrop, in: size)
+            let on = LampSlideSurface(regions: regions, scrim: scrim, opacity: strength)
+            let off = LampSlideSurface(regions: regions, scrim: scrim, opacity: 0)
+            return cover.map { cover -> [LampSlideSurface] in
+                guard cover.strength > 0, cover.covered.intersects(rect) else { return [off] }
+                // Its rounded corners kept: a ring in the plate's bounds can
+                // still lie partly over the picture there (Codex, round 5).
+                let holds = form == .plate && cover.holds(rect)
+                return holds ? [on] : [on, off]
+            } ?? [off]
+        }
+        let lies = surfaces(under: bar.ring)
+        let judged = judge(
+            .rule, frame: name, blockID: nil, rect: bar.ring, on: lies, candidates: candidates,
+            target: LampPresentationBackdrop.accentContrast, isShown: bar.isShown, picture: picture
+        )
+        guard judged.isShort else { return judged }
+        let stroke = judge(
+            .rule, frame: name, blockID: nil, rect: bar.rect, on: surfaces(under: bar.rect), candidates: candidates,
+            target: LampPresentationBackdrop.accentContrast, isShown: bar.isShown, picture: picture
+        )
+        return judge(
+            .rule, frame: name, blockID: nil, rect: bar.ring, on: lies, candidates: [stroke.ink],
+            target: LampPresentationBackdrop.accentContrast, isShown: bar.isShown, picture: picture
         )
     }
 
@@ -499,16 +536,22 @@ extension LampPresentationSlideCanvas {
         frameRect: CGRect?,
         in size: CGSize,
         unit: CGFloat,
-        accented: Set<String> = []
+        accented: Set<String> = [],
+        chart: String? = nil,
+        standing: Bool = false
     ) -> FrameLook {
         let theme = style.theme
         let ground = slide.backgroundColor.flatMap { LampPresentationColor(hex: $0) != nil ? $0 : nil }
             ?? theme.backgroundColor
         let backing = frame?.backing
         // Lamp's own choice, where the frame's isn't drawn, is the slide's
-        // (record 0065): on the plate, and on the ground.
-        let settled = frame?.plainLook(on: ground, theme: theme, lamp: { slide.groundInk(over: deckTheme, on: $0) })
-        let ink = settled?.ink.map {
+        // (record 0065): on the plate, and on the ground. A held chart over
+        // a picture stands on its solid plate, judged as a plain ground
+        // there, core's look for it (record 0094).
+        let settled = standing
+            ? frame.flatMap { slide.heldChartLook(in: $0, over: deckTheme) }
+            : frame?.plainLook(on: ground, theme: theme, lamp: { slide.groundInk(over: deckTheme, on: $0) })
+        var ink = settled?.ink.map {
             Ink(
                 text: Color(lampDeckHex: $0.text) ?? foreground,
                 accent: Color(lampDeckHex: $0.accent) ?? accent,
@@ -536,16 +579,48 @@ extension LampPresentationSlideCanvas {
                     radius: Self.radius(of: backing, unit: unit),
                     soft: false,
                     blurs: false,
-                    isShown: parts.contains(where: \.isShown),
+                    isShown: standing || parts.contains(where: \.isShown),
                     clip: frameRect
                 )
             }
         }
         var marks: [LampSlideMark] = []
+        // A chart a frame holds is drawn in an ink of the frame's always,
+        // with its quieter text judged on what it is read on (record 0094).
+        if let chart, let part = parts.first(where: { $0.blockID == chart }) {
+            if ink == nil {
+                ink = Ink(
+                    text: Color(lampDeckHex: text) ?? foreground,
+                    accent: Color(lampDeckHex: accentHex) ?? accent,
+                    highlights: (lampInk?.highlights ?? theme.highlights ?? [:]).compactMapValues { Color(lampDeckHex: $0) }
+                )
+            }
+            let quiet = quietMark(
+                ink: text, part: part, frame: name, on: LampSlideSurface(ground: reading), flat: reading, picture: nil
+            )
+            ink?.quietens = quiet.ink != text
+            marks.append(quiet)
+        }
         // The theme's own accent first: the frame's may have been replaced
-        // for the plate behind the words, not behind the rule.
-        let rule = ruleBar(frame, parts: parts, unit: unit).map { bar in
+        // for the plate behind the words, not behind the rule; beside the
+        // words only, not a chart the frame holds.
+        let rule = ruleBar(frame, parts: parts.filter { chart == nil || $0.blockID != chart }, unit: unit).flatMap { bar -> RuleBar? in
             var bar = bar
+            // A held chart's plate holds its rule and ring
+            // (`LampPresentationFrame.ruleHeld(by:reach:)`), so it is judged
+            // on the plate alone; in a frame too small for that, under
+            // about 100 units, it is not drawn (record 0094).
+            if standing {
+                guard let cover, cover.strength > 0, cover.holds(bar.ring) else { return nil }
+                let judged = judge(
+                    .rule, frame: name, blockID: nil, rect: bar.ring, on: [LampSlideSurface(ground: reading)],
+                    candidates: [theme.accentColor, accentHex, text, theme.foregroundColor, theme.backgroundColor],
+                    target: LampPresentationBackdrop.accentContrast, isShown: bar.isShown, picture: nil
+                )
+                bar.colorHex = judged.ink
+                marks.append(judged)
+                return bar
+            }
             // On the plate where it holds the bar, on both where the bar
             // straddles its edge, else on the ground (Codex: a ring wider
             // than the plate's padding was judged on the ground alone).
@@ -574,7 +649,7 @@ extension LampPresentationSlideCanvas {
             )
             marks += wordMarks(
                 treatment, parts: parts, frame: name, accented: { id in accented.contains(id ?? "") },
-                credit: { _ in name == nil },
+                credit: { _ in name == nil }, chart: chart,
                 surfaces: { _ in [LampSlideSurface(ground: reading)] }, picture: nil
             )
         }
@@ -604,12 +679,47 @@ extension LampPresentationSlideCanvas {
                     colorOverruled: settled?.colorOverruled ?? false,
                     inkKept: inkResolves(frame?.ink, to: text),
                     inkUnread: frame?.ink != nil && theme.frameColor(frame?.ink) == nil,
+                    colorUnread: backing?.unreadable.contains("color") == true
+                        || backing?.color != nil && theme.frameColor(backing?.color) == nil,
                     treatment: nil,
                     inheritedInk: inheritedInk,
                     ruleContrast: marks.first { $0.kind == .rule }?.contrast
                 )
             },
             marks: marks
+        )
+    }
+
+    /// Whether a chart's secondary text stays quieter than its ink (record
+    /// 0094): one more judgement, of the ink at the chart's quietest share
+    /// on the darkest ground quiet text stands on, `flat`, the one colour
+    /// under the chart, tinted as an empty chart's panel is, at 3:1, the
+    /// rule an accent keeps; then the full ink. Where nothing flat lies
+    /// under it, the full ink alone. The mark's ink is the one drawn on
+    /// `flat`, where most of it stands.
+    func quietMark(
+        ink: String, part: Part, frame name: String?, on surface: LampSlideSurface, flat: String?,
+        picture: LampPresentationBackdrop?
+    ) -> LampSlideMark {
+        let colours = flat.flatMap(LampPresentationColor.init(hex:)).flatMap { under in
+            LampPresentationColor(hex: ink).map { (under: under, ink: $0) }
+        }
+        // Judged where it reads least: on the placeholder panel, the flat
+        // colour tinted toward the ink, which some quiet text stands on.
+        let panelReads = colours.map { colours in
+            let panel = colours.under.under(colours.ink, opacity: LampPresentationChartView.placeholderTint)
+            let quiet = panel.under(colours.ink, opacity: LampPresentationChartView.quietest)
+            return LampPresentationColor.contrast(quiet, panel) >= LampPresentationBackdrop.accentContrast
+        } ?? false
+        // The mark is the quiet ink as most of it is drawn, on the flat
+        // colour itself.
+        let quiet = colours.flatMap { colours in
+            panelReads ? "#" + colours.under.under(colours.ink, opacity: LampPresentationChartView.quietest).hex : nil
+        }
+        return judge(
+            .quiet, frame: name, blockID: part.blockID, rect: part.rect, on: [surface],
+            candidates: (quiet.map { [$0] } ?? []) + [ink],
+            target: LampPresentationBackdrop.accentContrast, isShown: part.isShown, picture: picture
         )
     }
 
@@ -655,20 +765,29 @@ extension LampPresentationSlideCanvas {
     /// is settled where it stands.
     private func ruleBar(_ frame: LampPresentationFrame?, parts: [Part], unit: CGFloat) -> RuleBar? {
         guard let rule = frame?.rule, let words = Self.union(parts.map(\.rect)) else { return nil }
+        let placed = Self.ruleRects(rule, around: words, rightToLeft: layoutDirection == .rightToLeft, unit: unit)
+        return RuleBar(
+            rect: placed.rect, colorHex: style.theme.accentColor, isShown: parts.contains(where: \.isShown),
+            ring: placed.ring
+        )
+    }
+
+    /// Where a rule stands beside `words`, and the ring it is judged over:
+    /// the bar and the gap round it.
+    static func ruleRects(
+        _ rule: LampPresentationFrameRule, around words: CGRect, rightToLeft: Bool, unit: CGFloat
+    ) -> (rect: CGRect, ring: CGRect) {
         let weight = CGFloat(rule.drawnWeight) * unit
-        let gap = Self.ruleGap * unit
+        let gap = ruleGap * unit
         let rect = switch rule.drawnEdge {
         case .leading:
-            layoutDirection == .rightToLeft
+            rightToLeft
                 ? CGRect(x: words.maxX + gap, y: words.minY, width: weight, height: words.height)
                 : CGRect(x: words.minX - gap - weight, y: words.minY, width: weight, height: words.height)
         case .top: CGRect(x: words.minX, y: words.minY - gap - weight, width: words.width, height: weight)
         case .bottom: CGRect(x: words.minX, y: words.maxY + gap, width: words.width, height: weight)
         }
-        return RuleBar(
-            rect: rect, colorHex: style.theme.accentColor, isShown: parts.contains(where: \.isShown),
-            ring: rect.insetBy(dx: -gap, dy: -gap)
-        )
+        return (rect, rect.insetBy(dx: -gap, dy: -gap))
     }
 
     static func union(_ rects: [CGRect]) -> CGRect? {
@@ -793,6 +912,10 @@ public struct LampPresentationFrameTreatment: Equatable, Sendable {
     /// Whether the ink the frame named is a name Lamp couldn't read as a
     /// colour (record 0071); its words take another in its place.
     public var inkUnread: Bool
+    /// Whether the backing colour the frame named is a name Lamp couldn't
+    /// read as a colour: overruled on a held chart's plate (record 0094),
+    /// which the validator says in its own words.
+    public var colorUnread: Bool
     /// The picture's measure, where there is a picture.
     public var treatment: LampPresentationBackdrop.Treatment?
 
@@ -800,9 +923,10 @@ public struct LampPresentationFrameTreatment: Equatable, Sendable {
         name: String, text: String, accent: String, scrim: String?, cover: Double,
         form: LampPresentationFrameBacking.Form, contrast: Double, askedInk: String?, askedColor: String?,
         usedPreferred: Bool, inkOverruled: Bool = false, colorOverruled: Bool = false, inkKept: Bool = false,
-        inkUnread: Bool = false,
+        inkUnread: Bool = false, colorUnread: Bool = false,
         treatment: LampPresentationBackdrop.Treatment?, inheritedInk: String? = nil, ruleContrast: Double? = nil
     ) {
+        self.colorUnread = colorUnread
         self.ruleContrast = ruleContrast
         self.inheritedInk = inheritedInk
         self.name = name

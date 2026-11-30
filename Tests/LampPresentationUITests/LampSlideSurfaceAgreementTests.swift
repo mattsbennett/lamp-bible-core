@@ -125,6 +125,8 @@ struct LampSlideSurfaceAgreementTests {
             /// A ruled frame of words beside a frame holding a picture and
             /// its caption (record 0080).
             case held
+            /// The same with a chart in the picture's place (record 0094).
+            case heldChart
         }
 
         var picture: Picture
@@ -200,6 +202,19 @@ struct LampSlideSurfaceAgreementTests {
                 Case(picture: picture, arrangement: .held, backing: "plate-frame", rule: true, rightToLeft: true),
             ]
         }
+        // The same with a chart in the picture's place, on its plate over a
+        // picture and on the ground without one: no disagreement of the
+        // chart's own (record 0094).
+        for picture in pictures + [.none] {
+            for backing in backings {
+                cases.append(Case(picture: picture, arrangement: .heldChart, backing: backing, rule: true))
+            }
+            cases += [
+                Case(picture: picture, arrangement: .heldChart, backing: "shade", rule: true, step: 0),
+                Case(picture: picture, arrangement: .heldChart, backing: "plate", rule: true, standard: true),
+                Case(picture: picture, arrangement: .heldChart, backing: "plate-frame", rule: true, rightToLeft: true),
+            ]
+        }
         // No picture: a plate in a colour of its own, with a rule outside it.
         cases += [
             Case(picture: .none, arrangement: .named, backing: "named-plate", rule: true),
@@ -272,12 +287,14 @@ struct LampSlideSurfaceAgreementTests {
             return LampPresentationSlide(layout: .titleAndBody, blocks: blocks, composition: .init(frames: [
                 .init(name: "low", x: 0.35, y: 0.62, width: 0.65, height: 0.38, size: 28, backing: backing(c.backing)),
             ]))
-        case .held:
+        case .held, .heldChart:
             // The caption, which names no frame, goes under the picture as
             // its caption, not the credit of the one behind.
             frame("f", through: words + 3)
             blocks.insert(
-                .init(id: "held", kind: .image, assetPath: "Assets/held.png", altText: "A flat colour", frame: "p"),
+                c.arrangement == .held
+                    ? .init(id: "held", kind: .image, assetPath: "Assets/held.png", altText: "A flat colour", frame: "p")
+                    : Self.chart,
                 at: words + 4
             )
             return LampPresentationSlide(layout: .titleAndBody, blocks: blocks, reveal: reveal, composition: .init(frames: [
@@ -290,6 +307,20 @@ struct LampSlideSurfaceAgreementTests {
             ]))
         }
     }
+
+    /// A chart with bars of each standing, its secondary text and its key.
+    static let chart = LampPresentationBlock(
+        id: "held", kind: .chart, text: "Love by book",
+        chart: .init(
+            source: .init(strongs: "G26", translationID: "T"), by: .book,
+            values: [
+                .init(label: "John", value: 7, detail: "love (7)"), .init(label: "Romans", value: 9, standing: .more),
+                .init(label: "Jude", value: 1, standing: .fewer),
+            ],
+            sources: ["Counted in a test translation."]
+        ),
+        frame: "p"
+    )
 
     static let theme: LampPresentationTheme = {
         var theme = LampPresentationTheme.lampDark
@@ -305,12 +336,14 @@ struct LampSlideSurfaceAgreementTests {
         case .frame, .named: "f"
         case .overlap: "a"
         case .creditUnderPlate: "low"
-        case .held: "f"
+        case .held, .heldChart: "f"
         }
         var keys: Set<String> = ["words \(framed ?? "-")/title"]
-        if c.arrangement == .held {
+        if c.arrangement == .held || c.arrangement == .heldChart {
             keys.insert("words p/credit")
             if c.rule { keys.insert("rule p/-") }
+            // A chart's ink, its accent and its quieter text (record 0094).
+            if c.arrangement == .heldChart { keys.formUnion(["words p/held", "accent p/held", "quiet p/held"]) }
         } else if c.picture != .none {
             keys.insert("credit -/credit")
         }
@@ -505,7 +538,17 @@ struct LampSlideSurfaceAgreementTests {
     /// - **A citation's accent there, 2,** over the busy picture's fine
     ///   blocks, which the sampler's blur and SwiftUI's soften apart by more
     ///   than the surface tolerance under so short a line.
+    ///
+    /// A frame holding a chart (record 0094) adds none of its own either:
+    /// its ink, accent and quieter text agree on its plate and on the
+    /// ground. Its arrangement is the held picture's, so the same 5 of the
+    /// ruled frame beside it come again.
     static let known: Set<String> = [
+        "busy heldChart auto rule | accent f/cite [surface]",
+        "busy heldChart auto rule | rule f/- [surface]",
+        "busy heldChart auto.5 rule | accent f/cite [surface]",
+        "busy heldChart auto.5 rule | rule f/- [surface]",
+        "busy heldChart plate rule | rule f/- [surface]",
         "busy held auto rule | accent f/cite [surface]",
         "busy held auto rule | rule f/- [surface]",
         "busy held auto.5 rule | accent f/cite [surface]",
@@ -538,6 +581,21 @@ struct LampSlideSurfaceAgreementTests {
         let shown = marks.filter(\.isShown)
         // A held picture is drawn while the words are probed, so a mark
         // lying over it would be read back (record 0080).
+        if c.arrangement == .heldChart {
+            #expect(slide.composedPlan?.heldPicture?.kind == .chart, "\(c)")
+            // Its marks judged on its plate's colour, or the slide's ground,
+            // as one flat colour: over a picture the plate hides it, so it
+            // isn't read again under every mark (Codex, round 3 on 0094).
+            for mark in marks where mark.blockID == "held" {
+                #expect(mark.surfaces.allSatisfy { $0.ground != nil && $0.regions.isEmpty }, "\(c) | \(mark.key)")
+            }
+            // Its frame's rule stands by the caption, under the chart, not
+            // above the chart and caption together.
+            if let rule = marks.first(where: { $0.key == "rule p/-" }),
+               let chart = marks.first(where: { $0.key == "words p/held" }) {
+                #expect(rule.rect.minY >= chart.rect.maxY - 1, "\(c): rule at \(rule.rect), chart at \(chart.rect)")
+            }
+        }
         if c.arrangement == .held {
             #expect(slide.composedPlan?.heldPicture?.id == "held", "\(c)")
             var magenta = 0

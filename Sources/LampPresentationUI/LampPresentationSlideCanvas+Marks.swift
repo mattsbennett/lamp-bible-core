@@ -29,6 +29,9 @@ struct LampSlideSurface: Equatable {
 struct LampSlideMark: CustomStringConvertible {
     enum Kind: String {
         case words, accent, highlight, rule, credit
+        /// A chart's secondary text, at a share of its ink where that reads
+        /// (record 0094).
+        case quiet
     }
 
     var kind: Kind
@@ -107,13 +110,16 @@ extension LampPresentationSlideCanvas {
     /// Each block's words, and the accent and highlights on them, judged
     /// over `surfaces(i)` in the colours `treatment` chose: the words as its
     /// checks assumed them, a block at a time (`judgedOpacities`), in the
-    /// accent where the slide drew them so (`accented`).
+    /// accent where the slide drew them so (`accented`). A chart a frame
+    /// holds, `chart`, is its ink and its accent, its heading drawn without
+    /// emphasis (record 0094).
     func wordMarks(
         _ treatment: LampPresentationBackdrop.Treatment,
         parts: [(rect: CGRect, isShown: Bool, blockID: String?)],
         frame: String?,
         accented: (String?) -> Bool,
         credit: (String?) -> Bool,
+        chart: String? = nil,
         surfaces: (Int) -> [LampSlideSurface],
         picture: LampPresentationBackdrop?
     ) -> [LampSlideMark] {
@@ -128,6 +134,9 @@ extension LampPresentationSlideCanvas {
                         ? LampPresentationBackdrop.targetContrast : LampPresentationBackdrop.accentContrast,
                     isShown: part.isShown, picture: picture
                 )
+            }
+            if let chart, part.blockID == chart {
+                return [mark(.words, treatment.text), mark(.accent, treatment.accent)]
             }
             var marks = [mark(kind, accented ? treatment.accent : treatment.text)]
             var seen = Set<String>()

@@ -52,7 +52,8 @@ A slide may carry a `theme`: a new, wholly optional shape with
   back to: a slide in Lamp Dark's own ground colour drew its words
   invisible (Codex, round 1). Without the preference, a dark red chosen for
   a white ground lost to the deck's near-black, which contrasts more.
-  Plain frames and their reports take the same choice.
+  Plain frames and their reports take the same choice, a held chart's
+  solid plate over a picture among them (0094).
 - **A frame names the slide's colours.** The validators check a frame's
   `ink` and backing `color` against the slide's drawn theme, so a highlight
   only the slide gives is known, and its ink's grounds against the deck's

@@ -26,6 +26,11 @@ public struct LampPresentationSlidePlan: Equatable, Sendable {
     /// A caption, which belongs to the picture or chart and is only drawn with one.
     /// With no picture beside the prose, it credits the one behind the slide.
     public var caption: LampPresentationBlock?
+    /// Whether the layout took `caption` but draws it nowhere: a blank
+    /// slide's, with no picture or chart on the slide at all, which is then
+    /// among `ignored` too. An image slide draws its caption under the
+    /// placeholder for a missing picture.
+    public var captionUndrawn = false
     /// A word slide's gloss, under its transliteration.
     public var detail: LampPresentationBlock?
     /// Blocks this layout will not draw. A deck that lists any of these has
@@ -120,7 +125,7 @@ public struct LampPresentationSlidePlan: Equatable, Sendable {
         result.append(contentsOf: columns)
         result.append(contentsOf: citations)
         if let image { result.append(image) }
-        if let caption { result.append(caption) }
+        if let caption, !captionUndrawn { result.append(caption) }
         if let detail { result.append(detail) }
         return result
     }
@@ -302,6 +307,7 @@ public extension LampPresentationSlide {
             plan.citations = takeAll(.citation)
             plan.image = take(.image, .chart)
             plan.caption = take(.caption)
+            plan.captionUndrawn = plan.caption != nil && plan.image == nil && plan.background == nil
 
         case .scripture, .quotation:
             // Scripture and quotation are the same role, so a slide labelled
@@ -341,7 +347,11 @@ public extension LampPresentationSlide {
             blocks.enumerated().map { ($1.id, $0) },
             uniquingKeysWith: { first, _ in first }
         )
-        plan.ignored = (remaining + spareBackgrounds).sorted {
+        // A caption taken and drawn nowhere is not drawn, said as any block
+        // left out is, so the slide gives one answer (record 0058; Codex,
+        // round 8 on 0094).
+        let undrawnCaption = plan.captionUndrawn ? plan.caption.map { [$0] } ?? [] : []
+        plan.ignored = (remaining + spareBackgrounds + undrawnCaption).sorted {
             order[$0.id, default: 0] < order[$1.id, default: 0]
         }
         plan.quoteGroups = Self.quoteGroups(

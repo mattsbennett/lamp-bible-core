@@ -17,7 +17,7 @@ extension LampPresentationComposedPlan {
         case credit
         /// Behind the slide's words, as its picture.
         case behind
-        /// Nowhere: a chart, a picture beside the words that no frame
+        /// Nowhere: a picture or chart beside the words that no frame
         /// holds, a second picture behind them, words with no text, or a
         /// block the slide doesn't hold.
         case undrawn

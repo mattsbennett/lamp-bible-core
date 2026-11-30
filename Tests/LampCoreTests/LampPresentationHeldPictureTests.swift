@@ -69,11 +69,14 @@ struct LampPresentationHeldPictureTests {
     /// Generated arrangements: whatever picture or chart an arranged slide
     /// draws, its stored layout draws that same block, so a phone that draws
     /// the layout shows no picture the room doesn't see, and the room none
-    /// the phone doesn't. And no words but its caption stand with it.
+    /// the phone doesn't. And no words but its caption stand with it. A
+    /// chart, framed or not and before the pictures or after, is held as a
+    /// picture is (record 0094).
     @Test func everyPictureAnArrangementDrawsIsOneItsLayoutDraws() {
         let layouts = LampPresentationSlideLayout.allCases
         let names: [String?] = [nil, "words", "picture", "near", "nowhere"]
         var held = 0
+        var heldCharts = 0
         var checked = 0
         for layout in layouts {
             for first in names { for second in names { for chartFirst in [false, true] {
@@ -87,7 +90,12 @@ struct LampPresentationHeldPictureTests {
                             blocks.append(.init(id: "bg", kind: .image, assetPath: "Assets/b.jpg", altText: "B",
                                                 placement: .background, frame: "picture"))
                         }
-                        let chart = LampPresentationBlock(id: "chart", kind: .chart, frame: "picture")
+                        // Framed where the first picture names no frame,
+                        // so each is tried in the picture's frame.
+                        let chart = LampPresentationBlock(
+                            id: "chart", kind: .chart, video: moving ? "Assets/c.mp4" : nil,
+                            frame: first == nil ? "picture" : second
+                        )
                         if chartFirst { blocks.append(chart) }
                         blocks.append(.init(id: "p1", kind: .image, assetPath: "Assets/1.jpg", altText: "1",
                                             video: moving ? "Assets/1.mp4" : nil, frame: first))
@@ -111,8 +119,12 @@ struct LampPresentationHeldPictureTests {
                         #expect(pictures.allSatisfy { layoutDraws.contains($0.id) }, "\(layout) \(first ?? "-") \(second ?? "-")")
                         if let picture = composed.heldPicture {
                             held += 1
-                            #expect(picture.id == slide.plan.image?.id && picture.kind == .image)
-                            #expect(picture.video == nil && picture.clip == nil)
+                            #expect(picture.id == slide.plan.image?.id)
+                            if picture.kind == .chart {
+                                heldCharts += 1
+                            } else {
+                                #expect(picture.video == nil && picture.clip == nil)
+                            }
                             // Its frame holds no words but the caption.
                             let frame = composed.frames.first { $0.picture != nil }
                             #expect(frame?.blocks.allSatisfy { $0.id == composed.pictureCaption?.id } == true)
@@ -131,6 +143,7 @@ struct LampPresentationHeldPictureTests {
         }
         #expect(checked > 10_000)
         #expect(held > 200)
+        #expect(heldCharts > 100)
     }
 
     // MARK: - Why a picture isn't held
@@ -198,7 +211,6 @@ struct LampPresentationHeldPictureTests {
         return [
             .init("moving: a loop", Self.slide(picture: video), "pic", .moving),
             .init("moving: a clip", Self.slide(picture: clip), "pic", .moving),
-            .init("a chart", Self.slide(picture: .init(id: "pic", kind: .chart, frame: "picture")), "pic", .chart),
             .init("a second picture", second, "pic", .notBeside),
             .init("an undrawn frame", Self.slide(picture: undrawn), "pic", .undrawnFrame("elsewhere")),
             .init("no frame", Self.slide(picture: unframed), "pic", .unframed),
@@ -357,10 +369,13 @@ struct LampPresentationHeldPictureTests {
         let chart = LampPresentationBlock(id: "pic", kind: .chart, frame: "picture")
         let onTitle = try #require(Self.slide(.title, picture: chart).composedPlan)
         let titleMessage = onTitle.undrawnMessage(for: chart)
-        #expect(titleMessage.contains(LampPresentationComposedPlan.Refusal.chart.reason))
+        #expect(titleMessage.contains(LampPresentationComposedPlan.Refusal.noSideSlot.reason))
         #expect(!titleMessage.contains("remove the slide's composition"), "\(titleMessage)")
-        let onBody = try #require(Self.slide(picture: chart).composedPlan)
-        #expect(onBody.undrawnMessage(for: chart).contains("or remove the slide's composition, whose layout draws it"))
+        // Beside the words, a chart naming no frame isn't held.
+        var unframedChart = chart
+        unframedChart.frame = nil
+        let onBody = try #require(Self.slide(picture: unframedChart).composedPlan)
+        #expect(onBody.undrawnMessage(for: unframedChart).contains("or remove the slide's composition, whose layout draws it"))
         // An unframed picture the layout draws beside the words, likewise.
         var unframed = Self.slide()
         unframed.blocks[2].frame = nil

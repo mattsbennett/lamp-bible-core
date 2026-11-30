@@ -54,7 +54,9 @@ extension LampPresentationFrameTreatment {
                 verdicts.append(.inkReplaced(asked: askedInk ?? "", drawn: text))
             }
         }
-        if colorOverruled {
+        // A colour name Lamp couldn't read is the validator's to say, as
+        // such, not called one that doesn't read here (record 0094).
+        if colorOverruled, !colorUnread {
             // A cover drawn at nothing lays nothing, whatever its colour.
             let laid: LampPresentationFrameVerdict.Laid = if let scrim, cover > 0 { .colour(scrim) } else { .nothing }
             verdicts.append(.backingReplaced(asked: askedColor ?? "", laid: laid))

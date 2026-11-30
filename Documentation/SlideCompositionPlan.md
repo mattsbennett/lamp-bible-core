@@ -103,8 +103,8 @@ picture or video behind the slide.**
    - Dragging frames is deferred until the owner has seen agent-built slides.
 
 8. **A frame holds a picture or chart** (see "Item 8 at build level"). Step
-   1, a still picture, is built (record 0080); a chart, a moving picture and
-   Studio's Frame menu for it are steps 2 to 4. A frame holds only the
+   1, a still picture, is built (record 0080), and step 2, a chart (record
+   0094); a moving picture and Studio's Frame menu for it are steps 3 and 4. A frame holds only the
    picture or chart the layout draws beside the words, so the layout and the
    arrangement still never draw different things (0058's content parity,
    from Fable's third round).
@@ -215,9 +215,73 @@ already decodes `frame` and only the validator refused it on a non-word.
      picture's row is offered only where the slide it makes loses nothing
      drawn, imports are judged the same way when they finish, and what
      isn't drawn is said from the slide in core's words (record 0084).
-  2. **A chart in a frame,** on a solid plate filling it, in the frame's
-     ink, its marks judged; its own record. Enables Add Chart on an
-     arranged slide.
+  2. **A chart in a frame (record 0094, built).** Held exactly as a
+     picture is: the chart refusal gone, and a chart's stray `video` not
+     moving. Over a picture behind the slide the drawn frame is a solid
+     plate filling it (`standingAChart`), padding and radius kept, its
+     colour or the theme's background; on the plain ground, no plate. The
+     chart reports one text bound, its rect, so its frame always has an
+     ink, judged on the plate or the ground, and is hidden when probing;
+     a rule stands by the caption alone, and the slide's backdrop summary
+     leaves chart frames out. Its quieter text stays quiet only where the
+     ink at 0.65 keeps 3:1 (a `quiet` mark). Both validators warn of a
+     backing's `form`, `fit` or `opacity` over a picture and of a frame
+     under 0.36 by 0.64 of the slide. Departures from Fable's build-level
+     plan:
+     - The plan's step said "enables Add Chart"; Studio can't give a block
+       a frame until step 4, so Add Chart applies 0084 instead, on every
+       slide: offered only where the slide it makes draws the chart and
+       loses nothing, tried unframed, then in each drawn frame.
+     - The quiet flag covers eleven sites, not ten: the empty chart's
+       placeholder text is quiet text too.
+     - Built-in themes' quiet text, measured on the placeholder panel
+       (Codex's first round): parchment 4.3:1, the least, harbour 4.5,
+       linen 4.8, the dark themes 5.5 to 6.6.
+     - After Codex's first round: the size warning counts the room inside
+       the padding; the chart's warning replaces any frame's advice on
+       form, fit and opacity; and an edit Studio offers keeps every words
+       block where it stands (`displaced`), Add Chart's and the picture
+       choices' alike.
+     - After Codex's second round: the room is measured on the deck's own
+       grid; a caption counts as a credit only where it credits a picture
+       or chart the slide draws; each slide's plan is read once for the
+       Studio checks. A rounded plate under the chart was checked and is
+       not a defect (a radius is drawn at most its padding).
+     - After Codex's third round: the plate's colour and ink are core's
+       (decided in core), with no part for the picture, reversing round 1's
+       decline; the chart's marks on it are judged on its colour alone; a
+       new picture goes behind where a chart holds the place beside the
+       words, else is withheld; Studio reads where each block stands in one
+       pass.
+     - After Codex's fourth round (Fable's ruling): a held chart over a
+       picture is its frame's plain-ground look on its plate
+       (`heldChartLook(in:over:)`), told by the plan, not the file; the
+       picture's treatment is never asked; only a rule's ring is still
+       read over the picture; both validators decide with the slide's ink
+       as the canvas does.
+     - After Codex's fifth round: a frame's fit says where its caption
+       leaves a held chart less than a layout's room,
+       and `render_deck` notes it; a rule's ring at a rounded plate corner
+       is judged by the plate's shape; a backing colour Lamp can't read is
+       reported overruled.
+     - After Codex's sixth round: the fit says why a held chart's room is
+       short (`chartRoom`), and the chart is cut at the room its caption
+       leaves; a bar chart's note has its own room; a rejected backing
+       colour stays rejected; a drawn caption becoming the new chart's
+       counts as displaced.
+     - After Codex's seventh round, ruled by Fable: the plate holds its
+       frame's rule, its padding at least the rule's reach and its radius
+       cut to what is left, so the rule is judged on the plate alone, and
+       the validators say where that changes either; the chart's room
+       comes first, its caption offered what a layout's room for a chart
+       leaves (`LampHeldChartLayout`), and a frame with no caption has its
+       room said; the plan says which caption it takes and draws nowhere,
+       so Add Chart doesn't take an image slide's shown caption.
+     - After Codex's eighth round: a blank slide's caption drawn nowhere
+       is among what the plan doesn't draw; a held chart's plate is laid
+       from its frame's place where all its ink is cut. The least room
+       for a held chart is now title-and-body's chart slot, 0.64 of the
+       slide down, not 0.5.
   3. **A held picture plays** its video or clip: the refusal goes, and
      what a slide plays takes the picture beside as well as behind.
      Extends 0069, no new record.

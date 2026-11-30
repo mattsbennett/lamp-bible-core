@@ -174,8 +174,9 @@ struct LampPresentationCompositionTests {
         let layouts: [LampPresentationSlideLayout] = [.titleAndBody, .title, .image, .scripture, .blank, .twoColumn]
         var checked = 0
         var held = 0
+        var heldCharts = 0
         for layout in layouts {
-            for caption in 0..<3 { for side in 0..<4 { for behind in 0..<4 { for extras in 0..<4 {
+            for caption in 0..<3 { for side in 0..<5 { for behind in 0..<4 { for extras in 0..<4 {
                 for stepwise in [false, true] { for reversed in [false, true] {
                     var blocks: [LampPresentationBlock] = [
                         .init(id: "t", kind: .title, text: "Heading", frame: "a"),
@@ -183,7 +184,11 @@ struct LampPresentationCompositionTests {
                         .init(id: "c1", kind: .citation, text: "Rom 1:1"),
                         .init(id: "p2", kind: .body, text: "one\ntwo", listStyle: .unordered, frame: "b"),
                     ]
-                    if side > 0 {
+                    if side == 4 {
+                        // A chart in a frame of its own, held as the still
+                        // is (record 0094).
+                        blocks.append(.init(id: "side", kind: .chart, frame: "p"))
+                    } else if side > 0 {
                         // The third a still in a frame of its own, held
                         // where the layout draws a picture beside the
                         // words (record 0080).
@@ -233,10 +238,11 @@ struct LampPresentationCompositionTests {
                         let projectedDrawn = Set(projected.plan.drawn.map(\.id))
                         #expect(composed.drawn.allSatisfy { projectedDrawn.contains($0.id) },
                                 "\(layout) caption \(caption) side \(side)")
-                        if side == 3, composed.heldPicture != nil {
+                        if side >= 3, composed.heldPicture != nil {
                             #expect(projected.plan.image?.id == "side")
                             #expect(projected.plan.caption?.id == composed.pictureCaption?.id)
                             held += 1
+                            if side == 4 { heldCharts += 1 }
                         }
                         #expect((0...projected.revealPlan.stepCount).contains(sent.step))
                         #expect(sent.composed == slide && sent.composedStep == step)
@@ -247,6 +253,7 @@ struct LampPresentationCompositionTests {
         }
         #expect(checked > 1_000)
         #expect(held > 100)
+        #expect(heldCharts > 50)
     }
 
     /// The projection is the same slide to a phone: its id, so the phone's
@@ -489,6 +496,24 @@ struct LampPresentationCompositionTests {
         #expect(shipped.blocks.map(\.kind) == [.title, .body, .image])
         // And this build reads back what it wrote.
         #expect(try JSONDecoder().decode(LampPresentationSlide.self, from: data) == slide)
+
+        // A chart a frame holds over a picture (record 0094): the plate it
+        // stands on is drawn, never written, so the phone reads the frame
+        // the author wrote.
+        var charted = slide
+        charted.blocks[2] = .init(
+            kind: .chart, text: "Love by book",
+            chart: .init(source: .init(strongs: "G26", translationID: "T"), by: .book, values: [.init(label: "John", value: 3)]),
+            frame: "side"
+        )
+        charted.blocks.append(.init(kind: .image, assetPath: "Assets/behind.jpg", altText: "Behind", placement: .background))
+        #expect(charted.composedPlan?.heldPicture?.kind == .chart)
+        #expect(charted.composedPlan?.frames.last?.frame.backing?.drawnForm == .plate)
+        let chartData = try JSONEncoder().encode(charted)
+        let shippedChart = try JSONDecoder().decode(ShippedSlide.self, from: chartData)
+        #expect(shippedChart.blocks.map(\.kind) == [.title, .body, .chart, .image])
+        #expect(!String(decoding: chartData, as: UTF8.self).contains("backing"))
+        #expect(try JSONDecoder().decode(LampPresentationSlide.self, from: chartData) == charted)
     }
 
     /// A composition Lamp can't draw opens: the store refuses a deck with
@@ -549,12 +574,12 @@ struct LampPresentationCompositionTests {
         #expect(has(.warning, "slides[0].composition.frames[4]"))
         #expect(!has(.warning, "slides[0].composition.frames[0]"))
         #expect(has(.warning, "slides[0].blocks[1].frame"))
-        // The chart isn't drawn, and is said not to be once, with why: a
-        // frame holds no chart yet (record 0080).
+        // The chart isn't drawn, and is said not to be once, with why: its
+        // frame holds words (records 0080 and 0094).
         #expect(!has(.warning, "slides[0].blocks[2].frame"))
         #expect(has(.warning, "slides[0].blocks[2]"))
         #expect(issues.first { $0.path == "slides[0].blocks[2]" }?.message
-            .contains(LampPresentationComposedPlan.Refusal.chart.reason) == true)
+            .contains(LampPresentationComposedPlan.Refusal.wordsInFrame("a").reason) == true)
     }
 
     /// A composed slide plays only the picture behind it, so a side

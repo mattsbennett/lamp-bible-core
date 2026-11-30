@@ -71,7 +71,8 @@ by its layout keeps its bands, unchanged.
   ink first; where no opacity lets any ink read on its colour, the colour is
   overruled for the theme's ground that reads best. Only a plate with a
   named colour is drawn there: a shade, or a plate in the ground's own
-  colour, would cover nothing.
+  colour, would cover nothing. A held chart's solid plate over a picture is
+  judged the same way, on the plate (0094).
 - **A `rule`** is a bar beside the words, sized from all of them, so it
   doesn't grow as they arrive: on the leading side (the right, right to
   left), or above or below them, 16 units off, shown with the frame's first

@@ -393,3 +393,36 @@ extension LampPresentationFrame {
         return !LampPresentationBackdrop.sameHex(named, drawn)
     }
 }
+
+extension LampPresentationSlide {
+    /// The look of the frame `frame`, holding a chart and standing over a
+    /// picture behind the slide (record 0094, after Codex's fourth round):
+    /// the frame's plain-ground look on its solid plate, so the picture
+    /// takes no part. The frame is drawn as `standingAChart` draws it, its
+    /// backing's colour `background` where it names none Lamp can read,
+    /// and judged in the slide's drawn theme with the slide's ink before
+    /// the deck's (`groundInk(over:on:)`), as every plain frame is. So
+    /// `plainLook(on:theme:lamp:)`'s order holds: the backing's colour
+    /// stands where the frame's ink reads on it at 4.5:1, else where Lamp's
+    /// does; else the plate takes the theme's ground Lamp's ink reads best
+    /// on, with the ink chosen again there. Nil where no plate's colour
+    /// can be read. A colour named that Lamp can't read is overruled, as one
+    /// that gives way is; one not named is the background asked for, and
+    /// not (Codex, round 5 on 0094).
+    public func heldChartLook(
+        in frame: LampPresentationFrame, over deck: LampPresentationTheme
+    ) -> LampPresentationPlainFrameLook? {
+        let theme = drawnTheme(over: deck)
+        var standing = frame.standingAChart
+        // A colour given as something that isn't a name, such as a number,
+        // is unread as a name Lamp doesn't know is (Codex, round 6).
+        let unread = theme.frameColor(standing.backing?.color).flatMap(LampPresentationColor.init(hex:)) == nil
+            || standing.backing?.unreadable.contains("color") == true
+        if unread { standing.backing?.color = "background" }
+        guard let plate = theme.frameColor(standing.backing?.color),
+              var look = standing.plainLook(on: plate, theme: theme, lamp: { groundInk(over: deck, on: $0) })
+        else { return nil }
+        if unread { look.colorOverruled = true }
+        return look
+    }
+}

@@ -58,6 +58,11 @@ bindings, so there is no one edit function to guard.
   a picture behind isn't offered Beside while another is held.
 - A choice that would only lose a picture already undrawn is offered: it
   loses nothing drawn.
+- **Amended by 0094: a choice also keeps the slide's words where they
+  stand.** Each words block the slide draws stays in its frame, and each
+  caption credits the block it credited, one following its own picture
+  excepted (`displaced`). A second picture behind the slide put beside the
+  words had taken the first's credit as its caption.
 - Studio's `placing` line is defensive: no way it tries was found that
   draws the new movie and loses another picture.
 

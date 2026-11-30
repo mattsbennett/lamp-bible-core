@@ -100,9 +100,42 @@ extension LampPresentationSlideCanvas {
     /// at, so what is said of its fit is what is drawn; the picture then
     /// takes its own fitted size, not the rest of the frame. Probing, only
     /// the words are hidden, so the picture's pixels are read back.
+    ///
+    /// A chart is ink, not surface (record 0094): it says where it stands
+    /// as words do, one bound its whole rect, so its frame's look judges
+    /// its colours over what lies under it, and it is hidden with the
+    /// words when probing, so the agreement test reads that surface back.
+    /// Its room comes first (`LampHeldChartLayout`): its caption is offered
+    /// what a layout's room for a chart leaves, and the chart takes the
+    /// rest, cut there, its bound that room.
     @ViewBuilder
     private func holding(_ placed: LampPresentationComposedPlan.Placed, unit: CGFloat, across: CGFloat) -> some View {
-        if placed.picture != nil {
+        if let picture = placed.picture, picture.kind == .chart {
+            LampHeldChartLayout(unit: unit) {
+                heldPicture(unit: unit)
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+                    .clipped()
+                    .transformAnchorPreference(key: LampSlideTextBounds.self, value: .bounds) { bounds, anchor in
+                        bounds.append(LampSlideTextBound(anchor: anchor, isShown: true, blockID: picture.id))
+                    }
+                    // The room it is drawn in, read back for the fit's report.
+                    .background {
+                        if reportsFrames != nil {
+                            GeometryReader { proxy in
+                                Color.clear.preference(key: LampFrameFitProbes.self, value: [.init(
+                                    name: placed.id, size: 0, fits: true,
+                                    height: Double(proxy.size.height / max(unit, 0.000_1)), chartRoom: true
+                                )])
+                            }
+                        }
+                    }
+                    .modifier(LampHiddenWhenProbing(hidden: hidesWords))
+                if !placed.blocks.isEmpty {
+                    framed(placed, unit: unit, across: across)
+                        .modifier(LampHiddenWhenProbing(hidden: hidesWords))
+                }
+            }
+        } else if placed.picture != nil {
             VStack(alignment: Self.horizontal(of: placed.frame.drawnAlign), spacing: 0) {
                 heldPicture(unit: unit)
                 if !placed.blocks.isEmpty {
@@ -168,7 +201,10 @@ extension LampPresentationSlideCanvas {
         width: CGFloat,
         height: CGFloat
     ) -> some View {
-        ZStack(alignment: .topLeading) {
+        // Beside a held chart, the caption is offered what the chart's room
+        // leaves, as `LampHeldChartLayout` offers it.
+        let room = placed.picture?.kind == .chart ? LampHeldChartLayout.captionBudget(inner: height, unit: unit) : height
+        return ZStack(alignment: .topLeading) {
             ForEach(Self.sizes(for: placed, across: width / unit, theme: style.theme, unit: unit), id: \.self) { size in
                 framedBlocks(placed, size: CGFloat(size), unit: unit)
                     .frame(width: width, alignment: .topLeading)
@@ -178,7 +214,11 @@ extension LampPresentationSlideCanvas {
                                 key: LampFrameFitProbes.self,
                                 // Judged as `ViewThatFits` judges it, with no
                                 // slack, so what is said is what is drawn.
-                                value: [.init(name: placed.id, size: size, fits: proxy.size.height <= height)]
+                                value: [.init(
+                                    name: placed.id, size: size, fits: proxy.size.height <= room,
+                                    height: Double(proxy.size.height / max(unit, 0.000_1)),
+                                    pastFrame: proxy.size.height > height
+                                )]
                             )
                         }
                     }
@@ -319,22 +359,65 @@ extension LampPresentationSlideCanvas {
 
     /// Each drawn frame's fit, from what was measured of its sizes: the
     /// largest that fits, or the smallest, which then overflows, as it does
-    /// where a word is wider than the frame even at the smallest.
+    /// where a word is wider than the frame even at the smallest. Beside a
+    /// held chart, the largest that fits the room the chart leaves its
+    /// caption, overflowing only where it runs past the frame.
     static func fits(
         from probes: [LampFrameFitProbes.Probe], in composed: LampPresentationComposedPlan, across slideWidth: CGFloat,
         theme: LampPresentationTheme, unit: CGFloat = 1
     ) -> [LampPresentationFrameFit] {
         composed.frames.compactMap { placed in
-            // A frame with no words has nothing to fit.
-            guard !placed.blocks.isEmpty else { return nil }
-            let measured = probes.filter { $0.name == placed.id }
-            guard !measured.isEmpty else { return nil }
-            let across = Double(slideWidth) * (placed.frame.width ?? 0) - 2 * placed.frame.wordsInset(onGrid: Double(slideWidth))
-            if let fitting = measured.filter(\.fits).map(\.size).max(),
-               widestWord(of: placed, at: fitting, theme: theme, unit: unit) <= across {
-                return .init(name: placed.id, size: fitting, overflows: false)
+            let holdsChart = placed.picture?.kind == .chart
+            // A frame with no words has nothing to fit, unless it holds a
+            // chart, whose room is said.
+            guard !placed.blocks.isEmpty || holdsChart else { return nil }
+            let measured = probes.filter { $0.name == placed.id && !$0.chartRoom }
+            let inset = placed.frame.wordsInset(onGrid: Double(slideWidth))
+            let across = Double(slideWidth) * (placed.frame.width ?? 0) - 2 * inset
+            guard holdsChart else {
+                guard !measured.isEmpty else { return nil }
+                if let fitting = measured.filter(\.fits).map(\.size).max(),
+                   widestWord(of: placed, at: fitting, theme: theme, unit: unit) <= across {
+                    return .init(name: placed.id, size: fitting, overflows: false)
+                }
+                return .init(name: placed.id, size: measured.map(\.size).min() ?? 0, overflows: true)
             }
-            return .init(name: placed.id, size: measured.map(\.size).min() ?? 0, overflows: true)
+            // A held chart's room, on the slide's grid as the validator
+            // measures it (record 0094): the frame's own, whatever its
+            // caption, then what the chart is drawn in.
+            let least = LampPresentationFrame.leastChartSize
+            let down = (placed.frame.height ?? 0) * 900 - 2 * inset
+            let small = across + 0.001 < least.width * Double(slideWidth) || down + 0.001 < least.height * 900
+            let read = probes.first { $0.name == placed.id && $0.chartRoom }?.height
+            guard !placed.blocks.isEmpty else {
+                var fit = LampPresentationFrameFit(
+                    name: placed.id, size: placed.frame.drawnSize, overflows: false,
+                    chartRoom: small ? .frameTooSmall : .enough
+                )
+                fit.chartHeight = read
+                return fit
+            }
+            guard !measured.isEmpty else { return nil }
+            let chosen: LampFrameFitProbes.Probe
+            var wide = false
+            if let fitting = measured.filter(\.fits).max(by: { $0.size < $1.size }),
+               widestWord(of: placed, at: fitting.size, theme: theme, unit: unit) <= across {
+                chosen = fitting
+            } else {
+                chosen = measured.min(by: { $0.size < $1.size }) ?? measured[0]
+                wide = widestWord(of: placed, at: chosen.size, theme: theme, unit: unit) > across
+            }
+            // Read back from the room the chart is drawn in, else from the
+            // caption's measured height.
+            let drawn = read ?? max(down - chosen.height, 0)
+            let room: LampPresentationFrameFit.ChartRoom = small
+                ? .frameTooSmall : drawn + 0.5 < least.height * 900 ? .captionTakesIt : .enough
+            var fit = LampPresentationFrameFit(
+                name: placed.id, size: chosen.size, overflows: wide || chosen.pastFrame, chartRoom: room
+            )
+            fit.captionHeight = chosen.height
+            fit.chartHeight = read
+            return fit
         }
     }
 
@@ -413,6 +496,80 @@ extension LampPresentationSlideCanvas {
     }
 }
 
+/// A frame holding a chart (record 0094): the chart above its caption, the
+/// chart's room first. The caption is offered what the room a layout gives
+/// a chart leaves of the frame (`captionBudget(inner:unit:)`), and takes the
+/// largest of its sizes that fits that, else its smallest at its natural
+/// height, cut only at the frame; the chart takes exactly what is left.
+/// So a long caption shrinks before the chart does, where a picture's
+/// caption, fitted first, leaves the picture what remains (record 0080):
+/// a picture scales whole into any room, while a chart's type, set for a
+/// layout's room, crowds and is cut in less.
+struct LampHeldChartLayout: Layout {
+    var unit: CGFloat
+
+    /// The height a held chart's caption is offered in a frame `inner`
+    /// points high inside its padding: what is left past the room a layout
+    /// gives a chart (`LampPresentationFrame.leastChartSize`, 574 of the
+    /// slide's 900 rows), or none.
+    static func captionBudget(
+        inner: CGFloat, unit: CGFloat, least: Double = LampPresentationFrame.leastChartSize.height * 900
+    ) -> CGFloat {
+        max(inner - CGFloat(least) * unit, 0)
+    }
+
+    /// The same, in design units, with the caption's height at each of its
+    /// sizes, largest first: the room offered, the size taken, its height,
+    /// and the chart's room, as the layout and the fit's report divide it.
+    static func divided(
+        inner: Double, least: Double = LampPresentationFrame.leastChartSize.height * 900,
+        captions: [(size: Double, height: Double)]
+    ) -> (budget: Double, size: Double?, caption: Double, chart: Double) {
+        let budget = Double(captionBudget(inner: CGFloat(inner), unit: 1, least: least))
+        let taken = captions.first { $0.height <= budget } ?? captions.last
+        let caption = taken?.height ?? 0
+        return (budget, taken?.size, caption, max(inner - caption, 0))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let (caption, width, height, _) = measured(proposal, subviews)
+        guard let height else {
+            let chart = subviews.first?.sizeThatFits(.unspecified).height ?? 0
+            return CGSize(width: width, height: chart + caption.height)
+        }
+        // Past the frame where even its caption is; cut there.
+        return CGSize(width: width, height: max(height, caption.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let (caption, width, height, budget) = measured(proposal, subviews)
+        let chart = max((height ?? bounds.height) - caption.height, 0)
+        subviews.first?.place(
+            at: CGPoint(x: bounds.minX, y: bounds.minY), anchor: .topLeading,
+            proposal: ProposedViewSize(width: width, height: chart)
+        )
+        // Offered the budget again, so it takes the size it was measured at.
+        if subviews.count > 1 {
+            subviews[1].place(
+                at: CGPoint(x: bounds.minX, y: bounds.minY + chart), anchor: .topLeading,
+                proposal: ProposedViewSize(width: width, height: budget)
+            )
+        }
+    }
+
+    /// The caption as it is offered the budget, and the width and height
+    /// the frame gives.
+    private func measured(
+        _ proposal: ProposedViewSize, _ subviews: Subviews
+    ) -> (caption: CGSize, width: CGFloat, height: CGFloat?, budget: CGFloat?) {
+        let width = proposal.width ?? subviews.first?.sizeThatFits(.unspecified).width ?? 0
+        let height = proposal.height.flatMap { $0.isFinite ? $0 : nil }
+        let budget = height.map { Self.captionBudget(inner: $0, unit: unit) }
+        guard subviews.count > 1 else { return (.zero, width, height, budget) }
+        return (subviews[1].sizeThatFits(ProposedViewSize(width: width, height: budget)), width, height, budget)
+    }
+}
+
 /// How a composed slide's frame fitted its words: the size, in design
 /// units, its prose was set at, and whether even the smallest ran past it
 /// and was cut (record 0058).
@@ -420,11 +577,34 @@ public struct LampPresentationFrameFit: Equatable, Sendable {
     public var name: String
     public var size: Double
     public var overflows: Bool
+    /// Where the frame holds a chart, whether it has the room a layout
+    /// gives one (`LampPresentationFrame.leastChartSize`, on the slide's
+    /// own grid), and if not, why (record 0094).
+    public var chartRoom: ChartRoom
 
-    public init(name: String, size: Double, overflows: Bool) {
+    /// A held chart's room in its frame.
+    public enum ChartRoom: Equatable, Sendable {
+        /// Enough, or no chart is held.
+        case enough
+        /// The frame, inside its padding, is narrower or lower than a
+        /// layout's room, whatever its caption.
+        case frameTooSmall
+        /// The frame has the room, but its caption, even at its smallest,
+        /// leaves the chart less.
+        case captionTakesIt
+    }
+
+    /// Beside a held chart, the caption's height at `size`, the room above
+    /// it included, as measured; and the room the chart is drawn in, in
+    /// design units, read back. What is said is what is drawn.
+    var captionHeight: Double?
+    var chartHeight: Double?
+
+    public init(name: String, size: Double, overflows: Bool, chartRoom: ChartRoom = .enough) {
         self.name = name
         self.size = size
         self.overflows = overflows
+        self.chartRoom = chartRoom
     }
 }
 
@@ -434,6 +614,15 @@ struct LampFrameFitProbes: PreferenceKey {
         var name: String
         var size: Double
         var fits: Bool
+        /// The words' height at this size, the room above them under a
+        /// held picture included, in design units.
+        var height: Double = 0
+        /// Whether they run past the frame, which beside a held chart they
+        /// may fit while not fitting the room the chart leaves them.
+        var pastFrame = false
+        /// Not a size's probe but the room a held chart is drawn in, its
+        /// `height`.
+        var chartRoom = false
     }
 
     static var defaultValue: [Probe] { [] }

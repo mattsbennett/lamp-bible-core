@@ -2,7 +2,8 @@
 
 Status: Accepted, 2026-11-29. Supersedes in part 0058's "Words only"
 bullet: a composed slide may now draw the still picture its layout draws
-beside the words, in a frame. Built (core: `LampPresentationComposedPlan`'s
+beside the words, in a frame. Extended by 0094: a frame holds the chart its
+layout draws beside the words too, on a solid plate over a picture. Built (core: `LampPresentationComposedPlan`'s
 `Placed.picture`, `heldPicture`, `pictureCaption`, `refusals` and
 `undrawnMessage(for:)`, `LampPresentationFrame.overlaps(_:)` and
 `withRuleReach`, `LampPresentationFrameRule.reach`, the canvas's
@@ -64,8 +65,8 @@ its words, since that is what the layout's picture beside the words is.
 - **Why is said once.** Each picture or chart left out carries its reason
   (`refusals`): it names no frame, a frame the slide doesn't draw, a frame
   words would share, one another frame overlaps or a rule reaches, its own
-  rule reaches another frame, it moves, it is a chart, it is not the layout's picture, or the layout has
-  none. `undrawnMessage(for:)` words it, and both validators and
+  rule reaches another frame, it moves, it is not the layout's picture, or the layout has
+  none (a chart was refused too, until 0094). `undrawnMessage(for:)` words it, and both validators and
   `render_deck`'s notes say it; the deck skill's Python validator mirrors
   the rule, held by `DeckValidatorAgreementTests`. A picture or chart naming
   a frame is no longer told that "only words are placed in a frame"; a
@@ -112,9 +113,9 @@ its words, since that is what the layout's picture beside the words is.
 
 ## What follows
 
-- **Charts and moving pictures wait.** A chart in a frame is step 2, on a
-  plate filling its frame and judged as a mark; a held picture that plays a
-  video or clip is step 3. Until then each is refused with its reason.
+- **Moving pictures wait.** A held picture that plays a video or clip is
+  step 3; until then it is refused with its reason. A chart in a frame is
+  0094's.
 - **Studio can't yet give the picture a frame.** Its Frame menu is for
   words; opening it to the layout's picture is step 4, as is the survey's
   echo of the held frame. An agent's arrangement is drawn and edited in

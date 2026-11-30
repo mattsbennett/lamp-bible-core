@@ -61,7 +61,8 @@ revision after five review rounds, 0072 (a video carries the greys it
 shows) out of its item 6, 0078 (a survey of where words need no cover)
 out of its item 5, and 0080 (a frame holds the picture its layout draws
 beside the words) and 0084 (Studio offers a picture only the choices that
-keep what the slide draws) out of its item 8, step 1.
+keep what the slide draws) out of its item 8, step 1, and 0094 (a chart in a
+frame stands on a solid plate over a picture) out of its step 2.
 0059, 0060 and 0063 come out of the writing chat links pass of 2026-11-28
 (`../WritingChatLinksPlan.md`); its first record took 0058 at the same
 moment as the slides record and was renumbered 0063.

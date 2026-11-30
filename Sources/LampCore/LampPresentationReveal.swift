@@ -194,9 +194,8 @@ extension LampPresentationSlide {
         // in the text marks nothing, and a step for it would be a click that
         // changes nothing.
         // Only words drawn with their emphasis can light. A chart's heading
-        // is drawn without it, and a caption is drawn only beside or over a
-        // picture, or on an image slide.
-        let captionDrawn = layout == .image || plan.image != nil || plan.background != nil
+        // is drawn without it, and a caption the plan draws nowhere isn't
+        // among what it draws (`captionUndrawn`).
         // With what a comparison marks, which lights as emphasis does.
         let compared = markingComparison()
         let comparedBlocks = Dictionary(
@@ -207,7 +206,6 @@ extension LampPresentationSlide {
         let hasEmphasis = plan.drawn.map { comparedBlocks[$0.id] ?? $0 }.contains { block in
             guard block.drawnZoom(on: layout) == nil else { return false }
             return block.kind != .chart && block.kind != .image
-                && (block.kind != .caption || captionDrawn)
                 && block.drawnMarkedRuns(on: layout).contains { $0.mark != nil }
         }
         // A clip that waits for a click plays on a step of its own, once
@@ -243,8 +241,8 @@ extension LampPresentationSlide {
     /// start, as on a layout; a caption in a frame arrives as
     /// a passage, and the credit of the picture behind is there throughout. A figure is drawn as its lines,
     /// as text, so it arrives whole unless it is also a list. A picture a
-    /// frame holds is there from the start, with its caption, as a layout
-    /// draws them (record 0080).
+    /// frame holds, or a chart (record 0094), is there from the start, with its
+    /// caption, as a layout draws them (record 0080).
     private func revealPlan(composed: LampPresentationComposedPlan) -> LampPresentationRevealPlan {
         var units: [[LampPresentationRevealPlan.Part]] = []
         if reveal == .stepwise {
@@ -284,8 +282,10 @@ extension LampPresentationSlide {
         let comparedBlocks = Dictionary(
             compared.blocks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
         )
+        // A held picture's or chart's heading is drawn without its emphasis
+        // (record 0094), as the layout draws a chart's.
         let hasEmphasis = composed.drawn.map { comparedBlocks[$0.id] ?? $0 }.contains { block in
-            block.kind != .image && block.drawnRuns(on: layout).contains { $0.mark != nil }
+            block.kind != .image && block.kind != .chart && block.drawnRuns(on: layout).contains { $0.mark != nil }
         }
         if let player = playedClip, player.clip?.starts != .arrival {
             if units.isEmpty { units.append([]) }

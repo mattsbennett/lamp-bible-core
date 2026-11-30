@@ -21,6 +21,26 @@ struct LampPresentationChartView: View {
     let unit: CGFloat
     let foreground: Color
     let accent: Color
+    /// Whether its secondary text is drawn quieter than the rest, at a
+    /// share of the ink (`quiet(_:)`): where the ink at the quietest share
+    /// over what lies under the chart keeps 3:1, else every word in the
+    /// full ink (record 0094). The frame holding it judges it; a chart its
+    /// layout draws keeps it quiet, as before.
+    var quietens = true
+
+    /// The least share of the ink secondary text is drawn at, which the
+    /// frame holding a chart judges.
+    static let quietest = 0.65
+
+    /// The share of the ink an empty chart's placeholder panel is tinted
+    /// with, under its quiet text: the darkest ground quiet text stands on,
+    /// which the frame's judgement takes.
+    static let placeholderTint = 0.09
+
+    /// The ink at `share`, for secondary text, where it may be quieter.
+    func quiet(_ share: Double) -> Color {
+        quietens ? foreground.opacity(share) : foreground
+    }
 
     var body: some View {
         let heading = block.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -48,7 +68,7 @@ struct LampPresentationChartView: View {
             if let sources = block.chart?.sources, !sources.isEmpty {
                 Text(sources.joined(separator: " "))
                     .font(.system(size: 16 * unit))
-                    .foregroundStyle(foreground.opacity(0.65))
+                    .foregroundStyle(quiet(Self.quietest))
                     .lineLimit(3)
                     .minimumScaleFactor(0.7)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -64,10 +84,14 @@ struct LampPresentationChartView: View {
     /// at its bar's end, and the key directly beneath them.
     private func bars(_ chart: LampPresentationChart, _ values: [LampPresentationChart.Value]) -> some View {
         let standings = Set(values.compactMap(\.standing))
-        let keyHeight = standings.isEmpty ? (chart.by == .companion ? 44 * unit : 0) : 44 * unit
+        let detailed = values.contains { $0.detail?.isEmpty == false }
         return GeometryReader { geometry in
-            let detailed = values.contains { $0.detail?.isEmpty == false }
-            let row = min((detailed ? 84 : 64) * unit, max(geometry.size.height - keyHeight, 0) / CGFloat(values.count))
+            let budget = Self.barsBudget(
+                height: geometry.size.height, rows: values.count, detailed: detailed, key: !standings.isEmpty,
+                note: chart.by == .companion, unit: unit
+            )
+            let keyHeight = budget.key
+            let row = budget.row
             let type = max(min(row * (detailed ? 0.36 : 0.48), 26 * unit), 11 * unit)
             let gap = 14 * unit
             let labelWidth = geometry.size.width * (detailed ? 0.38 : 0.3)
@@ -85,7 +109,7 @@ struct LampPresentationChartView: View {
                             if let detail = value.detail, !detail.isEmpty {
                                 Text(detail)
                                     .font(.system(size: type * 0.7))
-                                    .foregroundStyle(foreground.opacity(0.7))
+                                    .foregroundStyle(quiet(0.7))
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.7)
                             }
@@ -111,12 +135,30 @@ struct LampPresentationChartView: View {
                     // one over many.
                     Text("Strongest association first, which is not the largest multiple of chance")
                         .font(.system(size: 18 * unit))
-                        .foregroundStyle(foreground.opacity(0.7))
+                        .foregroundStyle(quiet(0.7))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .frame(height: budget.note - 12 * unit, alignment: .top)
                         .padding(.top, 12 * unit)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+    }
+
+    /// How a bar chart shares `height` between its rows, its key and its
+    /// ranking note: the key and the note first, each its own room, then
+    /// the rows what is left, so nothing runs past the chart's own room
+    /// (Codex, round 6 on 0094: the note was laid after rows already
+    /// sized for the whole height, in a frame and on a layout alike).
+    static func barsBudget(
+        height: CGFloat, rows: Int, detailed: Bool, key: Bool, note: Bool, unit: CGFloat
+    ) -> (row: CGFloat, key: CGFloat, note: CGFloat) {
+        let keyHeight = key ? 44 * unit : 0
+        // The note's line at 18 units, under 12 units of room.
+        let noteHeight = note ? (12 + 24) * unit : 0
+        let row = min((detailed ? 84 : 64) * unit, max(height - keyHeight - noteHeight, 0) / CGFloat(max(rows, 1)))
+        return (row, keyHeight, noteHeight)
     }
 
     /// A bar's length against the largest. A notable zero keeps a stub in its
@@ -256,7 +298,7 @@ struct LampPresentationChartView: View {
                 .padding(.leading, 8 * unit)
         }
         .font(.system(size: 18 * unit))
-        .foregroundStyle(foreground.opacity(0.8))
+        .foregroundStyle(quiet(0.8))
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -295,7 +337,7 @@ struct LampPresentationChartView: View {
                     Text(value.label).font(.system(size: type, weight: .medium)),
                     Text("\(chart.formatted(value.value)) · \(percent)%").font(.system(size: type * 0.85)).monospacedDigit(),
                     value.detail.flatMap { $0.isEmpty ? nil : $0 }.map {
-                        Text($0).font(.system(size: type * 0.8)).foregroundStyle(foreground.opacity(0.7))
+                        Text($0).font(.system(size: type * 0.8)).foregroundStyle(quiet(0.7))
                     }
                 ))
                 start += sweep
@@ -376,7 +418,7 @@ struct LampPresentationChartView: View {
                         if let transliteration = headword?.transliteration {
                             Text(transliteration)
                                 .font(.system(size: 34 * unit, design: .serif).italic())
-                                .foregroundStyle(foreground.opacity(0.7))
+                                .foregroundStyle(quiet(0.7))
                         }
                         if let gloss = headword?.gloss {
                             Text(gloss)
@@ -413,7 +455,7 @@ struct LampPresentationChartView: View {
                         .joined(separator: " · ")
                 )
                 .font(.system(size: 20 * unit))
-                .foregroundStyle(foreground.opacity(0.7))
+                .foregroundStyle(quiet(0.7))
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
             }
@@ -426,14 +468,14 @@ struct LampPresentationChartView: View {
         VStack(alignment: .leading, spacing: 2 * unit) {
             Text(label)
                 .font(.system(size: 22 * unit, weight: .medium))
-                .foregroundStyle(foreground.opacity(0.7))
+                .foregroundStyle(quiet(0.7))
             HStack(alignment: .firstTextBaseline, spacing: 10 * unit) {
                 Text(figure)
                     .font(.system(size: 64 * unit, weight: .bold, design: .rounded).monospacedDigit())
                 if let total {
                     Text(total)
                         .font(.system(size: 28 * unit, weight: .semibold, design: .rounded))
-                        .foregroundStyle(foreground.opacity(0.7))
+                        .foregroundStyle(quiet(0.7))
                 }
             }
             .lineLimit(1)
@@ -455,7 +497,7 @@ struct LampPresentationChartView: View {
                 swatch(.fewer, "Fewer than its size predicts")
             }
             .font(.system(size: 18 * unit))
-            .foregroundStyle(foreground.opacity(0.8))
+            .foregroundStyle(quiet(0.8))
         }
     }
 
@@ -480,7 +522,7 @@ struct LampPresentationChartView: View {
     /// picture names the file it is waiting for.
     private var placeholder: some View {
         RoundedRectangle(cornerRadius: 18 * unit)
-            .fill(foreground.opacity(0.09))
+            .fill(foreground.opacity(Self.placeholderTint))
             .overlay {
                 VStack(spacing: 10 * unit) {
                     Image(systemName: "chart.bar.xaxis")
@@ -489,7 +531,7 @@ struct LampPresentationChartView: View {
                         .font(.system(size: 20 * unit))
                         .lineLimit(1)
                 }
-                .foregroundStyle(foreground.opacity(0.7))
+                .foregroundStyle(quiet(0.7))
             }
     }
 }

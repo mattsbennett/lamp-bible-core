@@ -181,6 +181,10 @@ public struct LampPresentationSlideCanvas: View {
         var text: Color
         var accent: Color
         var highlights: [String: Color]
+        /// Whether a chart drawn in this ink keeps its secondary text
+        /// quieter than the rest: judged by the frame holding it (record
+        /// 0094), and so everywhere else.
+        var quietens = true
     }
 
     public init(
@@ -1500,10 +1504,10 @@ public struct LampPresentationSlideCanvas: View {
         )
     }
 
-    /// The picture beside the words that a composed slide's frame holds
-    /// (record 0080), drawn as a layout draws it: whole, or a placeholder
-    /// naming what is missing. Erased, as `page(unit:)` is, since the
-    /// composition's file calls it.
+    /// The picture or chart beside the words that a composed slide's frame
+    /// holds (records 0080 and 0094), drawn as a layout draws it: whole, or
+    /// a placeholder naming what is missing; a chart in the frame's ink.
+    /// Erased, as `page(unit:)` is, since the composition's file calls it.
     func heldPicture(unit: CGFloat) -> AnyView { AnyView(imageArea(unit: unit)) }
 
     /// The picture itself when it can be read, and an honest placeholder
@@ -1515,7 +1519,9 @@ public struct LampPresentationSlideCanvas: View {
         }
 
         if let chart = imageBlock, chart.kind == .chart {
-            LampPresentationChartView(block: chart, unit: unit, foreground: foreground, accent: accent)
+            LampPresentationChartView(
+                block: chart, unit: unit, foreground: foreground, accent: accent, quietens: effectiveInk?.quietens ?? true
+            )
         } else if let resolved {
             // Shown whole, with no focus to keep, so a drift closes in on its
             // middle.

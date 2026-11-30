@@ -701,8 +701,8 @@ public enum LampPresentationDeckValidator {
             let composed = slide.composedPlan
             if let composition = slide.composition {
                 compositionIssues(
-                    composition, composed: composed, theme: slide.drawnTheme(over: deck.theme),
-                    grounds: deck.theme, path: slidePath
+                    composition, composed: composed, slide: slide, deck: deck.theme, aspectRatio: deck.aspectRatio,
+                    path: slidePath
                 ).forEach { issue($0.0, $0.1, $0.2) }
             }
             // Frames place words and never pair them: where they set a
@@ -929,7 +929,7 @@ public enum LampPresentationDeckValidator {
                             .warning,
                             "\(blockPath).frame",
                             "A picture behind the slide fills it, so its frame is not read; a frame holds words, "
-                                + "and the picture the layout draws beside them."
+                                + "and the picture or chart the layout draws beside them."
                         )
                     } else if !block.kind.isFramed {
                         // A picture or chart a frame doesn't hold is said
@@ -961,7 +961,7 @@ public enum LampPresentationDeckValidator {
                             .warning,
                             "\(blockPath).frame",
                             "This slide draws no frame named '\(name)'; the block is drawn in frame '\(home)'"
-                                + (under ? ", under the picture it captions." : ".")
+                                + (under ? ", under the \(composed.heldPicture?.kind == .chart ? "chart" : "picture") it captions." : ".")
                         )
                     }
                 }
@@ -1392,10 +1392,15 @@ public enum LampPresentationDeckValidator {
     static func compositionIssues(
         _ composition: LampPresentationComposition,
         composed: LampPresentationComposedPlan?,
-        theme: LampPresentationTheme,
-        grounds: LampPresentationTheme? = nil,
+        slide: LampPresentationSlide,
+        deck: LampPresentationTheme,
+        aspectRatio: LampPresentationAspectRatio,
         path: String
     ) -> [(LampPresentationDeckIssue.Severity, String, String)] {
+        // Colours are named by the slide's drawn theme (record 0065); the
+        // grounds Lamp chooses between are the deck's own two.
+        let theme = slide.drawnTheme(over: deck)
+        let grounds: LampPresentationTheme? = deck
         var issues: [(LampPresentationDeckIssue.Severity, String, String)] = []
         let base = "\(path).composition"
         var named = Set<String>()
@@ -1484,8 +1489,12 @@ public enum LampPresentationDeckValidator {
                     "'\(anchor)' is not an anchor Lamp draws; use top, middle or bottom. This frame's words start at the top."
                 ))
             }
-            // Readability (record 0071).
-            issues += readabilityIssues(frame, theme: theme, grounds: grounds, path: framePath)
+            // Readability (record 0071). A chart's frame over a picture
+            // stands on a solid plate whatever its form, fit and opacity,
+            // which its own warning says (record 0094).
+            let standsAChart = composed?.background != nil && frame.trimmedName.map { drawnIndex[$0] == index } == true
+                && composed?.frames.first { $0.picture?.kind == .chart }?.id == frame.trimmedName
+            issues += readabilityIssues(frame, theme: theme, grounds: grounds, path: framePath, standsAChart: standsAChart)
         }
         // Readability (record 0071): a backing is kept within its own frame,
         // but a frame lying over another can still put it under that
@@ -1510,11 +1519,101 @@ public enum LampPresentationDeckValidator {
                 guard let index = drawnIndex[placed.id] else { continue }
                 issues.append((.warning, "\(base).frames[\(index)]", "No block is drawn in this frame."))
             }
+            issues += heldChartIssues(
+                composition, composed: composed, drawnIndex: drawnIndex, aspectRatio: aspectRatio,
+                slide: slide, deck: deck, path: base
+            )
         } else {
             issues.append((
                 .warning,
                 base,
                 "This composition has no frame Lamp can draw, so the slide is drawn by its layout."
+            ))
+        }
+        return issues
+    }
+
+    /// What is said of the frame holding a chart (record 0094), at `path`,
+    /// the composition's: over a picture behind the slide, the backing's
+    /// form, fit and opacity it names, which the plate it stands on doesn't
+    /// read; and a frame smaller than the room a layout gives a chart,
+    /// whose type is set for that room.
+    static func heldChartIssues(
+        _ composition: LampPresentationComposition,
+        composed: LampPresentationComposedPlan,
+        drawnIndex: [String: Int],
+        aspectRatio: LampPresentationAspectRatio,
+        slide: LampPresentationSlide,
+        deck: LampPresentationTheme,
+        path base: String
+    ) -> [(LampPresentationDeckIssue.Severity, String, String)] {
+        guard let held = composed.frames.first(where: { $0.picture?.kind == .chart }),
+              let index = drawnIndex[held.id] else { return [] }
+        var issues: [(LampPresentationDeckIssue.Severity, String, String)] = []
+        let frame = composition.frames[index]
+        let framePath = "\(base).frames[\(index)]"
+        // A rule's ring kept on the plate (after Codex's fifth to seventh
+        // rounds): said where that grows the padding or cuts the radius.
+        if composed.background != nil, let reach = frame.rule?.reach {
+            let held = LampPresentationFrame.ruleHeld(by: frame.backing, reach: reach)
+            let padding = frame.backing?.drawnPadding ?? LampPresentationFrameBacking.defaultPadding
+            let radius = min(frame.backing?.drawnRadius ?? LampPresentationFrameBacking.defaultRadius, padding)
+            if held.padding > padding || held.radius < radius {
+                issues.append((
+                    .warning,
+                    framePath,
+                    "This frame holds a chart over the picture behind the slide, on a solid plate that holds its "
+                        + "rule and the room the rule is read in, so its padding is drawn at "
+                        + "\(Self.plain(held.padding)) design units and its radius at \(Self.plain(held.radius))."
+                ))
+            }
+        }
+        if composed.background != nil, let backing = frame.backing {
+            // Given, whether or not Lamp could read what was given.
+            let named = [("form", backing.form != nil), ("fit", backing.fit != nil), ("opacity", backing.opacity != nil)]
+                .filter { $0.1 || backing.unreadable.contains($0.0) }
+                .map(\.0)
+            if !named.isEmpty {
+                let list = named.count == 1 ? named[0] : named.dropLast().joined(separator: ", ") + " and " + named[named.count - 1]
+                issues.append((
+                    .warning,
+                    "\(framePath).backing",
+                    "This frame holds a chart over the picture behind the slide, so it stands on a solid plate "
+                        + "filling the frame, and its backing's \(list) \(named.count == 1 ? "is" : "are") not read; "
+                        + "its padding, radius and color are."
+                ))
+            }
+            // The plate's colour, decided as the canvas decides it, with no
+            // part for the picture (after Codex's fourth round): said where
+            // a colour the author named gives way.
+            if let color = slide.drawnTheme(over: deck).frameColor(backing.color), LampPresentationColor(hex: color) != nil,
+               let look = slide.heldChartLook(in: frame, over: deck), look.colorOverruled,
+               let plate = look.plate, !LampPresentationBackdrop.sameHex(plate, color) {
+                issues.append((
+                    .warning,
+                    "\(framePath).backing.color",
+                    "Neither this frame's ink, the slide's nor the theme's reads at 4.5:1 on this frame's backing color "
+                        + "\(color), so the chart it holds stands on \(plate) instead."
+                ))
+            }
+        }
+        // The room inside its padding, as the frame is drawn: on a plate
+        // over a picture, else as written, on the deck's own grid, as the
+        // canvas lays it out (Codex, round 2 on 0094).
+        let least = LampPresentationFrame.leastChartSize
+        let drawn = composed.background != nil ? frame.standingAChart : frame
+        let grid = LampPresentationFrame.gridWidth(of: aspectRatio)
+        let inset = drawn.wordsInset(onGrid: grid)
+        if (frame.width ?? 0) * grid - 2 * inset < least.width * grid
+            || (frame.height ?? 0) * 900 - 2 * inset < least.height * 900 {
+            issues.append((
+                .warning,
+                framePath,
+                "This frame holds a chart, whose type is set for the room a layout gives one, so its labels can "
+                    + "crowd or be cut where the frame, inside its backing's padding, is narrower than "
+                    + "\(Self.plain(least.width)) of the slide or lower than "
+                    + "\(Self.plain(LampPresentationFrame.leastChartHeightSaid)) of it. "
+                    + "Make the frame at least that size, with its padding."
             ))
         }
         return issues
@@ -1526,7 +1625,8 @@ public enum LampPresentationDeckValidator {
         _ frame: LampPresentationFrame,
         theme: LampPresentationTheme,
         grounds groundTheme: LampPresentationTheme? = nil,
-        path: String
+        path: String,
+        standsAChart: Bool = false
     ) -> [(LampPresentationDeckIssue.Severity, String, String)] {
         // Colours are named by the slide's drawn theme (record 0065); the
         // grounds Lamp chooses between are the deck's own two.
@@ -1574,15 +1674,20 @@ public enum LampPresentationDeckValidator {
         }
         if let backing = frame.backing {
             let bad = backing.unreadable
-            word("backing.form", backing.form, unreadable: bad.contains("form"),
-                 known: LampPresentationFrameBacking.Form.allCases.map(\.rawValue), what: "backing form",
-                 otherwise: "This frame's backing is auto.")
-            word("backing.fit", backing.fit, unreadable: bad.contains("fit"),
-                 known: LampPresentationFrameBacking.Fit.allCases.map(\.rawValue), what: "backing fit",
-                 otherwise: "This frame's backing fits its text.")
+            // A held chart's plate reads none of form, fit and opacity, which
+            // its own warning says in place of these (record 0094).
+            if !standsAChart {
+                word("backing.form", backing.form, unreadable: bad.contains("form"),
+                     known: LampPresentationFrameBacking.Form.allCases.map(\.rawValue), what: "backing form",
+                     otherwise: "This frame's backing is auto.")
+                word("backing.fit", backing.fit, unreadable: bad.contains("fit"),
+                     known: LampPresentationFrameBacking.Fit.allCases.map(\.rawValue), what: "backing fit",
+                     otherwise: "This frame's backing fits its text.")
+            }
             // A shade, and Lamp's own cover, lie around the words shown; only
             // a plate fills its frame (record 0071).
-            if let fit = backing.fit, LampPresentationFrameBacking.Fit(rawValue: fit) != nil, backing.drawnForm != .plate {
+            if !standsAChart, let fit = backing.fit, LampPresentationFrameBacking.Fit(rawValue: fit) != nil,
+               backing.drawnForm != .plate {
                 warn("backing.fit", "A backing's fit is a plate's; this frame's \(backing.drawnForm.rawValue) lies around "
                     + "its words whatever its fit. Make it a plate to fill the frame.")
             }
@@ -1594,9 +1699,11 @@ public enum LampPresentationDeckValidator {
                    drawn: "This frame's is drawn at \(Self.plain(backing.drawnRadius)) design units.")
             colour("backing.color", backing.color, unreadable: bad.contains("color"), what: "backing color",
                    otherwise: "Lamp chooses the backing's colour.")
-            number("backing.opacity", backing.opacity, unreadable: bad.contains("opacity"),
-                   range: LampPresentationFrameBacking.opacities, what: "backing opacity",
-                   drawn: "It is the least cover Lamp lays, never the most.")
+            if !standsAChart {
+                number("backing.opacity", backing.opacity, unreadable: bad.contains("opacity"),
+                       range: LampPresentationFrameBacking.opacities, what: "backing opacity",
+                       drawn: "It is the least cover Lamp lays, never the most.")
+            }
         }
 
         if frame.unreadable.contains("rule") {
