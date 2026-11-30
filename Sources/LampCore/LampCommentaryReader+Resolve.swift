@@ -209,7 +209,15 @@ extension LampCommentaryReader {
     /// not one is none. Every statement below selects `book`, `chapter`,
     /// `sv` and `ev`, front matter's last three NULL.
     private static func place(of row: Row) -> (book: Int, chapter: Int?, start: Int?, end: Int?)? {
-        func number(_ column: String) -> Int? { Int.fromDatabaseValue(row[column] as DatabaseValue) }
+        // Exact, not GRDB's `Int.fromDatabaseValue`, which truncates a REAL:
+        // 43002025.5 is no verse, and is nil here, not 43002025.
+        func number(_ column: String) -> Int? {
+            switch (row[column] as DatabaseValue).storage {
+            case .int64(let value): return Int(exactly: value)
+            case .double(let value): return Int(exactly: value)
+            default: return nil
+            }
+        }
         guard let book = number("book") else { return nil }
         return (book, number("chapter"), number("sv"), number("ev"))
     }

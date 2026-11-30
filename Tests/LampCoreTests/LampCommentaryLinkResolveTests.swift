@@ -332,6 +332,27 @@ extension LampApplicationLinkTests {
         }
     }
 
+    /// A passage that is not a whole verse is none: a REAL `ev` is not
+    /// truncated to the verse before it, and a whole REAL is that verse.
+    @Test func aFractionalPassageIsNone() throws {
+        let fixture = try Volumes.Fixture()
+        let queue = try fixture.database(try Volumes.richExample())
+        try queue.write { db in
+            try db.execute(sql: "UPDATE commentary_units SET ev = 43002025.5 WHERE sv = 43001001 AND ev = 43002025")
+            try db.execute(sql: "UPDATE commentary_units SET sv = CAST(43002001 AS REAL), ev = 43002011.5 WHERE sv = 43002001 AND ev = 43002011")
+        }
+        try queue.read { (db: Database) throws in
+            guard case let .unit(prologue, sign?)? = try LampCommentaryReader.resolve(
+                .commentaryPassage(moduleID: Volumes.rich, reference: 43_001_001, endReference: nil, suffix: nil, unit: "prologue", anchor: "first-sign"), in: db
+            ) else {
+                Issue.record("no prologue")
+                return
+            }
+            #expect(prologue.startReference == 43_001_001 && prologue.endReference == nil, "\(prologue)")
+            #expect(sign.row.startReference == 43_002_001 && sign.row.endReference == nil, "\(sign.row)")
+        }
+    }
+
     /// A verse note before a pericope before a section on one passage, and
     /// a chapter's introduction after them all; a unit named opens itself
     /// whatever else is there.
