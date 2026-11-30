@@ -1711,10 +1711,12 @@ public actor LampLibrary {
 
     /// Each installed commentary's page of a chapter, as
     /// `LampCommentaryReader.page` reads it: its units, and the units above
-    /// them it lacks, for an outline.
+    /// them it lacks, for an outline. A nil `chapterNumber` reads each one's
+    /// units of the book filed under no whole chapter, and ignores
+    /// `includingEarlierPassages`.
     public func commentaryPages(
         bookNumber: Int,
-        chapterNumber: Int,
+        chapterNumber: Int?,
         reference: Int? = nil,
         moduleIDs: Set<String>? = nil,
         includingEarlierPassages: Bool = false

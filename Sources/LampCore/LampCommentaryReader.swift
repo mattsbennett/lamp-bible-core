@@ -82,6 +82,39 @@ public enum LampCommentaryReader {
         String.fromDatabaseValue(row[column] as DatabaseValue)
     }
 
+    /// A stored number as a whole number, or nil for one that is not: a
+    /// fractional REAL, one out of range, text, a BLOB or NULL. Exact, not
+    /// GRDB's `Int`, which truncates a REAL and stops the app on text: 2.0
+    /// is 2, and 43002025.5 is no verse. The page and the link resolver
+    /// read a chapter by it, so a link's row is on the page it names.
+    static func wholeNumber(_ row: Row, _ column: String) -> Int? {
+        switch (row[column] as DatabaseValue).storage {
+        case .int64(let value): return Int(exactly: value)
+        case .double(let value): return Int(exactly: value)
+        default: return nil
+        }
+    }
+
+    /// True in SQL where `column` holds a number `wholeNumber` reads, so a
+    /// statement filters and compares by the values the page reads. SQLite's
+    /// `CAST` of a REAL beyond an integer's range gives the nearest, which
+    /// the REAL is not equal to, so it is no whole number here as it is to
+    /// `Int(exactly:)`.
+    static func isWhole(_ column: String) -> String {
+        "(typeof(\(column)) = 'integer' OR (typeof(\(column)) = 'real' AND \(column) = CAST(\(column) AS INTEGER)))"
+    }
+
+    /// `column` where it holds a whole number, and NULL where `wholeNumber`
+    /// reads none: SQLite orders text and BLOBs above every number, so a
+    /// text end compared as stored ran a passage to the end of the book.
+    static func whole(_ column: String) -> String {
+        "CASE WHEN \(isWhole(column)) THEN \(column) END"
+    }
+
+    /// The rows whose chapter `wholeNumber` reads as none, NULL among them:
+    /// a page with no chapter holds them, as a link to one opens there.
+    static let unfiledChapter = "NOT \(isWhole("u.chapter"))"
+
     /// The units of `module` filed in a chapter, and the units above them it
     /// lacks.
     ///
@@ -89,12 +122,20 @@ public enum LampCommentaryReader {
     /// `includingEarlierPassages`, the units of a passage that starts in an
     /// earlier chapter and runs into this one are read too, as Mark 8:34–9:1
     /// is for Mark 9. With `reference`, only the units covering that verse,
-    /// and each chapter's introduction (level 0).
+    /// and each chapter's introduction (level 0). A nil `chapterNumber` reads
+    /// the book's units filed under no whole chapter, as a link may open one
+    /// (`LinkedRow`), and ignores `includingEarlierPassages`.
+    ///
+    /// Every stored number is read exactly (`wholeNumber`), as the resolver
+    /// reads it. A row whose book, `sv`, level or `order_index` is no whole
+    /// number is passed over, as the resolver gives a row without a whole
+    /// book no place; an `ev` that is not whole is none, and the passage
+    /// ends where it starts.
     public static func page(
         in db: Database,
         module: Module,
         bookNumber: Int,
-        chapterNumber: Int,
+        chapterNumber: Int?,
         reference: Int? = nil,
         includingEarlierPassages: Bool = false
     ) throws -> LampCommentaryPage {
@@ -104,11 +145,23 @@ public enum LampCommentaryReader {
         let scoped = columns.contains("module_id")
         let hasParent = columns.contains("parent_id")
 
-        var condition = "u.book = ? AND u.chapter = ?"
-        var arguments: StatementArguments = [bookNumber, chapterNumber]
-        if includingEarlierPassages {
-            condition = "u.book = ? AND (u.chapter = ? OR (u.chapter < ? AND COALESCE(u.ev, u.sv) >= ?))"
-            arguments += [chapterNumber, bookNumber * 1_000_000 + chapterNumber * 1_000]
+        let end = "COALESCE(\(whole("u.ev")), u.sv)"
+        var condition = "u.book = ? AND \(unfiledChapter)"
+        var arguments: StatementArguments = [bookNumber]
+        if let chapterNumber {
+            // Only a whole chapter is on a numbered page, a whole REAL among
+            // them, as SQLite compares 2.0 = 2 as numbers. A file whose
+            // chapter column is TEXT stores every chapter as text, which the
+            // resolver reads as none, so it has only the page of no chapter:
+            // every volume Lamp compiles declares the column INTEGER.
+            condition = "u.book = ? AND \(isWhole("u.chapter")) AND u.chapter = ?"
+            arguments += [chapterNumber]
+            if includingEarlierPassages {
+                condition = """
+                    u.book = ? AND \(isWhole("u.chapter")) AND (u.chapter = ? OR (u.chapter < ? AND \(end) >= ?))
+                    """
+                arguments += [chapterNumber, bookNumber * 1_000_000 + chapterNumber * 1_000]
+            }
         }
         if scoped {
             condition = "u.module_id = ? AND " + condition
@@ -117,7 +170,7 @@ public enum LampCommentaryReader {
             arguments = moduleFirst
         }
         if let reference {
-            condition += " AND ((u.sv <= ? AND COALESCE(u.ev, u.sv) >= ?) OR u.level = 0)"
+            condition += " AND ((u.sv <= ? AND \(end) >= ?) OR u.level = 0)"
             arguments += [reference, reference]
         }
         func optional(_ name: String) -> String {
@@ -132,11 +185,18 @@ public enum LampCommentaryReader {
             WHERE \(condition)
             ORDER BY u.order_index, u.sv, u.level
             """, arguments: arguments)
+        let placed = rows.compactMap { row -> (row: Row, book: Int, start: Int, level: Int, order: Int)? in
+            guard let book = wholeNumber(row, "book"), let start = wholeNumber(row, "sv"),
+                  let level = wholeNumber(row, "level"), let order = wholeNumber(row, "order_index")
+            else { return nil }
+            return (row, book, start, level, order)
+        }
         let parents = hasParent
-            ? try parents(among: rows.map { $0["id"] as String }, in: db, module: module, scoped: scoped)
+            ? try parents(among: placed.map { $0.row["id"] as String }, in: db, module: module, scoped: scoped)
             : []
 
-        let units = rows.map { row in
+        let units = placed.map { place in
+            let row = place.row
             let introductionJSON = text(row, "introduction_json")
             let translationJSON = text(row, "translation_json")
             let commentaryJSON = text(row, "commentary_json")
@@ -148,19 +208,19 @@ public enum LampCommentaryReader {
                 moduleID: module.id,
                 moduleName: module.name,
                 seriesAbbreviation: module.abbreviation,
-                bookNumber: row["book"],
-                chapterNumber: row["chapter"],
-                startReference: row["sv"],
-                endReference: row["ev"],
+                bookNumber: place.book,
+                chapterNumber: wholeNumber(row, "chapter"),
+                startReference: place.start,
+                endReference: wholeNumber(row, "ev"),
                 unitType: row["unit_type"],
-                level: row["level"],
+                level: place.level,
                 parentID: row["parent_id"],
                 title: row["title"],
                 introduction: LampModuleText.plainText(fromJSONString: introductionJSON, decodingEncodedSpans: true),
                 translation: LampModuleText.plainText(fromJSONString: translationJSON, decodingEncodedSpans: true),
                 commentary: LampModuleText.plainText(fromJSONString: commentaryJSON, decodingEncodedSpans: true),
                 footnotes: LampModuleText.plainText(fromJSONString: footnotesJSON, decodingEncodedSpans: true),
-                orderIndex: row["order_index"],
+                orderIndex: place.order,
                 hasChildren: parents.contains(LampExactID(row["id"])),
                 suffix: row["suffix"],
                 declaredID: row["declared_id"],
@@ -252,10 +312,16 @@ public enum LampCommentaryReader {
                     SELECT id, book, parent_id, title, level, order_index
                     FROM commentary_units
                     WHERE \(condition)
-                    """, arguments: arguments).map { row in
-                    LampCommentaryAncestor(
-                        unitID: row["id"], moduleID: module.id, bookNumber: row["book"], parentID: row["parent_id"],
-                        title: row["title"], level: row["level"], orderIndex: row["order_index"]
+                    """, arguments: arguments).compactMap { row in
+                    // Read as the page's units are: one whose book, level or
+                    // order is no whole number is passed over, and its
+                    // chain ends there.
+                    guard let book = wholeNumber(row, "book"), let level = wholeNumber(row, "level"),
+                          let order = wholeNumber(row, "order_index")
+                    else { return nil }
+                    return LampCommentaryAncestor(
+                        unitID: row["id"], moduleID: module.id, bookNumber: book, parentID: row["parent_id"],
+                        title: row["title"], level: level, orderIndex: order
                     )
                 }
             }
