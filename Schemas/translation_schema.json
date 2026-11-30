@@ -117,7 +117,13 @@
       "properties": {
         "text": { "type": "string", "description": "Heading text" },
         "beforeVerse": { "type": "integer", "description": "Verse number this heading appears before" },
-        "level": { "type": "integer", "description": "Heading level (1=major, 2=minor)", "default": 1 }
+        "level": { "type": "integer", "description": "Heading level (1=major, 2=minor)", "default": 1 },
+        "kind": {
+          "type": "string",
+          "description": "What the heading is: section (a translators' section heading, and the default), division (a major division, such as a book of the Psalms), superscription (a psalm's title, only where the source gives titles as headings; one given as verse text stays verse 0), acrostic (an acrostic letter), speaker (who speaks), or note (an editors' textual note). A kind a reader does not know is drawn as a section.",
+          "examples": ["section", "division", "superscription", "acrostic", "speaker", "note"],
+          "default": "section"
+        }
       },
       "required": ["text", "beforeVerse"]
     },

@@ -87,13 +87,17 @@ extension LampModuleCompiler {
                         let headingPath = "\(chapterPath)/headings/\(headingIndex)"
                         let heading = try JSONSupport.requiredObject(headingValue, path: headingPath)
                         try db.execute(
-                            sql: "INSERT INTO headings (book, chapter, before_verse, level, text) VALUES (?, ?, ?, ?, ?)",
+                            sql: "INSERT INTO headings (book, chapter, before_verse, level, text, kind) VALUES (?, ?, ?, ?, ?, ?)",
                             arguments: [
                                 bookNumber,
                                 chapterNumber,
                                 try JSONSupport.requiredInteger(heading["beforeVerse"], path: "\(headingPath)/beforeVerse"),
                                 JSONSupport.integer(heading["level"]) ?? 1,
                                 try JSONSupport.requiredString(heading["text"], path: "\(headingPath)/text"),
+                                // NULL for a section, so a module of sections
+                                // alone writes the rows it always has. A kind
+                                // that is no string the inspection refused.
+                                LampHeadingKind.storedValue(JSONSupport.string(heading["kind"])),
                             ]
                         )
                         headingCount += 1
@@ -213,7 +217,8 @@ extension LampModuleCompiler {
                 chapter INTEGER NOT NULL,
                 before_verse INTEGER NOT NULL,
                 level INTEGER NOT NULL DEFAULT 1,
-                text TEXT NOT NULL
+                text TEXT NOT NULL,
+                kind TEXT
             )
             """)
         try db.execute(sql: "CREATE INDEX idx_headings_chapter ON headings(book, chapter)")

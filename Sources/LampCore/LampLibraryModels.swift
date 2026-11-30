@@ -174,14 +174,24 @@ public struct LampVersePoetry: Equatable, Sendable {
 public struct LampHeading: Identifiable, Equatable, Sendable {
     public let id: Int
     public let beforeVerse: Int
+    /// Still what orders headings before one verse, whatever their kinds.
     public let level: Int
     public let text: String
+    /// The kind as stored, kept as written: a kind a later Lamp adds is
+    /// here though `kind` reads it as a section. Nil for a section, and in
+    /// a translation written before kinds.
+    public let rawKind: String?
 
-    public init(id: Int, beforeVerse: Int, level: Int, text: String) {
+    /// What the heading is. None, and a kind this build does not know, read
+    /// as a section.
+    public var kind: LampHeadingKind { LampHeadingKind(stored: rawKind) }
+
+    public init(id: Int, beforeVerse: Int, level: Int, text: String, rawKind: String? = nil) {
         self.id = id
         self.beforeVerse = beforeVerse
         self.level = level
         self.text = text
+        self.rawKind = rawKind
     }
 }
 

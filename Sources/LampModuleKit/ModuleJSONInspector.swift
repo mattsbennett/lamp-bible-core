@@ -845,7 +845,13 @@ public struct ModuleJSONInspector: Sendable {
                   let chapters = array(book["chapters"]) else { continue }
 
             for (chapterIndex, value) in chapters.enumerated() {
-                guard let chapter = object(value), let chapterNumber = integer(chapter["chapter"]),
+                guard let chapter = object(value) else { continue }
+                validateHeadingKinds(
+                    chapter["headings"],
+                    path: "/books/\(bookIndex)/chapters/\(chapterIndex)/headings",
+                    issues: &issues
+                )
+                guard let chapterNumber = integer(chapter["chapter"]),
                       let verses = array(chapter["verses"]) else { continue }
 
                 for (verseIndex, value) in verses.enumerated() {
@@ -860,6 +866,47 @@ public struct ModuleJSONInspector: Sendable {
                         ))
                     }
                 }
+            }
+        }
+    }
+
+    /// A heading's `kind`, where it gives one: a name that is no string is
+    /// refused, and one this build does not know is told and drawn as a
+    /// section (`LampHeadingKind`), so a module a later Lamp writes still
+    /// builds.
+    private func validateHeadingKinds(
+        _ headings: Any?,
+        path: String,
+        issues: inout [ModuleValidationIssue]
+    ) {
+        let known = LampHeadingKind.allCases.map(\.rawValue).joined(separator: ", ")
+        for (index, value) in (array(headings) ?? []).enumerated() {
+            guard let heading = object(value), let given = heading["kind"] else { continue }
+            let kindPath = "\(path)/\(index)/kind"
+            guard let kind = string(given) else {
+                issues.append(.init(
+                    severity: .error,
+                    path: kindPath,
+                    message: "Expected a heading kind as a string: one of \(known)."
+                ))
+                continue
+            }
+            // SQLite's text binding stops at a NUL, so "speaker\u{0}x" would
+            // be stored as `speaker` and read as one. Found by Codex.
+            if kind.unicodeScalars.contains("\u{0}") {
+                issues.append(.init(
+                    severity: .error,
+                    path: kindPath,
+                    message: "A heading kind holds no NUL character."
+                ))
+                continue
+            }
+            if LampHeadingKind(rawValue: kind) == nil {
+                issues.append(.init(
+                    severity: .warning,
+                    path: kindPath,
+                    message: "‘\(kind)’ is not a heading kind this build knows (\(known)); it is drawn as a section."
+                ))
             }
         }
     }

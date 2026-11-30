@@ -60,7 +60,7 @@ Module (one file per translation)
             └── Chapter
                 ├── chapter         # Chapter number
                 ├── headings[]      # Section headings
-                │   └── { text, beforeVerse, level }
+                │   └── { text, beforeVerse, level, kind? }
                 └── verses[]
                     └── Verse
                         ├── v           # Verse number
@@ -122,12 +122,27 @@ Headings are stored separately from verse text and reference which verse they pr
 {
   "chapter": 1,
   "headings": [
-    { "text": "Psalms 1–41", "beforeVerse": 1, "level": 1 },
+    { "text": "Psalms 1–41", "beforeVerse": 1, "level": 1, "kind": "division" },
     { "text": "The Two Paths", "beforeVerse": 1, "level": 2 }
   ],
   "verses": [...]
 }
 ```
+
+A heading's `kind` says what it is; without one it is a section. `level` still orders the headings before one verse.
+
+| Kind | What it is |
+|------|------------|
+| `section` | A translators' section heading. The default. |
+| `division` | A major division of a book, such as a book of the Psalms. |
+| `superscription` | A psalm's title, only where the source gives titles as headings. A title given as verse text stays verse 0. |
+| `acrostic` | An acrostic letter, as over each stanza of Psalm 119. |
+| `speaker` | Who speaks, as in the Song of Songs. |
+| `note` | An editors' textual note set as a heading. |
+
+- A `kind` that is not a string is an error. One a reader does not know is a warning, and it is drawn as a section.
+- Compiled, it is `headings.kind`, NULL for a section, so a translation of sections alone writes the rows it did before kinds. A translation compiled before kinds has no such column, and every heading in it is a section.
+- Core reads it as `LampHeading.kind`, a `LampHeadingKind`, and keeps the stored name as `rawKind`.
 
 ### Translation ID Conventions
 

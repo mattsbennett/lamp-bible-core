@@ -632,8 +632,12 @@ public actor LampLibrary {
                     ORDER BY verse
                     """, arguments: [bookNumber, chapterNumber]).map(makeVerse)
                 if tables.contains("headings") {
+                    // A heading's kind from the translation track's step 4;
+                    // a translation written before it has none.
+                    let kind = try columnNames(in: db, table: "headings").contains("kind")
+                        ? "kind" : "NULL AS kind"
                     headings = try Row.fetchAll(db, sql: """
-                        SELECT id, before_verse, level, text
+                        SELECT id, before_verse, level, text, \(kind)
                         FROM headings
                         WHERE book = ? AND chapter = ?
                         ORDER BY before_verse, level, id
@@ -667,8 +671,10 @@ public actor LampLibrary {
                     ORDER BY verse
                     """, arguments: [moduleID, bookNumber, chapterNumber]).map(makeVerse)
                 if tables.contains("translation_headings") {
+                    let kind = try columnNames(in: db, table: "translation_headings").contains("kind")
+                        ? "kind" : "NULL AS kind"
                     headings = try Row.fetchAll(db, sql: """
-                        SELECT id, before_verse, level, text
+                        SELECT id, before_verse, level, text, \(kind)
                         FROM translation_headings
                         WHERE translation_id = ? AND book = ? AND chapter = ?
                         ORDER BY before_verse, level, id
@@ -7056,8 +7062,17 @@ public actor LampLibrary {
             id: row["id"],
             beforeVerse: row["before_verse"],
             level: row["level"],
-            text: row["text"]
+            text: row["text"],
+            rawKind: Self.storedHeadingKind(row["kind"])
         )
+    }
+
+    /// A heading's kind only where it is stored as text. Anything else,
+    /// a BLOB of UTF-8 among them, is none, and so a section: a typed
+    /// `String?` read traps on an integer and decodes a BLOB. Found by Codex.
+    static func storedHeadingKind(_ value: DatabaseValue) -> String? {
+        if case .string(let text) = value.storage { return text }
+        return nil
     }
 
     /// A dictionary entry's senses from its `senses_json`. Static, so a

@@ -216,7 +216,12 @@ public enum LampModuleCompiledSchema {
             ),
             LampModuleTableShape(
                 table: "headings",
-                columns: ["id", "book", "chapter", "before_verse", "level", "text"]
+                columns: ["id", "book", "chapter", "before_verse", "level", "text", "kind"],
+                // What a heading is (`LampHeadingKind`), from the translation
+                // track's step 4. NULL is a section, and every heading
+                // written before it is one.
+                mayBeAbsent: ["kind"],
+                mayBeNull: ["kind"]
             ),
         ]
 
