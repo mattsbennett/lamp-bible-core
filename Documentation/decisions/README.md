@@ -82,3 +82,8 @@ was replying in the writing.
 core's index read a figure by its parts (core 1820e7a).
 0086 (a writing chat can be sent with full access) is an owner request of
 2026-11-29, planned by Fable and revised twice after review; native steering, its release 2, follows in its own record.
+0091 to 0093 come out of the writing tabs pass of 2026-11-29 (taken as 0087
+to 0089, which origin had begun to fill)
+(`../WritingTabsPlan.md`): conflicts answered where the file is, a closed
+tab still watched with ⌘W closing the tab in front, and a writer's delete to
+the Trash.
