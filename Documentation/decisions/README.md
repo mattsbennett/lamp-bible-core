@@ -70,7 +70,9 @@ moment as the slides record and was renumbered 0063.
 commentary 2.3, 0068 its step 5, a book figure's stored content, 0073
 its step 6a, a writing import's links, 0074 its step 6, core's commentary
 reader, 0079 the Mac book reader of its
-step 6 (M1), and 0082 the Mac commentary pane's rows (M2's first part).
+step 6 (M1), 0082 the Mac commentary pane's rows (M2's first part), and
+0090 its translation track (a translation's offsets count code points, and
+its verses carry lines, heading kinds and cross-references).
 0067 comes out of the writing page text hand-off plan of 2026-11-28
 (`../PageTextHandOffPlan.md`).
 0081 (a scratch copy sits in a folder made for it) is a sync fix of
