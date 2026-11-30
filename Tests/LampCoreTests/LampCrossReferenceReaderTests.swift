@@ -181,7 +181,9 @@ struct LampCrossReferenceReaderTests {
     /// A value the reader cannot read is no cross-references, never a trap:
     /// what is not a JSON list, an entry whose offset is not a whole number
     /// in the text, a passage that is not a verse or ends before it starts,
-    /// and an entry left with nothing to show.
+    /// and an entry left with nothing to show. A whole number is one
+    /// exactly: 1.000000000000000001, which Foundation keeps as a decimal,
+    /// is not 1. Found by Codex.
     @Test func aMalformedValueIsNoCrossReferences() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
@@ -265,6 +267,8 @@ struct LampCrossReferenceReaderTests {
                   {"offset": -1, "refs": [{"sv": 1001001}]},
                   {"offset": 16, "refs": [{"sv": 1001001}]},
                   {"offset": 1.5, "refs": [{"sv": 1001001}]},
+                  {"offset": 1.000000000000000001, "label": "w", "refs": [{"sv": 43001004}]},
+                  {"offset": 15, "label": "v", "refs": [{"sv": 43001004.000000000000000001}]},
                   {"offset": true, "refs": [{"sv": 1001001}]},
                   {"offset": "3", "refs": [{"sv": 1001001}]},
                   {"refs": [{"sv": 1001001}]},

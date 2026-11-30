@@ -27,13 +27,32 @@ public enum LampVerseCrossReferences {
     }
 
     /// A whole number as JSON writes one, not a fraction or a Boolean,
-    /// which Foundation would read as a number.
+    /// which Foundation would read as a number; judged exactly, in an `Int`.
+    ///
+    /// A decimal Foundation keeps exactly (`NSDecimalNumber`, as
+    /// `JSONSerialization` reads 1.000000000000000001) is whole only where
+    /// its exact value is: compared as the Double nearest it, it was read as
+    /// 1. A double is whole where it is integral and fits. Found by Codex.
+    /// The one rule for a translation's cross-references and notes, read by
+    /// the inspection and core's reader alike.
     public static func wholeNumber(_ value: Any?) -> Int? {
-        guard let number = value as? NSNumber,
-              CFGetTypeID(number) != CFBooleanGetTypeID(),
-              let whole = value as? Int,
-              number.doubleValue == Double(whole) else { return nil }
-        return whole
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        if let decimal = number as? NSDecimalNumber {
+            var exact = decimal.decimalValue
+            guard !exact.isNaN else { return nil }
+            var rounded = Decimal()
+            NSDecimalRound(&rounded, &exact, 0, .plain)
+            guard rounded == exact else { return nil }
+            // Through its digits, so one past an Int is none rather than
+            // wrapped.
+            return Int(NSDecimalNumber(decimal: rounded).stringValue)
+        }
+        if CFNumberIsFloatType(number) {
+            let double = number.doubleValue
+            guard double.isFinite, double.rounded() == double else { return nil }
+            return Int(exactly: double)
+        }
+        return Int(exactly: number)
     }
 
     /// The code-point offsets into `text` that fall between two Characters,

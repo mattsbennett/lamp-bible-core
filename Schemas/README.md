@@ -234,6 +234,47 @@ A verse's `crossReferences` are the cross-references printed in it, in the order
 - Compiled, they are `verses.cross_references_json`, NULL for a verse with none, so a translation without them writes the rows it did before. A translation compiled before them has no such column, and reads as having none. Search indexes the verse's text alone, never a cross-reference.
 - Core says whether a verse has any as `LampVerse.hasCrossReferences`, and reads them as `LampVerseCrossReference`: for one verse in `verseStudyData`, and for a chapter, with its footnotes, in `chapterApparatus`. Each passage is a `LampTranslationPassage` carrying the translation's id, whose `link` opens it in that translation unmapped.
 
+### Footnotes
+
+A footnote's `content` is a string of plain words, or its words with annotations, in the inline set a book's and a commentary's text share:
+
+```json
+{
+  "id": "f1",
+  "type": "translation",
+  "content": {
+    "text": "Or the LORD; see Gen. 1:1 and the introduction",
+    "annotations": [
+      { "type": "italic", "start": 0, "end": 2 },
+      { "type": "smallcaps", "start": 8, "end": 11 },
+      { "type": "scripture", "start": 17, "end": 25, "data": { "sv": 1001001 } },
+      { "type": "link", "start": 34, "end": 46, "data": { "target": { "kind": "book", "module": "STUDY", "section": "intro" } } }
+    ]
+  }
+}
+```
+
+| Type | What it is | `data` |
+|------|------------|--------|
+| `italic`, `bold` | Emphasis, as printed | - |
+| `smallcaps` | Small capitals over the capitals as written, "ORD" in "LORD" | - |
+| `scripture` | A passage, in the translation's own numbering, which a reader opens in this translation unmapped | `{ sv, ev? }` |
+| `link` | A place in another installed module | `{ target }` |
+
+- `start` and `end` are code points into the note's own `text`, `end` exclusive. Annotations may come in any order and overlap. A span starting or ending inside a character is drawn over the whole character.
+- A link's `target` is a `linkTarget`, as a book's is, but a translation holds no place a link can name, so `kind` and `module` are always given: a commentary's passage (`sv`) or front matter (`book`, `section`), or a book's section (`section`, `anchor?`). Where that module is not installed, the words are drawn plain.
+
+One rule holds a note to what was built before:
+
+- **Refuse only what can't be read.** The inspector refuses a note only where an older phone can't decode it, which costs it every note on the verse, or where its words hold a NUL: a note that is not an object; an `id` that is not a string; a `type` that is neither a string nor null; `content` missing, or not a string, an object holding its words as a string in `text`, or a non-empty list of such objects; `footnote_refs` neither null nor a list of `{ id, offset }`, each `id` a string and each `offset` a number the phone reads as whole. Everything else that built before builds, with a warning where it is doubtful: a note whose words are a string in `text`, with no `content`, which the compiler stores as its `content`, so every reader reads it (given both, `content` is the words and `text` is left as written); a note given as a list (read as one text, without styles); markers, which no reader draws, since a note cites no note; annotations that are not a list, or of a type a note does not draw (a reader passes over them); a drawn span not of whole numbers from 0, past the text, at or before its start, or starting or ending inside a character (drawn over the whole character); a passage whose `sv` or `ev` is not a verse reference in a book from 1 to 66 with a chapter, or an `ev` before its `sv`; and a link with no target naming its module by `kind` and `module`, or one that names no place a reader opens (`LampBookTextResolver.usableTarget`).
+- **The schema follows the inspector.** What builds validates, and what is refused does not. Inside `annotations`, which readers pass over one at a time, the schema states the well-formed shape (for the five drawn types, offsets from 0 and their data) and the inspector warns of others. A type no reader draws keeps the looseness it always had. One number is beyond a schema: a marker offset such as 1.000000000000000001, which the phone reads as 1, builds and does not validate.
+- **The resolver enforces what is drawn.** Only the five types are drawn, each with its own data, and a note's markers never are, however its text was decoded (`LampTranslationNoteText.resolve`, `LampVerseFootnote`).
+
+Stored and read:
+
+- Compiled, a verse's notes are `verses.footnotes_json`, stored whole: a note given as a string is stored as it always was.
+- Core reads a note as `LampVerseFootnote`: `content` its plain words, as a reader that draws no styles always showed them, and `annotatedContent` the annotated text, which `resolvedContent` resolves by the resolver a book's text is drawn by (`LampTranslationNoteText`).
+
 ### Translation ID Conventions
 
 - A translation's ID is its plain abbreviation, whether or not it carries Strong's numbers: `KJV`, `BSB`, `ESV`, `NIV`.

@@ -859,6 +859,9 @@ public struct ModuleJSONInspector: Sendable {
                     Self.refuseNulInVerseText(object(value), path: versePath, issues: &issues)
                     Self.warnAboutVerseLines(object(value), path: versePath, issues: &issues)
                     guard let verse = object(value) else { continue }
+                    for (noteIndex, note) in (array(verse["footnotes"]) ?? []).enumerated() {
+                        validateNote(note, path: "\(versePath)/footnotes/\(noteIndex)", issues: &issues)
+                    }
                     if let crossReferences = verse["crossReferences"] {
                         validateCrossReferences(
                             crossReferences,
@@ -1021,34 +1024,276 @@ public struct ModuleJSONInspector: Sendable {
 
     /// One of a cross-reference's `refs`: `sv`, and `ev` where given, each
     /// a verse reference (`LampVerseCrossReferences.isVerseReference`), the
-    /// end not before the start.
+    /// end not before the start. Told at `severity`: a note's passage, which
+    /// a reader passes over, is a warning.
     private func validateCrossReferenceTarget(
         _ value: Any,
         path: String,
+        severity: ModuleValidationSeverity = .error,
         issues: inout [ModuleValidationIssue]
     ) {
         let expected = "Expected a BBCCCVVV verse reference, in a book from 1 to 66, with a chapter."
         guard let target = object(value) else {
-            issues.append(.init(severity: .error, path: path, message: "Expected an object with an sv verse reference."))
+            issues.append(.init(severity: severity, path: path, message: "Expected an object with an sv verse reference."))
             return
         }
         guard let start = LampVerseCrossReferences.wholeNumber(target["sv"]),
               LampVerseCrossReferences.isVerseReference(start) else {
-            issues.append(.init(severity: .error, path: "\(path)/sv", message: expected))
+            issues.append(.init(severity: severity, path: "\(path)/sv", message: expected))
             return
         }
         guard let given = target["ev"] else { return }
         guard let end = LampVerseCrossReferences.wholeNumber(given),
               LampVerseCrossReferences.isVerseReference(end) else {
-            issues.append(.init(severity: .error, path: "\(path)/ev", message: expected))
+            issues.append(.init(severity: severity, path: "\(path)/ev", message: expected))
             return
         }
         if end < start {
             issues.append(.init(
-                severity: .error,
+                severity: severity,
                 path: "\(path)/ev",
                 message: "End reference \(end) precedes start reference \(start)."
             ))
+        }
+    }
+
+    /// A translation footnote (`LampTranslationNoteText`), by one rule:
+    /// refuse only what cannot be read. A note is refused where today's
+    /// phone cannot decode it — its `VerseFootnote` list decodes whole or
+    /// not at all, so such a note costs it every note on the verse — or
+    /// where its words hold a NUL. Everything else a note was built with
+    /// before still builds, told where it is doubtful. Found by Codex, over
+    /// two reviews.
+    ///
+    /// Refused, as the phone's decoding refuses it
+    /// (`TranslationNoteTextTests`, held to a model of it): a note that is
+    /// not an object; an `id` that is not a string; a `type` that is neither
+    /// a string nor null; `content` missing, or not a string, an object
+    /// holding its words as a string in `text`, or a non-empty list of such
+    /// objects; and `footnote_refs` neither null nor a list of objects each
+    /// with a string `id` and an offset the phone reads as whole.
+    ///
+    /// Told: a note whose words are a string in `text`, with no `content`,
+    /// which the compiler stores as its content; a note given as a list,
+    /// read as one text without styles;
+    /// markers, which no reader draws; and, of the annotations, all of which
+    /// a reader passes over or draws as it can: annotations that are not a
+    /// list, an annotation that is not an object or whose type is not one
+    /// a note draws; a span not of whole numbers from 0, past the text, at
+    /// or before its start, or starting or ending inside a Character
+    /// (drawn over the whole Character); a passage that is not `{ sv, ev? }`
+    /// verse references in order; and a link with no target naming a
+    /// module by `kind` and `module`, or one the resolver will not follow
+    /// (`LampBookTextResolver.usableTarget`). Annotations may come in any
+    /// order, and overlap, as a book's may.
+    private func validateNote(_ value: Any, path: String, issues: inout [ModuleValidationIssue]) {
+        guard let note = object(value) else {
+            issues.append(.init(severity: .error, path: path, message: "Expected a note object: { id, content }."))
+            return
+        }
+        if string(note["id"]) == nil {
+            issues.append(.init(severity: .error, path: "\(path)/id", message: "Expected the note's id as a string."))
+        }
+        if let kind = note["type"], !(kind is NSNull), string(kind) == nil {
+            issues.append(.init(severity: .error, path: "\(path)/type", message: "Expected the note's type as a string."))
+        }
+        var contentPath = "\(path)/content"
+        var given = note["content"]
+        // Words given as `text`, with no `content`: stored as its content
+        // (`LampTranslationNoteText.storedNotes`), which every reader reads.
+        if given == nil, let words = string(note["text"]) {
+            contentPath = "\(path)/text"
+            issues.append(.init(
+                severity: .warning,
+                path: contentPath,
+                message: "A note's words are its content: these are stored as content, which every reader reads."
+            ))
+            given = words
+        }
+        guard let content = given, !(content is NSNull) else {
+            issues.append(.init(
+                severity: .error,
+                path: contentPath,
+                message: "Expected the note's words: a string, or an object holding them as a string in text."
+            ))
+            return
+        }
+        if let words = string(content) {
+            refuseNul(in: words, path: contentPath, issues: &issues)
+        } else if let parts = array(content) {
+            guard !parts.isEmpty else {
+                issues.append(.init(severity: .error, path: contentPath, message: "Expected the note's words, not an empty list."))
+                return
+            }
+            var readable = true
+            for (index, part) in parts.enumerated() {
+                readable = readableNoteText(part, path: "\(contentPath)/\(index)", issues: &issues) != nil && readable
+            }
+            if readable {
+                issues.append(.init(
+                    severity: .warning,
+                    path: contentPath,
+                    message: "A note given as a list is read as one text, its parts a blank line apart, and drawn without styles; give it as one text."
+                ))
+            }
+        } else if let read = readableNoteText(content, path: contentPath, issues: &issues) {
+            warnAboutNoteAnnotations(read.note["annotations"], text: read.text, path: contentPath, issues: &issues)
+        }
+    }
+
+    /// A note's words as an object, where the phone's `AnnotatedText` can
+    /// decode it: its words a string in `text`, and `footnote_refs` null or
+    /// a list of `{ id: String, offset: whole number }`. Refuses what it
+    /// cannot, and a NUL in the words; tells of markers, which no reader
+    /// draws, since a note cites no note.
+    private func readableNoteText(
+        _ value: Any, path: String, issues: inout [ModuleValidationIssue]
+    ) -> (note: [String: Any], text: String)? {
+        guard let note = object(value), let text = string(note["text"]) else {
+            issues.append(.init(
+                severity: .error,
+                path: object(value).map { $0["text"] == nil ? path : "\(path)/text" } ?? path,
+                message: "Expected the note's words: a string, or an object holding them as a string in text."
+            ))
+            return nil
+        }
+        refuseNul(in: text, path: "\(path)/text", issues: &issues)
+        var readable = true
+        if let given = note["footnote_refs"], !(given is NSNull) {
+            let markersPath = "\(path)/footnote_refs"
+            if let markers = array(given) {
+                for (index, value) in markers.enumerated() {
+                    let markerPath = "\(markersPath)/\(index)"
+                    guard let marker = object(value) else {
+                        issues.append(.init(severity: .error, path: markerPath, message: "Expected a marker object: { id, offset }."))
+                        readable = false
+                        continue
+                    }
+                    if string(marker["id"]) == nil {
+                        issues.append(.init(severity: .error, path: "\(markerPath)/id", message: "Expected the id of a note as a string."))
+                        readable = false
+                    }
+                    if !Self.phoneReadsAnInteger(marker["offset"]) {
+                        issues.append(.init(severity: .error, path: "\(markerPath)/offset", message: "Expected a whole-number offset."))
+                        readable = false
+                    }
+                }
+                if readable, !markers.isEmpty {
+                    issues.append(.init(
+                        severity: .warning,
+                        path: markersPath,
+                        message: "A note cites no note, so no reader draws these markers."
+                    ))
+                }
+            } else {
+                issues.append(.init(severity: .error, path: markersPath, message: "Expected an array of { id, offset } markers, or none."))
+                readable = false
+            }
+        }
+        return readable ? (note, text) : nil
+    }
+
+    /// Whether the phone's `JSONDecoder` reads `value` as an `Int`, as it
+    /// reads a marker's `offset`: a number, not a Boolean, whose value as a
+    /// Double is whole and fits. Looser than `wholeNumber`, which the
+    /// offsets a reader draws by keep to: the phone reads
+    /// 1.000000000000000001 as 1, and a marker no reader draws is refused
+    /// only where the phone cannot decode it (`TranslationNoteTextTests`).
+    static func phoneReadsAnInteger(_ value: Any?) -> Bool {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return false }
+        if LampVerseCrossReferences.wholeNumber(number) != nil { return true }
+        let double = number.doubleValue
+        return double.isFinite && double.rounded() == double && Int(exactly: double) != nil
+    }
+
+    private func refuseNul(in text: String, path: String, issues: inout [ModuleValidationIssue]) {
+        guard text.unicodeScalars.contains("\u{0}") else { return }
+        issues.append(.init(severity: .error, path: path, message: "A note's text holds no NUL character."))
+    }
+
+    /// The annotations of a note's text, each told of where a reader passes
+    /// over it or draws it otherwise than written; none refused, since a
+    /// reader of any age reads past each (`validateNote`).
+    private func warnAboutNoteAnnotations(
+        _ given: Any?, text: String, path: String, issues: inout [ModuleValidationIssue]
+    ) {
+        guard let given, !(given is NSNull) else { return }
+        guard let annotations = array(given) else {
+            issues.append(.init(
+                severity: .warning,
+                path: "\(path)/annotations",
+                message: "Annotations that are not a list are passed over: the note is drawn without styles."
+            ))
+            return
+        }
+        let length = text.unicodeScalars.count
+        var boundaries: Set<Int>?
+        let known = LampTranslationNoteText.types.joined(separator: ", ")
+        func tell(_ path: String, _ message: String) {
+            issues.append(.init(severity: .warning, path: path, message: message))
+        }
+        for (index, value) in annotations.enumerated() {
+            let annotationPath = "\(path)/annotations/\(index)"
+            guard let annotation = object(value) else {
+                tell(annotationPath, "This is no annotation object, and is passed over.")
+                continue
+            }
+            guard let type = string(annotation["type"]), LampTranslationNoteText.types.contains(type) else {
+                let named = string(annotation["type"]).map { "‘\($0)’ is not" } ?? "This names no"
+                tell("\(annotationPath)/type", "\(named) type a note's text draws (\(known)); a reader passes over it.")
+                continue
+            }
+
+            var bounds: [Int] = []
+            for key in ["start", "end"] {
+                if let offset = LampVerseCrossReferences.wholeNumber(annotation[key]), offset >= 0 {
+                    bounds.append(offset)
+                } else {
+                    tell("\(annotationPath)/\(key)", "Expected a non-negative whole number, in code points into the note's text; the annotation is passed over.")
+                }
+            }
+            if bounds.count == 2 {
+                let (start, end) = (bounds[0], bounds[1])
+                if end > length {
+                    tell("\(annotationPath)/end", "End \(end) is past the end of the note's text, which is \(length) code points long; it is drawn to the end.")
+                } else if end <= start {
+                    tell(annotationPath, "This annotation ends at \(end), not after its start at \(start), so it covers no words.")
+                } else {
+                    let edges = boundaries ?? LampVerseCrossReferences.characterBoundaries(in: text)
+                    boundaries = edges
+                    if !edges.contains(start) || !edges.contains(end) {
+                        tell(annotationPath, "This annotation starts or ends inside a character; it is drawn over the whole character.")
+                    }
+                }
+            }
+
+            let data = annotation["data"]
+            switch type {
+            case "scripture":
+                validateCrossReferenceTarget(data ?? NSNull(), path: "\(annotationPath)/data", severity: .warning, issues: &issues)
+            case "link":
+                let targetPath = "\(annotationPath)/data/target"
+                guard let target = object(object(data)?["target"]) else {
+                    tell(targetPath, "Expected a link target: an object naming its module by kind and module. Its words are drawn plain.")
+                    continue
+                }
+                let missing = ["kind", "module"].filter { target[$0] == nil || target[$0] is NSNull }
+                if !missing.isEmpty {
+                    tell(targetPath, "A translation holds no place a link can name, so its link names a module by kind and module; this one gives no \(missing.joined(separator: " or ")), and its words are drawn plain.")
+                    continue
+                }
+                let followed = LampTranslationNoteText.target(from: target).flatMap {
+                    LampBookTextResolver.usableTarget(
+                        for: LampBookAnnotation(type: type, start: 0, end: 1, data: LampBookAnnotationData(target: $0)),
+                        containingKind: LampTranslationNoteText.containingKind
+                    )
+                }
+                if followed == nil {
+                    tell(targetPath, "This link names no place a reader can open: a commentary's passage or front matter, or a book's section, each in a module named by kind and module. Its words are drawn plain.")
+                }
+            default:
+                break
+            }
         }
     }
 

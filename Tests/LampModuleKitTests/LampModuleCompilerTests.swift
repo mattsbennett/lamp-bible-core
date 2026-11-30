@@ -48,6 +48,7 @@ struct LampModuleCompilerTests {
         )
 
         #expect(result.kind == .translation)
+        #expect(result.warnings.map(\.path) == ["/books/0/chapters/0/verses/0/footnotes/0/text"])
         #expect(result.tableCounts["verses"] == 1)
         #expect(result.compressedByteCount < result.uncompressedByteCount)
         #expect(result.sha256.count == 64)
@@ -56,13 +57,16 @@ struct LampModuleCompilerTests {
         try queue.read { db in
             let translationID = try String.fetchOne(db, sql: "SELECT id FROM translation_meta")
             let headingCount = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM headings")
-            let fetchedRow = try Row.fetchOne(db, sql: "SELECT ref, footnote_refs_json FROM verses")
+            let fetchedRow = try Row.fetchOne(db, sql: "SELECT ref, footnote_refs_json, footnotes_json FROM verses")
             let row = try #require(fetchedRow)
             #expect(translationID == "TEST")
             #expect(headingCount == 1)
             #expect(row["ref"] as Int == 1_001_001)
             let references: String? = row["footnote_refs_json"]
             #expect(references?.contains("\"id\":\"a\"") == true)
+            // A note's words given as `text` are stored as its content,
+            // which every reader reads, the phone included.
+            #expect(row["footnotes_json"] as String? == #"[{"content":"A note","id":"a"}]"#)
             let integrity = try String.fetchOne(db, sql: "PRAGMA quick_check")
             #expect(integrity == "ok")
         }

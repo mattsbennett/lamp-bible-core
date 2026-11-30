@@ -140,7 +140,7 @@ extension LampModuleCompiler {
                                 verseNumber,
                                 text,
                                 try JSONSupport.jsonString(annotations),
-                                try JSONSupport.jsonString(verse["footnotes"]),
+                                try JSONSupport.jsonString(LampTranslationNoteText.storedNotes(verse["footnotes"])),
                                 try JSONSupport.jsonString(footnoteReferences),
                                 JSONSupport.bool(verse["paragraph"]) == true ? 1 : 0,
                                 try JSONSupport.jsonString(verse["poetry"]),

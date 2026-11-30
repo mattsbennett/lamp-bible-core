@@ -495,12 +495,33 @@ public struct LampVerseAnnotation: Identifiable, Equatable, Sendable {
 public struct LampVerseFootnote: Identifiable, Equatable, Sendable {
     public let id: String
     public let kind: String?
+    /// The note's plain words, whichever way it is given: what a reader
+    /// that draws no styles shows, as it always has.
     public let content: String
+    /// A translation's note given as annotated text
+    /// (`LampTranslationNoteText`), its annotations those the note's text
+    /// draws; nil for a note given as a string. Its offsets count code
+    /// points into its own `text`, which `content` may have trimmed.
+    public let annotatedContent: LampBookAnnotatedText?
 
-    public init(id: String, kind: String? = nil, content: String) {
+    /// `annotatedContent` is kept as a note draws it
+    /// (`LampTranslationNoteText.narrowed`), however it was decoded: no
+    /// marker, and no type a note does not draw. Found by Codex.
+    public init(id: String, kind: String? = nil, content: String, annotatedContent: LampBookAnnotatedText? = nil) {
         self.id = id
         self.kind = kind
         self.content = content
+        self.annotatedContent = annotatedContent.map(LampTranslationNoteText.narrowed)
+    }
+
+    /// The note as both apps draw it: its annotated text resolved by the
+    /// resolver a book's text is (`LampTranslationNoteText.resolve`), or its
+    /// plain words. A `scripture` span's `bookScripture` passage is in the
+    /// translation's own numbering, to open in that translation unmapped,
+    /// as a cross-reference's is; a `link`'s `bookLinkTarget` names a
+    /// module, and where it is not installed the words are drawn plain.
+    public var resolvedContent: AttributedString {
+        annotatedContent.map(LampTranslationNoteText.resolve) ?? AttributedString(content)
     }
 }
 

@@ -74,7 +74,23 @@ poetry lines.
   offset a footnote marker comes before a cross-reference.
 - A footnote's `content` is a string, or annotated text in the shared inline
   set (`italic`, `bold`, `smallcaps`, `scripture`, `link`). A translation's
-  `linkTarget` requires `kind` and `module`.
+  `linkTarget` requires `kind` and `module`. One rule holds a note to what
+  was built before (Codex, two reviews of commit 7):
+  - *Refuse only what can't be read.* The inspector refuses a note only
+    where today's phone can't decode it, which costs it every note on the
+    verse (`TranslationNoteTextTests` is the arbiter, against a model of
+    its `VerseFootnote`), or where its words hold a NUL. Everything else
+    that built before builds, with a warning where it is doubtful. A note
+    whose words are a string in `text`, with no `content`, which core read
+    and the phone did not, is stored with them as its `content`, so every
+    reader reads it.
+  - *The schema follows the inspector.* What builds validates, and what is
+    refused does not; inside a note's `annotations`, which readers pass
+    over one at a time, the schema states the well-formed shape (bounds
+    and data for the five drawn types) and the inspector warns.
+  - *The resolver enforces what is drawn.* `LampTranslationNoteText.resolve`
+    and `LampVerseFootnote` keep only the five types, each with its own
+    data, and never draw a note's markers, however the text was decoded.
 - Nothing new goes in a verse's `annotations_json`: the phone decodes it as
   a closed set, and one unknown type blanks every tag on the verse.
 

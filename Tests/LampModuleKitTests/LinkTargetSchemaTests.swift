@@ -9,7 +9,10 @@ import Testing
 /// Exodus, which `destination(in:)` refuses.
 struct LinkTargetSchemaTests {
     /// A schema and the kind of module its links are in: a book's omitted
-    /// kind is a book, a commentary's a commentary (step 4, commit 10).
+    /// kind is a book, a commentary's a commentary (step 4, commit 10). A
+    /// translation's footnotes link into other modules only
+    /// (`LampTranslationNoteText.containingKind`), so its schema requires
+    /// `kind` and `module` (translation track, commit 7).
     struct Container: Sendable, CustomStringConvertible {
         let schema: String
         let kind: String
@@ -19,6 +22,7 @@ struct LinkTargetSchemaTests {
     static let containers = [
         Container(schema: "book_schema.json", kind: "book"),
         Container(schema: "commentary_schema.json", kind: "commentary"),
+        Container(schema: "translation_schema.json", kind: LampTranslationNoteText.containingKind),
     ]
 
     /// The one difference draft-07 cannot state: a schema compares no field

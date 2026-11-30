@@ -7416,10 +7416,14 @@ public actor LampLibrary {
                   let content = plainText(from: object["content"] ?? object["text"]) else {
                 return nil
             }
+            // The plain words as before, for a caller that draws no
+            // styles, and the annotated text beside them, read as the
+            // inspection judges it.
             return LampVerseFootnote(
                 id: id,
                 kind: stringValue(object["type"] ?? object["kind"]),
-                content: content
+                content: content,
+                annotatedContent: LampTranslationNoteText.annotatedText(from: object["content"])
             )
         }
     }
