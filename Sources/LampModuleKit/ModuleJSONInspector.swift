@@ -411,7 +411,7 @@ public struct ModuleJSONInspector: Sendable {
             }
             let real = { (reference: Int) in (1...66).contains(reference / 1_000_000) && reference / 1_000 % 1_000 > 0 }
             dead += text.annotations.filter { annotation in
-                let passage = annotation.type == "scripture" || annotation.type == "crossref"
+                let passage = LampBookTextResolver.scriptureTypes.contains(annotation.type)
                 let first = annotation.data?.startReference.map { ($0, annotation.data?.endReference) }
                     ?? annotation.data?.references.first.map { ($0.startReference, $0.endReference) }
                 let deadPassage = first.map { start, end in (end ?? start) < start || !real(start) || !(end.map(real) ?? true) } ?? true

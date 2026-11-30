@@ -321,6 +321,13 @@ Recorded edges and follow-ups, each left on purpose:
   and its copy in `CommentarySchemaText.swift`, though the commentary
   resolver counts code points; and `notes_schema.json`, whose count is
   unchecked. Left as written.
+- **Core's commentary reader needs `sv`** (2026-11-30). The resolver
+  reads a passage given by `refs` alone, and, since commit D, a
+  `crossref` or `cross-reference` exactly as `scripture`;
+  `annotatedScriptureLinks` reads only `sv`. A 2.3 text is stored with
+  the first ref as `sv`, so the two agree there
+  (`LampScriptureLinkResolverTests`); a 2.2 text, stored as written, can
+  link a passage the reader does not list.
 - **A snippet's window can cut a Character** (2026-11-30).
   `LampStrongsContext.snippet` trims the words either side to `window`
   code points and then to a space; with no space in the window, the cut

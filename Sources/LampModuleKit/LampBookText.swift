@@ -200,6 +200,14 @@ extension AttributeDynamicLookup {
 /// same place: those belong to the word the last page ended on. Its number is
 /// the printed page; a page printed without one carries no annotation.
 public enum LampBookTextResolver {
+    /// The annotation types read as a passage: `scripture`, and a
+    /// commentary's `crossref` and `cross-reference`, read exactly as it is
+    /// (its data, its passages, `bookScripture`, its target), as core's
+    /// commentary reader already reads them (`annotatedScriptureLinks`).
+    /// Read as scripture alone, a 2.3 note's cross-reference drew as plain
+    /// words, and each app mapped it itself.
+    public static let scriptureTypes: Set<String> = ["scripture", "crossref", "cross-reference"]
+
     /// The target an annotation is followed to, in a module of
     /// `containingKind`, or nil: the one rule `resolve` and the inspector
     /// share. A link's target must name a place there; a scripture
@@ -215,7 +223,7 @@ public enum LampBookTextResolver {
         switch annotation.type {
         case "link":
             return target
-        case "scripture":
+        case let type where scriptureTypes.contains(type):
             // The passage a reader that knows no targets opens must be one:
             // a verse in a Bible book's chapter. Found by Codex.
             guard let passage = LampBookPassage.passages(of: annotation).first,
@@ -248,7 +256,7 @@ public enum LampBookTextResolver {
             // A target is followed on a link's words or a scripture
             // annotation's, each in its own attribute; on no other type.
             switch annotation.type {
-            case "scripture":
+            case let type where scriptureTypes.contains(type):
                 // The passage and its note as one, the note cleared where
                 // this annotation has none.
                 // Its note is a commentary's, on a passage: any other place
@@ -353,7 +361,7 @@ public enum LampBookTextResolver {
         resolving: (LampBookAnnotatedText) -> AttributedString = { LampBookTextResolver.resolve($0, footnoteNumbers: [:]) }
     ) -> [DrawnCitation] {
         guard !content.footnoteReferences.isEmpty
-                || content.annotations.contains(where: { $0.type == "footnote" || $0.type == "scripture" })
+                || content.annotations.contains(where: { $0.type == "footnote" || scriptureTypes.contains($0.type) })
         else { return [] }
         return placedCitations(in: content) ?? resolvedCitations(in: content, resolving: resolving)
     }
@@ -371,7 +379,7 @@ public enum LampBookTextResolver {
         var footnoteSpans: [Range<Int>] = []
         var scriptureSpans: [Range<Int>] = []
         for (order, annotation) in content.annotations.enumerated() {
-            guard annotation.type == "footnote" || annotation.type == "scripture",
+            guard annotation.type == "footnote" || scriptureTypes.contains(annotation.type),
                   let covered = coveredScalars(annotation.start, annotation.end, in: offsets)
             else { continue }
             // Only a span `resolve` gives its attribute: a note named, a
@@ -409,10 +417,10 @@ public enum LampBookTextResolver {
         in content: LampBookAnnotatedText,
         resolving: (LampBookAnnotatedText) -> AttributedString = { LampBookTextResolver.resolve($0, footnoteNumbers: [:]) }
     ) -> [DrawnCitation] {
-        let citing = content.annotations.filter { $0.type == "footnote" || $0.type == "scripture" }
+        let citing = content.annotations.filter { $0.type == "footnote" || scriptureTypes.contains($0.type) }
         var cited: [[LampBookPassage]] = []
         let tagged = citing.map { annotation -> LampBookAnnotation in
-            guard annotation.type == "scripture" else { return annotation }
+            guard scriptureTypes.contains(annotation.type) else { return annotation }
             let passages = LampBookPassage.passages(of: annotation)
             let data = passages.isEmpty ? nil : LampBookAnnotationData(startReference: cited.count)
             if !passages.isEmpty { cited.append(passages) }
