@@ -7,9 +7,13 @@ coordinator refined when it is away the same day, to a note outside the
 chapters the panel shows. Core's, the
 mapping the panel reads by while a reader reads on: core 859657d
 (`LampVersification.englishChapters(covering:of:in:)`), held by
-`LampVersificationEnglishChaptersTests`. Neither app reads by it yet.
-Follows 0074, whose rule for opening a passage (`readerOpens`) it is built
-on.
+`LampVersificationEnglishChaptersTests`; and, corrected the same day, the
+verse a row moves the reader to: core 2a3bcc6
+(`LampVersification.readerVerse(forEnglish:through:in:loaded:)`), held by
+`LampVersificationReaderVerseTests`, in place of `readerOpens`, after the
+phone's Codex found three cases it moves the reader wrongly. Neither app
+reads by them yet. Follows 0074, whose rule for opening a passage
+(`readerOpens`) it is built on, and which still opens a link.
 
 ## Context
 
@@ -82,14 +86,41 @@ differ from the reader's, or the note may be filed under no chapter at all
   would be a third integer form beside the BBCCCVVV reference and the
   page's separate book and chapter. A pair is what
   `LampCommentaryReader.page(in:module:bookNumber:chapterNumber:…)` takes.
-- **Verse sync needs no new API.** The reader's verse to the panel's:
+- **Verse sync, the reader's verse to the panel's, needs no new API:**
   `source.counterparts(of: verse, in: .standard(.english))`, all of them,
-  as a title can be two. A note's verse to the reader's: `readerOpens`,
-  the one rule for opening a passage in the reader, which keeps a title as
-  a heading where the translation has no verse-0 row; or
-  `LampVersification.standard(.english).counterparts(of:in:)` where the
-  panel wants every reader verse a note covers. Both apps already call
-  these.
+  as a title can be two. Both apps already call it.
+- **Verse sync, a row to the reader's verse, is
+  `LampVersification.readerVerse(forEnglish:through:in:loaded:)`**
+  (corrected 2026-11-30; core 2a3bcc6, held by
+  `LampVersificationReaderVerseTests`). It takes the row's English start
+  and end, the reader's numbering, and `loaded`, which says whether the
+  reader has a verse loaded. It walks the row's English verses in order
+  (`verses(from:through:)`, so an omitted verse is skipped), takes every
+  counterpart of each in the reader's numbering, in its reading order,
+  and returns the first `loaded` accepts; nil where none is, and the
+  reader stays where it is. A verse-0 counterpart counts only where the
+  reader keeps that row, which `loaded` says: the English Psalm 147:12 is
+  the Septuagint's 147:0 and 147:1, and lands on 147:1 in a reader that
+  keeps the title as a heading. English, or a numbering the same as
+  English, is the first of the row's verses `loaded` accepts.
+
+  This record first sent a row to the reader by `readerOpens` on the
+  row's start. The phone's Codex found three cases where that moves the
+  reader wrongly or not at all:
+  - The English Isaiah 63:19 is the Russian 63:19 **and** 64:1.
+    `readerOpens` opens 63:19, though a reader on the Russian Isaiah 64,
+    whose panel shows the English 63 and 64, has loaded only 64:1.
+  - A reading plan loads the WEB's Romans 14:1–23. The WEB, like the
+    Russian Orthodox scheme, numbers the English 16:25–27 as 14:24–26, so
+    the panel shows the English Romans 16, and a row on 16:25 opens 14:24,
+    which isn't loaded. The reader should not move.
+  - A ranged note, the English Joel 2:18–32 beside Brenton's Joel 3
+    (the English 2:28–32), starts outside the reader's chapter, and
+    `readerOpens` opens 2:18 there.
+
+  `readerOpens` stays what opens a link: a tap outside the panel's sync,
+  which may take the reader anywhere, and keeps a title as a heading over
+  verse 1. Sync stays among the verses the reader has loaded.
 - **How the panel reads two chapters** (for the apps): a page per chapter
   in the order given, earlier passages (`includingEarlierPassages`) asked
   for every chapter, a unit read twice (by its id, compared by bytes)
@@ -117,8 +148,12 @@ Rejected:
   counterpart, as counting and crossing do.
 - **An integer chapter reference**, `BBCCC000` or `book × 1000 + chapter`
   (above).
-- **A new English-to-reader verse map** (`readerVerses(forEnglish:in:)`).
-  `counterparts` and `readerOpens` already answer it, in both directions.
+- **`readerOpens` on a row's start for sync**, as this record first said
+  (the three cases above). It answers where a passage opens, not which
+  loaded verse a row is.
+- **A map of every reader verse a row is** (`readerVerses(forEnglish:in:)`).
+  `counterparts` already gives that; what the panel lacked was a choice
+  among the verses the reader has loaded, which `readerVerse` makes.
 
 ## Consequences
 
@@ -147,3 +182,5 @@ Rejected:
     as refined above, with M4's links.
   - **Both apps**: test "away" against the chapters shown, not the link's
     numbering, so a landing on a covering chapter keeps verse sync on.
+  - **Both apps**: move the reader from a row by `readerVerse`, with the
+    verses the reader has loaded, not by `readerOpens`.

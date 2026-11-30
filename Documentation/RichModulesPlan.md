@@ -1045,7 +1045,10 @@ Where each reader of commentary 2.3 stands, as of 2026-11-30.
 **Both apps**: while reading on, the commentary panel asks for the English
 chapters the reader's chapter covers,
 `LampVersification.englishChapters(covering:of:in:)`, not the reader's
-chapter number (0097); neither reads by it yet.
+chapter number (0097); neither reads by it yet. A row moves the reader by
+`LampVersification.readerVerse(forEnglish:through:in:loaded:)`, among the
+verses it has loaded, not by `readerOpens`, which stays for a tap on a link
+(0097, corrected after the phone's Codex found three cases).
 
 **Phone** (lamp-bible-ios):
 - P2, a commentary unit's blocks drawn in the panel: done and installed.
