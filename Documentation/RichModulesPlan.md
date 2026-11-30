@@ -2,9 +2,9 @@
 
 Status: **Proposed; the schema signed off by the owner on 2026-11-26.**
 Revised once (below) for the owner's decisions and the converter's
-measurements. Steps 1 to 6 of the commentary track's order of work are in the
-code (step 5 and 6a on 2026-11-28, step 6 on 2026-11-29); 7 and 8 are under
-way.
+measurements. Steps 1 to 7 of the commentary track's order of work are in the
+code (step 5 and 6a on 2026-11-28, step 6 on 2026-11-29, step 7 on
+2026-11-30 with both apps); 8 is under way.
 Planned 2026-11-26 (Fable), every load-bearing claim checked
 against the code before this was written (see "Verified").
 
@@ -167,8 +167,8 @@ target inside a book module with only `section` is a book section.
   upload-only-where-absent keep whichever came first (found by Codex).
 - Mac: `Media/Commentaries/<module>/`, a reserved name (built in step 6).
 - Phone: its session chooses; today's cache is one folder per ID across kinds.
-  Since settled for step 7: `CommentaryMediaCache/<module>/`, beside that
-  cache (see step 7).
+  Settled in step 7: `CommentaryMediaCache/<module>/`, beside that cache
+  (see step 7, and 0075).
 - No web addresses: an `http(s)` filename is refused, so reading a personal
   module fetches nothing.
 - A personal module is listed `restricted` in the modules repo's
@@ -918,16 +918,40 @@ and a search for a chart's words finds it in both modules.
    one (lamp-bible-macos-bd, via the converter's session). The converter
    uploads nothing under `CommentaryMedia/` or `BookMedia/` for the study
    Bible until the kind is agreed.
-   Settled since step 6, for step 7's first commit: a `CommentaryMedia`
-   path is exactly `CommentaryMedia/<module>/<file>`, the module id and the
-   file each one plain ASCII name by the filename rule, so every reader
-   and file system takes one spelling of it; a commentary whose id is not
-   such a name syncs no pictures. The phone keeps a commentary's pictures
-   in `CommentaryMediaCache/<module>/`, beside `ModuleMediaCache`, a folder
-   only commentaries use: in the cache every kind shares, a removed book's
-   leftover pictures would be published as a same-id commentary's. Core
-   builds the phone's folders as it builds the Mac's. See 0074 for what
-   step 6 left open here (module removal leaves its media).
+   **Step 7 is done** (2026-11-30), its record 0075: core 7fe6ab2 (a
+   picture already on the server named as the one sent) and 86773df (the
+   kind), pushed the same day as the Mac's 7.2 (Mac f1e2a367..e5fb285d, record 0095) and the
+   phone's 7.3 (iOS 930d787..7536042). No Lean definition changed: `SyncMerge`
+   already had one media class, and `SyncModelConformanceTests` gained real
+   `CommentaryMedia` paths in its `filePlanAction` and `deleteTarget`
+   tables. As built:
+   - **The path** is exactly `CommentaryMedia/<module>/<file>`, the module
+     id and the file each one plain ASCII name by the filename rule, so
+     every reader and file system takes one spelling of it. A commentary
+     whose id is not such a name syncs no pictures, and says so. Never
+     listed, uploaded only where absent, never deleted as a file.
+   - **The homes**: `Media/Commentaries/<module>/` on the Mac, and
+     `CommentaryMediaCache/<module>/` on the phone, beside
+     `ModuleMediaCache` and not in it. In the cache every kind shares, a
+     removed book's leftover pictures would be published as a same-id
+     commentary's, and a folder inside it would be a book's too. Core
+     builds both apps' folders. Revision 1's `ModuleMediaCache/<module>/`
+     was not built.
+   - **Ownership**: a folder is a commentary's only under its own spelling
+     on disk, and each pass builds every commentary's folders against all
+     the commentary ids it meets, installed or named by the server.
+   - **Membership**: a picture arrives as a manifest member. The phone also
+     fetches by name what a commentary's media names at install; the Mac
+     does not. A picture sent before a failed bundle write is named by the
+     next pass, but never over a member already named, a case alias, or
+     another spelling's tombstone. Nothing is fetched by a name the server
+     holds only under another spelling. A folder where a picture goes is
+     reported and left, and a real failure beside it wins.
+   - **The first copies** come from the Mac: the owner copies the
+     converter's staged pictures folder into the Mac's
+     `Media/Commentaries/<module>/`, since the converter writes neither the
+     Mac's library nor the server.
+   Recorded edges and follow-ups are in 0075.
 8. Docs and hand-off.
 
 Follow-up for the modules repository, now step 5 is done: the Python bundler

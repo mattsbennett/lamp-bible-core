@@ -66,11 +66,11 @@ frame stands on a solid plate over a picture) out of its step 2.
 0059, 0060 and 0063 come out of the writing chat links pass of 2026-11-28
 (`../WritingChatLinksPlan.md`); its first record took 0058 at the same
 moment as the slides record and was renumbered 0063.
-0029, 0062, 0068, 0073, 0074, 0079 and 0082 come out of the rich modules plan
+0029, 0062, 0068, 0073, 0074, 0075, 0079 and 0082 come out of the rich modules plan
 (`../RichModulesPlan.md`): 0029 the plan's decision, 0062 its step 4,
 commentary 2.3, 0068 its step 5, a book figure's stored content, 0073
 its step 6a, a writing import's links, 0074 its step 6, core's commentary
-reader, 0079 the Mac book reader of its
+reader, 0075 its step 7, a commentary's pictures in sync, 0079 the Mac book reader of its
 step 6 (M1), 0082 the Mac commentary pane's rows (M2's first part), and
 0090 its translation track (a translation's offsets count code points, and
 its verses carry lines, heading kinds and cross-references).

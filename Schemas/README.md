@@ -1421,7 +1421,7 @@ travel by their own sync path:
 - **Books**: `BookMedia/<module>/<path>`, landing in the app's `Media/Books/<module>/`.
 - **Devotionals**: `DevotionalMedia/<module>/<writing>/<file>`.
 - **Notes**: `NoteMedia/<module>/<verse>/<file>`.
-- **Commentaries** (2.3): each file under its plain name in the commentary's own folder, `Media/Commentaries/<module>/` in a Mac library. They have no sync path yet.
+- **Commentaries** (2.3): `CommentaryMedia/<module>/<file>`, the module id and the file each one plain ASCII name, landing in the Mac's `Media/Commentaries/<module>/` and the phone's `CommentaryMediaCache/<module>/`. A series' volumes share one folder. A commentary whose id is not a plain name syncs no pictures.
 
 In the compiled database, devotional content and notes link a file as `![caption](media/<id>)`,
 and the matching entries are in `devotional_entries.media_json` and `note_entries.media_json`.
