@@ -1,0 +1,135 @@
+# deck 0
+error	schemaVersion	Expected schema version 1.
+error	id	A deck ID is required.
+error	title	A deck title is required.
+error	slides	A deck must contain at least one slide.
+error	source.id	A linked source must have an ID.
+error	theme.id	A theme ID is required.
+error	theme.typeface	A typeface must name a font family or system style.
+error	theme.headingTypeface	A heading typeface must name a font family or system style; omit it to use the body's.
+error	theme.backgroundColor	Use a six-digit hexadecimal colour such as #111827.
+error	theme.foregroundColor	Use a six-digit hexadecimal colour such as #111827.
+error	theme.accentColor	Use a six-digit hexadecimal colour such as #111827.
+error	theme.highlights	A highlight needs a name for emphasis to give.
+warning	theme.highlights.#FF0000	A highlight's name spelled as a colour is read as that colour wherever a frame names it, never as this highlight; give it a word for a name.
+error	theme.highlights.sky	Use a six-digit hexadecimal colour such as #111827.
+warning	theme.type	Type is an object of heading, body and citation, and a scale; this one isn't, so it is read as if absent.
+warning	speakerNotesSource	Notes can only follow a devotional or writing source, and this deck's is scripture. Its notes will stay as written.
+warning	slides	Notes follow the manuscript but no slide says where its passage begins. Give each spoken slide a notesAnchor.
+
+# deck 1
+warning	theme.foregroundColor	Body text contrasts with the background at only 2.0:1; aim for 4.5:1 or more.
+warning	theme.accentColor	Accent text contrasts with the background at only 1.2:1; aim for 3.0:1 or more.
+warning	theme.highlights.#00FF00	A highlight's name spelled as a colour is read as that colour wherever a frame names it, never as this highlight; give it a word for a name.
+warning	theme.highlights.dim	Highlighted words contrast with the background at only 1.1:1; aim for 3.0:1 or more.
+warning	theme.type.heading.weight	'thin' is not a weight Lamp sets; use regular, medium, semibold, bold or heavy. It is read as if absent.
+warning	theme.type.heading.case	A case is none, uppercase or small-caps; this one is read as if absent.
+warning	theme.type.heading.tracking	Tracking runs from -0.02 to 0.25 em; this is set at 0.25.
+warning	theme.type.body.case	Body text is never set in capitals or small capitals: uppercase would erase the difference between LORD and Lord. This case is read as if absent.
+warning	theme.type.body.tracking	Tracking is drawn on headings and citations; body text keeps its spacing, and this is read as if absent.
+warning	theme.type.body.leading	Leading runs from 0 to 0.5 of the size; this is set at 0.5.
+warning	theme.type.citation.weight	'black' is not a weight Lamp sets; use regular, medium or semibold. It is read as if absent.
+warning	theme.type.citation.leading	Leading is set on body text; a citation keeps Lamp's, and this is read as if absent.
+warning	theme.type.scale	A heading's scale, its size over the frame's prose, runs from 1 to 2.5; this is set at 2.5.
+warning	speakerNotesSource	Notes follow the manuscript but this deck is linked to no writing.
+error	slides	Slide ID 'dup' is duplicated.
+error	slides[0].id	A slide ID is required.
+error	slides[0].blocks	This layout needs at least one content block.
+warning	slides[0].speakerNotes	Speaker notes exceed 5,000 characters.
+warning	slides[3].blocks[2]	In frame 'a' this passage is followed by a citation that the blocks' order gives to other words (a citation credits the passages before it in its column, back to the previous citation or the column's heading), so a Lamp that draws the layout credits it differently. Reorder the blocks so the passage directly precedes its own citation; where its own citation stands in another frame, move that citation into this passage's frame. Name the frame of any block that has none before moving it, since it takes the frame of the block before it.
+warning	slides[3].blocks[2]	This passage falls under another frame's heading: a column runs from its heading to the next, in the blocks' order. Put each heading directly before its own passages. Name the frame of any block that has none before moving it, since it takes the frame of the block before it.
+warning	slides[3].blocks[6]	This passage falls under another frame's heading: a column runs from its heading to the next, in the blocks' order. Put each heading directly before its own passages. Name the frame of any block that has none before moving it, since it takes the frame of the block before it.
+warning	slides[3].blocks[6].frame	This slide draws no frame named 'nowhere'; the block is drawn in frame 'a'.
+warning	slides[4].composition.frames[1].backing.form	'glass' is not a backing form Lamp draws; use auto, shade or plate. This frame's backing is auto.
+warning	slides[4].composition.frames[1].backing.fit	A backing's fit is a plate's; this frame's auto lies around its words whatever its fit. Make it a plate to fill the frame.
+warning	slides[4].composition.frames[1].backing.opacity	A frame's backing opacity runs from 0 to 1. It is the least cover Lamp lays, never the most.
+warning	slides[4].composition.frames[1].backing	This frame's cover overlaps frame 'over', and can lie under its words; keep a frame with a backing, or any frame over a picture, clear of the others.
+warning	slides[4].composition.frames[2].backing	This frame's cover overlaps frame 'chart', and can lie under its words; keep a frame with a backing, or any frame over a picture, clear of the others.
+warning	slides[4].composition.frames[1]	No block is drawn in this frame.
+warning	slides[4].blocks[2]	A composed slide draws words in its frames, one picture behind them, and the picture or chart its layout draws beside the words where a frame holds it. This chart is not drawn: its frame overlaps frame 'over'. Keep a frame holding a picture or chart clear of the others, or remove the slide's composition, whose layout draws it.
+warning	slides[4].blocks[5]	A composed slide draws words in its frames, one picture behind them, and the picture or chart its layout draws beside the words where a frame holds it. This image is not drawn: a frame holds only the picture or chart the slide's layout draws beside its words, and this is not it. Move it to another slide.
+warning	slides[4].revealsEmphasis	No words on this slide are emphasised, or only a zoomed timeline's, which are lit throughout, so there is nothing to light up.
+warning	slides[4].blocks[1].figure	Timeline line 1 has no date: write each as a date, a spaced dash, and the event, such as “c. 1000 BC — David king in Jerusalem”.
+warning	slides[4].blocks[1].figure	In a frame a figure's lines are drawn as text; give the figure a slide of its own to draw it.
+warning	slides[4].blocks[2].chart.values	No values yet. Lamp works them out from the library when the deck is built.
+warning	slides[4].blocks[2].emphasis	Emphasis is not drawn on a chart's heading.
+warning	slides[4].blocks[3].frame	This slide draws no frame named 'elsewhere'; the block is drawn in frame 'words'.
+warning	slides[5].blocks[1]	A title slide does not draw image content beyond its heading and one line beneath it. Move it to another slide or change the layout.
+warning	slides[5].blocks[2].frame	A picture behind the slide fills it, so its frame is not read; a frame holds words, and the picture or chart the layout draws beside them.
+warning	slides[6].blocks	2 quotations share one citation. Give each its own, directly after it, or join passages from the same place into one quotation with an ellipsis.
+warning	slides[6].blocks[0].text	Lamp adds the quotation marks; remove these. Set "typography": "verbatim" to draw the text exactly as stored.
+warning	slides[7].blocks	About 1750 characters of text for this slide. Text shrinks to fit before it is clipped, so split this across slides to keep it readable.
+warning	slides[7].variant	A word is a form of a closing or title slide; this title-and-body slide is drawn plain.
+warning	slides[7].blocks[0].text	This title may be too long for a slide.
+warning	slides[7].blocks[1].text	This body may be too dense for a slide.
+warning	slides[8].variant	A comparison marks the words in which columns differ, and this slide has fewer than two.
+warning	slides[8].backgroundColor	Neither of the theme's colours reads well on this background: the words contrast at only 3.6:1; aim for 4.5:1 or more.
+error	slides[9].backgroundColor	Use a six-digit hexadecimal colour such as #111827.
+warning	slides[9].theme.foregroundColor	Body text contrasts with this slide's background at only 1.0:1; aim for 4.5:1 or more.
+warning	slides[9].theme.accentColor	Use a six-digit hexadecimal colour such as #111827; this slide takes the deck's.
+warning	slides[9].theme.typeface	A typeface names a font family or system style; this slide takes the deck's.
+warning	slides[9].theme.highlights	A highlight needs a name for emphasis to give; this one is left out.
+warning	slides[9].theme.highlights.#0000FF	Highlighted words contrast with this slide's background at only 1.9:1; aim for 3.0:1 or more.
+warning	slides[9].theme.highlights.#0000FF	A highlight's name spelled as a colour is read as that colour wherever a frame names it, never as this highlight; give it a word for a name.
+warning	slides[9].theme.type.scale	A heading's scale, its size over the frame's prose, runs from 1 to 2.5; this is set at 1.
+warning	slides[10].theme	A slide's theme is an object of colours, typefaces, highlights and type; this one isn't, so the slide takes the deck's.
+warning	slides[10].reveal	An image slide arrives whole. Reveal brings in passages, list items and columns.
+warning	slides[10].revealsEmphasis	No words on this slide are emphasised, or only a zoomed timeline's, which are lit throughout, so there is nothing to light up.
+warning	slides[11].blocks[3]	A title-and-body slide does not draw image content — a slide draws one picture or chart. Move it to another slide or change the layout.
+warning	slides[11].blocks[4]	A title-and-body slide does not draw image content — a slide draws one picture or chart. Move it to another slide or change the layout.
+warning	slides[11].reveal	This slide has only one part to bring in, so it arrives whole. Reveal brings in each passage, list item or column in turn.
+warning	slides[11].blocks[1].video	A slide plays one video, the picture behind it's or else the first; this picture is shown still.
+warning	slides[11].blocks[4].clip	A slide plays one clip, the picture behind it's or else the first; this picture is shown still.
+error	slides[11].blocks[4].clip	A clip's end must come after its start.
+warning	slides[12].blocks[3]	A blank slide does not draw image content — a slide draws one picture or chart. Move it to another slide or change the layout.
+warning	slides[12].blocks[4]	A blank slide does not draw image content — a slide draws one picture or chart. Move it to another slide or change the layout.
+warning	slides[12].blocks[6]	A blank slide does not draw chart content — a slide draws one picture or chart. Move it to another slide or change the layout.
+warning	slides[12].blocks[7]	A blank slide does not draw chart content — a slide draws one picture or chart. Move it to another slide or change the layout.
+warning	slides[12].blocks[15]	A blank slide does not draw image content — a slide draws one picture or chart. Move it to another slide or change the layout.
+warning	slides[12].blocks[17]	A blank slide does not draw image content — a slide draws one picture or chart. Move it to another slide or change the layout.
+error	slides[12].blocks	Block ID 'dup-block' is duplicated.
+error	slides[12].blocks[0].id	A content block ID is required.
+error	slides[12].blocks[0].focus	A focus's x and y each run from 0 to 1.
+warning	slides[12].blocks[1].focus	Only a picture has a focus.
+warning	slides[12].blocks[1].tint	Only a picture can be tinted.
+warning	slides[12].blocks[1].motion	Only a picture can drift.
+warning	slides[12].blocks[2].focus	A focus moves a picture behind the slide, which is cropped to fill it. A picture beside the words is shown whole.
+error	slides[12].blocks[2].assetPath	Use a relative path inside the presentation folder, such as Assets/photo.jpg.
+warning	slides[12].blocks[2].altText	Describe the picture. VoiceOver reads the description while presenting, an untitled slide is listed by it, and an agent working on the deck learns from it what the picture shows.
+error	slides[12].blocks[3].video	Use a relative path inside the presentation folder, such as Assets/clip.mp4.
+error	slides[12].blocks[3].assetPath	An image block needs an asset path.
+warning	slides[12].blocks[4].videoRange	A videoRange's low and high run from 0 to 1, low no higher than high; this one doesn't, so the words over it are judged against every grey.
+warning	slides[12].blocks[4].video	Lamp plays .mp4, .mov and .m4v video; this picture is shown still.
+error	slides[12].blocks[5].clip	A clip needs a source: a file such as Assets/clip.mp4, or a YouTube or Vimeo address.
+error	slides[12].blocks[5].clip	A clip's start is seconds from its beginning, 0 or more.
+error	slides[12].blocks[5].clip	A clip's end is seconds from its beginning, more than 0.
+warning	slides[12].blocks[5].clip	Only a picture can carry a clip; this one is not played.
+warning	slides[12].blocks[5].video	Only a picture can play a video; this one is not played.
+error	slides[12].blocks[6].chart	A chart block needs a chart: its source, by and measure.
+warning	slides[12].blocks[7].chart.source.strongs	A bare number counts Hebrew and Greek alike. Prefix it with H or G.
+error	slides[12].blocks[7].chart.source.translationID	A translation ID is required.
+warning	slides[12].blocks[7].chart.values	No values yet. Lamp works them out from the library when the deck is built.
+error	slides[12].blocks[8].text	This content block cannot be empty.
+error	slides[12].blocks[9].chart	A chart is supported on chart content.
+warning	slides[12].blocks[9].manuscriptCheck	Only quotation and scripture content is checked against the manuscript, so this has no effect.
+error	slides[12].blocks[9].placement	Placement is supported on image content.
+warning	slides[12].blocks[10].emphasis[0]	'absent' is not in this block's text as whole words, so nothing is emphasised. Copy the words exactly as the text has them.
+error	slides[12].blocks[11].scriptureReference	A scripture reference is supported on scripture content.
+error	slides[12].blocks[11].scriptureReference.translationID	A translation ID is required.
+error	slides[12].blocks[11].scriptureReference.bookNumber	A book number is required.
+error	slides[12].blocks[11].scriptureReference.chapterNumber	A chapter number is required.
+error	slides[12].blocks[11].scriptureReference	Use a positive verse range in ascending order.
+warning	slides[12].blocks[12].map	Only a map figure reads map options; this block is drawn without them.
+warning	slides[12].blocks[12].zoom	Only a timeline zooms; this block is drawn without it.
+warning	slides[12].blocks[13].figure	Timeline line 1, 2 has no date: write each as a date, a spaced dash, and the event, such as “c. 1000 BC — David king in Jerusalem”.
+warning	slides[12].blocks[13].zoom.span	A zoomed view shows 2 to 8 events; this one is drawn showing 8.
+warning	slides[12].blocks[13].zoom	A view of 8 events shows all 2 of this timeline, so it is drawn whole without zooming.
+warning	slides[12].blocks[14].videoRange	This block is not a picture playing a file Lamp plays, a loop or a clip in the deck's folder, so its videoRange is unused. Remove it.
+warning	slides[12].blocks[15].clip	Lamp plays clips from .mp4, .mov and .m4v files in the deck, and from YouTube and Vimeo; this picture is shown still.
+warning	slides[12].blocks[16].frame	This slide has no frame Lamp draws, so the block is drawn by its layout.
+warning	slides[12].blocks[17].frame	This slide has no frame Lamp draws, so this block's frame is not read.
+warning	slides[13].blocks[1].figure	A chiasm needs at least three lines: a pair and its centre, or two pairs.
+warning	slides[13].blocks[1].figure	A closing slide draws a figure's lines as a list; a figure is drawn on title-and-body, blank, scripture and quotation slides.
+warning	slides[14].theme.foregroundColor	Use a six-digit hexadecimal colour such as #111827; this slide takes the deck's.
+warning	slides[14].blocks[0].frame	This block's frame isn't a name Lamp can read, so Lamp reads the block as naming no frame.
+warning	slides[14].blocks[1].videoRange	A videoRange is an object of low, high and bytes; this one isn't, so the words over it are judged against every grey.
