@@ -18,12 +18,23 @@ extension LampCommentaryReader {
         /// The id its author gave a front-matter section, by which its book
         /// and this id open it with `frontMatterSection`; nil for a unit.
         public let sectionID: String?
+        /// A unit's passage, its `sv` and `ev`, by which a reader opens it;
+        /// nil for front matter, for a unit without an end, and for a value
+        /// that is not a whole number. Not part of the row's equality: the
+        /// row's id names them.
+        public let startReference: Int?
+        public let endReference: Int?
 
-        public init(id: String, bookNumber: Int, chapterNumber: Int?, sectionID: String? = nil) {
+        public init(
+            id: String, bookNumber: Int, chapterNumber: Int?, sectionID: String? = nil,
+            startReference: Int? = nil, endReference: Int? = nil
+        ) {
             self.id = id
             self.bookNumber = bookNumber
             self.chapterNumber = chapterNumber
             self.sectionID = sectionID
+            self.startReference = startReference
+            self.endReference = endReference
         }
 
         public static func == (lhs: LinkedRow, rhs: LinkedRow) -> Bool {
@@ -193,11 +204,14 @@ extension LampCommentaryReader {
         String.fromDatabaseValue(row["id"] as DatabaseValue)
     }
 
-    /// A row's book and chapter, or nil for a row whose book is not a
-    /// whole number, which names no page.
-    private static func place(of row: Row) -> (book: Int, chapter: Int?)? {
-        guard let book = Int.fromDatabaseValue(row["book"] as DatabaseValue) else { return nil }
-        return (book, Int.fromDatabaseValue(row["chapter"] as DatabaseValue))
+    /// A row's book, chapter and passage, or nil for a row whose book is
+    /// not a whole number, which names no page. A chapter or verse that is
+    /// not one is none. Every statement below selects `book`, `chapter`,
+    /// `sv` and `ev`, front matter's last three NULL.
+    private static func place(of row: Row) -> (book: Int, chapter: Int?, start: Int?, end: Int?)? {
+        func number(_ column: String) -> Int? { Int.fromDatabaseValue(row[column] as DatabaseValue) }
+        guard let book = number("book") else { return nil }
+        return (book, number("chapter"), number("sv"), number("ev"))
     }
 
     private static func linkedUnit(
@@ -242,13 +256,16 @@ extension LampCommentaryReader {
         }
         conditions.append(addressable(book: "book"))
         guard let row = try Row.fetchOne(db, sql: """
-            SELECT id, book, chapter, \(Table.units.bodyColumns(columns)) FROM commentary_units
+            SELECT id, book, chapter, sv, ev, \(Table.units.bodyColumns(columns)) FROM commentary_units
             WHERE \(conditions.joined(separator: " AND "))
             ORDER BY \(order)
             LIMIT 1
             """, arguments: arguments), let id = storedID(of: row), let place = place(of: row) else { return nil }
         return Found(
-            row: LinkedRow(id: id, bookNumber: place.book, chapterNumber: place.chapter),
+            row: LinkedRow(
+                id: id, bookNumber: place.book, chapterNumber: place.chapter,
+                startReference: place.start, endReference: place.end
+            ),
             body: Body(row: row, table: .units)
         )
     }
@@ -261,7 +278,8 @@ extension LampCommentaryReader {
         guard let scoped = try frontMatterScope(in: db) else { return nil }
         let found = sectionCondition(alias: "", scoped: scoped, moduleID: moduleID, bookNumber: book, sectionID: sectionID)
         guard let row = try Row.fetchOne(db, sql: """
-            SELECT id, book_number AS book, NULL AS chapter, section_id, blocks_json FROM commentary_front_matter
+            SELECT id, book_number AS book, NULL AS chapter, NULL AS sv, NULL AS ev, section_id, blocks_json
+            FROM commentary_front_matter
             WHERE \(found.sql) AND \(addressable(book: "book_number"))
             ORDER BY order_index
             LIMIT 1
@@ -318,25 +336,27 @@ extension LampCommentaryReader {
         if scoped { arguments += [moduleID, moduleID] }
         let units = table == .units
         return try Row.fetchAll(db, sql: """
-            WITH RECURSIVE below(id, book, chapter, section, order_index) AS (
-                SELECT id COLLATE BINARY, \(table.book), \(units ? "chapter" : "NULL"),
+            WITH RECURSIVE below(id, book, chapter, sv, ev, section, order_index) AS (
+                SELECT id COLLATE BINARY, \(table.book), \(units ? "chapter, sv, ev" : "NULL, NULL, NULL"),
                        \(units ? "NULL" : "section_id"), order_index
                 FROM \(table.name)
                 WHERE parent_id = ? COLLATE BINARY\(module)
                 UNION
-                SELECT child.id COLLATE BINARY, child.\(table.book), \(units ? "child.chapter" : "NULL"),
+                SELECT child.id COLLATE BINARY, child.\(table.book),
+                       \(units ? "child.chapter, child.sv, child.ev" : "NULL, NULL, NULL"),
                        \(units ? "NULL" : "child.section_id"), child.order_index
                 FROM \(table.name) child JOIN below ON child.parent_id = below.id COLLATE BINARY
                 WHERE 1\(module)
             )
-            SELECT id, book, chapter, section FROM below
+            SELECT id, book, chapter, sv, ev, section FROM below
             WHERE \(addressable(book: "book"))
             ORDER BY order_index, id
             """, arguments: arguments).compactMap { row in
             guard let id = storedID(of: row), let place = place(of: row) else { return nil }
             return LinkedRow(
                 id: id, bookNumber: place.book, chapterNumber: place.chapter,
-                sectionID: LampCommentaryReader.text(row, "section")
+                sectionID: LampCommentaryReader.text(row, "section"),
+                startReference: place.start, endReference: place.end
             )
         }
     }
