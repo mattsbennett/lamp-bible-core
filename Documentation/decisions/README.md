@@ -88,7 +88,8 @@ core's index read a figure by its parts (core 1820e7a).
 0087 (the Mac commentary pane draws rows in printed order, each note
 labelled) follows 0082 from the rich modules plan, by the owner's choices of
 printed order and a label on each note.
-0091 to 0093 come out of the writing tabs pass of 2026-11-29 
-(`../WritingTabsPlan.md`), taken as 0087 to 0089 while origin was filling them: conflicts answered where the file is, a closed
+0091 to 0093 come out of the writing tabs pass of 2026-11-29
+(`../WritingTabsPlan.md`): conflicts answered where the file is, a closed
 tab still watched with ⌘W closing the tab in front, and a writer's delete to
-the Trash.
+the Trash. They were written as 0087 to 0089 while origin was taking 0087 and
+0090, and the Mac's commits of the pass cite those first numbers.
