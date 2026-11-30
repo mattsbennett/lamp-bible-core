@@ -18,11 +18,13 @@ struct TranslationCompiledShapeTests {
     /// What the import wrote before the work began, with what later steps
     /// add taken out again: a verse's `poetry.lines`, and a `poetry` object
     /// left empty without them, and `features.poetry` as the verses left
-    /// say it; and a heading's `kind`.
+    /// say it; a heading's `kind`; and a note's styles, each note given as
+    /// its words alone, as `flatteningNotes` gives it, so every note's words
+    /// are held to the string it was, byte for byte.
     @Test(arguments: TranslationShapeFixtures.all.map(\.name))
     func asourceImportsToTheRowsItAlwaysHas(_ name: String) throws {
         let fixture = try #require(TranslationShapeFixtures.all.first { $0.name == name })
-        let rows = try Self.rows(of: fixture.read(), droppingLines: true, droppingKinds: true)
+        let rows = try Self.rows(of: Self.flatteningNotes(fixture.read()), droppingLines: true, droppingKinds: true)
         #expect(
             rows == Self.pinned[name],
             "compiled \(name):\n\(rows.map { "\"\($0)\"," }.joined(separator: "\n"))"
@@ -33,11 +35,12 @@ struct TranslationCompiledShapeTests {
     /// pinned rows, with only the rows `linePins` names replaced, each
     /// verse row by one that differs from it only in its `poetry_json`, and
     /// `books` and `meta` (by `features.poetry`) where those change. Heading
-    /// kinds are taken out, as `asourceGainsOnlyItsKinds` holds them.
+    /// kinds are taken out, as `asourceGainsOnlyItsKinds` holds them, and
+    /// notes' styles, as `asourceGainsOnlyItsNoteStyles` holds them.
     @Test(arguments: TranslationShapeFixtures.all.map(\.name))
     func asourceGainsOnlyItsLines(_ name: String) throws {
         let fixture = try #require(TranslationShapeFixtures.all.first { $0.name == name })
-        let rows = try Self.rows(of: fixture.read(), droppingKinds: true)
+        let rows = try Self.rows(of: Self.flatteningNotes(fixture.read()), droppingKinds: true)
         let pinned = try #require(Self.pinned[name])
         let added = Self.linePins[name] ?? []
         let replacing = Dictionary(added.map { (Self.key(of: $0), $0) }, uniquingKeysWith: { first, _ in first })
@@ -59,11 +62,12 @@ struct TranslationCompiledShapeTests {
     /// order, as `kindPins` gives them (`∅`, a section, for a source it
     /// does not name), and `books` by the digest `kindPins` gives where a
     /// kind is written, since the JSON names no kind for a section. Poetry
-    /// lines are taken out, as `asourceGainsOnlyItsLines` holds them.
+    /// lines are taken out, as `asourceGainsOnlyItsLines` holds them, and
+    /// notes' styles, as `asourceGainsOnlyItsNoteStyles` holds them.
     @Test(arguments: TranslationShapeFixtures.all.map(\.name))
     func asourceGainsOnlyItsKinds(_ name: String) throws {
         let fixture = try #require(TranslationShapeFixtures.all.first { $0.name == name })
-        let rows = try Self.rows(of: fixture.read(), droppingLines: true)
+        let rows = try Self.rows(of: Self.flatteningNotes(fixture.read()), droppingLines: true)
         let pinned = try #require(Self.pinned[name])
         let headingCount = pinned.filter { $0.hasPrefix("heading ") }.count
         let pin = Self.kindPins[name]
@@ -95,8 +99,43 @@ struct TranslationCompiledShapeTests {
         #expect(stored == (Self.crossReferencePins[name] ?? []), "compiled \(name):\n\(stored.map { "\"\($0)\"," }.joined(separator: "\n"))")
     }
 
+    /// What notes' styles add, and only that: each source compiles to the
+    /// rows it compiles to with every note given as its words alone, but
+    /// for each verse whose notes carry a style, whose `footnotes_json` is
+    /// as `notePins` gives it, and `books`, which holds the notes. Lines and
+    /// kinds are taken out, as the tests above hold them.
+    @Test(arguments: TranslationShapeFixtures.all.map(\.name))
+    func asourceGainsOnlyItsNoteStyles(_ name: String) throws {
+        let fixture = try #require(TranslationShapeFixtures.all.first { $0.name == name })
+        let imported = try fixture.read()
+        let styled = try Self.rows(of: imported, droppingLines: true, droppingKinds: true)
+        let plain = try Self.rows(of: Self.flatteningNotes(imported), droppingLines: true, droppingKinds: true)
+        let stored = try TranslationNoteStyleImportTests.storedFootnotes(of: imported)
+            .filter { $0.value.contains(#""annotations""#) }
+            .sorted { $0.key < $1.key }
+            .map { "\($0.key)|\($0.value)" }
+        #expect(stored == (Self.notePins[name] ?? []), "compiled \(name):\n\(stored.map { "#\"\($0)\"#," }.joined(separator: "\n"))")
+        let styledRefs = Set(stored.map { "verse i:" + $0.prefix { $0 != "|" } })
+        #expect(styled.count == plain.count)
+        for (row, before) in zip(styled, plain) where row != before {
+            if row.hasPrefix("books ") {
+                #expect(!stored.isEmpty, "\(name): books moved with no note styled")
+                continue
+            }
+            #expect(styledRefs.contains(Self.key(of: row)), "\(name): moved \(row)")
+            // Only the notes' digest, the fourth field.
+            var fields = row.split(separator: "|", omittingEmptySubsequences: false)
+            var beforeFields = before.split(separator: "|", omittingEmptySubsequences: false)
+            fields.remove(at: 3)
+            beforeFields.remove(at: 3)
+            #expect(fields == beforeFields, "\(name): \(row)")
+        }
+        #expect(styled.filter { $0.hasPrefix("verse ") && !plain.contains($0) }.count == stored.count, "\(name)")
+    }
+
     @Test func everySourceIsPinned() {
         #expect(Set(TranslationShapeFixtures.all.map(\.name)) == Set(Self.pinned.keys))
+        #expect(Set(Self.notePins.keys).isSubset(of: Set(Self.pinned.keys)))
         #expect(Set(Self.linePins.keys).isSubset(of: Set(Self.pinned.keys)))
         #expect(Set(Self.kindPins.keys).isSubset(of: Set(Self.pinned.keys)))
         #expect(Set(Self.crossReferencePins.keys).isSubset(of: Set(Self.pinned.keys)))
@@ -157,13 +196,20 @@ struct TranslationCompiledShapeTests {
     /// run is from before cross-references, which are then taken out of this
     /// one's verses before they are digested. Each source's cross-references
     /// are counted, and laid out with its footnotes every marker is in one
-    /// run.
+    /// run. `LAMP_TRANSLATION_DIGESTS_FLATTEN_NOTES=1` says the earlier run
+    /// is from before notes' styles, and each note is digested as its words
+    /// alone (`droppingNoteStyles(_:)`), so a note whose words changed moves.
+    /// Each source's notes are counted, and today's phone (the arbiter's
+    /// model, `TranslationNoteTextTests`) reads every verse's notes, each to
+    /// its words and the italic, bold and passage spans it draws.
     @Test func theOpenBiblesDigestAsTheyDid() throws {
         let environment = ProcessInfo.processInfo.environment
         guard let modules = environment["LAMP_BIBLE_MODULES"] else { return }
         let (output, base) = try Self.digestFiles(environment)
         let strippingCrossReferences = environment["LAMP_TRANSLATION_DIGESTS_STRIP_CROSS_REFERENCES"] == "1"
+        let flatteningNotes = environment["LAMP_TRANSLATION_DIGESTS_FLATTEN_NOTES"] == "1"
         var misplaced: [String] = []
+        var unreadByThePhone: [String] = []
         let bibles = URL(fileURLWithPath: modules).appendingPathComponent("sources/bibles")
         let sources: [(name: String, path: String, septuagint: Bool)] = [
             ("WEB", "WEB_usfm", false),
@@ -181,9 +227,13 @@ struct TranslationCompiledShapeTests {
             let imported = try LampTranslationImporter(isSeptuagint: source.septuagint)
                 .read(bibles.appendingPathComponent(source.path))
             let root = imported.moduleRoot(id: source.name, name: source.name, abbreviation: source.name)
-            let digests = try Self.digests(
-                of: strippingCrossReferences ? Self.droppingCrossReferences(root) : root, name: source.name
-            )
+            var digested = strippingCrossReferences ? Self.droppingCrossReferences(root) : root
+            if flatteningNotes { digested = Self.droppingNoteStyles(digested) }
+            let digests = try Self.digests(of: digested, name: source.name)
+            var notes = 0, styledNotes = 0, notesWithPassages = 0
+            var spans: [String: Int] = [:]
+            let unreadReferences = imported.books.flatMap(\.chapters).flatMap(\.verses).flatMap(\.footnotes)
+                .map(\.content.unreadReferences).reduce(0, +)
             lines += digests.full
             withoutLines += digests.withoutLines
             var verses = 0, lined = 0, aboveZero = 0, gained = 0, flush = 0, stanzas = 0, most = 0, doubled = 0
@@ -197,6 +247,33 @@ struct TranslationCompiledShapeTests {
                     for verse in chapter["verses"] as? [[String: Any]] ?? [] {
                         let text = (verse["content"] as? [String: Any])?["text"] as? String ?? ""
                         let key = "\(source.name) \(verse["ref"] as? Int ?? 0)"
+                        if let given = verse["footnotes"] as? [[String: Any]] {
+                            notes += given.count
+                            for note in given {
+                                let annotations = TranslationNoteStyleImportTests.annotations(note["content"] ?? NSNull())
+                                if note["content"] is [String: Any] { styledNotes += 1 }
+                                if annotations.contains(where: { $0["type"] as? String == "scripture" }) { notesWithPassages += 1 }
+                                for annotation in annotations { spans[annotation["type"] as? String ?? "?", default: 0] += 1 }
+                            }
+                            let read = try? JSONDecoder().decode(
+                                [TranslationNoteTextTests.PhoneVerseFootnote].self,
+                                from: JSONSerialization.data(withJSONObject: given)
+                            )
+                            // Each to its words, with every italic, bold and
+                            // passage span: the types the phone draws.
+                            let drawn = given.map { note in
+                                TranslationNoteStyleImportTests.annotations(note["content"] ?? NSNull())
+                                    .filter { ["italic", "bold", "scripture"].contains($0["type"] as? String) }.count
+                            }
+                            let readDrawn = read?.map { note -> Int in
+                                guard case .annotated(let annotated) = note.content else { return 0 }
+                                return annotated.annotations?.count ?? 0
+                            }
+                            if read?.map(\.content.plainText) != given.map({ TranslationNoteStyleImportTests.words($0["content"] ?? NSNull()) })
+                                || readDrawn != drawn {
+                                unreadByThePhone.append(key)
+                            }
+                        }
                         let crossReferences = verse["crossReferences"] as? [[String: Any]] ?? []
                         entries += crossReferences.count
                         mostEntries = max(mostEntries, crossReferences.count)
@@ -265,11 +342,14 @@ struct TranslationCompiledShapeTests {
             #expect(crossReferenceIssues.isEmpty, "\(source.name): \(crossReferenceIssues.prefix(5))")
             print("TRANSLATION XREFS \(source.name) entries=\(entries) withRefs=\(withRefs) textOnly=\(textOnly) passages=\(passages) ranges=\(ranges) labelled=\(labelled) mostInAVerse=\(mostEntries) issues=\(crossReferenceIssues.count)")
             print("TRANSLATION DIGESTS \(source.name) verses=\(verses) doubledSpaces=\(doubled)")
+            print("TRANSLATION NOTES \(source.name) notes=\(notes) styled=\(styledNotes) withPassages=\(notesWithPassages) refUnread=\(unreadReferences) spans=\(spans.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ","))")
             print("TRANSLATION LINES \(source.name) verses=\(lined) firstAboveZero=\(aboveZero) gainedPoetry=\(gained) flush=\(flush) stanzaInside=\(stanzas) mostLines=\(most) warned=\(warned)")
         }
         #expect(unusable.isEmpty, "lines readers pass over: \(unusable.prefix(20))")
         #expect(undrawn.isEmpty, "drawn by their lines, not their text: \(undrawn.prefix(20))")
         #expect(misplaced.isEmpty, "a marker in no run, or inside a character: \(misplaced.prefix(20))")
+        #expect(unreadByThePhone.isEmpty, "notes the phone does not read as their words: \(unreadByThePhone.prefix(20))")
+        print("TRANSLATION NOTES unreadByThePhone=\(unreadByThePhone.count) flattened=\(flatteningNotes)")
         print("TRANSLATION XREFS misplaced=\(misplaced.count) stripped=\(strippingCrossReferences)")
         print("TRANSLATION LINES unusable=\(unusable.count) undrawn=\(undrawn.count)")
         try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: output)
@@ -560,6 +640,57 @@ struct TranslationCompiledShapeTests {
         return root
     }
 
+    /// `imported` with every note given as its words alone, no style in
+    /// them, as the import wrote notes before their styles were read.
+    static func flatteningNotes(_ imported: LampImportedTranslation) -> LampImportedTranslation {
+        LampImportedTranslation(
+            format: imported.format, suggestedName: imported.suggestedName,
+            suggestedAbbreviation: imported.suggestedAbbreviation, language: imported.language,
+            copyright: imported.copyright, report: imported.report,
+            books: imported.books.map { book in
+                ImportedBook(number: book.number, chapters: book.chapters.map { chapter in
+                    ImportedChapter(number: chapter.number, headings: chapter.headings, verses: chapter.verses.map { verse in
+                        var verse = verse
+                        verse.footnotes = verse.footnotes.map { note in
+                            var note = note
+                            note.content = ImportedNoteContent(text: note.content.text)
+                            return note
+                        }
+                        return verse
+                    })
+                })
+            }
+        )
+    }
+
+    /// A module root with each note's `content` given as its words alone,
+    /// where it is annotated text, as the import wrote notes before their
+    /// styles were read.
+    static func droppingNoteStyles(_ root: [String: Any]) -> [String: Any] {
+        var root = root
+        root["books"] = (root["books"] as? [[String: Any]])?.map { book in
+            var book = book
+            book["chapters"] = (book["chapters"] as? [[String: Any]])?.map { chapter in
+                var chapter = chapter
+                chapter["verses"] = (chapter["verses"] as? [[String: Any]])?.map { verse in
+                    guard let notes = verse["footnotes"] as? [[String: Any]] else { return verse }
+                    var verse = verse
+                    verse["footnotes"] = notes.map { note in
+                        var note = note
+                        if let content = note["content"] as? [String: Any], let text = content["text"] as? String {
+                            note["content"] = text
+                        }
+                        return note
+                    }
+                    return verse
+                }
+                return chapter
+            }
+            return book
+        }
+        return root
+    }
+
     /// A module root without cross-references: each verse's
     /// `crossReferences` taken out, as the import wrote verses before them.
     static func droppingCrossReferences(_ root: [String: Any]) -> [String: Any] {
@@ -678,6 +809,32 @@ struct TranslationCompiledShapeTests {
     private static func hex(_ digest: SHA256.Digest) -> String {
         digest.prefix(6).map { String(format: "%02x", $0) }.joined()
     }
+
+    // MARK: What notes' styles add
+
+    /// For each source with a note that carries a style, each such verse's
+    /// `footnotes_json` as stored, `ref|json`.
+    static let notePins: [String: [String]] = [
+        "usfm-headings-paragraphs-spans": [
+            #"1001002|[{"content":{"annotations":[{"end":11,"start":3,"type":"italic"}],"text":"Or formless"},"id":"1","type":"translation"}]"#,
+        ],
+        "usfm-note-words-after-a-verse-number": [
+            #"40017020|[{"content":{"annotations":[{"end":51,"start":19,"type":"italic"}],"text":"BYZ and TR include 21 But this kind does not go out, they say."},"id":"1","type":"translation"}]"#,
+            #"40017022|[{"content":{"annotations":[{"end":15,"start":0,"type":"italic"}],"text":"transgressors.” See Isaiah 53:12"},"id":"2","type":"translation"}]"#,
+        ],
+        "usfm-note-words-inside-their-marker": [
+            #"1001002|[{"content":{"annotations":[{"end":10,"start":0,"type":"italic"},{"end":14,"start":11,"type":"italic"}],"text":"formless.” See Jeremiah 4:23"},"id":"2","type":"translation"}]"#,
+            #"1001003|[{"content":{"annotations":[{"end":13,"start":10,"type":"italic"},{"end":49,"start":39,"type":"italic"}],"text":"The word “God” means deity. Literally (mighty one)."},"id":"3","type":"translation"}]"#,
+            #"1001004|[{"content":{"annotations":[{"end":6,"start":0,"type":"italic"}],"text":"„Gott“ bedeutet Gottheit."},"id":"4","type":"translation"}]"#,
+        ],
+        "usfm-note-references": [
+            #"1001003|[{"content":{"annotations":[{"data":{"sv":47004006},"end":26,"start":9,"type":"scripture"}],"text":"Cited in 2 Corinthians 4:6"},"id":"1","type":"translation"}]"#,
+            #"1001004|[{"content":{"annotations":[{"data":{"sv":19104002},"end":15,"start":4,"type":"scripture"}],"text":"See Psalm 104:2, and John 1:5."},"id":"2","type":"translation"}]"#,
+        ],
+        "usfm-word-after-note-and-acrostic": [
+            #"19119009|[{"content":{"annotations":[{"end":8,"start":3,"type":"italic"}],"text":"Or clean"},"id":"1","type":"translation"}]"#,
+        ],
+    ]
 
     // MARK: What heading kinds add
 

@@ -569,13 +569,13 @@ struct TranslationNoteTextTests {
     /// `footnotes_json` with a `JSONDecoder`, as `ModuleModels.swift` has
     /// it: its `content` a `FlexibleTextField`, tried as an `AnnotatedText`,
     /// then a list of them, then a string.
-    private struct PhoneVerseFootnote: Decodable {
+    struct PhoneVerseFootnote: Decodable {
         var id: String
         var type: String?
         var content: PhoneFlexibleTextField
     }
 
-    private enum PhoneFlexibleTextField: Decodable {
+    enum PhoneFlexibleTextField: Decodable {
         case plain(String)
         case annotated(PhoneAnnotatedText)
 
@@ -602,7 +602,7 @@ struct TranslationNoteTextTests {
 
     /// iOS `AnnotatedText`: an annotation it cannot decode, of a type it
     /// does not know most of all, is passed over alone.
-    private struct PhoneAnnotatedText: Decodable {
+    struct PhoneAnnotatedText: Decodable {
         var text: String
         var annotations: [PhoneAnnotation]?
         var footnoteRefs: [PhoneFootnoteRef]?
@@ -634,24 +634,24 @@ struct TranslationNoteTextTests {
         }
     }
 
-    private struct PhoneFootnoteRef: Decodable {
+    struct PhoneFootnoteRef: Decodable {
         var id: String
         var offset: Int
     }
 
     /// iOS `CommentaryAnnotationType`, a closed set.
-    private enum PhoneAnnotationType: String, Decodable {
+    enum PhoneAnnotationType: String, Decodable {
         case footnote, scripture, strongs, greek, hebrew, crossref, abbrev, page
         case lexiconRef = "lexicon-ref"
         case bold, italic, emphasis, media
     }
 
-    private struct PhoneVerseRefData: Decodable {
+    struct PhoneVerseRefData: Decodable {
         var sv: Int
         var ev: Int?
     }
 
-    private struct PhoneAnnotationData: Decodable {
+    struct PhoneAnnotationData: Decodable {
         var sv: Int?
         var ev: Int?
         var refs: [PhoneVerseRefData]?
@@ -669,7 +669,7 @@ struct TranslationNoteTextTests {
         var style: String?
     }
 
-    private struct PhoneAnnotation: Decodable {
+    struct PhoneAnnotation: Decodable {
         var type: PhoneAnnotationType
         var start: Int
         var end: Int

@@ -47,8 +47,9 @@ struct TranslationCrossReferenceTests {
     ]
 
     /// Every source `TranslationCompiledShapeTests` pins: its rows are still
-    /// the pinned ones, poetry lines and heading kinds aside, which
-    /// `asourceGainsOnlyItsLines` and `asourceGainsOnlyItsKinds` hold;
+    /// the pinned ones, poetry lines, heading kinds and notes' styles aside,
+    /// which `asourceGainsOnlyItsLines`, `asourceGainsOnlyItsKinds` and
+    /// `asourceGainsOnlyItsNoteStyles` hold;
     /// every column they were pinned by among them; and beside them the new
     /// column is NULL in every verse with no cross-references, which
     /// `asourceGainsOnlyItsCrossReferences` holds.
@@ -56,8 +57,9 @@ struct TranslationCrossReferenceTests {
     func aSourceCompilesToTheVerseRowsItAlwaysHadWithNoCrossReferences(_ name: String) throws {
         let source = try #require(TranslationShapeFixtures.all.first { $0.name == name })
         let imported = try source.read()
-        #expect(try TranslationCompiledShapeTests.rows(of: imported, droppingLines: true, droppingKinds: true)
-            == TranslationCompiledShapeTests.pinned[name])
+        #expect(try TranslationCompiledShapeTests.rows(
+            of: TranslationCompiledShapeTests.flatteningNotes(imported), droppingLines: true, droppingKinds: true
+        ) == TranslationCompiledShapeTests.pinned[name])
         let fixture = try CrossReferenceFixture()
         defer { fixture.remove() }
         let result = try imported.compile(into: fixture.url, id: "TST", name: "Test", abbreviation: "TST")

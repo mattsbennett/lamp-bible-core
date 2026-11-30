@@ -45,9 +45,40 @@ struct USFMTranslationReader {
     }
 
     private enum Note {
-        case footnote(text: String, awaitingCaller: Bool, skippingReference: Bool)
+        case footnote(FootnoteNote)
         case crossReference(CrossReferenceNote)
         case skipped
+    }
+
+    /// A `\f` being read: its words, and the styles and `\ref`s in them.
+    private struct FootnoteNote {
+        var words = ImportedNoteBuilder()
+        var awaitingCaller = true
+        /// In its origin (`\fr 3:16`), which repeats where the note stands.
+        var skippingReference = false
+        /// The part being read (`\fq`, `\ft`), where it is one styled
+        /// (`noteParts`): its marker and its span.
+        var part: (marker: String, span: Int)?
+        /// The character markers open inside the part (`\+it See\+it*`,
+        /// `\ref`), each with its span where it is styled
+        /// (`noteCharacterStyles`).
+        var nested: [(marker: String, span: Int?)] = []
+
+        /// Closes the markers open in the part, from the last opened, up to
+        /// and with the one at `index`.
+        mutating func closeNested(from index: Int) {
+            for entry in nested[index...].reversed() {
+                if let span = entry.span { words.close(span) }
+            }
+            nested.removeSubrange(index...)
+        }
+
+        /// Ends the part being read, and every marker open in it.
+        mutating func endPart() {
+            closeNested(from: 0)
+            if let part { words.close(part.span) }
+            part = nil
+        }
     }
 
     /// A `\x` being read: its caller, its words as printed, and its `\xt`s,
@@ -147,6 +178,7 @@ struct USFMTranslationReader {
         let names = bookNames
         let septuagint = isSeptuagint
         collector.readCrossReferences { Self.passages(in: $0, bookNames: names, isSeptuagint: septuagint) }
+        collector.readNoteReferences { Self.passage(of: $0, bookNames: names, isSeptuagint: septuagint) }
         let books = collector.finish()
         guard !books.isEmpty else {
             throw LampTranslationImportError.noScripture(skippedBooks: collector.report.skippedBooks)
@@ -313,7 +345,12 @@ struct USFMTranslationReader {
                 // Only the space or punctuation between a section's `\xt`s.
                 continue
             } else {
-                read = TranslationCrossReferenceReading.passages(list: target.words) { book(named: $0, in: bookNames) }
+                // Its words as the entry shows them, whitespace folded, so a
+                // no-break space or a line break in "1 Corinthians" leaves
+                // the name a name. Found by Codex.
+                read = TranslationCrossReferenceReading.passages(
+                    list: TranslationCollector.collapsingWhitespace(target.words)
+                ) { book(named: $0, in: bookNames) }
             }
             guard let read else { return [] }
             passages += read
@@ -326,6 +363,26 @@ struct USFMTranslationReader {
         !words.contains { $0.isLetter || $0.isNumber }
     }
 
+    /// The passage a footnote's `\ref` names, by the reading a `\x`'s
+    /// targets are read by: its location where it gives one (`|GEN 1:1`,
+    /// `loc="GEN 1:1"`), and its words, as `C:V` under a name Lamp or the
+    /// source gives a book, where it gives none. Nil unless that reads as
+    /// exactly one passage, the one a scripture span holds.
+    static func passage(
+        of reference: ImportedCrossReference.Target, bookNames: [String: Int], isSeptuagint: Bool
+    ) -> ImportedPassage? {
+        let read: [ImportedPassage]?
+        if let attribute = reference.attribute {
+            read = TranslationCrossReferenceReading.passages(attribute: attribute, name: "loc") {
+                canonicalBook(for: $0, isSeptuagint: isSeptuagint)?.number
+            }
+        } else {
+            read = TranslationCrossReferenceReading.passages(list: reference.words) { book(named: $0, in: bookNames) }
+        }
+        guard let read, read.count == 1 else { return nil }
+        return read[0]
+    }
+
     // MARK: - Markers
 
     private mutating func open(_ name: String) {
@@ -336,7 +393,7 @@ struct USFMTranslationReader {
         if Self.noteMarkers.contains(name) {
             // Notes in headings and introductions have no verse to belong to.
             if case .text = block, inChapter, Self.footnoteMarkers.contains(name) {
-                note = .footnote(text: "", awaitingCaller: true, skippingReference: false)
+                note = .footnote(FootnoteNote())
             } else if case .text = block, inChapter, name == "x", note == nil {
                 note = .crossReference(CrossReferenceNote())
             } else {
@@ -382,10 +439,11 @@ struct USFMTranslationReader {
             note = .crossReference(cross)
             return
         }
-        if case .footnote(let text, _, _) = note {
+        if case .footnote(var footnote) = note {
             // Inside a note every marker is a part of the note; only the
             // origin reference (\fr 3:16) repeats what the reader shows.
-            note = .footnote(text: text, awaitingCaller: false, skippingReference: name == "fr" || name == "xo")
+            footnote.awaitingCaller = false
+            footnote.skippingReference = name == "fr" || name == "xo"
             // Only a new part runs on. A word's own marker inside the note
             // (`“\+wh אֱלֹהִ֑ים\+wh*”`) leaves the spacing as it was.
             if name == "fr" || name == "xo" {
@@ -393,6 +451,19 @@ struct USFMTranslationReader {
             } else if Self.notePartMarkers.contains(name) {
                 noteWordNeedsSpace = true
             }
+            if Self.noteNestedParts.contains(name) || !(Self.notePartMarkers.contains(name) || name == "fr" || name == "xo") {
+                // A word's own marker, or a verse number inside the part
+                // (`\fqa \fv 21\fv*But this kind`), which leaves the part open.
+                let style = name == "ref" ? "scripture" : Self.noteCharacterStyles[name]
+                footnote.nested.append((name, style.map { footnote.words.open($0, isReference: name == "ref") }))
+            } else {
+                // A new part ends the one before, and its style with it.
+                footnote.endPart()
+                if let style = Self.noteParts[name] {
+                    footnote.part = (name, footnote.words.open(style))
+                }
+            }
+            note = .footnote(footnote)
             return
         }
         if note != nil { return }
@@ -485,8 +556,9 @@ struct USFMTranslationReader {
 
     private mutating func close(_ name: String) {
         if Self.noteMarkers.contains(name) {
-            if case .footnote(let text, _, _) = note {
-                collector.addFootnote(text)
+            if case .footnote(var footnote) = note {
+                footnote.endPart()
+                collector.addFootnote(footnote.words)
             } else if case .crossReference(let cross) = note {
                 collector.addCrossReference(label: cross.label, refs: [], text: cross.text, targets: cross.targets)
             }
@@ -514,13 +586,21 @@ struct USFMTranslationReader {
             note = .crossReference(cross)
             return
         }
-        if case .footnote(let text, _, _) = note {
-            note = .footnote(text: text, awaitingCaller: false, skippingReference: false)
+        if case .footnote(var footnote) = note {
+            footnote.awaitingCaller = false
+            footnote.skippingReference = false
             if name == "fv" {
                 noteWordNeedsSpace = true
             } else if Self.notePartMarkers.contains(name) {
                 noteWordNeedsSpace = false
             }
+            if let index = footnote.nested.lastIndex(where: { $0.marker == name }) {
+                // A word's own marker closes, and any opened inside it.
+                footnote.closeNested(from: index)
+            } else if footnote.part?.marker == name {
+                footnote.endPart()
+            }
+            note = .footnote(footnote)
             return
         }
         if note != nil { return }
@@ -604,26 +684,33 @@ struct USFMTranslationReader {
         guard !skippingMilestoneAttributes else { return }
 
         switch note {
-        case .footnote(var noteText, let awaitingCaller, let skippingReference):
+        case .footnote(var footnote):
             guard !skippingAttributes else { return }
             var text = text
-            if awaitingCaller {
+            if footnote.awaitingCaller {
                 // The caller (+, -, or a letter) comes first and isn't content.
                 text = text.drop(while: \.isWhitespace).drop(while: { !$0.isWhitespace })
             }
             if let bar = text.firstIndex(of: "|") {
+                // A `\ref`'s location, where it is the marker open; any
+                // other marker's attributes are its own.
+                if let last = footnote.nested.last, last.marker == "ref", let span = last.span {
+                    footnote.words.setAttribute(String(text[text.index(after: bar)...]), of: span)
+                }
                 text = text[..<bar]
                 skippingAttributes = true
             }
-            if !skippingReference {
+            if !footnote.skippingReference {
+                let noteText = footnote.words.text
                 if noteWordNeedsSpace, let first = text.first, first.isLetter || first.isNumber || "“‘\"'(".contains(first),
                    let last = noteText.last, !last.isWhitespace, !Self.endsInAnOpening(noteText) {
-                    noteText += " "
+                    footnote.words.append(" ")
                 }
                 noteWordNeedsSpace = false
-                noteText += text
+                footnote.words.append(text)
             }
-            note = .footnote(text: noteText, awaitingCaller: false, skippingReference: skippingReference)
+            footnote.awaitingCaller = false
+            note = .footnote(footnote)
             return
         case .crossReference(var cross):
             defer { note = .crossReference(cross) }
@@ -833,6 +920,23 @@ struct USFMTranslationReader {
         "ft", "fq", "fqa", "fk", "fl", "fw", "fp", "fv", "fdc",
         "xk", "xq", "xt", "xta", "xop", "xot", "xnt", "xdc",
     ]
+
+    /// The parts of a footnote drawn in a style, which runs to the next
+    /// part, the part's own closing marker or the note's end: a quotation
+    /// of the verse (`\fq`), an alternative translation (`\fqa`) and a
+    /// keyword (`\fk`), each printed in italics. No open Bible has a
+    /// keyword, or styles one otherwise.
+    private static let noteParts: [String: String] = ["fq": "italic", "fqa": "italic", "fk": "italic"]
+
+    /// The part markers that open inside a part rather than end it: a
+    /// verse number, closed by its own `\fv*`, as in `\fqa \fv 21\fv*But this
+    /// kind does not go out\fqa*`, where the alternative runs on past it.
+    private static let noteNestedParts: Set<String> = ["fv"]
+
+    /// The character styles a footnote's words draw, nested in a part
+    /// (`\+it See\+it*`). A `\ref` is a passage (`passage(of:bookNames:
+    /// isSeptuagint:)`).
+    private static let noteCharacterStyles: [String: String] = ["bd": "bold", "it": "italic", "sc": "smallcaps"]
 
     private static let styles: [String: SpanStyle] = [
         "wj": .redLetter, "add": .added, "nd": .divineName, "qs": .selah,

@@ -84,7 +84,8 @@ enum XMLTranslationReader {
 /// itself, and the stack of what each open element began.
 private class XMLBibleDelegate: NSObject, XMLParserDelegate {
     enum Capture {
-        case note(text: String, kind: String)
+        /// A footnote: its words, and the styles and passages in them.
+        case note(words: ImportedNoteBuilder, kind: String)
         /// An OSIS `<note type="crossReference">`: its `n`, its words as
         /// printed, and the passages its `<reference>`s name, nil once one
         /// names none that reads.
@@ -102,6 +103,8 @@ private class XMLBibleDelegate: NSObject, XMLParserDelegate {
         /// Closes added words, which some sources run straight into the
         /// next word: `<transChange>he made</transChange><w>the</w>`.
         case closeAddition(Int)
+        /// Closes a span of the note being read (`ImportedNoteBuilder`).
+        case closeNoteSpan(Int)
         case endCapture
         case breakLine
         /// A poetry line closes: the words stay apart, and a line it marked
@@ -148,6 +151,11 @@ private class XMLBibleDelegate: NSObject, XMLParserDelegate {
         case .closeAddition(let id):
             collector.closeSpan(id)
             separatesNextWord = true
+        case .closeNoteSpan(let id):
+            if case .note(var words, let kind)? = captures.last {
+                words.close(id)
+                captures[captures.count - 1] = .note(words: words, kind: kind)
+            }
         case .breakLine:
             collector.breakLine()
         case .endLine:
@@ -155,8 +163,8 @@ private class XMLBibleDelegate: NSObject, XMLParserDelegate {
             collector.endPoetryLine()
         case .endCapture:
             switch captures.popLast() {
-            case .note(let text, let kind):
-                collector.addFootnote(text, kind: kind)
+            case .note(let words, let kind):
+                collector.addFootnote(words, kind: kind)
             case .crossReference(let label, let text, let passages):
                 collector.addCrossReference(label: label, refs: passages ?? [], text: text)
             case .heading(let text, let level, let kind, let beforeVerse):
@@ -192,8 +200,9 @@ private class XMLBibleDelegate: NSObject, XMLParserDelegate {
             return
         }
         switch capture {
-        case .note(let text, let kind):
-            captures[captures.count - 1] = .note(text: text + string, kind: kind)
+        case .note(var words, let kind):
+            words.append(string)
+            captures[captures.count - 1] = .note(words: words, kind: kind)
         case .crossReference(let label, let text, let passages):
             captures[captures.count - 1] = .crossReference(label: label, text: text + string, passages: passages)
         case .heading(let text, let level, let kind, let beforeVerse):
@@ -230,11 +239,20 @@ private class XMLBibleDelegate: NSObject, XMLParserDelegate {
                 collector.closeSpan(id)
             case .endCapture:
                 _ = captures.popLast()
-            case .none, .finishVerse, .breakLine, .endLine:
+            case .none, .closeNoteSpan, .finishVerse, .breakLine, .endLine:
                 break
             }
         }
         captures = []
+    }
+
+    /// Opens a span of `type` in the note being read, closed with the
+    /// element; none outside a note, or in one dropped inside another.
+    func openNoteSpan(_ type: String, passage: ImportedPassage? = nil) -> Effect {
+        guard case .note(var words, let kind)? = captures.last else { return .none }
+        let id = words.open(type, passage: passage)
+        captures[captures.count - 1] = .note(words: words, kind: kind)
+        return .closeNoteSpan(id)
     }
 
     func ensureLocation(book: Int, chapter: Int) {
@@ -318,8 +336,23 @@ private final class OSISDelegate: XMLBibleDelegate {
                     label: label, text: text, passages: read.flatMap { read in passages.map { $0 + read } }
                 )
             }
+            // A footnote's passage, by the reading a cross-reference's is
+            // read by, and only one in the text's versification; never its
+            // origin, its own verse. Its words are the note's either way.
+            if case .note? = captures.last, attributes["type"] != "annotateRef", referencesAreInTheTextsVersification,
+               let read = attributes["osisRef"].flatMap(TranslationCrossReferenceReading.passages(osisRef:)),
+               read.count == 1 {
+                return openNoteSpan("scripture", passage: read[0])
+            }
             return .none
-        case "osis", "osisCorpus", "hi", "foreign", "name", "abbr", "rdg", "catchWord",
+        case "hi":
+            // A style inside a note; in a verse's words, as before, none.
+            return attributes["type"].flatMap { Self.noteStyles[$0] }.map { openNoteSpan($0) } ?? .none
+        case "rdg", "catchWord":
+            // A variant reading, and the words of the verse a note quotes,
+            // printed in italics.
+            return openNoteSpan("italic")
+        case "osis", "osisCorpus", "foreign", "name", "abbr",
              "inscription", "mentioned", "date", "a", "salute", "signed", "closer":
             return .none
         case "transChange":
@@ -377,7 +410,7 @@ private final class OSISDelegate: XMLBibleDelegate {
                     label: attributes["n"], text: "", passages: referencesAreInTheTextsVersification ? [] : nil
                 ))
             }
-            return beginCapture(.note(text: "", kind: Self.footnoteKind(attributes["type"])))
+            return beginCapture(.note(words: ImportedNoteBuilder(), kind: Self.footnoteKind(attributes["type"])))
         case "figure", "index", "caption":
             return isContainer ? beginCapture(.skipped) : .none
         case "q":
@@ -484,6 +517,9 @@ private final class OSISDelegate: XMLBibleDelegate {
         openDivisions = []
         awaitedDivision = nil
     }
+
+    /// The `<hi>` types a note's words draw, by the type each is.
+    private static let noteStyles: [String: String] = ["italic": "italic", "bold": "bold", "small-caps": "smallcaps"]
 
     /// Titles the reader does not show: a book's or chapter's own, running
     /// heads, parallel passages and the like.
@@ -712,7 +748,7 @@ private final class VerseXMLDelegate: XMLBibleDelegate {
             guard let style = Self.style(attributes) else { return .none }
             return .closeSpan(collector.openSpan(style))
         case "note":
-            return beginCapture(.note(text: "", kind: "translation"))
+            return beginCapture(.note(words: ImportedNoteBuilder(), kind: "translation"))
         case "br":
             collector.breakLine()
             return .none

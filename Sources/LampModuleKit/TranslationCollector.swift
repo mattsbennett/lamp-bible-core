@@ -15,7 +15,9 @@ struct ImportedAnnotation: Equatable, Sendable {
 struct ImportedFootnote: Equatable, Sendable {
     let id: String
     let kind: String
-    let content: String
+    /// Its words, and the styles and passages in them where the source
+    /// marks any (`ImportedNoteContent`).
+    var content: ImportedNoteContent
     /// Where the note's marker sits in the verse text: Characters inside the
     /// collector, code points in an `ImportedVerse`, as `ImportedAnnotation`.
     let offset: Int
@@ -58,7 +60,7 @@ struct ImportedVerse: Equatable, Sendable {
     let number: Int
     let text: String
     let annotations: [ImportedAnnotation]
-    let footnotes: [ImportedFootnote]
+    var footnotes: [ImportedFootnote]
     let paragraph: Bool
     let poetryIndent: Int
     let stanzaBreak: Bool
@@ -750,8 +752,18 @@ struct TranslationCollector {
     }
 
     mutating func addFootnote(_ content: String, kind: String = "translation") {
-        let content = Self.collapsingWhitespace(content)
-        guard let offset = verse?.text.anchorNote(), !content.isEmpty else { return }
+        var note = ImportedNoteBuilder()
+        note.append(content)
+        addFootnote(note, kind: kind)
+    }
+
+    /// A footnote whose words a reader gathered with the styles and
+    /// passages in them. Its words are folded as every note's always were
+    /// (`collapsingWhitespace`), and its spans moved onto them
+    /// (`ImportedNoteBuilder.content`).
+    mutating func addFootnote(_ note: ImportedNoteBuilder, kind: String = "translation") {
+        let content = note.content
+        guard let offset = verse?.text.anchorNote(), !content.text.isEmpty else { return }
         footnoteCount += 1
         verse?.footnotes.append(ImportedFootnote(
             id: String(footnoteCount),
@@ -794,6 +806,41 @@ struct TranslationCollector {
                         entry.refs += read(entry.targets)
                         entry.targets = []
                         return entry.refs.isEmpty && entry.text.isEmpty ? nil : entry
+                    }
+                    chapters[book]?[number]?.verses[verseNumber] = verse
+                }
+            }
+        }
+    }
+
+    /// Reads the passage of every USFM `\ref` in a footnote, once the last
+    /// verse is finished and every name the source gives a book is known,
+    /// by `read`, which answers nil for one that does not read as exactly
+    /// one passage. A `\ref` that does not read is no span, and its words
+    /// stay plain.
+    mutating func readNoteReferences(_ read: (ImportedCrossReference.Target) -> ImportedPassage?) {
+        finishVerse()
+        for (book, bookChapters) in chapters {
+            for (number, chapter) in bookChapters {
+                for (verseNumber, verse) in chapter.verses
+                where verse.footnotes.contains(where: { $0.content.annotations.contains { $0.reference != nil } }) {
+                    var verse = verse
+                    verse.footnotes = verse.footnotes.map { note in
+                        var note = note
+                        var unread = 0
+                        note.content.annotations = note.content.annotations.compactMap { annotation in
+                            guard let reference = annotation.reference else { return annotation }
+                            guard let passage = read(reference) else {
+                                unread += 1
+                                return nil
+                            }
+                            var annotation = annotation
+                            annotation.passage = passage
+                            annotation.reference = nil
+                            return annotation
+                        }
+                        note.content.unreadReferences += unread
+                        return note
                     }
                     chapters[book]?[number]?.verses[verseNumber] = verse
                 }

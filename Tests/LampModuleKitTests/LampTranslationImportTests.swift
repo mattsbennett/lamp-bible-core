@@ -38,7 +38,11 @@ struct LampTranslationImportTests {
         #expect(second.text == "And the earth was without form, and void; and darkness was upon the deep.")
         #expect(!second.paragraph)
         #expect(spans(second, "added") == ["was"])
-        #expect(second.footnotes == [ImportedFootnote(id: "1", kind: "translation", content: "Or formless", offset: 30)])
+        #expect(second.footnotes == [ImportedFootnote(
+            id: "1", kind: "translation",
+            content: ImportedNoteContent(text: "Or formless", annotations: [ImportedNoteAnnotation(type: "italic", start: 3, end: 11)]),
+            offset: 30
+        )])
 
         #expect(verse(imported, 1_001_003)?.paragraph == true)
         #expect(verse(imported, 1_002_004).map { spans($0, "divine-name") } == ["LORD"])
@@ -228,9 +232,9 @@ struct LampTranslationImportTests {
             \v 22 He said, “He was numbered with the transgressors.”\f + \fr 17:22 \fq transgressors.”\ft See Isaiah 53:12\f*
             """#)
 
-        #expect(verse(imported, 40_017_020)?.footnotes.map(\.content)
+        #expect(verse(imported, 40_017_020)?.footnotes.map(\.content.text)
             == ["BYZ and TR include 21 But this kind does not go out, they say."])
-        #expect(verse(imported, 40_017_022)?.footnotes.map(\.content) == ["transgressors.” See Isaiah 53:12"])
+        #expect(verse(imported, 40_017_022)?.footnotes.map(\.content.text) == ["transgressors.” See Isaiah 53:12"])
     }
 
     /// The WEB's Hebrew in its notes: a word's own marker inside a note is
@@ -249,12 +253,12 @@ struct LampTranslationImportTests {
 
         #expect(verse(imported, 1_001_001)?.footnotes.map(\.content)
             == ["The Hebrew word rendered “God” is “אֱלֹהִ֑ים” (Elohim)."])
-        #expect(verse(imported, 1_001_002)?.footnotes.map(\.content) == ["formless.” See Jeremiah 4:23"])
+        #expect(verse(imported, 1_001_002)?.footnotes.map(\.content.text) == ["formless.” See Jeremiah 4:23"])
         // Nor does a new part straight after an opening quotation mark or bracket.
-        #expect(verse(imported, 1_001_003)?.footnotes.map(\.content)
+        #expect(verse(imported, 1_001_003)?.footnotes.map(\.content.text)
             == ["The word “God” means deity. Literally (mighty one)."])
         // German closes a quotation with “, and a part after it is a new word.
-        #expect(verse(imported, 1_001_004)?.footnotes.map(\.content) == ["„Gott“ bedeutet Gottheit."])
+        #expect(verse(imported, 1_001_004)?.footnotes.map(\.content.text) == ["„Gott“ bedeutet Gottheit."])
     }
 
     @Test func usfmWordsOfChristRunAcrossVersesAndAroundNotes() throws {
@@ -288,8 +292,8 @@ struct LampTranslationImportTests {
             \v 4 God saw the light.\f + \fr 1:4 \ft See \ref Psalm 104:2|PSA 104:2\ref*, and \xt John 1:5|JHN 1:5\xt*.\f*
             """#)
 
-        #expect(verse(imported, 1_001_003)?.footnotes.map(\.content) == ["Cited in 2 Corinthians 4:6"])
-        #expect(verse(imported, 1_001_004)?.footnotes.map(\.content) == ["See Psalm 104:2, and John 1:5."])
+        #expect(verse(imported, 1_001_003)?.footnotes.map(\.content.text) == ["Cited in 2 Corinthians 4:6"])
+        #expect(verse(imported, 1_001_004)?.footnotes.map(\.content.text) == ["See Psalm 104:2, and John 1:5."])
     }
 
     @Test func aHeadingInsideAVerseGoesBeforeTheNextVerseOnlyIfItIsTheLast() throws {

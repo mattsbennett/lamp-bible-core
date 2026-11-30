@@ -284,7 +284,7 @@ public struct LampImportedTranslation: Sendable {
             "content": content,
         ]
         if !verse.footnotes.isEmpty {
-            object["footnotes"] = verse.footnotes.map { ["id": $0.id, "type": $0.kind, "content": $0.content] }
+            object["footnotes"] = verse.footnotes.map { ["id": $0.id, "type": $0.kind, "content": $0.content.json] }
         }
         if verse.paragraph {
             object["paragraph"] = true
