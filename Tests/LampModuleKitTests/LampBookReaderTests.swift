@@ -611,10 +611,10 @@ struct LampBookDrawnCitationsTests {
     }
 
     private func check(_ content: LampBookAnnotatedText, accepted: inout Int, declined: inout Int) {
-        let length = content.text.unicodeScalars.count
+        let offsets = LampVerseOffsets(content.text)
         func overlap(_ type: String, draws: (LampBookAnnotation) -> Bool) -> Bool {
             let spans = content.annotations.filter { $0.type == type && draws($0) }
-                .compactMap { LampBookTextResolver.coveredScalars($0.start, $0.end, length: length) }
+                .compactMap { LampBookTextResolver.coveredScalars($0.start, $0.end, in: offsets) }
             return spans.indices.contains { i in spans.indices.contains { j in i < j && spans[i].overlaps(spans[j]) } }
         }
         let overlapping = overlap("footnote") { $0.data?.footnoteID != nil }

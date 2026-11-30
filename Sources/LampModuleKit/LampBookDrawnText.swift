@@ -62,14 +62,74 @@ public enum LampBookDrawnText {
     /// A cell's text on one line: each line-breaking scalar a space, one
     /// for one, so no offset moves, and whitespace for whitespace, so a page
     /// marker beside one is spaced alike. Kept as written, a break in a cell
-    /// started what read as the next row. Found by Codex.
+    /// started what read as the next row. Found by Codex. Each space is
+    /// written by `inserted`, so one before a mark is a tab, never the mark's
+    /// letter. Found by Codex.
     static func onOneLine(_ text: String) -> String {
         let breaks: Set<Unicode.Scalar> = ["\n", "\r", "\u{0B}", "\u{0C}", "\u{85}", "\u{2028}", "\u{2029}"]
         guard text.unicodeScalars.contains(where: breaks.contains) else { return text }
+        let given = Array(text.unicodeScalars)
         var scalars = String.UnicodeScalarView()
-        for scalar in text.unicodeScalars { scalars.append(breaks.contains(scalar) ? " " : scalar) }
+        for (index, scalar) in given.enumerated() {
+            guard breaks.contains(scalar) else {
+                scalars.append(scalar)
+                continue
+            }
+            // The Characters either side, read from a few code points each
+            // way: a fuse is told by the scalars at the edge.
+            let before = String(String.UnicodeScalarView(scalars.suffix(16))).last
+            let after = String(String.UnicodeScalarView(given[(index + 1)...].prefix(16))).first
+            scalars.append(contentsOf: inserted(" ", after: before, before: after).unicodeScalars)
+        }
         return String(scalars)
     }
+
+    /// The one way the projection writes text of its own (a join's
+    /// separators, a cell's line break flattened to a space): `text`,
+    /// between the Character before it (`previous`, nil at the start) and
+    /// the one after (`next`, nil at the end), each edge that would fuse
+    /// with its neighbour swapped (`swapped`). Every offset was placed in its
+    /// own text's Characters, and the resolver places it again in the
+    /// projection's, so a Character spanning what the projection wrote
+    /// moved it: a carriage return and the line feed after it made one
+    /// CRLF, a mark after a separator's space or a flattened break took the
+    /// space as its letter, a leading separator with nothing before it too.
+    /// Found by Codex, over two reviews. Where nothing is written and the
+    /// two sides would fuse, a zero-width space parts them.
+    static func inserted(_ text: String, after previous: Character?, before next: Character?) -> String {
+        func fuse(_ first: Character?, _ second: Character?) -> Bool {
+            guard let first, let second else { return false }
+            return (String(first) + String(second)).count == 1
+        }
+        guard let first = text.first, let last = text.last else {
+            return swapped(text, first: fuse(previous, next), last: false)
+        }
+        return swapped(text, first: fuse(previous, first), last: fuse(last, next))
+    }
+
+    /// `text` with its first Character, its last, or both swapped for a
+    /// control in its place: a line separator (U+2028) for a line break, a
+    /// tab for anything else. Each is whitespace, as what it replaces is,
+    /// so a page marker beside it is spaced alike, and a control, which no
+    /// Character spans. Nothing becomes a zero-width space. All `inserted`
+    /// ever changes, so search can take out every form it writes
+    /// (`separatorForms`).
+    static func swapped(_ text: String, first: Bool, last: Bool) -> String {
+        guard !text.isEmpty else { return first || last ? "\u{200B}" : text }
+        func control(_ character: Character) -> Character { character.isNewline ? "\u{2028}" : "\t" }
+        var characters = Array(text)
+        if first { characters[0] = control(characters[0]) }
+        if last { characters[characters.count - 1] = control(characters[characters.count - 1]) }
+        return String(characters)
+    }
+
+    /// Every form `inserted` writes a cell separator in, read as a space,
+    /// and the zero-width space it writes for no separator, read as
+    /// nothing: from `swapped` itself, so search takes out what the
+    /// projection wrote and nothing else, never a bar a cell holds.
+    static let separatorForms: [(written: String, read: String)] =
+        [false, true].flatMap { first in [false, true].map { last in (swapped(cellSeparator, first: first, last: last), " ") } }
+            + [(swapped("", first: true, last: false), "")]
 
     /// The texts a block draws, in reading order, a line at a time: a line
     /// per list item, depth first, and per table row (its cells as the
@@ -204,10 +264,16 @@ public enum LampBookDrawnText {
                 // A figure's every separator one space, so a phrase across
                 // its parts or a sparse row's gap is found by a search that
                 // matches words with spaces between them. Found by Codex.
+                // Every form the projection writes one in (`separatorForms`),
+                // so a tab-edged separator leaves no bar either. Found by
+                // Codex. Matched literally: compared by composed sequences,
+                // a tab with a mark after it was one, and its form unfound.
                 words += line.map {
                     block.type == "figure"
-                        ? $0.text.text.replacingOccurrences(of: "\0", with: " ").replacingOccurrences(of: cellSeparator, with: " ")
-                            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                        ? separatorForms.reduce($0.text.text.replacingOccurrences(of: "\0", with: " ")) {
+                            $0.replacingOccurrences(of: $1.written, with: $1.read, options: .literal)
+                        }
+                        .split(whereSeparator: \.isWhitespace).joined(separator: " ")
                         : $0.text.text
                 }.filter { !$0.isEmpty }
             }
@@ -258,20 +324,22 @@ public enum LampBookDrawnText {
         // `resolve` applies, clipped; markers clamped — offsets still its
         // own. Judged empty only then, against the empty default: judged
         // before, an empty paragraph whose one page marker `keeping` refused
-        // still added a paragraph break. Found by Codex.
-        func kept(_ piece: LampBookAnnotatedText) -> LampBookAnnotatedText {
-            let pieceLength = piece.text.unicodeScalars.count
+        // still added a paragraph break. Found by Codex. Placed in the words
+        // as drawn, Characters and all: a cell's on one line, where a CRLF is
+        // two spaces, not one Character a page marker moves past.
+        func kept(_ piece: LampBookAnnotatedText, isCell: Bool) -> LampBookAnnotatedText {
+            let pieceOffsets = LampVerseOffsets(isCell ? onOneLine(piece.text) : piece.text)
+            let pieceLength = pieceOffsets.scalarCount
             let annotations = piece.annotations.filter(keeping).compactMap { annotation -> LampBookAnnotation? in
                 let covered: Range<Int>?
                 if annotation.type == "page" {
                     // As its span where it covers words — an older
                     // commentary reader styles the printed label it covers,
-                    // and `resolve` places the marker by its start alone.
-                    // A span is kept whether or not it names a page; a point
-                    // only if it draws a marker. Found by Codex.
-                    covered = LampBookTextResolver.coveredScalars(annotation.start, annotation.end, length: pieceLength)
-                        ?? LampBookTextResolver.pageMarker(annotation, length: pieceLength)
-                            .map { $0.offset..<$0.offset }
+                    // and `resolve` places the marker by its start alone,
+                    // which the span's start is (`pageSpan`). A span is kept
+                    // whether or not it names a page; a point only if it
+                    // draws a marker. Found by Codex.
+                    covered = LampBookTextResolver.pageSpan(annotation, in: pieceOffsets)
                 } else if mediaPoints, annotation.type == "media", annotation.start == annotation.end, (0...pieceLength).contains(annotation.start) {
                     // A picture or sound at a point, as the media schema
                     // allows and a book reader draws by its id: dropped, a
@@ -279,7 +347,7 @@ public enum LampBookDrawnText {
                     // older-reader text leaves pictures out. Found by Codex.
                     covered = annotation.start..<annotation.start
                 } else {
-                    covered = LampBookTextResolver.coveredScalars(annotation.start, annotation.end, length: pieceLength)
+                    covered = LampBookTextResolver.coveredScalars(annotation.start, annotation.end, in: pieceOffsets)
                 }
                 return covered.map {
                     LampBookAnnotation(
@@ -290,29 +358,35 @@ public enum LampBookDrawnText {
             }
             let references = piece.footnoteReferences.map {
                 LampBookFootnoteReference(
-                    id: $0.id, offset: LampBookTextResolver.markerOffset($0.offset, length: pieceLength)
+                    id: $0.id, offset: LampBookTextResolver.markerOffset($0.offset, in: pieceOffsets)
                 )
             }
             return LampBookAnnotatedText(text: piece.text, annotations: annotations, footnoteReferences: references)
         }
         let empty = LampBookAnnotatedText(text: "")
         var firstBlock = true
+        // The separators since the last field, written as one join before
+        // the next, through `inserted`.
+        var pending = ""
         for block in blocks {
             let blockLines = lines(of: block, figures: figures)
-                .map { $0.map { Field(column: $0.column, text: kept($0.text), isCell: $0.isCell) }.filter { $0.text != empty } }
+                .map { $0.map { Field(column: $0.column, text: kept($0.text, isCell: $0.isCell), isCell: $0.isCell) }.filter { $0.text != empty } }
                 .filter { !$0.isEmpty }
             guard !blockLines.isEmpty else { continue }
-            if !firstBlock { append(blockSeparator) }
+            if !firstBlock { pending += blockSeparator }
             firstBlock = false
             for (lineIndex, line) in blockLines.enumerated() {
-                if lineIndex > 0 { append(lineSeparator) }
+                if lineIndex > 0 { pending += lineSeparator }
                 // A cell separator for each column from the last field's to
                 // this one's, so a row's words stay under their headings.
                 var column = 0
                 for field in line {
-                    for _ in 0..<max(field.column - column, 0) { append(cellSeparator) }
+                    for _ in 0..<max(field.column - column, 0) { pending += cellSeparator }
                     column = field.column
                     let piece = field.text
+                    let words = field.isCell ? onOneLine(piece.text) : piece.text
+                    append(inserted(pending, after: projected.last, before: words.first))
+                    pending = ""
                     // Clipped already, so only now moved: nothing from a
                     // file is added to.
                     let base = length
@@ -325,7 +399,7 @@ public enum LampBookDrawnText {
                     for reference in piece.footnoteReferences {
                         references.append(LampBookFootnoteReference(id: reference.id, offset: base + reference.offset))
                     }
-                    append(field.isCell ? onOneLine(piece.text) : piece.text)
+                    append(words)
                 }
             }
         }

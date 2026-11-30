@@ -462,13 +462,14 @@ enum LampCommentaryBlocks {
     /// shows them in the order written. Offsets count Unicode scalars.
     static func olderReadersCopy(of projection: LampBookAnnotatedText) -> [String: Any] {
         let scalars = Array(projection.text.unicodeScalars)
+        let characters = LampVerseOffsets(projection.text)
         /// A label as written in: its spacing either side, and its own
         /// `[p. N]`, which the page annotation covers.
         struct Label { let offset: Int; let order: Int; let leading: Int; let core: Int; let scalars: [Unicode.Scalar] }
         var labels: [Label] = []
         for (order, annotation) in projection.annotations.enumerated()
         where annotation.type == "page" && annotation.start == annotation.end {
-            guard let marker = LampBookTextResolver.pageMarker(annotation, length: scalars.count) else { continue }
+            guard let marker = LampBookTextResolver.pageMarker(annotation, in: characters) else { continue }
             let offset = marker.offset
             let before = offset > 0 && !scalars[offset - 1].properties.isWhitespace ? " " : ""
             let after = offset < scalars.count && !scalars[offset].properties.isWhitespace ? " " : ""

@@ -296,6 +296,19 @@ Recorded edges and follow-ups, each left on purpose:
   marker offset, placed and drawn citations), to be fixed together; a
   translation note is widened first, so only books and commentaries are
   exposed.
+  *Done, 2026-11-30:* the resolver widens each span (start back, end
+  forward) and draws a footnote or page marker inside a Character at its
+  end; `placedCitations` (so `drawnCitations`) and the projection read the
+  same bounds, the projection in a cell's words as drawn on one line. A
+  page span keeps its printed label from where its marker is drawn, and
+  nothing the projection writes of its own, a join or a cell's flattened
+  line break, fuses with the words beside it (a carriage return before a
+  line feed, a mark after a space): it is all written by one helper
+  (`LampBookDrawnText.inserted`), and search takes out every separator
+  form that helper writes (Codex, two reviews).
+  `LampVerseOffsets.characterRange(around:)` is the range's piece. A
+  translation note draws as before. Fixtures on boundaries draw as before
+  (`LampBookTextGraphemeTests`, its digest pinned from the old resolver).
 - **Strong's marks.** `LampStrongsSearch.markedText` counts code points
   but does not snap a mid-Character end forward.
 - **Whole numbers.** `LampVerseLines`, `LampCommentaryBlocks` and the

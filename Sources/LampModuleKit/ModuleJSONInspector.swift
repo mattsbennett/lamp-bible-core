@@ -407,7 +407,7 @@ public struct ModuleJSONInspector: Sendable {
             let covers = { (annotation: LampBookAnnotation) in
                 strictBounds
                     ? annotation.start >= 0 && annotation.start < annotation.end && annotation.end <= length
-                    : LampBookTextResolver.coveredScalars(annotation.start, annotation.end, length: length) != nil
+                    : LampBookTextResolver.covers(annotation.start, annotation.end, length: length)
             }
             let real = { (reference: Int) in (1...66).contains(reference / 1_000_000) && reference / 1_000 % 1_000 > 0 }
             dead += text.annotations.filter { annotation in

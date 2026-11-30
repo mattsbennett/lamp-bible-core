@@ -117,6 +117,18 @@ public struct LampVerseOffsets: Sendable {
         return start == offset ? offset : scalarOffset(ofCharacter: character + 1)
     }
 
+    /// The code points of every Character `range` touches: its start moved
+    /// back to the start of the Character holding it, its end forward to
+    /// that Character's end (record 0090's grapheme rule for a range). Nil
+    /// where either end is outside the text.
+    public func characterRange(around range: Range<Int>) -> Range<Int>? {
+        guard let character = characterOffset(ofScalar: range.lowerBound),
+              let lower = scalarOffset(ofCharacter: character),
+              let upper = characterEnd(atOrAfterScalar: range.upperBound)
+        else { return nil }
+        return lower..<upper
+    }
+
     /// The text between two code-point offsets, or nil where either is
     /// outside it or they are out of order.
     public func substring(fromScalar start: Int, to end: Int) -> String? {

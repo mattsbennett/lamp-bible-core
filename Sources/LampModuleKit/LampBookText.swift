@@ -189,6 +189,12 @@ extension AttributeDynamicLookup {
 /// cut at its end. A footnote marker past the end goes at the end, where a
 /// trailing note belongs anyway.
 ///
+/// No offset splits a Character (record 0090's grapheme rule): a span's start
+/// inside one moves back to its start and its end forward to its end, so the
+/// span styles every Character it touches, and a footnote or page marker
+/// inside one is drawn at its end. Drawn as given, a span ending between an
+/// e and its acute styled half a letter, and a marker there parted the two.
+///
 /// A page annotation becomes a marker, "[p. 12]", where the page starts,
 /// spaced from the words on either side, after any footnote markers at the
 /// same place: those belong to the word the last page ended on. Its number is
@@ -232,10 +238,11 @@ public enum LampBookTextResolver {
         containingKind: String = "book"
     ) -> AttributedString {
         var value = AttributedString(content.text)
-        let length = value.unicodeScalars.count
+        let offsets = LampVerseOffsets(content.text)
+        let length = offsets.scalarCount
 
         for annotation in content.annotations {
-            guard let range = span(annotation.start, annotation.end, in: value, length: length) else {
+            guard let range = span(annotation.start, annotation.end, in: value, offsets: offsets) else {
                 continue
             }
             // A target is followed on a link's words or a scripture
@@ -296,11 +303,11 @@ public enum LampBookTextResolver {
             let number = footnoteNumbers[reference.id]
             var marker = AttributedString("[\(number.map(String.init) ?? "•")]")
             marker.bookFootnote = LampBookFootnoteMark(id: reference.id, number: number, isMarker: true)
-            markers.append((markerOffset(reference.offset, length: length), order, marker))
+            markers.append((markerOffset(reference.offset, in: offsets), order, marker))
         }
         let scalars = Array(content.text.unicodeScalars)
         for (order, annotation) in content.annotations.enumerated() {
-            guard let (offset, page) = pageMarker(annotation, length: length) else { continue }
+            guard let (offset, page) = pageMarker(annotation, in: offsets) else { continue }
             let before = offset > 0 && !scalars[offset - 1].properties.isWhitespace ? " " : ""
             let after = offset < length && !scalars[offset].properties.isWhitespace ? " " : ""
             var marker = AttributedString("\(before)[p. \(page)]\(after)")
@@ -359,13 +366,13 @@ public enum LampBookTextResolver {
     /// spans, or two scripture spans, that `resolve` draws overlap: it draws
     /// the later over the earlier, so only its output says what is where.
     static func placedCitations(in content: LampBookAnnotatedText) -> [DrawnCitation]? {
-        let length = content.text.unicodeScalars.count
+        let offsets = LampVerseOffsets(content.text)
         var placed: [(offset: Int, rank: Int, order: Int, citation: DrawnCitation)] = []
         var footnoteSpans: [Range<Int>] = []
         var scriptureSpans: [Range<Int>] = []
         for (order, annotation) in content.annotations.enumerated() {
             guard annotation.type == "footnote" || annotation.type == "scripture",
-                  let covered = coveredScalars(annotation.start, annotation.end, length: length)
+                  let covered = coveredScalars(annotation.start, annotation.end, in: offsets)
             else { continue }
             // Only a span `resolve` gives its attribute: a note named, a
             // passage cited.
@@ -386,7 +393,7 @@ public enum LampBookTextResolver {
         }
         guard !overlap(footnoteSpans), !overlap(scriptureSpans) else { return nil }
         for (order, reference) in content.footnoteReferences.enumerated() {
-            placed.append((markerOffset(reference.offset, length: length), 0, order, .footnote(reference.id)))
+            placed.append((markerOffset(reference.offset, in: offsets), 0, order, .footnote(reference.id)))
         }
         placed.sort { ($0.offset, $0.rank, $0.order) < ($1.offset, $1.rank, $1.order) }
         return once(placed.map(\.citation))
@@ -436,44 +443,79 @@ public enum LampBookTextResolver {
     /// one that covers none is applied to nothing, and a link on it is never
     /// tappable.
     public static func coversText(_ annotation: LampBookAnnotation, in content: LampBookAnnotatedText) -> Bool {
-        coveredScalars(annotation.start, annotation.end, length: content.text.unicodeScalars.count) != nil
+        covers(annotation.start, annotation.end, length: content.text.unicodeScalars.count)
     }
 
-    /// The scalars a span from `start` to `end` styles in a text `length`
-    /// scalars long, or nil for one it leaves out: the bounds `resolve`
-    /// applies, and the one copy of them, so a projection that moves
-    /// annotations keeps each where `resolve` would have put it.
-    static func coveredScalars(_ start: Int, _ end: Int, length: Int) -> Range<Int>? {
-        guard start >= 0, start < length, end > start else { return nil }
-        return start..<min(end, length)
+    /// Whether `resolve` styles any of a text `length` scalars long with a
+    /// span from `start` to `end`: whether `coveredScalars` gives one, which
+    /// widening never changes, so it is told without reading Characters.
+    static func covers(_ start: Int, _ end: Int, length: Int) -> Bool {
+        start >= 0 && start < length && end > start
     }
 
-    /// Where a footnote reference's marker goes in a text `length` scalars
-    /// long: at its offset, or the nearer end.
-    static func markerOffset(_ offset: Int, length: Int) -> Int {
-        min(max(offset, 0), length)
+    /// The scalars a span from `start` to `end` styles in the text `offsets`
+    /// reads, or nil for one it leaves out: the bounds `resolve` applies,
+    /// and the one copy of them, so a projection that moves annotations
+    /// keeps each where `resolve` would have put it. Cut at the text's end,
+    /// then widened to whole Characters: the start back, the end forward.
+    /// This, `markerOffset` and `pageMarker` are the resolver's whole
+    /// placing, read by `resolve`, `placedCitations` (and so
+    /// `drawnCitations`) and the projection alike, so each changes once.
+    static func coveredScalars(_ start: Int, _ end: Int, in offsets: LampVerseOffsets) -> Range<Int>? {
+        let length = offsets.scalarCount
+        guard covers(start, end, length: length) else { return nil }
+        return offsets.characterRange(around: start..<min(end, length))
     }
 
-    /// Where an annotation's page marker goes in a text `length` scalars
-    /// long, and the page it names; nil for one that draws no marker — not a
-    /// page, starting before the text, or naming no page. The whole rule, so
-    /// a projection that keeps a marker keeps one `resolve` draws: judged by
+    /// Where a footnote reference's marker goes in the text `offsets` reads:
+    /// at its offset, or the nearer end; inside a Character, at its end.
+    static func markerOffset(_ offset: Int, in offsets: LampVerseOffsets) -> Int {
+        let clamped = min(max(offset, 0), offsets.scalarCount)
+        return offsets.characterEnd(atOrAfterScalar: clamped) ?? clamped
+    }
+
+    /// Where an annotation's page marker goes in the text `offsets` reads,
+    /// and the page it names; nil for one that draws no marker — not a
+    /// page, starting before the text, or naming no page. Placed as a
+    /// footnote's marker is (`markerOffset`). The whole rule, so a
+    /// projection that keeps a marker keeps one `resolve` draws: judged by
     /// its offset alone, a page naming none kept an empty paragraph's place.
     /// Found by Codex.
-    static func pageMarker(_ annotation: LampBookAnnotation, length: Int) -> (offset: Int, page: String)? {
+    static func pageMarker(_ annotation: LampBookAnnotation, in offsets: LampVerseOffsets) -> (offset: Int, page: String)? {
         guard annotation.type == "page", annotation.start >= 0,
               let page = annotation.data?.pageNumber, !page.isEmpty
         else { return nil }
-        return (min(annotation.start, length), page)
+        return (markerOffset(annotation.start, in: offsets), page)
+    }
+
+    /// Where a projection keeps a page annotation: as the printed label it
+    /// covers, which an older commentary reader styles, from where `resolve`
+    /// draws its marker (its start, moved forward out of a Character as
+    /// `markerOffset` moves it) to the end of the last Character it touches;
+    /// or, covering no words, at the point `pageMarker` draws, if it draws
+    /// one. Its start is the marker's place, so resolving the projection
+    /// marks the page where resolving the text alone does: widened back,
+    /// the label's start put the marker before a letter the text alone put
+    /// it after. Found by Codex. A label within one Character's marks is
+    /// left a point there.
+    static func pageSpan(_ annotation: LampBookAnnotation, in offsets: LampVerseOffsets) -> Range<Int>? {
+        let length = offsets.scalarCount
+        guard annotation.type == "page" else { return nil }
+        guard covers(annotation.start, annotation.end, length: length) else {
+            return pageMarker(annotation, in: offsets).map { $0.offset..<$0.offset }
+        }
+        let start = markerOffset(annotation.start, in: offsets)
+        let end = offsets.characterEnd(atOrAfterScalar: min(annotation.end, length)) ?? min(annotation.end, length)
+        return start..<max(start, end)
     }
 
     private static func span(
         _ start: Int,
         _ end: Int,
         in value: AttributedString,
-        length: Int
+        offsets: LampVerseOffsets
     ) -> Range<AttributedString.Index>? {
-        guard let covered = coveredScalars(start, end, length: length) else { return nil }
+        guard let covered = coveredScalars(start, end, in: offsets) else { return nil }
         let scalars = value.unicodeScalars
         let lower = scalars.index(scalars.startIndex, offsetBy: covered.lowerBound)
         let upper = scalars.index(scalars.startIndex, offsetBy: covered.upperBound)

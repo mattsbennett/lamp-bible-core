@@ -1176,7 +1176,7 @@ the follow-up is to refuse such an archive at import. (0074)
   offset inside a grapheme splits it. Fix `coveredScalars`,
   `markerOffset`, `placedCitations` and `drawnCitations` together, by
   0090's rule: a marker moves to the grapheme's end, a range's start back
-  and its end forward. (0090)
+  and its end forward. (0090) Done 2026-11-30.
 - Personal highlight import skips a verse-0 highlight
   (`LampLibrary`, `components.verse > 0`), so a psalm title's highlight is
   lost. (0090)
