@@ -463,6 +463,55 @@ public struct LampVersification: Sendable {
         return found.sorted()
     }
 
+    /// The verse a reader moves to for a commentary row on the English
+    /// `start` through `end`, in a translation numbered by `source`, among
+    /// the verses it has loaded; nil where none of the row's verses is
+    /// loaded there, so the reader stays where it is.
+    ///
+    /// What a panel asks while it follows the reader, the panel's side of
+    /// verse sync (the reader's side is `counterparts(of:in:)` into
+    /// English). A tap on a link, outside that sync, opens by
+    /// `readerOpens`, which may go anywhere; this stays among the verses
+    /// `loaded` accepts, since a verse the reader hasn't loaded is not one
+    /// it can move to:
+    ///
+    /// - It walks the row's English verses in order, the ones the English
+    ///   scheme has (`verses(from:through:)`), and for each takes all of
+    ///   its counterparts in `source`, in `source`'s reading order. The
+    ///   first that `loaded` accepts is the answer. So a ranged note
+    ///   starting outside the reader's chapter still lands in it (the
+    ///   English Joel 2:18–32 beside the Septuagint's Joel 3, which is
+    ///   2:28–32), a verse with two counterparts lands on the loaded one
+    ///   (the English Isaiah 63:19 is the Russian 63:19 and 64:1), and a
+    ///   verse with none, such as the English Isaiah 64:1 in the original,
+    ///   is passed over for the next.
+    /// - A verse 0 counterpart counts only where the reader keeps that row:
+    ///   `loaded` is asked about it as about any verse, and says no where
+    ///   the translation keeps a psalm's title only as a heading. Unlike
+    ///   `readerOpens`, it does not move to verse 1; a ranged row reaches
+    ///   verse 1 by its own next verse.
+    /// - English, or a numbering the same as English, is the first of the
+    ///   row's verses that `loaded` accepts, read without mapping.
+    /// - `end` nil is the one verse `start`.
+    public static func readerVerse(
+        forEnglish start: Int,
+        through end: Int? = nil,
+        in source: LampVersification,
+        loaded: (Int) -> Bool
+    ) -> Int? {
+        let english = LampVersification.standard(.english)
+        let row = english.verses(from: start, through: end ?? start)
+        if source.scheme == english.scheme, source.numbering.isSame(as: english.numbering) {
+            return row.first(where: loaded)
+        }
+        for verse in row {
+            if let there = english.counterparts(of: verse, in: source).sorted().first(where: loaded) {
+                return there
+            }
+        }
+        return nil
+    }
+
     /// Whether this scheme has `reference` as a verse: its book's chapter, and
     /// a verse from 1 to that chapter's last that it doesn't omit. A source
     /// that cites a verse past a chapter's end has miscited it.
