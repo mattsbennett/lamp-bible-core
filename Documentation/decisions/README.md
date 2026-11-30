@@ -94,3 +94,6 @@ printed order and a label on each note.
 tab still watched with ⌘W closing the tab in front, and a writer's delete to
 the Trash. They were written as 0087 to 0089 while origin was taking 0087 and
 0090, and the Mac's commits of the pass cite those first numbers.
+0095 (the Mac syncs a commentary's pictures from Media/Commentaries) is the
+rich modules plan's step 7.2, the Mac's half beside core's 7.1 and the
+phone's 7.3, landed the same day.
