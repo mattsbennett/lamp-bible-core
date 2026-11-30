@@ -996,6 +996,11 @@ served, so `smallcaps` and `link` go in the footnote's `annotations`.
 
 Where each reader of commentary 2.3 stands, as of 2026-11-30.
 
+**Both apps**: while reading on, the commentary panel asks for the English
+chapters the reader's chapter covers,
+`LampVersification.englishChapters(covering:of:in:)`, not the reader's
+chapter number (0097); neither reads by it yet.
+
 **Phone** (lamp-bible-ios):
 - P2, a commentary unit's blocks drawn in the panel: done and installed.
 - P3, front matter read and opened (the entry line and its links): done

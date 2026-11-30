@@ -100,3 +100,7 @@ phone's 7.3, landed the same day.
 0096 (Stop interrupts an OpenCode turn, which runs on the shared service) is an
 owner request of 2026-11-29, out of no plan: Stop left OpenCode's step running
 on its shared service.
+0097 (the commentary panel reads the English chapters a reader's chapter
+covers, and stands apart at a link) follows 0074 from the rich modules plan:
+the owner's decision of 2026-11-30 on a link landing, and core's
+`LampVersification.englishChapters(covering:of:in:)` for reading on.
