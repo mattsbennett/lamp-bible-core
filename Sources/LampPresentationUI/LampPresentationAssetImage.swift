@@ -25,11 +25,33 @@ enum LampPresentationAssetImageCache {
 
     private static let missing = NSCache<NSString, NSNull>()
 
+    /// The file at `url` as it stands: its path, when it was last changed
+    /// and its size, so a file replaced by another of a different size keeps
+    /// its date and is still read again, as a sync may replace one.
+    ///
+    /// Read through a URL made afresh: one kept and passed again holds the
+    /// values it first read, and would give the old file's.
+    private static func revision(of url: URL) -> String {
+        if let read = readRevision { return read(url) }
+        let values = try? URL(fileURLWithPath: url.path)
+            .resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        let modified = values?.contentModificationDate?.timeIntervalSince1970 ?? 0
+        return "\(url.path)@\(modified)/\(values?.fileSize ?? -1)"
+    }
+
+    /// Reads a file's revision in place of the disk, where a test sets it,
+    /// to stand for a file replaced between two reads.
+    @TaskLocal static var readRevision: (@Sendable (URL) -> String)?
+
     static func image(at url: URL) -> LampPlatformImage? {
-        let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
-            .contentModificationDate?
-            .timeIntervalSince1970 ?? 0
-        let key = "\(url.path)@\(modified)" as NSString
+        image(at: url, revision: revision(of: url))
+    }
+
+    /// The picture at `url` as it stood at `revision`, read before the
+    /// file is: a file replaced in between is read as the new one under the
+    /// old revision, and read again at the next look, never the reverse.
+    private static func image(at url: URL, revision: String) -> LampPlatformImage? {
+        let key = revision as NSString
 
         if let cached = cache.object(forKey: key) { return cached }
         // A deck can outlive its images — a sync that has not yet carried them,
@@ -52,12 +74,13 @@ enum LampPresentationAssetImageCache {
         tint: LampPresentationImageTint?,
         theme: LampPresentationTheme
     ) -> LampPlatformImage? {
-        guard let base = image(at: url) else { return nil }
+        // One revision for the picture and its tinted copy: read twice, a
+        // file replaced between the reads would keep the old picture's tint
+        // under the new file's revision (Codex, round 1 on 74bf387).
+        let read = revision(of: url)
+        guard let base = image(at: url, revision: read) else { return nil }
         guard let tint, tint != .none else { return base }
-        let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
-            .contentModificationDate?
-            .timeIntervalSince1970 ?? 0
-        let key = "\(url.path)@\(modified)#\(LampPresentationTint.key(tint, theme: theme))" as NSString
+        let key = "\(read)#\(LampPresentationTint.key(tint, theme: theme))" as NSString
         if let cached = cache.object(forKey: key) { return cached }
         #if canImport(UIKit)
         guard let cgImage = base.cgImage,
@@ -108,15 +131,12 @@ enum LampPresentationAssetImageCache {
         _ aspectRatio: LampPresentationAspectRatio,
         _ look: BackdropLook
     ) -> String {
-        let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
-            .contentModificationDate?
-            .timeIntervalSince1970 ?? 0
         // Only a focus the crop would use: an out-of-range one is drawn as
         // the centre, and the preview reads decks it has not validated, so a
         // huge value must not reach the conversion to an integer.
         let focus = look.focus.flatMap { $0.isValid ? $0 : nil }
             .map { "\(Int(($0.x * 1_000).rounded())),\(Int(($0.y * 1_000).rounded()))" } ?? "-"
-        return "\(url.path)@\(modified)#\(aspectRatio.rawValue)#\(focus)#\(LampPresentationTint.key(look.tint, theme: look.theme))"
+        return "\(revision(of: url))#\(aspectRatio.rawValue)#\(focus)#\(LampPresentationTint.key(look.tint, theme: look.theme))"
             + (look.movesTinted ? "" : "#moves-untinted")
     }
 
