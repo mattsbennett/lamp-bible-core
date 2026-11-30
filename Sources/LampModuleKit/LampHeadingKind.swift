@@ -6,8 +6,9 @@ import Foundation
 /// - `section`: a translators' section heading, and what a heading with no
 ///   kind is.
 /// - `division`: a major division of a book, such as a book of the Psalms.
-/// - `superscription`: a psalm's title, only where the source gives titles
-///   as headings. One given as verse text stays verse 0.
+/// - `superscription`: a psalm's title, only in the Psalms and only where
+///   the source gives titles as headings. One given as verse text stays
+///   verse text.
 /// - `acrostic`: an acrostic letter, as over each stanza of Psalm 119.
 /// - `speaker`: who speaks, as in the Song of Songs.
 /// - `note`: an editors' textual note set as a heading.

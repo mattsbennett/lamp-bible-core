@@ -78,7 +78,7 @@ struct SwordModuleTests {
         #expect(first.annotations.compactMap(\.strongs) == ["H7225", "H430"])
         // The source runs the added words into the next one.
         #expect(verse(imported, 1_001_002)?.text == "he made the stars also.")
-        #expect(headings(imported, 19, 3) == [ImportedHeading(beforeVerse: 1, level: 2, text: "A Psalm of David.")])
+        #expect(headings(imported, 19, 3) == [ImportedHeading(beforeVerse: 1, level: 2, text: "A Psalm of David.", kind: .superscription)])
         #expect(verse(imported, 40_005_003).map { spans($0, "red-letter") } == ["Blessed are the poor in spirit:"])
         #expect(verse(imported, 40_005_004).map { spans($0, "red-letter") } == ["Blessed are they that mourn."])
     }

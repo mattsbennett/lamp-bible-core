@@ -18,11 +18,11 @@ struct TranslationCompiledShapeTests {
     /// What the import wrote before the work began, with what later steps
     /// add taken out again: a verse's `poetry.lines`, and a `poetry` object
     /// left empty without them, and `features.poetry` as the verses left
-    /// say it.
+    /// say it; and a heading's `kind`.
     @Test(arguments: TranslationShapeFixtures.all.map(\.name))
     func asourceImportsToTheRowsItAlwaysHas(_ name: String) throws {
         let fixture = try #require(TranslationShapeFixtures.all.first { $0.name == name })
-        let rows = try Self.rows(of: fixture.read(), droppingLines: true)
+        let rows = try Self.rows(of: fixture.read(), droppingLines: true, droppingKinds: true)
         #expect(
             rows == Self.pinned[name],
             "compiled \(name):\n\(rows.map { "\"\($0)\"," }.joined(separator: "\n"))"
@@ -32,11 +32,12 @@ struct TranslationCompiledShapeTests {
     /// What poetry lines add, and only that: each source compiles to its
     /// pinned rows, with only the rows `linePins` names replaced, each
     /// verse row by one that differs from it only in its `poetry_json`, and
-    /// `books` and `meta` (by `features.poetry`) where those change.
+    /// `books` and `meta` (by `features.poetry`) where those change. Heading
+    /// kinds are taken out, as `asourceGainsOnlyItsKinds` holds them.
     @Test(arguments: TranslationShapeFixtures.all.map(\.name))
     func asourceGainsOnlyItsLines(_ name: String) throws {
         let fixture = try #require(TranslationShapeFixtures.all.first { $0.name == name })
-        let rows = try Self.rows(of: fixture.read())
+        let rows = try Self.rows(of: fixture.read(), droppingKinds: true)
         let pinned = try #require(Self.pinned[name])
         let added = Self.linePins[name] ?? []
         let replacing = Dictionary(added.map { (Self.key(of: $0), $0) }, uniquingKeysWith: { first, _ in first })
@@ -53,9 +54,38 @@ struct TranslationCompiledShapeTests {
         }
     }
 
+    /// What heading kinds add, and only that: each source compiles to its
+    /// pinned rows, each heading row with its `kind` written after it, in
+    /// order, as `kindPins` gives them (`∅`, a section, for a source it
+    /// does not name), and `books` by the digest `kindPins` gives where a
+    /// kind is written, since the JSON names no kind for a section. Poetry
+    /// lines are taken out, as `asourceGainsOnlyItsLines` holds them.
+    @Test(arguments: TranslationShapeFixtures.all.map(\.name))
+    func asourceGainsOnlyItsKinds(_ name: String) throws {
+        let fixture = try #require(TranslationShapeFixtures.all.first { $0.name == name })
+        let rows = try Self.rows(of: fixture.read(), droppingLines: true)
+        let pinned = try #require(Self.pinned[name])
+        let headingCount = pinned.filter { $0.hasPrefix("heading ") }.count
+        let pin = Self.kindPins[name]
+        let kinds = pin?.kinds ?? Array(repeating: "∅", count: headingCount)
+        #expect(kinds.count == headingCount, "a kind for each heading row")
+        #expect(pin.map { $0.kinds.contains { $0 != "∅" } } != false, "a kind pin that writes no kind")
+        var remaining = kinds[...]
+        let expected = pinned.map { row -> String in
+            if row.hasPrefix("books "), let pin { return "books \(pin.books)" }
+            guard row.hasPrefix("heading ") else { return row }
+            return row + "|" + (remaining.popFirst() ?? "?")
+        }
+        #expect(
+            rows == expected,
+            "compiled \(name), the rows that differ:\n\(zip(rows, expected).filter { $0 != $1 }.map { "\"\($0.0)\"," }.joined(separator: "\n"))"
+        )
+    }
+
     @Test func everySourceIsPinned() {
         #expect(Set(TranslationShapeFixtures.all.map(\.name)) == Set(Self.pinned.keys))
         #expect(Set(Self.linePins.keys).isSubset(of: Set(Self.pinned.keys)))
+        #expect(Set(Self.kindPins.keys).isSubset(of: Set(Self.pinned.keys)))
         #expect(TranslationShapeFixtures.all.count == Set(TranslationShapeFixtures.all.map(\.name)).count)
     }
 
@@ -107,7 +137,8 @@ struct TranslationCompiledShapeTests {
     /// baseline that is the file this run would write is refused before
     /// anything is read. Every verse's lines are ones readers keep, the
     /// inspector passes, and drawn and joined with single spaces are its
-    /// text.
+    /// text. Headings are digested without their kinds, which are counted
+    /// instead, and the inspection finds nothing at all.
     @Test func theOpenBiblesDigestAsTheyDid() throws {
         let environment = ProcessInfo.processInfo.environment
         guard let modules = environment["LAMP_BIBLE_MODULES"] else { return }
@@ -133,8 +164,12 @@ struct TranslationCompiledShapeTests {
             lines += digests.full
             withoutLines += digests.withoutLines
             var verses = 0, lined = 0, aboveZero = 0, gained = 0, flush = 0, stanzas = 0, most = 0, doubled = 0
+            var kinds: [String: Int] = [:]
             for book in root["books"] as? [[String: Any]] ?? [] {
                 for chapter in book["chapters"] as? [[String: Any]] ?? [] {
+                    for heading in chapter["headings"] as? [[String: Any]] ?? [] {
+                        kinds[heading["kind"] as? String ?? "section", default: 0] += 1
+                    }
                     for verse in chapter["verses"] as? [[String: Any]] ?? [] {
                         let text = (verse["content"] as? [String: Any])?["text"] as? String ?? ""
                         let key = "\(source.name) \(verse["ref"] as? Int ?? 0)"
@@ -167,6 +202,13 @@ struct TranslationCompiledShapeTests {
             )
             let warned = inspection.issues.filter { $0.path.hasSuffix("/poetry/lines") }.count
             #expect(warned == 0, "\(source.name): \(warned) verses' lines warned of")
+            // Each module as the import writes it, kinds and all.
+            #expect(
+                inspection.issues.isEmpty,
+                "\(source.name): \(inspection.issues.prefix(20).map { "\($0.path) \($0.message)" })"
+            )
+            print("TRANSLATION INSPECTION \(source.name) issues=\(inspection.issues.count)")
+            print("TRANSLATION KINDS \(source.name) \(kinds.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))")
             #expect(doubled == 0, "\(source.name): \(doubled) verses with two spaces together")
             print("TRANSLATION DIGESTS \(source.name) verses=\(verses) doubledSpaces=\(doubled)")
             print("TRANSLATION LINES \(source.name) verses=\(lined) firstAboveZero=\(aboveZero) gainedPoetry=\(gained) flush=\(flush) stanzaInside=\(stanzas) mostLines=\(most) warned=\(warned)")
@@ -204,7 +246,8 @@ struct TranslationCompiledShapeTests {
     /// line each, `name ref digest m|-`, marked m where the text has a
     /// character of several code points: whole, as a run writes them, and with poetry
     /// lines taken out by `droppingLines(verse:)`, to compare with a run from
-    /// before them.
+    /// before them. Headings are digested without their kinds either way:
+    /// a kind is what may move, and the run counts kinds instead.
     static func digests(of root: [String: Any], name: String) throws -> (full: [String], withoutLines: [String]) {
         var full: [String] = []
         var withoutLines: [String] = []
@@ -212,8 +255,8 @@ struct TranslationCompiledShapeTests {
             let bookNumber = book["number"] as? Int ?? 0
             for chapter in book["chapters"] as? [[String: Any]] ?? [] {
                 let chapterNumber = chapter["chapter"] as? Int ?? 0
-                if let headings = chapter["headings"] {
-                    let line = "\(name) h\(bookNumber * 1_000 + chapterNumber) \(try digest(headings)) -"
+                if let headings = chapter["headings"] as? [[String: Any]] {
+                    let line = "\(name) h\(bookNumber * 1_000 + chapterNumber) \(try digest(withoutKinds(headings))) -"
                     full.append(line)
                     withoutLines.append(line)
                 }
@@ -373,15 +416,22 @@ struct TranslationCompiledShapeTests {
 
     // MARK: Rows
 
-    /// Each row `imported` compiles to. `droppingLines` takes poetry lines
-    /// out again, as `droppingLines(_:)` does, from the JSON and from each verse's
-    /// `poetry_json`, for the rows as they were before them.
-    static func rows(of imported: LampImportedTranslation, droppingLines: Bool = false) throws -> [String] {
+    /// Each row `imported` compiles to, a heading's with its `kind` last.
+    /// `droppingLines` takes poetry lines out again, as `droppingLines(_:)`
+    /// does, from the JSON and from each verse's `poetry_json`, and
+    /// `droppingKinds` takes kinds out of the JSON and the heading rows, for
+    /// the rows as they were before them.
+    static func rows(
+        of imported: LampImportedTranslation, droppingLines: Bool = false, droppingKinds: Bool = false
+    ) throws -> [String] {
         var json = try JSONSerialization.jsonObject(
             with: imported.moduleJSON(id: "TST", name: "Test", abbreviation: "TST")
         ) as? [String: Any] ?? [:]
         if droppingLines {
             json = Self.droppingLines(json)
+        }
+        if droppingKinds, let books = json["books"] as? [[String: Any]] {
+            json["books"] = Self.droppingKinds(books)
         }
         func poetry(_ row: Row) throws -> String {
             guard droppingLines, let text: String = row["poetry_json"],
@@ -407,10 +457,10 @@ struct TranslationCompiledShapeTests {
         let queue = try DatabaseQueue(path: database.path)
         try queue.read { db in
             rows += try Row.fetchAll(db, sql: "SELECT * FROM headings ORDER BY id").map { row in
-                "heading " + [
+                "heading " + ([
                     field(row, "book"), field(row, "chapter"), field(row, "before_verse"),
                     field(row, "level"), field(row, "text"),
-                ].joined(separator: "|")
+                ] + (droppingKinds ? [] : [field(row, "kind")])).joined(separator: "|")
             }
             rows += try Row.fetchAll(db, sql: "SELECT * FROM verses ORDER BY id").map { row in
                 "verse " + [
@@ -483,6 +533,29 @@ struct TranslationCompiledShapeTests {
         return hex(SHA256.hash(data: Data(text.utf8)))
     }
 
+    /// Module JSON's books with each heading's `kind` taken out.
+    static func droppingKinds(_ books: [[String: Any]]) -> [[String: Any]] {
+        books.map { book in
+            var book = book
+            book["chapters"] = (book["chapters"] as? [[String: Any]])?.map { chapter in
+                var chapter = chapter
+                if let headings = chapter["headings"] as? [[String: Any]] {
+                    chapter["headings"] = withoutKinds(headings)
+                }
+                return chapter
+            }
+            return book
+        }
+    }
+
+    static func withoutKinds(_ headings: [[String: Any]]) -> [[String: Any]] {
+        headings.map { heading in
+            var heading = heading
+            heading["kind"] = nil
+            return heading
+        }
+    }
+
     /// The same of a JSON value, its keys sorted.
     static func digest(_ value: Any) throws -> String {
         hex(SHA256.hash(data: try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .fragmentsAllowed])))
@@ -491,6 +564,28 @@ struct TranslationCompiledShapeTests {
     private static func hex(_ digest: SHA256.Digest) -> String {
         digest.prefix(6).map { String(format: "%02x", $0) }.joined()
     }
+
+    // MARK: What heading kinds add
+
+    /// For each source that writes a kind: its `books` digest with kinds,
+    /// and the kind of each of its heading rows in order, `∅` a section.
+    /// `\d` is a superscription where the reader sets it as a heading, but
+    /// in Psalm 119 each is an acrostic letter;
+    /// `\sp` is a speaker, `\qa` an acrostic letter, and OSIS's psalm title
+    /// a superscription.
+    static let kindPins: [String: (books: String, kinds: [String])] = [
+        "usfm-poetry": ("092086c23c79", ["s:superscription"]),
+        "usfm-psalm-title-in-first-verse": ("8fe7cf3c365f", ["∅", "s:superscription"]),
+        "usfm-descriptive-title-between-verses": ("a75b04ec2a7a", ["s:acrostic", "s:acrostic", "s:superscription"]),
+        "usfm-descriptive-line-among-parts": ("8c2d02311c1b", [
+            "∅", "∅", "∅", "s:acrostic", "s:acrostic",
+            "s:acrostic", "s:acrostic", "∅", "s:acrostic",
+        ]),
+        "usfm-heading-inside-a-verse": ("8075d7c78dd3", ["s:speaker", "s:speaker"]),
+        "usfm-word-after-note-and-acrostic": ("21fc6f95e31a", ["s:acrostic"]),
+        "osis-milestones-header-markup": ("30aba80a1437", ["s:superscription", "∅"]),
+        "sword-ztext-osis": ("44441f3b82a8", ["s:superscription"]),
+    ]
 
     // MARK: What they compiled to before the work began
 

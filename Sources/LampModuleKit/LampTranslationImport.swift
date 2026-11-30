@@ -235,8 +235,16 @@ public struct LampImportedTranslation: Sendable {
                     "verses": chapter.verses.map { json($0, book: book.number, chapter: chapter.number) },
                 ]
                 if !chapter.headings.isEmpty {
-                    object["headings"] = chapter.headings.map {
-                        ["beforeVerse": $0.beforeVerse, "level": $0.level, "text": $0.text] as [String: Any]
+                    object["headings"] = chapter.headings.map { heading in
+                        var object: [String: Any] = [
+                            "beforeVerse": heading.beforeVerse, "level": heading.level, "text": heading.text,
+                        ]
+                        // A section is a heading with no kind, so a source of
+                        // sections alone writes what it wrote before kinds.
+                        if heading.kind != .section {
+                            object["kind"] = heading.kind.rawValue
+                        }
+                        return object
                     }
                 }
                 return object

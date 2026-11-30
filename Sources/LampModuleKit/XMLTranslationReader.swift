@@ -41,6 +41,25 @@ enum XMLTranslationReader {
         )
     }
 
+    /// What an OSIS title that is shown is, highest first: an acrostic
+    /// letter by its type; a psalm's title by its type or by `canonical`,
+    /// the text's own words, as a section heading never is (the collector
+    /// keeps it to the Psalms); the first title of a major section, a
+    /// division; and else a section. A subtitle's type is no tier of its
+    /// own, so a canonical subtitle is a title and one opening a major
+    /// section a division.
+    static func osisTitleKind(type: String?, canonical: String?, opensDivision: Bool) -> LampHeadingKind {
+        if type == "acrostic" { return .acrostic }
+        if type == "psalm" || isTrue(canonical) { return .superscription }
+        return opensDivision ? .division : .section
+    }
+
+    /// An XML Schema boolean, as OSIS's `canonical` is: `true` or `1`.
+    static func isTrue(_ value: String?) -> Bool {
+        let value = value?.trimmingCharacters(in: .whitespaces)
+        return value == "true" || value == "1"
+    }
+
     static func localName(_ name: String) -> String {
         name.split(separator: ":").last.map(String.init) ?? name
     }
@@ -66,7 +85,7 @@ enum XMLTranslationReader {
 private class XMLBibleDelegate: NSObject, XMLParserDelegate {
     enum Capture {
         case note(text: String, kind: String)
-        case heading(text: String, level: Int, beforeVerse: Int?)
+        case heading(text: String, level: Int, kind: LampHeadingKind, beforeVerse: Int?)
         case metadata(key: String, text: String)
         case skipped
     }
@@ -134,8 +153,8 @@ private class XMLBibleDelegate: NSObject, XMLParserDelegate {
             switch captures.popLast() {
             case .note(let text, let kind):
                 collector.addFootnote(text, kind: kind)
-            case .heading(let text, let level, let beforeVerse):
-                collector.addHeading(text, level: level, beforeVerse: beforeVerse)
+            case .heading(let text, let level, let kind, let beforeVerse):
+                collector.addHeading(text, level: level, kind: kind, beforeVerse: beforeVerse)
             case .metadata(let key, let text):
                 let value = TranslationCollector.collapsingWhitespace(text)
                 if metadata[key] == nil, !value.isEmpty {
@@ -169,8 +188,8 @@ private class XMLBibleDelegate: NSObject, XMLParserDelegate {
         switch capture {
         case .note(let text, let kind):
             captures[captures.count - 1] = .note(text: text + string, kind: kind)
-        case .heading(let text, let level, let beforeVerse):
-            captures[captures.count - 1] = .heading(text: text + string, level: level, beforeVerse: beforeVerse)
+        case .heading(let text, let level, let kind, let beforeVerse):
+            captures[captures.count - 1] = .heading(text: text + string, level: level, kind: kind, beforeVerse: beforeVerse)
         case .metadata(let key, let text):
             captures[captures.count - 1] = .metadata(key: key, text: text + string)
         case .skipped:
@@ -234,6 +253,25 @@ private final class OSISDelegate: XMLBibleDelegate {
     /// own. Only a group after one of several lines starts a stanza.
     private var linesInGroup = 0
     private var linesInPreviousGroup = 0
+    /// A major section (`\ms` in USFM) whose title, if it has one, is still
+    /// to come: the next title shown is a division's, unless its own type or
+    /// `canonical` says more (`osisTitleKind`). Ended as a title with words
+    /// ends, not one that is empty or skipped; by a verse, a chapter or
+    /// another division; or by the major section's own end, a container's
+    /// close or its milestone's `eID`, which a section with no title comes
+    /// to first.
+    private var awaitedDivision: AwaitedDivision?
+    /// Each `div` open now, by the number it was given as it began, so its
+    /// end is known as the one awaited. Milestones end as they begin.
+    private var openDivisions: [Int] = []
+    private var divisionCount = 0
+
+    private enum AwaitedDivision: Equatable {
+        /// A container `div`, by its number.
+        case container(Int)
+        /// A milestone `div`, by its `sID`.
+        case milestone(String)
+    }
 
     override func start(_ name: String, attributes: [String: String]) -> Effect {
         if name == "header" {
@@ -263,8 +301,11 @@ private final class OSISDelegate: XMLBibleDelegate {
             metadata["language"] = metadata["language"] ?? attributes["xml:lang"]
             return .none
         case "div":
+            divisionCount += 1
+            openDivisions.append(divisionCount)
             return startDivision(attributes, isStart: isStart, isContainer: isContainer)
         case "chapter":
+            if isStart { awaitedDivision = nil }
             if isStart, let location = location(attributes["osisID"] ?? attributes["sID"]) {
                 if let book = location.book { ensureLocation(book: book, chapter: location.chapter) }
             } else if !isStart {
@@ -276,21 +317,26 @@ private final class OSISDelegate: XMLBibleDelegate {
                 collector.finishVerse()
                 return .none
             }
+            awaitedDivision = nil
             startVerse(attributes["osisID"] ?? attributes["sID"])
             return isContainer ? .finishVerse : .none
         case "title":
             guard isContainer else { return .none }
-            switch attributes["type"] {
-            case "main", "chapter", "runningHead", "parallel", "scope", "x-chapterLabel":
+            // A title not shown, a running head among them, leaves a major
+            // section's own title still to come.
+            if let type = attributes["type"], Self.skippedTitleTypes.contains(type) {
                 return beginCapture(.skipped)
-            case "psalm", "acrostic", "sub":
-                return beginCapture(.heading(text: "", level: 2, beforeVerse: nil))
-            default:
-                let level = attributes["level"].flatMap(Int.init) ?? 1
-                return beginCapture(.heading(text: "", level: level, beforeVerse: nil))
             }
+            // The awaited division is taken only by a title that shows
+            // words, as it ends.
+            let type = attributes["type"]
+            let level = ["psalm", "acrostic", "sub"].contains(type) ? 2 : attributes["level"].flatMap(Int.init) ?? 1
+            let kind = XMLTranslationReader.osisTitleKind(
+                type: type, canonical: attributes["canonical"], opensDivision: awaitedDivision != nil
+            )
+            return beginCapture(.heading(text: "", level: level, kind: kind, beforeVerse: nil))
         case "speaker":
-            return beginCapture(.heading(text: "", level: 2, beforeVerse: nil))
+            return beginCapture(.heading(text: "", level: 2, kind: .speaker, beforeVerse: nil))
         case "note":
             if attributes["type"] == "crossReference" {
                 return beginCapture(.skipped)
@@ -364,12 +410,42 @@ private final class OSISDelegate: XMLBibleDelegate {
         } else if name == "work", readingWork {
             readingWork = false
             finishedWork = true
+        } else if name == "div", headerDepth == 0, let ended = openDivisions.popLast(),
+                  awaitedDivision == .container(ended) {
+            awaitedDivision = nil
+        } else if name == "title", case .endCapture? = effects.last, case .heading(let text, _, _, _)? = captures.last,
+                  !TranslationCollector.collapsingWhitespace(text).isEmpty {
+            // A title with words ends: it was the major section's, if one
+            // was awaited. One empty, or of spaces, leaves it still to come.
+            awaitedDivision = nil
         }
         super.parser(parser, didEndElement: elementName, namespaceURI: namespaceURI, qualifiedName: qualifiedName)
     }
 
+    /// A parse that stopped partway leaves its divisions open: none of them
+    /// will end, so none is still awaited.
+    override func abandonOpenElements() {
+        super.abandonOpenElements()
+        openDivisions = []
+        awaitedDivision = nil
+    }
+
+    /// Titles the reader does not show: a book's or chapter's own, running
+    /// heads, parallel passages and the like.
+    private static let skippedTitleTypes: Set<String> = [
+        "main", "chapter", "runningHead", "parallel", "scope", "x-chapterLabel",
+    ]
+
     private func startDivision(_ attributes: [String: String], isStart: Bool, isContainer: Bool) -> Effect {
-        guard isStart else { return .none }
+        guard isStart else {
+            if let id = attributes["eID"], awaitedDivision == .milestone(id) { awaitedDivision = nil }
+            return .none
+        }
+        if attributes["type"] == "majorSection" {
+            awaitedDivision = isContainer ? .container(divisionCount) : attributes["sID"].map(AwaitedDivision.milestone)
+        } else {
+            awaitedDivision = nil
+        }
         switch attributes["type"] {
         case "book":
             guard let id = attributes["osisID"] ?? attributes["sID"] else { return .none }
@@ -574,7 +650,7 @@ private final class VerseXMLDelegate: XMLBibleDelegate {
             return .finishVerse
         case "caption":
             let beforeVerse = attributes["vref"].flatMap { Int($0.prefix(while: \.isNumber)) }
-            return beginCapture(.heading(text: "", level: 1, beforeVerse: beforeVerse))
+            return beginCapture(.heading(text: "", level: 1, kind: .section, beforeVerse: beforeVerse))
         case "gr", "gram":
             return word(attributes)
         case "style":

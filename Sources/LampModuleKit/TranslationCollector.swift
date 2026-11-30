@@ -40,6 +40,16 @@ struct ImportedHeading: Equatable, Sendable {
     let beforeVerse: Int
     let level: Int
     let text: String
+    /// What the heading is, as the source's markup says: a section unless
+    /// it says otherwise.
+    let kind: LampHeadingKind
+
+    init(beforeVerse: Int, level: Int, text: String, kind: LampHeadingKind = .section) {
+        self.beforeVerse = beforeVerse
+        self.level = level
+        self.text = text
+        self.kind = kind
+    }
 }
 
 struct ImportedChapter: Equatable, Sendable {
@@ -270,6 +280,9 @@ struct TranslationCollector {
         /// then where in the verse's text it ends.
         var titleIsOpen = false
         var titleEnd: Int?
+        /// The verse opens the acrostic psalm, where what is split off it
+        /// may be a stanza's letter rather than a title.
+        var titleMayBeStanzaLetter = false
         /// Where each `\d` written after the verse's words begins, and how
         /// many headings were waiting then: the verse's closing lines unless
         /// a new verse follows in the chapter, when they are cut off as
@@ -337,13 +350,17 @@ struct TranslationCollector {
     /// inside a verse for it, so it goes before the next verse — where the
     /// last one still applies (a speaker who carries on, a section that has
     /// begun) but any earlier one in the same verse no longer does.
-    private var pendingHeadings: [(level: Int, text: String, midVerse: Bool)] = []
+    private var pendingHeadings: [(level: Int, text: String, kind: LampHeadingKind, midVerse: Bool)] = []
     private var pendingParagraph = false
     private var pendingPoetryIndent = 0
     private var pendingStanzaBreak = false
     private var spans: [ActiveSpan] = []
     private var nextSpanID = 0
     private var footnoteCount = 0
+    /// Whether a verse 0 is the source's heading entry for its chapter, as
+    /// in a SWORD module, where every chapter has one, rather than a verse
+    /// the source numbers 0, which is verse text.
+    var versesZeroAreHeadingSlots = false
 
     mutating func startBook(_ number: Int) {
         finishVerse()
@@ -399,10 +416,11 @@ struct TranslationCollector {
         for index in spans.indices {
             spans[index].start = 0
         }
-        // A verse 0 is a Psalm title; what comes before it belongs to verse 1.
+        // A verse 0 is a psalm's title, as verse text or a heading entry;
+        // what comes before it belongs to verse 1.
         guard number != 0 else { return }
         for heading in pendingHeadings {
-            appendHeading(heading.text, level: heading.level, beforeVerse: number)
+            appendHeading(heading.text, level: heading.level, kind: heading.kind, beforeVerse: number)
         }
         pendingHeadings = []
         pendingParagraph = false
@@ -430,13 +448,18 @@ struct TranslationCollector {
             report.duplicateVerses.append(reference(finished.number))
             return
         }
-        if finished.number == 0 {
-            pendingHeadings.append((level: 2, text: text, midVerse: false))
+        if finished.number == 0, versesZeroAreHeadingSlots {
+            // A SWORD chapter's heading entry, set as a heading over verse 1:
+            // in the Psalms, words it holds as text are the psalm's title;
+            // elsewhere `appendHeading` makes it a section. A verse a source
+            // numbers 0 is verse text, and is kept as verse 0 below.
+            pendingHeadings.append((level: 2, text: text, kind: .superscription, midVerse: false))
             return
         }
         if let titleEnd = finished.titleEnd, let split = Self.splittingTitle(off: finished, at: titleEnd) {
-            // The title is a heading, as a verse 0 is; the verse is what follows it.
-            appendHeading(split.title, level: 2, beforeVerse: finished.number)
+            // The title is a heading; the verse is what follows it.
+            let letter = finished.titleMayBeStanzaLetter && Self.isStanzaLetter(split.title)
+            appendHeading(split.title, level: 2, kind: letter ? .acrostic : .superscription, beforeVerse: finished.number)
             finished = split.verse
         }
         let written = finished.text.text
@@ -573,7 +596,7 @@ struct TranslationCollector {
     /// verse `number` about to start, with the open verse's tags and notes
     /// kept to what is left. Not for another part (`1b`) or copy of the open
     /// verse's own number, which continues it: the lines stay its own.
-    mutating func takeTrailingLinesAsHeadings(level: Int, before number: Int) {
+    mutating func takeTrailingLinesAsHeadings(level: Int, kind: LampHeadingKind, before number: Int) {
         guard var open = verse, let start = open.trailingStarts.first?.offset else { return }
         guard number != open.number else {
             closeTrailingLine()
@@ -613,14 +636,29 @@ struct TranslationCollector {
         // The last first, so each lands where it came among the headings
         // already waiting, before any that came after it.
         for line in lines.reversed() {
-            pendingHeadings.insert((level: level, text: line.text, midVerse: true), at: min(line.at, pendingHeadings.count))
+            pendingHeadings.insert(
+                (level: level, text: line.text, kind: kind, midVerse: true),
+                at: min(line.at, pendingHeadings.count)
+            )
         }
     }
 
     /// The open verse starts with a psalm's title, read as its text until
-    /// `endTitle`.
-    mutating func beginTitle() {
+    /// `endTitle`. In the acrostic psalm what opens a verse so may be a
+    /// stanza's letter: `inAcrosticPsalm` lets one word with no small
+    /// letter be split off as one (`isStanzaLetter`). A verse the source
+    /// numbers 0 is verse text whole, so no title is split off it.
+    mutating func beginTitle(inAcrosticPsalm: Bool = false) {
+        guard let number = verse?.number, number != 0 else { return }
         verse?.titleIsOpen = true
+        verse?.titleMayBeStanzaLetter = inAcrosticPsalm
+    }
+
+    /// One word with no small letter, as `ALEPH` or `א`: a stanza's letter,
+    /// where a title such as "Alleluia." has small letters.
+    static func isStanzaLetter(_ text: String) -> Bool {
+        !text.contains(where: VerseTextBuilder.isSpace) && text.contains(where: \.isLetter)
+            && !text.contains(where: \.isLowercase)
     }
 
     mutating func endTitle() {
@@ -633,15 +671,15 @@ struct TranslationCollector {
     /// A heading goes before `beforeVerse` when the source says which verse;
     /// otherwise before the verse being read if none of its words have come
     /// yet, or else the next verse.
-    mutating func addHeading(_ text: String, level: Int, beforeVerse: Int? = nil) {
+    mutating func addHeading(_ text: String, level: Int, kind: LampHeadingKind = .section, beforeVerse: Int? = nil) {
         let text = Self.collapsingWhitespace(text)
         guard !text.isEmpty else { return }
         if let beforeVerse {
-            appendHeading(text, level: level, beforeVerse: beforeVerse)
+            appendHeading(text, level: level, kind: kind, beforeVerse: beforeVerse)
         } else if let verse, verse.text.isEmpty, verse.number != 0, !verse.isDuplicate {
-            appendHeading(text, level: level, beforeVerse: verse.number)
+            appendHeading(text, level: level, kind: kind, beforeVerse: verse.number)
         } else {
-            pendingHeadings.append((level: level, text: text, midVerse: verse?.text.isEmpty == false))
+            pendingHeadings.append((level: level, text: text, kind: kind, midVerse: verse?.text.isEmpty == false))
         }
     }
 
@@ -853,12 +891,19 @@ struct TranslationCollector {
         return (title, split)
     }
 
-    private mutating func appendHeading(_ text: String, level: Int, beforeVerse: Int) {
+    /// Every heading lands here. A superscription is a psalm's title, so
+    /// outside the Psalms one is a section, whatever made it: a verse 0
+    /// (a SWORD module's every chapter has one), a `\d`, or a psalm title's
+    /// markup on Habakkuk's prayer.
+    private mutating func appendHeading(_ text: String, level: Int, kind: LampHeadingKind, beforeVerse: Int) {
         guard let bookNumber, let chapterNumber else { return }
+        let kind = kind == .superscription && bookNumber != Self.psalms ? .section : kind
         chapters[bookNumber, default: [:]][chapterNumber, default: Chapter()].headings.append(
-            ImportedHeading(beforeVerse: beforeVerse, level: level, text: text)
+            ImportedHeading(beforeVerse: beforeVerse, level: level, text: text, kind: kind)
         )
     }
+
+    private static let psalms = 19
 
     private static func annotate(_ open: inout OpenVerse, with span: ActiveSpan) {
         guard span.style.kind != "strongs" || span.style.strongs != nil,

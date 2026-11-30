@@ -81,6 +81,10 @@ struct USFMTranslationReader {
     /// space (`transgressors.”\ft See`, `\fv 21\fv*But`): a word coming next
     /// needs one.
     private var noteWordNeedsSpace = false
+    /// The marker of the heading just set, while no verse has begun since:
+    /// what a `\d` set as a heading straight after it follows. A `\d`
+    /// after a verse's words is read as a line of that verse, not here.
+    private var precedingHeadingMarker: String?
 
     mutating func read(_ text: String) {
         var tokenizer = Tokenizer(text)
@@ -153,6 +157,7 @@ struct USFMTranslationReader {
                 opensTitle = true
             }
             endBlock()
+            precedingHeadingMarker = nil
             note = nil
             closeContentSpans()
             guard inChapter, let first = Int(number.prefix(while: \.isNumber)) else { return }
@@ -161,11 +166,15 @@ struct USFMTranslationReader {
             let isPart = number.drop(while: \.isNumber).first?.isLetter == true
             // A `\d` after the last verse's words, with a new verse after it:
             // a heading over this one (Ps 119's `\d BETH`), not the end of that.
-            collector.takeTrailingLinesAsHeadings(level: Self.headingLevels["d"] ?? 2, before: first)
+            collector.takeTrailingLinesAsHeadings(
+                level: Self.headingLevels["d"] ?? 2,
+                kind: isAcrosticPsalm ? .acrostic : Self.headingKinds["d"] ?? .section,
+                before: first
+            )
             collector.startVerse(first, through: Int(afterDash.prefix(while: \.isNumber)), continuing: isPart)
             block = .text
             if opensTitle {
-                collector.beginTitle()
+                collector.beginTitle(inAcrosticPsalm: isAcrosticPsalm)
             }
         case .marker(let name, let closing):
             closing ? close(name) : open(name)
@@ -176,6 +185,7 @@ struct USFMTranslationReader {
 
     private mutating func startBook(_ content: Substring) {
         endBlock()
+        precedingHeadingMarker = nil
         note = nil
         spans = []
         inChapter = false
@@ -261,7 +271,7 @@ struct USFMTranslationReader {
                 block = .heading(level: level, text: text + " ")
                 return
             }
-            endBlock()
+            endBlock(before: name)
             block = inChapter ? .heading(level: level, text: "") : .skipped
             headingMarker = name
             return
@@ -379,12 +389,43 @@ struct USFMTranslationReader {
         }
     }
 
-    private mutating func endBlock() {
+    /// `next` is the heading marker that ends the block, where one does.
+    private mutating func endBlock(before next: String? = nil) {
         if case .heading(let level, let text) = block {
-            collector.addHeading(text, level: level)
+            let marker = headingMarker ?? ""
+            collector.addHeading(text, level: level, kind: headingKind(marker, before: next))
+            if text.contains(where: { !$0.isWhitespace }) { precedingHeadingMarker = marker }
         }
         headingMarker = nil
         block = inChapter ? .text : .skipped
+    }
+
+    /// What a heading is, by its marker and, for `\d`, by where it stands.
+    /// In the acrostic psalm (`isAcrosticPsalm`) every `\d` heading is a
+    /// stanza's letter, the first over verse 1 among them. One straight
+    /// after a division's heading and ended by a section heading is that
+    /// division's label, as "Psalms 1–41" under "BOOK I"; one that runs on
+    /// from the division into the psalm is the psalm's title. Any other is a
+    /// psalm's title, which the collector keeps to the Psalms.
+    private func headingKind(_ marker: String, before next: String?) -> LampHeadingKind {
+        guard marker == "d" else { return Self.headingKinds[marker] ?? .section }
+        if let preceding = precedingHeadingMarker, Self.headingKinds[preceding] == .division,
+           let next, Self.headingLevels[next] != nil, Self.headingKinds[next] == nil {
+            return .division
+        }
+        if isAcrosticPsalm { return .acrostic }
+        return Self.headingKinds["d"] ?? .section
+    }
+
+    /// Whether the chapter being read is the acrostic psalm, which has no
+    /// title: Psalm 119, and in a Septuagint's numbering Psalm 118, its 119
+    /// being the Song of Ascents that is 120 elsewhere. What is written into
+    /// its first verse (`\d \v 1`) is split off by the collector: a stanza's
+    /// letter where it is one word with no small letter, as `ALEPH`, and a
+    /// title, a superscription, where it is not, as a Septuagint's
+    /// "Alleluia.".
+    private var isAcrosticPsalm: Bool {
+        collector.bookNumber == Self.psalms && collector.chapterNumber == (isSeptuagint ? 118 : 119)
     }
 
     // MARK: - Text
@@ -501,6 +542,22 @@ struct USFMTranslationReader {
         "mt": 1, "mt1": 1, "mt2": 2, "mt3": 3, "mt4": 4,
         // Psalm titles, speakers and acrostic letters sit above their verse.
         "d": 2, "sp": 2, "qa": 2,
+    ]
+
+    /// What each heading marker's heading is; `\s` and its levels, and any
+    /// marker not named, give a section. A major section, `\ms`, and a
+    /// title inside a chapter, `\mt`, divide a book, as the Psalms' five
+    /// books; a `\mt` before the first chapter is the book's own title and
+    /// is dropped. `\d` is a psalm's title wherever the reader sets it as a
+    /// heading in the Psalms, and a section elsewhere, as Zechariah 12's
+    /// oracle (the collector's `appendHeading` decides); one it keeps as
+    /// verse text, a subscription or a title that is all its verse holds,
+    /// stays so. Reference lines, `\r`, `\mr` and
+    /// `\sr`, are dropped, not headings, so they have no kind.
+    private static let headingKinds: [String: LampHeadingKind] = [
+        "ms": .division, "ms1": .division, "ms2": .division, "ms3": .division,
+        "mt": .division, "mt1": .division, "mt2": .division, "mt3": .division, "mt4": .division,
+        "d": .superscription, "sp": .speaker, "qa": .acrostic,
     ]
 
     private static let paragraphMarkers: Set<String> = [

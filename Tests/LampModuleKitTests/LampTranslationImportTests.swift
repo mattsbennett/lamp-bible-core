@@ -64,7 +64,7 @@ struct LampTranslationImportTests {
             \v 1 Hear me when I call,
             """#)
 
-        #expect(headings(imported, book: 19, chapter: 3) == [ImportedHeading(beforeVerse: 1, level: 2, text: "A Psalm of David.")])
+        #expect(headings(imported, book: 19, chapter: 3) == [ImportedHeading(beforeVerse: 1, level: 2, text: "A Psalm of David.", kind: .superscription)])
         let first = try #require(verse(imported, 19_003_001))
         #expect(first.text == "LORD, how are they increased that trouble me! many are they that rise up against me.")
         #expect(first.poetryIndent == 1)
@@ -93,7 +93,7 @@ struct LampTranslationImportTests {
 
         #expect(headings(imported, book: 19, chapter: 3) == [
             ImportedHeading(beforeVerse: 1, level: 1, text: "Deliver Me, O LORD!"),
-            ImportedHeading(beforeVerse: 1, level: 2, text: "A Psalm of David."),
+            ImportedHeading(beforeVerse: 1, level: 2, text: "A Psalm of David.", kind: .superscription),
         ])
         let first = try #require(verse(imported, 19_003_001))
         #expect(first.text == "O LORD, how my foes have increased! How many rise up against me!")
@@ -309,8 +309,8 @@ struct LampTranslationImportTests {
 
         #expect(verse(imported, 22_001_004)?.text == "Take me away with you. We will be glad. They are right to love you.")
         #expect(headings(imported, book: 22, chapter: 1) == [
-            ImportedHeading(beforeVerse: 4, level: 2, text: "Beloved"),
-            ImportedHeading(beforeVerse: 5, level: 2, text: "Beloved"),
+            ImportedHeading(beforeVerse: 4, level: 2, text: "Beloved", kind: .speaker),
+            ImportedHeading(beforeVerse: 5, level: 2, text: "Beloved", kind: .speaker),
         ])
     }
 
@@ -448,7 +448,7 @@ struct LampTranslationImportTests {
             \v 9 How can a young man keep his way pure?\f + \ft Or \fqa clean\f*\wj “By guarding it”\wj*
             """#)
         #expect(verse(imported, 19_119_008)?.text == "I will keep Your statutes; do not utterly forsake me.")
-        #expect(headings(imported, book: 19, chapter: 119) == [ImportedHeading(beforeVerse: 9, level: 2, text: "ב BETH")])
+        #expect(headings(imported, book: 19, chapter: 119) == [ImportedHeading(beforeVerse: 9, level: 2, text: "ב BETH", kind: .acrostic)])
         let nine = try #require(verse(imported, 19_119_009))
         #expect(nine.text == "How can a young man keep his way pure? “By guarding it”")
         #expect(spans(nine, "red-letter") == ["“By guarding it”"])
@@ -551,7 +551,7 @@ struct LampTranslationImportTests {
         #expect(blessed.footnotes.map(\.kind) == ["explanation"])
         #expect(verse(imported, 40_005_004).map { spans($0, "red-letter") } == ["Blessed are they that mourn."])
 
-        #expect(headings(imported, book: 19, chapter: 23) == [ImportedHeading(beforeVerse: 1, level: 2, text: "A Psalm of David.")])
+        #expect(headings(imported, book: 19, chapter: 23) == [ImportedHeading(beforeVerse: 1, level: 2, text: "A Psalm of David.", kind: .superscription)])
         #expect(verse(imported, 19_023_001).map { spans($0, "divine-name") } == ["Lord"])
     }
 

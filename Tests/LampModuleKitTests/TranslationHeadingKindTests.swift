@@ -6,16 +6,16 @@ import Testing
 /// A heading's kind, as the translation compiler stores it and the
 /// inspection judges it (`LampHeadingKind`).
 ///
-/// The kind column must change nothing a module of sections writes: today's
-/// translations hold sections alone, and the collector gives no kind yet, so
-/// every heading row a source compiles to is the row it compiled to before,
-/// with a NULL beside it.
+/// The kind column must change nothing a module of sections writes: every
+/// heading row a source compiles to is the row it compiled to before, with
+/// the kind the import gives beside it, NULL for a section.
 struct TranslationHeadingKindTests {
     /// Sources from `LampTranslationImportTests`, each with the heading rows
     /// it compiled to before kinds (pinned on main fd680c0 by
     /// 461e61a's `TranslationCompiledShapeTests`): book, chapter, verse
-    /// before, level, text, each tagged `i:` integer or `s:` text.
-    static let sources: [(name: String, usfm: String, headings: [String])] = [
+    /// before, level, text, each tagged `i:` integer or `s:` text; and the
+    /// kind the import now gives each, `∅` for a section.
+    static let sources: [(name: String, usfm: String, headings: [String], kinds: [String])] = [
         ("headings-paragraphs-spans", #"""
             \id GEN Test Bible
             \h Genesis
@@ -31,7 +31,7 @@ struct TranslationHeadingKindTests {
             \v 4 In the day that the \nd LORD\nd* God made the earth,
             """#, [
             "i:1|i:1|i:1|i:1|s:The Creation",
-        ]),
+        ], ["∅"]),
         ("psalm-title-in-first-verse", #"""
             \id PSA
             \c 3
@@ -47,7 +47,7 @@ struct TranslationHeadingKindTests {
             """#, [
             "i:19|i:3|i:1|i:1|s:Deliver Me, O LORD!",
             "i:19|i:3|i:1|i:2|s:A Psalm of David.",
-        ]),
+        ], ["∅", "s:superscription"]),
         ("descriptive-title-between-verses", #"""
             \id PSA
             \c 119
@@ -63,7 +63,7 @@ struct TranslationHeadingKindTests {
             "i:19|i:119|i:1|i:2|s:ALEPH",
             "i:19|i:119|i:3|i:2|s:BETH",
             "i:19|i:120|i:1|i:2|s:A Song of Ascents.",
-        ]),
+        ], ["s:acrostic", "s:acrostic", "s:superscription"]),
         ("descriptive-line-among-parts", #"""
             \id PSA
             \c 1
@@ -101,6 +101,9 @@ struct TranslationHeadingKindTests {
             "i:19|i:119|i:12|i:2|s:First label",
             "i:19|i:119|i:12|i:1|s:Section",
             "i:19|i:119|i:12|i:2|s:DALETH",
+        ], [
+            "∅", "∅", "∅", "s:acrostic", "s:acrostic",
+            "s:acrostic", "s:acrostic", "∅", "s:acrostic",
         ]),
     ]
 
@@ -118,7 +121,7 @@ struct TranslationHeadingKindTests {
         """
 
     @Test(arguments: sources.map(\.name))
-    func aSourceCompilesToTheHeadingRowsItAlwaysHadWithNoKind(_ name: String) throws {
+    func aSourceCompilesToTheHeadingRowsItAlwaysHadWithItsKind(_ name: String) throws {
         let source = try #require(Self.sources.first { $0.name == name })
         let imported = try LampTranslationImporter().read(data: Data(source.usfm.utf8), filename: "test.usfm")
         let fixture = try KindFixture()
@@ -129,7 +132,7 @@ struct TranslationHeadingKindTests {
             #expect(rows.map { row in
                 ["book", "chapter", "before_verse", "level", "text"].map { Self.field(row, $0) }.joined(separator: "|")
             } == source.headings)
-            #expect(rows.map { Self.field($0, "kind") } == Array(repeating: "∅", count: source.headings.count))
+            #expect(rows.map { Self.field($0, "kind") } == source.kinds)
             #expect(try String.fetchOne(db, sql: "SELECT sql FROM sqlite_master WHERE name = 'headings'") == Self.headingsDDL)
             #expect(try String.fetchOne(db, sql: "SELECT sql FROM sqlite_master WHERE name = 'idx_headings_chapter'")
                 == "CREATE INDEX idx_headings_chapter ON headings(book, chapter)")

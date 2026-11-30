@@ -21,6 +21,8 @@ enum SwordTranslationReader {
         var reader: SwordVerseReader = module.markup == .osis
             ? OSISVerses()
             : TaggedVerses(markup: module.markup)
+        // Verse 0 is each chapter's heading entry, read below as a verse.
+        reader.collector.versesZeroAreHeadingSlots = true
         var keyCheck = module.isLocked ? UnlockKeyCheck() : nil
         let wrongKey = LampTranslationImportError.wrongUnlockKey(
             moduleName: configuration.readable("Description") ?? configuration.moduleName

@@ -192,7 +192,7 @@ A heading's `kind` says what it is; without one it is a section. `level` still o
 |------|------------|
 | `section` | A translators' section heading. The default. |
 | `division` | A major division of a book, such as a book of the Psalms. |
-| `superscription` | A psalm's title, only where the source gives titles as headings. A title given as verse text stays verse 0. |
+| `superscription` | A psalm's title, set as a heading: only in the Psalms, and only where the source gives titles as headings. A title given as verse text stays verse text, as a verse 0 does. A title-like heading outside the Psalms, such as Habakkuk's prayer, is a section. |
 | `acrostic` | An acrostic letter, as over each stanza of Psalm 119. |
 | `speaker` | Who speaks, as in the Song of Songs. |
 | `note` | An editors' textual note set as a heading. |
@@ -200,6 +200,8 @@ A heading's `kind` says what it is; without one it is a section. `level` still o
 - A `kind` that is not a string is an error. One a reader does not know is a warning, and it is drawn as a section.
 - Compiled, it is `headings.kind`, NULL for a section, so a translation of sections alone writes the rows it did before kinds. A translation compiled before kinds has no such column, and every heading in it is a section.
 - Core reads it as `LampHeading.kind`, a `LampHeadingKind`, and keeps the stored name as `rawKind`.
+- The translation import gives a heading its kind from the markup that made it. USFM: `\ms`, and a `\mt` inside a chapter, are divisions; `\sp` a speaker; `\qa` an acrostic letter; a `\d` set as a heading is a psalm's title, except that in the acrostic psalm, which has no title (119, or 118 in a Septuagint's numbering), each is a stanza's acrostic letter (so is one word with no small letter split off its first verse, though a title split off there, as "Alleluia.", is not), and one straight after a division's heading and followed by a section heading is that division's label, a division in a row of its own. OSIS, highest first: an acrostic title is an acrostic; a psalm title, or a title `canonical` says is part of the text, a superscription; a major section's first title with words, a division; `<speaker>` is a speaker. Anything else is a section, and so is a superscription outside the Psalms.
+- A verse a source numbers 0 is verse text and stays verse 0, all of it: no title is split off it. Only a SWORD module's verse-0 entry, the heading slot every chapter has, becomes a heading over verse 1.
 
 ### Cross-References
 
