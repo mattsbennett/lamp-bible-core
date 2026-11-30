@@ -13,6 +13,31 @@ struct LampVerseOffsetsTests {
         "",
     ]
 
+    /// The index a code point is found at through the table is the one a
+    /// walk from the start finds, at every offset, and reads back; every
+    /// slice is the walk's. Held for a native string, one bridged from
+    /// `NSString` and one `JSONSerialization` hands back; and an index made
+    /// from the bridged copy slices the caller's own string alike.
+    @Test(arguments: texts)
+    func everyIndexIsTheOneAWalkFinds(_ text: String) throws {
+        let parsed = try #require(try JSONSerialization.jsonObject(with: JSONSerialization.data(withJSONObject: [text])) as? [String]).first
+        for given in [text, NSString(string: text) as String, try #require(parsed)] {
+            let offsets = LampVerseOffsets(given)
+            let count = given.unicodeScalars.count
+            func walk(_ offset: Int) -> String.Index { given.unicodeScalars.index(given.startIndex, offsetBy: offset) }
+            for offset in 0...count {
+                let index = try #require(offsets.index(ofScalar: offset))
+                #expect(index == walk(offset), "\(offset) in \(given.debugDescription)")
+                #expect(offsets.scalarOffset(of: walk(offset)) == offset)
+                #expect(String(given.unicodeScalars[index...]) == String(given.unicodeScalars[walk(offset)...]))
+                for end in offset...count {
+                    #expect(offsets.substring(fromScalar: offset, to: end) == String(given.unicodeScalars[walk(offset)..<walk(end)]))
+                }
+            }
+            #expect(offsets.index(ofScalar: count + 1) == nil)
+        }
+    }
+
     @Test(arguments: texts)
     func everyCodePointConvertsAsSwiftCountsIt(_ text: String) throws {
         let offsets = LampVerseOffsets(text)

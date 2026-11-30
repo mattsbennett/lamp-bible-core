@@ -84,9 +84,17 @@ public struct LampVerseOffsets: Sendable {
     /// The index in `text` of the code point at `offset`; `text.endIndex`
     /// at `scalarCount`. Slice `text.unicodeScalars` with it: `String`'s own
     /// subscript rounds an index inside a Character down to the Character.
+    ///
+    /// Found through the UTF-16 table, by `String.Index(utf16Offset:in:)`,
+    /// which `String` answers without walking from the start: from its own
+    /// UTF-16 breadcrumbs in a native string, at once in a bridged one.
+    /// Walked from the start on every call, as it was, a dense verse's tags
+    /// cost time growing as their square (the Mac's finding). The index is
+    /// one into `text`'s own storage, so a caller's copy of the string it
+    /// was made from takes it too.
     public func index(ofScalar offset: Int) -> String.Index? {
-        guard (0...scalarCount).contains(offset) else { return nil }
-        return text.unicodeScalars.index(text.startIndex, offsetBy: offset)
+        guard let location = utf16Offset(ofScalar: offset) else { return nil }
+        return String.Index(utf16Offset: location, in: text)
     }
 
     /// The UTF-16 location of the code point at `offset`: an `NSRange`'s.
@@ -142,7 +150,7 @@ public struct LampVerseOffsets: Sendable {
     /// holding it.
     public func scalarOffset(of index: String.Index) -> Int? {
         guard index >= text.startIndex, index <= text.endIndex else { return nil }
-        return text.unicodeScalars.distance(from: text.startIndex, to: index)
+        return scalarOffset(ofUTF16: index.utf16Offset(in: text))
     }
 
     /// The code-point offset of a UTF-16 location.
