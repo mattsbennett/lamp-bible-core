@@ -153,3 +153,7 @@ bounds under it, which review corrected twice.
 of the rich modules plan on the Mac: front matter read through core (0108),
 drawn by M2's pane, found by search (0109), and left by Back, another
 commentary or a verse chosen.
+0113 (the Mac follows links inside commentaries and books) is M4 of the rich
+modules plan on the Mac: the pane reads across numberings (0097), links resolve
+through core to a note, a block, front matter, a book section or a passage, and
+the pane goes to a note's own chapter with a way back.
