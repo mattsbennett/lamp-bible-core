@@ -184,3 +184,7 @@ its rule, read from the page into the composition `render_design` returns.
 0121 (the kit is classes and scripts, and names no colour) is its third
 commit: the structure classes, no custom elements, every colour from a
 token, held by a lint and by a grey theme drawing grey.
+0122 (the lit ground and tone are canvas, with the kit's own grain) is its
+fourth commit: `lampKit`'s ground, tone, colour and frame, drawn at the
+slide's pixels from the tokens. 0123 (Vespers Candlelight is core's Vespers
+under the lit ground) records that no theme was added for it.
