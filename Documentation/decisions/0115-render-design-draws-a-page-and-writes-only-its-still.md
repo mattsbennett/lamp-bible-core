@@ -88,10 +88,14 @@ opened on a writing's workspace.**
   it holds) whose `overflow` is other than `visible`, that contains paint
   (`contain` with `paint`, `content` or `strict`), or whose
   `content-visibility` is other than `visible`. Three ancestors are exempt
-  from that second list: `html`; `body`, when `html`'s overflow is
-  `visible`, since its clip then belongs to the viewport; and one with
+  from that second list: `html`; `body`'s `overflow` alone (not its paint
+  containment or `content-visibility`), when `html`'s overflow is
+  `visible`, since that clip then belongs to the viewport; and one with
   square corners whose padding box covers the slide, since what it cuts is
-  off the slide, where the bounds check already refuses a frame.
+  off the slide, where the bounds check already refuses a frame. A frame
+  split across more than one box, more than one non-empty client rect, as
+  columns or wrapping inline text make it, is left out too: the box Lamp
+  reports must be the one drawn.
 - **The boundary:** Lamp vouches for where a frame's box is, not that the
   page painted it there. Opacity, visibility, and anything drawn over the
   frame are left to the sampler.
@@ -110,6 +114,30 @@ found frames read under a scale or a flip with their padding on the wrong
 side, and an edge a hair past the slide reported as a frame core then
 wouldn't draw. A frame may now only be moved, and is kept only where core
 would draw it.
+
+The third round found the WebGPU frame unkept for a design, and its fourth
+a frame an ancestor's overflow cut, read at its full size. Its fifth found
+three more:
+
+- Round 4's clip check measured an ancestor's rectangular padding box, so
+  it missed a rounded corner's cut, and refused panels under a body of no
+  height whose clip the root hands to the viewport. Fable ruled for the
+  closed, unmeasured rule above.
+- A design page in a folder inside `Assets` had its still written there,
+  where it doesn't sync. Such a page is now refused.
+- Two first calls to `render_design` at once could each make a session.
+  The one stored first is now used.
+
+Its sixth, and last, found two more: the body's exemption skipped every
+check, its paint containment and `content-visibility` included, where only
+its overflow reaches the viewport; and a frame split across columns or
+lines was reported as one box. Both are now as the decision says.
+
+The frame's geometry was found short in every round, a new way each time,
+however the check was measured. So the closed list here is the boundary:
+a frame under anything on it is refused, and anything not on it lies
+outside what Lamp vouches for, which is where the frame's box is, not that
+the page painted it there.
 
 ## Rejected
 

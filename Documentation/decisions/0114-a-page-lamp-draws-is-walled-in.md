@@ -70,8 +70,10 @@ resolved, the comparison records 0026 and 0102 removed elsewhere.
   at 10 of 500 characters and notes at 20. What the page leaves on the keep
   script's registry crosses only as Lamp's own values: a known WebGPU
   failure code or a fixed fallback, and `webgl`, `webgpu` or both for what
-  it drew with. One drawing answers at most 512 distinct paths, and 64 KB of
-  their names, and fails past either.
+  it drew with. A design's drawing answers at most 512 distinct paths, and
+  64 KB of their names, and fails past either, and holds at most 128 MB of
+  the page's files, a file over what is left refused before it is read. An
+  animation's `SceneFiles` checks only each file, at 64 MB.
 - **Each design drawing has a web view and a server of its own**, at the
   same address an animation's page has, torn down however the drawing ends:
   the page unloaded, its handlers gone, nothing more served or heard. An
@@ -98,7 +100,11 @@ resolved, the comparison records 0026 and 0102 removed elsewhere.
   `render_animation`, has its folder opened by its path, links above it
   followed.
 - **When a deck this Mac didn't build is drawn again.** Whether that takes an
-  explicit action is still open in the plan.
+  explicit action is still open in the plan. It matters beyond the page's
+  script: a page drawn again here reads this Mac's `Assets`, pictures its
+  author never saw included. So a design that came with a synced or
+  imported deck, drawn again on this Mac, can bake this Mac's own pictures
+  into a still that then syncs to other devices.
 
 ## Wrong first
 
@@ -174,24 +180,25 @@ Its fourth round found four more:
   now take one spelling, `data:<type>;base64,<data>`, and the length limit
   applies to it, so one setting has one fingerprint either way.
 
-Its fifth round found five more, and Fable ruled on the third return of
-clipping:
+Its fifth round found two more in the wall (and three in the tool and its
+frames, in 0115):
 
-- Round 4's clip check measured an ancestor's rectangular padding box, so
-  it missed a rounded corner's cut, and refused panels under a body of no
-  height whose clip the root hands to the viewport. Clips are now judged
-  by a closed rule, unmeasured (0115), the root, a body the root lets reach
-  the viewport, and a square-cornered full-slide clip exempt.
-- A design page in a folder inside `Assets` had its still written there,
-  where it doesn't sync. Such a page is now refused.
 - A drawing kept every path it was asked for, misses and empty files
-  included, which the 128 MB cap didn't count. It now answers at most 512
-  paths and 64 KB of their names, and fails past either.
-- Two first calls to `render_design` at once could each make a session.
-  The one stored first is now used.
+  included, which the 128 MB cap didn't count. A design's drawing now
+  answers at most 512 paths and 64 KB of their names, and fails past
+  either.
 - What an animation drew with crossed as whatever the page left on the
   registry, a megabyte of text included. Only `webgl`, `webgpu` or both
   cross now.
+
+Its sixth, and last, round found two more:
+
+- The expression bounding what an animation drew with used the page's own
+  array methods, which the page can replace. It now asks for each mode on
+  its own and returns one of four fixed literals.
+- A design's file was read whole before the drawing's budget was checked.
+  What is left of the budget is now passed into the read, and a file over
+  it is refused by its size before any of it is read.
 
 ## Rejected
 

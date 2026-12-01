@@ -218,8 +218,9 @@ shrink (record 0100).
      frames, and whether a 0.63 wash of the original loop looks as well in
      a room as the agents' darkened file, are for the projector test.
 6. **`render_design`** (done: Mac f41e925d, 1ff12d93, 74303caf, b1c9b052,
-   22e876af, and 31b19e2d, cf2f6021, 14607e30, be779e99 and 59f9fdd1 for
-   Codex's five rounds; records 0114, 0115). Mac only, no format change.
+   22e876af, and 31b19e2d, cf2f6021, 14607e30, be779e99, 59f9fdd1 and
+   a3d4419e for Codex's six rounds; records 0114, 0115). Mac only, no
+   format change.
    - `LampDesignRenderer` serves a page from `Assets` with the theme as
      tokens, reads its frames and settings schema with Lamp's script in a
      world of its own, and fingerprints its inputs; `DesignGateTests` hold
@@ -236,8 +237,8 @@ shrink (record 0100).
      frames are read again after the snapshot, so a page whose frames
      differ between the two reads is refused; a motion during the capture
      that is undone before the second read passes. A frame may be moved but
-     never turned, flipped, resized or cut by a clip, and is kept only where
-     core would draw it.
+     never turned, flipped, resized, split across boxes or under a clip, by
+     a closed rule (0115), and is kept only where core would draw it.
    - `render_design`, a workspace session's tool, and `lamp-mcp
      --render-design`, through one function, draw a page in a deck's
      slide's theme, or a theme given, write only the still beside it, and
