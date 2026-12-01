@@ -472,6 +472,13 @@ public struct LampPresentationBlock: Codable, Equatable, Identifiable, Sendable 
     /// `LampPresentationVideoRange`. Absent, or not of the shape Lamp knows,
     /// means a moving picture may show anything (record 0072).
     @LampPresentationLenient public var videoRange: LampPresentationVideoRange?
+    /// The theme's ground laid over the picture behind the slide, from 0,
+    /// none, to 1, the ground alone, under any cover (record 0111): a stored
+    /// darkening or lightening an author can see and review, in place of
+    /// one baked into the file. Read only on the picture behind
+    /// (`drawnWash`); a value that isn't a number, or is outside 0 to 1, is
+    /// none.
+    @LampPresentationLenient public var wash: Double?
 
     public init(
         id: String = UUID().uuidString.lowercased(),
@@ -495,7 +502,8 @@ public struct LampPresentationBlock: Codable, Equatable, Identifiable, Sendable 
         zoom: LampPresentationTimelineZoom? = nil,
         map: LampPresentationMapOptions? = nil,
         frame: String? = nil,
-        videoRange: LampPresentationVideoRange? = nil
+        videoRange: LampPresentationVideoRange? = nil,
+        wash: Double? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -519,10 +527,19 @@ public struct LampPresentationBlock: Codable, Equatable, Identifiable, Sendable 
         self.map = map
         self.frame = frame
         self.videoRange = videoRange
+        self.wash = wash
     }
 
     /// An image that fills the slide behind everything else.
     public var isBackground: Bool { kind == .image && placement == .background }
+
+    /// The wash drawn over this picture (record 0111): its `wash` where it
+    /// is the picture behind the slide and the wash is more than 0 and no
+    /// more than 1; nil otherwise.
+    public var drawnWash: Double? {
+        guard isBackground, let wash, wash.isFinite, wash > 0, wash <= 1 else { return nil }
+        return wash
+    }
 
     /// No frame named, and none remembered as unreadable.
     public mutating func removeFrame() {

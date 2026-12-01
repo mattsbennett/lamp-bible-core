@@ -484,6 +484,21 @@ struct LampPresentationCompositionTests {
         var placement: LampPresentationImagePlacement?
     }
 
+    /// A wash (record 0111) is a key a shipped phone doesn't know: it still
+    /// opens the slide, and draws the picture unwashed.
+    @Test func aPhoneThatKnowsNoWashStillOpensAWashedSlide() throws {
+        let slide = LampPresentationSlide(layout: .title, blocks: [
+            .init(kind: .title, text: "Grace"),
+            .init(kind: .image, assetPath: "Assets/b.jpg", altText: "B", placement: .background, wash: 0.4),
+        ])
+        let data = try JSONEncoder().encode(slide)
+        #expect(String(decoding: data, as: UTF8.self).contains("\"wash\":0.4"))
+        let shipped = try JSONDecoder().decode(ShippedSlide.self, from: data)
+        #expect(shipped.blocks.map(\.kind) == [.title, .image])
+        #expect(shipped.blocks[1].placement == .background)
+        #expect(try JSONDecoder().decode(LampPresentationSlide.self, from: data) == slide)
+    }
+
     @Test func aPhoneThatKnowsNoCompositionStillOpensAComposedSlide() throws {
         let slide = Self.composed([
             .init(kind: .title, text: "Grace", frame: "top"),

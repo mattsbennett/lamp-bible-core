@@ -456,6 +456,11 @@ public enum LampPresentationDeckValidator {
         if let message = Self.videoRangeIssue(block) {
             issue(.warning, "\(blockPath).videoRange", message)
         }
+        // A wash (record 0111): never an error, since a wash Lamp can't
+        // use is drawn as none.
+        if let message = Self.washIssue(block) {
+            issue(.warning, "\(blockPath).wash", message)
+        }
         if let focus = block.focus {
             if !focus.isValid {
                 issue(.error, "\(blockPath).focus", "A focus's x and y each run from 0 to 1.")
@@ -785,6 +790,27 @@ public enum LampPresentationDeckValidator {
         if block.movingFile == nil {
             return "This block is not a picture playing a file Lamp plays, a loop or a clip in the deck's folder, "
                 + "so its videoRange is unused. Remove it."
+        }
+        return nil
+    }
+
+    /// What is wrong with a block's `wash` (record 0111): one that isn't a
+    /// number, one outside 0 to 1, or one on a block that isn't the picture
+    /// behind the slide. Asked of the block's own fields alone, in a frame
+    /// of its own, to keep `blockIssues` small (record 0100).
+    @inline(never)
+    static func washIssue(_ block: LampPresentationBlock) -> String? {
+        if block.$wash.isUnreadable {
+            return "A wash is a number from 0 to 1; this one isn't, so the picture is drawn unwashed."
+        }
+        guard let wash = block.wash else { return nil }
+        if !wash.isFinite || wash < 0 || wash > 1 {
+            return "A wash runs from 0, none, to 1, the theme's ground alone; this one doesn't, "
+                + "so the picture is drawn unwashed."
+        }
+        if !block.isBackground {
+            return "Only the picture behind the slide is washed, and this block isn't one, so its wash is unused. "
+                + "Remove it."
         }
         return nil
     }

@@ -209,7 +209,7 @@ struct LampPresentationDeckValidatorPinTests {
         add("moving", .titleAndBody, [
             block("mt", .title, "Moving"),
             block("v1", .image) { $0.assetPath = "Assets/v1.jpg"; $0.altText = "V1"; $0.video = "Assets/v1.mp4" },
-            block("v2", .image) { $0.assetPath = "Assets/v2.jpg"; $0.altText = "V2"; $0.video = "Assets/v2.mp4"; $0.placement = .background },
+            block("v2", .image) { $0.assetPath = "Assets/v2.jpg"; $0.altText = "V2"; $0.video = "Assets/v2.mp4"; $0.placement = .background; $0.wash = 1.5 },
             block("c1", .image) { $0.assetPath = "Assets/c1.jpg"; $0.altText = "C1"; $0.clip = .init(source: "Assets/c1.mp4") },
             block("c2", .image) { $0.assetPath = "Assets/c2.jpg"; $0.altText = "C2"; $0.clip = .init(source: "Assets/c2.mov", start: 5, end: 2) },
         ]) { $0.reveal = .stepwise }
@@ -232,6 +232,7 @@ struct LampPresentationDeckValidatorPinTests {
             block("b-map", .body, "Jerusalem\nBethlehem") { $0.map = .init(route: true); $0.zoom = .init(span: 3) },
             block("b-zoom", .body, "1 AD Birth\n30 AD Death") { $0.figure = .timeline; $0.zoom = .init(span: 9, from: 5, through: 1) },
             block("b-range", .body, "A range on words") { $0.videoRange = .init(low: 0.1, high: 0.2, bytes: 5) },
+            block("b-wash", .body, "A wash on words") { $0.wash = 0.4 },
             block("b-clipurl", .image) { $0.assetPath = "Assets/u.jpg"; $0.altText = "U"; $0.clip = .init(source: "https://example.com/v.webm") },
             block("b-frame", .body, "A frame on an unarranged slide") { $0.frame = "a" },
             block("b-picframe", .image) { $0.assetPath = "Assets/p.jpg"; $0.altText = "P"; $0.frame = "a" },
@@ -257,7 +258,7 @@ struct LampPresentationDeckValidatorPinTests {
             (#""frame":"@unreadable-frame""#, #""frame":7"#),
             (#""notesAnchor":"Unthemed""#, #""notesAnchor":"Unthemed","theme":"dark""#),
             (#""notesAnchor":"Unreadable""#, #""notesAnchor":"Unreadable","theme":{"foregroundColor":5}"#),
-            (#""altText":"urpic""#, #""altText":"urpic","videoRange":"bright""#),
+            (#""altText":"urpic""#, #""altText":"urpic","videoRange":"bright","wash":true"#),
         ])
     }
 }

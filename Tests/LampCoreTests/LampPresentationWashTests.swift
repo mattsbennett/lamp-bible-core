@@ -263,3 +263,101 @@ struct LampPresentationWashTests {
             .inks.first?.moving?.washedGreys == nil)
     }
 }
+
+/// The block's `wash` key (record 0111): read leniently, only on the
+/// picture behind the slide, warned of where Lamp can't use it, written
+/// only where given, and sent to a remote with the slide.
+struct LampPresentationWashKeyTests {
+    private static func behind(wash: Double?) -> LampPresentationBlock {
+        .init(id: "bg", kind: .image, assetPath: "Assets/b.jpg", altText: "B", placement: .background, wash: wash)
+    }
+
+    @Test func aWashIsDrawnOnlyOnThePictureBehindAndOnlyFromZeroToOne() {
+        #expect(Self.behind(wash: 0.4).drawnWash == 0.4)
+        #expect(Self.behind(wash: 1).drawnWash == 1)
+        for unused in [0, -0.1, 1.5, .nan, .infinity] { #expect(Self.behind(wash: unused).drawnWash == nil) }
+        #expect(Self.behind(wash: nil).drawnWash == nil)
+        var beside = Self.behind(wash: 0.4)
+        beside.placement = nil
+        #expect(beside.drawnWash == nil)
+        #expect(LampPresentationBlock(kind: .title, text: "T", placement: .background, wash: 0.4).drawnWash == nil)
+    }
+
+    /// A true or a word is no wash, remembered as unreadable; a number
+    /// reads.
+    @Test func aWashThatIsNotANumberIsNone() throws {
+        func read(_ value: String) throws -> LampPresentationBlock {
+            try JSONDecoder().decode(
+                LampPresentationBlock.self,
+                from: Data(#"{"id":"bg","kind":"image","text":"","placement":"background","wash":\#(value)}"#.utf8)
+            )
+        }
+        for value in ["true", "false", #""dark""#, "[0.4]"] {
+            let block = try read(value)
+            #expect(block.wash == nil && block.$wash.isUnreadable, "\(value)")
+        }
+        #expect(try read("0.3").wash == 0.3)
+        #expect(try read("1").wash == 1)
+        #expect(try read("null").$wash.isUnreadable == false)
+    }
+
+    /// A block without a wash is written byte for byte as before the key.
+    @Test func aBlockWithoutAWashIsWrittenAsBefore() throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let before = #"{"altText":"B","assetPath":"Assets/b.jpg","id":"bg","kind":"image","placement":"background","text":""}"#
+        #expect(String(decoding: try encoder.encode(Self.behind(wash: nil)), as: UTF8.self) == before)
+        let read = try JSONDecoder().decode(LampPresentationBlock.self, from: Data(before.utf8))
+        #expect(String(decoding: try encoder.encode(read), as: UTF8.self) == before)
+        #expect(String(decoding: try encoder.encode(Self.behind(wash: 0.25)), as: UTF8.self)
+            == #"{"altText":"B","assetPath":"Assets/b.jpg","id":"bg","kind":"image","placement":"background","text":"","wash":0.25}"#)
+    }
+
+    @Test func theValidatorWarnsOfAWashLampCantUse() throws {
+        func said(_ block: LampPresentationBlock) -> [LampPresentationDeckIssue] {
+            LampPresentationDeckValidator.validate(LampPresentationDeck(title: "D", slides: [
+                .init(layout: .title, blocks: [.init(kind: .title, text: "T"), block]),
+            ])).filter { $0.path == "slides[0].blocks[1].wash" }
+        }
+        #expect(said(Self.behind(wash: 0.4)).isEmpty)
+        #expect(said(Self.behind(wash: 0)).isEmpty)
+        #expect(said(Self.behind(wash: 1)).isEmpty)
+        let far = said(Self.behind(wash: 1.5))
+        #expect(far.map(\.message) == [
+            "A wash runs from 0, none, to 1, the theme's ground alone; this one doesn't, so the picture is drawn unwashed.",
+        ])
+        #expect(said(Self.behind(wash: -0.2)).map(\.message) == far.map(\.message))
+        var beside = Self.behind(wash: 0.4)
+        beside.placement = nil
+        #expect(said(beside).map(\.message) == [
+            "Only the picture behind the slide is washed, and this block isn't one, so its wash is unused. Remove it.",
+        ])
+        let unreadable = try JSONDecoder().decode(
+            LampPresentationBlock.self,
+            from: Data(#"{"id":"bg","kind":"image","text":"","assetPath":"Assets/b.jpg","altText":"B","placement":"background","wash":true}"#.utf8)
+        )
+        #expect(said(unreadable).map(\.message) == ["A wash is a number from 0 to 1; this one isn't, so the picture is drawn unwashed."])
+        #expect([far, said(beside), said(unreadable)].joined().allSatisfy { $0.severity == .warning })
+    }
+
+    /// A remote is sent the wash with the picture, through an arranged
+    /// slide's layout projection and a comparison's.
+    @Test func aRemoteIsSentTheWash() throws {
+        let composed = LampPresentationSlide(layout: .title, blocks: [
+            .init(kind: .title, text: "Grace", frame: "top"),
+            Self.behind(wash: 0.4),
+        ], composition: .init(frames: [.init(name: "top", x: 0.1, y: 0.1, width: 0.6, height: 0.3)]))
+        let sent = LampPresentationRemoteState.sent(composed, at: 0)
+        #expect(sent.composed?.blocks.first { $0.id == "bg" }?.wash == 0.4)
+        #expect(sent.slide?.composition == nil)
+        #expect(sent.slide?.blocks.first { $0.id == "bg" }?.wash == 0.4)
+        let comparison = LampPresentationSlide(layout: .twoColumn, blocks: [
+            .init(id: "k", kind: .scripture, text: "For God so loved the world, that he gave his only begotten Son"),
+            .init(id: "e", kind: .scripture, text: "For God so loved the world, that he gave his only Son"),
+            Self.behind(wash: 0.4),
+        ], variant: .comparison)
+        let compared = try #require(LampPresentationRemoteState.sent(comparison, at: 0).slide)
+        #expect(compared.blocks.first { $0.id == "k" }?.emphasis != nil)
+        #expect(compared.blocks.first { $0.id == "bg" }?.wash == 0.4)
+    }
+}

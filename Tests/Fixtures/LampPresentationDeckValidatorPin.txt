@@ -79,13 +79,14 @@ warning	slides[11].blocks[4]	A title-and-body slide does not draw image content 
 warning	slides[11].reveal	This slide has only one part to bring in, so it arrives whole. Reveal brings in each passage, list item or column in turn.
 warning	slides[11].blocks[1].video	A slide plays one video, the picture behind it's or else the first; this picture is shown still.
 warning	slides[11].blocks[4].clip	A slide plays one clip, the picture behind it's or else the first; this picture is shown still.
+warning	slides[11].blocks[2].wash	A wash runs from 0, none, to 1, the theme's ground alone; this one doesn't, so the picture is drawn unwashed.
 error	slides[11].blocks[4].clip	A clip's end must come after its start.
 warning	slides[12].blocks[3]	A blank slide does not draw image content — a slide draws one picture or chart. Move it to another slide or change the layout.
 warning	slides[12].blocks[4]	A blank slide does not draw image content — a slide draws one picture or chart. Move it to another slide or change the layout.
 warning	slides[12].blocks[6]	A blank slide does not draw chart content — a slide draws one picture or chart. Move it to another slide or change the layout.
 warning	slides[12].blocks[7]	A blank slide does not draw chart content — a slide draws one picture or chart. Move it to another slide or change the layout.
-warning	slides[12].blocks[15]	A blank slide does not draw image content — a slide draws one picture or chart. Move it to another slide or change the layout.
-warning	slides[12].blocks[17]	A blank slide does not draw image content — a slide draws one picture or chart. Move it to another slide or change the layout.
+warning	slides[12].blocks[16]	A blank slide does not draw image content — a slide draws one picture or chart. Move it to another slide or change the layout.
+warning	slides[12].blocks[18]	A blank slide does not draw image content — a slide draws one picture or chart. Move it to another slide or change the layout.
 error	slides[12].blocks	Block ID 'dup-block' is duplicated.
 error	slides[12].blocks[0].id	A content block ID is required.
 error	slides[12].blocks[0].focus	A focus's x and y each run from 0 to 1.
@@ -124,11 +125,13 @@ warning	slides[12].blocks[13].figure	Timeline line 1, 2 has no date: write each 
 warning	slides[12].blocks[13].zoom.span	A zoomed view shows 2 to 8 events; this one is drawn showing 8.
 warning	slides[12].blocks[13].zoom	A view of 8 events shows all 2 of this timeline, so it is drawn whole without zooming.
 warning	slides[12].blocks[14].videoRange	This block is not a picture playing a file Lamp plays, a loop or a clip in the deck's folder, so its videoRange is unused. Remove it.
-warning	slides[12].blocks[15].clip	Lamp plays clips from .mp4, .mov and .m4v files in the deck, and from YouTube and Vimeo; this picture is shown still.
-warning	slides[12].blocks[16].frame	This slide has no frame Lamp draws, so the block is drawn by its layout.
-warning	slides[12].blocks[17].frame	This slide has no frame Lamp draws, so this block's frame is not read.
+warning	slides[12].blocks[15].wash	Only the picture behind the slide is washed, and this block isn't one, so its wash is unused. Remove it.
+warning	slides[12].blocks[16].clip	Lamp plays clips from .mp4, .mov and .m4v files in the deck, and from YouTube and Vimeo; this picture is shown still.
+warning	slides[12].blocks[17].frame	This slide has no frame Lamp draws, so the block is drawn by its layout.
+warning	slides[12].blocks[18].frame	This slide has no frame Lamp draws, so this block's frame is not read.
 warning	slides[13].blocks[1].figure	A chiasm needs at least three lines: a pair and its centre, or two pairs.
 warning	slides[13].blocks[1].figure	A closing slide draws a figure's lines as a list; a figure is drawn on title-and-body, blank, scripture and quotation slides.
 warning	slides[14].theme.foregroundColor	Use a six-digit hexadecimal colour such as #111827; this slide takes the deck's.
 warning	slides[14].blocks[0].frame	This block's frame isn't a name Lamp can read, so Lamp reads the block as naming no frame.
 warning	slides[14].blocks[1].videoRange	A videoRange is an object of low, high and bytes; this one isn't, so the words over it are judged against every grey.
+warning	slides[14].blocks[1].wash	A wash is a number from 0 to 1; this one isn't, so the picture is drawn unwashed.
