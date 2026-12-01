@@ -174,3 +174,7 @@ is in) fixes the half-drawn pane the owner saw at a chapter's open, after 0099.
 is the Mac's half of 0090's translation stack and the last rich-modules item on
 the Mac: chapterApparatus, poetry lines on core's runs, cross-reference markers
 with their panel and setting, styled notes, heading kinds, and carry-on.
+0119 (the kit ships beside three.js and is served by its manifest) is the
+slide design layer pass's item 7, its first commit: Lamp's design kit in
+`AnimationRuntime/kit/`, served to a design's page at `/lamp/kit/` only by
+its manifest, and fingerprinted by each file's bytes.
