@@ -48,8 +48,32 @@ Swift 6.4.3. The probe copy, its patches and logs are in
 - **The call sites are wider than the probe hit.**
   - Zlib through `NSData`: 18 code sites in 8 files.
   - `autoreleasepool`: in `CommentarySeriesCompiler` too.
-  - Security scope: 15 pairs in 5 files.
-  - JSON Boolean checks: about 12 sites.
+  - Security scope: 12 start/stop pairs in 5 files (one pair in the series
+    compiler covers two URLs).
+  - JSON Boolean checks: 12 `CFBooleanGetTypeID` sites.
+
+### Review
+
+GPT-6.2-Astra (high) reviewed the plan read-only against core and both apps
+on 2026-12-01. It found no P0, and approved freezing the SQLite stamp for
+finished exports. Its findings, each checked against the code, are folded
+into the items below:
+- The pass-library check (item 11) would have failed a correct iPhone.
+- The two rewriters need their own tests before the stamp reaches them
+  (item 9). One of them, `LampWebDAVPersonalArchiveAdapter`, read its
+  database back before closing it, so a WAL-mode input published stale
+  rows. No app calls it in production, and every core writer sets
+  `journal_mode = DELETE`, so it couldn't happen in practice. It was fixed
+  anyway, apart from the port.
+- The GRDB section's account of GRDB 7 needed correcting.
+- Item 2 can't use a whole-package Linux build as its test.
+- An uncoordinated folder store would weaken conditional writes (item 5).
+- The file layer must keep Apple's public error (item 4).
+
+Corrected counts: the pins hold three distinct compressed digests (two
+notes exports, one writing export), and the iPhone repeats the
+published-notes one. Confirmed: level 5 matched Apple on all 536 Swift files
+in `Sources` and `Tests`; the fail-open diagnosis; the install digest flow.
 
 ### The SQLite version stamp
 
@@ -84,7 +108,7 @@ branch against Apple's wherever bytes or stored values are involved.
 |---|---|
 | Conditional import only | CryptoKit or swift-crypto's `Crypto` (pinned `exact`); FoundationXML; FoundationNetworking; CoreGraphics guards. `import SQLite3` becomes `import GRDB` everywhere, since GRDB re-exports `CSQLite` (`GRDB/Export.swift:2-3`). |
 | One core function, two bodies | deflate; JSON Boolean and float kinds; security scope; `autoreleasepool`; inline presentation intent; picture size and MIME type; the libc file layer |
-| Injected value | the folder store's file coordination: `LampSyncDirectoryStore` already injects `conflictVersions` and `startDownloading` (`:76-94`), and the coordinator becomes the third. Not a fake `NSFileCoordinator`. |
+| Injected value | the folder store's file coordination: `LampSyncDirectoryStore` already injects `conflictVersions` and `startDownloading` (`:76-94`), and the coordinator becomes the third. Not a fake `NSFileCoordinator`, and no production folder store off Apple until something serializes writers there (item 5). |
 | Separate targets | `CLampZlib` (vendored zlib 1.3.1 with `Z_PREFIX`) and `LampDeflate` (its Swift wrapper), linked by LampModuleKit only off Apple; later, a bundled SQLite in a GRDB fork |
 
 **Apple-only targets.** `LampPresentationUI` and `LampIntelligence` stay in
@@ -111,17 +135,17 @@ before the change and passes after it.
 
 | # | Item | Size | Test that fails without it | Apple change |
 |---|---|---|---|---|
-| 1 | One deflate at level 5: `LampDeflate`, `LampZlib.compress/decompress(_:)`, the 18 call sites, streaming bodies for `LampZlib` | M | Mac parity against `NSData` over a corpus; fails at level 6 | none |
-| 2 | Check script and Containerfile in the repo; Apple-only targets guarded; the import group; swift-crypto | M | Linux build; fixed vectors for X25519, HKDF and ChaChaPoly, so a CryptoKit Mac and a swift-crypto device agree | none linked; both apps' `Package.resolved` gain swift-crypto |
-| 3 | JSON kinds in one helper (`isBoolean`, `isFloatingPoint`) | S | A table through `JSONSerialization` on every platform (`true`, `1`, `1.0`, `1e0`, 2^63, `1.000000000000000001`) | none |
-| 4 | File layer: a typed "not a regular file" error in place of `EFTYPE`; attributes unknown (nil) off Apple; no filesystem trusted off Apple | M | Linux: attributes reported as not kept; `whyItWouldNotOpen` over a directory, fifo, socket and missing path | the thrown error's type only |
-| 5 | Folder store: coordination injected; a read's copy dated by the store | M | `aReadKeepsTheFilesModificationDate`, `aCopyReadThroughWithIsNotSwept` | none |
+| 1 | One deflate at level 5: `LampDeflate`, `LampZlib.compress/decompress(_:)`, the 18 call sites, non-Apple bodies for `LampZlib` | M | On the Mac, a test target linking `LampDeflate` directly: byte parity with `NSData` over a corpus (fails at level 6), and each decoding the other's frozen files | none |
+| 2 | Check script and Containerfile in the repo; Apple-only targets and their test targets guarded (`LampPresentationUITests` imports SwiftUI and CoreGraphics unguarded); the import group; swift-crypto | M | A recorded failing Linux baseline whose import errors are gone, not a green build; fixed vectors for X25519, HKDF and ChaChaPoly, so a CryptoKit Mac and a swift-crypto device agree | none linked; both apps' `Package.resolved` gain swift-crypto |
+| 3 | JSON kinds in one helper (`isBoolean`, `isFloatingPoint`) | S | A table through `JSONSerialization` on every platform (`true`, `1`, `1.0`, `1e0`, 2^63, `1.000000000000000001`); parse rejection of `-1e500` tested apart from a non-finite number handed to the validator | none |
+| 4 | File layer: off Apple, attributes unknown (nil) and no filesystem trusted; "not a regular file" classified at `LampSyncOpenFile`'s boundary, with `LampFileIdentity(regularFileAt:)` still throwing `NSPOSIXErrorDomain`/`EFTYPE` on Apple; security scope and `autoreleasepool` as explicit two-body functions | M | Linux: attributes reported as not kept; `whyItWouldNotOpen` over a directory, fifo, socket and missing path | none |
+| 5 | Folder store: coordination injected, and **no production folder store off Apple** unless writers are serialized there; Apple's date rules kept (an ordinary read and `readWithVersions` copy the current file, `copyOut` re-dates a detached conflict copy for sweeping) | M | `aReadKeepsTheFilesModificationDate`, `aCopyReadThroughWithIsNotSwept`; if a store is offered off Apple, two competing conditional writers, one of which must fail | none |
 | 6 | Inline intent under Foundation's names and raw values, off Apple only | S–M | `LampBookTextGraphemeTests` and `LampProseTests` pass on Linux | none |
-| 7 | Picture size and MIME type: a Swift header reader and an extension table | M | `picturesComeInWithTheirWriting…` on Linux; Mac parity against ImageIO and `UTType` | none |
-| 8 | The 18 set-aside files brought back, `LampSyncBundlePassTests` first; Darwin-only cases guarded one by one, with a reason; a ratchet | M | The check fails if fewer tests run than the recorded floor, or an unlisted whole-file guard appears | none |
-| 9 | The SQLite stamp: **owner's decision** | S | The three pins on Linux; the stamping function on a 3050004 header | deliberate (below) |
+| 7 | Picture size and MIME type: a Swift header reader and an extension table | M | `picturesComeInWithTheirWriting…` on Linux, with height and MIME type asserted beside width; Mac parity against ImageIO and `UTType` | none |
+| 8 | The 18 set-aside files brought back, `LampSyncBundlePassTests` first; Darwin-only cases guarded one by one, with a reason; a ratchet of totals **and named tests** | M | The check fails if fewer tests run than the recorded floor, a named test disappears, or an unlisted whole-file guard appears | none |
+| 9 | The SQLite stamp: **owner's decision**. Finished SQLite exports only; existing synced files and records untouched | S | The three pins on Linux; the stamping function on a 3050004 header; the format-four move retried across writer versions; the oldest shipped iPhone importer reads a stamped file | deliberate (below) |
 | 10 | Last reds: each platform's trust answer stated in its tests; the deck cache takes the trust as a parameter; the time budget | S | each named test | none |
-| 11 | A pass-library check that core ships | M | A library that returns nil for an editable collection fails it | none |
+| 11 | Two behavioural checks core ships, run against the Mac's and iPhone's real pass libraries: an unchanged editable install uploads nothing on the next pass, and an edit made during a pass, or a pending publication, still reaches the other device | M | each, with the other half of the contract broken | none |
 | 12 | When an Android or Windows app is real: GRDB 7 in core and both apps, then a SQLite core builds, linked without forking GRDB if the build setup holds (see SQLite and GRDB), proven on Linux | L | The check passes with the system SQLite removed from the image | the GRDB major version; a dependency URL only if a fork is needed |
 | 13 | Windows file layer, then Android specifics | L each | separate plans | none |
 
@@ -129,6 +153,12 @@ before the change and passes after it.
 assumption, and it can be proved on the Mac today without a Linux build. It
 changes no Apple byte. It also puts every compress site behind the function
 the stamp decision attaches to.
+
+`LampZlib`'s three behaviours on short input are kept, not unified: a full
+decompression of truncated input fails; a bounded prefix read may stop
+early; the probe for a stream's start never throws and accepts incomplete
+input. `SwordModule.swift:279` strips a zlib header and leaves the trailer,
+so a reader that insists on consuming every byte would break it.
 
 Done when the parity test fails at level 6 and passes at 5, and the Mac suite
 is green with the pins unchanged.
@@ -148,9 +178,22 @@ Details of the recommendation:
   `LampModuleCompiler`'s write and `LampLibrary.highlightsArchive`, and at
   the two rewriters (`LampSyncFormatFourMove`, `LampWebDAVCompatibility`)
   once their tests confirm it.
-- Leave bytes 92–95 and 24–27 alone.
+  The rewriters get their own tests first: the format-four move decides
+  whether to keep or replace a destination by comparing compressed digests
+  (`LampSyncFormatFourMove.swift:191-204`), and its tests check names and
+  titles, which would stay green if stamping changed that decision.
+- Stamp only finished SQLite exports, after the connection is closed.
+  Existing synced files and records stay as they are; settings bundles and
+  library archives are JSON and stay out.
+- Leave bytes 92–95 and 24–27 alone. Reader compatibility lives in bytes
+  18–19; nothing in the three repos reads 96–99. Astra changed those bytes
+  on a 4.4 MB fixture and reopened it with SQLite 3.48.0: schema intact,
+  `integrity_check` ok. Freezing them gives up which SQLite last wrote the
+  file, as shown by `.dbinfo`.
 - Shipped iPhones keep their own writer. Nothing loops, because both apps
-  record their own export's digest.
+  record their own export's digest. The compressed bytes, and so the
+  digest, change throughout, not in four places: a republish happens
+  wherever a fresh export's digest changes.
 - Residual risk: byte parity across SQLite versions is observed on three
   fixtures, not guaranteed. If a later SQLite changes what `VACUUM` or
   `ANALYZE` writes, bundling SQLite on Apple is the answer.
@@ -160,28 +203,40 @@ Details of the recommendation:
 - **Linux now:** GRDB 6.29.3 unchanged, linking a SQLite that the image
   builds with `SQLITE_ENABLE_SNAPSHOT`, FTS5 and `COLUMN_METADATA`.
   GRDB 6.29.3 compiles its WAL-snapshot code whenever SQLite isn't a custom
-  build (`WALSnapshot.swift:2`). Core never uses it: it opens databases only
-  through `DatabaseQueue`.
+  build (`WALSnapshot.swift:2`), and an ordinary SwiftPM build references
+  the snapshot symbols on Linux. Core never uses snapshots: it uses
+  `DatabaseQueue`, never a pool, and its two rewriters
+  (`LampSyncFormatFourMove`, `LampWebDAVCompatibility`) call SQLite's C API
+  directly.
 - **Android and Windows:** 6.29.3 doesn't serve there as it is. In order:
   1. **Don't fork now.** Linux needs no fork; the image builds its own
      SQLite.
   2. **When an Android or Windows app becomes real, move core and both apps
-     to GRDB 7 first.** GRDB 7.9 and later fix the snapshot problem and,
-     from 7.10, carry Android and Windows adjustments, which removes most
-     of the patches a 6.29.3 fork would need. GRDB 7 needs Swift 6.1 tools.
-     It's a major-version migration in core and both apps, taken for the
-     port.
+     to GRDB 7 first.** It carries Android and Windows adjustments, which
+     removes most of the source patches a 6.29.3 fork would need. What it
+     doesn't do, from the review's reading of upstream (not rechecked
+     here): 7.9 only adds a switch to disable snapshots, and 7.10 disables
+     them automatically on Linux alone, so Android and Windows still need
+     a SQLite with the snapshot API or the switch set. The migration:
+     - Swift 6.1 tools;
+     - GRDB's C module is renamed `GRDBSQLite`, so the raw-C imports in the
+       rewriters change;
+     - the iPhone project pins GRDB "up to next major" from 6.24.1
+       (`project.pbxproj:1505-1506`), which excludes 7 until it's changed.
   3. **Then try the no-fork route.** Build SQLite (a pinned amalgamation,
-     fixed flags) per platform, and put it where GRDB's system-library
-     lookup finds it: the build machine, or the Android SDK's sysroot. GRDB
-     stays upstream. The cost is build setup outside `Package.swift`, and
-     each app ships the SQLite library itself.
-  4. **Fall back to a fork only if that setup proves fragile**, and keep it
-     to the manifest: SQLite as a C target holding the amalgamation off
-     Apple, and the SDK with `-lsqlite3` on Apple, as today. Never change
-     GRDB's Swift code in a fork. An upgrade then means re-applying one
-     manifest edit. Upstream GRDB 7 still declares SQLite a system library,
-     and its documented route to a bundled SQLite is this same fork.
+     fixed flags) for each target ABI, and put its headers and library where
+     GRDB's system-library lookup finds them: the build machine, or the
+     Android SDK's sysroot. GRDB stays upstream. The cost is build setup
+     outside `Package.swift`, and each app ships the SQLite library itself.
+     Proven in the installed app on each platform, not by a Linux image:
+     check `sqlite_source_id()`, the compile options, and an FTS5 query.
+  4. **Fall back to a fork only if that setup proves fragile**, and never
+     change GRDB's Swift code in it. The fork still has to carry the
+     amalgamation, its headers, GRDB's shim and module map, and per-target
+     linking; "one manifest edit to re-apply" is the goal to demonstrate,
+     not a given. Upstream's documented manifest-fork instructions are for
+     SQLCipher, and its custom-SQLite guide excludes SwiftPM, so there's no
+     upstream recipe to follow.
 - **One constraint on any fork.** SwiftPM can't give the Apple apps upstream
   GRDB and other platforms the fork, since both provide a module named
   `GRDB`. Every platform would use the fork, Apple linking the system SQLite
@@ -196,6 +251,10 @@ Details of the recommendation:
   image pinned by version and digest and Lean read from `lean-toolchain`.
 - It runs `git archive` of a sha on northtail, builds and tests under Podman,
   and reports tests run, failures and the ratchet.
+- It ships the Mac and iPhone checkouts too, at recorded revisions. Without
+  them the sibling coverage checks skip silently:
+  `SyncVerificationCoverageTests.swift:142` filters on them and `:260`
+  returns early when either is absent.
 - Not a gate for Apple commits. Run it by hand until item 10, then on a timer
   on northtail against new `origin/main` commits. Gate only changes to
   `Package.swift` or the seam files until a non-Apple client ships.
@@ -208,7 +267,11 @@ Details of the recommendation:
   checked here), so identity needs `GetFileInformationByHandleEx`. There's
   no `fstatat`, `flock` or `fstatfs`.
 - Open files can't be replaced or deleted. That affects installs over an open
-  database, mapped reads, and temporary databases removed while open.
+  database, mapped reads, and temporary databases removed while open, and
+  the two POSIX `rename` replacements in `LampLibrary.swift` (`:5401`,
+  `:5494`). Test replacement with a live SQLite reader.
+- The Lean harness launches a host `elan`, and the coverage test calls POSIX
+  `fnmatch`.
 - Reserved names, illegal characters and length limits mean a path another
   device published may not be holdable here. That's a sync decision and
   needs the Lean model.
@@ -241,14 +304,14 @@ Number each as it lands. 0113 is taken; the next free one was 0114 on
 - A JSON Boolean is told from a number in one place
 - Off Apple, a file's attributes are unknown and no filesystem's identity is
   trusted (amends 0007 and 0012)
-- The folder store runs uncoordinated where there is no file coordinator,
-  and dates a read's copy itself
+- The folder store is offered only where writers are coordinated, and dates
+  a read's copy itself
 - Core's text carries inline intent under Foundation's name where Foundation
   has none
 - A picture's size and type are read by core where ImageIO is absent
 - Linux is checked on northtail and does not gate an Apple commit
-- A client's pass library is held to its own export's digest by a check core
-  ships
+- A client's pass library is held, by checks core ships, to settling after
+  an unchanged install and to never swallowing an edit made during a pass
 - Off Apple, core links a SQLite it builds, under GRDB 7, forking GRDB's
   manifest only if the build setup proves fragile (Proposed)
 
