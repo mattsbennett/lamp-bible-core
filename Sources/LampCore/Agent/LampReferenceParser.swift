@@ -33,7 +33,9 @@ public enum LampReferenceParser {
     /// How many chapters a canonical book has, or nil for a number that
     /// names no book.
     public static func chapterCount(ofBook book: Int) -> Int? {
-        chapterCounts.indices.contains(book - 1) ? chapterCounts[book - 1] : nil
+        // Bounds before arithmetic: `book - 1` traps for `Int.min`, and a
+        // deck read unvalidated can hold any number (record 0110).
+        (1...chapterCounts.count).contains(book) ? chapterCounts[book - 1] : nil
     }
 
     private static let chapterCounts = [

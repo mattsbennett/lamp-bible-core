@@ -300,6 +300,36 @@ struct LampPresentationChartTests {
         await #expect(throws: LampAgentError.disabled) {
             try await LampAgentLibrary(library: library, policy: .disabled).workingOutCharts(in: deck)
         }
+
+        // What Lamp works out is what it clears, and nothing else
+        // (record 0110).
+        var filled = built.deck
+        filled.slides[1].blocks[0].chart?.headword = .init(
+            lemma: "ἀγάπη", occurrences: 10, verses: 10, books: 1, bookCount: 27,
+            perThousandWords: 2.5, translation: "T"
+        )
+        filled.slides[1].blocks[0].chart?.sources = ["Matched to Strong's when it was built."]
+        let cleared = filled.withoutWorkedOutValues
+        for (slide, before) in zip(cleared.slides, filled.slides) {
+            var expected = before.blocks[0].chart
+            expected?.values = nil
+            expected?.headword = nil
+            expected?.sources = nil
+            #expect(slide.blocks[0].chart == expected)
+        }
+        #expect(cleared.slides.map(\.id) == filled.slides.map(\.id))
+    }
+
+    /// A book number is bounded before any arithmetic on it: `Int.min - 1`
+    /// traps, and a deck read unvalidated can hold any number.
+    @Test func aBookNumberOutOfRangeNamesNoBook() {
+        for book in [Int.min, -1, 0, 67, Int.max] {
+            #expect(LampReferenceParser.chapterCount(ofBook: book) == nil)
+            #expect(LampCanonicalBooks.book(book) == nil)
+        }
+        #expect(LampReferenceParser.chapterCount(ofBook: 1) == 50)
+        #expect(LampReferenceParser.chapterCount(ofBook: 66) == 22)
+        #expect(LampCanonicalBooks.book(66)?.number == 66)
     }
 
     // MARK: - Figures from the analysis

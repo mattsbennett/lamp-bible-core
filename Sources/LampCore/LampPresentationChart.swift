@@ -823,6 +823,37 @@ public struct LampPresentationChartReport: Equatable, Sendable {
     }
 }
 
+public extension LampPresentationChart {
+    /// This chart without anything Lamp works out from a library: the
+    /// values, a card's headword, and the sources the counted translation
+    /// rests on. What `LampLibrary.workedOut` fills is cleared here, so the
+    /// two stay together (record 0110).
+    var withoutWorkedOutValues: LampPresentationChart {
+        var chart = self
+        chart.values = nil
+        chart.headword = nil
+        chart.sources = nil
+        return chart
+    }
+}
+
+public extension LampPresentationDeck {
+    /// This deck with every chart's worked-out values cleared: what Lamp
+    /// writes of a deck into an agent's workspace unasked, since anything
+    /// worked out from a module reaches an agent only as the answer to a
+    /// call it made (record 0110).
+    var withoutWorkedOutValues: LampPresentationDeck {
+        var deck = self
+        for slideIndex in deck.slides.indices {
+            for blockIndex in deck.slides[slideIndex].blocks.indices {
+                deck.slides[slideIndex].blocks[blockIndex].chart =
+                    deck.slides[slideIndex].blocks[blockIndex].chart?.withoutWorkedOutValues
+            }
+        }
+        return deck
+    }
+}
+
 public extension LampLibrary {
     /// `chart` with its values (and a card's headword) worked out from this
     /// library, or nil when it has nothing to work them out from: the

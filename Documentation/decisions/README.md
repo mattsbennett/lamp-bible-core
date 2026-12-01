@@ -141,3 +141,7 @@ rules lifted into `LampCommentaryFrontMatterContents`, and a page's stored
 0109 (a commentary's front matter takes its own turns in a search merge)
 follows 0108 and the phone's front-matter search: a section tying with a
 module's units no longer waits behind all of them.
+0110 (the deck commands read the library as Lamp's agent tools read it) is
+the slide design layer pass's loosening 7, its item 4: one way for every Lamp
+process to find the bundled modules, module data reaching an agent only as
+the answer to its own call, and one policy file per library with one writer.

@@ -55,7 +55,8 @@ public enum LampCanonicalBooks {
     }
 
     public static func book(_ number: Int) -> LampCanonicalBook? {
-        all.indices.contains(number - 1) ? all[number - 1] : nil
+        // Bounds before arithmetic: `number - 1` traps for `Int.min`.
+        (1...all.count).contains(number) ? all[number - 1] : nil
     }
 
     public static func book(usfmCode code: String) -> LampCanonicalBook? {
