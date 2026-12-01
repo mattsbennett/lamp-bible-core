@@ -44,6 +44,10 @@ extension LampPresentationBackdrop {
             /// because cover is needed there and a range holds only where
             /// none is laid.
             public var everyGreyCells: Int
+            /// Under a wash, the greys its range's colours may wash to,
+            /// darkest to lightest (`washedRange(of:)`, record 0111); nil
+            /// without a wash or a range read.
+            public var washedGreys: ClosedRange<Double>? = nil
         }
 
         public var columns: Int
@@ -136,7 +140,10 @@ extension LampPresentationBackdrop {
             let moving = tones.map { tones -> Survey.Moving in
                 let tinted = greyTint != nil
                 if let range = rangeRead(of: tones) {
-                    return .init(greys: .range(range), tinted: tinted, everyGreyCells: cover.filter { $0 > 0 }.count)
+                    return .init(
+                        greys: .range(range), tinted: tinted, everyGreyCells: cover.filter { $0 > 0 }.count,
+                        washedGreys: washedRange(of: tones)
+                    )
                 }
                 return .init(greys: tinted && tones != .any ? .everyGreyTinted : .everyGreyWithoutARange,
                              tinted: tinted, everyGreyCells: cover.count)

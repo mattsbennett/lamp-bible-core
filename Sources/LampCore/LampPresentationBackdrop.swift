@@ -3,7 +3,7 @@ import Foundation
 
 /// An sRGB colour as a deck stores it and a screen blends it: each channel
 /// gamma-encoded, from 0 to 1.
-public struct LampPresentationColor: Equatable, Sendable {
+public struct LampPresentationColor: Equatable, Hashable, Sendable {
     public var red: Double
     public var green: Double
     public var blue: Double
@@ -273,6 +273,193 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         }
     }
 
+    /// The samples each cell's darkest and lightest were chosen from, where
+    /// the sampler kept them: `perCell` colours a cell, cell by cell as
+    /// `cells` runs, each three bytes of sRGB. A wash mixes each sample
+    /// toward the ground, which can reorder them by luminance: a 30% white
+    /// wash takes pure blue below a 25% grey that was darker (Codex, round
+    /// 1 on item 5). So `washed(toward:by:)` chooses each cell's extremes
+    /// again from its samples washed. Kept as bytes, a third of the size
+    /// of the cells themselves.
+    public var samples: Samples?
+
+    public struct Samples: Equatable, Sendable {
+        public var perCell: Int
+        public var rgb: [UInt8]
+
+        public init(perCell: Int, rgb: [UInt8]) {
+            self.perCell = perCell
+            self.rgb = rgb
+        }
+    }
+
+    /// The wash laid over the whole picture, under any cover (record 0111);
+    /// nil where none is. Its cells are already washed; it says how the
+    /// greys a video may show are washed too (`greys(in:)`).
+    public var wash: Wash?
+
+    /// A stored wash: the theme's ground laid over the whole picture at
+    /// `amount`, mixed in sRGB as a cover is (`LampPresentationColor.under`).
+    public struct Wash: Equatable, Sendable {
+        /// Fixed once made: the top bound's tangent is worked out from them
+        /// (Codex, round 2 on item 5).
+        public let ground: LampPresentationColor
+        public let amount: Double
+
+        /// Where the top bound's line from black meets its curve, and the
+        /// line's slope (`lightest(atMost:)`): found once a wash.
+        private var tangent = 1.0
+        private var slope = 0.0
+
+        public init(ground: LampPresentationColor, amount: Double) {
+            self.ground = ground
+            self.amount = amount
+            // The slope from black rises through sRGB's toe and falls after
+            // it: the tangent point is where it is greatest.
+            let black = washedLight(0)
+            var low = 1e-9
+            var high = 1.0
+            for _ in 0..<120 {
+                let first = low + (high - low) / 3
+                let second = high - (high - low) / 3
+                if (washedLight(first) - black) / first < (washedLight(second) - black) / second {
+                    low = first
+                } else {
+                    high = second
+                }
+            }
+            tangent = (low + high) / 2
+            slope = (washedLight(tangent) - black) / tangent
+        }
+
+        /// The washed luminance of a grey of luminance `light`, mixed toward
+        /// the neutral grey of the ground's lightest channel.
+        private func washedLight(_ light: Double) -> Double {
+            let lightestChannel = max(ground.red, ground.green, ground.blue)
+            return Self.linear((1 - amount) * LampPresentationVideoRange.grey(ofLuminance: light) + lightestChannel * amount)
+        }
+
+        /// `color` washed.
+        public func washed(_ color: LampPresentationColor) -> LampPresentationColor {
+            color.under(ground, opacity: amount)
+        }
+
+        /// The least luminance any colour at least as light as the grey
+        /// `grey` (from 0 to 1 as sRGB writes it) washes to (record 0072,
+        /// amended). Not the grey washed: a saturated colour mixes toward a
+        /// pale ground darker than its grey does. Each channel's washed
+        /// luminance, as a function of its own linear light, is concave
+        /// above sRGB's toe and convex within it, so it lies above the line
+        /// from black at the lesser of its chord's slope and its slope at
+        /// black; the colour's luminance, those lines weighed, is at least
+        /// washed black's plus the least slope times the grey's luminance.
+        public func leastLuminance(atLeast grey: Double) -> Double {
+            let floor = washed(.init(red: 0, green: 0, blue: 0)).luminance
+            let slope = [ground.red, ground.green, ground.blue].map { channel in
+                let chord = Self.linear(1 - amount + channel * amount) - Self.linear(channel * amount)
+                let atBlack = (1 - amount) * 12.92 * Self.linearSlope(channel * amount)
+                return min(chord, atBlack)
+            }.min() ?? 0
+            return floor + max(slope, 0) * LampPresentationColor(red: grey, green: grey, blue: grey).luminance
+        }
+
+        /// The lightest any colour no lighter than the grey `grey` washes
+        /// to, as a grey: each channel mixed toward the neutral grey of the
+        /// ground's lightest channel (so toward at least its own), its
+        /// washed luminance as a function of its own linear light taken at
+        /// its least concave majorant, which bounds a weighted sum of them
+        /// at the colour's own luminance; and never past white washed toward
+        /// the ground itself, since luminance rises with each channel.
+        ///
+        /// The function is convex in sRGB's toe and concave above it, so
+        /// the majorant is the line from black to the tangent point, then
+        /// the function itself. Taken at the function alone, the grey
+        /// washed, a near-black colour washed past it: `#001112`, just under
+        /// the first of the eighteen steps, under a 3% white wash (Codex,
+        /// round 1 on item 5).
+        public func lightest(atMost grey: Double) -> LampPresentationColor {
+            let black = washedLight(0)
+            let light = LampPresentationColor(red: grey, green: grey, blue: grey).luminance
+            let bound = light >= tangent ? washedLight(light) : black + slope * light
+            let white = washed(.init(red: 1, green: 1, blue: 1)).luminance
+            let top = LampPresentationVideoRange.grey(ofLuminance: min(bound, white))
+            return .init(red: top, green: top, blue: top)
+        }
+
+        static func linear(_ channel: Double) -> Double {
+            channel <= 0.039_28 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
+        }
+
+        static func linearSlope(_ channel: Double) -> Double {
+            channel <= 0.039_28 ? 1 / 12.92 : 2.4 / 1.055 * pow((channel + 0.055) / 1.055, 1.4)
+        }
+    }
+
+    /// This picture with its theme's ground laid over it at `amount`, from
+    /// 0 to 1 (record 0111): every cell washed, and the greys a video may
+    /// show washed with them (`greys(in:)`). An amount of 0, or one that
+    /// isn't from 0 to 1, is no wash: the picture itself. For a picture
+    /// read as sampled, not one washed already. Where its `samples` are
+    /// kept, each cell's darkest and lightest are chosen again from them
+    /// washed; else its own two are washed.
+    public func washed(toward ground: LampPresentationColor, by amount: Double) -> Self {
+        washed(toward: ground, by: amount, cells: nil)
+    }
+
+    /// As `washed(toward:by:)`, washing only the cells at `indices`, row by
+    /// row from the top left, and leaving the rest as read: for a judge
+    /// that reads only those (record 0111). Nil washes every cell.
+    public func washed(toward ground: LampPresentationColor, by amount: Double, cells indices: Set<Int>?) -> Self {
+        guard amount.isFinite, amount > 0, amount <= 1 else { return self }
+        let wash = Wash(ground: ground, amount: amount)
+        var washed = Self(columns: columns, rows: rows, cells: washedCells(wash, only: indices))
+        washed.greyTint = greyTint
+        washed.wash = wash
+        return washed
+    }
+
+    /// Each cell's extremes under `wash`: chosen again from its samples
+    /// washed where they are kept, each by its luminance, the first of a
+    /// tie as the sampler takes it; else its own two, washed.
+    private func washedCells(_ wash: Wash, only indices: Set<Int>?) -> [Cell] {
+        guard let samples, samples.perCell > 0, samples.rgb.count == cells.count * samples.perCell * 3 else {
+            // Its own two, washed, and ordered again: a wash can reorder
+            // them as it can a cell's samples (Codex, round 3 on item 5).
+            return cells.indices.map { index in
+                let cell = cells[index]
+                guard indices?.contains(index) ?? true else { return cell }
+                let darkest = wash.washed(cell.darkest)
+                let lightest = wash.washed(cell.lightest)
+                return darkest.luminance <= lightest.luminance
+                    ? .init(darkest: darkest, lightest: lightest) : .init(darkest: lightest, lightest: darkest)
+            }
+        }
+        // Each channel's washed linear light for each byte, read once.
+        let ground = [wash.ground.red, wash.ground.green, wash.ground.blue]
+        let light = ground.map { channel in
+            (0..<256).map { Wash.linear(Double($0) / 255 * (1 - wash.amount) + channel * wash.amount) }
+        }
+        let rgb = samples.rgb
+        return cells.indices.map { index in
+            guard indices?.contains(index) ?? true else { return cells[index] }
+            var darkest = (offset: 0, luminance: Double.infinity)
+            var lightest = (offset: 0, luminance: -Double.infinity)
+            for sample in 0..<samples.perCell {
+                let offset = (index * samples.perCell + sample) * 3
+                let luminance = 0.2126 * light[0][Int(rgb[offset])] + 0.7152 * light[1][Int(rgb[offset + 1])]
+                    + 0.0722 * light[2][Int(rgb[offset + 2])]
+                if luminance < darkest.luminance { darkest = (offset, luminance) }
+                if luminance > lightest.luminance { lightest = (offset, luminance) }
+            }
+            func color(_ offset: Int) -> LampPresentationColor {
+                wash.washed(.init(
+                    red: Double(rgb[offset]) / 255, green: Double(rgb[offset + 1]) / 255, blue: Double(rgb[offset + 2]) / 255
+                ))
+            }
+            return Cell(darkest: color(darkest.offset), lightest: color(lightest.offset))
+        }
+    }
+
     public init(columns: Int, rows: Int, cells: [Cell]) {
         precondition(columns > 0 && rows > 0 && cells.count == columns * rows)
         self.columns = columns
@@ -441,10 +628,18 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
     /// it is measured from the file as made, and a tint moves colours of one
     /// grey apart (pure red, a mid grey, desaturates to a dark one), so a
     /// tinted picture is judged against every grey its tint draws.
+    ///
+    /// Under a wash (record 0111) each grey is washed as the picture is.
+    /// A range then bounds what its colours wash to, not their greys: each
+    /// step is a cell from the least any colour at least that light washes
+    /// to (`Wash.leastLuminance(atLeast:)`) to the most any no lighter does
+    /// (`Wash.lightest(atMost:)`), record 0072 amended. A wider range still
+    /// only adds steps.
     public func greys(in tones: LampPresentationMovingTones) -> [Cell] {
         let steps = 18
         var span = 0...steps
-        if let greys = rangeRead(of: tones) {
+        let range = rangeRead(of: tones)
+        if let greys = range {
             let low = Int((greys.lowerBound * Double(steps) + 1e-9).rounded(.down))
             let high = max(Int((greys.upperBound * Double(steps) - 1e-9).rounded(.up)), low)
             span = min(low, steps)...min(high, steps)
@@ -452,8 +647,21 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         return span.map { step in
             let grey = Double(step) / Double(steps)
             let color = greyTint?.drawn(grey) ?? LampPresentationColor(red: grey, green: grey, blue: grey)
-            return Cell(darkest: color, lightest: color)
+            guard let wash else { return Cell(darkest: color, lightest: color) }
+            guard range != nil else { return Cell(darkest: wash.washed(color), lightest: wash.washed(color)) }
+            let least = LampPresentationVideoRange.grey(ofLuminance: wash.leastLuminance(atLeast: grey))
+            return Cell(darkest: .init(red: least, green: least, blue: least), lightest: wash.lightest(atMost: grey))
         }
+    }
+
+    /// The greys, from 0 to 1 as sRGB writes them, a washed picture's video
+    /// may show by its range (`greys(in:)`): from the darkest cell's to the
+    /// lightest's. Nil where it isn't washed or no range is read.
+    public func washedRange(of tones: LampPresentationMovingTones) -> ClosedRange<Double>? {
+        guard wash != nil, rangeRead(of: tones) != nil else { return nil }
+        let luminances = greys(in: tones).flatMap { [$0.darkest.luminance, $0.lightest.luminance] }
+        guard let low = luminances.min(), let high = luminances.max() else { return nil }
+        return LampPresentationVideoRange.grey(ofLuminance: low)...LampPresentationVideoRange.grey(ofLuminance: high)
     }
 
     /// The range `greys(in:)` reads of `tones`: its own where it is a range
