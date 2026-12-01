@@ -145,3 +145,7 @@ module's units no longer waits behind all of them.
 the slide design layer pass's loosening 7, its item 4: one way for every Lamp
 process to find the bundled modules, module data reaching an agent only as
 the answer to its own call, and one policy file per library with one writer.
+0111 (a picture behind a slide may be washed toward the ground) is the slide
+design layer pass's item 5: a stored, reviewable `wash` in place of a file
+darkened offline, drawn and judged in one place each, and a ranged video's
+bounds under it, which review corrected twice.

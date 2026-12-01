@@ -179,8 +179,23 @@ its own `composedPlan` reaches 226 KB, `plan` 128 KB and `layoutReading`
 iOS Release build in the loop. Lower the stack test's budget as they
 shrink (record 0100).
 
-5. **The wash, and its solve in the survey.** Then re-count the golden deck's
-   frames that still need cover, and decide loosenings 9 and 10 from that.
+5. **The wash, and its solve in the survey** (core: record 0111, amending
+   0072 and 0078). Then re-count the golden deck's frames that still need
+   cover, and decide loosenings 9 and 10 from that.
+   - `wash`, 0 to 1, on the picture behind: the deck theme's ground mixed
+     in sRGB over the whole picture, after its tint and under any cover.
+     Lenient, read only on a background image (`drawnWash`); both
+     validators warn of one Lamp can't use (`washIssue`).
+   - Drawn once, in the canvas's `washed(_:)` inside `focusedFill`, one
+     compositing group; judged once, the cached reading's cells washed in
+     `LampPresentationAssetImageCache.backdrop`, the treatment key carrying
+     the wash.
+   - A ranged video under a wash keeps its range, bounded below by
+     washed black plus the least channel slope (chord or slope at black)
+     times the range's bottom, and above by its top washed toward the
+     ground's lightest channel's grey, capped at white washed.
+   - `survey_backdrop` solves the least wash by halving over renders;
+     Studio has a Wash slider beside Tint and a Least button.
 6. **`render_design`** (Mac only, no format change). Its first commit is the
    G1 to G3 measurements.
 7. **Kit v1:** the tokens, the nine templates, and "Vespers Candlelight" as

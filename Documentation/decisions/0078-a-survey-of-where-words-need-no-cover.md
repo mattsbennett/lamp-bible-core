@@ -5,7 +5,9 @@ and `inkPairs`, `LampPresentationSlideCanvas.survey()`, held by
 `LampPresentationBackdropSurveyTests`,
 `LampPresentationBackdropSurveyCanvasTests` and
 `LampSlideSurfaceAgreementTests`; `lamp-bible-macos`: `survey_backdrop`,
-`LampDeckTools.surveyBackdrop`, held by `DeckToolTests`).
+`LampDeckTools.surveyBackdrop`, held by `DeckToolTests`). Amended
+2026-12-01, record 0111: the survey solves the least wash (**What
+follows**, "The least wash").
 
 ## Context
 
@@ -81,6 +83,35 @@ words need no cover, from the renderer's own measure.**
   least half a thousandth more (`clearance`), so a frame placed at it keeps
   the hold: 38 of 900 rows had printed as 0.042, short of 0.0422 by more
   than a frame's tolerance (Codex's first round on it).
+- **The least wash** (amended 2026-12-01, record 0111). The survey reads a
+  washed picture as the canvas does, and reports `wash`: `now`, the slide's
+  wash; `least`, the least wash, in hundredths, at which every `auto` frame
+  without a floor draws no cover in its asked ink or the theme's
+  foreground, not in the ink Lamp flips to (on a slide its layout draws,
+  its words likewise); and `stillCovered`, each frame still drawing a cover
+  at that wash, a shade, a plate or a floor among them, which no wash
+  lifts. Passing need not rise with the wash, and two frames can pass
+  together in a window two hundredths wide (Codex's first and second
+  rounds), so it is judged at every hundredth: the slide is drawn once,
+  reporting what each frame's words are judged with, the core judge is
+  asked over the picture washed at each hundredth, only the cells under
+  the words washed, and the least that passes is drawn again to confirm,
+  with three more tries before none. A drawing that couldn't judge the
+  words, the first or a confirmation, makes the answer `unreadable`
+  (Codex's third round); a slide with nothing a wash could clear passes
+  every wash without a scan. A slide its layout draws reports its words'
+  cover as `-` in `stillCovered`. A picture replaced at its place between
+  the scan and its confirmation is solved once more from the start, and
+  replaced again, `unreadable` (Codex's fourth round).
+  The report gives `windows`, each run of passing washes, flagged `narrow`
+  under 0.05, since a phone judges for itself; `result`, `found`, `none` or
+  `unreadable` (a frame a wash could clear not judged over the picture,
+  whose wash is then left alone); and `renders`. An ink a frame names that
+  Lamp can't read names nothing, so its words must be in the slide's or the
+  deck's own. The survey brings every file its slide names, since the slide
+  is drawn whole. `least` is written as null where none is found. `render_deck`'s note on a heavy
+  cover names the solve. The survey's `moving` says a washed video's range
+  as it washes (`washedGreys`).
 - A survey is coarser than the treatment: a cell with one bright speck
   needs cover in the survey where the treatment would forgive it. Outside
   `clear`, the surveyed cover is a guide to what an `auto` backing needs,

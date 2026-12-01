@@ -17,7 +17,8 @@ on readability's surface (record 0071), judges the words against the range
 of `LampSlideSurfaceAgreementTests`). Planned by Fable
 (`../SlideCompositionPlan.md`, item 6). Amended 2026-11-29, the deck
 owner's ruling: a video whose file isn't on the device is judged as the
-still it shows (**What follows**, "Judged as drawn").
+still it shows (**What follows**, "Judged as drawn"). Amended 2026-12-01,
+record 0111: a range under a wash (**What follows**, "Under a wash").
 
 ## Context
 
@@ -141,6 +142,23 @@ shows, measured, and the size of the file measured.**
   uncovered, and under a 35% green floor fell to about 3.6:1 (Codex). The range still does its work where it matters
   most: white words over a dark loop, or dark over a pale one, with
   nothing behind them.
+- **Under a wash** (amended 2026-12-01, record 0111). A wash is laid over
+  the picture, yet a range still bounds what its colours wash to, from two
+  bounds on luminance rather than on greys. The bottom: a colour at least
+  as light as the range's bottom washes to at least washed black's
+  luminance plus the least channel's slope times that bottom's luminance,
+  each channel's slope the lesser of its chord's and its slope at black
+  (`Wash.leastLuminance(atLeast:)`). The top: each channel mixed toward the
+  neutral grey of the ground's lightest channel, its washed luminance taken
+  at its least concave majorant (a line from black to its tangent point,
+  then the curve), at the range top's luminance, and never past white
+  washed toward the ground (`Wash.lightest(atMost:)`). Each of
+  the eighteen steps is then a cell from the one to the other, so a
+  narrower range still only drops steps, and at no wash the range is the
+  one judged before. Under a cover too, every grey is washed before it is
+  covered. Neither bound is the grey washed: a saturated colour washes up to
+  0.142 luminance darker than its grey toward a pale ground. Record 0111
+  says how each was found wrong first.
 - **No range for a video that is see-through.** The frames are measured on
   black with their alpha set aside, but the canvas draws a see-through video
   over the slide's ground, which shows through: a dark `.mov` with clear
