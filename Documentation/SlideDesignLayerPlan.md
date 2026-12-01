@@ -166,7 +166,7 @@ The records are numbered as each item lands, from 0096 onwards: check origin's
    - The deck tools take `path`, a deck file read from inside the
      workspace only (record 0102).
    - `render_deck`'s heavy-cover note names `survey_backdrop`.
-3. Loosenings 4 to 6.
+3. Loosenings 4 to 6 (done: core e843b9e, 05e939a, aa76500, 8bd838b; Mac c717f698, caf90a55, 803c1f57; records 0104, 0105, 0106).
 4. Loosening 7.
 
 **1b. Shrink the shared plan getters' Debug frames (`composedPlan`, `plan`,
