@@ -1083,13 +1083,15 @@ verses it has loaded, not by `readerOpens`, which stays for a tap on a link
   tables, pictures and recordings hosting the book reader's views, its
   notes numbered by `footnoteNumbers`, `crossref` drawn as scripture by
   core.
-- M3, front matter and its search: being built. Core gave it the outline
-  rules (`LampCommentaryFrontMatterContents`) and a page's stored
-  `blocksJSON` (core 41253ed, 0108), and front matter takes its own turns
-  in a search merge (core 119a2be, 0109). The Mac passes
-  `includesCommentaryFrontMatter: true`, and opens front matter in the
-  study pane.
-- M4, links: planned; it follows M3. Its first item reads the pane by
+- M3, front matter and its search: done (Mac 4f56b0de..0e7cf051, 0112).
+  Front matter opens in the commentary pane with an entry line and a bar
+  of Back, contents and previous/next, and returns to the reader on Back,
+  another commentary or a verse chosen. It reads core's outline
+  (`LampCommentaryFrontMatterContents`) and a page's stored `blocksJSON`
+  (core 41253ed, 0108), with no copy of its own; its search passes
+  `includesCommentaryFrontMatter: true`, and front matter takes its own
+  turns in the merge (core 119a2be, 0109).
+- M4, links: started. Its first item reads the pane by
   0097 (`englishChapters`, `counterparts`, `readerVerse`), and the rest
   use `resolveCommentaryLink`, `readerOpens`, `LampBlockAnchor.find` and
   the note's own chapter. Core reads the titles a translation keeps as
