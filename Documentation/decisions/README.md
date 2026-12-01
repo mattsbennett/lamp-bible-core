@@ -122,3 +122,6 @@ page to code points as core settled.
 layer pass's item 2, the second of its loosenings, on the Mac. It was written
 as 0101 while origin was taking 0101, and the Mac's commits of the item
 (48300f83 to c52ebfe0) cite that first number.
+0103 (a waiting message can steer a Codex writing chat's running turn) is
+release 2 of the owner's chat request of 2026-11-29, after 0086's full access:
+redesigned twice with the planner over eight Codex rounds and a real-Codex probe.
