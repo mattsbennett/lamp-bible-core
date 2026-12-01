@@ -67,7 +67,11 @@ resolved, the comparison records 0026 and 0102 removed elsewhere.
   and the page is told it offers no settings. Swift keeps at most 32 frames, each named by
   `^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$`, once, and with room inside the slide.
   The schema is parsed in Swift with the same bounds, and errors are capped
-  at 10 of 500 characters and notes at 20.
+  at 10 of 500 characters and notes at 20. What the page leaves on the keep
+  script's registry crosses only as Lamp's own values: a known WebGPU
+  failure code or a fixed fallback, and `webgl`, `webgpu` or both for what
+  it drew with. One drawing answers at most 512 distinct paths, and 64 KB of
+  their names, and fails past either.
 - **Each design drawing has a web view and a server of its own**, at the
   same address an animation's page has, torn down however the drawing ends:
   the page unloaded, its handlers gone, nothing more served or heard. An
@@ -169,6 +173,25 @@ Its fourth round found four more:
   text from the command line, and re-encoded from the MCP SDK's data. Both
   now take one spelling, `data:<type>;base64,<data>`, and the length limit
   applies to it, so one setting has one fingerprint either way.
+
+Its fifth round found five more, and Fable ruled on the third return of
+clipping:
+
+- Round 4's clip check measured an ancestor's rectangular padding box, so
+  it missed a rounded corner's cut, and refused panels under a body of no
+  height whose clip the root hands to the viewport. Clips are now judged
+  by a closed rule, unmeasured (0115), the root, a body the root lets reach
+  the viewport, and a square-cornered full-slide clip exempt.
+- A design page in a folder inside `Assets` had its still written there,
+  where it doesn't sync. Such a page is now refused.
+- A drawing kept every path it was asked for, misses and empty files
+  included, which the 128 MB cap didn't count. It now answers at most 512
+  paths and 64 KB of their names, and fails past either.
+- Two first calls to `render_design` at once could each make a session.
+  The one stored first is now used.
+- What an animation drew with crossed as whatever the page left on the
+  registry, a megabyte of text included. Only `webgl`, `webgpu` or both
+  cross now.
 
 ## Rejected
 

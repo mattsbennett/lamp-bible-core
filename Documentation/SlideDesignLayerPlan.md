@@ -218,8 +218,8 @@ shrink (record 0100).
      frames, and whether a 0.63 wash of the original loop looks as well in
      a room as the agents' darkened file, are for the projector test.
 6. **`render_design`** (done: Mac f41e925d, 1ff12d93, 74303caf, b1c9b052,
-   22e876af, and 31b19e2d, cf2f6021, 14607e30 and be779e99 for Codex's four
-   rounds; records 0114, 0115). Mac only, no format change.
+   22e876af, and 31b19e2d, cf2f6021, 14607e30, be779e99 and 59f9fdd1 for
+   Codex's five rounds; records 0114, 0115). Mac only, no format change.
    - `LampDesignRenderer` serves a page from `Assets` with the theme as
      tokens, reads its frames and settings schema with Lamp's script in a
      world of its own, and fingerprints its inputs; `DesignGateTests` hold
@@ -264,8 +264,11 @@ shrink (record 0100).
      within 2/255 in four themes.
    - Neither says anything of the golden deck's pages, which mark no
      frames, nor of the kit's templates, which item 7 tests.
-   - G1 is in the target tier, so item 10 re-renders without a debounce,
-     with 30 ms to spare at the slowest page, measured in Debug with `-O`.
+   - G1 is in the target tier, so item 10 plans to re-render without a
+     debounce, provisionally: G1 sums the renderer's stages, leaving out the
+     file checks before them and the web view's teardown after, and isn't a
+     whole Studio edit. Item 10 times a whole edit before the call is
+     final.
 7. **Kit v1:** the tokens, the nine templates, and "Vespers Candlelight" as
    one built-in theme. Each template is tested in each theme: frames inside
    their surfaces, and no cover needed.

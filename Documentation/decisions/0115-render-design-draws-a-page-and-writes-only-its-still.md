@@ -20,7 +20,10 @@ takes, so it never places a frame by hand again.
 **`render_design` is one of the animation tools, offered only to a session
 opened on a writing's workspace.**
 
-- **It takes** `page`, a file under the workspace's `Assets`; `settings`,
+- **It takes** `page`, a file directly in the workspace's `Assets`, since a
+  deck's pictures sync only from there and the still goes beside the page
+  (one in a folder inside `Assets` is refused before anything is read or
+  written); `settings`,
   what `window.lampSettings` holds; and a theme to draw in: exactly one of
   `deck` and `theme`. The schema says `anyOf`, since some clients refuse a
   top-level `oneOf` (0102); a call naming both, or `slide` without `deck`,
@@ -56,8 +59,8 @@ opened on a writing's workspace.**
   - `frames`, each frame's content box, with `surface`, its border box,
     each a frame core would draw, its edges rounded to four places and one
     a unit past the slide snapped onto it; a frame turned, flipped, resized
-    or cut by a clip is left out with a note, since a frame may only be
-    moved;
+    or under a clip is left out with a note, since a frame may only be
+    moved (the clip rule below);
   - `takes` beside them, since a deck's frame has no such field;
   - the page's settings schema, and `applied`, what the page was given;
   - `with`, the fingerprint of what drew it;
@@ -77,10 +80,26 @@ opened on a writing's workspace.**
   pictures from the workspace's top, and `lamp-mcp --render-deck` from the
   deck's own folder, so no one path to the still would serve both. Once the
   two agree (the plan's follow-ups), subfolder decks can be drawn for.
+- **Clips are judged by a closed rule, unmeasured.** A frame is left out,
+  with a note, under a `clip-path` other than `none`, a mask (`mask-image`
+  or `-webkit-mask-image` other than `none`) or a legacy `clip` other than
+  `auto`, on itself or any ancestor, `html` and `body` included. It is also
+  left out under an ancestor (not itself, whose own overflow cuts only what
+  it holds) whose `overflow` is other than `visible`, that contains paint
+  (`contain` with `paint`, `content` or `strict`), or whose
+  `content-visibility` is other than `visible`. Three ancestors are exempt
+  from that second list: `html`; `body`, when `html`'s overflow is
+  `visible`, since its clip then belongs to the viewport; and one with
+  square corners whose padding box covers the slide, since what it cuts is
+  off the slide, where the bounds check already refuses a frame.
+- **The boundary:** Lamp vouches for where a frame's box is, not that the
+  page painted it there. Opacity, visibility, and anything drawn over the
+  frame are left to the sampler.
 - **The helper keeps one design session** for its life, holding the compiled
   content rules and what it reads of Lamp's files; each drawing has a web
-  view of its own (0114). `--render-design` draws with a session of its
-  own.
+  view of its own (0114). Concurrent first calls share it: one made while
+  another call stored one is let go. `--render-design` draws with a session
+  of its own.
 
 ## Wrong first
 
