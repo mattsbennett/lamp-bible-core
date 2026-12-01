@@ -237,4 +237,46 @@ struct LampWebDAVPersonalArchiveAdapterTests {
         #expect(exported.first?["width"] as? Int == 1200)
         #expect(exported.first?["alt"] as? String == "Morning light")
     }
+
+    /// A file in WAL mode keeps a committed rewrite in its `-wal` until the
+    /// last connection closes and checkpoints it. Read back before that,
+    /// the file published still carried the old module IDs.
+    @Test func aFileInWALModeIsPublishedWithItsRewrite() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lamp-wal-adapter-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let sourceURL = root.appendingPathComponent("source.sqlite")
+        let queue = try DatabaseQueue(path: sourceURL.path)
+        try await queue.writeWithoutTransaction { db in
+            try db.execute(sql: "PRAGMA journal_mode = WAL")
+            try db.execute(sql: """
+                CREATE TABLE module_format (module_id TEXT NOT NULL);
+                CREATE TABLE module_meta (id TEXT NOT NULL);
+                CREATE TABLE note_entries (id TEXT NOT NULL, module_id TEXT NOT NULL);
+                INSERT INTO module_format VALUES ('personal-notes');
+                INSERT INTO module_meta VALUES ('personal-notes');
+                INSERT INTO note_entries VALUES ('n1', 'personal-notes');
+                """)
+        }
+        try queue.close()
+        let source = try Data(contentsOf: sourceURL)
+        // Bytes 18 and 19 are the file format's write and read versions: 2 is WAL.
+        #expect(source[18] == 2 && source[19] == 2)
+
+        let converted = try LampWebDAVPersonalArchiveAdapter.archive(
+            (source as NSData).compressed(using: .zlib) as Data,
+            replacingModuleIDWith: "notes", kind: .notes
+        )
+        let convertedURL = root.appendingPathComponent("converted.sqlite")
+        try ((converted as NSData).decompressed(using: .zlib) as Data).write(to: convertedURL)
+        let ids = try await DatabaseQueue(path: convertedURL.path).read { db in
+            try String.fetchAll(db, sql: """
+                SELECT module_id FROM module_format
+                UNION ALL SELECT id FROM module_meta
+                UNION ALL SELECT module_id FROM note_entries
+                """)
+        }
+        #expect(ids == ["notes", "notes", "notes"])
+    }
 }

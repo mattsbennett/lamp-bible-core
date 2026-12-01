@@ -35,8 +35,9 @@ public enum LampWebDAVPersonalArchiveAdapter {
             .appendingPathExtension("sqlite")
         try databaseData.write(to: databaseURL, options: .atomic)
         defer {
-            try? fileManager.removeItem(at: databaseURL)
-            try? fileManager.removeItem(atPath: databaseURL.path + "-journal")
+            for suffix in ["", "-journal", "-wal", "-shm"] {
+                try? fileManager.removeItem(atPath: databaseURL.path + suffix)
+            }
         }
 
         var database: OpaquePointer?
@@ -49,8 +50,33 @@ public enum LampWebDAVPersonalArchiveAdapter {
             if database != nil { sqlite3_close(database) }
             throw LampWebDAVCompatibilityError.archiveConversionFailed
         }
-        defer { sqlite3_close(database) }
+        // Closed before the file is read back, not deferred past it. A file
+        // in WAL mode keeps a committed rewrite in its `-wal` until the last
+        // connection closes and checkpoints it, so the main file read while
+        // the connection is open still holds the old IDs.
+        let rewrite = Result {
+            try rewriteModuleIDs(in: database, to: moduleID, kind: kind,
+                                 mediaRootURL: mediaRootURL, fileManager: fileManager)
+        }
+        guard sqlite3_close(database) == SQLITE_OK else {
+            throw LampWebDAVCompatibilityError.archiveConversionFailed
+        }
+        try rewrite.get()
 
+        let rewrittenData = try Data(contentsOf: databaseURL, options: .mappedIfSafe)
+        guard let compressed = try? (rewrittenData as NSData).compressed(using: .zlib) as Data else {
+            throw LampWebDAVCompatibilityError.archiveConversionFailed
+        }
+        return compressed
+    }
+
+    private static func rewriteModuleIDs(
+        in database: OpaquePointer,
+        to moduleID: String,
+        kind: LampWebDAVPersonalArchiveKind,
+        mediaRootURL: URL?,
+        fileManager: FileManager
+    ) throws {
         guard sqlite3_exec(database, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK else {
             throw LampWebDAVCompatibilityError.archiveConversionFailed
         }
@@ -70,12 +96,6 @@ public enum LampWebDAVPersonalArchiveAdapter {
             sqlite3_exec(database, "ROLLBACK", nil, nil, nil)
             throw error
         }
-
-        let rewrittenData = try Data(contentsOf: databaseURL, options: .mappedIfSafe)
-        guard let compressed = try? (rewrittenData as NSData).compressed(using: .zlib) as Data else {
-            throw LampWebDAVCompatibilityError.archiveConversionFailed
-        }
-        return compressed
     }
 
     public static func highlightSetID(
