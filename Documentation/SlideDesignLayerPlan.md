@@ -272,7 +272,63 @@ shrink (record 0100).
      final.
 7. **Kit v1:** the tokens, the nine templates, and "Vespers Candlelight" as
    one built-in theme. Each template is tested in each theme: frames inside
-   their surfaces, and no cover needed.
+   their surfaces, and no cover needed. Fable's build plan, 2026-12-01, with
+   its claims checked against the code:
+   - **Corrections to the plan above.**
+     - "Vespers Candlelight" is core's existing `vespers` theme
+       (#241318 / #F7EEE9 / #E39B5C, the golden deck's theme id) under the
+       kit's lit ground at its defaults. The kit has no palette of its own,
+       and no new built-in theme is added.
+     - The golden type needs a frame's `type.scale`, `ink` and `rule`, not
+       only `align`, `anchor`, `size` and `takes`. A section title is 56 at
+       scale 2.5, not 140. Core's frame already has all three, so the deck
+       format doesn't change.
+     - The lit base #211117 is not the ground: the kit draws from the
+       ground token.
+     - Two grids: steps and columns at x 0.07 / 0.375 / 0.68, 0.25 wide;
+       comparison cards at 0.073 / 0.373 / 0.673, 0.254 wide, heads at
+       y 0.256, bodies at 0.375.
+   - **Where it lives.** `Resources/AnimationRuntime/kit/` beside `three/`,
+     with a `MANIFEST.json` of the same shape, which the package and both
+     Xcode copy phases already ship. Design pages only: `/lamp/kit/…` is
+     answered before `Assets`, and each kit file served is fingerprinted by
+     its bytes' hash.
+   - **Its surface.** Classes and scripts, never custom elements, since a
+     shadow root would hide frames from Lamp's reader.
+     - `kit.css`: `.lamp-slide`, the exempt full-slide wrapper; derived
+       colours by `color-mix`; and the card, band, grid, table, steps,
+       timeline, rule and quote-mark classes.
+     - `kit.js`: `window.lampKit`, with `color`, `ground`, `tone`, `frame`
+       and `template`.
+     - One `templates/<name>.js` per template, holding its schema, markup
+       and geometry.
+   - **Frames say more** (amends 0115): `data-lamp-frame-scale` (1–3.5),
+     `-ink` (`foreground`, `accent` or a highlight's name, never hex) and
+     `-rule`, carried into `use.composition`.
+   - **The nine templates:** `section`, `statement`, `number`, `word-study`,
+     `quote`, `cards`, `table`, `steps` and `timeline`, with the golden
+     deck's frame names. Each also takes `ground` (lit or flat), `glow` and
+     `grain`.
+   - **Lit ground and tone are canvas**, with grain from the kit's own seed,
+     drawn at the slide's pixels. Shade moves away from the ink, by rule,
+     never per theme.
+   - **Custom backgrounds:** an agent's canvas page takes colours from
+     `lampKit.color` and places frames with `lampKit.frame` from the rect it
+     draws, so the geometry is stated once and redraws in any theme.
+   - **Commits:**
+     1. Serve the kit.
+     2. Scale, ink and rule on frames.
+     3. The structure classes, with a no-colour lint and a grey-theme test.
+     4. The lit ground and tone.
+     5. The nine templates, each in all seven built-in themes, both shapes,
+        and each count's least and most: frames as listed, inside their
+        surfaces, nothing overflowing, and no cover at no wash.
+     6. The skill and docs.
+     7. Marked done here.
+   - **Records** from 0116, one each: the kit and its manifest; a frame's
+     scale, ink and rule; the kit names no colour; canvas ground and tone;
+     Vespers Candlelight is core's Vespers; a template passes in every
+     built-in theme.
 8. **Core's `design` key:**
    - the still as the ground, with no softening;
    - the asset classes;
