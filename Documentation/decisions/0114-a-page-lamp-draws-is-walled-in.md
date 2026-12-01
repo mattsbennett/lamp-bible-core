@@ -45,14 +45,14 @@ resolved, the comparison records 0026 and 0102 removed elsewhere.
   - `default-src 'none'`;
   - scripts and styles from `lamp-scene:` and inline;
   - pictures, fonts and media from `lamp-scene:`, `data:` and `blob:`;
-  - `connect-src lamp-scene:`;
+  - `connect-src lamp-scene:`, and the page's own `data:` and `blob:`
+    addresses, which are in memory and reach no network;
   - `worker-src`, `base-uri` and `form-action` `'none'`.
 
   The content rules already block every scheme but Lamp's, `data:`,
-  `blob:` and `about:`. The policy adds what they can't: a connection to a
-  `data:` or `blob:` address, which they let through; `eval`; WebAssembly;
-  a worker, whose own script would be served with no policy; a base
-  address; a form.
+  `blob:` and `about:`. The policy adds what they can't: `eval`;
+  WebAssembly; a worker, whose own script would be served with no policy;
+  a base address; a form.
 - **No peer connections.** A script of Lamp's run at the start of every
   document, in the page's world and every frame, takes away
   `RTCPeerConnection`, `webkitRTCPeerConnection`, `RTCDataChannel`,
@@ -84,9 +84,12 @@ resolved, the comparison records 0026 and 0102 removed elsewhere.
   agent's already.
 - **WebKit.** A flaw past both the content rules and the policy is past the
   wall.
-- **Anything that loads nothing**, such as timing, or a page that spins:
-  Lamp's ceilings (`readyTimeout`, `frameTimeout`) bound the drawing in the
-  app, and a test chooses none.
+- **Anything that loads nothing**, such as timing, or a page that spins.
+  Lamp's ceilings, `readyTimeout` and `frameTimeout`, bound each step of a
+  drawing (its load, its fonts, its pictures, its readiness, its draw, its
+  reads and its snapshot), not the drawing as a whole, and reading and
+  hashing the page's files is outside them. So nothing bounds how long a page
+  drawn again in Studio takes all told; a test chooses no ceiling at all.
 - **An animation drawn without a workspace**, by a caller other than
   `render_animation`, has its folder opened by its path, links above it
   followed.
@@ -127,7 +130,26 @@ a page made `!important` outranked Lamp's rule against it, so Lamp cancels
 each CSS animation and transition before it reads the frames; and a timer or
 a script's animation could move the frames between the read and the
 snapshot, so Lamp reads them again after the snapshot and refuses a page
-whose frames moved.
+whose frames differ between the two reads. That catches a difference
+between the reads, not every motion during the capture: a frame that moves
+and comes back before the second read passes.
+
+Codex's third round found three more:
+
+- The policy refused connections to the page's own `data:` and `blob:`
+  addresses, the first version listing them as something it added. Nothing
+  in the wall needs them refused, since they are in memory and reach no
+  network, and three's GLTFLoader reads a model's embedded buffers and
+  pictures through them, so a model with them embedded lost its texture or
+  failed. They are now allowed; scripts and workers are as they were.
+- A file the page asked for twice in one drawing was read twice, so one
+  rewritten between the requests was drawn in both versions and
+  fingerprinted as the second. Each path is now answered once a drawing, a
+  refusal included, and every later request gets that answer; the page's
+  files a drawing holds are capped at 128 MB.
+- Lamp's three.js was fingerprinted by its manifest's hash, never by the
+  bytes read. Each file is now read once a session, its bytes hashed and
+  checked against the manifest, and a file that differs is refused.
 
 ## Rejected
 

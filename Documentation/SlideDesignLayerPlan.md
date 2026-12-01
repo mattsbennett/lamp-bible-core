@@ -218,7 +218,7 @@ shrink (record 0100).
      frames, and whether a 0.63 wash of the original loop looks as well in
      a room as the agents' darkened file, are for the projector test.
 6. **`render_design`** (done: Mac cb6af63f, b49ed645, 5ad418ca, 644cc09d,
-   42374c08, 08397628 for Codex's first round and 52512d4b for its second;
+   42374c08, and 08397628, 52512d4b and a3de6ced for Codex's three rounds;
    records 0114, 0115). Mac only, no format change.
    - `LampDesignRenderer` serves a page from `Assets` with the theme as
      tokens, reads its frames and settings schema with Lamp's script in a
@@ -232,8 +232,9 @@ shrink (record 0100).
      into the next: its address and history grew, timers outlived their
      drawing, and late errors landed on the next. CSS motion a page keeps
      past Lamp's rule is cancelled before the frames are read, and the
-     frames are read again after the snapshot, so a page still moving is
-     refused. A frame may be moved but never turned, flipped or resized, and
+     frames are read again after the snapshot, so a page whose frames
+     differ between the two reads is refused; a motion during the capture
+     that is undone before the second read passes. A frame may be moved but never turned, flipped or resized, and
      is kept only where core would draw it.
    - `render_design`, a workspace session's tool, and `lamp-mcp
      --render-design`, through one function, draw a page in a deck's
@@ -251,13 +252,16 @@ shrink (record 0100).
      to sRGB (12 ms); making the web view costs 2.6 ms. Measured first
      with one web view kept between drawings, the slowest p90 was 145 ms,
      and warm draws were no faster than cold ones.
-   - G2 and G3 pass on the three fixtures (cards, a banded table, a lit
-     ground), in two themes and both aspects: words in every reported
-     frame lie on its surface and none overflows, though only the table's
-     surfaces are checked against its drawn pixels. Five draws, fresh and
-     kept, agree to 1/255 a cell, and a flat ground is within 2/255. The
-     golden deck's pages mark no frames, so G2 says nothing of them, nor of
-     the kit's templates, which item 7 tests.
+   - G2 passes on the three fixtures (cards, a banded table, a lit ground),
+     each in two themes and both aspects: words in every reported frame lie
+     on its surface and none overflows. Only the table is checked against
+     its drawn pixels, and only at its header band.
+   - G3 passes: the fingerprint changes with each input and with each file
+     served; five draws of each fixture, fresh and kept, agree to 1/255 a
+     cell, in the Vespers theme at widescreen only; and a flat ground is
+     within 2/255 in four themes.
+   - Neither says anything of the golden deck's pages, which mark no
+     frames, nor of the kit's templates, which item 7 tests.
    - G1 is in the target tier, so item 10 re-renders without a debounce,
      with 30 ms to spare at the slowest page, measured in Debug with `-O`.
 7. **Kit v1:** the tokens, the nine templates, and "Vespers Candlelight" as

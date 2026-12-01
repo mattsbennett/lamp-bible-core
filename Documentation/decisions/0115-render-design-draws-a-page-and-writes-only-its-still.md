@@ -38,8 +38,17 @@ opened on a writing's workspace.**
   and the same encoded picture give the same name, and the same inputs need
   not, since a font the page names but one Mac lacks draws another picture
   under the same tokens. The page's folder is held open from the start, and
-  the still written only while the page's path still names it. It never
-  writes the deck, so the deck tools stay read-only.
+  the still is written into it once a check has found the page's path still
+  naming it. That check is made before the write, not through it: a folder
+  moved while the still is being put there can leave it in the folder held,
+  at a path no longer its own. It never writes the deck, so the deck tools
+  stay read-only.
+- **A WebGPU frame Lamp couldn't keep** for its still refuses the drawing, in
+  Lamp's own words. Lamp's keep script records the failure's code on its
+  registry in the page's world, and Lamp reads the code back after the last
+  draw and after the snapshot: only the code crosses, and the page has no
+  handler to post to. A page can set or clear that code itself, which
+  changes only whether its own still is written.
 - **It returns:**
   - the still and its size;
   - `frames`, each frame's content box, with `surface`, its border box,
