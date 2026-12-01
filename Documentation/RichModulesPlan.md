@@ -1091,12 +1091,14 @@ verses it has loaded, not by `readerOpens`, which stays for a tap on a link
   (core 41253ed, 0108), with no copy of its own; its search passes
   `includesCommentaryFrontMatter: true`, and front matter takes its own
   turns in the merge (core 119a2be, 0109).
-- M4, links: started. Its first item reads the pane by
-  0097 (`englishChapters`, `counterparts`, `readerVerse`), and the rest
-  use `resolveCommentaryLink`, `readerOpens`, `LampBlockAnchor.find` and
-  the note's own chapter. Core reads the titles a translation keeps as
-  verses for their `holds` (`LampLibrary.titleVerses(moduleID:)`), so
-  the Mac needn't work out which verse 0 core will ask about.
+- M4, links: done (Mac 3219685d..c3925562, 0113). The pane reads by
+  0097 (`englishChapters`, `counterparts`, `readerVerse` with `holds` from
+  `LampLibrary.titleVerses(moduleID:)`, core dcf3aa19). Links resolve
+  through `resolveCommentaryLink` to a note, block, front matter, book
+  section or passage; the pane goes away to a note's own chapter with Back
+  and Open in Reader, and `readerOpens` places the reader. Book anchors
+  are found by `LampBlockAnchor.find`, a figure's child landing on the
+  child, and `lampbible://commentary` links open from outside.
 - Step 7's half, 7.2, landed (Mac f1e2a367..e5fb285d, record 0095). The
   Mac's pictures arrive as manifest members only, and its first copies
   are published from it.
