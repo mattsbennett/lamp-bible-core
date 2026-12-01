@@ -762,7 +762,7 @@ public enum LampPresentationDeckValidator {
         return nil
     }
 
-    static let unreadableTypeMessage = "Type is an object of heading, body and citation, and a scale; "
+    static let unreadableTypeMessage = "Type is an object of heading, body, label and citation, and a scale; "
         + "this one isn't, so it is read as if absent."
 
     /// What Lamp won't draw of a slide's own theme at `path`, on the slide's
@@ -891,13 +891,14 @@ public enum LampPresentationDeckValidator {
             }
             if !role.takesCase, style.textCase != nil || style.unreadable.contains("case") {
                 warn("\(key).case", "Body text is never set in capitals or small capitals: uppercase would "
-                    + "erase the difference between LORD and Lord. This case is read as if absent.")
+                    + "erase the difference between LORD and Lord. A subtitle or caption takes one under label. "
+                    + "This case is read as if absent.")
             } else if style.unreadable.contains("case")
                 || style.textCase.map({ LampPresentationTypeCase(rawValue: $0) == nil }) == true {
                 warn("\(key).case", "A case is none, uppercase or small-caps; this one is read as if absent.")
             }
             if !role.takesTracking, style.tracking != nil || style.unreadable.contains("tracking") {
-                warn("\(key).tracking", "Tracking is drawn on headings and citations; body text keeps its "
+                warn("\(key).tracking", "Tracking is drawn on headings, labels and citations; body text keeps its "
                     + "spacing, and this is read as if absent.")
             } else if style.unreadable.contains("tracking") {
                 warn("\(key).tracking", "Tracking is a number of em from -0.02 to 0.25; this one is read as if absent.")
@@ -906,8 +907,8 @@ public enum LampPresentationDeckValidator {
                     + "\(Self.formattedNumber(style.drawnTracking(as: role) ?? 0)).")
             }
             if !role.takesLeading, style.leading != nil || style.unreadable.contains("leading") {
-                warn("\(key).leading", "Leading is set on body text; a \(key) keeps Lamp's, and this is read "
-                    + "as if absent.")
+                warn("\(key).leading", "Leading is set on body text and labels; a \(key) keeps Lamp's, and this "
+                    + "is read as if absent.")
             } else if style.unreadable.contains("leading") {
                 warn("\(key).leading", "Leading is a fraction of the size from 0 to 0.5; this one is read as if absent.")
             } else if let leading = style.leading, !LampPresentationResolvedType.leadings.contains(leading) {
@@ -915,11 +916,13 @@ public enum LampPresentationDeckValidator {
                     + "\(Self.formattedNumber(style.drawnLeading(as: role) ?? 0)).")
             }
         }
+        let scales = LampPresentationResolvedType.scales
+        let scaleRange = "from \(Self.formattedNumber(scales.lowerBound)) to \(Self.formattedNumber(scales.upperBound))"
         if type.unreadable.contains("scale") {
-            warn("scale", "A heading's scale is a number from 1 to 2.5; this one is read as if absent.")
-        } else if let scale = type.scale, !LampPresentationResolvedType.scales.contains(scale) {
-            let clamped = min(max(scale, LampPresentationResolvedType.scales.lowerBound), LampPresentationResolvedType.scales.upperBound)
-            warn("scale", "A heading's scale, its size over the frame's prose, runs from 1 to 2.5; this is set at "
+            warn("scale", "A heading's scale is a number \(scaleRange); this one is read as if absent.")
+        } else if let scale = type.scale, !scales.contains(scale) {
+            let clamped = min(max(scale, scales.lowerBound), scales.upperBound)
+            warn("scale", "A heading's scale, its size over the frame's prose, runs \(scaleRange); this is set at "
                 + "\(Self.formattedNumber(clamped)).")
         }
         return issues

@@ -1,9 +1,10 @@
 import Foundation
 
 /// How a deck sets its words, by role: a heading's weight, case and letter
-/// spacing, the body's weight and line spacing, a citation's weight, case and
-/// letter spacing, and how much larger than its prose a frame sets its title
-/// (record 0066).
+/// spacing, the body's weight and line spacing, a label's weight, case,
+/// letter spacing and line spacing, a citation's weight, case and letter
+/// spacing, and how much larger than its prose a frame sets its title
+/// (records 0066 and 0104).
 ///
 /// Carried by the deck's theme, a slide's own theme and a composed slide's
 /// frame, each partial: a value a layer doesn't give, or gives as something
@@ -17,13 +18,16 @@ import Foundation
 public struct LampPresentationTypeTokens: Codable, Equatable, Sendable {
     /// Titles, and a column's heading.
     public var heading: LampPresentationTypeStyle?
-    /// Every other passage: body, scripture, quotation, subtitle and caption.
+    /// Every passage: body, scripture and quotation.
     public var body: LampPresentationTypeStyle?
+    /// Subtitles and captions: a column's or a frame's label, a word slide's
+    /// transliteration, a credit. What it doesn't give is the body's.
+    public var label: LampPresentationTypeStyle?
     /// Citations.
     public var citation: LampPresentationTypeStyle?
     /// A frame's title size over its prose size; frames only.
     public var scale: Double?
-    /// Of `heading`, `body`, `citation` and `scale`, those given as something
+    /// Of `heading`, `body`, `label`, `citation` and `scale`, those given as something
     /// Lamp can't read: drawn as if absent, and kept only so the validator
     /// can say so. Never written back.
     public var unreadable: Set<String> = []
@@ -31,17 +35,19 @@ public struct LampPresentationTypeTokens: Codable, Equatable, Sendable {
     public init(
         heading: LampPresentationTypeStyle? = nil,
         body: LampPresentationTypeStyle? = nil,
+        label: LampPresentationTypeStyle? = nil,
         citation: LampPresentationTypeStyle? = nil,
         scale: Double? = nil
     ) {
         self.heading = heading
         self.body = body
+        self.label = label
         self.citation = citation
         self.scale = scale
     }
 
     private enum CodingKeys: String, CodingKey {
-        case heading, body, citation, scale
+        case heading, body, label, citation, scale
     }
 
     /// Throws only where the value isn't an object at all, which whoever
@@ -57,6 +63,7 @@ public struct LampPresentationTypeTokens: Codable, Equatable, Sendable {
         }
         heading = style(.heading)
         body = style(.body)
+        label = style(.label)
         citation = style(.citation)
         scale = LampPresentationLenientField.number(container, .scale, unreadable: &unreadable)
         self.unreadable = unreadable
@@ -66,6 +73,7 @@ public struct LampPresentationTypeTokens: Codable, Equatable, Sendable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encodeIfPresent(heading, forKey: .heading)
         try container.encodeIfPresent(body, forKey: .body)
+        try container.encodeIfPresent(label, forKey: .label)
         try container.encodeIfPresent(citation, forKey: .citation)
         try container.encodeIfPresent(scale, forKey: .scale)
     }
@@ -75,6 +83,7 @@ public struct LampPresentationTypeTokens: Codable, Equatable, Sendable {
             switch role {
             case .heading: heading
             case .body: body
+            case .label: label
             case .citation: citation
             }
         }
@@ -82,6 +91,7 @@ public struct LampPresentationTypeTokens: Codable, Equatable, Sendable {
             switch role {
             case .heading: heading = newValue
             case .body: body = newValue
+            case .label: label = newValue
             case .citation: citation = newValue
             }
         }
@@ -116,12 +126,14 @@ public struct LampPresentationTypeStyle: Codable, Equatable, Sendable {
     /// `regular`, `medium`, `semibold`, `bold` or `heavy`; a passage or
     /// citation goes no heavier than `semibold`.
     public var weight: String?
-    /// `none`, `uppercase` or `small-caps`, on headings and citations only.
-    /// Written `case` in the deck.
+    /// `none`, `uppercase` or `small-caps`, on headings, labels and
+    /// citations only. Written `case` in the deck.
     public var textCase: String?
-    /// Letter spacing in em, from −0.02 to 0.25; headings and citations.
+    /// Letter spacing in em, from −0.02 to 0.25; headings, labels and
+    /// citations.
     public var tracking: Double?
-    /// Line spacing as a fraction of the size, from 0 to 0.5; body only.
+    /// Line spacing as a fraction of the size, from 0 to 0.5; body and
+    /// labels.
     public var leading: Double?
     /// Of these, those given as something other than a word or a number.
     /// Never written back.
@@ -188,31 +200,39 @@ public struct LampPresentationTypeStyle: Codable, Equatable, Sendable {
 public enum LampPresentationTypeRole: String, CaseIterable, Sendable {
     case heading
     case body
+    /// Subtitles and captions (record 0104): set as the body is where the
+    /// type gives a label nothing of its own, and alone among the words
+    /// around a passage able to take a case and spacing.
+    case label
     case citation
 
-    /// The weights this role may be set in. A passage and a citation go no
-    /// heavier than semibold, so their emphasis, drawn bold, is always
-    /// heavier than the words around it and never rests on colour alone.
+    /// The weights this role may be set in. A passage, a label and a
+    /// citation go no heavier than semibold, so their emphasis, drawn bold,
+    /// is always heavier than the words around it and never rests on colour
+    /// alone.
     public var weights: [LampPresentationTypeWeight] {
         switch self {
         case .heading: LampPresentationTypeWeight.allCases
-        case .body, .citation: [.regular, .medium, .semibold]
+        case .body, .label, .citation: [.regular, .medium, .semibold]
         }
     }
 
     /// Whether this role may be set in capitals or small capitals: never a
     /// passage, where uppercase would erase the difference between LORD and
-    /// Lord.
+    /// Lord. A label is the author's own words about a passage, not the
+    /// passage (record 0104).
     public var takesCase: Bool { self != .body }
     public var takesTracking: Bool { self != .body }
-    public var takesLeading: Bool { self == .body }
+    public var takesLeading: Bool { self == .body || self == .label }
 
     /// The role a block's words are set as, where the layout doesn't say: a
-    /// title is a heading, a citation a citation, and the rest passages.
+    /// title is a heading, a citation a citation, a subtitle or a caption a
+    /// label, and the rest passages.
     public init(_ kind: LampPresentationBlockKind) {
         switch kind {
         case .title: self = .heading
         case .citation: self = .citation
+        case .subtitle, .caption: self = .label
         default: self = .body
         }
     }
@@ -237,7 +257,7 @@ public enum LampPresentationTypeWeight: String, CaseIterable, Comparable, Sendab
     public func emphasis(as role: LampPresentationTypeRole) -> LampPresentationTypeWeight {
         switch role {
         case .heading: .bold
-        case .body, .citation: max(.bold, Self.allCases.first { $0 > self } ?? .heavy)
+        case .body, .label, .citation: max(.bold, Self.allCases.first { $0 > self } ?? .heavy)
         }
     }
 }
@@ -283,6 +303,7 @@ public struct LampPresentationResolvedType: Equatable, Sendable {
 
     public var heading = Style()
     public var body = Style()
+    public var label = Style()
     public var citation = Style()
     /// A frame's title size over its prose size.
     public var scale: Double = LampPresentationComposition.headingScale
@@ -293,7 +314,7 @@ public struct LampPresentationResolvedType: Equatable, Sendable {
     public static let standardLeading = 0.12
     public static let trackings: ClosedRange<Double> = -0.02...0.25
     public static let leadings: ClosedRange<Double> = 0...0.5
-    public static let scales: ClosedRange<Double> = 1...2.5
+    public static let scales: ClosedRange<Double> = 1...3.5
 
     public init() {}
 
@@ -304,13 +325,23 @@ public struct LampPresentationResolvedType: Equatable, Sendable {
 
     public init(layers: [LampPresentationTypeTokens?]) {
         let tokens = layers.reduce(LampPresentationTypeTokens()) { $0.overlaid(by: $1) }
+        // `allCases` lists the body before a label, which falls back to
+        // what the body draws.
         for role in LampPresentationTypeRole.allCases {
-            guard let written = tokens[role] else { continue }
+            // A label is set as the body is where no layer gives it its
+            // own: its weight and leading, which is all the body draws, so
+            // a body's case or tracking, never drawn, isn't drawn on a
+            // label either (record 0104).
+            let fallback = role == .label ? body : Style()
+            guard let written = tokens[role] else {
+                self[role] = fallback
+                continue
+            }
             var style = Style()
-            style.weight = written.drawnWeight(as: role)
-            style.textCase = written.drawnCase(as: role) ?? .none
-            style.tracking = written.drawnTracking(as: role) ?? 0
-            style.leading = written.drawnLeading(as: role) ?? Self.standardLeading
+            style.weight = written.drawnWeight(as: role) ?? fallback.weight
+            style.textCase = written.drawnCase(as: role) ?? fallback.textCase
+            style.tracking = written.drawnTracking(as: role) ?? fallback.tracking
+            style.leading = written.drawnLeading(as: role) ?? fallback.leading
             self[role] = style
         }
         if let scale = tokens.scale, scale.isFinite {
@@ -323,6 +354,7 @@ public struct LampPresentationResolvedType: Equatable, Sendable {
             switch role {
             case .heading: heading
             case .body: body
+            case .label: label
             case .citation: citation
             }
         }
@@ -330,6 +362,7 @@ public struct LampPresentationResolvedType: Equatable, Sendable {
             switch role {
             case .heading: heading = newValue
             case .body: body = newValue
+            case .label: label = newValue
             case .citation: citation = newValue
             }
         }

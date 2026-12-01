@@ -13,7 +13,7 @@ error	theme.accentColor	Use a six-digit hexadecimal colour such as #111827.
 error	theme.highlights	A highlight needs a name for emphasis to give.
 warning	theme.highlights.#FF0000	A highlight's name spelled as a colour is read as that colour wherever a frame names it, never as this highlight; give it a word for a name.
 error	theme.highlights.sky	Use a six-digit hexadecimal colour such as #111827.
-warning	theme.type	Type is an object of heading, body and citation, and a scale; this one isn't, so it is read as if absent.
+warning	theme.type	Type is an object of heading, body, label and citation, and a scale; this one isn't, so it is read as if absent.
 warning	speakerNotesSource	Notes can only follow a devotional or writing source, and this deck's is scripture. Its notes will stay as written.
 warning	slides	Notes follow the manuscript but no slide says where its passage begins. Give each spoken slide a notesAnchor.
 
@@ -25,12 +25,12 @@ warning	theme.highlights.dim	Highlighted words contrast with the background at o
 warning	theme.type.heading.weight	'thin' is not a weight Lamp sets; use regular, medium, semibold, bold or heavy. It is read as if absent.
 warning	theme.type.heading.case	A case is none, uppercase or small-caps; this one is read as if absent.
 warning	theme.type.heading.tracking	Tracking runs from -0.02 to 0.25 em; this is set at 0.25.
-warning	theme.type.body.case	Body text is never set in capitals or small capitals: uppercase would erase the difference between LORD and Lord. This case is read as if absent.
-warning	theme.type.body.tracking	Tracking is drawn on headings and citations; body text keeps its spacing, and this is read as if absent.
+warning	theme.type.body.case	Body text is never set in capitals or small capitals: uppercase would erase the difference between LORD and Lord. A subtitle or caption takes one under label. This case is read as if absent.
+warning	theme.type.body.tracking	Tracking is drawn on headings, labels and citations; body text keeps its spacing, and this is read as if absent.
 warning	theme.type.body.leading	Leading runs from 0 to 0.5 of the size; this is set at 0.5.
 warning	theme.type.citation.weight	'black' is not a weight Lamp sets; use regular, medium or semibold. It is read as if absent.
-warning	theme.type.citation.leading	Leading is set on body text; a citation keeps Lamp's, and this is read as if absent.
-warning	theme.type.scale	A heading's scale, its size over the frame's prose, runs from 1 to 2.5; this is set at 2.5.
+warning	theme.type.citation.leading	Leading is set on body text and labels; a citation keeps Lamp's, and this is read as if absent.
+warning	theme.type.scale	A heading's scale, its size over the frame's prose, runs from 1 to 3.5; this is set at 3.5.
 warning	speakerNotesSource	Notes follow the manuscript but this deck is linked to no writing.
 error	slides	Slide ID 'dup' is duplicated.
 error	slides[0].id	A slide ID is required.
@@ -71,7 +71,7 @@ warning	slides[9].theme.typeface	A typeface names a font family or system style;
 warning	slides[9].theme.highlights	A highlight needs a name for emphasis to give; this one is left out.
 warning	slides[9].theme.highlights.#0000FF	Highlighted words contrast with this slide's background at only 1.9:1; aim for 3.0:1 or more.
 warning	slides[9].theme.highlights.#0000FF	A highlight's name spelled as a colour is read as that colour wherever a frame names it, never as this highlight; give it a word for a name.
-warning	slides[9].theme.type.scale	A heading's scale, its size over the frame's prose, runs from 1 to 2.5; this is set at 1.
+warning	slides[9].theme.type.scale	A heading's scale, its size over the frame's prose, runs from 1 to 3.5; this is set at 1.
 warning	slides[10].theme	A slide's theme is an object of colours, typefaces, highlights and type; this one isn't, so the slide takes the deck's.
 warning	slides[10].reveal	An image slide arrives whole. Reveal brings in passages, list items and columns.
 warning	slides[10].revealsEmphasis	No words on this slide are emphasised, or only a zoomed timeline's, which are lit throughout, so there is nothing to light up.

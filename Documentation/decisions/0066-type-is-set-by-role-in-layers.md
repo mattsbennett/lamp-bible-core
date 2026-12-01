@@ -1,6 +1,9 @@
 # 0066. Type is set by role, in layers
 
-Status: Accepted, 2026-11-28. Built (core: `LampPresentationTypeTokens`,
+Status: Accepted, 2026-11-28; its roles, its `case` and `tracking` bullet
+and its `scale` range are superseded in part by 0104, under which subtitles
+and captions are labels that take a case and tracking, and `scale` runs to
+3.5. Built (core: `LampPresentationTypeTokens`,
 `LampPresentationResolvedType`, the canvas's `LampTypeSetting`, the text
 measure's weight, tracking and small capitals, the frame width measure, the
 validator's `typeIssues`, held by `LampPresentationTypeTests` and

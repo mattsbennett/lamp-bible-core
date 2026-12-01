@@ -125,6 +125,8 @@ as 0101 while origin was taking 0101, and the Mac's commits of the item
 0103 (a waiting message can steer a Codex writing chat's running turn) is
 release 2 of the owner's chat request of 2026-11-29, after 0086's full access:
 redesigned twice with the planner over eight Codex rounds and a real-Codex probe.
+0104 (subtitles and captions are set as labels, and a frame's title up to 3.5
+times its prose) is the slide design layer pass's loosening 4, in its item 3.
 0107 (the Mac reader keeps right-to-left footnote markers in order by a figure
 space) closes 0098's second edge and amends its numbering clause, after the
 isolates (iOS 633126a's rule) leaked on three Mac paths.

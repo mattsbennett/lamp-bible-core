@@ -156,9 +156,9 @@ struct LampSlideTypeRenderTests {
             let blocks = slide.blocks.flatMap { block -> [LampTypeSetting] in
                 places.compactMap { place, weight in
                     let role = LampPresentationTypeRole(block.kind)
-                    // A passage is set regular, a citation medium, a heading
-                    // at its place's weight.
-                    if case .kind = place, role == .body, weight != .regular { return nil }
+                    // A passage or a label is set regular, a citation
+                    // medium, a heading at its place's weight.
+                    if case .kind = place, role == .body || role == .label, weight != .regular { return nil }
                     if case .kind = place, role == .citation, weight != .medium { return nil }
                     return LampTypeSetting(block, weight: weight, as: place, in: canvas.type)
                 }
@@ -256,6 +256,7 @@ struct LampSlideTypeRenderTests {
         let everything = LampPresentationTypeTokens(
             heading: .init(textCase: "uppercase", tracking: 0.2),
             body: .init(textCase: "uppercase", tracking: 0.2),
+            label: .init(textCase: "uppercase", tracking: 0.2, leading: 0.4),
             citation: .init(textCase: "small-caps", tracking: 0.2)
         )
         for kind in [LampPresentationBlockKind.scripture, .quotation, .body] {
@@ -361,11 +362,64 @@ struct LampSlideTypeRenderTests {
         #expect(theirs.textCase == .uppercase && theirs.tracking == 0.1)
     }
 
+    /// A subtitle and a caption are labels (record 0104): set in the label's
+    /// case and spacing, laid out and in a frame, by the theme, a slide's
+    /// theme or the frame; drawn wider for it; and in a frame measured as
+    /// drawn, so a frame as wide as the measure says holds a tracked label
+    /// on one line at its own size, and a little narrower steps it down.
+    @Test(arguments: ["uppercase", "small-caps"])
+    func aLabelTakesTheLabelsCaseAndSpacingAndIsMeasuredAsDrawn(textCase: String) throws {
+        let label = LampPresentationTypeTokens(label: .init(textCase: textCase, tracking: 0.2))
+        for kind in [LampPresentationBlockKind.subtitle, .caption] {
+            let block = LampPresentationBlock(kind: kind, text: "Wilderness", frame: "f")
+            let laidOut = LampPresentationSlide(layout: .title, blocks: [.init(kind: .title, text: "Heading"), block])
+            let set = setting(block, on: laidOut, theme: Self.typed(label))
+            #expect(set.textCase.rawValue == textCase && set.tracking == 0.2, "\(kind)")
+            var themed = laidOut
+            themed.theme = .init(type: label)
+            #expect(setting(block, on: themed) == set, "\(kind)")
+            let framed = LampPresentationSlide(layout: .title, blocks: [block], composition: .init(frames: [
+                .init(name: "f", x: 0.1, y: 0.1, width: 0.6, height: 0.5, type: label),
+            ]))
+            #expect(setting(block, on: framed).textCase.rawValue == textCase, "\(kind)")
+            #expect(setting(block, on: framed).tracking == 0.2, "\(kind)")
+        }
+        // Drawn so: a title slide's subtitle runs wider in the label's case
+        // and spacing.
+        let subtitled = LampPresentationSlide(layout: .title, blocks: [
+            .init(kind: .title, text: "Hi"), .init(kind: .subtitle, text: "Wilderness wanderings"),
+        ])
+        #expect(inkWidth(try pixels(subtitled, theme: Self.typed(label))) > inkWidth(try pixels(subtitled)) + 20)
+
+        let block = LampPresentationBlock(kind: .subtitle, text: "Wilderness", frame: "f")
+        func frame(width: Double) -> LampPresentationFrame {
+            // Room for one line of the label at the frame's size, not two.
+            .init(name: "f", x: 0.05, y: 0.1, width: width, height: 0.09, size: 48, type: label)
+        }
+        let placed = LampPresentationComposedPlan.Placed(frame: frame(width: 0.5), blocks: [block])
+        let measured = LampPresentationSlideCanvas.widestWord(of: placed, at: 48, theme: .lampDark)
+        let plain = LampPresentationSlideCanvas.widestWord(
+            of: .init(frame: .init(name: "f", x: 0, y: 0, width: 0.5, height: 0.09), blocks: [block]), at: 48, theme: .lampDark
+        )
+        #expect(measured > plain * 1.1)
+        func fit(width: Double) throws -> LampPresentationFrameFit? {
+            var fits: [LampPresentationFrameFit] = []
+            let slide = LampPresentationSlide(layout: .title, blocks: [block], composition: .init(frames: [frame(width: width)]))
+            _ = try pixels(slide, reportsFrames: { fits = $0 })
+            return fits.first
+        }
+        let exact = try #require(try fit(width: (measured + 1) / 1_600))
+        #expect(exact.size == 48 && !exact.overflows)
+        let narrow = try #require(try fit(width: (measured - 2) / 1_600))
+        #expect(narrow.size < 48 && !narrow.overflows)
+    }
+
     /// The heading scale sets a frame's title, and no layout's: no block a
     /// layout sets changes, and a frame's title is set and measured larger,
-    /// which its fit reports.
+    /// up to 3.5 times its prose (record 0104), which its fit reports and
+    /// its drawing shows.
     @Test func theScaleSetsAFramesTitleAndNoLayouts() throws {
-        let scaled = Self.typed(.init(scale: 2.5))
+        let scaled = Self.typed(.init(scale: 3.5))
         for slide in Self.layoutSlides where slide.composition == nil {
             for block in slide.blocks {
                 for weight in [Font.Weight.regular, .medium, .bold, .heavy] {
@@ -376,22 +430,35 @@ struct LampSlideTypeRenderTests {
         let block = LampPresentationBlock(kind: .title, text: "Grace", frame: "f")
         let frame = LampPresentationFrame(name: "f", x: 0.1, y: 0.1, width: 0.8, height: 0.8, size: 40)
         let placed = LampPresentationComposedPlan.Placed(frame: frame, blocks: [block])
-        #expect(LampPresentationSlideCanvas.type(of: placed, theme: scaled).scale == 2.5)
-        #expect(LampPresentationSlideCanvas.roleSize(of: .title, at: 40, scale: 2.5) == 100)
+        #expect(LampPresentationSlideCanvas.type(of: placed, theme: scaled).scale == 3.5)
+        #expect(LampPresentationSlideCanvas.type(of: placed, theme: Self.typed(.init(scale: 9))).scale == 3.5)
+        #expect(LampPresentationSlideCanvas.roleSize(of: .title, at: 40, scale: 3.5) == 140)
         let wide = LampPresentationSlideCanvas.widestWord(of: placed, at: 40, theme: scaled)
         let standard = LampPresentationSlideCanvas.widestWord(of: placed, at: 40, theme: .lampDark)
-        #expect(wide > standard * 1.4)
+        #expect(wide > standard * 1.9)
         // A frame just wide enough for the title at 1.6 times fits it at its
-        // own size; at 2.5 times, the same frame steps it down.
-        let snug = LampPresentationFrame(name: "f", x: 0.05, y: 0.1, width: (standard + 2) / 1_600, height: 0.5, size: 40)
-        func fit(_ theme: LampPresentationTheme) throws -> LampPresentationFrameFit? {
+        // own size; at 3.5 times, the same frame steps it down.
+        func fit(_ theme: LampPresentationTheme, width: Double) throws -> LampPresentationFrameFit? {
+            let snug = LampPresentationFrame(name: "f", x: 0.05, y: 0.1, width: width / 1_600, height: 0.5, size: 40)
             var fits: [LampPresentationFrameFit] = []
             let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [block], composition: .init(frames: [snug]))
             _ = try pixels(slide, theme: theme, reportsFrames: { fits = $0 })
             return fits.first
         }
-        #expect(try fit(.lampDark)?.size == 40)
-        #expect(try #require(try fit(scaled)).size < 40)
+        #expect(try fit(.lampDark, width: standard + 2)?.size == 40)
+        #expect(try #require(try fit(scaled, width: standard + 2)).size < 40)
+        // Past the old cap of 2.5: a frame just wide enough for the title at
+        // 2.5 times fits it there and steps it down at 3, which is measured
+        // as 3, not as 2.5.
+        let atOldCap = LampPresentationSlideCanvas.widestWord(of: placed, at: 40, theme: Self.typed(.init(scale: 2.5)))
+        #expect(try fit(Self.typed(.init(scale: 2.5)), width: atOldCap + 2)?.size == 40)
+        #expect(try #require(try fit(Self.typed(.init(scale: 3)), width: atOldCap + 2)).size < 40)
+        // And drawn as 3: in a roomy frame, the title's ink runs wider than
+        // at 2.5 by about the ratio of the two.
+        let roomy = LampPresentationSlide(layout: .titleAndBody, blocks: [block], composition: .init(frames: [frame]))
+        let atThree = inkWidth(try pixels(roomy, theme: Self.typed(.init(scale: 3))))
+        let atTwoAndAHalf = inkWidth(try pixels(roomy, theme: Self.typed(.init(scale: 2.5))))
+        #expect(Double(atThree) > Double(atTwoAndAHalf) * 1.12, "\(atThree) against \(atTwoAndAHalf)")
     }
 
     /// How a slide is drawn: what was said of the picture behind it and of

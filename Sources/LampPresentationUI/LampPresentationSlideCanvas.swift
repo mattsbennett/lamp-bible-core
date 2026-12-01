@@ -2196,14 +2196,15 @@ extension VerticalAlignment {
     static let lampTimelineAxis = VerticalAlignment(LampTimelineAxis.self)
 }
 
-/// How one block's words are set by the type of their role (record 0066):
-/// the weight the layout gives them unless the type gives another, their
-/// emphasis a step heavier, and a heading's or citation's case and spacing.
+/// How one block's words are set by the type of their role (records 0066 and
+/// 0104): the weight the layout gives them unless the type gives another,
+/// their emphasis a step heavier, and a heading's, label's or citation's
+/// case and spacing.
 struct LampTypeSetting: Equatable {
     /// Which role's type a block is set by.
     enum Role: Equatable {
-        /// By its kind: a title a heading, a citation a citation, the rest
-        /// passages.
+        /// By its kind: a title a heading, a citation a citation, a subtitle
+        /// or caption a label, the rest passages.
         case kind
         case role(LampPresentationTypeRole)
         /// As the layout sets it, whatever the type: a word slide's Hebrew
