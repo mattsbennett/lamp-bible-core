@@ -188,3 +188,6 @@ token, held by a lint and by a grey theme drawing grey.
 fourth commit: `lampKit`'s ground, tone, colour and frame, drawn at the
 slide's pixels from the tokens. 0123 (Vespers Candlelight is core's Vespers
 under the lit ground) records that no theme was added for it.
+0124 (a template passes in every built-in theme and both shapes) is its
+fifth commit: the nine templates, each one script after the kit's, drawn in
+all seven themes with words in every frame, judged needing no cover.
