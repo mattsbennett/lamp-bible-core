@@ -217,14 +217,19 @@ shrink (record 0100).
      washed, so loosening 9 is dropped and 10 stays a note. The five loop
      frames, and whether a 0.63 wash of the original loop looks as well in
      a room as the agents' darkened file, are for the projector test.
-6. **`render_design`** (Mac only, no format change). Its first commit is the
-   G1 to G3 measurements.
-   - Commits 1 and 2 (Mac cb6af63f, b49ed645; record 0114):
-     `LampDesignRenderer`, a session keeping one windowless web view, which
-     serves a page from `Assets` with the theme as tokens, reads its frames
-     and settings schema with Lamp's script in a world of its own, and
-     fingerprints its inputs; `DesignGateTests`; and the wall around the
-     pages it and `render_animation` draw. No MCP tool yet.
+6. **`render_design`** (done: Mac cb6af63f, b49ed645, 5ad418ca, 644cc09d,
+   42374c08, and 08397628 for Codex's first round; records 0114, 0115).
+   Mac only, no format change.
+   - `LampDesignRenderer`, a session keeping one windowless web view, serves
+     a page from `Assets` with the theme as tokens, reads its frames and
+     settings schema with Lamp's script in a world of its own, and
+     fingerprints its inputs; `DesignGateTests` hold the gates. The pages
+     it and `render_animation` draw are walled in (0114).
+   - `render_design`, a workspace session's tool, and `lamp-mcp
+     --render-design`, through one function, draw a page in a deck's
+     slide's theme, or a theme given, write only the still beside it, and
+     return the frames as a composition to paste (0115). The skill, the
+     deck format and the MCP prompt draw a slide's structure with it.
    - G1, on the owner's Mac on 2026-12-01, in Debug with `-O` (the Mac's
      tests don't build in Release): the golden deck's 51 pages and three
      fixtures at 1920 × 1080, 20 warm draws each after 3. The slowest
