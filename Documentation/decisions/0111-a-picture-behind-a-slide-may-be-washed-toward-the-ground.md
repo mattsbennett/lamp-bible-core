@@ -8,9 +8,12 @@ and `washed(_:)`, and `BackdropLook.wash`. Held by
 `LampPresentationWashTests`, `LampPresentationWashKeyTests`, the washed rows
 and wash tests of `LampSlideSurfaceAgreementTests`, the shipped-phone tests
 of `LampPresentationCompositionTests` and
-`LampPresentationFrameReadabilityTests`, and the validator's pin. The Mac's
-validator mirror, the survey's solve and Studio's control follow in
-`lamp-bible-macos`. Item 5 of the slide design layer plan
+`LampPresentationFrameReadabilityTests`, and the validator's pin.
+`lamp-bible-macos`: `validate_deck.py`'s `wash_issue` (d2d61d57, held by
+`DeckValidatorAgreementTests`), `LampWashSolve` and `survey_backdrop`'s
+`wash` (c621ddd0, held by `DeckToolTests`), `LampStudioWash` and Studio's
+Wash slider and Least button (a404494d, held by `StudioWashTests`), and
+the golden deck's re-count (4f56b0de). Item 5 of the slide design layer plan
 (`../SlideDesignLayerPlan.md`); planned by Fable, its video bounds
 corrected twice in review, and four more faults found by Codex's first
 round, three by its second and two again by its third (**Wrong first**).

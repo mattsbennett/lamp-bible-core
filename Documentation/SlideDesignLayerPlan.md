@@ -130,11 +130,11 @@ The records are numbered as each item lands, from 0096 onwards: check origin's
 7. **The CLI reads bundled translations**, keeping the agent access policy.
 8. **An opt-in `plain` check.** Deferred until item 9: it is the only guard
    for shipped iPhones until the design layer lands.
-9. **3:1 contrast for large type.** Not cheap: it weakens a guarantee. Do it
-   after the wash, only if frames still need cover, and after a projector
-   test.
+9. **3:1 contrast for large type.** Dropped after item 5's re-count: once
+   washed, no frame of the golden deck still needs cover, and the five that
+   need most wash fall short of 3:1 at half of it too.
 10. **A feathered frame clip.** Not cheap, because the hard clip holds 0071.
-    Ship only a "cover is cut" note.
+    Ship only a "cover is cut" note; item 5's re-count left it a note.
 
 ## Order
 
@@ -195,7 +195,28 @@ shrink (record 0100).
      times the range's bottom, and above by its top washed toward the
      ground's lightest channel's grey, capped at white washed.
    - `survey_backdrop` solves the least wash by halving over renders;
-     Studio has a Wash slider beside Tint and a Least button.
+     Studio has a Wash slider beside Tint and a Least button (Mac d2d61d57,
+     c621ddd0, a404494d).
+   - **The re-count** (Mac 4f56b0de, `GoldenDeckWashRecountTests`, run on
+     2026-12-01 against a copy of the library deck): of the `auto` frames
+     without a floor on slides with a picture behind, those drawing a cover
+     or Lamp's other ink.
+     - As stored: 1 (slide 50, frame `s`). At each slide's solved least: 0;
+       slide 50 asks 0.01, every other slide 0.
+     - With the original loop (`window-loop-283e7040.mp4`, measured afresh
+       at 0 to 1) in place of the darkened one on slides 1, 30, 81 and 89:
+       6 as stored: five on those four slides, and slide 50's. At the
+       solved least: 0, each of the four at 0.63, every grey's figure, as
+       the loop spans black to white.
+     - Above a wash of about 0.5, five frames (slide 1's `heading` and
+       `verse`, 30's `q`, 81's `v`, 89's `t`), each clearing alone at
+       0.63, judged at every hundredth. At a wash of 0.5 each keeps 2.98:1
+       over its frame, set by the loop's washed range: short of 3:1 too, so
+       3:1 for large type would not spare them that wash either.
+   - **Ruling on loosenings 9 and 10:** no frame is left needing cover once
+     washed, so loosening 9 is dropped and 10 stays a note. The five loop
+     frames, and whether a 0.63 wash of the original loop looks as well in
+     a room as the agents' darkened file, are for the projector test.
 6. **`render_design`** (Mac only, no format change). Its first commit is the
    G1 to G3 measurements.
 7. **Kit v1:** the tokens, the nine templates, and "Vespers Candlelight" as
