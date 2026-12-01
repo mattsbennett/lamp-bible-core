@@ -23,6 +23,9 @@ struct LampSlideSurfaceAgreementTests {
 
     enum Picture: String, CaseIterable, Sendable {
         case busy, calm, half, engraved, white
+        /// Wide stripes of a 25% grey and pure blue: a pale wash puts the
+        /// blue below the grey (Codex, round 1 on item 5).
+        case blueGrey
         /// No picture behind the slide at all.
         case none
     }
@@ -62,6 +65,13 @@ struct LampSlideSurfaceAgreementTests {
             case .white:
                 context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
                 context.fill(CGRect(x: 0, y: 0, width: 1_600, height: 900))
+            case .blueGrey:
+                for x in stride(from: 0, to: 1_600, by: 96) {
+                    context.setFillColor(CGColor(srgbRed: 64.0 / 255, green: 64.0 / 255, blue: 64.0 / 255, alpha: 1))
+                    context.fill(CGRect(x: x, y: 0, width: 48, height: 900))
+                    context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
+                    context.fill(CGRect(x: x + 48, y: 0, width: 48, height: 900))
+                }
             case .none:
                 break
             case .engraved:
@@ -143,12 +153,18 @@ struct LampSlideSurfaceAgreementTests {
         var drift = false
         /// The slide's own words' colour, on a laid-out slide (record 0065).
         var slideInk = false
+        /// The picture in the theme's duotone.
+        var duotone = false
+        /// The picture washed toward the theme's ground (record 0111).
+        var wash: Double?
+        /// Drawn in `paleTheme`, black on white, not `theme`.
+        var pale = false
 
         var description: String {
             [
                 picture.rawValue, arrangement.rawValue, backing, rule ? "rule" : "", step.map { "step \($0)" } ?? "",
                 standard ? "4:3" : "", rightToLeft ? "rtl" : "", video ? "video" : "", ranged ? "ranged" : "", drift ? "drift" : "",
-                slideInk ? "slide-ink" : "",
+                slideInk ? "slide-ink" : "", duotone ? "duotone" : "", wash.map { "wash \($0)" } ?? "", pale ? "pale" : "",
             ].filter { !$0.isEmpty }.joined(separator: " ")
         }
     }
@@ -187,6 +203,16 @@ struct LampSlideSurfaceAgreementTests {
                 Case(picture: picture, arrangement: .frame, backing: "shade", rule: true, standard: true),
                 Case(picture: picture, arrangement: .titleAndBody, standard: true),
                 Case(picture: picture, arrangement: .frame, backing: "shade", rule: true, rightToLeft: true),
+                // Washed (record 0111): a still, its duotone, a ranged
+                // video and a drift, on a frame and a layout.
+                Case(picture: picture, arrangement: .frame, backing: "auto", wash: 0.5),
+                Case(picture: picture, arrangement: .titleAndBody, wash: 0.5),
+                Case(picture: picture, arrangement: .frame, backing: "auto", duotone: true, wash: 0.5),
+                Case(picture: picture, arrangement: .titleAndBody, duotone: true, wash: 0.3),
+                Case(picture: picture, arrangement: .frame, backing: "auto", video: true, ranged: true, wash: 0.5),
+                Case(picture: picture, arrangement: .titleAndBody, video: true, ranged: true, wash: 0.3),
+                Case(picture: picture, arrangement: .frame, backing: "auto", drift: true, wash: 0.5),
+                Case(picture: picture, arrangement: .titleAndBody, drift: true, wash: 0.3),
             ]
         }
         // A frame holding a picture beside a ruled frame at each backing,
@@ -215,6 +241,12 @@ struct LampSlideSurfaceAgreementTests {
                 Case(picture: picture, arrangement: .heldChart, backing: "plate-frame", rule: true, rightToLeft: true),
             ]
         }
+        // A wash that reorders a cell's samples (Codex, round 1 on item 5).
+        cases += [
+            Case(picture: .blueGrey, arrangement: .frame, backing: "auto", wash: 0.3, pale: true),
+            Case(picture: .blueGrey, arrangement: .titleAndBody, wash: 0.3, pale: true),
+            Case(picture: .blueGrey, arrangement: .frame, backing: "auto", pale: true),
+        ]
         // No picture: a plate in a colour of its own, with a rule outside it.
         cases += [
             Case(picture: .none, arrangement: .named, backing: "named-plate", rule: true),
@@ -247,6 +279,8 @@ struct LampSlideSurfaceAgreementTests {
         // A loop whose every frame is the still: its range, measured.
         if c.ranged { picture.videoRange = pictureRanges[c.picture] }
         if c.drift { picture.motion = .drift }
+        if c.duotone { picture.tint = .duotone }
+        picture.wash = c.wash
         var body = LampPresentationBlock(id: "body", kind: .body, text: "By grace you have been saved through faith.")
         body.emphasis = [.init(text: "faith", highlight: "gold"), .init(text: "grace")]
         var blocks: [LampPresentationBlock] = (c.picture == .none ? [] : [picture]) + [
@@ -327,6 +361,12 @@ struct LampSlideSurfaceAgreementTests {
         theme.highlights = ["gold": "#D4A72C"]
         return theme
     }()
+
+    /// Black on white, where a wash lightens toward white.
+    static let paleTheme = LampPresentationTheme(
+        id: "pale", backgroundColor: "#FFFFFF", foregroundColor: "#000000", accentColor: "#B4432C",
+        highlights: ["gold": "#7A5A00"]
+    )
 
     /// The marks each case must show, at least: its title, the credit of a
     /// picture behind it, and a rule asked for.
@@ -571,11 +611,17 @@ struct LampSlideSurfaceAgreementTests {
     func whatIsDrawnUnderEachMarkIsWhatWasJudged(_ c: Case) throws {
         let slide = Self.slide(c)
         let url = c.picture == .none ? nil : try #require(Self.pictureURLs[c.picture])
-        let (pixels, marks, frames) = try Self.render(slide, picture: url, step: c.step, standard: c.standard, rightToLeft: c.rightToLeft)
+        let theme = c.pale ? Self.paleTheme : Self.theme
+        let (pixels, marks, frames) = try Self.render(
+            slide, picture: url, step: c.step, standard: c.standard, rightToLeft: c.rightToLeft, theme: theme
+        )
         let backdrop = url.flatMap {
             LampPresentationAssetImageCache.backdrop(
-                at: $0, aspectRatio: c.standard ? .standard : .widescreen,
-                look: .init(focus: nil, tint: nil, theme: Self.theme)
+                at: .still($0), aspectRatio: c.standard ? .standard : .widescreen,
+                look: .init(
+                    focus: nil, tint: c.duotone ? .duotone : nil, theme: theme,
+                    wash: c.wash.map { .init(ground: LampPresentationColor(hex: theme.backgroundColor)!, amount: $0) }
+                )
             )
         }
         let shown = marks.filter(\.isShown)
@@ -894,6 +940,298 @@ struct LampSlideSurfaceAgreementTests {
         let without = try #require(Self.render(Self.loopSlide(nil), picture: url).frames.first)
         #expect(with.text == Self.theme.foregroundColor && with.cover == 0, "\(with.text) \(with.cover)")
         #expect(without.cover > 0, "\(without.cover)")
+    }
+
+    /// A wash (record 0111) is drawn over the picture, toward the theme's
+    /// ground, and the words are judged under it: a light grey the theme's
+    /// light words need covering over reads with none once washed. Asked
+    /// unwashed, washed and unwashed again, so a reading kept without its
+    /// wash would be served to the other.
+    @Test func aWashIsDrawnOverThePictureAndJudgedUnderIt() throws {
+        let url = try Self.picture(from: 0, 0) { context, rect in
+            context.setFillColor(CGColor(srgbRed: 0.6, green: 0.6, blue: 0.6, alpha: 1))
+            context.fill(rect)
+        }
+        defer { try? FileManager.default.removeItem(at: url) }
+        func slide(wash: Double?) -> LampPresentationSlide {
+            var slide = Self.loopSlide(nil)
+            slide.blocks[0].video = nil
+            slide.blocks[0].wash = wash
+            return slide
+        }
+        let ground = try #require(LampPresentationColor(hex: Self.theme.backgroundColor))
+        for wash in [nil, 0.7, nil] {
+            let drawn = try Self.render(slide(wash: wash), picture: url)
+            let frame = try #require(drawn.frames.first)
+            // Far from the words, the picture as drawn: washed or not.
+            let corner = drawn.pixels.color(20, 20)
+            let expected = Self.grey(0.6).under(ground, opacity: wash ?? 0)
+            #expect(abs(corner.red - expected.red) <= 2 / 255 && abs(corner.blue - expected.blue) <= 2 / 255, "\(wash ?? 0): #\(corner.hex)")
+            if wash == nil {
+                #expect(frame.cover > 0 || frame.text != Self.theme.foregroundColor, "\(frame.text) \(frame.cover)")
+            } else {
+                #expect(frame.text == Self.theme.foregroundColor && frame.cover == 0, "\(frame.text) \(frame.cover)")
+            }
+        }
+    }
+
+    /// A loop from a file plays washed, so its greys are judged washed; a
+    /// clip streamed over the picture plays unwashed over the washed
+    /// poster, so its greys are judged as they are (record 0111).
+    @Test func aStreamedClipPlaysUnwashedOverItsWashedPoster() throws {
+        let url = try Self.darkLoop()
+        defer { try? FileManager.default.removeItem(at: url) }
+        var looped = Self.loopSlide(nil)
+        looped.blocks[0].wash = 0.7
+        var streamed = looped
+        streamed.blocks[0].video = nil
+        streamed.blocks[0].clip = .init(source: "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        let loop = try #require(Self.render(looped, picture: url).frames.first)
+        #expect(loop.text == Self.theme.foregroundColor && loop.cover == 0, "\(loop.text) \(loop.cover)")
+        let clip = try Self.render(streamed, picture: url)
+        let report = try #require(clip.frames.first)
+        #expect(report.cover > 0, "\(report.cover)")
+        let ground = try #require(LampPresentationColor(hex: Self.theme.backgroundColor))
+        let poster = Self.grey(0x10 / 255).under(ground, opacity: 0.7)
+        let corner = clip.pixels.color(20, 20)
+        #expect(abs(corner.green - poster.green) <= 2 / 255, "#\(corner.hex) against #\(poster.hex)")
+    }
+
+    private static func grey(_ value: Double) -> LampPresentationColor { .init(red: value, green: value, blue: value) }
+
+    /// A loop played with no still to read is judged over its ground and
+    /// the greys it may show, washed as its frames are drawn: light words
+    /// over a loop of any grey take a cover, and none once it is washed
+    /// wholly to the ground (Codex, round 1 on item 5).
+    @Test func aLoopWithNoStillIsJudgedOverWhatItMayShow() throws {
+        let loop = FileManager.default.temporaryDirectory.appendingPathComponent("lamp-surface-loop-\(UUID().uuidString).mp4")
+        try Data(repeating: 7, count: 64).write(to: loop)
+        defer { try? FileManager.default.removeItem(at: loop) }
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent("lamp-surface-none-\(UUID().uuidString).png")
+        func frame(wash: Double?) throws -> LampPresentationFrameTreatment {
+            var slide = Self.loopSlide(nil)
+            slide.blocks[0].wash = wash
+            let drawn = try Self.render(
+                slide, picture: nil,
+                locate: { $0.assetPath == "Assets/loop.mp4" ? loop : $0.isBackground ? missing : nil }
+            )
+            return try #require(drawn.frames.first)
+        }
+        let unwashed = try frame(wash: nil)
+        #expect(unwashed.cover > 0, "\(unwashed.cover)")
+        let washed = try frame(wash: 1)
+        #expect(washed.cover == 0 && washed.text == Self.theme.foregroundColor, "\(washed.text) \(washed.cover)")
+        // Where the still isn't found at all, as a tool's files are looked
+        // for, the file played stands in for it.
+        var slide = Self.loopSlide(nil)
+        slide.blocks[0].wash = nil
+        let unfound = try Self.render(slide, picture: nil, locate: { $0.assetPath == "Assets/loop.mp4" ? loop : nil })
+        #expect((try #require(unfound.frames.first)).cover > 0)
+    }
+
+    /// A loop with no still is read as its ground and what it may show,
+    /// from a source that can't be opened as a picture: a red picture
+    /// planted where the old reading named it, beside the loop, is never
+    /// read, so nothing red is softened under the words (Codex, rounds 2 and
+    /// 3 on item 5). The survey reads it so too, rather than refusing it.
+    @Test func aLoopWithNoStillIsNeverReadAsAStill() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("lamp-surface-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let loop = folder.appendingPathComponent("loop.mp4")
+        try Data(repeating: 7, count: 64).write(to: loop)
+        let red = try Self.picture(from: 0, 0) { context, rect in
+            context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+            context.fill(rect)
+        }
+        try FileManager.default.moveItem(at: red, to: loop.appendingPathExtension("lamp-posterless"))
+        var slide = Self.loopSlide(nil)
+        slide.blocks[0].assetPath = nil
+        let locate: (LampPresentationBlock) -> URL? = { $0.assetPath == "Assets/loop.mp4" ? loop : nil }
+        let drawn = try Self.render(slide, picture: nil, locate: locate)
+        let words = try #require(drawn.marks.first { $0.kind == .words })
+        let under = drawn.pixels.color(Int(words.rect.midX), Int(words.rect.midY))
+        // The ground and its cover under the words, both near neutral: no
+        // red softened in beneath them.
+        #expect(under.red - under.blue < 0.1, "#\(under.hex) under the words")
+        let deck = LampPresentationDeck(title: "D", theme: Self.theme, slides: [slide])
+        let canvas = LampPresentationSlideCanvas(slide: slide, style: .init(deck: deck), assetURL: locate)
+        guard case .posterless(let movie, _)? = canvas.backdropSource else {
+            Issue.record("\(String(describing: canvas.backdropSource))")
+            return
+        }
+        #expect(movie == loop)
+        let surveyed = try canvas.survey()
+        #expect(surveyed.tones != nil)
+    }
+
+    /// A slide whose still can't be read reports that its words weren't
+    /// judged, laid out or composed: never a list of none (Codex, round 3
+    /// on item 5).
+    @Test func aStillThatCantBeReadIsReportedUnjudged() throws {
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent("lamp-surface-none-\(UUID().uuidString).png")
+        let picture = LampPresentationBlock(kind: .image, assetPath: "Assets/p.png", altText: "P", placement: .background)
+        let slides = [
+            LampPresentationSlide(layout: .title, blocks: [picture, .init(kind: .title, text: "Grace")]),
+            Self.slide(Case(picture: .calm, arrangement: .frame, backing: "auto")),
+        ]
+        for slide in slides {
+            var judged: LampPresentationSlideJudgement?
+            let deck = LampPresentationDeck(title: "D", theme: Self.theme, slides: [slide])
+            let canvas = LampPresentationSlideCanvas(slide: slide, style: .init(deck: deck), assetURL: { $0.isBackground ? missing : nil })
+                .reportingAsks { judged = $0 }
+            let renderer = ImageRenderer(content: canvas.frame(width: 1_600, height: 900))
+            renderer.scale = 1
+            _ = renderer.cgImage
+            #expect(judged == .unreadable, "\(slide.layout): \(String(describing: judged))")
+        }
+    }
+
+    /// A still whose file is there but won't decode is no still: a loop
+    /// played over it is judged as a loop with no still, and the survey
+    /// reads it so, rather than the words being chosen for the bare ground
+    /// (Codex, round 4 on item 5).
+    @Test func aStillThatWontDecodeIsNoStill() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("lamp-surface-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let loop = folder.appendingPathComponent("loop.mp4")
+        try Data(repeating: 7, count: 64).write(to: loop)
+        let broken = folder.appendingPathComponent("still.png")
+        try Data("not a picture".utf8).write(to: broken)
+        let slide = Self.loopSlide(nil)
+        let locate: (LampPresentationBlock) -> URL? = { $0.assetPath == "Assets/loop.mp4" ? loop : $0.isBackground ? broken : nil }
+        let deck = LampPresentationDeck(title: "D", theme: Self.theme, slides: [slide])
+        var judged: LampPresentationSlideJudgement?
+        let canvas = LampPresentationSlideCanvas(slide: slide, style: .init(deck: deck), assetURL: locate)
+            .reportingAsks { judged = $0 }
+        guard case .posterless? = canvas.backdropSource else {
+            Issue.record("\(String(describing: canvas.backdropSource))")
+            return
+        }
+        let renderer = ImageRenderer(content: canvas.frame(width: 1_600, height: 900))
+        renderer.scale = 1
+        _ = renderer.cgImage
+        guard case .judged(let asks)? = judged else {
+            Issue.record("\(String(describing: judged))")
+            return
+        }
+        #expect(asks.contains { $0.ask != nil })
+        #expect(try canvas.survey().tones != nil)
+    }
+
+    /// Two sets of words either side of a sampler cell's edge, closer than
+    /// a thousandth of the slide, read different cells and are judged
+    /// apart: the one reaching over a dark column needs cover, the other
+    /// none (Codex, round 4 on item 5).
+    @Test func wordsEitherSideOfACellsEdgeAreJudgedApart() throws {
+        let url = try Self.picture(from: 0, 0) { context, _ in
+            context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: 795, height: 900))
+        }
+        defer { try? FileManager.default.removeItem(at: url) }
+        let theme = LampPresentationTheme.parchment
+        let look = LampPresentationAssetImageCache.BackdropLook(theme: theme)
+        func ask(_ x: Double) -> LampPresentationFrameAsk {
+            .init(
+                name: "f", regions: [CGRect(x: x, y: 0.3, width: 0.02, height: 0.1)], moments: 1, tones: nil,
+                asked: .init(), own: .init(), laidOut: false
+            )
+        }
+        func judged(_ x: Double) -> LampPresentationFrameJudgement? {
+            LampPresentationAssetImageCache.judgement(
+                of: ask(x), over: .still(url), aspectRatio: .widescreen, theme: theme, look: look
+            )
+        }
+        let clear = try #require(judged(0.5001))
+        let reaching = try #require(judged(0.4999))
+        #expect(clear.uncovered, "\(clear.treatment)")
+        #expect(!reaching.uncovered, "\(reaching.treatment)")
+    }
+
+    /// A loop Lamp won't play, as a `.webm`, never plays, so with its still
+    /// missing it is no picture to judge over: unreadable, not judged as a
+    /// loop with no still (Codex, round 3 on item 5).
+    @Test func aLoopLampWontPlayIsNotJudgedWithoutItsStill() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("lamp-surface-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let webm = folder.appendingPathComponent("loop.webm")
+        try Data(repeating: 7, count: 64).write(to: webm)
+        var slide = Self.loopSlide(nil)
+        slide.blocks[0].video = "Assets/loop.webm"
+        let locate: (LampPresentationBlock) -> URL? = { block in
+            block.assetPath == "Assets/loop.webm" ? webm : block.isBackground ? folder.appendingPathComponent("none.png") : nil
+        }
+        let deck = LampPresentationDeck(title: "D", theme: Self.theme, slides: [slide])
+        var judged: LampPresentationSlideJudgement?
+        let canvas = LampPresentationSlideCanvas(slide: slide, style: .init(deck: deck), assetURL: locate)
+            .reportingAsks { judged = $0 }
+        if case .posterless? = canvas.backdropSource { Issue.record("judged as a loop with no still") }
+        let renderer = ImageRenderer(content: canvas.frame(width: 1_600, height: 900))
+        renderer.scale = 1
+        _ = renderer.cgImage
+        #expect(judged == .unreadable)
+    }
+
+    /// A washed reading is made under one look at the file: read twice, a
+    /// file replaced between the reads would keep the old pixels under the
+    /// new revision (Codex, round 2 on item 5).
+    @Test func aWashedReadingLooksAtItsFileOnce() throws {
+        let url = try #require(Self.pictureURLs[.calm])
+        final class Count: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            func next() -> Int { lock.lock(); defer { lock.unlock() }; value += 1; return value }
+            var seen: Int { lock.lock(); defer { lock.unlock() }; return value }
+        }
+        let count = Count()
+        let token = UUID().uuidString
+        let look = LampPresentationAssetImageCache.BackdropLook(
+            theme: Self.theme, wash: .init(ground: LampPresentationColor(hex: Self.theme.backgroundColor)!, amount: 0.37)
+        )
+        let read = LampPresentationAssetImageCache.$readRevision.withValue({ _ in "\(token)-\(count.next())" }) {
+            LampPresentationAssetImageCache.backdrop(at: .still(url), aspectRatio: .widescreen, look: look)
+        }
+        #expect(read != nil)
+        #expect(count.seen == 1, "\(count.seen) looks")
+    }
+
+    /// The wash laid on a reading is the reading of the washed picture: a
+    /// checker of a 25% grey, pure blue and white, whose corners give cells
+    /// all three, the blue between until a pale wash puts it lowest (Codex,
+    /// round 1 on item 5). Each cell's darkest and lightest agree within
+    /// two bytes near white; a cell whose extremes are washed, not its
+    /// samples, is farther apart than that.
+    @Test func aWashedReadingIsTheReadingOfTheWashedPicture() throws {
+        func picture(washed: Bool) throws -> CGImage {
+            let context = try #require(CGContext(
+                data: nil, width: 1_600, height: 900, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+            ))
+            let colours = [CGColor(srgbRed: 64.0 / 255, green: 64.0 / 255, blue: 64.0 / 255, alpha: 1),
+                           CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1), CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)]
+            for row in 0..<(900 / 15) {
+                for column in 0..<(1_600 / 15 + 1) {
+                    context.setFillColor(colours[(row + column) % 3])
+                    context.fill(CGRect(x: column * 15, y: row * 15, width: 15, height: 15))
+                }
+            }
+            if washed {
+                context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.3))
+                context.fill(CGRect(x: 0, y: 0, width: 1_600, height: 900))
+            }
+            return try #require(context.makeImage())
+        }
+        let white = LampPresentationColor(red: 1, green: 1, blue: 1)
+        let read = try #require(LampPresentationBackdropSampler.backdrop(from: try picture(washed: false), aspectRatio: .widescreen))
+        #expect(read.samples?.rgb.count == read.cells.count * 27)
+        let washedReading = read.washed(toward: white, by: 0.3)
+        let readingWashed = try #require(LampPresentationBackdropSampler.backdrop(from: try picture(washed: true), aspectRatio: .widescreen))
+        let apart = zip(washedReading.cells, readingWashed.cells).map { washed, read in
+            max(abs(washed.darkest.luminance - read.darkest.luminance), abs(washed.lightest.luminance - read.lightest.luminance))
+        }
+        #expect((apart.max() ?? 0) < 0.02, "\(apart.max() ?? 0) apart in \(apart.filter { $0 >= 0.02 }.count) cells")
     }
 
     /// A range measured from a file of another size is not trusted: the

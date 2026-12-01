@@ -76,6 +76,9 @@ enum LampPresentationBackdropSampler {
         // The bitmap's first row in memory is the top of the picture.
         var cells: [LampPresentationBackdrop.Cell] = []
         cells.reserveCapacity(columns * rows)
+        // Every sample, cell by cell, for a wash to choose from again.
+        var samples: [UInt8] = []
+        samples.reserveCapacity(columns * rows * samplesPerCell * samplesPerCell * 3)
         for row in 0..<rows {
             for column in 0..<columns {
                 var darkest: (LampPresentationColor, Double)?
@@ -85,6 +88,7 @@ enum LampPresentationBackdropSampler {
                         let x = column * samplesPerCell + dx
                         let y = row * samplesPerCell + dy
                         let offset = y * bytesPerRow + x * 4
+                        samples.append(contentsOf: pixels[offset..<(offset + 3)])
                         let color = LampPresentationColor(
                             red: Double(pixels[offset]) / 255,
                             green: Double(pixels[offset + 1]) / 255,
@@ -98,7 +102,9 @@ enum LampPresentationBackdropSampler {
                 cells.append(.init(darkest: darkest!.0, lightest: lightest!.0))
             }
         }
-        return LampPresentationBackdrop(columns: columns, rows: rows, cells: cells)
+        var backdrop = LampPresentationBackdrop(columns: columns, rows: rows, cells: cells)
+        backdrop.samples = .init(perCell: samplesPerCell * samplesPerCell, rgb: samples)
+        return backdrop
     }
 
     /// The context the blur is drawn through.

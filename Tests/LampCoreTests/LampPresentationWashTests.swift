@@ -264,6 +264,105 @@ struct LampPresentationWashTests {
     }
 }
 
+/// A frame judged once, in core (record 0111): its treatment, and whether
+/// it is uncovered in its own ink.
+struct LampPresentationFrameJudgementTests {
+    private static let dark = LampPresentationBackdrop.uniform(.init(red: 0x10 / 255, green: 0x10 / 255, blue: 0x10 / 255))
+
+    private static func ask(own: String?, asked: String?) -> LampPresentationFrameAsk {
+        .init(
+            name: "f", regions: [CGRect(x: 0.1, y: 0.1, width: 0.4, height: 0.3)], moments: 1, tones: nil,
+            asked: .init(ink: asked), own: .init(ink: own), laidOut: false
+        )
+    }
+
+    /// A frame naming no ink, over a slide colour that doesn't read, is
+    /// drawn in the deck's foreground: its own, though the slide's colour
+    /// was turned down (Codex, round 2 on item 5).
+    @Test func theDecksForegroundIsAFramesOwnWhereItNamesNone() {
+        let judged = Self.dark.judge(Self.ask(own: nil, asked: "#7A7A7A"), theme: .lampDark)
+        #expect(judged.treatment.text == LampPresentationTheme.lampDark.foregroundColor)
+        #expect(judged.inheritedInk == "#7A7A7A" && judged.inkOverruled)
+        #expect(judged.treatment.drawnOpacity == 0 && judged.uncovered)
+    }
+
+    /// An ink the frame names must be the one drawn, uncovered: black named
+    /// over a dark picture is kept only under a pale cover, and the
+    /// foreground drawn in its place wouldn't be its own.
+    @Test func aNamedInkTurnedDownIsNotTheFramesOwn() {
+        let refused = Self.dark.judge(Self.ask(own: "#000000", asked: "#000000"), theme: .lampDark)
+        #expect(!refused.uncovered)
+        #expect(refused.treatment.drawnOpacity > 0 || refused.treatment.text != "#000000")
+        let kept = Self.dark.judge(Self.ask(own: "#F9FAFB", asked: "#F9FAFB"), theme: .lampDark)
+        #expect(kept.uncovered)
+    }
+
+    /// Covered is never uncovered, whatever the ink; and a shade, a plate or
+    /// a floor is no frame a wash can clear.
+    @Test func aCoverIsNotUncovered() {
+        let white = LampPresentationBackdrop.uniform(.init(red: 1, green: 1, blue: 1))
+        var ask = Self.ask(own: "#F9FAFB", asked: "#F9FAFB")
+        #expect(!white.judge(ask, theme: .lampDark).uncovered)
+        #expect(ask.washable)
+        ask.own?.form = .shade
+        #expect(!ask.washable)
+        ask.own = .init(floor: 0.3)
+        #expect(!ask.washable)
+    }
+}
+
+extension LampPresentationFrameJudgementTests {
+    /// A cell read without its samples keeps its two in order once washed:
+    /// a pale wash puts pure blue below a 25% grey (Codex, round 3).
+    @Test func anUnsampledCellsTwoStayInOrderWashed() {
+        let grey = LampPresentationColor(red: 64.0 / 255, green: 64.0 / 255, blue: 64.0 / 255)
+        let blue = LampPresentationColor(red: 0, green: 0, blue: 1)
+        let white = LampPresentationColor(red: 1, green: 1, blue: 1)
+        let washed = LampPresentationBackdrop(columns: 1, rows: 1, cells: [.init(darkest: grey, lightest: blue)])
+            .washed(toward: white, by: 0.3)
+        #expect(washed.cells[0].darkest == blue.under(white, opacity: 0.3))
+        #expect(washed.cells[0].lightest == grey.under(white, opacity: 0.3))
+    }
+
+    /// The scan washes only the cells under the words, and finds what
+    /// washing every cell finds; with nothing a wash could clear, every
+    /// hundredth, unjudged.
+    @Test func theScanWashesOnlyWhereTheWordsFall() {
+        var state: UInt64 = 0x0111
+        func next() -> Double {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Double(state >> 40) / Double(1 << 24)
+        }
+        for theme in [LampPresentationTheme.lampDark, .parchment, .vespers] {
+            for _ in 0..<6 {
+                let cells = (0..<(16 * 9)).map { _ -> LampPresentationBackdrop.Cell in
+                    let grey = next()
+                    let colour = LampPresentationColor(red: grey, green: next() * grey, blue: grey)
+                    return .init(darkest: colour, lightest: colour)
+                }
+                let reading = LampPresentationWashReading(
+                    picture: .init(columns: 16, rows: 9, cells: cells), ground: LampPresentationColor(hex: theme.backgroundColor)!,
+                    washesCells: true, washesGreys: true
+                )
+                let asks = (0..<2).map { index in
+                    LampPresentationFrameAsk(
+                        name: "\(index)", regions: [CGRect(x: next() * 0.6, y: next() * 0.6, width: 0.3, height: 0.2)], moments: 1,
+                        tones: nil, asked: .init(), own: .init(), laidOut: false
+                    )
+                }
+                let everyCell = (0...100).filter { hundredths in
+                    let washed = reading.backdrop(washed: Double(hundredths) / 100)
+                    return asks.allSatisfy { washed.judge($0, theme: theme).uncovered }
+                }
+                #expect(reading.passingWashes(asks, theme: theme) == everyCell)
+            }
+        }
+        let none = LampPresentationWashReading(picture: .uniform(.init(red: 1, green: 1, blue: 1)), ground: .init(red: 0, green: 0, blue: 0),
+                                               washesCells: true, washesGreys: true)
+        #expect(none.passingWashes([], theme: .lampDark) == Array(0...100))
+    }
+}
+
 /// The block's `wash` key (record 0111): read leniently, only on the
 /// picture behind the slide, warned of where Lamp can't use it, written
 /// only where given, and sent to a remote with the slide.

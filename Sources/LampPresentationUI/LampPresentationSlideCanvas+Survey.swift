@@ -34,12 +34,16 @@ extension LampPresentationSlideCanvas {
     /// The picture behind this slide surveyed as this canvas reads it, not
     /// drawn: its own look (focus, tint and theme), its drift and the tones
     /// it judges a video by, through the same backdrop cache, so a survey
-    /// can't differ from what a render judges.
+    /// can't differ from what a render judges. A picture that plays a file
+    /// but has no still is surveyed over its ground and what the file may
+    /// show, as it is judged.
     public func survey() throws -> LampPresentationBackdropSurvey {
         guard let background = plan.background else { throw LampPresentationBackdropSurveyError.noPictureBehind }
         let path = background.assetPath ?? ""
-        guard let url = assetURL(background),
-              let backdrop = LampPresentationAssetImageCache.backdrop(at: url, aspectRatio: style.aspectRatio, look: backdropLook)
+        // Read as the canvas reads it, a file played with no still among
+        // them (Codex, round 2 on item 5).
+        guard let source = backdropSource,
+              let backdrop = LampPresentationAssetImageCache.backdrop(at: source, aspectRatio: style.aspectRatio, look: backdropLook)
         else { throw LampPresentationBackdropSurveyError.noFile(path) }
         // The slide at its design size: only the shape counts.
         let size = CGSize(width: style.aspectRatio == .widescreen ? 1_600 : 1_200, height: 900)
@@ -50,7 +54,7 @@ extension LampPresentationSlideCanvas {
             tones: tones,
             survey: backdrop.survey(
                 theme: readingTheme,
-                moments: { sampled([$0], over: url, in: size) },
+                moments: { sampled([$0], over: source, in: size) },
                 tones: tones
             )
         )

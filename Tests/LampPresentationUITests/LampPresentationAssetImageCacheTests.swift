@@ -75,7 +75,7 @@ struct LampPresentationAssetImageCacheTests {
         let before = try centre(of: slide, in: folder)
         #expect(before.r > 200 && before.b < 60, "drawn red: \(before)")
         let look = LampPresentationAssetImageCache.BackdropLook(theme: LampPresentationTheme.builtIn[0])
-        let redBackdrop = try #require(LampPresentationAssetImageCache.backdrop(at: file, aspectRatio: .widescreen, look: look))
+        let redBackdrop = try #require(LampPresentationAssetImageCache.backdrop(at: .still(file), aspectRatio: .widescreen, look: look))
 
         try blue.write(to: file)
         try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
@@ -83,7 +83,7 @@ struct LampPresentationAssetImageCacheTests {
         #expect(after.b > 200 && after.r < 60, "drawn blue: \(after)")
 
         // The backdrop the words are read over is the new picture's too.
-        let backdrop = try #require(LampPresentationAssetImageCache.backdrop(at: file, aspectRatio: .widescreen, look: look))
+        let backdrop = try #require(LampPresentationAssetImageCache.backdrop(at: .still(file), aspectRatio: .widescreen, look: look))
         let fresh = try #require(LampPresentationBackdropSampler.backdrop(at: file, aspectRatio: .widescreen, focus: nil, tint: nil, theme: LampPresentationTheme.builtIn[0]))
         #expect(backdrop != redBackdrop, "the backdrop read again")
         #expect(backdrop == fresh)

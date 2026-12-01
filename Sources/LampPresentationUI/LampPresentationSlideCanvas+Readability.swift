@@ -34,6 +34,9 @@ extension LampPresentationSlideCanvas {
         var marks: [LampSlideMark] = []
         /// Whether any of these words are on the slide yet.
         var isShown = true
+        /// What its words were judged with and how, for the wash solve
+        /// (record 0111); nil for the credit.
+        var judged: LampPresentationJudgedAsk?
     }
 
     /// What lies behind a frame's words, on the page.
@@ -87,12 +90,12 @@ extension LampPresentationSlideCanvas {
     /// cover. Laid out once unseen, as a layout's words are over a picture,
     /// to find where each frame's words fell; drawn again in the colours
     /// chosen for them. Colour never changes layout, so the two agree.
-    func composedWords(_ composed: LampPresentationComposedPlan, unit: CGFloat, over backdrop: URL?) -> AnyView {
+    func composedWords(_ composed: LampPresentationComposedPlan, unit: CGFloat, over backdrop: LampPresentationBackdropSource?) -> AnyView {
         AnyView(composedWordsContent(composed, unit: unit, over: backdrop))
     }
 
     @ViewBuilder
-    private func composedWordsContent(_ composed: LampPresentationComposedPlan, unit: CGFloat, over backdrop: URL?) -> some View {
+    private func composedWordsContent(_ composed: LampPresentationComposedPlan, unit: CGFloat, over backdrop: LampPresentationBackdropSource?) -> some View {
         // A chart a frame holds is laid out and judged as words are, on the
         // ground or a plate (record 0094), so there is one path for it.
         let measures = backdrop != nil || composed.frames.contains {
@@ -111,7 +114,7 @@ extension LampPresentationSlideCanvas {
                                 looks,
                                 in: proxy.size,
                                 unit: unit,
-                                softening: backdrop.flatMap { url in
+                                softening: backdrop?.still.flatMap { url in
                                     backgroundStreams ? nil : backdropPicture(at: url).map { ($0, url) }
                                 }
                             )
@@ -146,8 +149,15 @@ extension LampPresentationSlideCanvas {
     }
 
     /// Tells the tools listening how the frames were set.
-    private func report(_ looks: [FrameLook], over backdrop: URL?) {
+    private func report(_ looks: [FrameLook], over backdrop: LampPresentationBackdropSource?) {
         reportsFrameTreatments?(looks.compactMap(\.report))
+        // Judged, or not: a picture behind that couldn't be read, or a frame
+        // a wash could clear left unjudged over it, is never a list of none
+        // (Codex, round 3 on item 5).
+        if plan.background != nil {
+            let unjudged = looks.contains { $0.judged.map { $0.washable && $0.ask == nil } ?? false }
+            reportsAsks?(backdrop == nil || unjudged ? .unreadable : .judged(looks.compactMap(\.judged)))
+        }
         guard let reportsBackdrop else { return }
         // The words covered most as drawn, the credit's included, stand for
         // the slide where one treatment is asked for.
@@ -174,7 +184,7 @@ extension LampPresentationSlideCanvas {
         bounds: [LampSlideTextBound],
         proxy: GeometryProxy,
         unit: CGFloat,
-        backdrop: URL?
+        backdrop: LampPresentationBackdropSource?
     ) -> [FrameLook] {
         var parts: [String: [Part]] = [:]
         var credit: [Part] = []
@@ -243,7 +253,7 @@ extension LampPresentationSlideCanvas {
     /// theme's grounds; and, held wholly within the frame's cover, with no
     /// cover of its own laid over that one.
     private func underFrames(
-        _ credit: FrameLook, parts: [Part], frames: [FrameLook], in size: CGSize, backdrop: URL?
+        _ credit: FrameLook, parts: [Part], frames: [FrameLook], in size: CGSize, backdrop: LampPresentationBackdropSource?
     ) -> FrameLook {
         guard let backdrop, let treatment = credit.treatment, let rect = Self.union(parts.map(\.rect)) else { return credit }
         let under = frames.compactMap(\.cover).filter { $0.isShown && $0.strength > 0 && $0.covered.intersects(rect) }
@@ -323,7 +333,7 @@ extension LampPresentationSlideCanvas {
         frameRect: CGRect?,
         in size: CGSize,
         unit: CGFloat,
-        backdrop: URL?,
+        backdrop: LampPresentationBackdropSource?,
         accented: Set<String> = [],
         chart: String? = nil,
         standing: Bool = false
@@ -345,35 +355,28 @@ extension LampPresentationSlideCanvas {
         }
         let regions = parts.map { Self.fraction($0.rect, of: size) }
         let sampled = sampled(regions, over: backdrop, in: size)
-        func solved(_ preferred: LampPresentationBackdrop.Preference?) -> LampPresentationBackdrop.Treatment? {
-            LampPresentationAssetImageCache.treatment(
-                for: sampled,
-                over: backdrop,
-                aspectRatio: style.aspectRatio,
-                theme: readingTheme,
-                look: backdropLook,
-                moments: regions.isEmpty ? 1 : sampled.count / regions.count,
-                // A video's frames are not read here, so the words are set
-                // to read over any grey one may show (record 0072).
-                tones: movingTones,
-                preferred: preferred
-            )
-        }
-        // The slide's own words' colour, where the frame names no ink and
-        // takes the slide's (record 0065).
-        let own = frame?.readabilityPreference(theme: style.theme)
-        let asked = preference(for: frame)
-        let inheritedInk = own != nil && own?.ink == nil ? asked?.ink : nil
-        guard var treatment = solved(asked) else {
+        // Judged once, in core (record 0111): the frame's ask with the
+        // slide's own words' colour where it names no ink (record 0065), and
+        // again without it where that turned down a backing it named
+        // (Codex, round 4 on 0071).
+        let ask = LampPresentationFrameAsk(
+            name: name ?? "",
+            regions: sampled,
+            moments: regions.isEmpty ? 1 : sampled.count / regions.count,
+            // A video's frames are not read here, so the words are set to
+            // read over any grey one may show (record 0072).
+            tones: movingTones,
+            asked: preference(for: frame),
+            own: frame?.readabilityPreference(theme: style.theme),
+            laidOut: false
+        )
+        guard let judged = LampPresentationAssetImageCache.judgement(
+            of: ask, over: backdrop, aspectRatio: style.aspectRatio, theme: readingTheme, look: backdropLook
+        ) else {
             return plainLook(name: name, frame: frame, parts: parts, frameRect: frameRect, in: size, unit: unit, accented: accented)
         }
-        // A backing the frame named isn't turned down for a colour it only
-        // inherited: asked again without the slide's ink, it stands where
-        // Lamp's own reads on it (Codex, round 4).
-        if inheritedInk != nil, treatment.colorOverruled, let alone = solved(own), !alone.colorOverruled {
-            treatment = alone
-        }
-        let inheritedRefused = inheritedInk.map { LampPresentationColor(hex: $0) != LampPresentationColor(hex: treatment.text) } ?? false
+        let treatment = judged.treatment
+        let inheritedInk = judged.inheritedInk
         let backing = frame?.backing
         let form = backing?.drawnForm ?? .auto
         // As the treatment measured it: the cover the words are checked at
@@ -459,7 +462,7 @@ extension LampPresentationSlideCanvas {
                     askedInk: frame?.ink,
                     askedColor: backing?.color,
                     usedPreferred: treatment.usedPreferred,
-                    inkOverruled: inheritedInk == nil ? treatment.inkOverruled : inheritedRefused,
+                    inkOverruled: judged.inkOverruled,
                     colorOverruled: treatment.colorOverruled,
                     inkKept: inkResolves(frame?.ink, to: treatment.text),
                     inkUnread: frame?.ink != nil && style.theme.frameColor(frame?.ink) == nil,
@@ -470,7 +473,8 @@ extension LampPresentationSlideCanvas {
                     ruleContrast: marks.first { $0.kind == .rule }?.contrast
                 )
             },
-            marks: marks
+            marks: marks,
+            judged: name.map { .init(name: $0, ask: ask, washable: ask.washable, uncovered: judged.uncovered) }
         )
     }
 
@@ -485,7 +489,7 @@ extension LampPresentationSlideCanvas {
     /// (Codex).
     private func ruleOverPicture(
         _ bar: RuleBar, frame name: String?, cover: Cover?, form: LampPresentationFrameBacking.Form,
-        scrim: String, strength: Double, candidates: [String], over backdrop: URL, in size: CGSize,
+        scrim: String, strength: Double, candidates: [String], over backdrop: LampPresentationBackdropSource, in size: CGSize,
         picture: LampPresentationBackdrop?
     ) -> LampSlideMark {
         func surfaces(under rect: CGRect) -> [LampSlideSurface] {
@@ -686,7 +690,14 @@ extension LampPresentationSlideCanvas {
                     ruleContrast: marks.first { $0.kind == .rule }?.contrast
                 )
             },
-            marks: marks
+            marks: marks,
+            // Not judged over the picture: one a wash could clear can't be
+            // solved here (record 0111).
+            judged: name.map { name in
+                let preference = frame?.readabilityPreference(theme: style.theme)
+                let washable = !standing && preference?.form ?? .auto == .auto && (preference?.floor ?? 0) <= 0
+                return .init(name: name, ask: nil, washable: washable, uncovered: false)
+            }
         )
     }
 

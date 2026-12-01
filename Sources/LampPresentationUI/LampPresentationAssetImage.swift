@@ -10,6 +10,22 @@ import AppKit
 typealias LampPlatformImage = NSImage
 #endif
 
+/// Where the picture behind a slide is read from (record 0111): a still,
+/// from its file; or a file the slide plays that has no still, read as the
+/// ground drawn until its first frame and the greys it may show. The second
+/// names the movie only to tell one from another: nothing opens it, and it
+/// can't be handed to the still's loader or the sampler, which take a still.
+enum LampPresentationBackdropSource: Hashable {
+    case still(URL)
+    case posterless(movie: URL, ground: LampPresentationColor)
+
+    /// The still's file, where there is one to draw.
+    var still: URL? {
+        if case .still(let url) = self { return url }
+        return nil
+    }
+}
+
 /// Loads deck images off disk, once.
 ///
 /// A slide canvas re-evaluates its body freely — on every scroll, resize, and
@@ -123,11 +139,12 @@ enum LampPresentationAssetImageCache {
         return cache
     }()
 
-    /// The file at `url` as it stands, so a replaced file is read again.
-    /// The file at `url` as it stands, and as the slide shows it: its crop
-    /// and its tint, so a picture moved or recoloured is read again.
+    /// The picture as it stands, and as the slide shows it: a still's file
+    /// as it is, so a replaced file is read again, its crop and its tint, so
+    /// a picture moved or recoloured is read again; a played file with no
+    /// still by its name and ground alone, since it is never read.
     private static func backdropKey(
-        _ url: URL,
+        _ source: LampPresentationBackdropSource,
         _ aspectRatio: LampPresentationAspectRatio,
         _ look: BackdropLook
     ) -> String {
@@ -136,19 +153,32 @@ enum LampPresentationAssetImageCache {
         // huge value must not reach the conversion to an integer.
         let focus = look.focus.flatMap { $0.isValid ? $0 : nil }
             .map { "\(Int(($0.x * 1_000).rounded())),\(Int(($0.y * 1_000).rounded()))" } ?? "-"
-        return "\(revision(of: url))#\(aspectRatio.rawValue)#\(focus)#\(LampPresentationTint.key(look.tint, theme: look.theme))"
+        let picture = switch source {
+        case .still(let url): revision(of: url)
+        case let .posterless(movie, ground): "posterless:\(movie.path)#\(ground.hex)"
+        }
+        return "\(picture)#\(aspectRatio.rawValue)#\(focus)#\(LampPresentationTint.key(look.tint, theme: look.theme))"
             + (look.movesTinted ? "" : "#moves-untinted")
     }
 
-    /// How a picture behind a slide is shown: where its crop sits, and how it
-    /// is tinted in which theme's colours.
+    /// How a picture behind a slide is shown: where its crop sits, how it
+    /// is tinted in which theme's colours, and how it is washed.
     struct BackdropLook {
         var focus: LampPresentationFocus?
         var tint: LampPresentationImageTint?
         var theme: LampPresentationTheme
-        /// Whether what it shows while it moves is drawn in the tint too: a
-        /// streamed clip is not (record 0072).
+        /// Whether what it shows while it moves is drawn in the tint and
+        /// the wash too: a streamed clip is not (records 0072, 0111).
         var movesTinted = true
+        /// The ground laid over the whole picture, after its tint and under
+        /// any cover (record 0111); nil for none.
+        var wash: LampPresentationBackdrop.Wash?
+
+        /// What a cache tells one wash from another by.
+        var washKey: String {
+            guard let wash else { return "unwashed" }
+            return "wash:#\(wash.ground.hex):\(wash.amount.bitPattern)"
+        }
     }
 
     /// How words in `regions` are set over the picture at `url`, remembered.
@@ -160,7 +190,7 @@ enum LampPresentationAssetImageCache {
     /// answer.
     static func treatment(
         for regions: [CGRect],
-        over url: URL,
+        over source: LampPresentationBackdropSource,
         aspectRatio: LampPresentationAspectRatio,
         theme: LampPresentationTheme,
         look: BackdropLook,
@@ -176,7 +206,7 @@ enum LampPresentationAssetImageCache {
                 .joined(separator: ",")
         }
         let key = [
-            backdropKey(url, aspectRatio, look),
+            backdropKey(source, aspectRatio, look),
             theme.foregroundColor,
             theme.backgroundColor,
             theme.accentColor,
@@ -193,9 +223,12 @@ enum LampPresentationAssetImageCache {
                 "\($0.ink ?? "-"),\($0.scrim ?? "-"),\($0.form.rawValue),\($0.floor.map { String($0.bitPattern) } ?? "-")"
             } ?? "-",
             "\(laidOut)",
+            // The wash is laid over the cached reading, not kept in it
+            // (record 0111).
+            look.washKey,
         ].joined(separator: "|") as NSString
         if let cached = treatments.object(forKey: key) { return cached.treatment }
-        guard let backdrop = backdrop(at: url, aspectRatio: aspectRatio, look: look) else { return nil }
+        guard let backdrop = backdrop(at: source, aspectRatio: aspectRatio, look: look) else { return nil }
         let treatment = backdrop.treatment(
             for: regions, theme: theme, moments: moments, tones: tones, preferred: preferred,
             laidOut: laidOut
@@ -204,14 +237,149 @@ enum LampPresentationAssetImageCache {
         return treatment
     }
 
+    private final class JudgementBox {
+        let judgement: LampPresentationFrameJudgement
+        init(_ judgement: LampPresentationFrameJudgement) { self.judgement = judgement }
+    }
+
+    private static let judgements: NSCache<NSString, JudgementBox> = {
+        let cache = NSCache<NSString, JudgementBox>()
+        cache.countLimit = 256
+        return cache
+    }()
+
+    /// How `ask`'s words are set over the picture at `url`, judged by core
+    /// (`LampPresentationBackdrop.judge(_:theme:)`, record 0111) and
+    /// remembered as `treatment(for:…)` remembers a treatment; nil where the
+    /// picture can't be read.
+    static func judgement(
+        of ask: LampPresentationFrameAsk,
+        over source: LampPresentationBackdropSource,
+        aspectRatio: LampPresentationAspectRatio,
+        theme: LampPresentationTheme,
+        look: BackdropLook
+    ) -> LampPresentationFrameJudgement? {
+        func preference(_ preferred: LampPresentationBackdrop.Preference?) -> String {
+            preferred.map {
+                "\($0.ink ?? "-"),\($0.scrim ?? "-"),\($0.form.rawValue),\($0.floor.map { String($0.bitPattern) } ?? "-")"
+            } ?? "-"
+        }
+        // The bounds exactly: rounded, two sets of words either side of a
+        // sampler cell's edge read different cells under one key, and a
+        // confirmation could take another's verdict (Codex, round 4 on
+        // item 5).
+        let places = ask.regions.map { region -> String in
+            guard !region.isNull, !region.isEmpty, !region.isInfinite else { return "-" }
+            return [region.minX, region.minY, region.width, region.height]
+                .map { String($0.bitPattern, radix: 16) }
+                .joined(separator: ",")
+        }
+        let key = [
+            backdropKey(source, aspectRatio, look),
+            theme.foregroundColor, theme.backgroundColor, theme.accentColor,
+            (theme.highlights ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ","),
+            places.joined(separator: ";"),
+            "\(ask.moments)",
+            ask.tones.map { "\($0)" } ?? "still",
+            preference(ask.asked),
+            preference(ask.own),
+            "\(ask.laidOut)",
+            look.washKey,
+        ].joined(separator: "|") as NSString
+        if let cached = judgements.object(forKey: key) { return cached.judgement }
+        guard let backdrop = backdrop(at: source, aspectRatio: aspectRatio, look: look) else { return nil }
+        let judgement = backdrop.judge(ask, theme: theme)
+        judgements.setObject(JudgementBox(judgement), forKey: key)
+        return judgement
+    }
+
     /// The picture at `url` read for the words to be laid over it, kept with
-    /// the same key as the image so a replaced file is read again.
+    /// the same key as the image so a replaced file is read again, and
+    /// washed as `look` washes it (record 0111). The reading is kept
+    /// unwashed, so a wash changed in Studio reads no file again; a video
+    /// streamed over the picture plays unwashed, so only its poster is.
     static func backdrop(
-        at url: URL,
+        at source: LampPresentationBackdropSource,
         aspectRatio: LampPresentationAspectRatio,
         look: BackdropLook
     ) -> LampPresentationBackdrop? {
-        let key = backdropKey(url, aspectRatio, look) as NSString
+        // One revision for the reading and its washed copy: read twice, a
+        // file replaced between the reads would keep the old pixels under
+        // the new revision (Codex, round 2 on item 5).
+        let key = backdropKey(source, aspectRatio, look)
+        guard let wash = look.wash else {
+            return reading(at: source, key: key, aspectRatio: aspectRatio, look: look, ground: nil)?.picture
+        }
+        // Washed once a wash: the extremes are chosen again from every
+        // cell's samples (record 0111).
+        let washedKey = "\(key)|\(look.washKey)" as NSString
+        if let cached = washedBackdrops.object(forKey: washedKey) { return cached.backdrop }
+        guard let read = reading(at: source, key: key, aspectRatio: aspectRatio, look: look, ground: wash.ground) else { return nil }
+        let washed = read.backdrop(washed: wash.amount)
+        washedBackdrops.setObject(BackdropBox(washed), forKey: washedKey)
+        return washed
+    }
+
+    /// The picture behind as read, unwashed, and how a wash toward `ground`
+    /// lays over it (record 0111): a still, read from its file; a played
+    /// file with no still, its ground and the greys the file may show,
+    /// never read. What the canvas judges at its own wash, and a tool at
+    /// any other.
+    static func reading(
+        at source: LampPresentationBackdropSource,
+        aspectRatio: LampPresentationAspectRatio,
+        look: BackdropLook,
+        ground: LampPresentationColor?
+    ) -> LampPresentationWashReading? {
+        reading(at: source, key: backdropKey(source, aspectRatio, look), aspectRatio: aspectRatio, look: look, ground: ground)
+    }
+
+    private static func reading(
+        at source: LampPresentationBackdropSource,
+        key: String,
+        aspectRatio: LampPresentationAspectRatio,
+        look: BackdropLook,
+        ground: LampPresentationColor?
+    ) -> LampPresentationWashReading? {
+        let ground = ground ?? .init(red: 0, green: 0, blue: 0)
+        switch source {
+        case .still(let url):
+            return sampledBackdrop(at: url, key: key, aspectRatio: aspectRatio, look: look).map {
+                .init(picture: $0, ground: ground, washesCells: true, washesGreys: look.movesTinted, identity: key)
+            }
+        case .posterless(_, let drawn):
+            return .init(
+                picture: posterless(on: drawn, look: look), ground: ground, washesCells: false, washesGreys: look.movesTinted,
+                identity: key
+            )
+        }
+    }
+
+    /// A few readings washed, for a slide drawn again and again at one
+    /// wash; the readings themselves stay unwashed in `backdrops`.
+    private static let washedBackdrops: NSCache<NSString, BackdropBox> = {
+        let cache = NSCache<NSString, BackdropBox>()
+        cache.countLimit = 16
+        return cache
+    }()
+
+    /// What a picture that plays a file but has no still shows behind the
+    /// words, unwashed: `ground`, as it is drawn until the first frame, and
+    /// the greys the file may show, in its tint (record 0111); a wash lays
+    /// over the greys alone (`LampPresentationWashReading`).
+    private static func posterless(on ground: LampPresentationColor, look: BackdropLook) -> LampPresentationBackdrop {
+        var backdrop = LampPresentationBackdrop.uniform(ground)
+        backdrop.greyTint = look.movesTinted ? LampPresentationBackdrop.GreyTint(look.tint, theme: look.theme) : nil
+        return backdrop
+    }
+
+    private static func sampledBackdrop(
+        at url: URL,
+        key: String,
+        aspectRatio: LampPresentationAspectRatio,
+        look: BackdropLook
+    ) -> LampPresentationBackdrop? {
+        let key = key as NSString
         if let cached = backdrops.object(forKey: key) { return cached.backdrop }
         guard let backdrop = LampPresentationBackdropSampler.backdrop(
             at: url,

@@ -89,6 +89,19 @@ public struct LampPresentationSlideCanvas: View {
     var frameInks: [String: Ink] = [:]
     var creditInk: Ink?
 
+    /// Told how the slide's words were judged over its picture behind: each
+    /// frame's (or its layout's) ask and verdict, or that they couldn't be
+    /// (record 0111), for the survey's wash solve. Called while the slide is
+    /// drawn, where it has a picture behind. See `reportingAsks(_:)`.
+    var reportsAsks: ((LampPresentationSlideJudgement) -> Void)?
+
+    /// This canvas telling `asks` how its words were judged.
+    public func reportingAsks(_ asks: @escaping (LampPresentationSlideJudgement) -> Void) -> Self {
+        var copy = self
+        copy.reportsAsks = asks
+        return copy
+    }
+
     /// For the readability agreement test only (record 0071): told each
     /// mark's place, the ink chosen for it and the surface its check assumed
     /// (`LampSlideMark`). Internal, and nil everywhere else.
@@ -321,21 +334,24 @@ public struct LampPresentationSlideCanvas: View {
                         focusedFill(frame?.image ?? picture, at: pictureURL, size: geometry.size, pictureSize: frame?.size)
                     }
                 } else if plan.background != nil {
-                    // No still to show, but a clip to play still plays.
+                    // No still to show, but a clip to play still plays,
+                    // washed as a still would be.
                     LampPresentationVideoFrame(playback: playback(of: plan.background)) { frame in
                         if let frame {
-                            frame.image.resizable().scaledToFill()
-                                .frame(width: geometry.size.width, height: geometry.size.height).clipped()
+                            washed(
+                                frame.image.resizable().scaledToFill()
+                                    .frame(width: geometry.size.width, height: geometry.size.height).clipped()
+                            )
                         }
                     }
                 }
                 streamed(plan.background)
                 words(
                     unit: unit,
-                    over: pictureURL.flatMap { url in
+                    over: backdropSource.flatMap { source in
                         LampPresentationAssetImageCache
-                            .backdrop(at: url, aspectRatio: style.aspectRatio, look: backdropLook)
-                            .map { _ in url }
+                            .backdrop(at: source, aspectRatio: style.aspectRatio, look: backdropLook)
+                            .map { _ in source }
                     }
                 )
             }
@@ -429,7 +445,7 @@ public struct LampPresentationSlideCanvas: View {
     /// those places; and the page is drawn again on top in the colours that
     /// reading chose. Colour never changes layout, so the two agree.
     @ViewBuilder
-    private func words(unit: CGFloat, over backdrop: URL?) -> some View {
+    private func words(unit: CGFloat, over backdrop: LampPresentationBackdropSource?) -> some View {
         if let composed {
             // Frame by frame, each with its own ink and cover (record 0071).
             composedWords(composed, unit: unit, over: backdrop)
@@ -452,12 +468,9 @@ public struct LampPresentationSlideCanvas: View {
                         let frames = kept.map(\.frame)
                         let regions = frames.map { Self.fraction($0, of: proxy.size) }
                         let sampled = sampled(regions, over: backdrop, in: proxy.size)
-                        if let treatment = LampPresentationAssetImageCache.treatment(
-                            for: sampled,
-                            over: backdrop,
-                            aspectRatio: style.aspectRatio,
-                            theme: readingTheme,
-                            look: backdropLook,
+                        let ask = LampPresentationFrameAsk(
+                            name: "-",
+                            regions: sampled,
                             moments: regions.isEmpty ? 1 : sampled.count / regions.count,
                             // A video's frames are not read here, so the
                             // words are set to read over any grey one may
@@ -465,11 +478,17 @@ public struct LampPresentationSlideCanvas: View {
                             tones: movingTones,
                             // The slide's own words' colour where it reads
                             // over the picture (record 0065).
-                            preferred: slide.readingPreference,
+                            asked: slide.readingPreference,
+                            own: nil,
                             // Judged at each band's cover, as drawn.
                             laidOut: true
+                        )
+                        if let judged = LampPresentationAssetImageCache.judgement(
+                            of: ask, over: backdrop, aspectRatio: style.aspectRatio, theme: readingTheme, look: backdropLook
                         ) {
+                            let treatment = judged.treatment
                             let _ = reportsBackdrop?(treatment)
+                            let _ = reportsAsks?(.judged([.init(name: "-", ask: ask, washable: true, uncovered: judged.uncovered)]))
                             let _ = reportsMarks.map { report in
                                 report(layoutMarks(
                                     treatment, kept: kept, accented: Set(bounds.filter(\.accented).compactMap(\.blockID)),
@@ -483,16 +502,20 @@ public struct LampPresentationSlideCanvas: View {
                                     shown: kept.map(\.isShown),
                                     in: proxy.size,
                                     unit: unit,
-                                    softening: backgroundStreams ? nil : backdropPicture(at: backdrop).map { ($0, backdrop) }
+                                    softening: backgroundStreams ? nil : backdrop.still.flatMap { url in backdropPicture(at: url).map { ($0, url) } }
                                 )
                                 inked(treatment).page(unit: unit).modifier(LampHiddenWhenProbing(hidden: hidesWords))
                             }
                         } else {
+                            // Not judged: never a list of none (Codex, round 3).
+                            let _ = reportsAsks?(.unreadable)
                             page(unit: unit)
                         }
                     }
                 }
         } else {
+            // A picture behind that can't be read: its words weren't judged.
+            let _ = plan.background == nil ? () : reportsAsks?(.unreadable)
             page(unit: unit)
         }
     }
@@ -507,7 +530,7 @@ public struct LampPresentationSlideCanvas: View {
         accented: Set<String>,
         sampled: [CGRect],
         size: CGSize,
-        backdrop: URL
+        backdrop: LampPresentationBackdropSource
     ) -> [LampSlideMark] {
         guard !kept.isEmpty else { return [] }
         let moments = max(sampled.count / kept.count, 1)
@@ -1367,12 +1390,77 @@ public struct LampPresentationSlideCanvas: View {
         )
     }
 
-    /// How the picture behind the slide is shown: its focus and its tint.
+    /// How the picture behind the slide is shown: its focus, its tint and
+    /// its wash.
     var backdropLook: LampPresentationAssetImageCache.BackdropLook {
-        // A clip streamed from YouTube or Vimeo plays untinted over the
-        // tinted poster.
+        // A clip streamed from YouTube or Vimeo plays untinted and unwashed
+        // over the tinted, washed poster.
         let streams = plan.background?.clip.map { if case .file = $0.origin { false } else { true } } ?? false
-        return .init(focus: plan.background?.focus, tint: plan.background?.tint, theme: style.theme, movesTinted: !streams)
+        return .init(
+            focus: plan.background?.focus, tint: plan.background?.tint, theme: style.theme, movesTinted: !streams,
+            wash: backdropWash,
+        )
+    }
+
+    /// Where the picture behind the slide is read from (record 0111): its
+    /// still, where its file is here; else, where it plays a file Lamp plays
+    /// that is here, found by the slide's own resolver, that file with no
+    /// still, read as the ground drawn until its first frame and the greys
+    /// it may show, and never opened; else the still's place, which can't
+    /// be read. A loop Lamp won't play, as a `.webm`, never plays, so it is
+    /// judged as no picture (Codex, round 3 on item 5). A still is one that
+    /// can be drawn: a file that won't decode is none, as a missing one is
+    /// (Codex, round 4).
+    var backdropSource: LampPresentationBackdropSource? {
+        guard var background = plan.background else { return nil }
+        let still = assetURL(background)
+        if let still, LampPresentationAssetImageCache.image(at: still) != nil { return .still(still) }
+        if let movie = background.movingFile {
+            background.assetPath = movie
+            if let url = assetURL(background), FileManager.default.fileExists(atPath: url.path),
+               let ground = LampPresentationColor(hex: slide.backgroundColor ?? "") ?? LampPresentationColor(hex: style.theme.backgroundColor) {
+                return .posterless(movie: url, ground: ground)
+            }
+        }
+        return still.map(LampPresentationBackdropSource.still)
+    }
+
+    /// The picture behind the slide as read, unwashed, and how a wash
+    /// toward the deck theme's ground lays over it (record 0111): what
+    /// this canvas judges its words over at its own wash, for a tool to
+    /// judge them at any other. Nil where there is no picture to read.
+    public func washReading() -> LampPresentationWashReading? {
+        guard let source = backdropSource, let ground = LampPresentationColor(hex: readingTheme.backgroundColor) else { return nil }
+        return LampPresentationAssetImageCache.reading(at: source, aspectRatio: style.aspectRatio, look: backdropLook, ground: ground)
+    }
+
+    /// The theme the words' colours are chosen from: the slide's accent and
+    /// highlights over the deck's two grounds. What `LampPresentationFrameAsk`
+    /// is judged in.
+    public var judgingTheme: LampPresentationTheme { readingTheme }
+
+    /// The wash over the picture behind the slide (record 0111): its
+    /// `drawnWash` toward the deck theme's ground, the ground its words'
+    /// colours are chosen against. Nil for none.
+    var backdropWash: LampPresentationBackdrop.Wash? {
+        guard let amount = plan.background?.drawnWash,
+              let ground = LampPresentationColor(hex: readingTheme.backgroundColor) else { return nil }
+        return .init(ground: ground, amount: amount)
+    }
+
+    /// `picture` with the wash laid over it: the one place it is drawn
+    /// (record 0111), over the still, its softened copies and a video's
+    /// frames, after the tint and under any cover.
+    private func washed(_ picture: some View) -> some View {
+        picture.overlay {
+            if let wash = backdropWash {
+                Color(.sRGB, red: wash.ground.red, green: wash.ground.green, blue: wash.ground.blue)
+                    .opacity(wash.amount)
+            }
+        }
+        // One layer: blurred apart by `.blur(opaque:)`, as the softened
+        // copies are, the wash drew as the ground alone.
+        .compositingGroup()
     }
 
     /// The picture behind the slide, in its tint.
@@ -1400,13 +1488,15 @@ public struct LampPresentationSlideCanvas: View {
             frameRatio: size.height > 0 ? Double(size.width / size.height) : 1,
             focus: plan.background?.focus
         )
-        return image
-            .resizable()
-            .frame(width: picture.width * scale, height: picture.height * scale)
-            .offset(x: -shown.minX * scale, y: -shown.minY * scale)
-            .frame(width: size.width, height: size.height, alignment: .topLeading)
-            .modifier(drift(of: plan.background, anchor: UnitPoint(x: anchor.x, y: anchor.y)))
-            .clipped()
+        return washed(
+            image
+                .resizable()
+                .frame(width: picture.width * scale, height: picture.height * scale)
+                .offset(x: -shown.minX * scale, y: -shown.minY * scale)
+                .frame(width: size.width, height: size.height, alignment: .topLeading)
+                .modifier(drift(of: plan.background, anchor: UnitPoint(x: anchor.x, y: anchor.y)))
+                .clipped()
+        )
     }
 
     /// Where to read the picture behind the slide for words at `regions`:
@@ -1415,8 +1505,8 @@ public struct LampPresentationSlideCanvas: View {
     /// next (`LampPresentationImageMotion.driftViews`), for the treatment to
     /// judge as moments. Read so wherever the slide is drawn,
     /// still or not, so the words keep one colour.
-    func sampled(_ regions: [CGRect], over url: URL, in size: CGSize) -> [CGRect] {
-        guard plan.background?.motion == .drift,
+    func sampled(_ regions: [CGRect], over source: LampPresentationBackdropSource, in size: CGSize) -> [CGRect] {
+        guard plan.background?.motion == .drift, let url = source.still,
               let picture = LampPresentationAssetImageCache.size(at: url) else { return regions }
         let anchor = LampPresentationImageMotion.driftAnchor(
             in: picture,

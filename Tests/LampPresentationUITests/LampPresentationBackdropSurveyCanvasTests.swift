@@ -59,11 +59,11 @@ struct LampPresentationBackdropSurveyCanvasTests {
         let look = LampPresentationAssetImageCache.BackdropLook(
             focus: slide.plan.background?.focus, tint: slide.plan.background?.tint, theme: slide.drawnTheme(over: .lampDark)
         )
-        let backdrop = try #require(LampPresentationAssetImageCache.backdrop(at: wide, aspectRatio: .widescreen, look: look))
+        let backdrop = try #require(LampPresentationAssetImageCache.backdrop(at: .still(wide), aspectRatio: .widescreen, look: look))
         let drifts = slide.plan.background?.motion == .drift
         return backdrop.survey(
             theme: slide.readingTheme(over: .lampDark),
-            moments: { drifts ? canvas.sampled([$0], over: wide, in: CGSize(width: 1_600, height: 900)) : [$0] },
+            moments: { drifts ? canvas.sampled([$0], over: .still(wide), in: CGSize(width: 1_600, height: 900)) : [$0] },
             tones: nil
         )
     }
