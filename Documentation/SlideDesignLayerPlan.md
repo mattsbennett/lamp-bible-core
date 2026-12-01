@@ -159,7 +159,13 @@ The records are numbered as each item lands, from 0096 onwards: check origin's
    - This plan first named a 160 KB budget. It isn't reachable by splitting
      `validate`: the attribution path alone is 308 KB, in helpers and
      shared getters the split moves unchanged. That target is item 1b.
-2. Loosenings 1 to 3 (Mac only).
+2. Loosenings 1 to 3 (done: Mac 48300f83, 693e119e, e13b045d; record 0102).
+   - The skill surveys first, darkens or tones the picture itself, and
+     carries the golden deck's design rules and a contact-sheet review;
+     the MCP deck prompt and `deck-format.md` say the same.
+   - The deck tools take `path`, a deck file read from inside the
+     workspace only (record 0102).
+   - `render_deck`'s heavy-cover note names `survey_backdrop`.
 3. Loosenings 4 to 6.
 4. Loosening 7.
 
@@ -209,7 +215,11 @@ shrink (record 0100).
 - Core's image cache holds 64 entries, and the golden deck has 91 pictures.
 - The first sight of an unseen slide in Studio's strip costs 60–130 ms once.
 - `LampAnimationWebGPUTests` and `LampAnimationCaptureTests` time out under
-  load on the renderer's wall-clock `readyTimeout`. They should be made to
-  wait for the page's ready signal.
+  load on the renderer's wall-clock `readyTimeout`. Done with item 2 (Mac
+  c52ebfe0): `readyTimeout` is an option beside `frameTimeout`, either may
+  be `.infinity` for no ceiling, and every suite that renders a page
+  (these two, `LampAnimationRendererTests` and `LampAnimationThreeTests`,
+  which failed the same way in the full suite) passes that under a
+  five-minute time limit, but for the tests of a timeout itself.
 - `Refusal.moving` is no longer produced. Remove it now that the Mac's
   step 3 is on origin.

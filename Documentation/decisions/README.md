@@ -118,3 +118,7 @@ item lands.
 0101 (the Mac reader trusts only stored tag words, and reads quiz annotations
 by code point) closes 0098's first edge after core 74fe785, and moves the quiz
 page to code points as core settled.
+0102 (the deck tools read a deck file in the workspace) is the slide design
+layer pass's item 2, the second of its loosenings, on the Mac. It was written
+as 0101 while origin was taking 0101, and the Mac's commits of the item
+(48300f83 to c52ebfe0) cite that first number.
