@@ -1,0 +1,95 @@
+# 0114. A page Lamp draws is walled in
+
+Status: Accepted, 2026-12-01. `lamp-bible-macos`: `LampDesignRenderer`,
+`LampAnimationRenderer.SceneFiles` and `LampWorkspaceFiles.openSoleFile`,
+held by `SceneWallTests`. Item 6 of the slide design layer plan
+(`../SlideDesignLayerPlan.md`), its second commit.
+
+## Context
+
+`LampAnimationRenderer` refused every address but the page's folder "for
+the video's sake, not a wall against the page's author: the agent that
+writes a page can reach the network itself". That held while the only page
+Lamp drew was one the agent in front of it had just written.
+
+The design layer changes who that is. Page sources become a deck's files and
+sync with it (the plan's "Sync"), and Slide Studio draws a design again on a
+change of theme or setting. So a page drawn on this Mac may have been
+written by an agent on another Mac, or have come in with a deck, and is drawn
+in the owner's session, not the author's. Its author is then the adversary,
+and what they would want is:
+
+- to send something off the Mac: the theme, the settings, other files in
+  the workspace;
+- to read a file outside the page's folder, through a link, a hard link or
+  a path, and have it drawn into a still that syncs back;
+- to make Lamp keep, or show, text without limit.
+
+The animation renderer's folder was compared as a path string, links
+resolved, the comparison records 0026 and 0102 removed elsewhere.
+
+## Decision
+
+**A page Lamp draws, a design's or an animation's, is walled in.**
+
+- **Files.** Each file is read through the page's folder, held open from
+  the start of the drawing: for a design, the workspace's `Assets`, opened
+  from the workspace with no step a link; for an animation, the page's
+  folder, reached from the workspace the same way when `render_animation`
+  passes it. A file is served only if `LampWorkspaceFiles.openSoleFile`
+  reaches it: a folder at a time, no step a link, a plain file with one
+  name, its name looked at again after the open, and read through that one
+  descriptor. That is `deckFile`'s check (0102), now shared. Lamp's three.js
+  is served only by its manifest.
+- **A Content-Security-Policy on every page served:**
+  - `default-src 'none'`;
+  - scripts and styles from `lamp-scene:` and inline;
+  - pictures, fonts and media from `lamp-scene:`, `data:` and `blob:`;
+  - `connect-src lamp-scene:`;
+  - `worker-src`, `base-uri` and `form-action` `'none'`.
+
+  The content rules already block every scheme but Lamp's, `data:`,
+  `blob:` and `about:`. The policy adds what they can't: a connection to a
+  `data:` or `blob:` address, which they let through; `eval`; WebAssembly;
+  a worker, whose own script would be served with no policy; a base
+  address; a form.
+- **What the page says is bounded** before Lamp keeps it. A design's frames
+  are read by Lamp's script in its own content world. It reads the first 64
+  marked elements, cuts each attribute to 200 characters and the settings
+  schema to 16 KB. Swift keeps at most 32 frames, each named by
+  `^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$`, once, and with room inside the slide.
+  The schema is parsed in Swift with the same bounds, and errors are capped
+  at 10 of 500 characters and notes at 20.
+- **Each drawing has an address of its own**, and nothing is served for one
+  that has ended.
+
+## What the wall doesn't hold
+
+- **The page's own script.** Inline script stays, because every golden page
+  and Lamp's import map are inline. This is an egress wall, not an
+  isolation: the page has its document, its folder and the system's fonts,
+  and draws what it likes into the still.
+- **The whole of `Assets`** is a design page's folder, so it can draw any
+  picture in the workspace into its still. The workspace is its author's
+  agent's already.
+- **WebKit.** A flaw past both the content rules and the policy is past the
+  wall.
+- **Anything that loads nothing**, such as timing, or a page that spins:
+  Lamp's ceilings (`readyTimeout`, `frameTimeout`) bound the drawing in the
+  app, and a test chooses none.
+- **An animation drawn without a workspace**, by a caller other than
+  `render_animation`, has its folder opened by its path, links above it
+  followed.
+- **When a deck this Mac didn't build is drawn again.** Whether that takes an
+  explicit action is still open in the plan.
+
+## Rejected
+
+- **No inline script** (a nonce or hash for each): every golden page would
+  have to be rewritten, and so would Lamp's import map, for a wall whose
+  point is egress.
+- **WebAssembly and blob workers allowed.** The animation suites pass
+  without either (48 tests). No addon Lamp ships needs them: `WorkerPool.js`
+  ships, but only for loaders Lamp doesn't.
+- **Following links that stay inside the folder**: telling one that stays
+  from one that leaves is the string comparison 0026 removed.

@@ -219,6 +219,25 @@ shrink (record 0100).
      a room as the agents' darkened file, are for the projector test.
 6. **`render_design`** (Mac only, no format change). Its first commit is the
    G1 to G3 measurements.
+   - Commits 1 and 2 (Mac cb6af63f, b49ed645; record 0114):
+     `LampDesignRenderer`, a session keeping one windowless web view, which
+     serves a page from `Assets` with the theme as tokens, reads its frames
+     and settings schema with Lamp's script in a world of its own, and
+     fingerprints its inputs; `DesignGateTests`; and the wall around the
+     pages it and `render_animation` draw. No MCP tool yet.
+   - G1, on the owner's Mac on 2026-12-01, in Debug with `-O` (the Mac's
+     tests don't build in Release): the golden deck's 51 pages and three
+     fixtures at 1920 × 1080, 20 warm draws each after 3. The slowest
+     page's p90 is 145 ms (`v-steps-ms`), inside the 150 ms target; the
+     median page takes 75 ms; a cold draw 85 ms, 303 ms for a process's
+     first. Loading takes most (33 ms median), then the page's draw, the
+     snapshot at the screen's scale and its redraw to sRGB (12–14 ms each).
+   - G2 and G3 pass: words in every reported frame lie on its drawn surface
+     and none overflows, in two themes and both aspects; five draws fresh
+     and kept agree to 1/255 a cell; a flat ground is within 2/255.
+   - G1 is in the target tier, so item 10 re-renders without a debounce.
+     The margin is thin: measured in Debug with `-O`, and warm draws are
+     no faster than cold ones, which is unexplained.
 7. **Kit v1:** the tokens, the nine templates, and "Vespers Candlelight" as
    one built-in theme. Each template is tested in each theme: frames inside
    their surfaces, and no cover needed.
