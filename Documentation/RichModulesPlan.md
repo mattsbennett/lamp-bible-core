@@ -1083,6 +1083,10 @@ verses it has loaded, not by `readerOpens`, which stays for a tap on a link
   tables, pictures and recordings hosting the book reader's views, its
   notes numbered by `footnoteNumbers`, `crossref` drawn as scripture by
   core.
+  The owner checked its scrolling through long notes with pictures and
+  tables (fine), and found a figure on screen at a chapter's open drawn
+  only after a scroll: fixed by laying the viewport out again until each
+  visible block's view is in (Mac bbc4d836, 0117).
 - M3, front matter and its search: done (Mac 4f56b0de..0e7cf051, 0112).
   Front matter opens in the commentary pane with an entry line and a bar
   of Back, contents and previous/next, and returns to the reader on Back,
