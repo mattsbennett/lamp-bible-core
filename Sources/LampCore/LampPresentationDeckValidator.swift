@@ -307,6 +307,33 @@ public enum LampPresentationDeckValidator {
                 "A comparison marks the words in which columns differ, and this slide has fewer than two."
             )
         }
+        // A column too long to mark marks nothing (record 0105).
+        if slide.comparisonIsTooLongToMark {
+            issue(
+                .warning,
+                "\(slidePath).variant",
+                "A column here reads more than \(LampPresentationComparison.mostWords) words, too long to compare "
+                    + "word by word, so where the columns differ isn't marked. Shorten it: a column reads best at "
+                    + "a few dozen words."
+            )
+        }
+        // How a comparison marks its columns (record 0105): read on a
+        // comparison only, and a mode Lamp doesn't know reads as the first.
+        if slide.compare != nil || slide.$compare.isUnreadable {
+            if slide.drawnVariant != .comparison {
+                issue(
+                    .warning,
+                    "\(slidePath).compare",
+                    "Only a comparison marks columns, so compare is not read on this slide."
+                )
+            } else if slide.$compare.isUnreadable {
+                issue(
+                    .warning,
+                    "\(slidePath).compare",
+                    "A comparison's compare is first, majority or each; this one is read as first."
+                )
+            }
+        }
 
         // A slide's own ground is held to the theme's own floor for words,
         // since the words can only take one of the theme's two grounds.

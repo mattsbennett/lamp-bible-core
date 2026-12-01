@@ -4,7 +4,9 @@ Status: Accepted, 2026-11-28; its paragraph on the remote's projection is
 superseded in part by 0070, under which a passage's citation follows the
 stored order and the projection moves nothing, and its "Words only" bullet
 in part by 0080, under which a frame holds the still picture the layout
-draws beside the words. Built (core: `LampPresentationComposition`,
+draws beside the words. See also 0105: a comparison goes to a remote with
+its marks written in as emphasis and no `variant`, the arranged slide sent
+beside its projection included. Built (core: `LampPresentationComposition`,
 `LampPresentationSlide.composedPlan`, the canvas's `composedPage`, the
 validator's `compositionIssues`, held by `LampPresentationCompositionTests` and
 `LampSlideCompositionRenderTests`; `lamp-bible-macos`: the deck skill's

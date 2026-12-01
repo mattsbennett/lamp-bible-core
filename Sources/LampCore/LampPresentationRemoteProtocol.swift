@@ -244,9 +244,14 @@ public struct LampPresentationRemoteState: Codable, Equatable, Sendable {
     /// Mac's; at `step` where the two reveal alike, and otherwise whole, at
     /// the step its clip plays once the Mac's does. The arranged slide and
     /// its own step go beside it, for a remote that draws composition.
+    ///
+    /// A comparison goes as its `comparisonProjection`, its marks written in
+    /// as emphasis, both ways: a remote that knows no `compare`, or no bound
+    /// on a column, would mark it its own way (record 0105).
     public static func sent(
         _ slide: LampPresentationSlide?, at step: Int
     ) -> (slide: LampPresentationSlide?, step: Int, composed: LampPresentationSlide?, composedStep: Int?) {
+        let slide = slide?.comparisonProjection
         guard let slide, slide.composedPlan != nil else { return (slide, step, nil, nil) }
         var projected = slide.layoutProjection
         if projected.revealPlan == slide.revealPlan { return (projected, step, slide, step) }

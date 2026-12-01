@@ -271,6 +271,10 @@ public struct LampPresentationSlide: Codable, Equatable, Identifiable, Sendable 
     /// `backgroundColor`. Absent, or not of the shape Lamp knows, means the
     /// deck's (record 0065).
     @LampPresentationLenient public var theme: LampPresentationSlideTheme?
+    /// How a comparison of three or four columns marks its first; see
+    /// `LampPresentationComparisonMode`. Absent, or not a mode Lamp knows,
+    /// means `first`, the first a plain reference (record 0105).
+    @LampPresentationLenient public var compare: LampPresentationComparisonMode?
 
     public init(
         id: String = UUID().uuidString.lowercased(),
@@ -284,7 +288,8 @@ public struct LampPresentationSlide: Codable, Equatable, Identifiable, Sendable 
         backgroundColor: String? = nil,
         variant: LampPresentationSlideVariant? = nil,
         composition: LampPresentationComposition? = nil,
-        theme: LampPresentationSlideTheme? = nil
+        theme: LampPresentationSlideTheme? = nil,
+        compare: LampPresentationComparisonMode? = nil
     ) {
         self.id = id
         self.layout = layout
@@ -296,6 +301,7 @@ public struct LampPresentationSlide: Codable, Equatable, Identifiable, Sendable 
         self.variant = variant
         self.composition = composition
         self.theme = theme
+        self.compare = compare
         self.speakerNotes = speakerNotes
         self.isHidden = isHidden
     }
