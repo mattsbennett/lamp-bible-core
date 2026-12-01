@@ -51,12 +51,15 @@ public enum LampWebDAVPersonalArchiveAdapter {
             throw LampWebDAVCompatibilityError.archiveConversionFailed
         }
         // Closed before the file is read back, not deferred past it. A file
-        // in WAL mode keeps a committed rewrite in its `-wal` until the last
-        // connection closes and checkpoints it, so the main file read while
-        // the connection is open still holds the old IDs.
+        // in WAL mode keeps a committed rewrite in its `-wal` until it is
+        // checkpointed, so the main file read while the connection is open
+        // still holds the old IDs. The checkpoint is run here and checked:
+        // the one a close runs discards its own error, and a checkpoint that
+        // failed partway leaves the main file part rewritten.
         let rewrite = Result {
             try rewriteModuleIDs(in: database, to: moduleID, kind: kind,
                                  mediaRootURL: mediaRootURL, fileManager: fileManager)
+            try checkpointCompletely(database)
         }
         guard sqlite3_close(database) == SQLITE_OK else {
             throw LampWebDAVCompatibilityError.archiveConversionFailed
@@ -68,6 +71,19 @@ public enum LampWebDAVPersonalArchiveAdapter {
             throw LampWebDAVCompatibilityError.archiveConversionFailed
         }
         return compressed
+    }
+
+    /// Every committed frame of a WAL-mode file written back into the main
+    /// file, or a failure. A file in another journal mode has no WAL, and
+    /// SQLite reports -1 frames on both sides.
+    private static func checkpointCompletely(_ database: OpaquePointer) throws {
+        var walFrames: Int32 = 0
+        var checkpointedFrames: Int32 = 0
+        guard sqlite3_wal_checkpoint_v2(
+            database, nil, SQLITE_CHECKPOINT_TRUNCATE, &walFrames, &checkpointedFrames
+        ) == SQLITE_OK, walFrames == checkpointedFrames else {
+            throw LampWebDAVCompatibilityError.archiveConversionFailed
+        }
     }
 
     private static func rewriteModuleIDs(
