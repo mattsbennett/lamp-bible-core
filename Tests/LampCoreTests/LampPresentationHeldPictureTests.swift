@@ -264,8 +264,9 @@ struct LampPresentationHeldPictureTests {
     /// Frames whose edges meet only touch, however the decimals add: 0.1
     /// and 0.2 make 0.30000000000000004, and a frame there beside one at
     /// 0.3 holds its picture (Codex, round 3). One a design unit over it
-    /// still overlaps. The validator's warning of word frames' covers
-    /// overlapping, over a picture, asks the same question.
+    /// still overlaps. The validator's warning of a frame's cover
+    /// overlapping another, where its backing always lays one (record
+    /// 0106), asks the same question.
     @Test func framesWhoseEdgesMeetOnlyTouch() {
         func slide(wordsWidth: Double) -> LampPresentationSlide {
             Self.slide(frames: [
@@ -280,14 +281,15 @@ struct LampPresentationHeldPictureTests {
         let over = slide(wordsWidth: 0.2 + 1.0 / 1_600)
         #expect(over.composedPlan?.refusals["pic"] == .overlaps("words"))
 
-        // Two frames of words over a picture behind the slide.
+        // Two frames of words over a picture behind the slide, the first
+        // with a shade.
         func covered(_ width: Double) -> [String] {
             let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
                 .init(kind: .image, assetPath: "Assets/b.jpg", altText: "B", placement: .background),
                 .init(kind: .title, text: "A", frame: "a"),
                 .init(kind: .body, text: "B", frame: "b"),
             ], composition: .init(frames: [
-                Self.frame("a", x: 0.1, y: 0.1, width: width, height: 0.35),
+                .init(name: "a", x: 0.1, y: 0.1, width: width, height: 0.35, backing: .init(form: "shade")),
                 Self.frame("b", x: 0.3, y: 0.1, width: 0.35, height: 0.35),
             ]))
             return LampPresentationDeckValidator.validate(Self.deck(slide)).map(\.path).filter { $0.hasSuffix(".backing") }

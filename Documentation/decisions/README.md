@@ -129,6 +129,8 @@ redesigned twice with the planner over eight Codex rounds and a real-Codex probe
 times its prose) is the slide design layer pass's loosening 4, in its item 3.
 0105 (a comparison marks its first column where the slide asks) is its
 loosening 5.
+0106 (an overlapping cover is warned of where it is always laid, and noted
+where it was drawn) is its loosening 6.
 0107 (the Mac reader keeps right-to-left footnote markers in order by a figure
 space) closes 0098's second edge and amends its numbering clause, after the
 isolates (iOS 633126a's rule) leaked on three Mac paths.

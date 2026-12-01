@@ -1067,13 +1067,14 @@ public enum LampPresentationDeckValidator {
                 && composed?.frames.first { $0.picture?.kind == .chart }?.id == frame.trimmedName
             issues += readabilityIssues(frame, theme: theme, grounds: grounds, path: framePath, standsAChart: standsAChart)
         }
-        // Readability (record 0071): a backing is kept within its own frame,
-        // but a frame lying over another can still put it under that
-        // frame's words. Over a picture every frame has a cover, its own
-        // backing or Lamp's automatic one.
+        // Readability (records 0071 and 0106): a backing is kept within its
+        // own frame, but a frame lying over another can still put it under
+        // that frame's words. Said here of a frame whose backing always lays
+        // a cover. Lamp's automatic cover is laid only where the words need
+        // it, which the drawing knows: `render_deck` says where one it drew
+        // overlaps another frame.
         let drawn = drawnIndex.values.sorted()
-        let covered = composed?.background != nil
-        for index in drawn where covered || composition.frames[index].backing != nil {
+        for index in drawn where composition.frames[index].asksForCover {
             let frame = composition.frames[index]
             guard let other = drawn.first(where: { $0 != index && frame.overlaps(composition.frames[$0]) }) else {
                 continue
@@ -1081,8 +1082,9 @@ public enum LampPresentationDeckValidator {
             issues.append((
                 .warning,
                 "\(base).frames[\(index)].backing",
-                "This frame's cover overlaps frame '\(composition.frames[other].trimmedName ?? "")', and can lie "
-                    + "under its words; keep a frame with a backing, or any frame over a picture, clear of the others."
+                "This frame's backing always lays a cover, which overlaps frame "
+                    + "'\(composition.frames[other].trimmedName ?? "")' and can lie under its words; keep a frame "
+                    + "with a shade, a plate or an opacity clear of the others."
             ))
         }
         if let composed {

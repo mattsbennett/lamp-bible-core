@@ -1,6 +1,9 @@
 # 0071. Each frame is made readable where its words stand
 
-Status: Accepted, 2026-11-28. Built (core: `LampPresentationFrameBacking`,
+Status: Accepted, 2026-11-28; its warning of an overlapping cover from
+"any frame over a picture" is superseded in part by 0106, under which the
+validators warn only of a backing that always lays a cover, and
+`render_deck` notes a cover Lamp laid of itself. Built (core: `LampPresentationFrameBacking`,
 `LampPresentationFrameRule`, a frame's `ink`, the treatment's `Preference`,
 the canvas's `composedWords`, the validator's `readabilityIssues`, the
 treatment's `verdicts` and the canvas's `LampFrameTreatmentsPreference`,

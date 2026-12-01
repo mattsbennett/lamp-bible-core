@@ -322,6 +322,17 @@ public struct LampPresentationPlainFrameLook: Equatable, Sendable {
 }
 
 extension LampPresentationFrame {
+    /// Whether this frame's backing lays a cover however quiet the picture
+    /// under its words is: a shade, a plate, or an opacity above 0, the
+    /// floor under Lamp's own (record 0071). Lamp's automatic cover is laid
+    /// only where the words need it, which only the drawing knows, so the
+    /// validator warns of an overlap only for a frame that asks for one
+    /// (record 0106).
+    public var asksForCover: Bool {
+        guard let backing else { return false }
+        return backing.drawnForm != .auto || (backing.drawnOpacity ?? 0) > 0
+    }
+
     /// The frame's look on a plain `ground` (record 0071). Only a plate in a
     /// colour of its own shows there. A named ink is kept where it reaches
     /// 4.5:1 on what it is read on, else the theme's ink that does; a plate

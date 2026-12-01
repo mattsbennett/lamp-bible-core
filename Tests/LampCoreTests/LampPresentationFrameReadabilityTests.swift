@@ -298,27 +298,44 @@ struct LampPresentationFrameReadabilityTests {
         #expect(faint.inkOverruled)
     }
 
-    /// Over a picture every frame has a cover, Lamp's own where it names no
-    /// backing, so frames that overlap there are warned of; on a plain
-    /// ground, frames with no backing draw none and are not.
-    @Test func framesOverAPictureAreWarnedOfOverlappingWithoutABacking() {
-        func slide(picture: Bool) -> LampPresentationSlide {
-            LampPresentationSlide(layout: .titleAndBody, blocks: (picture ? [
-                LampPresentationBlock(kind: .image, assetPath: "Assets/a.jpg", altText: "A", placement: .background),
-            ] : []) + [
-                .init(kind: .title, text: "A", frame: "a"),
-                .init(kind: .title, text: "B", frame: "b"),
-            ], composition: .init(frames: [
-                .init(name: "a", x: 0, y: 0, width: 0.5, height: 0.5),
-                .init(name: "b", x: 0.4, y: 0.4, width: 0.3, height: 0.3),
-            ]))
+    /// Only a frame whose backing always lays a cover (a shade, a plate, or
+    /// an opacity above 0) is warned of overlapping another, over a picture
+    /// or not. Lamp's automatic cover, laid only where the words need it,
+    /// is left to the drawing, which says where one it drew overlaps
+    /// (record 0106).
+    @Test func onlyABackingThatAlwaysLaysACoverIsWarnedOfOverlapping() {
+        let backings: [(LampPresentationFrameBacking?, Bool)] = [
+            (nil, false),
+            (.init(), false),
+            (.init(form: "auto"), false),
+            (.init(form: "auto", opacity: 0), false),
+            (.init(form: "glass"), false),
+            (.init(opacity: -1), false),
+            (.init(opacity: .nan), false),
+            (.init(form: "shade"), true),
+            (.init(form: "plate"), true),
+            (.init(form: "plate", opacity: 0), true),
+            (.init(form: "auto", opacity: 0.3), true),
+            (.init(form: "glass", opacity: 4), true),
+        ]
+        for picture in [true, false] {
+            for (backing, warned) in backings {
+                let slide = LampPresentationSlide(layout: .titleAndBody, blocks: (picture ? [
+                    LampPresentationBlock(kind: .image, assetPath: "Assets/a.jpg", altText: "A", placement: .background),
+                ] : []) + [
+                    .init(kind: .title, text: "A", frame: "a"),
+                    .init(kind: .title, text: "B", frame: "b"),
+                ], composition: .init(frames: [
+                    .init(name: "a", x: 0, y: 0, width: 0.5, height: 0.5, backing: backing),
+                    .init(name: "b", x: 0.4, y: 0.4, width: 0.3, height: 0.3),
+                ]))
+                #expect(slide.composition?.frames[0].asksForCover == warned)
+                let paths = LampPresentationDeckValidator.validate(LampPresentationDeck(title: "D", slides: [slide])).map(\.path)
+                #expect(paths.contains("slides[0].composition.frames[0].backing") == warned, "\(String(describing: backing)), picture: \(picture)")
+                // The frame it overlaps asks for none.
+                #expect(!paths.contains("slides[0].composition.frames[1].backing"))
+            }
         }
-        func paths(_ slide: LampPresentationSlide) -> [String] {
-            LampPresentationDeckValidator.validate(LampPresentationDeck(title: "D", slides: [slide])).map(\.path)
-        }
-        #expect(paths(slide(picture: true)).contains("slides[0].composition.frames[0].backing"))
-        #expect(paths(slide(picture: true)).contains("slides[0].composition.frames[1].backing"))
-        #expect(!paths(slide(picture: false)).contains { $0.hasSuffix(".backing") })
     }
 
     /// A fit is a plate's: a shade or Lamp's own cover lies around the words
