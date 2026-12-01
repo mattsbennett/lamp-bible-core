@@ -149,3 +149,7 @@ the answer to its own call, and one policy file per library with one writer.
 design layer pass's item 5: a stored, reviewable `wash` in place of a file
 darkened offline, drawn and judged in one place each, and a ranged video's
 bounds under it, which review corrected twice.
+0112 (the Mac draws a commentary's front matter in the commentary pane) is M3
+of the rich modules plan on the Mac: front matter read through core (0108),
+drawn by M2's pane, found by search (0109), and left by Back, another
+commentary or a verse chosen.
