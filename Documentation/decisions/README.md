@@ -181,3 +181,6 @@ its manifest, and fingerprinted by each file's bytes.
 0120 (a design's frame says its scale, ink and rule) is its second commit,
 amending 0115: a frame's title scale, its ink by a theme colour's name and
 its rule, read from the page into the composition `render_design` returns.
+0121 (the kit is classes and scripts, and names no colour) is its third
+commit: the structure classes, no custom elements, every colour from a
+token, held by a lint and by a grey theme drawing grey.
