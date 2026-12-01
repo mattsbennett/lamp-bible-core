@@ -1068,7 +1068,10 @@ verses it has loaded, not by `readerOpens`, which stays for a tap on a link
   lines, markers and note sheets (iOS 61197b6..8c5663d, 8c5663d..11b474d),
   right-to-left markers isolated (iOS 11b474d..633126a), heading kinds
   and cross-references with v47 (iOS 2d0c6de..b28e63b).
-- All the phone's rich-modules items are done.
+- All the phone's rich-modules items are done. Two follow-ups are open
+  since 0108: building its front-matter outline from core's
+  `LampCommentaryFrontMatterContents`, and searching front matter
+  (`includesCommentaryFrontMatter`), opening a hit by its place.
 
 **Mac** (lamp-bible-macos):
 - M1, the book reader's figures, tables, small caps and links: done (0079).
@@ -1078,7 +1081,10 @@ verses it has loaded, not by `readerOpens`, which stays for a tap on a link
   tables, pictures and recordings hosting the book reader's views, its
   notes numbered by `footnoteNumbers`, `crossref` drawn as scripture by
   core.
-- M3, front matter and its search: not started; it follows M2.
+- M3, front matter and its search: planned. Core gave it the outline
+  rules (`LampCommentaryFrontMatterContents`) and a page's stored
+  `blocksJSON` (core 41253ed, 0108). The Mac will pass
+  `includesCommentaryFrontMatter: true`.
 - M4, links: not started; it follows M3. It will use
   `resolveCommentaryLink`, `readerOpens`, `LampBlockAnchor.find` and the
   note's own chapter.
