@@ -217,9 +217,9 @@ shrink (record 0100).
      washed, so loosening 9 is dropped and 10 stays a note. The five loop
      frames, and whether a 0.63 wash of the original loop looks as well in
      a room as the agents' darkened file, are for the projector test.
-6. **`render_design`** (done: Mac cb6af63f, b49ed645, 5ad418ca, 644cc09d,
-   42374c08, and 08397628, 52512d4b and a3de6ced for Codex's three rounds;
-   records 0114, 0115). Mac only, no format change.
+6. **`render_design`** (done: Mac f41e925d, 1ff12d93, 74303caf, b1c9b052,
+   22e876af, and 31b19e2d, cf2f6021, 14607e30 and be779e99 for Codex's four
+   rounds; records 0114, 0115). Mac only, no format change.
    - `LampDesignRenderer` serves a page from `Assets` with the theme as
      tokens, reads its frames and settings schema with Lamp's script in a
      world of its own, and fingerprints its inputs; `DesignGateTests` hold
@@ -227,15 +227,17 @@ shrink (record 0100).
      (0114).
    - **Changed after Codex's second round (Fable's ruling):** each drawing
      has a web view and a server of its own, torn down however it ends. The
-     session keeps only the compiled content rules, three's manifest and the
-     scripts' sources. The kept web view first planned leaked one drawing
+     session keeps only Lamp's own data: the compiled content rules, three's
+     manifest, the three.js files it has checked against that manifest, and
+     the scripts' sources. Nothing a page names outlives its drawing. The kept web view first planned leaked one drawing
      into the next: its address and history grew, timers outlived their
      drawing, and late errors landed on the next. CSS motion a page keeps
      past Lamp's rule is cancelled before the frames are read, and the
      frames are read again after the snapshot, so a page whose frames
      differ between the two reads is refused; a motion during the capture
-     that is undone before the second read passes. A frame may be moved but never turned, flipped or resized, and
-     is kept only where core would draw it.
+     that is undone before the second read passes. A frame may be moved but
+     never turned, flipped, resized or cut by a clip, and is kept only where
+     core would draw it.
    - `render_design`, a workspace session's tool, and `lamp-mcp
      --render-design`, through one function, draw a page in a deck's
      slide's theme, or a theme given, write only the still beside it, and
@@ -307,3 +309,10 @@ shrink (record 0100).
 - `Refusal.moving` is no longer produced. Done with item 3: the case and
   its message are gone from core, once origin's Mac and iOS named it
   nowhere.
+- Found during item 6, and older than it: a deck in a subfolder has its
+  pictures found in two places. `lamp-mcp --render-deck` resolves them
+  against the deck's own folder (`DeckPreviewSupport.swift:286–296`), while
+  the MCP deck tools, given a deck by `path`, resolve them against the
+  workspace's top (`DeckToolSupport.swift:418–421`). They should agree;
+  once they do, `render_design` can take a deck in a subfolder, which it
+  refuses for now (0115).

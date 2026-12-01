@@ -151,6 +151,25 @@ Codex's third round found three more:
   bytes read. Each file is now read once a session, its bytes hashed and
   checked against the manifest, and a file that differs is refused.
 
+Its fourth round found four more:
+
+- A frame an ancestor's `overflow` or `contain: paint` cut, or a clip path,
+  was read at its full size, which the still doesn't show. It is now left
+  out with a note, under Fable's class-B ruling: a frame drawn at another
+  size than laid out is refused.
+- The session kept a three.js path the manifest doesn't name, with its
+  refusal, for the helper's life, so a page could make it grow. A path the
+  manifest doesn't name is now refused before anything is kept, and the
+  session keeps only Lamp's own files.
+- The WebGPU status crossed the bridge as whatever the page put on the
+  registry, a megabyte of text included, before Lamp chose its own words
+  for it. Lamp's expression now returns only a known code or a fixed
+  fallback.
+- A data URL given as a setting reached the page in two spellings: as its
+  text from the command line, and re-encoded from the MCP SDK's data. Both
+  now take one spelling, `data:<type>;base64,<data>`, and the length limit
+  applies to it, so one setting has one fingerprint either way.
+
 ## Rejected
 
 - **No inline script** (a nonce or hash for each): every golden page would

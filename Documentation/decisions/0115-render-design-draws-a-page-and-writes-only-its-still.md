@@ -25,7 +25,7 @@ opened on a writing's workspace.**
   `deck` and `theme`. The schema says `anyOf`, since some clients refuse a
   top-level `oneOf` (0102); a call naming both, or `slide` without `deck`,
   is refused with what to pass.
-  - `deck`, a deck file's path in the workspace, read as the deck tools read
+  - `deck`, a deck file at the workspace's top, read as the deck tools read
     one (0102), with optional `slide`, whose own theme and ground are laid
     over the deck's. The size follows the deck's aspect: 1920 × 1080 or
     1440 × 1080.
@@ -46,15 +46,18 @@ opened on a writing's workspace.**
 - **A WebGPU frame Lamp couldn't keep** for its still refuses the drawing, in
   Lamp's own words. Lamp's keep script records the failure's code on its
   registry in the page's world, and Lamp reads the code back after the last
-  draw and after the snapshot: only the code crosses, and the page has no
-  handler to post to. A page can set or clear that code itself, which
-  changes only whether its own still is written.
+  draw and after the snapshot. Lamp's expression returns nothing, one of
+  its own codes, or a fixed fallback, whatever the registry holds, so only a
+  known code crosses the bridge, and the page has no handler to post to. A
+  page can set or clear that code itself, which changes only whether its own
+  still is written.
 - **It returns:**
   - the still and its size;
   - `frames`, each frame's content box, with `surface`, its border box,
     each a frame core would draw, its edges rounded to four places and one
-    a unit past the slide snapped onto it; a frame turned, flipped or
-    resized is left out with a note, since a frame may only be moved;
+    a unit past the slide snapped onto it; a frame turned, flipped, resized
+    or cut by a clip is left out with a note, since a frame may only be
+    moved;
   - `takes` beside them, since a deck's frame has no such field;
   - the page's settings schema, and `applied`, what the page was given;
   - `with`, the fingerprint of what drew it;
@@ -69,6 +72,11 @@ opened on a writing's workspace.**
   by pattern, the schema parsed in Swift, notes and errors capped. Settings
   given are checked the same way: at most 32, each named by the frame
   pattern, numbers finite, text at most 200 characters.
+- **A deck in a subfolder is refused, for now,** before anything is read or
+  written, with a note saying why. Lamp's deck tools find a subfolder deck's
+  pictures from the workspace's top, and `lamp-mcp --render-deck` from the
+  deck's own folder, so no one path to the still would serve both. Once the
+  two agree (the plan's follow-ups), subfolder decks can be drawn for.
 - **The helper keeps one design session** for its life, holding the compiled
   content rules and what it reads of Lamp's files; each drawing has a web
   view of its own (0114). `--render-design` draws with a session of its
