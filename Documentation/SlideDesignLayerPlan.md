@@ -270,10 +270,39 @@ shrink (record 0100).
      file checks before them and the web view's teardown after, and isn't a
      whole Studio edit. Item 10 times a whole edit before the call is
      final.
-7. **Kit v1:** the tokens, the nine templates, and "Vespers Candlelight" as
-   one built-in theme. Each template is tested in each theme: frames inside
-   their surfaces, and no cover needed. Fable's build plan, 2026-12-01, with
-   its claims checked against the code:
+7. **Kit v1** (done: Mac 8725dfd1, 55bab727, d81f94b4, 3049db5e, 9b429d44,
+   51c92748; records 0119 to 0124): the tokens, the nine templates, and
+   "Vespers Candlelight" as one built-in theme. Each template is tested in
+   each theme: frames inside their surfaces, and no cover needed.
+   - **What was measured.**
+     - `eachTemplateInEachTheme` draws 166 slides: the nine templates in all
+       seven built-in themes at both shapes, at their defaults (126), and in
+       Vespers each count at its least and most and each toggle the other
+       way (40), with the golden deck's faces and type and words in every
+       frame. Every frame is judged, its words lie within its surface, none
+       overflows, and none needs a cover at no wash.
+     - The shade rule needed no tuning. One template rule did: under the
+       default light, over the top left, Linen's accent number in `number`
+       needed a cover of 0.29 at widescreen, so that template puts its light
+       over its marks, at (0.92, −0.15). With the shade turned toward the
+       ink instead, the number needs a cover in Harbour and Linen. Steps'
+       accent numbers pass under the default light.
+     - The first run failed only the zigzag timeline's dates above the line:
+       their frame ended on half a design unit, and Lamp sets words on
+       whole units. The frame now ends on a whole unit.
+     - Run times, on minitail under the build lock with other builds
+       running, so not a measure of this Mac: the template suite about 75 s
+       a run (1,482 s for 20 in a row), the kit's 15 tests about 30 s.
+     - Every new test was run 20 times in a row, and broken on purpose to
+       see it fail: 41 mutants across the six commits, each caught but one
+       card gap inside the grid's 0.005 tolerance, whose wider twin was.
+   - **Added beside the plan.** `theLitGroundIsLitFromTheTokens` (each
+     grainless pixel computed in Swift from the theme, which caught the
+     glow's and the vignette's colour swapped); the colour lint reads a
+     script's strings, since `lampKit.color` is the API's own name;
+     `lampKit.frame` takes the kit's classes and keeps their padding; a
+     table's cells are `.lamp-cell` wherever placed.
+   Fable's build plan, 2026-12-01, with its claims checked against the code:
    - **Corrections to the plan above.**
      - "Vespers Candlelight" is core's existing `vespers` theme
        (#241318 / #F7EEE9 / #E39B5C, the golden deck's theme id) under the
