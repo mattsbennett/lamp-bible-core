@@ -178,3 +178,6 @@ with their panel and setting, styled notes, heading kinds, and carry-on.
 slide design layer pass's item 7, its first commit: Lamp's design kit in
 `AnimationRuntime/kit/`, served to a design's page at `/lamp/kit/` only by
 its manifest, and fingerprinted by each file's bytes.
+0120 (a design's frame says its scale, ink and rule) is its second commit,
+amending 0115: a frame's title scale, its ink by a theme colour's name and
+its rule, read from the page into the composition `render_design` returns.
