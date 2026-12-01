@@ -83,6 +83,26 @@ resolved, the comparison records 0026 and 0102 removed elsewhere.
 - **When a deck this Mac didn't build is drawn again.** Whether that takes an
   explicit action is still open in the plan.
 
+## Wrong first
+
+Codex's first round on the Mac's commits found the wall short in five
+places, each now held by a test:
+
+- `render_animation` resolved a page that was a link before the folder's
+  check saw it, so the link's target was drawn. It now opens the page by its
+  own name.
+- An SVG can be loaded as a document and run script, and was served without
+  the policy. It is now served under it, as a page is.
+- A design page could post to the error handler itself, and what it posted
+  was formatted before it was cut short. A design's problems are now
+  reported from Lamp's own content world, and both renderers look at a
+  report's type and length before formatting it.
+- What a page says was cut by UTF-16 units, so a cut could split a character
+  and fail the whole report. It is now cut at whole characters, and a schema
+  too long to read isn't sent.
+- A design that failed or timed out left its page running in the kept web
+  view. It is now unloaded, and the view let go.
+
 ## Rejected
 
 - **No inline script** (a nonce or hash for each): every golden page would
