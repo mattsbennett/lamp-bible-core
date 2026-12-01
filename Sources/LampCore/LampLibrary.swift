@@ -41,7 +41,21 @@ public actor LampLibrary {
     )] = [:]
     /// Each translation's verse numbering, read once: comparing translations
     /// asks for it on every chapter.
-    private var versifications: [String: LampVersification] = [:]
+    ///
+    /// Keyed by the file read as well as the ID: another library installing
+    /// a translation over a bundled one of the same ID moves the ID to a
+    /// file this one has never opened, so no revision is seen to move, and
+    /// an ID-only key kept the bundle's numbering. Found by Codex.
+    private var versifications: [CachedModuleKey: LampVersification] = [:]
+    /// Each translation's verse-0 refs (`titleVerses(moduleID:)`), read
+    /// once, keyed and forgotten as `versifications` is.
+    private var titleVerseSets: [CachedModuleKey: Set<Int>] = [:]
+
+    /// A module ID and the database file it was read from.
+    private struct CachedModuleKey: Hashable {
+        let moduleID: String
+        let path: String
+    }
     /// The translations installed as files, as `heldTranslationID` last
     /// read them, and the names of the files in the folder they were read
     /// from: a module installed or removed, by this library or another
@@ -475,13 +489,54 @@ public actor LampLibrary {
     /// `versification_mappings`.
     public func versification(moduleID requested: String) throws -> LampVersification {
         let moduleID = heldTranslationID(requested)
-        let queue = try openDatabase(moduleID: moduleID)
-        if let known = versifications[moduleID] { return known }
+        let (queue, key) = try openDatabaseKeyed(moduleID: moduleID)
+        if let known = versifications[key] { return known }
         let versification = try queue.read { db in
             try LampVersification.declared(in: db, translationID: moduleID)
         }
-        versifications[moduleID] = versification
+        versifications[key] = versification
         return versification
+    }
+
+    /// The psalm titles a translation keeps as verses: the refs of its
+    /// verse-0 rows, as `LampVersification.readerOpens` and `readerVerse`
+    /// ask through `holds`. A title the translation keeps no row for is a
+    /// heading over verse 1, and a ref that isn't here is one of those.
+    ///
+    /// Read once, as `versification(moduleID:)` is, and forgotten with it
+    /// when the file changes.
+    public func titleVerses(moduleID requested: String) throws -> Set<Int> {
+        let moduleID = heldTranslationID(requested)
+        let (queue, key) = try openDatabaseKeyed(moduleID: moduleID)
+        if let known = titleVerseSets[key] { return known }
+        let titles = try queue.read { db in
+            let tables = try tableNames(in: db)
+            // By `ref`, which an index covers in both layouts: on `verse`
+            // alone the read would visit every row of the translation. And
+            // `verse` too, as a row's ref can read as a title its verse
+            // isn't: Psalm 2:1000 is stored as 19003000 (Codex).
+            let refs: [Int]
+            if tables.contains("translation_meta") && tables.contains("verses") {
+                refs = try Int.fetchAll(db, sql: "SELECT ref FROM verses WHERE ref % 1000 = 0 AND verse = 0")
+            } else if tables.contains("translation_verses") {
+                // A bundle holds every kind in one file: an ID its list of
+                // translations lacks is a dictionary or a commentary, refused
+                // as one in a file of its own is, not a translation without
+                // titles. Found by Codex.
+                if tables.contains("translations"),
+                   try Bool.fetchOne(db, sql: "SELECT 1 FROM translations WHERE id = ?", arguments: [moduleID]) == nil {
+                    throw LampLibraryError.notATranslation(moduleID)
+                }
+                refs = try Int.fetchAll(db, sql: """
+                    SELECT ref FROM translation_verses WHERE translation_id = ? AND ref % 1000 = 0 AND verse = 0
+                    """, arguments: [moduleID])
+            } else {
+                throw LampLibraryError.notATranslation(moduleID)
+            }
+            return Set(refs)
+        }
+        titleVerseSets[key] = titles
+        return titles
     }
 
     /// The sources a translation declares for its tagging
@@ -5159,6 +5214,12 @@ public actor LampLibrary {
         try openReadOnlyDatabase(at: databaseURL(moduleID: moduleID))
     }
 
+    /// `openDatabase`, with the key a cache of what was read from it uses.
+    private func openDatabaseKeyed(moduleID: String) throws -> (DatabaseQueue, CachedModuleKey) {
+        let url = try databaseURL(moduleID: moduleID)
+        return (try openReadOnlyDatabase(at: url), CachedModuleKey(moduleID: moduleID, path: url.path))
+    }
+
     private func databaseURL(moduleID: String) throws -> URL {
         let url = databasesURL
             .appendingPathComponent(storageKey(for: moduleID))
@@ -5197,6 +5258,7 @@ public actor LampLibrary {
             // Another process may have reinstalled the module. A live reader
             // must not keep using the old inode or its derived verse numbering.
             versifications.removeAll()
+            titleVerseSets.removeAll()
             strongsFingerprints.removeAll()
         }
         var configuration = Configuration()
@@ -5229,6 +5291,7 @@ public actor LampLibrary {
             openDatabaseOrder.removeFirst()
             openDatabases[oldest] = nil
             versifications.removeAll()
+            titleVerseSets.removeAll()
             strongsFingerprints.removeAll()
         }
         return queue
@@ -5347,6 +5410,7 @@ public actor LampLibrary {
         openDatabases.removeAll()
         openDatabaseOrder.removeAll()
         versifications.removeAll()
+        titleVerseSets.removeAll()
         strongsFingerprints.removeAll()
         installedMetadata.removeAll()
         installedTranslationIDs = nil

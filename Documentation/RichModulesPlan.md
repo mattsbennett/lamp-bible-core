@@ -1083,13 +1083,18 @@ verses it has loaded, not by `readerOpens`, which stays for a tap on a link
   tables, pictures and recordings hosting the book reader's views, its
   notes numbered by `footnoteNumbers`, `crossref` drawn as scripture by
   core.
-- M3, front matter and its search: planned. Core gave it the outline
+- M3, front matter and its search: being built. Core gave it the outline
   rules (`LampCommentaryFrontMatterContents`) and a page's stored
-  `blocksJSON` (core 41253ed, 0108). The Mac will pass
-  `includesCommentaryFrontMatter: true`.
-- M4, links: not started; it follows M3. It will use
-  `resolveCommentaryLink`, `readerOpens`, `LampBlockAnchor.find` and the
-  note's own chapter.
+  `blocksJSON` (core 41253ed, 0108), and front matter takes its own turns
+  in a search merge (core 119a2be, 0109). The Mac passes
+  `includesCommentaryFrontMatter: true`, and opens front matter in the
+  study pane.
+- M4, links: planned; it follows M3. Its first item reads the pane by
+  0097 (`englishChapters`, `counterparts`, `readerVerse`), and the rest
+  use `resolveCommentaryLink`, `readerOpens`, `LampBlockAnchor.find` and
+  the note's own chapter. Core reads the titles a translation keeps as
+  verses for their `holds` (`LampLibrary.titleVerses(moduleID:)`), so
+  the Mac needn't work out which verse 0 core will ask about.
 - Step 7's half, 7.2, landed (Mac f1e2a367..e5fb285d, record 0095). The
   Mac's pictures arrive as manifest members only, and its first copies
   are published from it.
@@ -1193,7 +1198,7 @@ the follow-up is to refuse such an archive at import. (0074)
   the panel may show a note's own chapter, the no-chapter page included,
   where the note's numbering differs from the reader's or the note has no
   chapter, marking that it is away and offering a way back. Briefed to
-  both apps; the phone's is in progress, and the Mac's comes with M4.
+  both apps; the phone's is done, and the Mac's is M4's first item.
 - `wholeNumber` copies: `LampCommentaryBlocks` and
   `CommentarySeriesCompiler` keep their own, the series one rounding a
   float. Consolidate onto the exact `LampVerseCrossReferences.wholeNumber`.
