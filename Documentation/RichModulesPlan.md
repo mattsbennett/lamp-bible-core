@@ -1068,10 +1068,12 @@ verses it has loaded, not by `readerOpens`, which stays for a tap on a link
   lines, markers and note sheets (iOS 61197b6..8c5663d, 8c5663d..11b474d),
   right-to-left markers isolated (iOS 11b474d..633126a), heading kinds
   and cross-references with v47 (iOS 2d0c6de..b28e63b).
-- All the phone's rich-modules items are done. Two follow-ups are open
-  since 0108: building its front-matter outline from core's
-  `LampCommentaryFrontMatterContents`, and searching front matter
-  (`includesCommentaryFrontMatter`), opening a hit by its place.
+- All the phone's rich-modules items are done, with 0108's two follow-ups
+  (iOS 1ca792d): its front-matter outline is core's
+  `LampCommentaryFrontMatterContents`, and its search finds front matter
+  (`includesCommentaryFrontMatter`) and opens a hit at its place. Its
+  Codex found front matter ranked after every tying unit; core gives it
+  its own turns (119a2be, 0109).
 
 **Mac** (lamp-bible-macos):
 - M1, the book reader's figures, tables, small caps and links: done (0079).
