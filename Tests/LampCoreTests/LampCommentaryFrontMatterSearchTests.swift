@@ -341,6 +341,39 @@ struct LampCommentaryFrontMatterSearchTests {
         }
     }
 
+    /// A section matched only in its text, tying with a module's units,
+    /// takes its turn beside them, not after every one: front matter is its
+    /// own stream in the merge (0109). Through `gather` and the merge of
+    /// core's own results alike.
+    @Test func aSectionTyingWithUnitsTakesTurnsWithThem() throws {
+        var root = try #require(try JSONSerialization.jsonObject(with: Self.richExample()) as? [String: Any])
+        var frontMatter = try #require(root["frontMatter"] as? [String: Any])
+        var sections = try #require(frontMatter["sections"] as? [[String: Any]])
+        sections[0]["blocks"] = [["type": "paragraph", "content": ["text": "A zephyr crosses the introduction."]]]
+        frontMatter["sections"] = sections
+        root["frontMatter"] = frontMatter
+        var chapters = try #require(root["chapters"] as? [[String: Any]])
+        var verses = try #require(chapters[0]["verses"] as? [[String: Any]])
+        for verse in 2...7 {
+            verses.append(["sv": 43_001_000 + verse, "blocks": [["type": "paragraph", "content": ["text": "A zephyr passes verse \(verse)."]]]])
+        }
+        chapters[0]["verses"] = verses
+        root["chapters"] = chapters
+        let fixture = try Fixture()
+        let queue = try fixture.database(try JSONSerialization.data(withJSONObject: root))
+
+        let found = try Self.gathered(queue, modules: [Self.rich], query: "zephyr", frontMatter: true)
+        #expect(found.filter { !Self.isFrontMatter($0) }.count == 6)
+        let section = try #require(found.firstIndex(where: Self.isFrontMatter))
+        #expect(section == 1, "\(found.map(\.title))")
+
+        let merged = LampModuleSearch.ranked(
+            Array(found.filter { !Self.isFrontMatter($0) }) + found.filter(Self.isFrontMatter),
+            by: LampSearchQuery("zephyr"), limit: 40
+        )
+        #expect(merged.firstIndex(where: Self.isFrontMatter) == 1, "\(merged.map(\.title))")
+    }
+
     /// `withSnippet` and `withPhrase` keep the place a result opens.
     @Test func copiesKeepThePlace() {
         let place = LampApplicationLink.commentaryFrontMatter(moduleID: "EXR_John", book: 43, sectionID: "intro", anchor: nil)

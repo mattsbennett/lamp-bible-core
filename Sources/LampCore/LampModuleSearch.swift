@@ -1224,7 +1224,8 @@ public enum LampModuleSearch {
     /// within a kind the modules take turns, each in its
     /// own order, best first where it ranks its rows: taking them a database
     /// at a time gave every place in a common word's results to whichever was
-    /// searched first.
+    /// searched first. A commentary's front matter takes its own turns
+    /// beside its units (`turnStream`).
     public static func ranked(
         _ results: [LampModuleSearchResult],
         by query: LampSearchQuery,
@@ -1238,8 +1239,19 @@ public enum LampModuleSearch {
             named: { $0.kind == .quiz ? [$0.subtitle ?? ""] : [$0.title, $0.subtitle ?? ""] + $0.glosses },
             shown: { $0.kind == .quiz ? [$0.title, $0.snippet] : [$0.snippet] },
             holdingPhrase: \.holdsPhrase,
-            from: { ($0.kind.rawValue, $0.moduleID) }
+            from: { ($0.kind.rawValue, turnStream(module: $0.moduleID, frontMatter: $0.opensCommentaryFrontMatter)) }
         )
+    }
+
+    /// What a result takes turns as among the equals of its kind in a merge:
+    /// its module, and a commentary's front matter apart from its units. The
+    /// two are found by two indexes, each ranked in its own order, and the
+    /// front matter comes after the units; as one module, a section matched
+    /// only in its text took its turn after every unit that tied with it,
+    /// hundreds of places down for a common word (found by the phone's
+    /// Codex, 0109). No module id holds a NUL, so the two never meet.
+    public static func turnStream(module: String, frontMatter: Bool) -> String {
+        frontMatter ? module + "\u{0}front matter" : module
     }
 
     /// The words a dictionary entry is glossed with, each one a name the
@@ -1605,6 +1617,12 @@ extension LampModuleSearchResult {
     }
 
     /// The same result, opening `place`.
+    /// Whether this result opens a commentary's front-matter section, as a
+    /// hit `commentaryFrontMatter` found does.
+    public var opensCommentaryFrontMatter: Bool {
+        if case .commentaryFrontMatter = place { true } else { false }
+    }
+
     func withPlace(_ place: LampApplicationLink?) -> LampModuleSearchResult {
         LampModuleSearchResult(
             id: id, kind: kind, moduleID: moduleID, moduleName: moduleName,

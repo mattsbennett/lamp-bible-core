@@ -138,3 +138,6 @@ isolates (iOS 633126a's rule) leaked on three Mac paths.
 front-matter reads, asked for by the Mac before its M3: the phone's outline
 rules lifted into `LampCommentaryFrontMatterContents`, and a page's stored
 `blocksJSON`.
+0109 (a commentary's front matter takes its own turns in a search merge)
+follows 0108 and the phone's front-matter search: a section tying with a
+module's units no longer waits behind all of them.

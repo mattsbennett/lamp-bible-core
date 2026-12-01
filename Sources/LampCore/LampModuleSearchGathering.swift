@@ -303,14 +303,24 @@ public struct LampModuleSearchGathering<Result> {
     }
 
     /// Without words to rank by, every result ranks alike, and the modules
-    /// of a kind take turns, each in the order it gave its own.
+    /// of a kind take turns, each in the order it gave its own, a
+    /// commentary's front matter apart from its units
+    /// (`LampModuleSearch.turnStream`).
     private func ordered(limit: Int) -> [Found] {
         LampModuleSearch.ranked(
             found, by: request.parsedQuery, limit: limit,
             named: { shape.named($0.result) },
             shown: { shape.shown($0.result) },
             holdingPhrase: { shape.holdsPhrase($0.result) },
-            from: { (shape.kind($0.result).rawValue, shape.module($0.result)) }
+            from: { found in
+                (
+                    shape.kind(found.result).rawValue,
+                    LampModuleSearch.turnStream(
+                        module: shape.module(found.result),
+                        frontMatter: found.deferred?.hit.opensCommentaryFrontMatter == true
+                    )
+                )
+            }
         )
     }
 
