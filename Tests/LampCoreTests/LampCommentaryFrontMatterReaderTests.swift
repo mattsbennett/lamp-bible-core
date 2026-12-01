@@ -398,6 +398,33 @@ struct LampCommentaryFrontMatterReaderTests {
         #expect(made("a:b", parent: nil).id == "M:43:a%3Ab")
     }
 
+    /// A page carries its stored `blocks_json` as read, for a view to key
+    /// its drawing by, and the outline built from the reader's sections
+    /// opens and nests as the example does (0108).
+    @Test func aPageCarriesItsStoredBlocksAndTheOutlineReadsTheExample() throws {
+        let fixture = try Fixture()
+        let volume = try fixture.database(try Self.schemaExample("commentary_rich_example.json"))
+        try volume.read { db in
+            let stored = try String.fetchAll(
+                db, sql: "SELECT blocks_json FROM commentary_front_matter WHERE section_id IN ('intro', 'outline') ORDER BY section_id"
+            )
+            let intro = try #require(try LampCommentaryReader.frontMatterSection(in: db, module: Self.rich, bookNumber: 43, sectionID: "intro"))
+            let outline = try #require(try LampCommentaryReader.frontMatterSection(in: db, module: Self.rich, bookNumber: 43, sectionID: "outline"))
+            #expect(stored.count == 2)
+            #expect(intro.blocksJSON == stored.first)
+            #expect(outline.blocksJSON == stored.last)
+            #expect(intro.blocksJSON != outline.blocksJSON)
+
+            let contents = LampCommentaryFrontMatterContents(
+                sections: try LampCommentaryReader.frontMatterSections(in: db, module: Self.rich, bookNumber: 43)
+            )
+            #expect(contents.entryTitle == "Introduction to John")
+            #expect(contents.entrySectionID == "intro")
+            #expect(contents.ancestors(of: "outline").map(\.sectionID) == ["intro"])
+            #expect(contents.below("intro").map(\.sectionID) == ["outline"])
+        }
+    }
+
     /// No section id holds a NUL, so one asked for with a NUL opens nothing:
     /// bound, it would end there and open the section before it.
     @Test func aSectionIDWithANulOpensNothing() throws {

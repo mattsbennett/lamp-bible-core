@@ -99,10 +99,20 @@ public struct LampCommentaryFrontMatterPage: Equatable, Sendable {
     /// a book section's are, so a block a reader cannot decode is left out
     /// and the rest kept.
     public let blocks: [LampBookContentBlock]
+    /// The section's `blocks_json` as stored, read as a page reads a unit's
+    /// text (`LampCommentaryUnit.blocksJSON`): what a view keys its drawing
+    /// by, as `blocks` is not `Hashable`. nil where the column holds no
+    /// text.
+    public let blocksJSON: String?
 
     public init(section: LampCommentaryFrontMatterSection, blocks: [LampBookContentBlock]) {
+        self.init(section: section, blocks: blocks, blocksJSON: nil)
+    }
+
+    public init(section: LampCommentaryFrontMatterSection, blocks: [LampBookContentBlock], blocksJSON: String?) {
         self.section = section
         self.blocks = blocks
+        self.blocksJSON = blocksJSON
     }
 }
 
@@ -156,7 +166,8 @@ extension LampCommentaryReader {
             section: section(from: row, module: module),
             // The decoding the book reader and `LampCommentaryStoredBody`
             // give blocks.
-            blocks: frontMatterBlocks(row)
+            blocks: frontMatterBlocks(row),
+            blocksJSON: text(row, "blocks_json")
         )
     }
 

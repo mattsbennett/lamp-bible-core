@@ -128,3 +128,7 @@ redesigned twice with the planner over eight Codex rounds and a real-Codex probe
 0107 (the Mac reader keeps right-to-left footnote markers in order by a figure
 space) closes 0098's second edge and amends its numbering clause, after the
 isolates (iOS 633126a's rule) leaked on three Mac paths.
+0108 (a commentary's front-matter outline is core's) follows step 6's
+front-matter reads, asked for by the Mac before its M3: the phone's outline
+rules lifted into `LampCommentaryFrontMatterContents`, and a page's stored
+`blocksJSON`.
