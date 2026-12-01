@@ -157,3 +157,10 @@ commentary or a verse chosen.
 modules plan on the Mac: the pane reads across numberings (0097), links resolve
 through core to a note, a block, front matter, a book section or a passage, and
 the pane goes to a note's own chapter with a way back.
+0114 (a page Lamp draws is walled in) is the slide design layer pass's item
+6: a design's or an animation's page reads only its folder held open,
+through no link and no second name, under a Content-Security-Policy, and
+what it says is bounded.
+0115 (`render_design` draws a page and writes only its still) is the tool on
+top of it: a page drawn in a deck's slide's theme, its still written beside
+it, and its frames returned as a composition to paste; the deck untouched.
