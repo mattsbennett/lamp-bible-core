@@ -302,7 +302,8 @@ already decodes `frame` and only the validator refused it on a non-word.
        it plays. Laid-out slides had the same mismatch, and the same
        predicate fixed it there.
      - **Follow-up:** remove `Refusal.moving` once the Mac's step 3 commit
-       is on origin and nothing names it.
+       is on origin and nothing names it. Done with the slide design layer
+       plan's item 3.
      - **The canvas needed nothing.** `heldPicture(unit:)` is the layout's
        own `imageArea`, which already laid `playback(of:)` and a streamed
        clip over the still, in the picture's rounded clip; it draws a

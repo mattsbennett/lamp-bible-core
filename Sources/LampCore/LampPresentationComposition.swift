@@ -492,11 +492,6 @@ public struct LampPresentationComposedPlan: Equatable, Sendable {
         /// Its frame's own rule, beside or above the caption, can reach
         /// into the drawn frame named.
         case ruleReaches(String)
-        /// It is a picture that plays a video or a clip. No longer produced
-        /// since the composition plan's item 8, step 3 (record 0069,
-        /// amended): a frame holds a moving picture as a still one. Kept,
-        /// with its message, until the Mac no longer names it, then removed.
-        case moving
         /// Its layout draws another picture or chart beside the words, the
         /// only one a frame can hold.
         case notBeside
@@ -526,9 +521,6 @@ public struct LampPresentationComposedPlan: Equatable, Sendable {
                 "its frame's rule can reach into frame '\(name)'. Keep a frame holding a picture or chart, with "
                     + "its rule, clear of the others by the rule's weight and \(Int(2 * LampPresentationFrameRule.gap)) design units, "
                     + "or take its rule away"
-            case .moving:
-                "a picture in a frame is drawn still, and this one plays a video or clip. Put it behind the "
-                    + "slide to play it, or take its video away"
             case .notBeside:
                 "a frame holds only the picture or chart the slide's layout draws beside its words, and this "
                     + "is not it. Move it to another slide"

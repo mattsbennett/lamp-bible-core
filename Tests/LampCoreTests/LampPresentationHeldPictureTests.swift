@@ -161,9 +161,6 @@ struct LampPresentationHeldPictureTests {
                         for block in composed.ignored where !block.kind.isFramed && !block.isBackground {
                             #expect(composed.refusals[block.id] != nil, "\(layout) \(block.id)")
                         }
-                        // `moving` is kept only for the Mac's sake, and never
-                        // produced (record 0069, amended).
-                        #expect(!composed.refusals.values.contains(.moving), "\(layout)")
                         checked += 1
                     }}
                 }}}

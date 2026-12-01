@@ -221,5 +221,6 @@ shrink (record 0100).
   (these two, `LampAnimationRendererTests` and `LampAnimationThreeTests`,
   which failed the same way in the full suite) passes that under a
   five-minute time limit, but for the tests of a timeout itself.
-- `Refusal.moving` is no longer produced. Remove it now that the Mac's
-  step 3 is on origin.
+- `Refusal.moving` is no longer produced. Done with item 3: the case and
+  its message are gone from core, once origin's Mac and iOS named it
+  nowhere.
