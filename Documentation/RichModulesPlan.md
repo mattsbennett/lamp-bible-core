@@ -1060,8 +1060,15 @@ verses it has loaded, not by `readerOpens`, which stays for a tap on a link
   pictures in `CommentaryMediaCache/<module>/`, fetched by name at install
   and arriving as manifest members.
 - A unit's blocks draw their pictures (iOS 1ada1d8).
-- In progress: the panel showing a note's own chapter, by the owner's
-  decision of 2026-11-30 (below, under readers).
+- The panel stands apart at a link (iOS 2deb3ac..61197b6) and reads the
+  English chapters a reader's chapter covers (iOS 633126a..5696472), moving
+  the reader from a row by core's `readerVerse` with `holds` (iOS
+  c0f252a..42c782d, d75ee47); record 0097.
+- The translation track on the phone (0090): tags by code point, poetry
+  lines, markers and note sheets (iOS 61197b6..8c5663d, 8c5663d..11b474d),
+  right-to-left markers isolated (iOS 11b474d..633126a), heading kinds
+  and cross-references with v47 (iOS 2d0c6de..b28e63b).
+- All the phone's rich-modules items are done.
 
 **Mac** (lamp-bible-macos):
 - M1, the book reader's figures, tables, small caps and links: done (0079).
