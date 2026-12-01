@@ -164,3 +164,7 @@ what it says is bounded.
 0115 (`render_design` draws a page and writes only its still) is the tool on
 top of it: a page drawn in a deck's slide's theme, its still written beside
 it, and its frames returned as a composition to paste; the deck untouched.
+0116 (a run's group is killed until no one is left in it) follows 0083: a
+chat's Stop, the end of a run and Quit kill an agent's process group again
+until two kills in a row reach no one, since one kill can miss a process
+forked as it lands.
