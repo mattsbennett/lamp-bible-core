@@ -1088,10 +1088,10 @@ verses it has loaded, not by `readerOpens`, which stays for a tap on a link
 - The translation track on the Mac (0090): commit 2's footnote half
   landed (Mac 297f852d..d55e7dac, 0098); its old-import check trusts only
   stored tag text (`textIsStored`), and its quiz page reads annotations by
-  code point (Mac e302f63a..0795d5c3, 0101). Its right-to-left marker
-  isolates are built and held: the Mac draws verses in shared paragraphs,
-  so the isolate must follow the paragraph's direction, and Copy and a
-  note's quotation must drop the isolates. Not started: lines, heading
+  code point (Mac e302f63a..0795d5c3, 0101). Its right-to-left markers
+  stay in order without isolates: a figure space between markers at one
+  place, with one link per group, so nothing invisible is stored (Mac
+  e39ed31a..78eb333d, 0107). Not started: lines, heading
   kinds, markers with their popover and the setting to hide them,
   `chapterApparatus` in place of the per-verse footnote reads, and styled
   notes.
