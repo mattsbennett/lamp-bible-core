@@ -53,15 +53,25 @@ resolved, the comparison records 0026 and 0102 removed elsewhere.
   `data:` or `blob:` address, which they let through; `eval`; WebAssembly;
   a worker, whose own script would be served with no policy; a base
   address; a form.
+- **No peer connections.** A script of Lamp's run at the start of every
+  document, in the page's world and every frame, takes away
+  `RTCPeerConnection`, `webkitRTCPeerConnection`, `RTCDataChannel`,
+  `RTCSessionDescription`, `RTCIceCandidate` and `WebTransport`. Peer
+  connections open sockets of their own, past the content rules, and the
+  policy doesn't cover them, so this guard is part of the wall: a renderer
+  that copies the rules and the policy without it has a hole.
 - **What the page says is bounded** before Lamp keeps it. A design's frames
   are read by Lamp's script in its own content world. It reads the first 64
-  marked elements, cuts each attribute to 200 characters and the settings
-  schema to 16 KB. Swift keeps at most 32 frames, each named by
+  marked elements and cuts each attribute to 200 characters. A settings
+  schema longer than 16,384 UTF-16 units isn't sent at all, rather than cut,
+  and the page is told it offers no settings. Swift keeps at most 32 frames, each named by
   `^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$`, once, and with room inside the slide.
   The schema is parsed in Swift with the same bounds, and errors are capped
   at 10 of 500 characters and notes at 20.
-- **Each drawing has an address of its own**, and nothing is served for one
-  that has ended.
+- **Each design drawing has a web view and a server of its own**, at the
+  same address an animation's page has, torn down however the drawing ends:
+  the page unloaded, its handlers gone, nothing more served or heard. An
+  animation's drawing has always been so.
 
 ## What the wall doesn't hold
 
@@ -102,6 +112,22 @@ places, each now held by a test:
   too long to read isn't sent.
 - A design that failed or timed out left its page running in the kept web
   view. It is now unloaded, and the view let go.
+
+Codex's second round found the first answer to that last one short, and
+Fable ruled on it (a change to the plan): the design session kept one web
+view between drawings, and each drawing was a new document at an address of
+its own, `d1`, `d2` and on. That kept view leaked from one drawing into the
+next: the address and `history.length` grew, a page's timers outlived its
+drawing, and an error it reported late landed on the next one. So the same
+inputs did not draw the same picture. The session now keeps only the
+compiled rules, three's manifest and the scripts' sources, and each drawing
+makes its own web view and server at the one address and tears them down
+however it ends. Two more holes in the same class closed with it: CSS motion
+a page made `!important` outranked Lamp's rule against it, so Lamp cancels
+each CSS animation and transition before it reads the frames; and a timer or
+a script's animation could move the frames between the read and the
+snapshot, so Lamp reads them again after the snapshot and refuses a page
+whose frames moved.
 
 ## Rejected
 

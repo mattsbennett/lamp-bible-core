@@ -21,7 +21,10 @@ takes, so it never places a frame by hand again.
 opened on a writing's workspace.**
 
 - **It takes** `page`, a file under the workspace's `Assets`; `settings`,
-  what `window.lampSettings` holds; and a theme to draw in, as `anyOf`:
+  what `window.lampSettings` holds; and a theme to draw in: exactly one of
+  `deck` and `theme`. The schema says `anyOf`, since some clients refuse a
+  top-level `oneOf` (0102); a call naming both, or `slide` without `deck`,
+  is refused with what to pass.
   - `deck`, a deck file's path in the workspace, read as the deck tools read
     one (0102), with optional `slide`, whose own theme and ground are laid
     over the deck's. The size follows the deck's aspect: 1920 × 1080 or
@@ -31,11 +34,18 @@ opened on a writing's workspace.**
 - **It writes only the still**, a JPEG beside the page named after the page
   and the first eight hex digits of its SHA-256, as `render_animation` names
   what it draws, through the page's folder reached from the workspace with no
-  step a link. The same inputs give the same name. It never writes the deck,
-  so the deck tools stay read-only.
+  step a link. The name follows the JPEG's bytes, not `with`: the same page
+  and the same encoded picture give the same name, and the same inputs need
+  not, since a font the page names but one Mac lacks draws another picture
+  under the same tokens. The page's folder is held open from the start, and
+  the still written only while the page's path still names it. It never
+  writes the deck, so the deck tools stay read-only.
 - **It returns:**
   - the still and its size;
-  - `frames`, each frame's content box, with `surface`, its border box;
+  - `frames`, each frame's content box, with `surface`, its border box,
+    each a frame core would draw, its edges rounded to four places and one
+    a unit past the slide snapped onto it; a frame turned, flipped or
+    resized is left out with a note, since a frame may only be moved;
   - `takes` beside them, since a deck's frame has no such field;
   - the page's settings schema, and `applied`, what the page was given;
   - `with`, the fingerprint of what drew it;
@@ -50,8 +60,20 @@ opened on a writing's workspace.**
   by pattern, the schema parsed in Swift, notes and errors capped. Settings
   given are checked the same way: at most 32, each named by the frame
   pattern, numbers finite, text at most 200 characters.
-- **The helper keeps one design session** for its life, so a second design
-  draws warm. `--render-design` draws with a session of its own.
+- **The helper keeps one design session** for its life, holding the compiled
+  content rules and what it reads of Lamp's files; each drawing has a web
+  view of its own (0114). `--render-design` draws with a session of its
+  own.
+
+## Wrong first
+
+The helper's session first kept one web view, so a second design drew warm.
+Codex's second round found it leaked from one drawing into the next (0114's
+"Wrong first"), and Fable ruled for a web view per drawing. That round also
+found frames read under a scale or a flip with their padding on the wrong
+side, and an edge a hair past the slide reported as a frame core then
+wouldn't draw. A frame may now only be moved, and is kept only where core
+would draw it.
 
 ## Rejected
 

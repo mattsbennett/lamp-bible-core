@@ -218,31 +218,48 @@ shrink (record 0100).
      frames, and whether a 0.63 wash of the original loop looks as well in
      a room as the agents' darkened file, are for the projector test.
 6. **`render_design`** (done: Mac cb6af63f, b49ed645, 5ad418ca, 644cc09d,
-   42374c08, and 08397628 for Codex's first round; records 0114, 0115).
-   Mac only, no format change.
-   - `LampDesignRenderer`, a session keeping one windowless web view, serves
-     a page from `Assets` with the theme as tokens, reads its frames and
-     settings schema with Lamp's script in a world of its own, and
-     fingerprints its inputs; `DesignGateTests` hold the gates. The pages
-     it and `render_animation` draw are walled in (0114).
+   42374c08, 08397628 for Codex's first round and 52512d4b for its second;
+   records 0114, 0115). Mac only, no format change.
+   - `LampDesignRenderer` serves a page from `Assets` with the theme as
+     tokens, reads its frames and settings schema with Lamp's script in a
+     world of its own, and fingerprints its inputs; `DesignGateTests` hold
+     the gates. The pages it and `render_animation` draw are walled in
+     (0114).
+   - **Changed after Codex's second round (Fable's ruling):** each drawing
+     has a web view and a server of its own, torn down however it ends. The
+     session keeps only the compiled content rules, three's manifest and the
+     scripts' sources. The kept web view first planned leaked one drawing
+     into the next: its address and history grew, timers outlived their
+     drawing, and late errors landed on the next. CSS motion a page keeps
+     past Lamp's rule is cancelled before the frames are read, and the
+     frames are read again after the snapshot, so a page still moving is
+     refused. A frame may be moved but never turned, flipped or resized, and
+     is kept only where core would draw it.
    - `render_design`, a workspace session's tool, and `lamp-mcp
      --render-design`, through one function, draw a page in a deck's
      slide's theme, or a theme given, write only the still beside it, and
      return the frames as a composition to paste (0115). The skill, the
      deck format and the MCP prompt draw a slide's structure with it.
    - G1, on the owner's Mac on 2026-12-01, in Debug with `-O` (the Mac's
-     tests don't build in Release): the golden deck's 51 pages and three
-     fixtures at 1920 × 1080, 20 warm draws each after 3. The slowest
-     page's p90 is 145 ms (`v-steps-ms`), inside the 150 ms target; the
-     median page takes 75 ms; a cold draw 85 ms, 303 ms for a process's
-     first. Loading takes most (33 ms median), then the page's draw, the
-     snapshot at the screen's scale and its redraw to sRGB (12–14 ms each).
-   - G2 and G3 pass: words in every reported frame lie on its drawn surface
-     and none overflows, in two themes and both aspects; five draws fresh
-     and kept agree to 1/255 a cell; a flat ground is within 2/255.
-   - G1 is in the target tier, so item 10 re-renders without a debounce.
-     The margin is thin: measured in Debug with `-O`, and warm draws are
-     no faster than cold ones, which is unexplained.
+     tests don't build in Release), the machine quiet: the golden deck's 51
+     pages and three fixtures at 1920 × 1080, one cold draw each and then
+     20 back to back, each in a web view of its own. The slowest page's p90
+     is 120 ms (`v-ms-hebrew`), inside the 150 ms target, and the median
+     page takes 83 ms. A cold draw takes 85 ms, and 301 ms for a process's
+     first. Loading takes most (38 ms median), then the page's draw
+     (16 ms), the snapshot at the screen's scale (12.5 ms) and its redraw
+     to sRGB (12 ms); making the web view costs 2.6 ms. Measured first
+     with one web view kept between drawings, the slowest p90 was 145 ms,
+     and warm draws were no faster than cold ones.
+   - G2 and G3 pass on the three fixtures (cards, a banded table, a lit
+     ground), in two themes and both aspects: words in every reported
+     frame lie on its surface and none overflows, though only the table's
+     surfaces are checked against its drawn pixels. Five draws, fresh and
+     kept, agree to 1/255 a cell, and a flat ground is within 2/255. The
+     golden deck's pages mark no frames, so G2 says nothing of them, nor of
+     the kit's templates, which item 7 tests.
+   - G1 is in the target tier, so item 10 re-renders without a debounce,
+     with 30 ms to spare at the slowest page, measured in Debug with `-O`.
 7. **Kit v1:** the tokens, the nine templates, and "Vespers Candlelight" as
    one built-in theme. Each template is tested in each theme: frames inside
    their surfaces, and no cover needed.
