@@ -48,6 +48,23 @@ the wrong cards.
   drew before and no longer draws goes; one the author added, which the
   page never drew, stays, after the page's.
 
+## Limits
+
+Left from Codex's review of the fifth commit, as rare or slight:
+
+- **Two edits before the first lands are one step of undo.** A second
+  control changed while the first's drawing is in flight asks for both, and
+  the drawing that lands holds both, so one undo takes back both.
+- **A superseded drawing's still is written.** A drawing asked again while
+  it draws is still encoded and written into the library before Studio
+  drops it; the unused still waits for the prune.
+- **`LAMP_STUDIO_TIMING` can be a drawing behind**: a measuring aid, its
+  line written before the drawing's own time is kept.
+- **An amount's slider ignores the page's step**, so a value between steps
+  can be drawn and kept.
+- **A page whose controls couldn't be learnt from one slide** isn't asked
+  again from another slide of the same page until Studio is reopened.
+
 ## Rejected
 
 - **Writing the settings as the control moves**, and the still later. The
