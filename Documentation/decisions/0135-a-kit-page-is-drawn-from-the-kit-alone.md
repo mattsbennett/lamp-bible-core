@@ -70,7 +70,13 @@ changed nothing it drew. The word study's picture, climbing to where
 skipped where `render_deck` had no workspace, though a kit design needs
 none; a stale kit design told to run `render_design`, which refused any
 page outside `Assets`; and a template this Lamp lacks said nothing, where
-a missing workspace page is said. Each is fixed above.
+a missing workspace page is said. Each is fixed above. Its second round
+found that a workspace with no `Assets` yet refused a kit page, the still's
+folder opened before anything else, so one is made for it now; that the
+stale note told a call with no workspace to run `render_design`, which
+needs one, so it says to run it from a writing's workspace; and that a
+listed kit page whose bytes differ from the manifest was said to be
+missing, so it is said to be damaged, as any kit file is.
 
 ## Rejected
 
