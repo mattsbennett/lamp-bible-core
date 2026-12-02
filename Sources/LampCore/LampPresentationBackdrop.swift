@@ -642,10 +642,31 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
             }
             // The corners washed as every sample is, channel by channel,
             // and its samples kept as its tones with the wash laid over
-            // them, for a cover to be judged over exactly.
+            // them, for a cover to be judged over exactly. The corners
+            // bound the samples too, not only the cell's own: `samples`
+            // can be set on a reading directly, past `keeping(_:)`, and the
+            // search passes a covered cell on its corners alone (Codex,
+            // round 6 on item 8).
+            var low = [UInt8](repeating: 255, count: 3), high = [UInt8](repeating: 0, count: 3)
+            for sample in 0..<samples.perCell {
+                let offset = (index * samples.perCell + sample) * 3
+                for channel in 0..<3 {
+                    low[channel] = min(low[channel], rgb[offset + channel])
+                    high[channel] = max(high[channel], rgb[offset + channel])
+                }
+            }
+            let own = cells[index]
+            let floor = LampPresentationColor(
+                red: min(own.floor.red, Double(low[0]) / 255), green: min(own.floor.green, Double(low[1]) / 255),
+                blue: min(own.floor.blue, Double(low[2]) / 255)
+            )
+            let ceiling = LampPresentationColor(
+                red: max(own.ceiling.red, Double(high[0]) / 255), green: max(own.ceiling.green, Double(high[1]) / 255),
+                blue: max(own.ceiling.blue, Double(high[2]) / 255)
+            )
             var cell = Cell(
                 darkest: color(darkest.offset), lightest: color(lightest.offset),
-                floor: wash.washed(cells[index].floor), ceiling: wash.washed(cells[index].ceiling)
+                floor: wash.washed(floor), ceiling: wash.washed(ceiling)
             )
             if samples.perCell == Cell.toneCount {
                 cell.tones = Cell.tones(rgb, at: index * samples.perCell * 3)
@@ -946,13 +967,14 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
     /// draws above the need is kept, and the words read under it too. One
     /// that can't reach the target is 1.
     ///
-    /// Laying more of the scrim helps, because the scrim is the ground the
-    /// ink was chosen against, so the search can halve its way there; from
-    /// the least cover up, since a cell read without its tones is read
-    /// between its corners under a cover and at its exact extremes without
-    /// one (record 0131). It stops at hundredths: finer than anyone can
-    /// see, and steady enough that a redraw never flickers between two
-    /// answers.
+    /// More of the scrim doesn't always read better: a chromatic scrim can
+    /// carry a picture's colour through the ink's own luminance on its way,
+    /// and the cover drawn sits above the need, so the covers that read
+    /// needn't be one run. Halving its way assumed they were, and could
+    /// skip a run of covers that read for none at all (Codex, round 6 on
+    /// item 8). So it counts up in hundredths and takes the first that
+    /// reads: finer than anyone can see, and steady enough that a redraw
+    /// never flickers between two answers.
     static func leastScrim(
         for ink: LampPresentationColor,
         over cells: [Cell],
@@ -964,19 +986,11 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
             Self.reads(ink, over: cells, scrim: scrim, opacity: need, target: target)
                 && Self.reads(ink, over: cells, scrim: scrim, opacity: drawn(need), target: target)
         }
-        if reads(0) { return 0 }
-        if !reads(1) { return 1 }
-        var low = 0.0
-        var high = 1.0
-        while high - low > 0.001 {
-            let middle = (low + high) / 2
-            if reads(middle) {
-                high = middle
-            } else {
-                low = middle
-            }
+        for hundredths in 0...100 {
+            let need = Double(hundredths) / 100
+            if reads(need) { return need }
         }
-        return min((high * 100).rounded(.up) / 100, 1)
+        return 1
     }
 
     /// One of the ways words may be set over a picture in a theme: an ink,

@@ -150,6 +150,20 @@ it is as fast as the third round.
   (`LampFrameSharedCoverTests`); solved alone, a Vespers frame was drawn at
   0.39 reading 3.17:1.
 
+- **The least cover was found by halving** (Codex, round 6 on item 8),
+  which assumes that once a cover reads every greater one does. A
+  chromatic shade can carry a picture through the ink's luminance, and the
+  cover drawn sits above the need, so the covers that read needn't be one
+  run: black over a `#F00000` shade on `#E01070` and `#A0A000` reads at
+  40% (and 54% drawn), while halving tried 64% drawn first and ended
+  opaque. `leastScrim` counts up in hundredths and takes the first that
+  reads (`LampLeastScrimTests`). The golden deck's Least solve, optimised
+  here at a load of about 2.5, takes 0.295 s on its slowest slide and
+  0.105 s at its median.
+- **A washed cell's corners were washed from the cell's own** (Codex,
+  round 6 on item 8), which bound only its two extremes where `samples` was
+  set on a reading directly; the corners now bound every sample too.
+
 ## Rejected
 
 - **Each pixel's tone kept in the cell**, a histogram: the cells are the

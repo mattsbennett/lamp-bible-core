@@ -479,6 +479,11 @@ shrink (record 0100).
   on every frame of a native-words corpus, or WebKit-set words stop.
 
 ## Follow-ups found during item 8
+- **A design without its page or `drawn.with`** (pasted by hand, say) is
+  drawn as stored but never checked for staleness, and nothing says so.
+  Codex raised it as a P3 in round 6 on item 8; a warning in both
+  validators was deferred, since every fixture without a page would gain
+  it. Worth adding with item 10, when Studio writes designs.
 
 - A share chart with many slices on one side lifts its first labels above its
   area, even in a layout's own slot. A per-kind least height would let a probe

@@ -126,6 +126,10 @@ as written where Swift compares canonically, withheld a title slide's
 caption from the still when an image the layout leaves out was there, and
 missed UAX #29's Prepend and control rules.
 
+- **A still below Assets passed both validators** (Codex, round 6 on item
+  8), though sync carries only files directly in Assets: it drew here and
+  was missing on every other device. Both validators now warn of it.
+
 ## Rejected
 
 - **The still as an ordinary background block**, as item 6 pasted it: a

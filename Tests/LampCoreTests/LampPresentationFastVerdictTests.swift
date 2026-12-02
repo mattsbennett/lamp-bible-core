@@ -121,4 +121,22 @@ struct LampPresentationFastVerdictTests {
         #expect(judged < 4.5, "judged \(judged)")
         #expect(!LampPresentationBackdrop.reads(ink, over: picture.cells, scrim: scrim, opacity: 0.34, target: 4.5))
     }
+
+    /// Samples set on a reading directly, past `keeping(_:)`, then washed:
+    /// the washed corners bound every sample, so the corner shortcut can't
+    /// pass what a sample fails. Codex's cell under a 2% green wash and a
+    /// 34% green cover reads black at about 3.37:1 (round 6 on item 8).
+    @Test func washedCornersBoundSamplesSetDirectly() {
+        let grey = LampPresentationColor(red: 0x60 / 255, green: 0x60 / 255, blue: 0x60 / 255)
+        let green = LampPresentationColor(red: 0x60 / 255, green: 0xC0 / 255, blue: 0x40 / 255)
+        let tones: [[UInt8]] = [[0x60, 0x60, 0x60], [0x80, 0x00, 0xFF], [0x60, 0xC0, 0x40]]
+        var picture = LampPresentationBackdrop(columns: 1, rows: 1, cells: [.init(darkest: grey, lightest: green)])
+        picture.samples = .init(perCell: 9, rgb: (0..<9).flatMap { tones[$0 % 3] })
+        let washed = picture.washed(toward: LampPresentationColor(red: 0, green: 1, blue: 0), by: 0.02)
+        let ink = LampPresentationColor(red: 0, green: 0, blue: 0)
+        let scrim = LampPresentationColor(red: 0, green: 1, blue: 0)
+        let full = LampPresentationBackdrop.contrast(of: ink, over: washed.cells, scrim: scrim, opacity: 0.34)
+        #expect(full < 4.5, "judged \(full)")
+        #expect(!LampPresentationBackdrop.reads(ink, over: washed.cells, scrim: scrim, opacity: 0.34, target: 4.5))
+    }
 }

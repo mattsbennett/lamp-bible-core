@@ -499,6 +499,16 @@ public enum LampPresentationDeckValidator {
                     + "render_design wrote."
             ))
         }
+        // Sync carries only files directly in Assets: a still deeper down
+        // draws here and is missing on every other device (Codex, round 6
+        // on item 8).
+        if let still = design.drawnStill, !Self.travelsWithItsDeck(still) {
+            issues.append((
+                .warning, "\(path).still",
+                "This still isn't directly in Assets, so it doesn't sync: other devices draw the slide as if it "
+                    + "had no design. Keep it as render_design writes it, such as Assets/steps-3f9a.png."
+            ))
+        }
         guard design.drewFrames, let still = design.drawnStill else { return issues }
         for (index, block) in slide.blocks.enumerated() where block.isBackground && block.assetPath == still {
             issues.append((
@@ -1806,6 +1816,13 @@ public enum LampPresentationDeckValidator {
 
     public static func errors(in deck: LampPresentationDeck) -> [LampPresentationDeckIssue] {
         validate(deck).filter { $0.severity == .error }
+    }
+
+    /// Whether an asset path is one sync carries: a file directly in
+    /// Assets, as every picture Lamp writes is (Codex, round 6 on item 8).
+    public static func travelsWithItsDeck(_ path: String) -> Bool {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        return parts.count == 2 && parts[0] == "Assets" && !parts[1].isEmpty
     }
 
     /// A relative path that stays inside the presentations directory.
