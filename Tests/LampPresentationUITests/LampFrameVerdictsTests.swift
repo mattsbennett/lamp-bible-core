@@ -204,4 +204,28 @@ struct LampFrameVerdictsTests {
         let report = try treatment(slide(.init(name: "f", x: 0.1, y: 0.3, width: 0.5, height: 0.3, ink: "foreground")))
         #expect(report.verdicts.isEmpty)
     }
+
+    /// Where neither the ink a frame named nor any of Lamp's reads at the
+    /// cover its form draws, Lamp's best is drawn and said to be short too,
+    /// beside the ink replaced (Codex, round 4 on item 8): a cell of
+    /// `#EE0000` and `#008800`, a green theme whose inks reach 3.64:1 even
+    /// solid, and a grey asked on black.
+    @Test func aReplacementThatIsShortTooIsSaid() {
+        let picture = LampPresentationBackdrop(columns: 1, rows: 1, cells: [
+            .init(darkest: LampPresentationColor(hex: "#008800")!, lightest: LampPresentationColor(hex: "#EE0000")!),
+        ])
+        let theme = LampPresentationTheme(id: "g", backgroundColor: "#007700", foregroundColor: "#000000", accentColor: "#000000")
+        let treatment = picture.treatment(
+            for: [CGRect(x: 0, y: 0, width: 1, height: 1)], theme: theme,
+            preferred: .init(ink: "#555555", scrim: "#000000", form: .shade, floor: nil)
+        )
+        let report = LampPresentationFrameTreatment(
+            name: "f", text: treatment.text, accent: treatment.accent, scrim: treatment.scrim, cover: treatment.drawnOpacity,
+            form: .shade, contrast: treatment.drawnContrast, askedInk: "#555555", askedColor: "#000000",
+            usedPreferred: treatment.usedPreferred, inkOverruled: treatment.inkOverruled,
+            colorOverruled: treatment.colorOverruled, treatment: treatment
+        )
+        #expect(report.verdicts.contains(.inkReplaced(asked: "#555555", drawn: treatment.text)))
+        #expect(report.verdicts.contains(.replacedShort(drawn: treatment.text, contrast: treatment.drawnContrast)), "\(report.verdicts)")
+    }
 }

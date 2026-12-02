@@ -5,11 +5,12 @@ import Testing
 @testable import LampPresentationUI
 
 /// A cover mixes each channel toward its colour, which can reorder a cell's
-/// tones by luminance, so a covered cell is judged by its corners, the least
-/// and the most of each channel, covered (record 0131; Codex, round 3 on
-/// item 8). Over random pictures and covers, seeded, read both ways the
-/// sampler reads: the corners covered bound every tone in the cell covered,
-/// and the judge never reads a cell better than its worst tone.
+/// tones by luminance (record 0131; Codex, rounds 3 and 4 on item 8). Over
+/// random pictures and covers, seeded, read both ways the sampler reads: a
+/// softened reading keeps each cell's nine tones and is judged over them
+/// covered, exactly; an unsoftened one keeps none and is judged between its
+/// corners, the least and most of each channel, covered, which bound every
+/// tone. Either way the judge never reads a cell better than its worst tone.
 struct LampBackdropCornerTests {
     /// SplitMix64: the same pictures and covers every run.
     struct Seeded {
@@ -68,6 +69,14 @@ struct LampBackdropCornerTests {
             if let outside = covered.first(where: { $0.luminance < floor - slack || $0.luminance > ceiling + slack }) {
                 return "#\(outside.hex) outside #\(cell.floor.hex)...#\(cell.ceiling.hex) under #\(cover.hex) at \(opacity)"
             }
+            // Kept, its tones are its range under the cover, exactly.
+            if cell.tones != nil {
+                let range = cell.range(under: cover, opacity: opacity)
+                let luminances = covered.map(\.luminance)
+                if abs(range.dark - luminances.min()!) > slack || abs(range.light - luminances.max()!) > slack {
+                    return "range \(range) over tones \(luminances.min()!)...\(luminances.max()!) under #\(cover.hex) at \(opacity)"
+                }
+            }
             let judged = LampPresentationBackdrop.contrast(of: ink, over: [cell], scrim: cover, opacity: opacity)
             let worst = covered.map { LampPresentationColor.contrast(ink, $0) }.min()!
             if judged > worst + slack {
@@ -90,7 +99,7 @@ struct LampBackdropCornerTests {
         let read = try #require(LampPresentationBackdropSampler.unsoftened(
             image, shown: CGRect(x: 0, y: 0, width: 480, height: 270), columns: 160
         ))
-        #expect(read.samples == nil)
+        #expect(read.samples == nil && read.cells.allSatisfy { $0.tones == nil })
         for row in 0..<90 {
             for column in 0..<160 {
                 let cell = read.cells[row * 160 + column]
@@ -123,12 +132,14 @@ struct LampBackdropCornerTests {
         let wash = LampPresentationBackdrop.Wash(ground: random.color(), amount: max(random.unit(), 0.01))
         var bare = read
         bare.samples = nil
+        #expect(read.cells.allSatisfy { $0.tones?.count == samples.perCell * 3 })
         let readings = [
             ("softened", read, { (color: LampPresentationColor) in color }),
             ("washed", read.washed(toward: wash.ground, by: wash.amount), wash.washed),
             ("washed with no samples", bare.washed(toward: wash.ground, by: wash.amount), wash.washed),
         ]
         for (name, reading, washed) in readings {
+            #expect(reading.cells.allSatisfy { ($0.tones == nil) == (name == "washed with no samples") }, "\(name)")
             for index in reading.cells.indices {
                 let start = index * samples.perCell * 3
                 let tones = (0..<samples.perCell).map { sample in

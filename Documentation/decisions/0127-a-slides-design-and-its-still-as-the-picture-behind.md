@@ -63,7 +63,9 @@ is that still: a block Lamp makes, carrying the path alone.**
   projection too: the still displaced it, so it is drawn nowhere, and a
   shipped remote would take it as its picture behind and play its clip.
   The step a shipped remote is sent is worked out from the projection as
-  it reads it, with no design. The next slide, for a remote's Up Next, is sent
+  it reads it, with no design. Wherever that projection differs from the
+  slide, on a slide with a composition or without one, the slide itself
+  goes beside it at the room's step, for a remote that draws designs. The next slide, for a remote's Up Next, is sent
   the same way (`sentNext`), the two sharing one projection. A remote that
   draws composition reads the design.
 - **Warned of, never refused.** Core's validator warns of a design that
@@ -110,6 +112,19 @@ that remote does. Both are left out and read so now. On the Mac,
 and counted an Indic conjunct, `क्ष`, as two characters where Swift counts
 one; Studio let a frameless design's fallback block be removed or recast
 while the Mac, drawing the design, showed nothing change.
+
+Its fourth round found that a design-aware remote got the slide itself
+only where it had a composition: on a design's slide without one, the
+projection's reveal, rewritten for an older remote, was all it had, so it
+showed every passage at once while drawing the design. It now gets the
+slide wherever the projection differs. On the Mac, `use` gave a frameless
+page an empty composition, which the validators warn of, and its note
+didn't say to remove a composition the previous design had given the
+slide; Studio protected every block naming the still, not only the first,
+which is the fallback; and `validate_deck.py` compared a still's path
+as written where Swift compares canonically, withheld a title slide's
+caption from the still when an image the layout leaves out was there, and
+missed UAX #29's Prepend and control rules.
 
 ## Rejected
 

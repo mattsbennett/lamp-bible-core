@@ -6,7 +6,8 @@ validators warn only of a backing that always lays a cover, and
 `render_deck` notes a cover Lamp laid of itself; amended 2026-12-01 by
 0128: a design's still is neither softened under the words nor read
 softened; and by 0131: a cell is read as every tone between its extremes,
-covered, between its corners.
+covered, over its tones or between its corners; and 2026-12-02, Codex's
+fourth round on item 8: each ink is solved at the cover its form draws.
 Built (core: `LampPresentationFrameBacking`,
 `LampPresentationFrameRule`, a frame's `ink`, the treatment's `Preference`,
 the canvas's `composedWords`, the validator's `readabilityIssues`, the
@@ -64,7 +65,14 @@ by its layout keeps its bands, unchanged.
   ink reaches 4.5:1 against the scrim and the frame's words reach the target
   at a cover short of hiding the picture (a plate may be solid), and still
   reach it at the cover drawn: more of a scrim can lower an ink's contrast,
-  as a white shade fades grey words over black. Otherwise Lamp's choice
+  as a white shade fades grey words over black. Each ink, the author's and
+  Lamp's own, is solved so (`leastScrim(for:over:scrim:drawn:)`): its
+  cover is the least at which its words read both at that cover and at
+  the cover the form draws for it, and no cover counts as none only where
+  none is drawn. "Short of hiding the picture" is the cover drawn: a shade
+  drawn whole hides it. Where neither ink reads, both are drawn whole and
+  the frame is said to be short, and where the ink asked was replaced, by
+  `replacedShort`. Otherwise Lamp's choice
   stands, and the plate or scrim is Lamp's too, since its ink was chosen
   against it. The treatment says which was overruled, the ink or the
   colour, each apart (`inkOverruled`, `colorOverruled`), since Lamp's choice

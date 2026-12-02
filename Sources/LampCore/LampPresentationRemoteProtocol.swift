@@ -256,15 +256,21 @@ public struct LampPresentationRemoteState: Codable, Equatable, Sendable {
     /// room never sees. The reveal is compared, and the step worked out,
     /// from that projection as a remote that doesn't know designs reads it,
     /// with no design, on a slide with a composition or without one (Codex,
-    /// round 3 on item 8). A remote that draws composition reads the design
-    /// itself.
+    /// round 3 on item 8). Wherever the projection differs from the slide,
+    /// arranged or not, the slide itself goes beside it at `step`, so a
+    /// remote that draws composition and designs reads the design and
+    /// reveals as the room does (Codex, round 4 on item 8).
     public static func sent(
         _ slide: LampPresentationSlide?, at step: Int
     ) -> (slide: LampPresentationSlide?, step: Int, composed: LampPresentationSlide?, composedStep: Int?) {
         guard let slide = slide?.comparisonProjection else { return (nil, step, nil, nil) }
         var projected = legacyProjection(of: slide)
-        let composed = slide.composedPlan == nil ? nil : slide
         let sentStep = olderRemotesStep(&projected, showing: slide, at: step)
+        // The slide itself, at the room's step, goes beside wherever the
+        // older remote's differs: an arranged slide, and a design's without
+        // one, whose projection leaves out what the room sees, or reveals
+        // it otherwise (record 0127; Codex, round 4 on item 8).
+        let composed = slide.composedPlan != nil || projected != slide ? slide : nil
         return (projected, sentStep, composed, composed.map { _ in step })
     }
 
@@ -292,13 +298,15 @@ public struct LampPresentationRemoteState: Codable, Equatable, Sendable {
 
     /// What a remote is sent of the next slide, for its "Up Next": as the
     /// current slide is sent, a remote that draws only layouts the same
-    /// projection (`legacyProjection(of:)`), and beside it the arranged
-    /// slide where it is one, each a comparison's with its marks written in
+    /// projection (`legacyProjection(of:)`), and beside it the slide itself
+    /// wherever it is arranged or the projection differs, each a
+    /// comparison's with its marks written in
     /// (record 0105). The two can't drift: a design's still is sent to both
     /// alike (Codex, rounds 1 and 2 on item 8).
     public static func sentNext(_ slide: LampPresentationSlide?) -> (slide: LampPresentationSlide?, composed: LampPresentationSlide?) {
-        let next = slide?.comparisonProjection
-        return (next.map(legacyProjection), next?.composedPlan == nil ? nil : next)
+        guard let next = slide?.comparisonProjection else { return (nil, nil) }
+        let projected = legacyProjection(of: next)
+        return (projected, next.composedPlan != nil || projected != next ? next : nil)
     }
 
     /// `slide`, a comparison already projected, as a remote that draws only

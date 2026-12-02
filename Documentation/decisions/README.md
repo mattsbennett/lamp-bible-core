@@ -212,6 +212,8 @@ and 0130 (a stale design is said, never redrawn) are the item's Mac half:
 matrix judged as designs, and `render_deck`'s stale note.
 0131 (a cell is read as every tone between its extremes, amending 0071
 and 0128) is Codex's second round on item 8, ruled by Fable: a cell whose
-range holds the ink's luminance reads at 1:1. Its third round amended it:
-a covered cell's range is taken between its corners, the least and most
-of each channel, covered.
+range holds the ink's luminance reads at 1:1. Its third and fourth rounds
+amended it: a covered cell's range is taken over its tones covered where
+the reading keeps them, a softened one's nine, else between its corners,
+the least and most of each channel, covered; and 0071 is amended beside
+it: each ink is solved at the cover its form draws.

@@ -94,9 +94,9 @@ enum LampPresentationBackdropSampler {
             spans: { column, row in (column * perSide..<(column + 1) * perSide, row * perSide..<(row + 1) * perSide) },
             keeping: &samples
         )
-        var backdrop = LampPresentationBackdrop(columns: columns, rows: rows, cells: cells)
-        backdrop.samples = .init(perCell: perSide * perSide, rgb: samples)
-        return backdrop
+        // Kept as each cell's tones too, for a cover to be judged over.
+        return LampPresentationBackdrop(columns: columns, rows: rows, cells: cells)
+            .keeping(.init(perCell: perSide * perSide, rgb: samples))
     }
 
     /// `image` read as it is drawn unsoftened, a design's still (record

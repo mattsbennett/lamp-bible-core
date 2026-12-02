@@ -255,7 +255,9 @@ struct LampPresentationDesignStillTests {
             } else {
                 #expect(read.reveal == nil && sent.step == 0, "step \(step) sent as \(sent.step)")
             }
-            #expect(sent.composed == nil && sent.composedStep == nil)
+            // A remote that draws designs is sent the slide itself, at the
+            // room's step, its projection differing (Codex, round 4).
+            #expect(sent.composed == slide && sent.composedStep == step)
         }
         // The step is worked out from what that remote reads, with no
         // design: a projection still holding the displaced picture reveals
@@ -267,5 +269,49 @@ struct LampPresentationDesignStillTests {
         #expect(unfiltered.revealPlan == slide.revealPlan)
         #expect(LampPresentationRemoteState.olderRemotesStep(&unfiltered, showing: slide, at: 1) == 0)
         #expect(unfiltered.reveal == nil)
+    }
+
+    /// A design's slide with no composition is sent as it is, at the
+    /// room's step, beside its projection, wherever the projection differs
+    /// (record 0127; Codex, round 4 on item 8): stepwise, two passages and
+    /// an emphasised credit for the picture behind, a design with no block
+    /// for an older Lamp. The room draws the credit, crediting the still,
+    /// and lights its emphasis; the projection has no picture behind, so
+    /// reveals otherwise and is sent whole. A remote that draws designs
+    /// reads the slide itself, and reveals as the room does.
+    @Test func aRemoteThatDrawsDesignsIsSentTheSlideAtTheRoomsStep() throws {
+        var slide = Self.slide(design: Self.design(framed: false))
+        slide.composition = nil
+        slide.reveal = .stepwise
+        slide.revealsEmphasis = true
+        var credit = LampPresentationBlock(id: "c", kind: .caption, text: "Photo: someone")
+        credit.emphasis = [.init(text: "someone")]
+        slide.blocks += [.init(id: "b", kind: .body, text: "First"), .init(id: "d", kind: .body, text: "Then"), credit]
+        let projected = LampPresentationRemoteState.designFree(try #require(LampPresentationRemoteState.sent(slide, at: 0).slide))
+        #expect(slide.revealPlan.emphasisStep && projected.revealPlan != slide.revealPlan)
+        for step in 0..<slide.revealPlan.stepCount {
+            let sent = LampPresentationRemoteState.sent(slide, at: step)
+            #expect(sent.slide?.reveal == nil)
+            #expect(sent.composed == slide && sent.composedStep == step)
+            let state = LampPresentationRemoteState(
+                deckID: "d", deckTitle: "D", aspectRatio: .widescreen, theme: .lampDark, currentSlideIndex: 0, slideCount: 1,
+                slideReferences: [], currentSlide: sent.slide, nextSlide: nil, elapsedSeconds: 0, isBlackout: false,
+                canGoPrevious: false, canGoNext: false, currentRevealStep: sent.step, composedSlide: sent.composed,
+                composedRevealStep: sent.composedStep
+            )
+            #expect(state.shownSlide == slide && state.shownRevealStep == step)
+        }
+        // Up Next is sent whole, with no step to rewrite: its projection
+        // is the slide itself here, so nothing goes beside it; with the
+        // displaced picture of a slide that has one, it does.
+        let next = LampPresentationRemoteState.sentNext(slide)
+        #expect(next.slide == slide && next.composed == nil)
+        var displacing = slide
+        displacing.blocks.insert(.init(id: "behind", kind: .image, assetPath: "Assets/photo.jpg", altText: "P", placement: .background), at: 0)
+        #expect(LampPresentationRemoteState.sentNext(displacing).composed == displacing)
+        // A slide no projection changes goes alone.
+        let plain = LampPresentationSlide(layout: .titleAndBody, blocks: [.init(kind: .title, text: "Grace")])
+        #expect(LampPresentationRemoteState.sent(plain, at: 0).composed == nil)
+        #expect(LampPresentationRemoteState.sentNext(plain).composed == nil)
     }
 }

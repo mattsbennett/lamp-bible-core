@@ -777,17 +777,7 @@ struct LampSlideSurfaceAgreementTests {
     /// its ink, accent and quieter text agree on its plate and on the
     /// ground. Its arrangement is the held picture's, so the same 5 of the
     /// ruled frame beside it come again.
-    ///
-    /// A covered cell judged by its corners (record 0131, amended; Codex,
-    /// round 3 on item 8) adds 2, each reading better than judged:
-    /// - **A citation's accent over the busy picture washed, 2,** still and
-    ///   drifting. The busy blocks are saturated, so a cell's corners lie
-    ///   well outside its tones: the cover rose from 0.18 to 0.21, and the
-    ///   accent reads 6.58:1 drawn where it was judged 5.55:1, 18.6% apart
-    ///   against 16% (it was 13.8% judged by the two extremes covered).
     static let known: Set<String> = [
-        "busy frame auto wash 0.5 | accent f/cite [surface]",
-        "busy frame auto drift wash 0.5 | accent f/cite [surface]",
         "busy heldChart auto rule | accent f/cite [surface]",
         "busy heldChart auto rule | rule f/- [surface]",
         "busy heldChart auto.5 rule | accent f/cite [surface]",

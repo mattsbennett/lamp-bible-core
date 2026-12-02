@@ -28,6 +28,10 @@ public enum LampPresentationFrameVerdict: Equatable, Sendable {
     /// ink Lamp can read (`unknownAsked`, the name it couldn't), stands but
     /// reaches only `contrast`: nothing in the theme reads better.
     case inheritedShort(inherited: String, contrast: Double, unknownAsked: String?)
+    /// The ink drawn in place of the one the frame named, `drawn`, reaches
+    /// only `contrast` too, at the cover the frame draws: nothing in the
+    /// theme read, and it read best (Codex, round 4 on item 8).
+    case replacedShort(drawn: String, contrast: Double)
     /// The frame's rule reaches only `contrast` where it stands, in every
     /// colour Lamp had.
     case ruleShort(contrast: Double)
@@ -70,6 +74,9 @@ extension LampPresentationFrameTreatment {
             } else if let askedInk {
                 verdicts.append(.short(asked: askedInk, drawn: text, contrast: contrast, kept: inkKept))
             }
+        } else if inkOverruled, contrast < LampPresentationBackdrop.targetContrast {
+            // Replaced, and what replaced it is short too: neither read.
+            verdicts.append(.replacedShort(drawn: text, contrast: contrast))
         } else if !inkOverruled, inkUnread, let askedInk {
             // An ink name Lamp couldn't read, with a colour that reads drawn
             // in its place: the slide's where it gives one, else Lamp's own.

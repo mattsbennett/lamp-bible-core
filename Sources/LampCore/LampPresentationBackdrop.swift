@@ -61,16 +61,18 @@ public struct LampPresentationColor: Equatable, Hashable, Sendable {
 /// against, not one mid-grey average that either colour of text would pass.
 public struct LampPresentationBackdrop: Equatable, Sendable {
     /// One cell: the darkest and the lightest of the picture within it,
-    /// and its corners, the least and the most of each channel.
+    /// its corners, the least and the most of each channel, and, where the
+    /// reading kept them, its tones.
     ///
     /// A cover or a wash mixes each channel toward its colour in sRGB, which
     /// can reorder a cell's tones by luminance: `#606060`, `#8000FF` and
     /// `#60C040` under a green cover take the purple below the grey (Codex,
     /// round 3 on item 8). The darkest and lightest are exact where nothing
-    /// is laid over the picture; under a cover the corners bound every tone,
-    /// since each channel is mixed alike and luminance rises with each, so
-    /// a covered tone lies between the covered floor and ceiling (record
-    /// 0131, amended).
+    /// is laid over the picture. Under a cover, a cell whose tones are kept
+    /// (a softened reading's nine) is judged by those tones covered, exactly;
+    /// one without (an unsoftened reading's) by its corners covered, which
+    /// bound every tone, since each channel is mixed alike and luminance
+    /// rises with each (record 0131, amended; Codex, round 4 on item 8).
     public struct Cell: Equatable, Sendable {
         public var darkest: LampPresentationColor
         public var lightest: LampPresentationColor
@@ -78,6 +80,19 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         public var floor: LampPresentationColor
         /// The most of each channel within it.
         public var ceiling: LampPresentationColor
+        /// Its tones as read, three bytes of sRGB each, a slice of the
+        /// reading's own `samples` (none copied); nil where none were kept.
+        public var tones: ArraySlice<UInt8>?
+        /// What lies over `tones`, in order, each a colour and its opacity:
+        /// a wash, a plate. `darkest`, `lightest` and the corners have it
+        /// laid already.
+        public var laid: [Layer] = []
+
+        /// A colour laid over a cell's tones at an opacity.
+        public struct Layer: Equatable, Sendable {
+            public var color: LampPresentationColor
+            public var opacity: Double
+        }
 
         /// A cell of two tones, its corners theirs.
         public init(darkest: LampPresentationColor, lightest: LampPresentationColor) {
@@ -105,12 +120,64 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         }
 
         /// This cell with `color` laid over it at `opacity`, as a cover is:
-        /// its corners covered, and its extremes those corners, since a
-        /// cover can reorder its tones.
+        /// where its tones are kept, its extremes chosen again from them
+        /// covered; else its corners covered, and its extremes those
+        /// corners, since a cover can reorder its tones. A cover of nothing
+        /// is no cover: the cell as it is (Codex, round 4 on item 8).
         func covered(by color: LampPresentationColor, opacity: Double) -> Self {
+            guard opacity > 0 else { return self }
             let floor = floor.under(color, opacity: opacity)
             let ceiling = ceiling.under(color, opacity: opacity)
-            return .init(darkest: floor, lightest: ceiling, floor: floor, ceiling: ceiling)
+            guard let tones else { return .init(darkest: floor, lightest: ceiling, floor: floor, ceiling: ceiling) }
+            var cell = self
+            cell.floor = floor
+            cell.ceiling = ceiling
+            cell.laid.append(.init(color: color, opacity: opacity))
+            var darkest = (color: floor, luminance: Double.infinity)
+            var lightest = (color: ceiling, luminance: -Double.infinity)
+            cell.eachTone(under: nil, opacity: 0) { tone, luminance in
+                if luminance < darkest.luminance { darkest = (tone, luminance) }
+                if luminance > lightest.luminance { lightest = (tone, luminance) }
+            }
+            cell.darkest = darkest.color
+            cell.lightest = lightest.color
+            return cell
+        }
+
+        /// Each of its kept tones, with what lies over them laid, then
+        /// `cover` at `opacity`, and its luminance.
+        func eachTone(
+            under cover: LampPresentationColor?, opacity: Double,
+            _ body: (LampPresentationColor, Double) -> Void
+        ) {
+            guard let tones else { return }
+            var offset = tones.startIndex
+            while offset + 2 < tones.endIndex {
+                var tone = LampPresentationColor(
+                    red: Double(tones[offset]) / 255, green: Double(tones[offset + 1]) / 255,
+                    blue: Double(tones[offset + 2]) / 255
+                )
+                for layer in laid { tone = tone.under(layer.color, opacity: layer.opacity) }
+                if let cover { tone = tone.under(cover, opacity: opacity) }
+                body(tone, tone.luminance)
+                offset += 3
+            }
+        }
+
+        /// The least and most luminance of this cell under `cover` at
+        /// `opacity`: its exact extremes under none; its tones covered
+        /// where they are kept; else its corners covered.
+        func range(under cover: LampPresentationColor, opacity: Double) -> (dark: Double, light: Double) {
+            guard opacity > 0 else { return (darkest.luminance, lightest.luminance) }
+            guard tones != nil else {
+                return (floor.under(cover, opacity: opacity).luminance, ceiling.under(cover, opacity: opacity).luminance)
+            }
+            var dark = Double.infinity, light = -Double.infinity
+            eachTone(under: cover, opacity: opacity) { _, luminance in
+                dark = min(dark, luminance)
+                light = max(light, luminance)
+            }
+            return (dark, light)
         }
     }
 
@@ -279,7 +346,7 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
     public let columns: Int
     public let rows: Int
     /// Row by row from the top left.
-    public let cells: [Cell]
+    public private(set) var cells: [Cell]
     /// How the picture's tint draws a grey, for the greys it may show
     /// while it moves (`greys(in:)`); nil where it is untinted, or plays
     /// untinted, as a streamed clip does.
@@ -439,6 +506,21 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         }
     }
 
+    /// This reading with `samples` kept, and each cell given its own as its
+    /// tones (`Cell.tones`), a slice of them, none copied: so a cover is
+    /// judged over the tones it covers, not over corners that may lie far
+    /// outside them (record 0131; Codex, round 4 on item 8).
+    public func keeping(_ samples: Samples) -> Self {
+        var kept = self
+        kept.samples = samples
+        let size = samples.perCell * 3
+        guard samples.perCell > 0, samples.rgb.count == cells.count * size else { return kept }
+        for index in kept.cells.indices {
+            kept.cells[index].tones = samples.rgb[(index * size)..<((index + 1) * size)]
+        }
+        return kept
+    }
+
     /// This picture with its theme's ground laid over it at `amount`, from
     /// 0 to 1 (record 0111): every cell washed, and the greys a video may
     /// show washed with them (`greys(in:)`). An amount of 0, or one that
@@ -500,11 +582,17 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
                     red: Double(rgb[offset]) / 255, green: Double(rgb[offset + 1]) / 255, blue: Double(rgb[offset + 2]) / 255
                 ))
             }
-            // The corners washed as every sample is, channel by channel.
-            return Cell(
+            // The corners washed as every sample is, channel by channel,
+            // and its samples kept as its tones with the wash laid over
+            // them, for a cover to be judged over exactly.
+            var cell = Cell(
                 darkest: color(darkest.offset), lightest: color(lightest.offset),
                 floor: wash.washed(cells[index].floor), ceiling: wash.washed(cells[index].ceiling)
             )
+            let start = index * samples.perCell * 3
+            cell.tones = rgb[start..<(start + samples.perCell * 3)]
+            cell.laid = [.init(color: wash.ground, opacity: wash.amount)]
+            return cell
         }
     }
 
@@ -579,14 +667,13 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
             (max(inkLuminance, luminance) + 0.05) / (min(inkLuminance, luminance) + 0.05)
         }
         let ratios = cells.map { cell -> Double in
-            // Uncovered, its exact extremes; covered, its covered corners,
-            // which bound every tone a cover may reorder (Codex, round 3
-            // on item 8). So a cover of almost nothing can read a little
-            // worse than none: what rises with cover rises from the least
-            // cover up.
-            let covered = opacity > 0 ? cell.covered(by: scrim, opacity: opacity) : cell
-            let dark = covered.darkest.luminance
-            let light = covered.lightest.luminance
+            // Uncovered, its exact extremes; covered, its tones covered
+            // where they are kept, exactly (Codex, round 4 on item 8), else
+            // its corners covered, which bound every tone a cover may
+            // reorder (round 3). So on a reading that keeps no tones, a
+            // cover of almost nothing can read a little worse than none:
+            // what rises with cover rises from the least cover up.
+            let (dark, light) = cell.range(under: scrim, opacity: opacity)
             if min(dark, light) <= inkLuminance, inkLuminance <= max(dark, light) { return 1 }
             return min(ratio(dark), ratio(light))
         }
@@ -735,37 +822,51 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
     /// picture may show (record 0072): none where they read with nothing
     /// laid over them and no cover is `forced`, as a shade's or a floor's
     /// is; else, since a cover is then laid and a range doesn't hold under
-    /// one, the least over every grey.
+    /// one, the least over every grey. `drawn` is the cover drawn for a
+    /// need, as in `leastScrim(for:over:scrim:drawn:)`.
     func movingNeed(
-        for ink: LampPresentationColor, scrim: LampPresentationColor, tones: LampPresentationMovingTones, forced: Bool
+        for ink: LampPresentationColor, scrim: LampPresentationColor, tones: LampPresentationMovingTones, forced: Bool,
+        drawn: (Double) -> Double = { $0 }
     ) -> Double {
         if !forced, Self.contrast(of: ink, over: greys(in: tones), scrim: scrim, opacity: 0) >= Self.targetContrast {
             return 0
         }
-        return Self.leastScrim(for: ink, over: greys(in: .any), scrim: scrim)
+        return Self.leastScrim(for: ink, over: greys(in: .any), scrim: scrim, drawn: drawn)
     }
 
-    /// The least scrim that lets `ink` reach the target over `cells`.
+    /// The least scrim that lets `ink` reach the target over `cells`, both
+    /// at itself and at the cover drawn for it, `drawn(need)`: the need
+    /// itself by default; a frame's form draws more (`drawnCover`), and a
+    /// need of nothing is judged as nothing only where nothing is what is
+    /// drawn (record 0071; Codex, round 4 on item 8). So the margin a form
+    /// draws above the need is kept, and the words read under it too. One
+    /// that can't reach the target is 1.
     ///
     /// Laying more of the scrim helps, because the scrim is the ground the
     /// ink was chosen against, so the search can halve its way there; from
-    /// the least cover up, since a covered cell is read between its corners
-    /// and an uncovered one at its exact extremes (record 0131). It
-    /// stops at hundredths: finer than anyone can see, and steady enough that
-    /// a redraw never flickers between two answers.
+    /// the least cover up, since a cell read without its tones is read
+    /// between its corners under a cover and at its exact extremes without
+    /// one (record 0131). It stops at hundredths: finer than anyone can
+    /// see, and steady enough that a redraw never flickers between two
+    /// answers.
     static func leastScrim(
         for ink: LampPresentationColor,
         over cells: [Cell],
-        scrim: LampPresentationColor
+        scrim: LampPresentationColor,
+        drawn: (Double) -> Double = { $0 }
     ) -> Double {
         let target = targetContrast
-        if contrast(of: ink, over: cells, scrim: scrim, opacity: 0) >= target { return 0 }
-        if contrast(of: ink, over: cells, scrim: scrim, opacity: 1) < target { return 1 }
+        func reads(_ need: Double) -> Bool {
+            contrast(of: ink, over: cells, scrim: scrim, opacity: need) >= target
+                && contrast(of: ink, over: cells, scrim: scrim, opacity: drawn(need)) >= target
+        }
+        if reads(0) { return 0 }
+        if !reads(1) { return 1 }
         var low = 0.0
         var high = 1.0
         while high - low > 0.001 {
             let middle = (low + high) / 2
-            if contrast(of: ink, over: cells, scrim: scrim, opacity: middle) >= target {
+            if reads(middle) {
                 high = middle
             } else {
                 low = middle
@@ -866,14 +967,22 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
             var most: Double { opacities.max() ?? 0 }
             var total: Double { opacities.reduce(0, +) }
         }
+        // The cover drawn for a block needing `need`, at the least: a
+        // frame's by its form and floor; a laid-out block's by its own band
+        // (record 0071). Each option is solved at the cover drawn, not the
+        // need, and judged at no cover only where none is drawn (Codex,
+        // round 4 on item 8).
+        func drawnFor(_ need: Double) -> Double {
+            laidOut ? (need > 0 ? min(1, need + Self.coverMargin) : 0) : Self.drawnCover(need: need, form: form, floor: floor)
+        }
         func option(
             _ ink: LampPresentationColor, _ inkHex: String, _ scrim: LampPresentationColor, _ scrimHex: String
         ) -> Option {
             let each = blocks.indices.map { index in
                 guard index >= regions.count, let tones else {
-                    return Self.leastScrim(for: ink, over: blocks[index], scrim: scrim)
+                    return Self.leastScrim(for: ink, over: blocks[index], scrim: scrim, drawn: drawnFor)
                 }
-                return movingNeed(for: ink, scrim: scrim, tones: tones, forced: forced)
+                return movingNeed(for: ink, scrim: scrim, tones: tones, forced: forced, drawn: drawnFor)
             }
             // A block's cover is laid at every moment, so it must read at
             // every one: at least the worst moment's own, and raised from
@@ -885,16 +994,20 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
                 let moments = Array(stride(from: block, to: each.count, by: max(blockCount, 1)))
                 var opacity = moments.map { each[$0] }.max() ?? 0
                 guard moments.count > 1 else { return opacity }
-                while opacity < 1, moments.contains(where: {
-                    Self.contrast(of: ink, over: judged($0, at: opacity), scrim: scrim, opacity: opacity) < Self.targetContrast
+                while opacity < 1, moments.contains(where: { moment in
+                    [opacity, drawnFor(opacity)].contains { at in
+                        Self.contrast(of: ink, over: judged(moment, at: at), scrim: scrim, opacity: at) < Self.targetContrast
+                    }
                 }) {
                     opacity = min(((opacity * 100).rounded() + 1) / 100, 1)
                 }
                 return opacity
             }
-            let drawn = blocks.indices.map { opacities[$0 % max(blockCount, 1)] }
-            let contrasts = zip(blocks.indices, drawn).map { index, opacity in
-                Self.contrast(of: ink, over: judged(index, at: opacity), scrim: scrim, opacity: opacity)
+            // What the words reach at their need; at the cover drawn is the
+            // treatment's `drawnContrast`.
+            let contrasts = blocks.indices.map { index in
+                let need = opacities[index % max(blockCount, 1)]
+                return Self.contrast(of: ink, over: judged(index, at: need), scrim: scrim, opacity: need)
             }
             return Option(
                 ink: ink,
@@ -906,17 +1019,6 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
             )
         }
         let options = Self.inkPairs(in: theme).map { option($0.ink, $0.inkHex, $0.scrim, $0.scrimHex) }
-        // Less covered wins — first where it is covered most, then over all;
-        // where both leave the picture alone, the one that reads more clearly.
-        // The theme's own foreground wins a tie, so a slide looks like the
-        // rest of its deck when it can.
-        let lamps = options.dropFirst().reduce(options[0]) { best, next in
-            if next.most < best.most { return next }
-            if next.most == best.most && next.total < best.total { return next }
-            if next.most == best.most && next.total == best.total
-                && next.contrast > best.contrast + 0.5 { return next }
-            return best
-        }
         // An author's colours are checked, never trusted: the ink must read
         // on the scrim itself, and the words over the picture short of
         // hiding it, unless the author asked for a plate.
@@ -954,13 +1056,30 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
                 )
             }.min() ?? .infinity
         }
+        // Lamp's own: less covered wins — first where it is covered most,
+        // then over all; where both leave the picture alone, the one that
+        // reads more clearly. The theme's own foreground wins a tie, so a
+        // slide looks like the rest of its deck when it can. Each is solved
+        // at the cover drawn (`drawnFor`), so it reads there wherever that
+        // cover stops short of whole; where neither does, both are drawn
+        // whole, and read alike, and the one drawn is said to be short
+        // (Codex, round 4 on item 8).
+        let lamps = options.dropFirst().reduce(options[0]) { best, next in
+            if next.most < best.most { return next }
+            if next.most == best.most && next.total < best.total { return next }
+            if next.most == best.most && next.total == best.total
+                && next.contrast > best.contrast + 0.5 { return next }
+            return best
+        }
         let asked = preferred?.resolved(in: theme).flatMap { asked -> Option? in
             guard let ink = LampPresentationColor(hex: asked.ink),
                   let scrim = LampPresentationColor(hex: asked.scrim),
                   LampPresentationColor.contrast(ink, scrim) >= Self.targetContrast
             else { return nil }
             let candidate = option(ink, asked.ink, scrim, asked.scrim)
-            guard preferred?.solid == true || candidate.most < 1 else { return nil }
+            // Short of hiding the picture as drawn, not as needed: a shade
+            // drawn whole hides it, whatever its words needed.
+            guard preferred?.solid == true || drawnCover(candidate) < 1 else { return nil }
             return drawnContrast(candidate) >= Self.targetContrast ? candidate : nil
         }
         let chosen = asked ?? lamps

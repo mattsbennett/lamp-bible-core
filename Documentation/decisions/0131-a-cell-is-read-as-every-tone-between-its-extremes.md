@@ -8,7 +8,10 @@ the covered corners by `LampBackdropCornerTests` and
 on item 8 of the slide design layer plan (`../SlideDesignLayerPlan.md`),
 ruled by Fable. Amends 0071 (each frame is made readable) and 0128 (a
 design's still is read unsoftened). Amended 2026-12-02, Codex's third
-round, ruled by Fable: a covered cell is read between its corners.
+round, ruled by Fable: a covered cell is read between its corners; and
+again in its fourth: a covered cell whose tones are kept, a softened
+reading's, is read over those tones covered, and a layer of nothing lays
+nothing.
 
 ## Context
 
@@ -37,21 +40,30 @@ cell is counted at 1:1. Otherwise its nearer extreme decides, as before.**
 - **At the covered range.** The range is taken with the cover laid, so a
   cover that moves the whole range to one side of the ink lifts the cell,
   and `leastScrim` still finds the least cover that does.
-- **Covered, between its corners.** A cell keeps, beside its darkest and
-  lightest, its corners: the least of each channel within it and the most
-  (`Cell.floor`, `Cell.ceiling`). A cover or a wash mixes each channel
-  toward its colour alike, and luminance rises with each channel, so every
-  tone in the cell, covered, lies between its corners covered:
-  L(cover(floor)) ≤ L(cover(p)) ≤ L(cover(ceiling)). Under any cover, and
-  under a wash where the cell's samples aren't kept, the range is taken
-  between them. With nothing laid over the picture the darkest and
-  lightest are exact, and are used. The sampler keeps the corners on both
-  paths, from the same pixels as the extremes; a plate laid under a
-  cover (`below`) covers them too.
-- **A step at no cover.** The corners bound more widely than the extremes,
-  so a cover of almost nothing can read a cell a little worse than none.
-  No verdict turns on it, the least cover being searched from 0 up, but
-  "more cover never reads worse" holds only from the least cover up.
+- **Covered, over its tones where they are kept.** A softened reading
+  keeps nine samples a cell, and each cell has them as its tones
+  (`Cell.tones`, a slice of the reading's bytes, none copied), with what
+  lies over them, a wash or a plate (`Cell.laid`). Under a cover the range
+  is taken over those tones covered: exact for the reading, as a wash's
+  extremes are chosen again from its samples (0111).
+- **Else between its corners.** A cell also keeps its corners: the least
+  of each channel within it and the most (`Cell.floor`, `Cell.ceiling`). A
+  cover or a wash mixes each channel toward its colour alike, and
+  luminance rises with each channel, so every tone in the cell, covered,
+  lies between its corners covered: L(cover(floor)) ≤ L(cover(p)) ≤
+  L(cover(ceiling)). An unsoftened reading keeps no tones, a hundred a
+  cell, so under a cover its range is taken between them, and so is a
+  washed cell's whose samples weren't kept. With nothing laid over the
+  picture the darkest and lightest are exact, and are used.
+- **A layer of nothing lays nothing.** A plate laid under a cover
+  (`below`) at an opacity of 0 leaves the cell as it is, its extremes
+  exact, as with no layer.
+- **A step at no cover, on corners only.** The corners bound more widely
+  than the extremes, so on a reading that keeps no tones a cover of almost
+  nothing can read a cell a little worse than none. Over tones there is no
+  such step. No verdict turns on it, the least cover being searched from 0
+  up and solved at the cover drawn (0071), but "more cover never reads
+  worse" holds only from the least cover up.
 - **Why the ink's luminance.** Contrast falls toward the ink's luminance
   from either side, so a range that doesn't hold it reaches its worst at an
   extreme, which the old rule read; one that holds it reaches 1:1 inside.
@@ -75,8 +87,21 @@ agreement test only the busy picture moved, its blocks saturated so a
 cell's corners lie well outside its tones: its frame's cover rose from 0.18
 to 0.21 washed at 0.5 and from 0.60 to 0.61 unsoftened, and a citation's
 accent there, washed, still and drifting, reads 6.58:1 drawn where it is
-judged 5.55:1, past the test's 16% the other way; those two are named among
-its known disagreements, 23 in all.
+judged 5.55:1, past the test's 16% the other way; those two were named
+among its known disagreements until the fourth round's tones.
+
+## What the tones moved
+
+The template matrix reads as before, number 5.3% and steps 7.0%: a
+design's still keeps its corners, and needs no cover. The golden deck's
+re-count is unchanged to the line. In the agreement test the busy
+picture's softened frames are covered at 0.18 again, as before the
+corners, and judged within 0.02 of it; its unsoftened frames keep the
+corners' 0.61. The two disagreements the corners added are gone, 21 known
+again. The cost is the time: the golden deck's Least solve, optimised on
+this Mac at a load of about 5, takes 0.876 s on its slowest slide and
+0.386 s at its median, where it took 0.291 s and 0.094 s judged between
+corners, since a covered cell now reads nine luminances where it read two.
 
 ## Wrong first
 
@@ -89,14 +114,26 @@ purple gives 3.30:1. Every tone was kept as a sample on the softened path,
 but the unsoftened path keeps none, and a cover was never chosen again from
 samples as a wash is.
 
+The third round then judged both paths between their corners, which was
+too blunt on the softened one: Codex's fourth round gave a cell of
+`#EE0000` and `#008800`, whose corners are `#000000` and `#EE8800`, the
+second lighter than either colour in the cell, so photographs, every deck
+of them, would have been covered against tones they don't hold. The
+softened path is judged over its nine tones again, exactly, and the
+corners kept for the unsoftened one. And a layer laid at nothing was taken
+as a cover, the cell read between its corners where nothing was laid:
+black over that cell read 1:1 with an empty plate and 4.52:1 with none.
+
 ## Rejected
 
 - **Each pixel's tone kept in the cell**, a histogram: the cells are the
   judge's grain (0071, 0128), and a range is what the two extremes already
   bound.
-- **The cover's extremes chosen again from samples**, as a wash's are:
-  the unsoftened path keeps none, a hundred a cell, and the search lays a
-  dozen covers a cell. The corners are six values a cell.
+- **Corners on both paths**, as the third round had it: too blunt where
+  the tones are kept (**Wrong first**).
+- **The unsoftened path's hundred tones a cell kept**, to judge it
+  exactly too: 4 MB a reading, read a dozen times a cell by the search.
+  The corners are six values a cell.
 - **A per-cell occupancy mask**, to say how much of a cell a line takes:
   for a rule that over-fails a kit numeral crossed by a line, which it
   didn't.
