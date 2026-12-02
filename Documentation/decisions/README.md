@@ -168,3 +168,5 @@ it, and its frames returned as a composition to paste; the deck untouched.
 chat's Stop, the end of a run and Quit kill an agent's process group again
 until two kills in a row reach no one, since one kill can miss a process
 forked as it lands.
+0117 (the commentary pane lays its viewport out again until each block's view
+is in) fixes the half-drawn pane the owner saw at a chapter's open, after 0099.
