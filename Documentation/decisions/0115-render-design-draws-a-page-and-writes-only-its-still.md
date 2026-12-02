@@ -4,7 +4,10 @@ Status: Accepted, 2026-12-01. `lamp-bible-macos`: the `render_design` tool
 and `lamp-mcp --render-design`, both through `LampDesignTool.render`, held
 by `DesignToolTests`. Item 6 of the slide design layer plan
 (`../SlideDesignLayerPlan.md`), its third and fourth commits; the page is
-drawn as record 0114 walls it in.
+drawn as record 0114 walls it in. Amended 2026-12-02 by 0129: `use` carries
+the slide's design, and a background block only where the page drew no
+frames; and by 0127: Lamp draws the still as the slide's ground,
+unsoftened.
 
 ## Context
 

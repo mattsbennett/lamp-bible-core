@@ -84,7 +84,8 @@ read as softened. The grain, not the hairline: its ±3.5 levels became
 cells' extremes. The kit's grain was made one-sided, away from the ink
 (0122, amended), rather than the judge loosened, and then every one of
 those cases needed no cover, steps in Linen reading 4.58 and 4.62 at grain
-1 (4.58 and 4.61 at 0). The whole matrix on this path is still to be run.
+1 (4.58 and 4.61 at 0). The whole matrix, 166 drawings, judged on this
+path as designs (0129), needs no cover anywhere.
 
 ## Wrong first
 

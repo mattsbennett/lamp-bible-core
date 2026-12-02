@@ -98,8 +98,9 @@ at each count's least and most and each toggle turned the other way.**
   as a design's still, cards, table, steps and timeline in Vespers and
   Linen, and number in Linen, widescreen, at grain 1 and at 0, need no
   cover once the grain moves only away from the ink (0122, amended); with
-  the old grain, steps in Linen needed 0.21. The whole matrix on that path
-  is still to be run.
+  the old grain, steps in Linen needed 0.21. The whole matrix now builds
+  each slide's design as `use` gives it (0129, `lamp-bible-macos` 8dee2c9a)
+  and is judged on that path: all 166 need no cover.
 - **No cover needed, with the shade rule as 0119 and 0122 made it.** The
   plan allowed the shade rule to be tuned until every theme passed, never a
   theme on its own. It needed no tuning: Vespers and the other dark themes

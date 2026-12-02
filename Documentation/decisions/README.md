@@ -206,3 +206,7 @@ sent to a shipped remote; and the still drawn and read with nothing
 softened, at its own pixels, after its first commit made softening
 the backdrop look's. 0122 is amended beside them: the kit's grain moves a
 pixel only away from the ink.
+0129 (`use` carries the design, and no tool writes a deck, amending 0115)
+and 0130 (a stale design is said, never redrawn) are the item's Mac half:
+`render_design`'s `use` written through core's one writer, the template
+matrix judged as designs, and `render_deck`'s stale note.

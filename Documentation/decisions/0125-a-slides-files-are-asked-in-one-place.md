@@ -5,10 +5,10 @@ asked by `LampPresentationDeck.referencedAssetNames` (and so the prune and
 `LampPresentationLargeAssets.wanted`), `LampPresentationDeckStore.importAssets`
 and the writing import's deck plan; held by
 `LampPresentationSlideAssetPathsTests`. The slide design layer plan's item 8
-(`../SlideDesignLayerPlan.md`), its third core commit. In core only: the
-Mac's three listings (`LampWorkspaceFiles.paths(in:)`, `SlideThumbnail`'s
-file states and `WritingImportRequestSupport`) still list blocks' files
-until its core bump, the item's sixth commit, which amends this status.
+(`../SlideDesignLayerPlan.md`), its third core commit, and the Mac's
+three listings (`LampWorkspaceFiles.paths(in:)`, `SlideThumbnail`'s file
+states and `WritingImportRequestSupport`), `lamp-bible-macos` f8ca90a0,
+the item's sixth commit.
 
 ## Context
 
