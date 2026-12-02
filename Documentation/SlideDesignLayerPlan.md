@@ -279,8 +279,16 @@ shrink (record 0100).
        seven built-in themes at both shapes, at their defaults (126), and in
        Vespers each count at its least and most and each toggle the other
        way (40), with the golden deck's faces and type and words in every
-       frame. Every frame is judged, its words lie within its surface, none
-       overflows, and none needs a cover at no wash.
+       frame. Every frame is judged, its words lie within its own box and
+       within what the template drew for it (G2: a card, a table cell, a
+       step's column, read by its `data-lamp-surface` mark, and a timeline's
+       dot under its date and words), none overflows, and none needs a
+       cover at no wash. A second test confirms by pixel edges, in Vespers,
+       that each mark is where it is painted, so a card moved off its
+       frames fails. Section, statement, number, word study and quote draw
+       no surface under their frames.
+     - That "no cover" is on the softened path: each still is laid in as an
+       ordinary background block, blurred slightly before it is judged.
      - The shade rule needed no tuning. One template rule did: under the
        default light, over the top left, Linen's accent number in `number`
        needed a cover of 0.29 at widescreen, so that template puts its light
@@ -359,7 +367,9 @@ shrink (record 0100).
      Vespers Candlelight is core's Vespers; a template passes in every
      built-in theme.
 8. **Core's `design` key:**
-   - the still as the ground, with no softening;
+   - the still as the ground, with no softening; item 7's "no cover" was
+     judged on the softened path, so re-run `eachTemplateInEachTheme` with
+     the still drawn as `design` draws it before relying on it;
    - the asset classes;
    - both validators;
    - the frozen shipped shapes extended;

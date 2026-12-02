@@ -2,9 +2,11 @@
 
 Status: Accepted, 2026-12-01. `lamp-bible-macos` 9b429d44: the kit's
 `templates/*.js` and `lampKit.template`, held by `DesignTemplateTests`'
-`eachTemplateInEachTheme`, `theTemplatesKeepTheGoldenGrid` and
-`aTemplateOffersItsSettingsAndKeepsThemInRange`. Item 7 of the slide design
-layer plan (`../SlideDesignLayerPlan.md`), its fifth commit.
+`eachTemplateInEachTheme`, `theMarkedSurfacesAreWhereTheyAreDrawn`,
+`theTemplatesKeepTheGoldenGrid`, `aTemplateOffersItsSettingsAndKeepsThemInRange`
+and `aTrueOrFalseForANumberTakesItsDefault`. Item 7 of the slide design
+layer plan (`../SlideDesignLayerPlan.md`), its fifth commit, and Codex's
+first round on it.
 
 ## Context
 
@@ -58,8 +60,30 @@ at each count's least and most and each toggle turned the other way.**
   with words of the lengths the golden deck gave them, and the slide drawn
   by the wash solve's probe at no wash. For each drawing: the frames are the
   test's own list for those settings; every frame is judged and its words
-  lie within its surface to half a design unit; nothing overflows; and the
+  lie within its own box to half a design unit; nothing overflows; and the
   probe passes with nothing covered. 166 drawings in all.
+- **Words on what the template drew (G2).** A template marks what it draws
+  for words to stand on with `data-lamp-surface`: each card, each table
+  cell, each step's column (across), and each timeline event's dot. In each
+  of the 166 drawings the test reads those marks from the page the still
+  was taken of, finds the marks it expects for the settings, and holds
+  each frame's words inside what it stands on, to half a unit: a card's
+  head and body inside the card, a cell's words inside the cell, a step's
+  words inside its column; and a timeline's date and words centred on
+  their dot, to two units. A second test confirms in Vespers, on a flat
+  ground without grain, that each mark is where it is painted: three
+  pixels inside a card's or a band's edge is its surface and three outside
+  the ground, a step's hairline lies at its column's top, and a dot's
+  middle is the accent. A card moved off its frames fails. Section,
+  statement, number, word study and quote draw no surface under their
+  frames, and steps down the slide none either; their words lie on the
+  ground, which the judge reads.
+- **Judged on the softened path.** The test lays each still in as an
+  ordinary background block, which Lamp softens, a slight blur, before
+  judging the words over it, even at no wash. So "no cover needed" holds on
+  that path, which is how a design is drawn until item 8. Item 8 draws
+  `design.still` unsoftened, and must run this matrix on that path before
+  relying on the result there.
 - **No cover needed, with the shade rule as 0119 and 0122 made it.** The
   plan allowed the shade rule to be tuned until every theme passed, never a
   theme on its own. It needed no tuning: Vespers and the other dark themes
@@ -81,6 +105,11 @@ line: their frame's bottom edge fell on half a design unit (0.465 of 900 is
 418.5), Lamp sets words on whole units, and the words' region lay exactly
 half a unit past the surface, which the comparison refused on rounding.
 The frame now ends on a whole unit.
+
+Codex's first round on the item found G2 short: the test held each
+frame's words inside the frame's own box, not inside what the template
+drew, so a card moved off its frames would have passed. The marks and the
+two checks above were added for it.
 
 ## Rejected
 

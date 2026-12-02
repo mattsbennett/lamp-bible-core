@@ -5,7 +5,8 @@ Status: Accepted, 2026-12-01. `lamp-bible-macos` 3049db5e: `kit.js`'s
 `theLitGroundDrawsAlikeEachTime`, `theLitGroundIsLitFromTheTokens`,
 `mathRandomBeforehandChangesNoPixel`,
 `aColouredPictureTonedInAGreyThemeComesOutGrey` and
-`aKitFrameLiesOnItsCanvasCard`. Item 7 of the slide design layer plan
+`aKitFrameLiesOnItsCanvasCard`, and `DesignTemplateTests`'
+`aPictureIsGhostedOverTheLitGround`. Item 7 of the slide design layer plan
 (`../SlideDesignLayerPlan.md`), its fourth commit.
 
 ## Context
@@ -49,10 +50,15 @@ theme's tokens, with grain from its own seeded sequence.**
   times and finds no pixel moved past 1/255, and finds that the same ground
   without grain differs, so there is grain to move.
 - **`tone(picture, options)`** maps each pixel's luminance onto the ground
-  to the ink (or to the accent), or washes the picture toward the ground,
-  and draws it into a canvas at an alpha, with an optional radial fade to
-  the ground: the golden deck's ghost. A coloured picture toned in a grey
-  theme comes out grey.
+  to the ink (or to the accent), or washes the picture toward the ground.
+  Given a canvas as `into`, such as the one `ground` returns, it draws the
+  toned picture onto that canvas as it is, never resized, at an alpha and
+  by the picture's own alpha, over what the canvas already holds, then an
+  optional radial fade to the ground: the golden deck's ghost over the lit
+  ground. Given `into: true`, it draws on a new canvas over the slide. A
+  coloured picture toned in a grey theme comes out grey, and where the
+  picture is clear the lit ground is as it is with no picture, to the
+  pixel.
 - **`frame(name, rect, options)`** places a frame of Lamp's words at a rect
   given as fractions of the slide, its border box that rect and its padding
   in design units, with its align, anchor, size, scale, ink, rule and takes.
@@ -61,6 +67,15 @@ theme's tokens, with grain from its own seeded sequence.**
   edge, to a pixel, in two themes and both shapes.
 - **Drawn alike every time**: five draws in each shape, fresh and kept,
   agree to 1/255 in every cell.
+
+## Wrong first
+
+Codex's first round on the item found `tone` resizing the canvas it was
+given, which clears a canvas whatever its size: the word study's picture
+wiped the lit ground under it, its glow, vignette and grain, even at an
+alpha of 0. A canvas given is now drawn on as it is, and
+`aPictureIsGhostedOverTheLitGround` holds the ground's pixels where the
+picture is clear.
 
 ## Rejected
 

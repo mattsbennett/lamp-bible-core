@@ -1,9 +1,10 @@
 # 0120. A design's frame says its scale, ink and rule
 
 Status: Accepted, 2026-12-01. `lamp-bible-macos` 55bab727: `LampDesignRenderer`'s
-reader (version 5) and `frames(from:highlights:)`, and `LampDesignTool`'s
-report and `use.composition`, held by `DesignKitTests`'
-`framesKeepTheirScaleInkAndRule` and `aHexInkIsRefused`, and
+reader (version 5), `frames(from:highlights:)` and `inkHighlights(of:)`, and
+`LampDesignTool`'s report and `use.composition`, held by `DesignKitTests`'
+`framesKeepTheirScaleInkAndRule`, `aHexInkIsRefused` and
+`anInkNamesAHighlightAsCoreReadsIt`, and
 `DesignToolTests`. Item 7 of the slide design layer plan
 (`../SlideDesignLayerPlan.md`), its second commit. Amends 0115.
 
@@ -27,10 +28,17 @@ carries each into `use.composition` as the frame's `type.scale`, `ink` and
 - **Scale**: a number from 1 to 3.5, core's
   `LampPresentationResolvedType.scales`.
 - **Ink**: `foreground`, `accent` or the name of one of the drawing theme's
-  highlights, as written. Never a hex, nor `background`: a design is drawn
-  again in whatever theme its deck takes, and its words must follow that
-  theme, as the kit's colours do. A hex is refused with a note saying so,
-  even one equal to the theme's own colour.
+  highlights, as written, where core's `frameColor` resolves that name to
+  the highlight's own colour and Lamp can read it. So `background` is
+  refused with a note even where a highlight takes that name, since core
+  reads it as the slide's ground; and a highlight called `foreground` or
+  `accent` is read as that colour. Which highlights a frame may name is
+  core's rule, not the CSS tokens': a name with an underscore, such as
+  `first_covenant`, is kept, and its token reaches the page as
+  `--lamp-highlight-first_covenant`. Never a hex: a design is drawn again in
+  whatever theme its deck takes, and its words must follow that theme, as
+  the kit's colours do. A hex is refused with a note saying so, even one
+  equal to the theme's own colour.
 - **Rule**: an edge, `leading`, `top` or `bottom`, and if given a weight in
   design units from 1 to 16, core's `LampPresentationFrameRule.weights`:
   `leading 8`, or `top`.
@@ -39,6 +47,14 @@ carries each into `use.composition` as the frame's `type.scale`, `ink` and
   can't read.
 - **The reader's version is 5**, so every fingerprint taken under version 4
   changes: the same page now gives a different composition.
+
+## Wrong first
+
+Codex's first round on the item found the ink's highlights taken from the
+CSS tokens' names, which allow no underscore, so `first_covenant` was
+dropped though core draws it; and a highlight named `background` was kept,
+which core resolves to the ground. Both now follow `frameColor`, held by
+`anInkNamesAHighlightAsCoreReadsIt`.
 
 ## Rejected
 
