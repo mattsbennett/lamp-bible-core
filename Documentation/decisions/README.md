@@ -191,3 +191,9 @@ under the lit ground) records that no theme was added for it.
 0124 (a template passes in every built-in theme and both shapes) is its
 fifth commit: the nine templates, each one script after the kit's, drawn in
 all seven themes with words in every frame, judged needing no cover.
+0125 (a slide's files are asked in one place) and 0126 (a design's page
+stays in its workspace, answering 0114) are the slide design layer pass's
+item 8, its third core commit: `LampPresentationSlide.assetPaths`, a
+slide's blocks' files and its design's still, asked by everything that
+lists a deck's files, and the design's page left in the writing's
+workspace, recorded and never read.

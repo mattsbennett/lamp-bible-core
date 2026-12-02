@@ -371,7 +371,7 @@ public extension LampWritingImport {
                 deck.source = LampPresentationSource(kind: .writing, id: candidate.writingID)
                 var renamed: [String: String] = [:]
                 var missing: [String] = []
-                for path in Set(deck.slides.flatMap(\.blocks).flatMap(\.assetPaths)).sorted() {
+                for path in Set(deck.slides.flatMap(\.assetPaths)).sorted() {
                     guard LampPresentationDeckValidator.isSafeAssetPath(path) else { continue }
                     guard let directory = file.assetsDirectory,
                           isFile(directory.appendingPathComponent(path), inside: directory),
@@ -398,6 +398,11 @@ public extension LampWritingImport {
                         if let path = deck.slides[slide].blocks[block].video, let name = renamed[path] {
                             deck.slides[slide].blocks[block].video = name
                         }
+                    }
+                    // A design's still, stored under its new name as a
+                    // block's picture is (record 0125).
+                    if let path = deck.slides[slide].design?.drawnStill, let name = renamed[path] {
+                        deck.slides[slide].design?.still = name
                     }
                 }
                 errors += LampPresentationDeckValidator.errors(in: deck).map { "\($0.path): \($0.message)" }

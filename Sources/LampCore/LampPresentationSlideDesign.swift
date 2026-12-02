@@ -163,6 +163,17 @@ public struct LampPresentationSlideDesign: Codable, Equatable, Sendable {
     }
 }
 
+public extension LampPresentationSlide {
+    /// Every file this slide names (record 0125): its blocks' files
+    /// (`LampPresentationBlock.assetPaths`), then its design's still where
+    /// the design is drawn (`LampPresentationSlideDesign.drawnStill`).
+    /// Everything that lists a deck's files asks this. A design's page is
+    /// not among them: it stays in the writing's workspace (record 0126).
+    var assetPaths: [String] {
+        blocks.flatMap(\.assetPaths) + [design?.drawnStill].compactMap { $0 }
+    }
+}
+
 /// Any key an object gives, for an object whose keys are names it chose.
 struct LampPresentationAnyKey: CodingKey {
     var stringValue: String

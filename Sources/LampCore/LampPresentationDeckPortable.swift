@@ -177,12 +177,11 @@ public enum LampPresentationDeckPortablePull {
 }
 
 public extension LampPresentationDeck {
-    /// Filenames in the assets directory this deck's image blocks point at:
-    /// pictures and their videos.
+    /// Filenames in the assets directory this deck's slides name: pictures,
+    /// their videos, and designs' stills (`LampPresentationSlide.assetPaths`).
     var referencedAssetNames: Set<String> {
         Set(
             slides
-                .flatMap(\.blocks)
                 .flatMap(\.assetPaths)
                 .filter { LampPresentationDeckValidator.isSafeAssetPath($0) }
                 .compactMap { $0.split(separator: "/").last.map(String.init) }

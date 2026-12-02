@@ -719,7 +719,6 @@ public struct LampPresentationDeckStore: Sendable {
     ) throws -> (imported: [String], missing: [String]) {
         let referenced = Set(
             deck.slides
-                .flatMap(\.blocks)
                 .flatMap(\.assetPaths)
                 .filter(LampPresentationDeckValidator.isSafeAssetPath)
         ).sorted()
