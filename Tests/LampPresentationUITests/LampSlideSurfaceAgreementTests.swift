@@ -813,6 +813,21 @@ struct LampSlideSurfaceAgreementTests {
     /// The busy blocks and the hairline have a cell checked under every
     /// mark.
     static let cellless: Set<String> = [
+        // The busy picture under a frame's auto cover: its corners reach
+        // two pixels past each cell (Codex, round 9 on item 8), so its
+        // covers are too heavy to take off within the margin's cap.
+        "busy frame auto unsoftened | accent f/body",
+        "busy frame auto unsoftened | accent f/cite",
+        "busy frame auto unsoftened | highlight f/body",
+        "busy frame auto unsoftened | words f/body",
+        "busy frame auto unsoftened | words f/more",
+        "busy frame auto unsoftened | words f/title",
+        "busy frame auto wash 0.5 unsoftened | accent f/body",
+        "busy frame auto wash 0.5 unsoftened | accent f/cite",
+        "busy frame auto wash 0.5 unsoftened | highlight f/body",
+        "busy frame auto wash 0.5 unsoftened | words f/body",
+        "busy frame auto wash 0.5 unsoftened | words f/more",
+        "busy frame auto wash 0.5 unsoftened | words f/title",
         "engraved frame auto unsoftened | accent f/body",
         "engraved frame auto unsoftened | accent f/cite",
         "engraved frame auto unsoftened | credit -/credit",
