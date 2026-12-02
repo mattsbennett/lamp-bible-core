@@ -378,6 +378,63 @@ shrink (record 0100).
    - both validators;
    - the frozen shipped shapes extended;
    - an iOS Release build in the loop.
+
+   Fable's build plan, 2026-12-01, with its claims checked against the code:
+   - **Corrections.**
+     - Shipped phones (1.2.1) fetch every file in `Presentations/Assets`,
+       then prune what a block doesn't name. A still named only by `design`
+       is downloaded and deleted on every pass, as videos already are; only
+       new phones, which fetch by `LampPresentationLargeAssets.wanted`, can
+       skip a class.
+     - Page sources can't join `Assets` yet: what a page reads isn't named
+       by the key, `with` hashes the page's path, and a page drawn in the
+       library's shared `Assets` could bake any deck's pictures into a
+       still. Pages stay in the writing's workspace, which doesn't sync, so
+       there is no source class.
+     - Three Mac places list a deck's files by its blocks:
+       `LampWorkspaceFiles.paths(in:)`, `SlideThumbnail` and
+       `WritingImportRequestSupport`. `render_deck`'s `plain` must drop
+       `design`.
+     - Today's `use` gives every design a background block, so a shipped
+       phone lays its layout's words over cards drawn for frames.
+     - Softening is three things: the sampler's blur and two blurred copies
+       in the canvas.
+   - **The key:** `design: {page, settings, still, drawn: {with, frames}}`,
+     lenient. It is drawn where `still` is a safe path; a malformed value
+     reads as absent, and both validators warn, never refuse.
+   - **The still** becomes `plan.background`: a block Lamp makes, so every
+     reader of the picture behind follows. No tint, wash, focus, motion or
+     video is read for it. Softening becomes a field of the backdrop's look;
+     a design's still is read and drawn unsoftened, one sample a design
+     unit. Item 7's matrix is re-run on this path; if a frame then needs
+     cover, the kit is tuned, never the judge.
+   - **Assets:** one `LampPresentationSlide.assetPaths` names a slide's
+     blocks' files and its design's still, and everything that lists a
+     deck's files asks it. It lands before the commit that draws.
+   - **Old phones:** a background block naming the still is written only
+     where the design drew no frames. The remote's projection carries no
+     picture for a framed design.
+   - **Who writes it:** the agent pastes `use`, now `{design, composition,
+     background?}`, and Studio writes it in item 10. No tool writes a deck.
+     Nothing redraws by itself; `render_deck` notes a stale `with`.
+   - **Commits:**
+     1. Softening becomes the look's (a gate: if the unsoftened sampler
+        can't agree with what is drawn, the plan comes back here).
+     2. The key, read and written.
+     3. A slide's files, asked in one place.
+     4. The still drawn.
+     5. The validator.
+     6. On the Mac: the core bump and the three listings.
+     7. `validate_deck.py`.
+     8. `use` carries `design`, and the matrix re-run.
+     9. `render_deck`'s stale note.
+     10. The docs.
+     11. Marked done.
+     iOS Release builds after core commits 1 and 4.
+   - **Records** from 0125: the design and its still; unsoftened (amends
+     0071 and 0124); a slide's files in one place; pages stay in the
+     workspace (answers 0114); `use` carries the design (amends 0115); a
+     stale design is said, never redrawn.
 9. The opt-in `plain` check (loosening 8).
 10. **Studio:** settings, re-render and the template gallery.
 11. **The gate:** one slide type, the banded table, with WebKit-set words.
