@@ -2,9 +2,10 @@
 
 Status: Accepted, 2026-12-02. `lamp-bible-macos`: `LampDesignRenderer.isKitPage`,
 `kitPagePrefix` and `render(page:in:size:theme:settings:)` for a kit page,
-and `LampDesignTool.staleNotes`; the kit's nine `templates/<name>.html`;
-held by `DesignKitTests`' `aKitPageIsDrawnFromTheKitAlone` and
-`theStaleCheckChecksAKitDesign`. The slide design layer plan's item 10
+`LampDesignTool.staleNotes` and `render_design`'s `PageFolder`; the kit's
+nine `templates/<name>.html`; held by `DesignKitTests`'
+`aKitPageIsDrawnFromTheKitAlone` and `theStaleCheckChecksAKitDesign`, and
+`DesignToolTests`' `aKitDesignIsDrawnAndCheckedWithOrWithoutAWorkspace`. The slide design layer plan's item 10
 (`../SlideDesignLayerPlan.md`), its third commit. Amends 0126 (a design's
 page stays in its workspace); answers 0114 (a page Lamp draws is walled in)
 for the kit's own pages.
@@ -38,7 +39,12 @@ with or without a workspace.**
 - **The same drawing on every Mac with the same kit.** Its fingerprint
   follows the template, the kit's bytes, the theme, the settings and the
   size, so `render_deck`'s stale check checks a kit design in any
-  workspace, or none.
+  workspace, or with none, and says so where the deck names a template
+  this Lamp's kit doesn't have.
+- **`render_design` draws a kit page too**, and writes its still into the
+  workspace's `Assets` as `<template>-<8 hex>.jpg`, where a design's still
+  is kept, so a stale kit design is redrawn as 0130 says a stale design
+  is.
 
 So 0114 is answered for kit pages: their author is Lamp, their files Lamp's,
 and they read nothing of the Mac that draws them. And 0126 is amended: a
@@ -60,7 +66,11 @@ either, and the drawing failed in loading instead of being refused. It now
 asks for `notAPage`. Nor did it show that `Assets` is empty for a kit page:
 the shipped templates load only the kit, so serving a workspace's `Assets`
 changed nothing it drew. The word study's picture, climbing to where
-`Assets` would be served, now shows it.
+`Assets` would be served, now shows it. Codex then found the stale check
+skipped where `render_deck` had no workspace, though a kit design needs
+none; a stale kit design told to run `render_design`, which refused any
+page outside `Assets`; and a template this Lamp lacks said nothing, where
+a missing workspace page is said. Each is fixed above.
 
 ## Rejected
 
