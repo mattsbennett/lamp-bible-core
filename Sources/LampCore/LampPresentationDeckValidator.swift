@@ -401,12 +401,16 @@ public enum LampPresentationDeckValidator {
         // function's Debug frame stays small (record 0100).
         // A background block naming a design's still is drawn as the still,
         // which plays nothing (record 0127), whatever it carries (Codex,
-        // round 1 on item 8).
+        // round 1 on item 8); and on a slide that draws a design, only what
+        // its layout or composition draws plays, not a picture behind the
+        // still displaced (round 2).
         let designStill = slide.design?.drawnStill
+        let drawnByLayout = designStill == nil || composed != nil ? [] : Set(plan.drawn.map(\.id))
         let drawnMedia = { (index: Int) in
             let block = slide.blocks[index]
             guard designStill == nil || !(block.isBackground && block.assetPath == designStill) else { return false }
-            return composed == nil || [plan.background?.id, composed?.heldPicture?.id].contains(block.id)
+            if composed == nil { return designStill == nil || drawnByLayout.contains(block.id) }
+            return [plan.background?.id, composed?.heldPicture?.id].contains(block.id)
         }
         // Those that may loop, as `playback` asks it: a picture with a
         // clip plays the clip, and is said to below.

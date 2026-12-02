@@ -34,7 +34,8 @@ enum LampPresentationBackdropSampler {
         from image: CGImage,
         aspectRatio: LampPresentationAspectRatio,
         focus: LampPresentationFocus? = nil,
-        softened: Bool = true
+        softened: Bool = true,
+        ground: LampPresentationColor? = nil
     ) -> LampPresentationBackdrop? {
         let columns = aspectRatio == .widescreen
             ? widescreenColumns
@@ -45,7 +46,10 @@ enum LampPresentationBackdropSampler {
             frameRatio: aspectRatio.ratio,
             focus: focus
         )
-        guard softened else { return unsoftened(image, shown: shown, columns: columns) }
+        guard softened else { return unsoftened(image, shown: shown, columns: columns, ground: ground) }
+        // What shows through a transparent picture is the slide's ground,
+        // as the canvas draws it there (Codex, round 2 on item 8).
+        let image = ground.flatMap { Self.laid(image, over: $0) } ?? image
         let perSide = samplesPerCell
         let width = columns * perSide
         let height = rows * perSide
@@ -105,7 +109,11 @@ enum LampPresentationBackdropSampler {
     /// averages read an engraving's black lines on white as a grey that
     /// neither is. No samples are kept: a picture read unsoftened is never
     /// washed (`BackdropLook.Under.unsoftened`).
-    static func unsoftened(_ image: CGImage, shown: CGRect, columns: Int) -> LampPresentationBackdrop? {
+    /// What shows through a transparent part is `ground`, the slide's, as
+    /// the canvas draws the picture over it; black where none is given.
+    static func unsoftened(
+        _ image: CGImage, shown: CGRect, columns: Int, ground: LampPresentationColor? = nil
+    ) -> LampPresentationBackdrop? {
         let width = image.width, height = image.height
         guard width > 0, height > 0, shown.width > 0, shown.height > 0 else { return nil }
         let bytesPerRow = width * 4
@@ -116,6 +124,10 @@ enum LampPresentationBackdropSampler {
                   space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
               )
         else { return nil }
+        if let ground {
+            context.setFillColor(CGColor(srgbRed: ground.red, green: ground.green, blue: ground.blue, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        }
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         // The pixels a span of the shown part touches: each from the one its
         // start lies in to the one its end lies in, one at least, inside the
@@ -202,10 +214,39 @@ enum LampPresentationBackdropSampler {
         return softeningContext.createCGImage(blurred, from: input.extent)
     }
 
-    /// Reads the file at `url` upright as it will be drawn: softened, small
-    /// enough to be quick, since the blur takes out what a smaller copy
-    /// would lose; unsoftened, at its own size, so a hairline is read at
-    /// the pixels it is drawn with.
+    /// `image` drawn over `ground`, opaque.
+    static func laid(_ image: CGImage, over ground: LampPresentationColor) -> CGImage? {
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(
+                  data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                  space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+              )
+        else { return nil }
+        let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        context.setFillColor(CGColor(srgbRed: ground.red, green: ground.green, blue: ground.blue, alpha: 1))
+        context.fill(rect)
+        context.draw(image, in: rect)
+        return context.makeImage()
+    }
+
+    /// The longest side an unsoftened read takes a picture at: its own up to
+    /// twice `render_design`'s widescreen width, 3,840 pixels, so a design's
+    /// still is read at its own pixels, and an imported picture of 12,000
+    /// by 8,000 isn't decoded and copied whole, some 700 MB, to be read
+    /// (Codex, round 2 on item 8). Above it the picture is read scaled down.
+    static let largestUnsoftenedSide = 3_840
+
+    /// The longest side an unsoftened read takes a picture whose own longest
+    /// side is `longest` at.
+    static func unsoftenedReadSize(_ longest: Int) -> Int {
+        min(longest, largestUnsoftenedSide)
+    }
+
+    /// Reads the file at `url` upright as it will be drawn, over `ground`
+    /// where it is transparent: softened, small enough to be quick, since
+    /// the blur takes out what a smaller copy would lose; unsoftened, at its
+    /// own size up to `largestUnsoftenedSide`, so a hairline is read at the
+    /// pixels it is drawn with.
     static func backdrop(
         at url: URL,
         aspectRatio: LampPresentationAspectRatio,
@@ -213,7 +254,8 @@ enum LampPresentationBackdropSampler {
         tint: LampPresentationImageTint? = nil,
         theme: LampPresentationTheme? = nil,
         movesTinted: Bool = true,
-        softened: Bool = true
+        softened: Bool = true,
+        ground: LampPresentationColor? = nil
     ) -> LampPresentationBackdrop? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(
@@ -222,12 +264,12 @@ enum LampPresentationBackdropSampler {
                   [
                       kCGImageSourceCreateThumbnailFromImageAlways: true,
                       kCGImageSourceCreateThumbnailWithTransform: true,
-                      kCGImageSourceThumbnailMaxPixelSize: softened ? 1_440 : ownSize(of: source),
+                      kCGImageSourceThumbnailMaxPixelSize: softened ? 1_440 : unsoftenedReadSize(ownSize(of: source)),
                   ] as CFDictionary
               )
         else { return nil }
         let shown = theme.flatMap { LampPresentationTint.tinted(image, tint, theme: $0) } ?? image
-        var read = backdrop(from: shown, aspectRatio: aspectRatio, focus: focus, softened: softened)
+        var read = backdrop(from: shown, aspectRatio: aspectRatio, focus: focus, softened: softened, ground: ground)
         // The greys a video may show, drawn in the same tint where it plays
         // in it (record 0072); a streamed clip plays untinted.
         read?.greyTint = movesTinted ? theme.flatMap { LampPresentationBackdrop.GreyTint(tint, theme: $0) } : nil

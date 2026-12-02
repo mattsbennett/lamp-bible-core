@@ -5,7 +5,8 @@ Status: Accepted, 2026-11-28; its warning of an overlapping cover from
 validators warn only of a backing that always lays a cover, and
 `render_deck` notes a cover Lamp laid of itself; amended 2026-12-01 by
 0128: a design's still is neither softened under the words nor read
-softened. Built (core: `LampPresentationFrameBacking`,
+softened; and by 0131: a cell is read as every tone between its extremes.
+Built (core: `LampPresentationFrameBacking`,
 `LampPresentationFrameRule`, a frame's `ink`, the treatment's `Preference`,
 the canvas's `composedWords`, the validator's `readabilityIssues`, the
 treatment's `verdicts` and the canvas's `LampFrameTreatmentsPreference`,

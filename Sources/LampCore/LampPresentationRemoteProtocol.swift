@@ -249,10 +249,13 @@ public struct LampPresentationRemoteState: Codable, Equatable, Sendable {
     /// as emphasis, both ways: a remote that knows no `compare`, or no bound
     /// on a column, would mark it its own way (record 0105).
     ///
-    /// A design that drew frames goes with no picture in `slide`
-    /// (`withoutFramedDesignsStill`, record 0127): a shipped remote would lay
-    /// its layout's words over cards drawn for the frames. A remote that
-    /// draws composition reads the design itself.
+    /// A design that drew frames goes with no picture in `slide`, and one
+    /// that drew none with its still alone, playing nothing
+    /// (`designStillForOlderLamps`, record 0127): a shipped remote would lay
+    /// its layout's words over cards drawn for the frames, or play what the
+    /// room never sees. The reveal is compared, and the step worked out,
+    /// from that projection. A remote that draws composition reads the
+    /// design itself.
     public static func sent(
         _ slide: LampPresentationSlide?, at step: Int
     ) -> (slide: LampPresentationSlide?, step: Int, composed: LampPresentationSlide?, composedStep: Int?) {
@@ -270,19 +273,18 @@ public struct LampPresentationRemoteState: Codable, Equatable, Sendable {
     /// current slide is sent, a remote that draws only layouts the same
     /// projection (`legacyProjection(of:)`), and beside it the arranged
     /// slide where it is one, each a comparison's with its marks written in
-    /// (record 0105). The two can't drift: a framed design's still left
-    /// out of the one is left out of the other (Codex, round 1 on item 8).
+    /// (record 0105). The two can't drift: a design's still is sent to both
+    /// alike (Codex, rounds 1 and 2 on item 8).
     public static func sentNext(_ slide: LampPresentationSlide?) -> (slide: LampPresentationSlide?, composed: LampPresentationSlide?) {
         let next = slide?.comparisonProjection
         return (next.map(legacyProjection), next?.composedPlan == nil ? nil : next)
     }
 
     /// `slide`, a comparison already projected, as a remote that draws only
-    /// layouts draws it: its `layoutProjection`, and without a framed
-    /// design's still (`withoutFramedDesignsStill`, record 0127), which it
-    /// would lay its layout's words over.
+    /// layouts draws it: its `layoutProjection`, a design's still as an
+    /// older Lamp is to draw it (`designStillForOlderLamps`, record 0127).
     static func legacyProjection(of slide: LampPresentationSlide) -> LampPresentationSlide {
-        slide.layoutProjection.withoutFramedDesignsStill
+        slide.layoutProjection.designStillForOlderLamps
     }
 }
 

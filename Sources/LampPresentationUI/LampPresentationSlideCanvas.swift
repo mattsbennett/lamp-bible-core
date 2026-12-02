@@ -1416,7 +1416,10 @@ public struct LampPresentationSlideCanvas: View {
         let streams = plan.background?.clip.map { if case .file = $0.origin { false } else { true } } ?? false
         return .init(
             focus: plan.background?.focus, tint: plan.background?.tint, theme: style.theme, movesTinted: !streams,
-            under: softensPictureBehind ? .softened(wash: backdropWash) : .unsoftened
+            under: softensPictureBehind ? .softened(wash: backdropWash) : .unsoftened,
+            // What shows through a transparent picture (Codex, round 2 on
+            // item 8): the ground `background` draws under it.
+            ground: LampPresentationColor(hex: slide.backgroundColor ?? "") ?? LampPresentationColor(hex: style.theme.backgroundColor)
         )
     }
 

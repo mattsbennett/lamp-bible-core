@@ -210,3 +210,6 @@ pixel only away from the ink.
 and 0130 (a stale design is said, never redrawn) are the item's Mac half:
 `render_design`'s `use` written through core's one writer, the template
 matrix judged as designs, and `render_deck`'s stale note.
+0131 (a cell is read as every tone between its extremes, amending 0071
+and 0128) is Codex's second round on item 8, ruled by Fable: a cell whose
+range holds the ink's luminance reads at 1:1.

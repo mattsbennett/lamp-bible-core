@@ -510,6 +510,14 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
 
     /// The contrast `ink` keeps over `coverage` of `cells`, with `scrim` laid
     /// over them at `opacity`.
+    ///
+    /// A cell is read as every tone between its darkest and its lightest
+    /// (record 0131): where that range, covered, holds the ink's own
+    /// luminance, the cell holds a tone the ink can't be read on, and it is
+    /// counted at 1:1, however far each extreme lies from the ink. Else its
+    /// nearer extreme decides, as contrast falls toward the ink's luminance
+    /// from either side. Taken at the covered range, a cover that moves the
+    /// range off the ink lifts the cell, so the least cover is still found.
     static func contrast(
         of ink: LampPresentationColor,
         over cells: [Cell],
@@ -520,15 +528,14 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         // The ink is the same against every cell, and luminance is most of
         // the cost of a search that reads every cell a dozen times.
         let inkLuminance = ink.luminance
-        func ratio(_ color: LampPresentationColor) -> Double {
-            let luminance = color.luminance
-            return (max(inkLuminance, luminance) + 0.05) / (min(inkLuminance, luminance) + 0.05)
+        func ratio(_ luminance: Double) -> Double {
+            (max(inkLuminance, luminance) + 0.05) / (min(inkLuminance, luminance) + 0.05)
         }
-        let ratios = cells.map { cell in
-            min(
-                ratio(cell.darkest.under(scrim, opacity: opacity)),
-                ratio(cell.lightest.under(scrim, opacity: opacity))
-            )
+        let ratios = cells.map { cell -> Double in
+            let dark = cell.darkest.under(scrim, opacity: opacity).luminance
+            let light = cell.lightest.under(scrim, opacity: opacity).luminance
+            if min(dark, light) <= inkLuminance, inkLuminance <= max(dark, light) { return 1 }
+            return min(ratio(dark), ratio(light))
         }
         .sorted()
         let index = min(Int((Double(ratios.count) * (1 - coverage)).rounded(.down)), ratios.count - 1)

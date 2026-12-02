@@ -161,6 +161,7 @@ enum LampPresentationAssetImageCache {
         return "\(picture)#\(aspectRatio.rawValue)#\(focus)#\(LampPresentationTint.key(look.tint, theme: look.theme))"
             + (look.movesTinted ? "" : "#moves-untinted")
             + (look.softened ? "" : "#unsoftened")
+            + (look.ground.map { "#ground:\($0.hex)" } ?? "")
     }
 
     /// How a picture behind a slide is shown: where its crop sits, how it
@@ -176,6 +177,9 @@ enum LampPresentationAssetImageCache {
         /// How the picture lies under the words: softened, and washed or
         /// not; or as it is, never washed.
         var under: Under
+        /// The slide's ground, which shows through a transparent picture,
+        /// as the canvas draws it there; nil reads it over black.
+        var ground: LampPresentationColor?
 
         /// How a picture lies under the words.
         enum Under: Equatable {
@@ -204,20 +208,21 @@ enum LampPresentationAssetImageCache {
         /// A picture softened under the words, washed by `wash`.
         init(
             focus: LampPresentationFocus? = nil, tint: LampPresentationImageTint? = nil, theme: LampPresentationTheme,
-            movesTinted: Bool = true, wash: LampPresentationBackdrop.Wash? = nil
+            movesTinted: Bool = true, wash: LampPresentationBackdrop.Wash? = nil, ground: LampPresentationColor? = nil
         ) {
-            self.init(focus: focus, tint: tint, theme: theme, movesTinted: movesTinted, under: .softened(wash: wash))
+            self.init(focus: focus, tint: tint, theme: theme, movesTinted: movesTinted, under: .softened(wash: wash), ground: ground)
         }
 
         init(
             focus: LampPresentationFocus? = nil, tint: LampPresentationImageTint? = nil, theme: LampPresentationTheme,
-            movesTinted: Bool = true, under: Under
+            movesTinted: Bool = true, under: Under, ground: LampPresentationColor? = nil
         ) {
             self.focus = focus
             self.tint = tint
             self.theme = theme
             self.movesTinted = movesTinted
             self.under = under
+            self.ground = ground
         }
 
         /// What a cache tells one wash from another by.
@@ -436,7 +441,8 @@ enum LampPresentationAssetImageCache {
             tint: look.tint,
             theme: look.theme,
             movesTinted: look.movesTinted,
-            softened: look.softened
+            softened: look.softened,
+            ground: look.ground
         ) else { return nil }
         backdrops.setObject(BackdropBox(backdrop), forKey: key)
         return backdrop

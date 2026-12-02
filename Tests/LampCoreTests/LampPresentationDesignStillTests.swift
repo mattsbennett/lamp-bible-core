@@ -72,7 +72,7 @@ struct LampPresentationDesignStillTests {
         #expect(behind.id == "s#design#3" && behind.assetPath == Self.still)
         let ignored: Set<String> = Set((slide.composedPlan?.ignored ?? []).map(\.id))
         #expect(ignored.isSuperset(of: ["s#design", "s#design#2"]))
-        #expect(slide.layoutProjection.withoutFramedDesignsStill.blocks.contains { $0.id == "s#design" } == false)
+        #expect(slide.layoutProjection.designStillForOlderLamps.blocks.contains { $0.id == "s#design" } == false)
     }
 
     @Test func aDesignWithNoStillDrawnLeavesThePictureBehindAsItWas() throws {
@@ -173,5 +173,48 @@ struct LampPresentationDesignStillTests {
         #expect(missing.map(\.severity) == [.warning])
         #expect(missing.first?.message.contains("No file at 'Assets/steps-3f9a.png'") == true)
         #expect(!LampPresentationDeckValidator.validate(deck, assetExists: { _ in true }).contains { $0.path.hasPrefix("slides[0].design") })
+    }
+
+    /// A design that drew no frames goes to an older remote with its still
+    /// alone, the fallback's id and description and nothing it plays or
+    /// tints, current and next alike; and the reveal is worked out from
+    /// that projection, so a step passes through as the room sees it
+    /// (Codex, round 2 on item 8).
+    @Test func anOlderRemoteGetsAFramelessDesignsStillAlone() throws {
+        var slide = Self.slide(design: Self.design(framed: false), blocks: [Self.fallback])
+        slide.reveal = .stepwise
+        slide.blocks.append(.init(id: "b", kind: .body, text: "Then this", frame: "f"))
+        for sent in [LampPresentationRemoteState.sent(slide, at: 1).slide, LampPresentationRemoteState.sentNext(slide).slide] {
+            let block = try #require(sent?.blocks.first { $0.id == "old" })
+            #expect(block.assetPath == Self.still && block.altText == "Steps" && block.isBackground)
+            #expect(block.clip == nil && block.video == nil && block.wash == nil && block.tint == nil)
+            #expect(block.focus == nil && block.motion == nil)
+        }
+        let sent = LampPresentationRemoteState.sent(slide, at: 1)
+        #expect(sent.slide?.revealPlan == slide.revealPlan, "the projection reveals as the room does")
+        #expect(sent.step == 1 && sent.composedStep == 1)
+        // The arranged slide, for a remote that draws designs, is as stored.
+        #expect(sent.composed?.blocks.first { $0.id == "old" } == Self.fallback)
+    }
+
+    /// On a slide that draws a design and no composition, a picture behind
+    /// the still displaced is drawn nowhere, so its clip isn't the one the
+    /// slide plays, and the picture beside the words, whose clip plays, is
+    /// not warned of as shown still (Codex, round 2 on item 8).
+    @Test func aDisplacedPictureBehindPlaysNothing() {
+        let clip = LampPresentationClip(source: "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        var behind = LampPresentationBlock(id: "behind", kind: .image, assetPath: "Assets/photo.jpg", altText: "P", placement: .background)
+        behind.clip = clip
+        var beside = LampPresentationBlock(id: "beside", kind: .image, assetPath: "Assets/side.jpg", altText: "S")
+        beside.clip = clip
+        let slide = LampPresentationSlide(
+            id: "s", layout: .titleAndBody,
+            blocks: [behind, .init(id: "t", kind: .title, text: "Steps"), beside],
+            design: Self.design(framed: false)
+        )
+        #expect(slide.playedClip?.id == "beside")
+        let deck = LampPresentationDeck(title: "D", theme: .lampDark, slides: [slide])
+        let paths = LampPresentationDeckValidator.validate(deck).map(\.path)
+        #expect(!paths.contains("slides[0].blocks[2].clip"), "\(paths)")
     }
 }

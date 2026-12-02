@@ -1334,6 +1334,83 @@ struct LampSlideSurfaceAgreementTests {
         #expect(apart <= 1, "a pixel under the words stands \(apart) levels from the still's")
     }
 
+    /// Read softened, a cell where wide black and white stripes meet is
+    /// spread from a dark grey to a light one: an ink between them, as far
+    /// from each as it can be, keeps 2:1 or more against either extreme, yet
+    /// can't be read on the tones between, and the cell is judged at 1:1
+    /// (record 0131; Codex, round 2 on item 8).
+    @Test func aSoftenedCellSpanningTheInkFails() throws {
+        let url = try Self.picture(from: 0, 0) { context, rect in
+            context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+            for x in stride(from: 0, to: 1_600, by: 160) { context.fill(CGRect(x: CGFloat(x), y: 0, width: 80, height: rect.height)) }
+        }
+        defer { try? FileManager.default.removeItem(at: url) }
+        let read = try #require(LampPresentationBackdropSampler.backdrop(at: url, aspectRatio: .widescreen))
+        let widest = try #require(read.cells.max { a, b in
+            a.lightest.luminance / (a.darkest.luminance + 0.05) < b.lightest.luminance / (b.darkest.luminance + 0.05)
+        })
+        let dark = widest.darkest.luminance, light = widest.lightest.luminance
+        // The luminance as far from both, by contrast, as can be.
+        let middle = ((dark + 0.05) * (light + 0.05)).squareRoot() - 0.05
+        let level = LampPresentationVideoRange.grey(ofLuminance: middle)
+        let ink = LampPresentationColor(red: level, green: level, blue: level)
+        #expect(LampPresentationColor.contrast(ink, widest.darkest) >= 2 && LampPresentationColor.contrast(ink, widest.lightest) >= 2,
+                "#\(widest.darkest.hex) to #\(widest.lightest.hex)")
+        #expect(LampPresentationBackdrop.contrast(of: ink, over: [widest], scrim: .init(red: 0, green: 0, blue: 0), opacity: 0) == 1)
+    }
+
+    /// A still with a part left transparent shows the slide's ground there,
+    /// and is read so: on a white slide, the light ink isn't chosen over it
+    /// as if it were black, and the readings over two grounds are kept apart
+    /// (Codex, round 2 on item 8).
+    @Test func aTransparentStillIsReadOverTheSlidesGround() throws {
+        let context = try #require(CGContext(
+            data: nil, width: 1_600, height: 900, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.clear(CGRect(x: 0, y: 0, width: 1_600, height: 900))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("lamp-surface-clear-\(UUID().uuidString).png")
+        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, try #require(context.makeImage()), nil)
+        #expect(CGImageDestinationFinalize(destination))
+        defer { try? FileManager.default.removeItem(at: url) }
+        let white = LampPresentationColor(red: 1, green: 1, blue: 1)
+        let black = LampPresentationColor(red: 0, green: 0, blue: 0)
+        for (under, ground) in [(LampPresentationAssetImageCache.BackdropLook.Under.unsoftened, white), (.unsoftened, black),
+                                (.softened(wash: nil), white)] {
+            let read = try #require(LampPresentationAssetImageCache.backdrop(
+                at: .still(url), aspectRatio: .widescreen, look: .init(theme: Self.theme, under: under, ground: ground)
+            ))
+            #expect(read.cells.allSatisfy { $0.darkest == ground && $0.lightest == ground }, "\(under) over #\(ground.hex)")
+        }
+        // Drawn on a white slide, the words aren't the theme's light ink
+        // laid on nothing.
+        var slide = LampPresentationSlide(
+            layout: .titleAndBody,
+            blocks: [.init(id: "title", kind: .title, text: "Grace", frame: "f")],
+            composition: .init(frames: [.init(name: "f", x: 0.2, y: 0.2, width: 0.5, height: 0.4, size: 44)]),
+            design: .init(still: "Assets/still.png", drawn: .init(with: "w"))
+        )
+        slide.backgroundColor = "#FFFFFF"
+        let (pixels, marks, frames) = try Self.render(slide, picture: url)
+        let frame = try #require(frames.first { $0.name == "f" })
+        #expect(frame.text != Self.theme.foregroundColor || frame.cover > 0, "\(frame.text) at \(frame.cover)")
+        for mark in marks where mark.isShown && mark.kind == .words {
+            let drawn = try #require(Self.drawnUnder(mark, in: pixels))
+            #expect(drawn.contrast >= LampPresentationBackdrop.targetContrast * (1 - Self.tolerance), "\(mark.key) at \(drawn.contrast)")
+        }
+    }
+
+    /// An unsoftened read takes a picture at its own size up to 3,840
+    /// pixels on its longest side, so `render_design`'s stills are read at
+    /// their own pixels and an imported one of 12,000 is not decoded whole
+    /// (Codex, round 2 on item 8).
+    @Test func anUnsoftenedReadIsBounded() {
+        #expect(LampPresentationBackdropSampler.unsoftenedReadSize(1_920) == 1_920)
+        #expect(LampPresentationBackdropSampler.unsoftenedReadSize(1_440) == 1_440)
+        #expect(LampPresentationBackdropSampler.unsoftenedReadSize(12_000) == 3_840)
+    }
+
     /// A design's still is read at its own pixels (Codex, round 1 on item
     /// 8): at `render_design`'s sizes, 1,920 by 1,080 and 1,440 by 1,080,
     /// black hairlines a pixel wide every four on white, under black words,

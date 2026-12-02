@@ -11,7 +11,8 @@ cell-grain ceiling, `anUnsoftenedReadingTakesEachCellsExtremesOverItsHundred`,
 `softenedAndUnsoftenedReadingsOfOneFileAreKeptApart`. The slide design
 layer plan's item 8 (`../SlideDesignLayerPlan.md`), its first and fourth
 core commits. Amends 0071 (the picture is softened under every word) and
-0124 (judged on the softened path).
+0124 (judged on the softened path). Amended 2026-12-02 by 0131: each cell
+is read as every tone between its extremes.
 
 ## Context
 
@@ -96,6 +97,15 @@ words over; drawn at 1,920, the hairline was sharp and the words read
 short (Codex, round 1 on item 8). A still of black hairlines every four
 pixels on white, under black words at 1,920 and at 1,440 by 1,080, now
 holds the floor; read scaled, it fails there.
+
+Codex's second round found two more. A transparent still was read over
+black, where the canvas draws it over the slide's ground: on a white slide
+the light ink could be chosen for words on white. Every picture is now
+read over the slide's own ground, which is in the reading's key. And a
+still of 12,000 by 8,000 was decoded whole to be read; an unsoftened read
+now takes a picture at its own size up to 3,840 pixels on its longest
+side, twice `render_design`'s widescreen width, and scaled down above it.
+Its finding that a cell's extremes miss the tones between them is 0131.
 
 ## Rejected
 

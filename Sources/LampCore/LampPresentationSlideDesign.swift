@@ -190,13 +190,26 @@ public extension LampPresentationSlide {
         if let block = design?.oldPhoneBackground(altText: altText) { blocks.insert(block, at: 0) }
     }
 
-    /// This slide as a remote that doesn't know designs is sent it: where
-    /// its design drew frames, without the background blocks naming the
-    /// design's still (record 0127); otherwise as it is.
-    var withoutFramedDesignsStill: Self {
-        guard let design, design.drewFrames, let still = design.drawnStill else { return self }
+    /// This slide as a remote that doesn't know designs is sent it (record
+    /// 0127): where its design drew frames, without the background blocks
+    /// naming the design's still; where it drew none, each such block as
+    /// the still is drawn, its id and description and nothing else, so no
+    /// clip, loop, tint, wash, focus or motion the room never sees plays or
+    /// shows there (Codex, round 2 on item 8). A slide with no design drawn
+    /// is sent as it is.
+    var designStillForOlderLamps: Self {
+        guard let design, let still = design.drawnStill else { return self }
         var slide = self
-        slide.blocks.removeAll { $0.isBackground && $0.assetPath == still }
+        if design.drewFrames {
+            slide.blocks.removeAll { $0.isBackground && $0.assetPath == still }
+        } else {
+            slide.blocks = slide.blocks.map { block in
+                guard block.isBackground, block.assetPath == still else { return block }
+                return LampPresentationBlock(
+                    id: block.id, kind: .image, assetPath: still, altText: block.altText, placement: .background
+                )
+            }
+        }
         return slide
     }
 

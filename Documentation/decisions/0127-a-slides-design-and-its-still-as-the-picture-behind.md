@@ -3,7 +3,7 @@
 Status: Accepted, 2026-12-01. Core: `LampPresentationSlide.design` and
 `LampPresentationSlideDesign` (its second commit), `plan`'s
 `designStill(taking:)`, `LampPresentationSlide.write(design:altText:)`,
-`withoutFramedDesignsStill` in `LampPresentationRemoteState.sent`, and the
+`designStillForOlderLamps` in `LampPresentationRemoteState.sent`, and the
 canvas's choice to draw a design's still unsoftened (0128), and the
 validator's `designIssues` and missing still; held by
 `LampPresentationSlideDesignTests`, `LampPresentationDesignStillTests`,
@@ -58,7 +58,7 @@ is that still: a block Lamp makes, carrying the path alone.**
   key and draws that block, a ground with nothing laid out for frames. Where
   the page drew frames there is no block, and the remote's projection for a
   shipped remote carries no picture of the design
-  (`withoutFramedDesignsStill`), since it would lay its layout's words over
+  (`designStillForOlderLamps`), since it would lay its layout's words over
   cards drawn for frames. The next slide, for a remote's Up Next, is sent
   the same way (`sentNext`), the two sharing one projection. A remote that
   draws composition reads the design.
@@ -84,6 +84,15 @@ held picture's clip was warned of as shown still; and the Mac sent Up Next
 the layout projection without leaving a framed design's still out, so a
 shipped remote showed it and then dropped it as the slide arrived. And a
 page or still set in code, never decoded, wasn't checked as a path.
+
+Its second round found two more. A design that drew no frames went to an
+older remote with its fallback block as stored, so a clip or loop on it
+could play there though the room never sees it; it now goes as the still
+alone, the block's id and description and nothing else, and the reveal
+is compared from that projection. And on a slide with no composition, a
+picture behind the still displaced was still counted among what plays, so
+the picture beside the words had its clip warned of as shown still; only
+what the layout draws counts now.
 
 ## Rejected
 
