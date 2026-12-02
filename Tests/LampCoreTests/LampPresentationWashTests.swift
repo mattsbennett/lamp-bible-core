@@ -64,11 +64,14 @@ struct LampPresentationWashTests {
         let washed = picture.washed(toward: ground, by: 0.4)
         #expect(washed.greyTint == picture.greyTint)
         #expect(washed.wash == .init(ground: ground, amount: 0.4))
-        // Each of its two washed, in order of luminance again.
+        // With no samples kept, its corners washed, which bound its two
+        // washed (record 0131, amended).
         for (before, after) in zip(picture.cells, washed.cells) {
-            let pair = [before.darkest.under(ground, opacity: 0.4), before.lightest.under(ground, opacity: 0.4)]
-                .sorted { $0.luminance < $1.luminance }
-            #expect(after.darkest == pair[0] && after.lightest == pair[1])
+            #expect(after.darkest == before.floor.under(ground, opacity: 0.4))
+            #expect(after.lightest == before.ceiling.under(ground, opacity: 0.4))
+            for tone in [before.darkest, before.lightest].map({ $0.under(ground, opacity: 0.4) }) {
+                #expect(after.darkest.luminance <= tone.luminance && tone.luminance <= after.lightest.luminance)
+            }
         }
         // Without a range, every grey is the grey in its tint, washed.
         #expect(washed.greys(in: .any) == picture.greys(in: .any).map {
@@ -312,16 +315,24 @@ struct LampPresentationFrameJudgementTests {
 }
 
 extension LampPresentationFrameJudgementTests {
-    /// A cell read without its samples keeps its two in order once washed:
-    /// a pale wash puts pure blue below a 25% grey (Codex, round 3).
-    @Test func anUnsampledCellsTwoStayInOrderWashed() {
+    /// A cell read without its samples is washed by its corners, which
+    /// bound its two however a wash reorders them: a pale wash puts pure
+    /// blue below a 25% grey (Codex, round 3), and the corners washed lie
+    /// below and above both (record 0131; Codex, round 3 on item 8).
+    @Test func anUnsampledCellWashedIsBoundedByItsCorners() {
         let grey = LampPresentationColor(red: 64.0 / 255, green: 64.0 / 255, blue: 64.0 / 255)
         let blue = LampPresentationColor(red: 0, green: 0, blue: 1)
         let white = LampPresentationColor(red: 1, green: 1, blue: 1)
         let washed = LampPresentationBackdrop(columns: 1, rows: 1, cells: [.init(darkest: grey, lightest: blue)])
             .washed(toward: white, by: 0.3)
-        #expect(washed.cells[0].darkest == blue.under(white, opacity: 0.3))
-        #expect(washed.cells[0].lightest == grey.under(white, opacity: 0.3))
+        let cell = washed.cells[0]
+        #expect(cell.darkest == LampPresentationColor(red: 0, green: 0, blue: 64.0 / 255).under(white, opacity: 0.3))
+        #expect(cell.lightest == LampPresentationColor(red: 64.0 / 255, green: 64.0 / 255, blue: 1).under(white, opacity: 0.3))
+        let blueWashed = blue.under(white, opacity: 0.3), greyWashed = grey.under(white, opacity: 0.3)
+        #expect(blueWashed.luminance < greyWashed.luminance)
+        for tone in [blueWashed, greyWashed] {
+            #expect(cell.darkest.luminance <= tone.luminance && tone.luminance <= cell.lightest.luminance)
+        }
     }
 
     /// The scan washes only the cells under the words, and finds what

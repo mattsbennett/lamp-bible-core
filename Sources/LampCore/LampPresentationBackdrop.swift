@@ -60,14 +60,57 @@ public struct LampPresentationColor: Equatable, Hashable, Sendable {
 /// it. An engraving's black lines on white paper are then two colours to read
 /// against, not one mid-grey average that either colour of text would pass.
 public struct LampPresentationBackdrop: Equatable, Sendable {
-    /// One cell: the darkest and the lightest of the picture within it.
+    /// One cell: the darkest and the lightest of the picture within it,
+    /// and its corners, the least and the most of each channel.
+    ///
+    /// A cover or a wash mixes each channel toward its colour in sRGB, which
+    /// can reorder a cell's tones by luminance: `#606060`, `#8000FF` and
+    /// `#60C040` under a green cover take the purple below the grey (Codex,
+    /// round 3 on item 8). The darkest and lightest are exact where nothing
+    /// is laid over the picture; under a cover the corners bound every tone,
+    /// since each channel is mixed alike and luminance rises with each, so
+    /// a covered tone lies between the covered floor and ceiling (record
+    /// 0131, amended).
     public struct Cell: Equatable, Sendable {
         public var darkest: LampPresentationColor
         public var lightest: LampPresentationColor
+        /// The least of each channel within it.
+        public var floor: LampPresentationColor
+        /// The most of each channel within it.
+        public var ceiling: LampPresentationColor
 
+        /// A cell of two tones, its corners theirs.
         public init(darkest: LampPresentationColor, lightest: LampPresentationColor) {
+            self.init(
+                darkest: darkest, lightest: lightest,
+                floor: .init(
+                    red: min(darkest.red, lightest.red), green: min(darkest.green, lightest.green),
+                    blue: min(darkest.blue, lightest.blue)
+                ),
+                ceiling: .init(
+                    red: max(darkest.red, lightest.red), green: max(darkest.green, lightest.green),
+                    blue: max(darkest.blue, lightest.blue)
+                )
+            )
+        }
+
+        public init(
+            darkest: LampPresentationColor, lightest: LampPresentationColor,
+            floor: LampPresentationColor, ceiling: LampPresentationColor
+        ) {
             self.darkest = darkest
             self.lightest = lightest
+            self.floor = floor
+            self.ceiling = ceiling
+        }
+
+        /// This cell with `color` laid over it at `opacity`, as a cover is:
+        /// its corners covered, and its extremes those corners, since a
+        /// cover can reorder its tones.
+        func covered(by color: LampPresentationColor, opacity: Double) -> Self {
+            let floor = floor.under(color, opacity: opacity)
+            let ceiling = ceiling.under(color, opacity: opacity)
+            return .init(darkest: floor, lightest: ceiling, floor: floor, ceiling: ceiling)
         }
     }
 
@@ -426,13 +469,13 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         guard let samples, samples.perCell > 0, samples.rgb.count == cells.count * samples.perCell * 3 else {
             // Its own two, washed, and ordered again: a wash can reorder
             // them as it can a cell's samples (Codex, round 3 on item 5).
+            // With no samples, its corners washed bound it (Codex, round 3
+            // on item 8).
             return cells.indices.map { index in
                 let cell = cells[index]
                 guard indices?.contains(index) ?? true else { return cell }
-                let darkest = wash.washed(cell.darkest)
-                let lightest = wash.washed(cell.lightest)
-                return darkest.luminance <= lightest.luminance
-                    ? .init(darkest: darkest, lightest: lightest) : .init(darkest: lightest, lightest: darkest)
+                let floor = wash.washed(cell.floor), ceiling = wash.washed(cell.ceiling)
+                return .init(darkest: floor, lightest: ceiling, floor: floor, ceiling: ceiling)
             }
         }
         // Each channel's washed linear light for each byte, read once.
@@ -457,7 +500,11 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
                     red: Double(rgb[offset]) / 255, green: Double(rgb[offset + 1]) / 255, blue: Double(rgb[offset + 2]) / 255
                 ))
             }
-            return Cell(darkest: color(darkest.offset), lightest: color(lightest.offset))
+            // The corners washed as every sample is, channel by channel.
+            return Cell(
+                darkest: color(darkest.offset), lightest: color(lightest.offset),
+                floor: wash.washed(cells[index].floor), ceiling: wash.washed(cells[index].ceiling)
+            )
         }
     }
 
@@ -532,8 +579,14 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
             (max(inkLuminance, luminance) + 0.05) / (min(inkLuminance, luminance) + 0.05)
         }
         let ratios = cells.map { cell -> Double in
-            let dark = cell.darkest.under(scrim, opacity: opacity).luminance
-            let light = cell.lightest.under(scrim, opacity: opacity).luminance
+            // Uncovered, its exact extremes; covered, its covered corners,
+            // which bound every tone a cover may reorder (Codex, round 3
+            // on item 8). So a cover of almost nothing can read a little
+            // worse than none: what rises with cover rises from the least
+            // cover up.
+            let covered = opacity > 0 ? cell.covered(by: scrim, opacity: opacity) : cell
+            let dark = covered.darkest.luminance
+            let light = covered.lightest.luminance
             if min(dark, light) <= inkLuminance, inkLuminance <= max(dark, light) { return 1 }
             return min(ratio(dark), ratio(light))
         }
@@ -612,9 +665,7 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         let layers = below.compactMap { layer in LampPresentationColor(hex: layer.color).map { ($0, layer.opacity) } }
         func laid(_ cells: [Cell]) -> [Cell] {
             cells.map { cell in
-                layers.reduce(cell) { cell, layer in
-                    Cell(darkest: cell.darkest.under(layer.0, opacity: layer.1), lightest: cell.lightest.under(layer.0, opacity: layer.1))
-                }
+                layers.reduce(cell) { cell, layer in cell.covered(by: layer.0, opacity: layer.1) }
             }
         }
         var sets = regions.map { laid(cells(under: [$0])) }
@@ -696,8 +747,10 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
 
     /// The least scrim that lets `ink` reach the target over `cells`.
     ///
-    /// Laying more of the scrim always helps, because the scrim is the ground
-    /// the ink was chosen against, so the search can halve its way there. It
+    /// Laying more of the scrim helps, because the scrim is the ground the
+    /// ink was chosen against, so the search can halve its way there; from
+    /// the least cover up, since a covered cell is read between its corners
+    /// and an uncovered one at its exact extremes (record 0131). It
     /// stops at hundredths: finer than anyone can see, and steady enough that
     /// a redraw never flickers between two answers.
     static func leastScrim(

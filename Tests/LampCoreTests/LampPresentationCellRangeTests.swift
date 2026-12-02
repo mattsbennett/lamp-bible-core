@@ -48,4 +48,48 @@ struct LampPresentationCellRangeTests {
         #expect(ink.luminance > spanning.darkest.luminance && ink.luminance < spanning.lightest.luminance)
         #expect(LampPresentationBackdrop.contrast(of: ink, over: [spanning], scrim: Self.black, opacity: 0) == 1)
     }
+
+    /// Codex's cell: `#606060`, `#8000FF` and `#60C040`, under a third of
+    /// pure green (Codex, round 3 on item 8). Uncovered, the grey is the
+    /// darkest; under the green, the purple falls below it, since green
+    /// lifts the grey's strongest channel and not the purple's. Judged by
+    /// its two extremes covered, black read 5.65:1 where the purple gives
+    /// 3.30:1; judged by its corners covered, it reads no better than the
+    /// purple, and the cover found holds over all three.
+    @Test func aCoverThatReordersACellsTonesIsJudgedByItsCorners() throws {
+        let grey = try #require(LampPresentationColor(hex: "#606060"))
+        let purple = try #require(LampPresentationColor(hex: "#8000FF"))
+        let leaf = try #require(LampPresentationColor(hex: "#60C040"))
+        let green = try #require(LampPresentationColor(hex: "#00FF00"))
+        let tones = [grey, purple, leaf]
+        func corner(_ pick: ([Double]) -> Double) -> LampPresentationColor {
+            .init(red: pick(tones.map(\.red)), green: pick(tones.map(\.green)), blue: pick(tones.map(\.blue)))
+        }
+        #expect(grey.luminance < purple.luminance && purple.luminance < leaf.luminance)
+        let cell = LampPresentationBackdrop.Cell(
+            darkest: grey, lightest: leaf, floor: corner { $0.min()! }, ceiling: corner { $0.max()! }
+        )
+        func truly(_ opacity: Double) -> Double {
+            tones.map { LampPresentationColor.contrast(Self.black, $0.under(green, opacity: opacity)) }.min()!
+        }
+        // The purple, covered, is the worst of the three.
+        #expect(abs(truly(0.34) - 3.30) < 0.01, "\(truly(0.34))")
+        let judged = LampPresentationBackdrop.contrast(of: Self.black, over: [cell], scrim: green, opacity: 0.34)
+        #expect(judged <= truly(0.34), "\(judged)")
+        // Uncovered, its two extremes decide exactly.
+        #expect(LampPresentationBackdrop.contrast(of: Self.black, over: [cell], scrim: green, opacity: 0) == truly(0))
+        let least = LampPresentationBackdrop.leastScrim(for: Self.black, over: [cell], scrim: green)
+        #expect(truly(least) >= LampPresentationBackdrop.targetContrast, "\(least) gives \(truly(least))")
+        // Laid under a plate of the green, as a credit's words over a
+        // frame's plate, then read with no cover of their own: the same.
+        let picture = LampPresentationBackdrop(columns: 1, rows: 1, cells: [cell])
+        let plated = picture.contrast(
+            of: "#000000", in: [CGRect(x: 0, y: 0, width: 1, height: 1)], scrim: "#000000", opacity: 0,
+            below: [(color: "#00FF00", opacity: 0.34)]
+        )
+        #expect(plated <= truly(0.34), "\(plated)")
+        // Two tones' corners are theirs.
+        let two = LampPresentationBackdrop.Cell(darkest: grey, lightest: leaf)
+        #expect(two.floor == LampPresentationColor(hex: "#606040") && two.ceiling == LampPresentationColor(hex: "#60C060"))
+    }
 }

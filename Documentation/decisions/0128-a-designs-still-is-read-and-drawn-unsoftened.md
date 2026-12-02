@@ -50,6 +50,11 @@ touches.**
   screen has the pixels for it, so it is read so.
 - **The judge doesn't change**, and is stricter: grain and hairlines now
   count, as a cell's extreme wherever they fall in it.
+- **Every picture is read and drawn on the slide's ground.** The sampler
+  lays the picture on the slide's ground before reading it, softened or
+  not, and the canvas's two blurred copies lay it on the same ground and
+  flatten the two before blurring them, so a picture with clear parts is
+  softened as it was read, not into a darker copy of itself.
 
 ## The agreement, measured
 
@@ -106,6 +111,16 @@ still of 12,000 by 8,000 was decoded whole to be read; an unsoftened read
 now takes a picture at its own size up to 3,840 pixels on its longest
 side, twice `render_design`'s widescreen width, and scaled down above it.
 Its finding that a cell's extremes miss the tones between them is 0131.
+
+Its third round found the canvas didn't match: the sampler read a
+softened picture over the slide's ground, but the canvas blurred the
+picture alone, laid over the picture as drawn. A half-transparent black
+poster on a white slide was read mid-grey and given dark words with a
+light cover of 0.15, judged 5.66:1; drawn, the blurred copy darkened the
+grey under the words to `#252626`, 1.17:1. The ground laid under the
+picture inside the blurred copy wasn't enough until the two were
+flattened (`compositingGroup`) before the blur; now the words are drawn
+over the grey they were judged on, in both copies.
 
 ## Rejected
 

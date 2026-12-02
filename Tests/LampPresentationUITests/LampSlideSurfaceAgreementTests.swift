@@ -777,7 +777,17 @@ struct LampSlideSurfaceAgreementTests {
     /// its ink, accent and quieter text agree on its plate and on the
     /// ground. Its arrangement is the held picture's, so the same 5 of the
     /// ruled frame beside it come again.
+    ///
+    /// A covered cell judged by its corners (record 0131, amended; Codex,
+    /// round 3 on item 8) adds 2, each reading better than judged:
+    /// - **A citation's accent over the busy picture washed, 2,** still and
+    ///   drifting. The busy blocks are saturated, so a cell's corners lie
+    ///   well outside its tones: the cover rose from 0.18 to 0.21, and the
+    ///   accent reads 6.58:1 drawn where it was judged 5.55:1, 18.6% apart
+    ///   against 16% (it was 13.8% judged by the two extremes covered).
     static let known: Set<String> = [
+        "busy frame auto wash 0.5 | accent f/cite [surface]",
+        "busy frame auto drift wash 0.5 | accent f/cite [surface]",
         "busy heldChart auto rule | accent f/cite [surface]",
         "busy heldChart auto rule | rule f/- [surface]",
         "busy heldChart auto.5 rule | accent f/cite [surface]",
@@ -1398,6 +1408,45 @@ struct LampSlideSurfaceAgreementTests {
         for mark in marks where mark.isShown && mark.kind == .words {
             let drawn = try #require(Self.drawnUnder(mark, in: pixels))
             #expect(drawn.contrast >= LampPresentationBackdrop.targetContrast * (1 - Self.tolerance), "\(mark.key) at \(drawn.contrast)")
+        }
+    }
+
+    /// A half-transparent black poster on a white slide is softened as it
+    /// is read, laid over the ground first (Codex, round 3 on item 8): read
+    /// mid-grey, it was drawn with a blurred copy of the poster alone laid
+    /// over the grey, darker under the words than the grey they were judged
+    /// on. On a composed slide and a slide-wide one.
+    @Test(arguments: [false, true])
+    func aTransparentPictureIsSoftenedOverTheSlidesGround(composed: Bool) throws {
+        let context = try #require(CGContext(
+            data: nil, width: 1_600, height: 900, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.clear(CGRect(x: 0, y: 0, width: 1_600, height: 900))
+        context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.5))
+        context.fill(CGRect(x: 0, y: 0, width: 1_600, height: 900))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("lamp-surface-veil-\(UUID().uuidString).png")
+        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, try #require(context.makeImage()), nil)
+        #expect(CGImageDestinationFinalize(destination))
+        defer { try? FileManager.default.removeItem(at: url) }
+        let poster = LampPresentationBlock(
+            id: "picture", kind: .image, assetPath: "Assets/p.png", altText: "P", placement: .background
+        )
+        var slide = composed
+            ? LampPresentationSlide(
+                layout: .titleAndBody,
+                blocks: [poster, .init(id: "title", kind: .title, text: "Grace", frame: "f")],
+                composition: .init(frames: [.init(name: "f", x: 0.2, y: 0.2, width: 0.5, height: 0.4, size: 44)])
+            )
+            : LampPresentationSlide(layout: .titleAndBody, blocks: [poster, .init(id: "title", kind: .title, text: "Grace")])
+        slide.backgroundColor = "#FFFFFF"
+        let (pixels, marks, _) = try Self.render(slide, picture: url)
+        let words = marks.filter { $0.isShown && $0.kind == .words }
+        #expect(!words.isEmpty)
+        for mark in words {
+            let drawn = try #require(Self.drawnUnder(mark, in: pixels))
+            #expect(drawn.contrast >= LampPresentationBackdrop.targetContrast * (1 - Self.tolerance), "\(mark.key) at \(drawn.contrast) over #\(drawn.color.hex)")
         }
     }
 

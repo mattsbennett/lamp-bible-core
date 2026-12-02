@@ -175,17 +175,28 @@ enum LampPresentationBackdropSampler {
                 let (xs, ys) = spans(column, row)
                 var darkest = (offset: 0, luminance: Double.infinity)
                 var lightest = (offset: 0, luminance: -Double.infinity)
+                // Each channel's least and most: the corners a cover is
+                // judged by (record 0131, amended).
+                var floor: (UInt8, UInt8, UInt8) = (255, 255, 255)
+                var ceiling: (UInt8, UInt8, UInt8) = (0, 0, 0)
                 for y in ys {
                     for x in xs {
                         let offset = y * bytesPerRow + x * 4
                         if keeps { samples.append(contentsOf: pixels[offset..<(offset + 3)]) }
-                        let luminance = 0.2126 * linear[Int(pixels[offset])] + 0.7152 * linear[Int(pixels[offset + 1])]
-                            + 0.0722 * linear[Int(pixels[offset + 2])]
+                        let (r, g, b) = (pixels[offset], pixels[offset + 1], pixels[offset + 2])
+                        floor = (min(floor.0, r), min(floor.1, g), min(floor.2, b))
+                        ceiling = (max(ceiling.0, r), max(ceiling.1, g), max(ceiling.2, b))
+                        let luminance = 0.2126 * linear[Int(r)] + 0.7152 * linear[Int(g)] + 0.0722 * linear[Int(b)]
                         if luminance < darkest.luminance { darkest = (offset, luminance) }
                         if luminance > lightest.luminance { lightest = (offset, luminance) }
                     }
                 }
-                cells.append(.init(darkest: color(darkest.offset), lightest: color(lightest.offset)))
+                func corner(_ channels: (UInt8, UInt8, UInt8)) -> LampPresentationColor {
+                    .init(red: Double(channels.0) / 255, green: Double(channels.1) / 255, blue: Double(channels.2) / 255)
+                }
+                cells.append(.init(
+                    darkest: color(darkest.offset), lightest: color(lightest.offset), floor: corner(floor), ceiling: corner(ceiling)
+                ))
             }
         }
         return cells

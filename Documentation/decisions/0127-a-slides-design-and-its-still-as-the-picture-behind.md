@@ -59,7 +59,11 @@ is that still: a block Lamp makes, carrying the path alone.**
   the page drew frames there is no block, and the remote's projection for a
   shipped remote carries no picture of the design
   (`designStillForOlderLamps`), since it would lay its layout's words over
-  cards drawn for frames. The next slide, for a remote's Up Next, is sent
+  cards drawn for frames. Every other picture behind is left out of that
+  projection too: the still displaced it, so it is drawn nowhere, and a
+  shipped remote would take it as its picture behind and play its clip.
+  The step a shipped remote is sent is worked out from the projection as
+  it reads it, with no design. The next slide, for a remote's Up Next, is sent
   the same way (`sentNext`), the two sharing one projection. A remote that
   draws composition reads the design.
 - **Warned of, never refused.** Core's validator warns of a design that
@@ -96,6 +100,16 @@ what the layout draws counts now. The deck skill's `validate_deck.py`
 crashed on a setting too large for a Double, and counted a setting's
 characters as code points where Swift counts grapheme clusters; both now
 read as core does.
+
+Its third round found that on a slide with no composition, a picture
+behind displaced by the still was still sent to an older remote, which
+took it as its picture behind and could play its clip; and the reveal was
+compared from the projection as core reads it, with the design, not as
+that remote does. Both are left out and read so now. On the Mac,
+`validate_deck.py` stopped on a still whose name is too long to ask of,
+and counted an Indic conjunct, `क्ष`, as two characters where Swift counts
+one; Studio let a frameless design's fallback block be removed or recast
+while the Mac, drawing the design, showed nothing change.
 
 ## Rejected
 

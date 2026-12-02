@@ -829,9 +829,16 @@ extension LampPresentationSlideCanvas {
         return ZStack(alignment: .topLeading) {
             if let picture, !blurred.isEmpty || !rings.isEmpty {
                 // Placed exactly as the picture beneath it is, or the blur
-                // would show a second picture slid against the first.
+                // would show a second picture slid against the first; and
+                // laid on the slide's ground, as it is read, so a picture
+                // with clear parts isn't softened into a darker copy of
+                // itself (record 0128; Codex, round 3 on item 8).
                 LampPresentationVideoFrame(playback: playback(of: plan.background)) { frame in
                     focusedFill(frame?.image ?? picture.image, at: picture.url, size: size, pictureSize: frame?.size)
+                        .background(background)
+                        // Flattened before the blur, or the blur takes the
+                        // picture's clear parts apart from the ground.
+                        .compositingGroup()
                 }
                 .blur(radius: LampPresentationBackdrop.softening * unit, opaque: true)
                 .mask {

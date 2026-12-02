@@ -195,11 +195,15 @@ public extension LampPresentationSlide {
     /// naming the design's still; where it drew none, each such block as
     /// the still is drawn, its id and description and nothing else, so no
     /// clip, loop, tint, wash, focus or motion the room never sees plays or
-    /// shows there (Codex, round 2 on item 8). A slide with no design drawn
-    /// is sent as it is.
+    /// shows there (Codex, round 2 on item 8). Every other background
+    /// block goes too: the still displaced it, so it is drawn nowhere, and
+    /// a remote that doesn't know designs would take it as the picture
+    /// behind and play its clip (Codex, round 3 on item 8). A slide with no
+    /// design drawn is sent as it is.
     var designStillForOlderLamps: Self {
         guard let design, let still = design.drawnStill else { return self }
         var slide = self
+        slide.blocks.removeAll { $0.isBackground && $0.assetPath != still }
         if design.drewFrames {
             slide.blocks.removeAll { $0.isBackground && $0.assetPath == still }
         } else {

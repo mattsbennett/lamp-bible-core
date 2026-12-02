@@ -254,19 +254,40 @@ public struct LampPresentationRemoteState: Codable, Equatable, Sendable {
     /// (`designStillForOlderLamps`, record 0127): a shipped remote would lay
     /// its layout's words over cards drawn for the frames, or play what the
     /// room never sees. The reveal is compared, and the step worked out,
-    /// from that projection. A remote that draws composition reads the
-    /// design itself.
+    /// from that projection as a remote that doesn't know designs reads it,
+    /// with no design, on a slide with a composition or without one (Codex,
+    /// round 3 on item 8). A remote that draws composition reads the design
+    /// itself.
     public static func sent(
         _ slide: LampPresentationSlide?, at step: Int
     ) -> (slide: LampPresentationSlide?, step: Int, composed: LampPresentationSlide?, composedStep: Int?) {
-        let slide = slide?.comparisonProjection
-        guard let slide, slide.composedPlan != nil else { return (slide.map(legacyProjection), step, nil, nil) }
+        guard let slide = slide?.comparisonProjection else { return (nil, step, nil, nil) }
         var projected = legacyProjection(of: slide)
-        if projected.revealPlan == slide.revealPlan { return (projected, step, slide, step) }
+        let composed = slide.composedPlan == nil ? nil : slide
+        let sentStep = olderRemotesStep(&projected, showing: slide, at: step)
+        return (projected, sentStep, composed, composed.map { _ in step })
+    }
+
+    /// The step a remote that doesn't know designs is sent with `projected`
+    /// while the room shows `slide` at `step`, read as that remote reads
+    /// it, with no design: `step` where the two reveal alike; else
+    /// `projected` whole, at its last step once the room's clip plays and
+    /// its first before.
+    static func olderRemotesStep(
+        _ projected: inout LampPresentationSlide, showing slide: LampPresentationSlide, at step: Int
+    ) -> Int {
+        if designFree(projected).revealPlan == slide.revealPlan { return step }
         projected.reveal = nil
         projected.revealsEmphasis = nil
         let playing = slide.playedClip.map { slide.revealPlan.isPlaying($0, atStep: step) } ?? false
-        return (projected, playing ? projected.revealPlan.stepCount : 0, slide, step)
+        return playing ? designFree(projected).revealPlan.stepCount : 0
+    }
+
+    /// `slide` as a remote that doesn't know designs reads it: with none.
+    static func designFree(_ slide: LampPresentationSlide) -> LampPresentationSlide {
+        var slide = slide
+        slide.design = nil
+        return slide
     }
 
     /// What a remote is sent of the next slide, for its "Up Next": as the
