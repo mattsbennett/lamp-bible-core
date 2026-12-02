@@ -479,6 +479,17 @@ shrink (record 0100).
   on every frame of a native-words corpus, or WebKit-set words stop.
 
 ## Follow-ups found during item 8
+- **Left from Codex's round 7 on item 8:**
+  - a design still wider than 3,840 pixels is judged on a capped raster
+    but drawn at its own size, so a hairline only the full size shows
+    isn't judged (stills `render_design` writes are 1,920 wide);
+  - Burmese spacing vowel signs such as `ကာ` join in the Python
+    validator's count but not Swift's: it needs Unicode's grapheme-break
+    property table, not general categories;
+  - design settings set through the Swift API skip the decoder's limits
+    (a NaN number fails to save; 201 characters is lost on reopen);
+  - render_deck's notes should choose pictures from the slide's plan, not
+    its blocks, for a held picture whose poster is the design's still.
 - **A design without its page or `drawn.with`** (pasted by hand, say) is
   drawn as stored but never checked for staleness, and nothing says so.
   Codex raised it as a P3 in round 6 on item 8; a warning in both
