@@ -27,8 +27,12 @@ the wrong cards.
   library's `Presentations/Assets`, where a deck's pictures are, as
   `<template>-<8 hex>.jpg`, by `render_design`'s encoder and naming
   (`LampDesignTool.writeStill`), so the same drawing is the same file under
-  the same name whichever wrote it. A still the deck no longer names is
-  pruned with the deck's other unused pictures.
+  the same name whichever wrote it. A still is never written over another
+  picture: one already there under its name with the same bytes is reused,
+  and one with other bytes left alone, the still then named by sixteen hex
+  digits, then by all of them, since a deck's picture is the same file at
+  its path for good (0007; Codex, on the fourth commit). A still the deck
+  no longer names is pruned with the deck's other unused pictures.
 - **Through core's writer**, `write(design:altText:)` (0127): a frameless
   drawing gains a background block naming the still for an older Lamp; a
   framed one loses it.
