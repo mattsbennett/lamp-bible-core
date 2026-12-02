@@ -1,6 +1,8 @@
 # Rich commentary and translation modules — plan
 
-Status: **Proposed; the schema signed off by the owner on 2026-11-26.**
+Status: **Done in core and both apps (2026-12-01); the schema signed off
+by the owner on 2026-11-26.** What core still owes is under "Open
+follow-ups".
 Revised once (below) for the owner's decisions and the converter's
 measurements. Steps 1 to 8 of the commentary track's order of work are done
 in core (step 5 and 6a on 2026-11-28, step 6 on 2026-11-29, steps 7 and 8 on
@@ -216,7 +218,8 @@ a09b96e..2accb83, with both apps' halves of commit 2 the same day (Mac
 Nothing new went in a verse's `annotations_json`: the phone decodes it as a
 closed enum, and one unknown type blanks every tag on the verse.
 
-Left for the apps:
+Left for the apps, and now done by both (the phone's under "Hand-off";
+the Mac's in 0098, 0101, 0107 and 0118):
 
 - **Mac:** footnote marks by code point (`LampVerseOffsets`), landing the
   same day as commit 2; draw `poetry.lines` through `LampVerseLayout.runs`;
@@ -1040,12 +1043,13 @@ served, so `smallcaps` and `link` go in the footnote's `annotations`.
 
 ## Hand-off
 
-Where each reader of commentary 2.3 stands, as of 2026-11-30.
+Where each reader stands, as of 2026-12-01: every item below is done, on
+both tracks, on both apps.
 
 **Both apps**: while reading on, the commentary panel asks for the English
 chapters the reader's chapter covers,
 `LampVersification.englishChapters(covering:of:in:)`, not the reader's
-chapter number (0097); neither reads by it yet. A row moves the reader by
+chapter number (0097); both read by it (the phone below, the Mac in M4). A row moves the reader by
 `LampVersification.readerVerse(forEnglish:through:in:loaded:)`, among the
 verses it has loaded, not by `readerOpens`, which stays for a tap on a link
 (0097, corrected after the phone's Codex found three cases).
@@ -1112,10 +1116,18 @@ verses it has loaded, not by `readerOpens`, which stays for a tap on a link
   code point (Mac e302f63a..0795d5c3, 0101). Its right-to-left markers
   stay in order without isolates: a figure space between markers at one
   place, with one link per group, so nothing invisible is stored (Mac
-  e39ed31a..78eb333d, 0107). Not started: lines, heading
-  kinds, markers with their popover and the setting to hide them,
-  `chapterApparatus` in place of the per-verse footnote reads, and styled
-  notes.
+  e39ed31a..78eb333d, 0107). The rest landed as 0118 (Mac
+  bbc4d836..06b6e9c5): a chapter's apparatus read once by
+  `chapterApparatus` (176 per-verse reads at about 30 ms became one at
+  about 2 ms); poetry lines through `LampVerseLayout.runs` (amending
+  0098's run-boundary clause); cross-reference markers, a label or †,
+  grouped under 0107, opening an inline panel whose rows open in the
+  passage's own translation, hidden by an Appearance setting that is on by
+  default; styled notes through `resolvedContent`; heading kinds; and
+  lines carried on in Continuous Paragraph Flow as the phone does. 0118
+  keeps three edges open: a letter label in a Hebrew verse under a stacked
+  Latin name, VoiceOver for the new markers, and lines in scripture
+  previews.
 
 **Converter** (modules-dc, in lamp-bible-modules, a private repository):
 - The study Bible is staged as 2.3, and its first picture copies are
