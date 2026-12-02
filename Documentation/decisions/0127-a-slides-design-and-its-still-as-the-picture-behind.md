@@ -92,7 +92,10 @@ alone, the block's id and description and nothing else, and the reveal
 is compared from that projection. And on a slide with no composition, a
 picture behind the still displaced was still counted among what plays, so
 the picture beside the words had its clip warned of as shown still; only
-what the layout draws counts now.
+what the layout draws counts now. The deck skill's `validate_deck.py`
+crashed on a setting too large for a Double, and counted a setting's
+characters as code points where Swift counts grapheme clusters; both now
+read as core does.
 
 ## Rejected
 

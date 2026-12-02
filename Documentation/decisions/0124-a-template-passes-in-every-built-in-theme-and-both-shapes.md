@@ -111,9 +111,22 @@ at each count's least and most and each toggle turned the other way.**
   default, over the top left, Linen's number needed a cover of 0.29 at
   widescreen. So the number template puts its light over its marks, at
   (0.92, −0.15): a rule of the template's, the same in every theme. Steps,
-  whose numbers are also in the accent, pass under the default light. With
-  the shade turned toward the ink instead, the number needs a cover in
+  whose numbers are also in the accent, passed under the default light on
+  the softened path; judged as a design's still and on the JPEG `render_design`
+  writes (amended 2026-12-02), they didn't, so the steps template's light
+  is out of its numbers' reach, at (0.5, 1.6), well below the slide's foot.
+  With the shade turned toward the ink instead, the number needs a cover in
   Harbour and Linen, so the test holds the shade's direction too.
+- **Headroom on the written still** (amended 2026-12-02, Codex's second
+  round on item 8). The matrix judges each still as `render_design` writes
+  it, a JPEG at quality 0.9 by the tool's own encode, and holds every
+  frame's words 5% over 4.5:1 there, not only passing: a lossless PNG had
+  passed where its JPEG didn't. Steps in Linen, widescreen, with each light
+  tried: the default light 0.5% over, four frames covered; (0.92, 1.15)
+  4.4%; (0.5, 1.15) 3.2%; (0.08, 1.15) 5.3%; (0.5, 1.6) 7.0%, taken. Quality
+  0.95 changed no figure, its stills 294 KB on average against 251 KB, so
+  it stays 0.9. The least headroom left is number in Linen, 5.3%, then
+  steps in Linen, 7.0%; every other template keeps 90% or more.
 
 ## Wrong first
 

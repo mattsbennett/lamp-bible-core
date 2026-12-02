@@ -30,6 +30,14 @@ fingerprint differs from its `with`, or whose page isn't there.**
 - **The remedy is the agent's**: `render_design` again, and paste its
   `use`.
 
+## Wrong first
+
+`render_deck` and `render_design` share the helper's one design renderer,
+which refused a drawing asked while another was under way as busy: the
+stale check could skip a stale slide in silence, or make a drawing the
+agent asked for fail (Codex, round 2 on item 8). Drawings now wait their
+turn, in order.
+
 ## Rejected
 
 - **Redrawing a stale design** on open, sync or a theme change: a page

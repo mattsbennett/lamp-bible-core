@@ -37,9 +37,23 @@ tool writes a deck.**
   and to render again after any change.
 - **The template matrix is judged as designs.** `DesignTemplateTests.check`
   builds each slide's design as `use` gives it, so 0124's 166 drawings are
-  judged unsoftened, as a design is drawn: all need no cover. With the
-  kit's old two-sided grain one would: steps in Linen, widescreen, its
-  accent numbers covered 0.22 and 0.18 (0122, amended).
+  judged unsoftened, as a design is drawn, on the JPEG `render_design`
+  writes, each frame's words 5% over 4.5:1 (0124, amended): all need no
+  cover. With the kit's old two-sided grain one would: steps in Linen,
+  widescreen, its accent numbers covered 0.22 and 0.18 (0122, amended).
+- **Drawn again**, the note says to remove the background block naming
+  the old `design.still` first, and to add one only where the new `use`
+  gives it, so a design that now draws frames leaves no old picture for
+  an older Lamp.
+
+## Wrong first
+
+Codex's second round on the item found the matrix judging a lossless PNG
+where `render_design` writes a JPEG, on which steps in Linen needed cover;
+and the note telling an agent to paste the new `use`, which on a design
+newly drawing frames left the old background block in place. Studio's Add
+Picture could also take a frameless design's fallback block as a picture
+to replace; a picture added behind never takes a design's still now.
 
 ## Rejected
 
