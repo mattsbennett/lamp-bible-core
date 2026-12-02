@@ -464,7 +464,55 @@ shrink (record 0100).
 9. The opt-in `plain` check (loosening 8). Done, Mac cc5ca64f, record 0132: the
    skill, format and tool ask for it only where a deck will be shown on a Lamp
    that doesn't know composition.
-10. **Studio:** settings, re-render and the template gallery.
+10. **Studio:** settings, re-render and the template gallery. Fable's build
+    plan, 2026-12-02, its claims checked against the code:
+    - **Corrections.** A deck built from a writing names it (`writingID`);
+      only a standalone deck has no workspace. A drawing can't leave the main
+      actor (`LampDesignRenderer` is `@MainActor`, as WebKit is): only
+      encoding, hashing and writing move off. G1 summed the renderer's
+      stages in tests and is not end to end. Undo is free for the deck, not
+      for files. 0130 says a theme change redraws nothing; Studio will, so
+      it is amended. A `picture` setting names a file no key names.
+    - **Kit pages.** The kit ships nine six-line pages,
+      `templates/<name>.html`; a Studio design stores `page:
+      "lamp/kit/templates/<name>.html"`, drawn from the kit alone, serving no
+      `Assets`, on any Mac. That answers 0114 for kit pages. A workspace page
+      is drawn in Studio only where the deck's writing's workspace on this
+      Mac holds it (commit 8, which can become a follow-up). No `picture`
+      controls in item 10.
+    - **The still** goes to the library's `Presentations/Assets` as
+      `<template>-<8 hex>.jpg`, by `render_design`'s encoder and naming,
+      through one function for both.
+    - **The deck holds only a design whose still was drawn from its
+      settings.** A control changes Studio's asked value; the deck changes
+      once, when the drawing lands, through core's `write(design:altText:)`.
+      Geometry is the page's; a frame's other fields merge three ways
+      against `drawn.frames`. Undo restores a whole deck and redraws nothing.
+    - **Redrawing** is latest-wins with no clock: one drawing in flight and
+      one waiting a slide, applied only if the slide still asks for what it
+      drew. A drag is one undo step. A theme, type, ground or shape edit
+      redraws the deck's drawable designs, selected slide first. G1's tiers
+      decide only feedback, measured end to end after commit 5.
+    - **The gallery** draws its tiles in the deck's theme and shape, in
+      memory, and inserts a drawn template as one undo step, with placeholder
+      words in each frame and a plain layout from a nine-row table.
+    - **Commits:**
+      1. Model only: a design written whole, and the frame merge.
+      2. Model: the latest-wins queue.
+      3. Kit pages drawn from the kit alone.
+      4. The still written into the library.
+      5. Settings controls from the schema; then measure.
+      6. Theme edits redraw.
+      7. The gallery.
+      8. Workspace pages in Studio.
+      9. Core and `validate_deck.py` warn of a drawn design with no `page`
+         or `drawn.with`.
+      10. Docs, and the plan marked done with the timing.
+    - **Records** from 0133: a kit page drawn from the kit alone (amends
+      0126); Studio writes a design whole; a latest-wins redraw (closes G1's
+      call); a theme edit in Studio redraws its designs (amends 0130);
+      geometry is the page's and the rest merges; the gallery inserts a
+      drawn template; a design that can't be checked is warned of.
 11. **The gate:** one slide type, the banded table, with WebKit-set words.
     Adopted only on G4.
 
