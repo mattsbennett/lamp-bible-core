@@ -4,7 +4,8 @@ Status: Accepted, 2026-12-02. `lamp-bible-macos` 789bfa84:
 `LampStudioDesign.applying(_:to:asking:settings:altText:)` and
 `mergedFrames(page:drawnBefore:current:)`; held by `StudioDesignTests`. The
 slide design layer plan's item 10 (`../SlideDesignLayerPlan.md`), its
-first commit.
+first commit; where the still goes, its fourth (`LampStudioStill`, held by
+`StudioStillTests`).
 
 ## Context
 
@@ -22,6 +23,12 @@ the wrong cards.
   theme, ground and shape it was drawn in (`LampDesignTool.theme(of:in:)`).
   Otherwise the drawing is dropped. So the deck only ever holds a design
   whose still was drawn from its settings.
+- **The still into the library**, before the design is written: the
+  library's `Presentations/Assets`, where a deck's pictures are, as
+  `<template>-<8 hex>.jpg`, by `render_design`'s encoder and naming
+  (`LampDesignTool.writeStill`), so the same drawing is the same file under
+  the same name whichever wrote it. A still the deck no longer names is
+  pruned with the deck's other unused pictures.
 - **Through core's writer**, `write(design:altText:)` (0127): a frameless
   drawing gains a background block naming the still for an older Lamp; a
   framed one loses it.
