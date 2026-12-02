@@ -278,6 +278,13 @@ Recorded edges and follow-ups, each left on purpose:
   LSG's French abbreviations (8,447 of 9,751 text only) need a per-language
   abbreviation table or a dotted C.V grammar. Entries keep their printed
   text meanwhile.
+- **A title kept as a heading is not searched.** Re-converted with core
+  55581cb1 (the next bundle, 2026-12-01), both Brentons' psalm titles,
+  `\d` before `\v 1`, became superscription headings rather than running
+  into verse 1's text, as the owner's decision on kinds asks. Verse search
+  reads verses, not headings, so 16 words found only in those titles are
+  no longer found. Searching headings is the follow-up; nothing is lost
+  from the page.
 - **Compact `link-href`** (`GEN1:1`, `GEN 1:1,3`) reads as no passage.
 - **A source's own name with a number and a period** (German "4. Mose")
   names no book.
