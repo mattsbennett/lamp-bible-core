@@ -76,7 +76,12 @@ folder opened before anything else, so one is made for it now; that the
 stale note told a call with no workspace to run `render_design`, which
 needs one, so it says to run it from a writing's workspace; and that a
 listed kit page whose bytes differ from the manifest was said to be
-missing, so it is said to be damaged, as any kit file is.
+missing, so it is said to be damaged, as any kit file is. Its third round
+found that a workspace page in `Assets` under `lamp/` took the kit's
+address, served first, and drew the kit's template as its own, so such a
+page is no page; and that the stale check said nothing of a damaged
+template, and drew a missing one again for every slide naming it, so both
+are said once and of every such slide.
 
 ## Rejected
 
