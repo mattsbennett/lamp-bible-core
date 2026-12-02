@@ -7,7 +7,10 @@ Status: Accepted, 2026-12-01. `lamp-bible-macos` 3049db5e: `kit.js`'s
 `aColouredPictureTonedInAGreyThemeComesOutGrey` and
 `aKitFrameLiesOnItsCanvasCard`, and `DesignTemplateTests`'
 `aPictureIsGhostedOverTheLitGround`. Item 7 of the slide design layer plan
-(`../SlideDesignLayerPlan.md`), its fourth commit.
+(`../SlideDesignLayerPlan.md`), its fourth commit. Amended 2026-12-01,
+`lamp-bible-macos` 574961d4 and record 0128: the grain moves a pixel only
+away from the ink (**Decision**, "Grain only away from the ink"), held by
+`theLitGroundIsLitFromTheTokens`.
 
 ## Context
 
@@ -35,7 +38,7 @@ theme's tokens, with grain from its own seeded sequence.**
   from a light at (0.12, −0.15) of the slide, 20% at its centre, 6% at 0.45
   of its reach (0.95 of the slide's width) and none past it; then a
   vignette in `--lamp-shade` from 0.35 of the height out to 0.75 of the
-  width, at 0.45; then grain, ±3.5/255. Each is an option (`glow`, `light`,
+  width, at 0.45; then grain, up to 7/255 away from the ink. Each is an option (`glow`, `light`,
   `vignette`, `grain`, `seed`). The three are summed in each pixel before
   it is stored, so the grain dithers the gradients rather than lying on
   banded ones. A test computes the grainless ground in Swift from the theme
@@ -44,6 +47,18 @@ theme's tokens, with grain from its own seeded sequence.**
   the ground toward black under light ink and toward white under dark ink.
   So a vignette darkens a dark theme's edges and lightens a light theme's,
   in both cases away from the words' ink. No theme has a shade of its own.
+- **Grain only away from the ink** (amended 2026-12-01, record 0128). The
+  grain moves each pixel by 0 to 7/255 in shade's direction: toward black
+  under light ink, toward white under dark ink, read from what the shade
+  token is mixed toward. It was ±3.5/255. So no grained pixel is nearer the
+  ink than the ground without grain, and a design's still, read unsoftened
+  with each cell's extremes (0128), can't read worse at grain 1 than at 0,
+  in any theme, by construction. Read so, two-sided grain had made the
+  steps template's accent numbers in Linen need a cover of 0.21 and 0.18;
+  one-sided, they read 4.58 and 4.62 with none. It protects inks on the
+  foreground's side of the ground only: an ink on the far side, such as an
+  accent darker than a dark theme's ground, has the grain moving toward
+  it. How the one-sided grain looks in a room is for the projector test.
 - **The grain is the kit's own sequence**, seeded, never `Math.random`. Lamp
   pins `Math.random` for each drawing (item 6's renderer), but a page that asks it for
   numbers first would move a grain drawn from it. A test asks it a thousand
