@@ -25,16 +25,11 @@ the wrong cards.
   whose still was drawn from its settings.
 - **The still into the library**, before the design is written: the
   library's `Presentations/Assets`, where a deck's pictures are, as
-  `<template>-<8 hex>.jpg`, by `render_design`'s encoder and naming
+  `<template>-<16 hex>.jpg`, by `render_design`'s encoder and naming
   (`LampDesignTool.writeStill`), so the same drawing is the same file under
-  the same name whichever wrote it. A still is never written over another
-  picture: one already there under its name with the same bytes is reused,
-  and one with other bytes left alone, the still then named by sixteen hex
-  digits, then by all of them, since a deck's picture is the same file at
-  its path for good (0007; Codex, on the fourth commit). It is placed by
-  the renderer's publisher, which stages it, checks for cancellation and
-  renames it in. A still the deck
-  no longer names is pruned with the deck's other unused pictures.
+  the same name whichever wrote it, and a name stands for its bytes (0136).
+  A still the deck no longer names is pruned with the deck's other unused
+  pictures.
 - **Through core's writer**, `write(design:altText:)` (0127): a frameless
   drawing gains a background block naming the still for an older Lamp; a
   framed one loses it.
@@ -45,21 +40,6 @@ the wrong cards.
   against `drawn.frames`), which then stays the author's. A frame the page
   drew before and no longer draws goes; one the author added, which the
   page never drew, stays, after the page's.
-
-## Limits
-
-- **A race at a shared name.** Between finding a still's name free and
-  renaming it in, another writer could put a different picture there under
-  the same eight hex digits, and it would be set aside. Two writers would
-  have to draw different pictures whose hashes share 32 bits, from the same
-  template, in the same instant. A rename that refuses a taken name doesn't
-  exist on every volume Lamp writes to, and a publisher of Studio's own
-  brought new faults of its own (Codex, rounds 2 and 3 on the fourth
-  commit), so this is left.
-- **An import at a shared name.** A deck imported from a workspace whose
-  still has the same eight hex digits as a different Studio still in the
-  library replaces the library's copy, as an import does any picture of
-  the same name. The same 32-bit coincidence, between two Macs' drawings.
 
 ## Rejected
 

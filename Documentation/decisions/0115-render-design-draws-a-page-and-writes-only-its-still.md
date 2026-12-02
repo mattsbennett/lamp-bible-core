@@ -7,7 +7,8 @@ by `DesignToolTests`. Item 6 of the slide design layer plan
 drawn as record 0114 walls it in. Amended 2026-12-02 by 0129: `use` carries
 the slide's design, and a background block only where the page drew no
 frames; and by 0127: Lamp draws the still as the slide's ground,
-unsoftened.
+unsoftened; and by 0136: a still is named by sixteen hex digits, its stem
+lowercased.
 
 ## Context
 
@@ -37,9 +38,8 @@ opened on a writing's workspace.**
     1440 × 1080.
   - or `theme`, a theme in a deck's shape, its `id` optional, drawn
     widescreen.
-- **It writes only the still**, a JPEG beside the page named after the page
-  and the first eight hex digits of its SHA-256, as `render_animation` names
-  what it draws, through the page's folder reached from the workspace with no
+- **It writes only the still**, a JPEG beside the page named after the page,
+  lowercased, and the first sixteen hex digits of its SHA-256 (0136), through the page's folder reached from the workspace with no
   step a link. The name follows the JPEG's bytes, not `with`: the same page
   and the same encoded picture give the same name, and the same inputs need
   not, since a font the page names but one Mac lacks draws another picture

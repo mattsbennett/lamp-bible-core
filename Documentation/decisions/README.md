@@ -230,3 +230,8 @@ replacing the waiting one.
 third commit: the kit's nine pages, `lamp/kit/templates/<name>.html`, are
 drawn on any Mac with no workspace opened and nothing of it served, which
 answers 0114 for them.
+0136 (a still's name stands for its bytes, amending 0115) is item 10's
+fourth commit, ruled by Fable: `render_design`'s stills and Studio's are
+named `<stem>-<16 hex>.jpg` by one function, the stem lowercased, and always
+published, replacing what is there, which under that name is the same
+picture.

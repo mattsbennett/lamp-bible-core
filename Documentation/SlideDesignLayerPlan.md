@@ -481,7 +481,7 @@ shrink (record 0100).
       Mac holds it (commit 8, which can become a follow-up). No `picture`
       controls in item 10.
     - **The still** goes to the library's `Presentations/Assets` as
-      `<template>-<8 hex>.jpg`, by `render_design`'s encoder and naming,
+      `<template>-<16 hex>.jpg` (0136), by `render_design`'s encoder and naming,
       through one function for both.
     - **The deck holds only a design whose still was drawn from its
       settings.** A control changes Studio's asked value; the deck changes
@@ -558,6 +558,10 @@ shrink (record 0100).
   Codex raised it as a P3 in round 6 on item 8; a warning in both
   validators was deferred, since every fixture without a page would gain
   it. Worth adding with item 10, when Studio writes designs.
+- **`render_animation` and prepared videos still name their outputs by eight
+  hex digits** (found in item 10's fourth commit, 0136): at 32 bits two
+  different outputs of one name can meet in a shared folder. A follow-up
+  outside item 10: sixteen, as a design's still now is.
 
 - A share chart with many slices on one side lifts its first labels above its
   area, even in a layout's own slot. A per-kind least height would let a probe

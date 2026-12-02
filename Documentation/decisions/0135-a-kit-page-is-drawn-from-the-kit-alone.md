@@ -42,7 +42,7 @@ with or without a workspace.**
   workspace, or with none, and says so where the deck names a template
   this Lamp's kit doesn't have.
 - **`render_design` draws a kit page too**, and writes its still into the
-  workspace's `Assets` as `<template>-<8 hex>.jpg`, where a design's still
+  workspace's `Assets` as `<template>-<16 hex>.jpg`, where a design's still
   is kept, so a stale kit design is redrawn as 0130 says a stale design
   is.
 
