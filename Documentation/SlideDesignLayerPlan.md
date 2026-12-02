@@ -370,7 +370,33 @@ shrink (record 0100).
      scale, ink and rule; the kit names no colour; canvas ground and tone;
      Vespers Candlelight is core's Vespers; a template passes in every
      built-in theme.
-8. **Core's `design` key:**
+8. **Core's `design` key** (done: core 04753df0, 239e4a6c, 6f88d5ad,
+   9c87c02d, 130f3a67, 11b2cefe, 38ff2038; Mac 574961d4, f8ca90a0, ff3a8c5a,
+   8dee2c9a, d7fae2c0, fca45f5f; records 0125 to 0130, 0122 amended):
+   - **What was measured.**
+     - Read unsoftened, the sampler's cells equal the drawn cells to 0 of
+       255 with nothing over the picture. Under the words, no unsoftened
+       mark reads short of its judged contrast by more than 0.17%. Judged
+       by pixels, the hairline rows read better than judged by 8% to 52%,
+       since a hairline is an extreme of every cell it crosses: so their
+       ceiling is the judge's own grain, each whole cell's drawn extremes
+       the judged cell's laid under its cover, within 2 levels where taking
+       the cover off loosens that by 8 levels or fewer. 72 marks, every one
+       over the engraving and the halves, have no cell checked and are
+       named.
+     - Codex's first round found the still read at the design's units, a
+       1,920-pixel still's hairline averaged away; read at its own pixels,
+       hairlines every four pixels at 1,920 and 1,440 by 1,080 hold the
+       floor, and fail it read scaled.
+     - Read as designs, the templates first needed cover once: steps in
+       Linen, widescreen, at grain 1, its accent numbers 0.21 and 0.18,
+       which had read 4.54 and 4.57 softened. Grain only away from the ink
+       (0122, amended) took it away: 4.58 and 4.62. `eachTemplateInEachTheme`
+       then builds each slide's design as `use` gives it: all 166 drawings
+       need no cover; with the old grain one does (0.22 and 0.18).
+     - The validator's stack, its slide carrying a design: 348,600 bytes of
+       405 KB, as without one. iOS Release builds of LampPresentationUI
+       after core's first and fourth commits and Codex's first round.
    - the still as the ground, with no softening; item 7's "no cover" was
      judged on the softened path, so re-run `eachTemplateInEachTheme` with
      the still drawn as `design` draws it before relying on it;
