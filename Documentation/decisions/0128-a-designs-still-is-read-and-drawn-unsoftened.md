@@ -126,6 +126,17 @@ picture inside the blurred copy wasn't enough until the two were
 flattened (`compositingGroup`) before the blur; now the words are drawn
 over the grey they were judged on, in both copies.
 
+- **The readings kept were bounded only by count** (Codex, round 5 on
+  item 8). Once each cell held its corners, nine tones and two layers in
+  place, 64 widescreen readings could hold well over a hundred megabytes.
+  Both backdrop caches now also have a byte limit (96 MiB, and a quarter
+  of it for washed readings), each reading costing its cells and samples
+  (`LampBackdropCacheCostTests`).
+- **A cell made from its two extremes kept corners of those two only**
+  once its tones were added, so the search's corner shortcut could pass
+  an ink an interior tone fails (Codex, round 5 on item 8). `keeping(_:)`
+  widens the corners to bound the tones.
+
 ## Rejected
 
 - **A percentile within each cell** in place of its extremes: it would

@@ -125,8 +125,22 @@ enum LampPresentationAssetImageCache {
     private static let backdrops: NSCache<NSString, BackdropBox> = {
         let cache = NSCache<NSString, BackdropBox>()
         cache.countLimit = 64
+        cache.totalCostLimit = backdropBytes
         return cache
     }()
+
+    /// The bytes the readings kept may hold, each cache: a reading of a
+    /// widescreen slide is 14,400 cells, each now holding its corners, nine
+    /// tones and two layers in place, so 64 by count alone could hold well
+    /// over a hundred megabytes (Codex, round 5 on item 8).
+    static let backdropBytes = 96 << 20
+
+    /// What a reading costs a cache: its cells as laid out in memory, and
+    /// the samples it keeps.
+    static func cost(of backdrop: LampPresentationBackdrop) -> Int {
+        backdrop.cells.count * MemoryLayout<LampPresentationBackdrop.Cell>.stride
+            + (backdrop.samples?.rgb.count ?? 0)
+    }
 
     private final class TreatmentBox {
         let treatment: LampPresentationBackdrop.Treatment
@@ -367,7 +381,7 @@ enum LampPresentationAssetImageCache {
         if let cached = washedBackdrops.object(forKey: washedKey) { return cached.backdrop }
         guard let read = reading(at: source, key: key, aspectRatio: aspectRatio, look: look, ground: wash.ground) else { return nil }
         let washed = read.backdrop(washed: wash.amount)
-        washedBackdrops.setObject(BackdropBox(washed), forKey: washedKey)
+        washedBackdrops.setObject(BackdropBox(washed), forKey: washedKey, cost: cost(of: washed))
         return washed
     }
 
@@ -413,6 +427,7 @@ enum LampPresentationAssetImageCache {
     private static let washedBackdrops: NSCache<NSString, BackdropBox> = {
         let cache = NSCache<NSString, BackdropBox>()
         cache.countLimit = 16
+        cache.totalCostLimit = backdropBytes / 4
         return cache
     }()
 
@@ -444,7 +459,7 @@ enum LampPresentationAssetImageCache {
             softened: look.softened,
             ground: look.ground
         ) else { return nil }
-        backdrops.setObject(BackdropBox(backdrop), forKey: key)
+        backdrops.setObject(BackdropBox(backdrop), forKey: key, cost: cost(of: backdrop))
         return backdrop
     }
 
