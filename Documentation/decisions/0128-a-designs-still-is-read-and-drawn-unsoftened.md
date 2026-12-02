@@ -137,6 +137,19 @@ over the grey they were judged on, in both copies.
   an ink an interior tone fails (Codex, round 5 on item 8). `keeping(_:)`
   widens the corners to bound the tones.
 
+- **A still drawn at another size shows blends of its pixels** (Codex,
+  round 8 on item 8), and a blend can read worse than either pixel:
+  alternating `#FF0000` and `#009500` each read 5.25:1 against black,
+  their half blend 2.92:1. An unsoftened cell is now read as its
+  per-channel corners, covered or not, which bound every blend of its
+  pixels; that also removes the step at zero cover that round 4 met. The
+  agreement suite's ceiling is restated: what is drawn lies within the
+  judged corners, and on the grey pictures (engraved, half) equals them,
+  which still catches a wrong region. The hairline picture was thought one
+  hue too, but its blue peaks in the ground and its red in the line, so its
+  corners lie outside its pixels and only bound them
+  (`anUnsoftenedCellBoundsTheBlendsAResizedStillShows`).
+
 ## Rejected
 
 - **A percentile within each cell** in place of its extremes: it would

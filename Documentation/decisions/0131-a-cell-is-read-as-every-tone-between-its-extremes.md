@@ -172,6 +172,22 @@ it is as fast as the third round.
   band by band until every member reads under the cover its band draws
   (`everyBlockReadsUnderItsLayoutBand`).
 
+- **A stepwise slide's partial bands were never judged** (Codex, round 8
+  on item 8): the canvas joins only the blocks shown, and two of three
+  shown could draw a band one of them fell short under. Every member of a
+  band now carries its whole band's strength, whoever else is shown.
+  Hiding blocks only splits a band, so any band a step draws is at a
+  strength each member was judged at over its own cells, with no reveal
+  order needed. An early step draws the cover its band will end at, and
+  the cover never changes as blocks arrive (`aBandsMembersNeedItsWholeStrength`).
+- **Where the judge stops** (planner, round 8 on item 8). The judge was
+  found short in every round of item 8, each case narrower than the last:
+  a fix that added a case opened the next. From here a judge fix is taken
+  only if it removes a state or is one sound bound; a case that needs a
+  chromatic cover and adversarial pixels besides is recorded as a known
+  limit. A seeded property test, judged against brute-force pixel truth,
+  is to take the reviewer's place in finding them (the plan's follow-ups).
+
 ## Rejected
 
 - **Each pixel's tone kept in the cell**, a histogram: the cells are the

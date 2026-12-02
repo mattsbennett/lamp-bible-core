@@ -607,7 +607,7 @@ struct LampSlideSurfaceAgreementTests {
     /// cell, or on a plate, or under a heavy cover. Those are named in
     /// `cellless`, and held by the pixel floor alone.
     private static func cellDisagreement(
-        _ mark: LampSlideMark, over backdrop: LampPresentationBackdrop, in pixels: Pixels
+        _ mark: LampSlideMark, over backdrop: LampPresentationBackdrop, in pixels: Pixels, exact: Bool
     ) -> (checked: Int, disagreement: String?) {
         let side = pixels.width / backdrop.columns
         guard side > 0, pixels.height / backdrop.rows == side else { return (0, "cells of \(side) pixels") }
@@ -670,7 +670,12 @@ struct LampSlideSurfaceAgreementTests {
             for cover in covers where cover.cells.contains(index) {
                 var levels = 0
                 var note = ""
-                for (name, extreme) in [("darkest", judged.darkest), ("lightest", judged.lightest)] {
+                // An unsoftened cell is judged as its corners (record 0128),
+                // which on a grey picture are among its pixels, and so still
+                // catch a wrong region; where its channels peak in different
+                // pixels, as the hairline's blue does in the ground, they lie
+                // outside them and only bound them (Codex, round 8 on item 8).
+                for (name, extreme) in [("darkest", judged.darkest), ("lightest", judged.lightest)] where exact {
                     let expected = cover.laid(extreme)
                     let nearest = drawn.min { apart($0, expected) < apart($1, expected) }!
                     if apart(nearest, expected) > levels {
@@ -961,7 +966,9 @@ struct LampSlideSurfaceAgreementTests {
             // a hairline in a hundredth of a cell is that cell's extreme
             // to the judge, and too few pixels to move a share of them.
             if c.unsoftened, !mark.moving, drawn.contrast >= low * (1 - Self.tolerance), let backdrop {
-                let cells = Self.cellDisagreement(mark, over: backdrop, in: pixels)
+                let cells = Self.cellDisagreement(
+                    mark, over: backdrop, in: pixels, exact: [.engraved, .half].contains(c.picture)
+                )
                 if cells.checked == 0 { cellless.insert("\(c) | \(mark.key)") }
                 if let cell = cells.disagreement {
                     found.append(Disagreement(
@@ -1812,6 +1819,29 @@ struct LampSlideSurfaceAgreementTests {
             let softened = try #require(LampPresentationBackdropSampler.backdrop(at: url, aspectRatio: dot.ratio))
             #expect(softened.cells[cell].darkest.luminance > 0.2, "\(dot): #\(softened.cells[cell].darkest.hex)")
         }
+    }
+
+    /// Read unsoftened, a cell is its corners, which bound any blend of its
+    /// pixels a still drawn at another size shows: alternating `#FF0000`
+    /// and `#009500` columns each read 5.25:1 against black, their half
+    /// blend 2.92:1, so black words are judged short over them (Codex,
+    /// round 8 on item 8).
+    @Test func anUnsoftenedCellBoundsTheBlendsAResizedStillShows() throws {
+        let url = try Self.picture(from: 1_600, 900) { context, _ in
+            for x in stride(from: 0, to: 1_600, by: 2) {
+                context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+                context.fill(CGRect(x: x, y: 0, width: 1, height: 900))
+                context.setFillColor(CGColor(srgbRed: 0, green: 0x95 / 255, blue: 0, alpha: 1))
+                context.fill(CGRect(x: x + 1, y: 0, width: 1, height: 900))
+            }
+        }
+        defer { try? FileManager.default.removeItem(at: url) }
+        let unsoftened = try #require(LampPresentationBackdropSampler.backdrop(at: url, aspectRatio: .widescreen, softened: false))
+        let black = LampPresentationColor(red: 0, green: 0, blue: 0)
+        let blend = LampPresentationColor(red: 0.5, green: 0x95 / 255 / 2, blue: 0)
+        let cell = unsoftened.cells[unsoftened.columns * 45 + 80]
+        #expect(cell.darkest.luminance <= blend.luminance, "#\(cell.darkest.hex)")
+        #expect(LampPresentationBackdrop.contrast(of: black, over: [cell], scrim: black, opacity: 0) < 4.5)
     }
 
     /// A range measured from a file of another size is not trusted: the

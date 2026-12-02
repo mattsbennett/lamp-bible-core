@@ -1160,6 +1160,17 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
                         break
                     }
                 }
+                // Every member at its whole band's strength, whoever else is
+                // shown: a reveal that hides blocks only splits a band, so
+                // any band a step draws is at a strength each member was
+                // judged at over its own cells, with no reveal order known
+                // (Codex, round 8 on item 8). An early step draws the cover
+                // its band will end at, and the cover never changes as
+                // blocks arrive.
+                let whole = Self.bandOpacities(rects, needs: opacities)
+                for block in 0..<blockCount where whole[block] > 0 {
+                    opacities[block] = max(opacities[block], ((whole[block] - Self.coverMargin) * 100).rounded() / 100)
+                }
             }
             // What the words reach at their need; at the cover drawn is the
             // treatment's `drawnContrast`.

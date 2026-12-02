@@ -147,7 +147,16 @@ enum LampPresentationBackdropSampler {
                  span(row, of: rows, from: shown.minY, across: shown.height, limit: height))
             },
             keeping: &unkept, keeps: false
-        )
+        // Read as its corners, covered or not: a still drawn at another
+        // size blends neighbouring pixels in sRGB, and a blend of two
+        // pixels can read worse than either (alternating `#FF0000` and
+        // `#009500` pass 5.25:1 against black; their half blend 2.92:1).
+        // Every blend of a cell's pixels lies within its per-channel
+        // corners, so they bound what any size draws, and a cell reads the
+        // same covered or not (Codex, round 8 on item 8).
+        ).map { cell in
+            LampPresentationBackdrop.Cell(darkest: cell.floor, lightest: cell.ceiling, floor: cell.floor, ceiling: cell.ceiling)
+        }
         return LampPresentationBackdrop(columns: columns, rows: rows, cells: cells)
     }
 

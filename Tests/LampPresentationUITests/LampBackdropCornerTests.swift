@@ -110,9 +110,12 @@ struct LampBackdropCornerTests {
                         tones.append(Self.color(bytes[offset..<(offset + 3)]))
                     }
                 }
-                // Uncovered, its extremes are its own.
-                #expect(cell.darkest.luminance == tones.map(\.luminance).min())
-                #expect(cell.lightest.luminance == tones.map(\.luminance).max())
+                // Uncovered too, it is read as its corners, which bound its
+                // pixels and every blend of them a resize draws (Codex, round
+                // 8 on item 8).
+                #expect(cell.darkest == cell.floor && cell.lightest == cell.ceiling)
+                #expect(cell.darkest.luminance <= tones.map(\.luminance).min()!)
+                #expect(cell.lightest.luminance >= tones.map(\.luminance).max()!)
                 if let failure = Self.check(cell, holding: tones, &random) {
                     Issue.record("cell \(column), \(row): \(failure)")
                     return

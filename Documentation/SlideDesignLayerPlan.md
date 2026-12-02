@@ -479,6 +479,10 @@ shrink (record 0100).
   on every frame of a native-words corpus, or WebKit-set words stop.
 
 ## Follow-ups found during item 8
+- **A property test for the judge, as an item of its own** (planner,
+  round 8 on item 8): random cells, covers, bands and reveal subsets,
+  judged against brute-force pixel truth, seeded, so the next case the
+  judge gets wrong is found by a test rather than a review round.
 - **Left from Codex's round 7 on item 8:**
   - a design still wider than 3,840 pixels is judged on a capped raster
     but drawn at its own size, so a hairline only the full size shows

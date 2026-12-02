@@ -106,4 +106,81 @@ struct LampFrameSharedCoverTests {
                     "\(treatment.text) band \(treatment.drawnOpacity), reads \(treatment.drawnContrast)")
         }
     }
+
+    /// A stepwise slide shows a band's blocks a few at a time, and the
+    /// canvas joins only those shown: every member reads under the band
+    /// any set of them shown draws (Codex, round 8 on item 8).
+    @Test(arguments: [21, 22, 23, 24, 25, 26])
+    func everyBlockReadsAtEveryRevealStep(seed: UInt64) {
+        var random = Seeded(state: seed)
+        let columns = 16, rows = 18
+        let regions = [
+            CGRect(x: 0.1, y: 0.12, width: 0.8, height: 0.16), CGRect(x: 0.1, y: 0.38, width: 0.8, height: 0.24),
+            CGRect(x: 0.1, y: 0.72, width: 0.8, height: 0.16),
+        ]
+        var checked = 0
+        for _ in 0..<40 {
+            let thirds = (0..<3).map { _ in (random.color(), random.color()) }
+            let cells = (0..<(columns * rows)).map { index -> LampPresentationBackdrop.Cell in
+                let pair = thirds[min(index / columns / 6, 2)]
+                return .init(darkest: pair.0.luminance < pair.1.luminance ? pair.0 : pair.1,
+                             lightest: pair.0.luminance < pair.1.luminance ? pair.1 : pair.0)
+            }
+            let picture = LampPresentationBackdrop(columns: columns, rows: rows, cells: cells)
+            let chromatic = LampPresentationTheme(
+                id: "chromatic", backgroundColor: random.color().hex, foregroundColor: random.color().hex,
+                accentColor: "#E39B5C"
+            )
+            for theme in LampPresentationTheme.builtIn + [chromatic] {
+                let treatment = picture.treatment(for: regions, theme: theme, laidOut: true)
+                guard treatment.drawnOpacity < 1,
+                      let ink = LampPresentationColor(hex: treatment.text),
+                      let scrim = LampPresentationColor(hex: treatment.scrim) else { continue }
+                for shown in 1..<(1 << regions.count) {
+                    let visible = regions.indices.filter { shown & (1 << $0) != 0 }
+                    let drawn = LampPresentationBackdrop.bandOpacities(
+                        visible.map { regions[$0] }, needs: visible.map { treatment.scrimOpacities[$0] }
+                    )
+                    for (position, block) in visible.enumerated() where drawn[position] < 1 {
+                        checked += 1
+                        #expect(LampPresentationBackdrop.reads(
+                            ink, over: picture.cells(under: [regions[block]]), scrim: scrim, opacity: drawn[position]
+                        ), "\(theme.id): block \(block) of \(visible) at \(drawn[position])")
+                    }
+                }
+            }
+        }
+        #expect(checked > 100, "\(checked) checked")
+    }
+
+    /// Every member of a band carries the band's whole strength, so the
+    /// band any reveal step draws is at a strength each was judged at:
+    /// hiding blocks only splits a band (Codex, round 8 on item 8). Over
+    /// three blocks close together, on pictures whose parts need different
+    /// covers, the members of each covered band need the same.
+    @Test func aBandsMembersNeedItsWholeStrength() {
+        var random = Seeded(state: 31)
+        let columns = 16, rows = 18
+        let regions = [
+            CGRect(x: 0.1, y: 0.12, width: 0.8, height: 0.16), CGRect(x: 0.1, y: 0.38, width: 0.8, height: 0.24),
+            CGRect(x: 0.1, y: 0.72, width: 0.8, height: 0.16),
+        ]
+        var covered = 0
+        for _ in 0..<40 {
+            let thirds = (0..<3).map { _ in (random.color(), random.color()) }
+            let cells = (0..<(columns * rows)).map { index -> LampPresentationBackdrop.Cell in
+                let pair = thirds[min(index / columns / 6, 2)]
+                return .init(darkest: pair.0.luminance < pair.1.luminance ? pair.0 : pair.1,
+                             lightest: pair.0.luminance < pair.1.luminance ? pair.1 : pair.0)
+            }
+            let picture = LampPresentationBackdrop(columns: columns, rows: rows, cells: cells)
+            for theme in LampPresentationTheme.builtIn {
+                let needs = picture.treatment(for: regions, theme: theme, laidOut: true).scrimOpacities
+                guard needs.count == 3, needs.contains(where: { $0 > 0 }) else { continue }
+                covered += 1
+                #expect(Set(needs).count == 1, "\(theme.id): \(needs)")
+            }
+        }
+        #expect(covered > 20, "\(covered) covered bands")
+    }
 }
