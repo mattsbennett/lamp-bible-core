@@ -75,12 +75,13 @@ public enum LampWebDAVPersonalArchiveAdapter {
 
     /// Every committed frame of a WAL-mode file written back into the main
     /// file, or a failure. A file in another journal mode has no WAL, and
-    /// SQLite reports -1 frames on both sides.
+    /// SQLite reports -1 frames on both sides. Named, not nil: for nil, which
+    /// means every attached database, SQLite leaves the two counts undefined.
     private static func checkpointCompletely(_ database: OpaquePointer) throws {
         var walFrames: Int32 = 0
         var checkpointedFrames: Int32 = 0
         guard sqlite3_wal_checkpoint_v2(
-            database, nil, SQLITE_CHECKPOINT_TRUNCATE, &walFrames, &checkpointedFrames
+            database, "main", SQLITE_CHECKPOINT_TRUNCATE, &walFrames, &checkpointedFrames
         ) == SQLITE_OK, walFrames == checkpointedFrames else {
             throw LampWebDAVCompatibilityError.archiveConversionFailed
         }
