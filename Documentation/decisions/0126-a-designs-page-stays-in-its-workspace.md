@@ -5,6 +5,8 @@ recorded and never read, and `LampPresentationSlide.assetPaths`, which
 leaves it out (0125); held by `LampPresentationSlideAssetPathsTests`. The
 slide design layer plan's item 8 (`../SlideDesignLayerPlan.md`), with its
 second and third core commits. It answers the question 0114 left open.
+Amended 2026-12-02 by 0135: a kit page, `lamp/kit/templates/<name>.html`,
+is drawn from the kit alone on any Mac.
 
 ## Context
 
@@ -35,9 +37,11 @@ prunes or checks it.**
   implicitly, so this Mac's pictures can't be baked into its still.
 - **`page` is read only as a safe asset path**, as a still is; one that
   isn't reads as absent and is remembered as unreadable.
-- **If Studio (item 10) wants to draw another Mac's design again**, a
-  page's sources go in a folder of the design's own, served alone, synced
-  as a class, on an explicit action. That is a decision for item 10.
+- **A kit page is the exception** (0135): `lamp/kit/templates/<name>.html`
+  is drawn from the kit alone, with nothing of the Mac drawing it, so it is
+  drawn again on any Mac. Drawing another Mac's workspace page again would
+  need its sources in a folder of the design's own, served alone, synced as
+  a class, on an explicit action; item 10 doesn't.
 
 ## Rejected
 

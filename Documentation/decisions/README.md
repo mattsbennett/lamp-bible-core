@@ -226,3 +226,7 @@ frames the page's geometry with the author's other edits kept.
 0134 (Studio's redraws are latest-wins, with no clock) is item 10's second
 commit: a slide has one drawing in flight and one waiting, a newer ask
 replacing the waiting one.
+0135 (a kit page is drawn from the kit alone, amending 0126) is item 10's
+third commit: the kit's nine pages, `lamp/kit/templates/<name>.html`, are
+drawn on any Mac with no workspace opened and nothing of it served, which
+answers 0114 for them.
