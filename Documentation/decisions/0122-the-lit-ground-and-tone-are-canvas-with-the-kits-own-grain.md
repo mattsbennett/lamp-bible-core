@@ -63,7 +63,8 @@ theme's tokens, with grain from its own seeded sequence.**
   at an alpha of 0 everywhere, the destination keeps what it had, to the
   pixel. Without `into`, the toned layer itself is returned, taking the
   alpha too. The picture may be an address, an image element, which `tone`
-  waits on until it is decoded, or a canvas or other source ready to draw.
+  waits on until it is decoded (making a lazy one eager first), or a canvas
+  or other source ready to draw.
   A coloured picture toned by duotone in a grey theme comes out
   grey; `wash` keeps the picture's own colour, mixed toward the ground, by
   design.
@@ -98,6 +99,9 @@ Its third round found two more in `tone`: an image element whose `src`
 had just been set was drawn before it had a size, so the page got a blank
 canvas (`anImageJustGivenItsSourceIsTonedOnceDecoded`); and the layer
 returned without `into` ignored its alpha (`aLayerToneReturnsTakesItsAlpha`).
+Waiting on the decode then hung on a lazy image taken out of the document,
+which never starts loading; `tone` makes an incomplete lazy image eager
+before it waits (`aLazyImageOutOfTheDocumentIsToned`).
 
 `tone` was found short in the first two rounds, a new way each time, in the
 same class: what it drew onto that wasn't the picture's. Both fixes were judged
