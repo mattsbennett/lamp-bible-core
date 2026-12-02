@@ -111,6 +111,19 @@ public struct LampPresentationSlideCanvas: View {
     /// everywhere else.
     var hidesWords = false
 
+    /// Whether the picture behind is softened under the words and read so
+    /// (`BackdropLook.softened`). True wherever the slide is drawn today;
+    /// only the agreement test draws one unsoftened (`unsoftened()`).
+    var softensPictureBehind = true
+
+    /// This canvas drawing and reading its picture behind as it is, with no
+    /// softening under the words: for the agreement test.
+    func unsoftened() -> Self {
+        var copy = self
+        copy.softensPictureBehind = false
+        return copy
+    }
+
     /// This canvas drawing no words or rules, and telling `marks` what each
     /// mark's check assumed lay under it (the agreement test's probe).
     func probingMarks(_ marks: @escaping ([LampSlideMark]) -> Void) -> Self {
@@ -502,7 +515,8 @@ public struct LampPresentationSlideCanvas: View {
                                     shown: kept.map(\.isShown),
                                     in: proxy.size,
                                     unit: unit,
-                                    softening: backgroundStreams ? nil : backdrop.still.flatMap { url in backdropPicture(at: url).map { ($0, url) } }
+                                    softening: backgroundStreams || !backdropLook.softened
+                                        ? nil : backdrop.still.flatMap { url in backdropPicture(at: url).map { ($0, url) } }
                                 )
                                 inked(treatment).page(unit: unit).modifier(LampHiddenWhenProbing(hidden: hidesWords))
                             }
@@ -589,7 +603,8 @@ public struct LampPresentationSlideCanvas: View {
     /// band at the strongest of them (`bands(joining:strengths:within:)`). `softening` is the picture itself, blurred by
     /// `LampPresentationBackdrop.softening` behind every block whether or not
     /// it needs a scrim: fine detail behind a letter hinders reading at any
-    /// contrast.
+    /// contrast. Nil where the picture's look leaves it unsoftened
+    /// (`BackdropLook.softened`), and where a clip streams over it.
     private func scrim(
         _ treatment: LampPresentationBackdrop.Treatment,
         behind allFrames: [CGRect],
@@ -617,8 +632,8 @@ public struct LampPresentationSlideCanvas: View {
             feather: 90 * unit,
             height: size.height
         )
-        // Softened behind every shown block, whatever its cover's strength:
-        // its words were judged on the picture softened (record 0071).
+        // Softened behind every shown block, whatever its cover's strength,
+        // where its words were judged on the picture softened (record 0071).
         let reach = Self.profile(
             around: frames,
             strengths: frames.map { _ in 1 },
@@ -1390,15 +1405,15 @@ public struct LampPresentationSlideCanvas: View {
         )
     }
 
-    /// How the picture behind the slide is shown: its focus, its tint and
-    /// its wash.
+    /// How the picture behind the slide is shown: its focus, its tint, its
+    /// wash and whether it is softened under the words.
     var backdropLook: LampPresentationAssetImageCache.BackdropLook {
         // A clip streamed from YouTube or Vimeo plays untinted and unwashed
         // over the tinted, washed poster.
         let streams = plan.background?.clip.map { if case .file = $0.origin { false } else { true } } ?? false
         return .init(
             focus: plan.background?.focus, tint: plan.background?.tint, theme: style.theme, movesTinted: !streams,
-            wash: backdropWash,
+            under: softensPictureBehind ? .softened(wash: backdropWash) : .unsoftened
         )
     }
 
@@ -1428,7 +1443,8 @@ public struct LampPresentationSlideCanvas: View {
     /// The picture behind the slide as read, unwashed, and how a wash
     /// toward the deck theme's ground lays over it (record 0111): what
     /// this canvas judges its words over at its own wash, for a tool to
-    /// judge them at any other. Nil where there is no picture to read.
+    /// judge them at any other. Nil where there is no picture to read, and
+    /// where the picture is drawn unsoftened, which is never washed.
     public func washReading() -> LampPresentationWashReading? {
         guard let source = backdropSource, let ground = LampPresentationColor(hex: readingTheme.backgroundColor) else { return nil }
         return LampPresentationAssetImageCache.reading(at: source, aspectRatio: style.aspectRatio, look: backdropLook, ground: ground)
@@ -1441,9 +1457,10 @@ public struct LampPresentationSlideCanvas: View {
 
     /// The wash over the picture behind the slide (record 0111): its
     /// `drawnWash` toward the deck theme's ground, the ground its words'
-    /// colours are chosen against. Nil for none.
+    /// colours are chosen against. Nil for none, and where the picture is
+    /// drawn unsoftened, which is never washed (`BackdropLook.Under`).
     var backdropWash: LampPresentationBackdrop.Wash? {
-        guard let amount = plan.background?.drawnWash,
+        guard softensPictureBehind, let amount = plan.background?.drawnWash,
               let ground = LampPresentationColor(hex: readingTheme.backgroundColor) else { return nil }
         return .init(ground: ground, amount: amount)
     }

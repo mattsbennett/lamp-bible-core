@@ -140,9 +140,10 @@ enum LampPresentationAssetImageCache {
     }()
 
     /// The picture as it stands, and as the slide shows it: a still's file
-    /// as it is, so a replaced file is read again, its crop and its tint, so
-    /// a picture moved or recoloured is read again; a played file with no
-    /// still by its name and ground alone, since it is never read.
+    /// as it is, so a replaced file is read again, its crop, its tint and
+    /// whether it is softened, so a picture moved, recoloured or drawn
+    /// sharp is read again; a played file with no still by its name and
+    /// ground alone, since it is never read.
     private static func backdropKey(
         _ source: LampPresentationBackdropSource,
         _ aspectRatio: LampPresentationAspectRatio,
@@ -159,10 +160,12 @@ enum LampPresentationAssetImageCache {
         }
         return "\(picture)#\(aspectRatio.rawValue)#\(focus)#\(LampPresentationTint.key(look.tint, theme: look.theme))"
             + (look.movesTinted ? "" : "#moves-untinted")
+            + (look.softened ? "" : "#unsoftened")
     }
 
     /// How a picture behind a slide is shown: where its crop sits, how it
-    /// is tinted in which theme's colours, and how it is washed.
+    /// is tinted in which theme's colours, how it is washed, and whether it
+    /// is softened under the words.
     struct BackdropLook {
         var focus: LampPresentationFocus?
         var tint: LampPresentationImageTint?
@@ -170,9 +173,52 @@ enum LampPresentationAssetImageCache {
         /// Whether what it shows while it moves is drawn in the tint and
         /// the wash too: a streamed clip is not (records 0072, 0111).
         var movesTinted = true
-        /// The ground laid over the whole picture, after its tint and under
-        /// any cover (record 0111); nil for none.
-        var wash: LampPresentationBackdrop.Wash?
+        /// How the picture lies under the words: softened, and washed or
+        /// not; or as it is, never washed.
+        var under: Under
+
+        /// How a picture lies under the words.
+        enum Under: Equatable {
+            /// Blurred by `LampPresentationBackdrop.softening` under the
+            /// words, and read so (record 0071), with the ground laid over
+            /// the whole picture, after its tint and under any cover
+            /// (record 0111), or nil for none.
+            case softened(wash: LampPresentationBackdrop.Wash?)
+            /// As it is, one sample a design unit
+            /// (`LampPresentationBackdropSampler.unsoftenedSamplesPerCell`).
+            /// Never washed: its reading keeps no samples for a wash to
+            /// choose each cell's extremes from again, and washing a cell's
+            /// own two can reorder what its samples would not (record 0111).
+            case unsoftened
+        }
+
+        /// The wash over the picture; nil for none, and always where it is
+        /// unsoftened.
+        var wash: LampPresentationBackdrop.Wash? {
+            if case .softened(let wash) = under { return wash }
+            return nil
+        }
+
+        var softened: Bool { under != .unsoftened }
+
+        /// A picture softened under the words, washed by `wash`.
+        init(
+            focus: LampPresentationFocus? = nil, tint: LampPresentationImageTint? = nil, theme: LampPresentationTheme,
+            movesTinted: Bool = true, wash: LampPresentationBackdrop.Wash? = nil
+        ) {
+            self.init(focus: focus, tint: tint, theme: theme, movesTinted: movesTinted, under: .softened(wash: wash))
+        }
+
+        init(
+            focus: LampPresentationFocus? = nil, tint: LampPresentationImageTint? = nil, theme: LampPresentationTheme,
+            movesTinted: Bool = true, under: Under
+        ) {
+            self.focus = focus
+            self.tint = tint
+            self.theme = theme
+            self.movesTinted = movesTinted
+            self.under = under
+        }
 
         /// What a cache tells one wash from another by.
         var washKey: String {
@@ -324,14 +370,16 @@ enum LampPresentationAssetImageCache {
     /// lays over it (record 0111): a still, read from its file; a played
     /// file with no still, its ground and the greys the file may show,
     /// never read. What the canvas judges at its own wash, and a tool at
-    /// any other.
+    /// any other. Nil for a picture unsoftened, which is never washed
+    /// (`BackdropLook.Under.unsoftened`).
     static func reading(
         at source: LampPresentationBackdropSource,
         aspectRatio: LampPresentationAspectRatio,
         look: BackdropLook,
         ground: LampPresentationColor?
     ) -> LampPresentationWashReading? {
-        reading(at: source, key: backdropKey(source, aspectRatio, look), aspectRatio: aspectRatio, look: look, ground: ground)
+        guard look.softened else { return nil }
+        return reading(at: source, key: backdropKey(source, aspectRatio, look), aspectRatio: aspectRatio, look: look, ground: ground)
     }
 
     private static func reading(
@@ -387,7 +435,8 @@ enum LampPresentationAssetImageCache {
             focus: look.focus,
             tint: look.tint,
             theme: look.theme,
-            movesTinted: look.movesTinted
+            movesTinted: look.movesTinted,
+            softened: look.softened
         ) else { return nil }
         backdrops.setObject(BackdropBox(backdrop), forKey: key)
         return backdrop

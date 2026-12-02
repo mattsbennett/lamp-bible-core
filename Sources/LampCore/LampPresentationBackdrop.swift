@@ -220,7 +220,8 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
     /// How far the picture is blurred behind the words, in design units: the
     /// radius of the blur the canvas lays under the scrim, which the sampler
     /// applies before it reads the picture so that what it measures is what
-    /// the words are drawn over.
+    /// the words are drawn over. A picture the canvas draws unsoftened is
+    /// read unsoftened, one sample a design unit.
     ///
     /// Contrast alone did not make a painting readable behind a verse. A
     /// crowd, a colonnade or a shoreline has edges as fine as a letter's

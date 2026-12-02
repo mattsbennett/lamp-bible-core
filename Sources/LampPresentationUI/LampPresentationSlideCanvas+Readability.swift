@@ -115,7 +115,7 @@ extension LampPresentationSlideCanvas {
                                 in: proxy.size,
                                 unit: unit,
                                 softening: backdrop?.still.flatMap { url in
-                                    backgroundStreams ? nil : backdropPicture(at: url).map { ($0, url) }
+                                    backgroundStreams || !backdropLook.softened ? nil : backdropPicture(at: url).map { ($0, url) }
                                 }
                             )
                             // Probing, the words and the credit are hidden
@@ -808,7 +808,8 @@ extension LampPresentationSlideCanvas {
     }
 
     /// Every frame's cover and rule: the picture blurred behind each cover,
-    /// as the sampler read it, then the cover, then the rules. Placed from
+    /// as the sampler read it, where it is softened (`softening`, nil where
+    /// it isn't), then the cover, then the rules. Placed from
     /// the page's top left whatever the reading direction, as the words'
     /// bounds are.
     private func covers(
@@ -818,8 +819,8 @@ extension LampPresentationSlideCanvas {
         softening picture: (image: Image, url: URL)?
     ) -> some View {
         let drawn = looks.compactMap(\.cover).filter { $0.isShown && $0.strength > 0 }
-        // Softened under every shown word, whatever the cover's strength:
-        // the words were judged on the picture softened (record 0071), and
+        // Softened under every shown word, whatever the cover's strength,
+        // where the words were judged on the picture softened (record 0071):
         // a cover of none still lies under words to be read.
         let blurred = looks.compactMap(\.cover).filter { $0.isShown && $0.blurs }
         let rules = hidesWords ? [] : looks.compactMap(\.rule).filter(\.isShown)

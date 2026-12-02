@@ -26,6 +26,10 @@ struct LampSlideSurfaceAgreementTests {
         /// Wide stripes of a 25% grey and pure blue: a pale wash puts the
         /// blue below the grey (Codex, round 1 on item 5).
         case blueGrey
+        /// The theme's dark ground with the kit's hairline, its accent at
+        /// 22%, one pixel wide, across and down the slide, and a grain of a
+        /// few levels: a design's still as a page draws it.
+        case hairline
         /// No picture behind the slide at all.
         case none
     }
@@ -74,6 +78,23 @@ struct LampSlideSurfaceAgreementTests {
                 }
             case .none:
                 break
+            case .hairline:
+                context.setFillColor(CGColor(srgbRed: 0x11 / 255.0, green: 0x18 / 255.0, blue: 0x27 / 255.0, alpha: 1))
+                context.fill(CGRect(x: 0, y: 0, width: 1_600, height: 900))
+                // The grain: up to four levels either way, the same every run.
+                var state: UInt64 = 0x6a1e
+                let bytes = context.data!.assumingMemoryBound(to: UInt8.self)
+                for y in 0..<900 {
+                    for x in 0..<1_600 {
+                        state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+                        let k = Int(state >> 61) - 4
+                        let offset = y * context.bytesPerRow + x * 4
+                        for channel in 0..<3 { bytes[offset + channel] = UInt8(Int(bytes[offset + channel]) + k) }
+                    }
+                }
+                context.setFillColor(CGColor(srgbRed: 0xF5 / 255.0, green: 0x9E / 255.0, blue: 0x0B / 255.0, alpha: 0.22))
+                for y in stride(from: 45, to: 900, by: 90) { context.fill(CGRect(x: 0, y: y, width: 1_600, height: 1)) }
+                for x in stride(from: 80, to: 1_600, by: 160) { context.fill(CGRect(x: x, y: 0, width: 1, height: 900)) }
             case .engraved:
                 // An engraving's fine black lines on white paper.
                 context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
@@ -159,12 +180,16 @@ struct LampSlideSurfaceAgreementTests {
         var wash: Double?
         /// Drawn in `paleTheme`, black on white, not `theme`.
         var pale = false
+        /// The picture drawn and read as it is, with no softening under the
+        /// words (`BackdropLook.softened`).
+        var unsoftened = false
 
         var description: String {
             [
                 picture.rawValue, arrangement.rawValue, backing, rule ? "rule" : "", step.map { "step \($0)" } ?? "",
                 standard ? "4:3" : "", rightToLeft ? "rtl" : "", video ? "video" : "", ranged ? "ranged" : "", drift ? "drift" : "",
                 slideInk ? "slide-ink" : "", duotone ? "duotone" : "", wash.map { "wash \($0)" } ?? "", pale ? "pale" : "",
+                unsoftened ? "unsoftened" : "",
             ].filter { !$0.isEmpty }.joined(separator: " ")
         }
     }
@@ -247,6 +272,20 @@ struct LampSlideSurfaceAgreementTests {
             Case(picture: .blueGrey, arrangement: .titleAndBody, wash: 0.3, pale: true),
             Case(picture: .blueGrey, arrangement: .frame, backing: "auto", pale: true),
         ]
+        // Unsoftened: drawn and read as it is, one sample a design unit,
+        // over an engraving, the busy blocks, the halves and the kit's
+        // hairline and grain, on a frame and a layout.
+        for picture in [Picture.engraved, .busy, .half, .hairline] {
+            cases += [
+                Case(picture: picture, arrangement: .frame, backing: "auto", unsoftened: true),
+                Case(picture: picture, arrangement: .frame, backing: "shade", rule: true, unsoftened: true),
+                Case(picture: picture, arrangement: .frame, backing: "plate.4", step: 0, unsoftened: true),
+                Case(picture: picture, arrangement: .titleAndBody, unsoftened: true),
+                Case(picture: picture, arrangement: .title, step: 0, unsoftened: true),
+                // A wash asked for is neither drawn nor read.
+                Case(picture: picture, arrangement: .frame, backing: "auto", wash: 0.5, unsoftened: true),
+            ]
+        }
         // No picture: a plate in a colour of its own, with a rule outside it.
         cases += [
             Case(picture: .none, arrangement: .named, backing: "named-plate", rule: true),
@@ -409,18 +448,18 @@ struct LampSlideSurfaceAgreementTests {
     private static func render(
         _ slide: LampPresentationSlide, picture url: URL?, step: Int? = nil, standard: Bool = false,
         rightToLeft: Bool = false, theme: LampPresentationTheme = Self.theme,
-        locate: ((LampPresentationBlock) -> URL?)? = nil, presenting: Bool = false
+        locate: ((LampPresentationBlock) -> URL?)? = nil, presenting: Bool = false, unsoftened: Bool = false
     ) throws -> (pixels: Pixels, marks: [LampSlideMark], frames: [LampPresentationFrameTreatment]) {
         try renderReporting(
             slide, picture: url, step: step, standard: standard, rightToLeft: rightToLeft, theme: theme,
-            locate: locate, presenting: presenting
+            locate: locate, presenting: presenting, unsoftened: unsoftened
         ).drawn
     }
 
     private static func renderReporting(
         _ slide: LampPresentationSlide, picture url: URL?, step: Int? = nil, standard: Bool = false,
         rightToLeft: Bool = false, theme: LampPresentationTheme = Self.theme,
-        locate: ((LampPresentationBlock) -> URL?)? = nil, presenting: Bool = false
+        locate: ((LampPresentationBlock) -> URL?)? = nil, presenting: Bool = false, unsoftened: Bool = false
     ) throws -> (drawn: (pixels: Pixels, marks: [LampSlideMark], frames: [LampPresentationFrameTreatment]),
                  slideWide: LampPresentationBackdrop.Treatment?) {
         var deck = LampPresentationDeck(title: "D", theme: theme, slides: [slide])
@@ -428,12 +467,14 @@ struct LampSlideSurfaceAgreementTests {
         var marks: [LampSlideMark] = []
         var frames: [LampPresentationFrameTreatment] = []
         var slideWide: LampPresentationBackdrop.Treatment?
+        var canvas = LampPresentationSlideCanvas(
+            slide: slide, style: .init(deck: deck),
+            assetURL: locate ?? { $0.isBackground ? url : $0.id == "held" ? Self.heldURL : nil },
+            reportsBackdrop: { slideWide = $0 }, reportsFrameTreatments: { frames = $0 }
+        )
+        if unsoftened { canvas = canvas.unsoftened() }
         let renderer = ImageRenderer(
-            content: LampPresentationSlideCanvas(
-                slide: slide, style: .init(deck: deck),
-                assetURL: locate ?? { $0.isBackground ? url : $0.id == "held" ? Self.heldURL : nil },
-                reportsBackdrop: { slideWide = $0 }, reportsFrameTreatments: { frames = $0 }
-            )
+            content: canvas
                 .presenting(presenting)
                 .probingMarks { marks = $0 }
                 .revealed(atStep: step)
@@ -496,10 +537,145 @@ struct LampSlideSurfaceAgreementTests {
         var assumed: (contrast: Double, color: String)
         var drawn: (contrast: Double, color: String)
         var target: Double
+        /// For a cell judged otherwise than drawn: which, and how far apart.
+        var cell: String?
         var description: String {
-            "\(key): judged \(assumed.color) at \(String(format: "%.2f", assumed.contrast)):1, drawn \(drawn.color) at "
+            if let cell { return "\(key): \(cell)" }
+            return "\(key): judged \(assumed.color) at \(String(format: "%.2f", assumed.contrast)):1, drawn \(drawn.color) at "
                 + "\(String(format: "%.2f", drawn.contrast)):1 (target \(target))"
         }
+    }
+
+    /// How far, in levels of 255, a cell's drawn darkest or lightest may
+    /// stand from the judged cell's laid under its cover, in any channel,
+    /// on a picture drawn unsoftened: the rounding of a cover composited
+    /// in eight bits (`cellDisagreement(_:over:in:)`).
+    static let cellTolerance = 2
+
+    /// The most, in levels of 255, that taking a cover off may loosen the
+    /// check of what lies beyond a cell's extremes: its rounding divided by
+    /// what the cover lets through. A cell under covers that let through
+    /// less than 3/8 is not checked, so a heavy cover can't loosen the
+    /// check without limit; its mark is held by the pixel floor alone.
+    static let cellMarginCap = 8.0
+
+    /// How many of a mark's cells were checked, on a picture drawn
+    /// unsoftened, and where they were judged otherwise than drawn: nil
+    /// where every cell checked has, on one of the surfaces the mark was
+    /// judged on, the judged cell's darkest and
+    /// lightest: each is among the pixels drawn there, laid under that
+    /// surface's covers, and no pixel there is darker or lighter, the
+    /// covers taken off again. The judge's own grain (record 0071's
+    /// cells), so a hairline in a cell is held to be drawn where it was
+    /// judged, as the judge counts it, not by how many pixels it covers.
+    ///
+    /// - Only cells wholly inside the mark: the judge lays a mark's cover
+    ///   over every cell its words touch, and a cell that its words only
+    ///   touch can reach past the cover drawn, onto picture no word stands
+    ///   on.
+    /// - Darker and lighter with the covers off: a cover mixes in sRGB and
+    ///   can reorder two colours of a cell by luminance, as a wash can
+    ///   (record 0111), and the judge takes a cell's extremes before its
+    ///   cover, as the sampler read them. Taking a cover off divides its
+    ///   rounding by what it lets through, which the margin allows for.
+    /// - Each cell on any of the mark's surfaces: a rule's ring is judged
+    ///   on its cover and off it, and lies partly on each.
+    /// - Surfaces of a flat colour, a plate's, are not the picture's, and
+    ///   are left to the pixel floor.
+    /// - A cell under any cover too heavy to take off within
+    ///   `cellMarginCap` is left to the pixel floor.
+    ///
+    /// A mark may have no cell checked: one too small to hold a whole
+    /// cell, or on a plate, or under a heavy cover. Those are named in
+    /// `cellless`, and held by the pixel floor alone.
+    private static func cellDisagreement(
+        _ mark: LampSlideMark, over backdrop: LampPresentationBackdrop, in pixels: Pixels
+    ) -> (checked: Int, disagreement: String?) {
+        let side = pixels.width / backdrop.columns
+        guard side > 0, pixels.height / backdrop.rows == side else { return (0, "cells of \(side) pixels") }
+        func apart(_ a: LampPresentationColor, _ b: LampPresentationColor) -> Int {
+            Int((max(abs(a.red - b.red), abs(a.green - b.green), abs(a.blue - b.blue)) * 255).rounded())
+        }
+        // Unclamped, as a colour with its cover taken off may stand a
+        // little past black or white.
+        func shifted(_ c: LampPresentationColor, _ levels: Double) -> LampPresentationColor {
+            .init(red: c.red + levels / 255, green: c.green + levels / 255, blue: c.blue + levels / 255)
+        }
+        let inside = backdrop.cellIndices(under: [CGRect(
+            x: mark.rect.minX / Double(pixels.width), y: mark.rect.minY / Double(pixels.height),
+            width: mark.rect.width / Double(pixels.width), height: mark.rect.height / Double(pixels.height)
+        )]).filter { index in
+            let (row, column) = index.quotientAndRemainder(dividingBy: backdrop.columns)
+            return mark.rect.contains(CGRect(x: column * side, y: row * side, width: side, height: side))
+        }
+        // Each picture surface: its cells, and how a colour is laid under
+        // its covers and taken out from under them.
+        typealias Cover = (cells: Set<Int>, laid: (LampPresentationColor) -> LampPresentationColor,
+                           bare: (LampPresentationColor) -> LampPresentationColor, through: Double)
+        // A cell under a cover too heavy to take off may be drawn under it,
+        // so it is not checked against a lighter one either.
+        var heavy = Set<Int>()
+        let covers: [Cover] = mark.surfaces.compactMap { surface in
+            guard surface.ground == nil, let scrim = surface.scrim.flatMap(LampPresentationColor.init(hex:)) else { return nil }
+            let layers = surface.below.compactMap { layer in LampPresentationColor(hex: layer.color).map { ($0, layer.opacity) } }
+                + [(scrim, surface.opacity)]
+            let through = layers.reduce(1.0) { $0 * (1 - $1.1) }
+            guard through > 0, Double(cellTolerance + 1) / through <= cellMarginCap else {
+                heavy.formUnion(backdrop.cellIndices(under: surface.regions))
+                return nil
+            }
+            func off(_ c: LampPresentationColor, _ over: LampPresentationColor, _ opacity: Double) -> LampPresentationColor {
+                .init(
+                    red: (c.red - over.red * opacity) / (1 - opacity), green: (c.green - over.green * opacity) / (1 - opacity),
+                    blue: (c.blue - over.blue * opacity) / (1 - opacity)
+                )
+            }
+            return (
+                Set(backdrop.cellIndices(under: surface.regions)),
+                { color in layers.reduce(color) { $0.under($1.0, opacity: $1.1) } },
+                { color in layers.reversed().reduce(color) { off($0, $1.0, $1.1) } },
+                through
+            )
+        }
+        var worst: (levels: Int, note: String)?
+        var checked = 0
+        for index in inside.sorted() where !heavy.contains(index) && covers.contains(where: { $0.cells.contains(index) }) {
+            checked += 1
+            let (row, column) = index.quotientAndRemainder(dividingBy: backdrop.columns)
+            var drawn: [LampPresentationColor] = []
+            for y in (row * side)..<((row + 1) * side) {
+                for x in (column * side)..<((column + 1) * side) { drawn.append(pixels.color(x, y)) }
+            }
+            let judged = backdrop.cells[index]
+            // The cell's least disagreement over the surfaces it was judged on.
+            var least: (levels: Int, note: String)?
+            for cover in covers where cover.cells.contains(index) {
+                var levels = 0
+                var note = ""
+                for (name, extreme) in [("darkest", judged.darkest), ("lightest", judged.lightest)] {
+                    let expected = cover.laid(extreme)
+                    let nearest = drawn.min { apart($0, expected) < apart($1, expected) }!
+                    if apart(nearest, expected) > levels {
+                        levels = apart(nearest, expected)
+                        note = "cell \(index) \(name) judged #\(expected.hex), nearest drawn #\(nearest.hex)"
+                    }
+                }
+                // None beyond them, the covers off, by more than their
+                // rounding taken off with them.
+                let margin = Double(cellTolerance + 1) / cover.through
+                let floor = shifted(judged.darkest, -margin).luminance
+                let ceiling = shifted(judged.lightest, margin).luminance
+                if let beyond = drawn.first(where: { let l = cover.bare($0).luminance; return l < floor || l > ceiling }) {
+                    levels = max(levels, 255)
+                    note = "cell \(index) drawn #\(beyond.hex) beyond judged #\(judged.darkest.hex) to #\(judged.lightest.hex)"
+                }
+                if least.map({ levels < $0.levels }) ?? true { least = (levels, note) }
+            }
+            guard let least else { continue }
+            if worst.map({ least.levels > $0.levels }) ?? true { worst = least }
+        }
+        guard let worst, worst.levels > cellTolerance else { return (checked, nil) }
+        return (checked, worst.note + ", \(worst.levels) levels apart")
     }
 
     /// How far the drawn contrast may fall short of the judged before it is
@@ -607,20 +783,104 @@ struct LampSlideSurfaceAgreementTests {
         "engraved overlap plate-frame | accent b/cite [surface]",
     ]
 
+    /// The marks over a picture drawn unsoftened with no cell checked
+    /// (`cellDisagreement(_:over:in:)`), held by the pixel floor alone:
+    /// every mark over the engraving and the halves, whose white asks a
+    /// cover heavier than `cellMarginCap` lets a cell be checked under.
+    /// The busy blocks and the hairline have a cell checked under every
+    /// mark.
+    static let cellless: Set<String> = [
+        "engraved frame auto unsoftened | accent f/body",
+        "engraved frame auto unsoftened | accent f/cite",
+        "engraved frame auto unsoftened | credit -/credit",
+        "engraved frame auto unsoftened | highlight f/body",
+        "engraved frame auto unsoftened | words f/body",
+        "engraved frame auto unsoftened | words f/more",
+        "engraved frame auto unsoftened | words f/title",
+        "engraved frame auto wash 0.5 unsoftened | accent f/body",
+        "engraved frame auto wash 0.5 unsoftened | accent f/cite",
+        "engraved frame auto wash 0.5 unsoftened | credit -/credit",
+        "engraved frame auto wash 0.5 unsoftened | highlight f/body",
+        "engraved frame auto wash 0.5 unsoftened | words f/body",
+        "engraved frame auto wash 0.5 unsoftened | words f/more",
+        "engraved frame auto wash 0.5 unsoftened | words f/title",
+        "engraved frame plate.4 step 0 unsoftened | accent f/body",
+        "engraved frame plate.4 step 0 unsoftened | credit -/credit",
+        "engraved frame plate.4 step 0 unsoftened | highlight f/body",
+        "engraved frame plate.4 step 0 unsoftened | words f/body",
+        "engraved frame plate.4 step 0 unsoftened | words f/title",
+        "engraved frame shade rule unsoftened | accent f/body",
+        "engraved frame shade rule unsoftened | accent f/cite",
+        "engraved frame shade rule unsoftened | credit -/credit",
+        "engraved frame shade rule unsoftened | highlight f/body",
+        "engraved frame shade rule unsoftened | rule f/-",
+        "engraved frame shade rule unsoftened | words f/body",
+        "engraved frame shade rule unsoftened | words f/more",
+        "engraved frame shade rule unsoftened | words f/title",
+        "engraved title step 0 unsoftened | accent -/body",
+        "engraved title step 0 unsoftened | accent -/cite",
+        "engraved title step 0 unsoftened | credit -/credit",
+        "engraved title step 0 unsoftened | highlight -/body",
+        "engraved title step 0 unsoftened | words -/title",
+        "engraved titleAndBody unsoftened | accent -/body",
+        "engraved titleAndBody unsoftened | accent -/cite",
+        "engraved titleAndBody unsoftened | credit -/credit",
+        "engraved titleAndBody unsoftened | highlight -/body",
+        "engraved titleAndBody unsoftened | words -/body",
+        "engraved titleAndBody unsoftened | words -/more",
+        "engraved titleAndBody unsoftened | words -/title",
+        "half frame auto unsoftened | accent f/body",
+        "half frame auto unsoftened | accent f/cite",
+        "half frame auto unsoftened | highlight f/body",
+        "half frame auto unsoftened | words f/body",
+        "half frame auto unsoftened | words f/more",
+        "half frame auto unsoftened | words f/title",
+        "half frame auto wash 0.5 unsoftened | accent f/body",
+        "half frame auto wash 0.5 unsoftened | accent f/cite",
+        "half frame auto wash 0.5 unsoftened | highlight f/body",
+        "half frame auto wash 0.5 unsoftened | words f/body",
+        "half frame auto wash 0.5 unsoftened | words f/more",
+        "half frame auto wash 0.5 unsoftened | words f/title",
+        "half frame plate.4 step 0 unsoftened | accent f/body",
+        "half frame plate.4 step 0 unsoftened | highlight f/body",
+        "half frame plate.4 step 0 unsoftened | words f/body",
+        "half frame plate.4 step 0 unsoftened | words f/title",
+        "half frame shade rule unsoftened | accent f/body",
+        "half frame shade rule unsoftened | accent f/cite",
+        "half frame shade rule unsoftened | highlight f/body",
+        "half frame shade rule unsoftened | rule f/-",
+        "half frame shade rule unsoftened | words f/body",
+        "half frame shade rule unsoftened | words f/more",
+        "half frame shade rule unsoftened | words f/title",
+        "half title step 0 unsoftened | accent -/body",
+        "half title step 0 unsoftened | accent -/cite",
+        "half title step 0 unsoftened | highlight -/body",
+        "half title step 0 unsoftened | words -/title",
+        "half titleAndBody unsoftened | accent -/body",
+        "half titleAndBody unsoftened | accent -/cite",
+        "half titleAndBody unsoftened | highlight -/body",
+        "half titleAndBody unsoftened | words -/body",
+        "half titleAndBody unsoftened | words -/more",
+        "half titleAndBody unsoftened | words -/title",
+    ]
+
     @Test(arguments: cases)
     func whatIsDrawnUnderEachMarkIsWhatWasJudged(_ c: Case) throws {
         let slide = Self.slide(c)
         let url = c.picture == .none ? nil : try #require(Self.pictureURLs[c.picture])
         let theme = c.pale ? Self.paleTheme : Self.theme
         let (pixels, marks, frames) = try Self.render(
-            slide, picture: url, step: c.step, standard: c.standard, rightToLeft: c.rightToLeft, theme: theme
+            slide, picture: url, step: c.step, standard: c.standard, rightToLeft: c.rightToLeft, theme: theme,
+            unsoftened: c.unsoftened
         )
         let backdrop = url.flatMap {
             LampPresentationAssetImageCache.backdrop(
                 at: .still($0), aspectRatio: c.standard ? .standard : .widescreen,
                 look: .init(
                     focus: nil, tint: c.duotone ? .duotone : nil, theme: theme,
-                    wash: c.wash.map { .init(ground: LampPresentationColor(hex: theme.backgroundColor)!, amount: $0) }
+                    under: c.unsoftened
+                        ? .unsoftened
+                        : .softened(wash: c.wash.map { .init(ground: LampPresentationColor(hex: theme.backgroundColor)!, amount: $0) })
                 )
             )
         }
@@ -671,16 +931,30 @@ struct LampSlideSurfaceAgreementTests {
         // darker or lighter than judged, such as a neighbour's plate behind
         // light words, is a disagreement even where it happens to read.
         var found: [Disagreement] = []
+        var cellless: Set<String> = []
         for mark in shown {
             let drawn = try #require(Self.drawnUnder(mark, in: pixels), "\(c) | \(mark.key): nothing read under it")
             let low = mark.contrasts.min() ?? mark.contrast
             let high = mark.contrasts.max() ?? mark.contrast
             // A mark over a video is judged over every grey a frame could
             // show, so the still drawn reads better by design: only short
-            // is asked of it.
+            // is asked of it. Over a picture drawn unsoftened, the surface
+            // is held at the judge's grain, cell by cell, not by a ratio:
+            // a hairline in a hundredth of a cell is that cell's extreme
+            // to the judge, and too few pixels to move a share of them.
+            if c.unsoftened, !mark.moving, drawn.contrast >= low * (1 - Self.tolerance), let backdrop {
+                let cells = Self.cellDisagreement(mark, over: backdrop, in: pixels)
+                if cells.checked == 0 { cellless.insert("\(c) | \(mark.key)") }
+                if let cell = cells.disagreement {
+                    found.append(Disagreement(
+                        key: "\(c) | \(mark.key) [cell]", assumed: (high, ""), drawn: (drawn.contrast, ""), target: mark.target, cell: cell
+                    ))
+                }
+                continue
+            }
             let side: String? = if drawn.contrast < low * (1 - Self.tolerance) {
                 "short"
-            } else if !mark.moving, drawn.contrast > high * (1 + Self.surfaceTolerance) {
+            } else if !mark.moving, !c.unsoftened, drawn.contrast > high * (1 + Self.surfaceTolerance) {
                 "surface"
             } else {
                 nil
@@ -693,6 +967,11 @@ struct LampSlideSurfaceAgreementTests {
             ))
         }
         for disagreement in found { print("SURFACE-DISAGREEMENT \(disagreement)") }
+        // The marks no cell of which was checked are the ones named: a new
+        // one fails, and so does one named that now has a cell.
+        let named = Self.cellless.filter { $0.hasPrefix("\(c) | ") }
+        for key in cellless.subtracting(named).sorted() { print("SURFACE-CELLLESS \(key)") }
+        #expect(cellless == named, "\(c): no cell checked under \(cellless.subtracting(named).sorted()), cells under \(named.subtracting(cellless).sorted())")
         let keys = Set(found.map(\.key))
         for key in Self.known where key.hasPrefix("\(c) | ") {
             withKnownIssue("\(key) disagrees today") {
@@ -975,6 +1254,33 @@ struct LampSlideSurfaceAgreementTests {
         }
     }
 
+    /// A picture drawn unsoftened is never washed, though its block asks
+    /// for one: its reading keeps no samples to wash, and a cell's own two
+    /// washed can be reordered as its samples would not be (record 0111).
+    /// The look can't carry a wash then, the canvas draws none, and no
+    /// reading is offered for a tool to wash.
+    @Test func anUnsoftenedPictureIsNeverWashed() throws {
+        let url = try Self.picture(from: 0, 0) { context, rect in
+            context.setFillColor(CGColor(srgbRed: 0.6, green: 0.6, blue: 0.6, alpha: 1))
+            context.fill(rect)
+        }
+        defer { try? FileManager.default.removeItem(at: url) }
+        var slide = Self.loopSlide(nil)
+        slide.blocks[0].video = nil
+        slide.blocks[0].wash = 0.7
+        let deck = LampPresentationDeck(title: "D", theme: Self.theme, slides: [slide])
+        let canvas = LampPresentationSlideCanvas(slide: slide, style: .init(deck: deck), assetURL: { $0.isBackground ? url : nil })
+        #expect(canvas.backdropLook.wash != nil && canvas.washReading() != nil)
+        let unsoftened = canvas.unsoftened()
+        #expect(unsoftened.backdropLook.under == .unsoftened)
+        #expect(unsoftened.backdropLook.wash == nil)
+        #expect(unsoftened.washReading() == nil)
+        // Far from the words, the picture as it is, not washed.
+        let drawn = try Self.render(slide, picture: url, unsoftened: true)
+        let corner = drawn.pixels.color(20, 20)
+        #expect(abs(corner.red - 0.6) <= 2 / 255 && abs(corner.blue - 0.6) <= 2 / 255, "#\(corner.hex)")
+    }
+
     /// A loop from a file plays washed, so its greys are judged washed; a
     /// clip streamed over the picture plays unwashed over the washed
     /// poster, so its greys are judged as they are (record 0111).
@@ -1232,6 +1538,38 @@ struct LampSlideSurfaceAgreementTests {
             max(abs(washed.darkest.luminance - read.darkest.luminance), abs(washed.lightest.luminance - read.lightest.luminance))
         }
         #expect((apart.max() ?? 0) < 0.02, "\(apart.max() ?? 0) apart in \(apart.filter { $0 >= 0.02 }.count) cells")
+    }
+
+    /// Read unsoftened, a cell is its hundred samples' darkest and
+    /// lightest, one a design unit: a single black pixel on white is its
+    /// cell's darkest wherever in the cell it stands, and no other cell's,
+    /// at either shape. Read softened, it is spread into a grey.
+    @Test func anUnsoftenedReadingTakesEachCellsExtremesOverItsHundred() throws {
+        let black = LampPresentationColor(red: 0, green: 0, blue: 0)
+        let white = LampPresentationColor(red: 1, green: 1, blue: 1)
+        let dots: [(x: Int, y: Int, ratio: LampPresentationAspectRatio)] = [
+            (10, 20, .widescreen), (19, 29, .widescreen), (1_595, 3, .widescreen), (803, 456, .widescreen), (803, 456, .standard),
+        ]
+        for dot in dots {
+            let url = try Self.picture(from: 1_600, 900) { context, _ in
+                context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+                // Core Graphics counts up from the foot.
+                context.fill(CGRect(x: dot.x, y: 899 - dot.y, width: 1, height: 1))
+            }
+            defer { try? FileManager.default.removeItem(at: url) }
+            // The standard shape shows the middle 1,200 of the 1,600.
+            let columns = dot.ratio == .widescreen ? 160 : 120
+            let x = dot.ratio == .widescreen ? dot.x : dot.x - 200
+            let cell = (dot.y / 10) * columns + x / 10
+            let unsoftened = try #require(LampPresentationBackdropSampler.backdrop(at: url, aspectRatio: dot.ratio, softened: false))
+            #expect(unsoftened.columns == columns && unsoftened.rows == 90)
+            #expect(unsoftened.cells[cell].darkest == black, "\(dot): #\(unsoftened.cells[cell].darkest.hex)")
+            #expect(unsoftened.cells[cell].lightest == white, "\(dot)")
+            let others = unsoftened.cells.indices.filter { $0 != cell && unsoftened.cells[$0].darkest != white }
+            #expect(others.isEmpty, "\(dot): \(others.prefix(4))")
+            let softened = try #require(LampPresentationBackdropSampler.backdrop(at: url, aspectRatio: dot.ratio))
+            #expect(softened.cells[cell].darkest.luminance > 0.2, "\(dot): #\(softened.cells[cell].darkest.hex)")
+        }
     }
 
     /// A range measured from a file of another size is not trusted: the

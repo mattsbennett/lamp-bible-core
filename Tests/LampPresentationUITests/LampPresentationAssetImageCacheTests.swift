@@ -55,6 +55,45 @@ struct LampPresentationAssetImageCacheTests {
         return (Int(bytes[offset]), Int(bytes[offset + 1]), Int(bytes[offset + 2]))
     }
 
+    /// One file read softened and unsoftened is read twice, and each
+    /// reading kept apart: an engraving's black lines on white read
+    /// softened are a grey, and unsoftened black and white. Asked in either
+    /// order, so a key that left the softening out would serve the first
+    /// reading to the second.
+    @Test func softenedAndUnsoftenedReadingsOfOneFileAreKeptApart() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("lamp-soften-cache-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let context = try #require(CGContext(
+            data: nil, width: 1_600, height: 900, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 1_600, height: 900))
+        context.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
+        for y in stride(from: 0, to: 900, by: 3) { context.fill(CGRect(x: 0, y: y, width: 1_600, height: 1)) }
+        let data = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, try #require(context.makeImage()), nil)
+        #expect(CGImageDestinationFinalize(destination))
+        let theme = LampPresentationTheme.builtIn[0]
+        for (index, order) in [[true, false], [false, true]].enumerated() {
+            let file = folder.appendingPathComponent("engraving-\(index).png")
+            try (data as Data).write(to: file)
+            var readings: [LampPresentationBackdrop] = []
+            for softened in order {
+                let look = LampPresentationAssetImageCache.BackdropLook(theme: theme, under: softened ? .softened(wash: nil) : .unsoftened)
+                let cached = try #require(LampPresentationAssetImageCache.backdrop(at: .still(file), aspectRatio: .widescreen, look: look))
+                let fresh = try #require(LampPresentationBackdropSampler.backdrop(
+                    at: file, aspectRatio: .widescreen, theme: theme, softened: softened
+                ))
+                #expect(cached == fresh, "read \(order), softened \(softened)")
+                readings.append(cached)
+            }
+            #expect(readings[0] != readings[1], "read \(order)")
+        }
+    }
+
     @Test func aReplacementKeepingItsDateIsDrawnAsTheNewPicture() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("lamp-image-cache-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
