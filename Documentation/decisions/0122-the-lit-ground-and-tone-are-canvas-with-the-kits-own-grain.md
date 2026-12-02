@@ -61,7 +61,12 @@ theme's tokens, with grain from its own seeded sequence.**
   on the slide, such as the lit ground's, and under the page's structure.
   So wherever the picture is clear or faded out, inside the fade too, and
   at an alpha of 0 everywhere, the destination keeps what it had, to the
-  pixel. A coloured picture toned in a grey theme comes out grey.
+  pixel. Without `into`, the toned layer itself is returned, taking the
+  alpha too. The picture may be an address, an image element, which `tone`
+  waits on until it is decoded, or a canvas or other source ready to draw.
+  A coloured picture toned by duotone in a grey theme comes out
+  grey; `wash` keeps the picture's own colour, mixed toward the ground, by
+  design.
 - **`frame(name, rect, options)`** places a frame of Lamp's words at a rect
   given as fractions of the slide, its border box that rect and its padding
   in design units, with its align, anchor, size, scale, ink, rule and takes.
@@ -89,8 +94,13 @@ fade too. And a picture drawn `into: true` was put first in the slide,
 under a lit ground drawn before it, which hid it; it now goes just over the
 kit's canvases (`aPictureOnACanvasOfItsOwnLiesOverTheGround`).
 
-`tone` was found short in both rounds, a new way each time, in the same
-class: what it drew onto that wasn't the picture's. Both fixes were judged
+Its third round found two more in `tone`: an image element whose `src`
+had just been set was drawn before it had a size, so the page got a blank
+canvas (`anImageJustGivenItsSourceIsTonedOnceDecoded`); and the layer
+returned without `into` ignored its alpha (`aLayerToneReturnsTakesItsAlpha`).
+
+`tone` was found short in the first two rounds, a new way each time, in the
+same class: what it drew onto that wasn't the picture's. Both fixes were judged
 mechanical, a layer and an order the record already meant, so they weren't
 sent back to the planner.
 

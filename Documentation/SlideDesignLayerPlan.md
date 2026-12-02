@@ -283,10 +283,14 @@ shrink (record 0100).
        within what the template drew for it (G2: a card, a table cell, a
        step's column, read by its `data-lamp-surface` mark, and a timeline's
        dot under its date and words), none overflows, and none needs a
-       cover at no wash. A second test confirms by pixel edges, in Vespers,
-       that each mark is where it is painted, so a card moved off its
-       frames fails. Section, statement, number, word study and quote draw
-       no surface under their frames.
+       cover at no wash; a card moved off its frames fails. That a mark is
+       where its paint is is confirmed by pixel edges only for a sample:
+       one drawing each of cards, table, steps and timeline at their
+       defaults, in Vespers, widescreen, on a flat ground without grain
+       (each card's sides, the table's head band and a banded row's outer
+       sides, each step's hairline, each dot's middle; 0124 lists them).
+       Section, statement, number, word study and quote draw no surface
+       under their frames.
      - That "no cover" is on the softened path: each still is laid in as an
        ordinary background block, blurred slightly before it is judged.
      - The shade rule needed no tuning. One template rule did: under the

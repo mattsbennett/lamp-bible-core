@@ -70,11 +70,20 @@ at each count's least and most and each toggle turned the other way.**
   each frame's words inside what it stands on, to half a unit: a card's
   head and body inside the card, a cell's words inside the cell, a step's
   words inside its column; and a timeline's date and words centred on
-  their dot, to two units. A second test confirms in Vespers, on a flat
-  ground without grain, that each mark is where it is painted: three
-  pixels inside a card's or a band's edge is its surface and three outside
-  the ground, a step's hairline lies at its column's top, and a dot's
-  middle is the accent. A card moved off its frames fails. Section,
+  their dot, to two units. So the matrix holds words against the marks;
+  that a mark is where its paint is, it checks only for a sample, in a
+  second test, `theMarkedSurfacesAreWhereTheyAreDrawn`: one drawing each of
+  cards (rule off), table, steps and timeline at their defaults, in Vespers,
+  widescreen, on a flat ground without grain. There, three pixels inside
+  and outside the middle of each of the three cards' four sides are the
+  surface and the ground; the table's three head cells' tops, its first
+  head cell's left side and last one's right, and the banded row's first
+  cell's left side and last one's right (not its middle cell) are the band
+  or the surface against the ground; each of the three steps' columns has
+  its hairline at its top; and each of the four dots' middles is the
+  accent. Other themes, the standard shape, other counts and the lit ground
+  aren't checked by pixel. A card moved off its frames fails the matrix.
+  Section,
   statement, number, word study and quote draw no surface under their
   frames, and steps down the slide none either; their words lie on the
   ground, which the judge reads.
