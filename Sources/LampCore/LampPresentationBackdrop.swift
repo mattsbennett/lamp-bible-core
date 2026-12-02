@@ -545,14 +545,36 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
     /// This reading with `samples` kept, and each cell given its own as its
     /// tones (`Cell.tones`), where there are nine a cell: so a cover is
     /// judged over the tones it covers, not over corners that may lie far
-    /// outside them (record 0131; Codex, round 4 on item 8).
+    /// outside them (record 0131; Codex, round 4 on item 8). Each cell's
+    /// corners are widened to bound its tones as well: the search passes a
+    /// covered cell on its corners alone, which holds only while they bound
+    /// every tone, and a cell made from its two extremes has corners of
+    /// those two only (Codex, round 5 on item 8).
     public func keeping(_ samples: Samples) -> Self {
         var kept = self
         kept.samples = samples
         let size = samples.perCell * 3
         guard samples.perCell == Cell.toneCount, samples.rgb.count == cells.count * size else { return kept }
         for index in kept.cells.indices {
-            kept.cells[index].tones = Cell.tones(samples.rgb, at: index * size)
+            let start = index * size
+            kept.cells[index].tones = Cell.tones(samples.rgb, at: start)
+            var low = [UInt8](repeating: 255, count: 3), high = [UInt8](repeating: 0, count: 3)
+            for tone in 0..<samples.perCell {
+                for channel in 0..<3 {
+                    let byte = samples.rgb[start + tone * 3 + channel]
+                    low[channel] = min(low[channel], byte)
+                    high[channel] = max(high[channel], byte)
+                }
+            }
+            let floor = kept.cells[index].floor, ceiling = kept.cells[index].ceiling
+            kept.cells[index].floor = .init(
+                red: min(floor.red, Double(low[0]) / 255), green: min(floor.green, Double(low[1]) / 255),
+                blue: min(floor.blue, Double(low[2]) / 255)
+            )
+            kept.cells[index].ceiling = .init(
+                red: max(ceiling.red, Double(high[0]) / 255), green: max(ceiling.green, Double(high[1]) / 255),
+                blue: max(ceiling.blue, Double(high[2]) / 255)
+            )
         }
         return kept
     }

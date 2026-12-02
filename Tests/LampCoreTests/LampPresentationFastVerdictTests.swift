@@ -39,10 +39,17 @@ struct LampPresentationFastVerdictTests {
                 .init(red: Double(pick(tones.map { $0[0] })) / 255, green: Double(pick(tones.map { $0[1] })) / 255,
                       blue: Double(pick(tones.map { $0[2] })) / 255)
             }
-            cells.append(.init(
-                darkest: byLuminance.first!, lightest: byLuminance.last!,
-                floor: corner { $0.min()! }, ceiling: corner { $0.max()! }
-            ))
+            // Half made as a sampler makes them, corners and all; half from
+            // their two extremes alone, whose corners bound only those two
+            // until the tones are kept (Codex, round 5 on item 8).
+            if random.next() % 2 == 0 {
+                cells.append(.init(
+                    darkest: byLuminance.first!, lightest: byLuminance.last!,
+                    floor: corner { $0.min()! }, ceiling: corner { $0.max()! }
+                ))
+            } else {
+                cells.append(.init(darkest: byLuminance.first!, lightest: byLuminance.last!))
+            }
         }
         return LampPresentationBackdrop(columns: count, rows: 1, cells: cells).keeping(.init(perCell: 9, rgb: rgb))
     }
@@ -95,5 +102,23 @@ struct LampPresentationFastVerdictTests {
         // Both verdicts, and cells the corners pass, are among the cases.
         #expect(passed > checked / 10 && passed < checked * 9 / 10, "\(passed) of \(checked) passed")
         #expect(shortcut > 1_000, "\(shortcut) cells passed on their corners")
+    }
+
+    /// Codex's cell: made from its two extremes, `#606060` and `#60C040`,
+    /// with `#8000FF` among its tones. Under a 34% green cover the purple
+    /// gives black 3.30:1; the corners of the two extremes alone gave 5.61.
+    @Test func aCellsCornersBoundTheTonesItIsGiven() {
+        let grey = LampPresentationColor(red: 0x60 / 255, green: 0x60 / 255, blue: 0x60 / 255)
+        let green = LampPresentationColor(red: 0x60 / 255, green: 0xC0 / 255, blue: 0x40 / 255)
+        let tones: [[UInt8]] = [[0x60, 0x60, 0x60], [0x80, 0x00, 0xFF], [0x60, 0xC0, 0x40]]
+        let rgb = (0..<9).flatMap { tones[$0 % 3] }
+        let picture = LampPresentationBackdrop(
+            columns: 1, rows: 1, cells: [.init(darkest: grey, lightest: green)]
+        ).keeping(.init(perCell: 9, rgb: rgb))
+        let ink = LampPresentationColor(red: 0, green: 0, blue: 0)
+        let scrim = LampPresentationColor(red: 0, green: 1, blue: 0)
+        let judged = LampPresentationBackdrop.contrast(of: ink, over: picture.cells, scrim: scrim, opacity: 0.34)
+        #expect(judged < 4.5, "judged \(judged)")
+        #expect(!LampPresentationBackdrop.reads(ink, over: picture.cells, scrim: scrim, opacity: 0.34, target: 4.5))
     }
 }
