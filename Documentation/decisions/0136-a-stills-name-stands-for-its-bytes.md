@@ -40,6 +40,9 @@ picture.**
 - **One path, one cancellation check:** the publisher stages the still,
   checks for cancellation, then renames it in. A write cancelled before then
   places nothing.
+- **Off the main actor for Studio.** Studio's drawing stays on the main
+  actor, as WebKit does, and its still is encoded, hashed and written off
+  it, the cancellation passed on (Codex, on this ruling's commit).
 
 ## What a replace costs sync
 
