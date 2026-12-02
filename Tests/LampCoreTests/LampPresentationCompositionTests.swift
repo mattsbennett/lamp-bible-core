@@ -409,6 +409,38 @@ struct LampPresentationCompositionTests {
         #expect(state.shownSlide == slide && state.shownRevealStep == 0)
     }
 
+    /// A shipped remote reads the state of a slide that draws a design
+    /// (the slide design layer plan's item 8), the design's key unknown to it.
+    @Test func aShippedRemoteReadsTheStateOfASlideWithADesign() throws {
+        var slide = Self.composed([.init(kind: .body, text: "Words", frame: "f")], frames: [Self.frame("f")])
+        slide.design = LampPresentationSlideDesignTests.design
+        let sent = LampPresentationRemoteState.sent(slide, at: 0)
+        let state = LampPresentationRemoteState(
+            deckID: "d", deckTitle: "D", aspectRatio: .widescreen, theme: .lampDark, currentSlideIndex: 0,
+            slideCount: 1, slideReferences: [], currentSlide: sent.slide, nextSlide: sent.slide, elapsedSeconds: 0,
+            isBlackout: false, canGoPrevious: false, canGoNext: false,
+            currentRevealStep: sent.step, composedSlide: sent.composed, composedRevealStep: sent.composedStep,
+            isClipPaused: false
+        )
+        let shipped = try JSONDecoder().decode(ShippedRemoteState.self, from: JSONEncoder().encode(state))
+        #expect(shipped.currentSlide?.blocks.map(\.text) == ["Words"])
+        #expect(shipped.nextSlide != nil)
+    }
+
+    /// A design (the slide design layer plan's item 8) is a key a shipped
+    /// phone doesn't know: it still opens the slide.
+    @Test func aPhoneThatKnowsNoDesignStillOpensTheSlide() throws {
+        var slide = Self.composed([
+            .init(kind: .title, text: "Grace", frame: "top"),
+            .init(kind: .image, assetPath: "Assets/b.jpg", altText: "B", placement: .background),
+        ], frames: [Self.frame("top")])
+        slide.design = LampPresentationSlideDesignTests.design
+        let data = try JSONEncoder().encode(slide)
+        let shipped = try JSONDecoder().decode(ShippedSlide.self, from: data)
+        #expect(shipped.blocks.map(\.kind) == [.title, .image])
+        #expect(try JSONDecoder().decode(LampPresentationSlide.self, from: data) == slide)
+    }
+
     @Test func aMissingPictureTheCompositionLeavesOutIsSaidToBeLeftOut() {
         let slide = Self.composed([
             .init(kind: .image, assetPath: "Assets/side.jpg", altText: "Side"),

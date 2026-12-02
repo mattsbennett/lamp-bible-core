@@ -313,6 +313,18 @@ struct LampPresentationSlideThemeTests {
         var emphasis: [LampPresentationEmphasis]?
     }
 
+    /// A slide's design (the slide design layer plan's item 8) is a key a
+    /// shipped phone doesn't know: it opens the deck, and every slide.
+    @Test func aPhoneThatKnowsNoDesignStillOpensTheDeck() throws {
+        var deck = Self.everyKey
+        deck.slides[0].design = LampPresentationSlideDesignTests.design
+        let data = try JSONEncoder().encode(deck)
+        #expect(String(decoding: data, as: UTF8.self).contains(#""design""#))
+        let shipped = try JSONDecoder().decode(ShippedDeck.self, from: data)
+        #expect(shipped.slides.count == deck.slides.count)
+        #expect(shipped.slides[0].blocks.map(\.text) == deck.slides[0].blocks.map(\.text))
+    }
+
     @Test func aPhoneThatKnowsNoSlideThemeOrTypeStillOpensTheDeckOnTheSlidesGround() throws {
         let data = try JSONEncoder().encode(Self.everyKey)
         let shipped = try JSONDecoder().decode(ShippedDeck.self, from: data)

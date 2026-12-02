@@ -1,0 +1,172 @@
+import Foundation
+
+/// A design a page drew for a slide (records 0114 and 0115): the page and
+/// the settings it was drawn with, the still it drew, and what drew it.
+///
+/// Read leniently, as a frame is: an unknown key is ignored, and lost when
+/// Lamp next writes the deck; a field of the wrong type, or a path that
+/// isn't a safe asset path (`LampPresentationDeckValidator.isSafeAssetPath`),
+/// reads as absent and is remembered in `unreadable`, for the validators to
+/// warn of. A slide whose `design` isn't an object reads as having none
+/// (`LampPresentationLenient`).
+public struct LampPresentationSlideDesign: Codable, Equatable, Sendable {
+    /// The page that drew it, an asset path in the writing's workspace:
+    /// recorded, so a later drawing can find it, and never read by core.
+    public var page: String?
+    /// What the page was given, by name.
+    public var settings: [String: Setting]?
+    /// The still the page drew, an asset path; see `drawnStill`.
+    public var still: String?
+    /// What drew the still, and the frames it drew.
+    public var drawn: Drawn?
+    /// Of the fields, those given as something Lamp can't read, by their
+    /// path inside the design (`page`, `settings`, `settings.<name>`,
+    /// `still`, `drawn`, `drawn.with`, `drawn.frames`): read as absent, and
+    /// kept only so the validators can say so. Never written back.
+    public var unreadable: Set<String> = []
+
+    /// One setting's value: true or false, a number, or text.
+    public enum Setting: Codable, Equatable, Sendable {
+        case bool(Bool)
+        case number(Double)
+        case text(String)
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            // A true or false first: JSON would hand it to a Double as one.
+            if let value = try? container.decode(Bool.self) {
+                self = .bool(value)
+            } else if let value = try? container.decode(Double.self) {
+                guard value.isFinite else { throw Self.unreadable(decoder) }
+                self = .number(value)
+            } else if let value = try? container.decode(String.self) {
+                guard value.count <= LampPresentationSlideDesign.longestText else { throw Self.unreadable(decoder) }
+                self = .text(value)
+            } else {
+                throw Self.unreadable(decoder)
+            }
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var container = encoder.singleValueContainer()
+            switch self {
+            case .bool(let value): try container.encode(value)
+            case .number(let value): try container.encode(value)
+            case .text(let value): try container.encode(value)
+            }
+        }
+
+        private static func unreadable(_ decoder: Decoder) -> DecodingError {
+            .dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Not a setting Lamp reads."))
+        }
+    }
+
+    /// The longest text a setting may hold, as a page may be given it.
+    public static let longestText = 200
+
+    /// What drew the still, and the frames it drew.
+    public struct Drawn: Codable, Equatable, Sendable {
+        /// The fingerprint of what drew the still: opaque to core.
+        public var with: String?
+        /// The frames as the page gave them, kept so a later drawing can
+        /// tell the page's geometry from the author's edits to the slide's
+        /// own composition.
+        public var frames: [LampPresentationFrame]?
+
+        public init(with: String? = nil, frames: [LampPresentationFrame]? = nil) {
+            self.with = with
+            self.frames = frames
+        }
+    }
+
+    public init(page: String? = nil, settings: [String: Setting]? = nil, still: String? = nil, drawn: Drawn? = nil) {
+        self.page = page
+        self.settings = settings
+        self.still = still
+        self.drawn = drawn
+    }
+
+    /// The still, where it is drawn: given, and a safe asset path. Without
+    /// one the slide is drawn as if it had no design.
+    public var drawnStill: String? {
+        still.flatMap { LampPresentationDeckValidator.isSafeAssetPath($0) ? $0 : nil }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case page, settings, still, drawn
+    }
+
+    private enum DrawnKeys: String, CodingKey {
+        case with, frames
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        var unreadable = Set<String>()
+        func path(_ key: CodingKeys) -> String? {
+            let value = (try? container.decodeIfPresent(String.self, forKey: key)) ?? nil
+            guard let value, LampPresentationDeckValidator.isSafeAssetPath(value) else {
+                if container.lampGiven(key) { unreadable.insert(key.stringValue) }
+                return nil
+            }
+            return value
+        }
+        page = path(.page)
+        still = path(.still)
+        if container.lampGiven(.settings) {
+            if let given = try? container.nestedContainer(keyedBy: LampPresentationAnyKey.self, forKey: .settings) {
+                var read: [String: Setting] = [:]
+                for key in given.allKeys {
+                    if let value = try? given.decode(Setting.self, forKey: key) {
+                        read[key.stringValue] = value
+                    } else {
+                        unreadable.insert("settings.\(key.stringValue)")
+                    }
+                }
+                settings = read
+            } else {
+                unreadable.insert("settings")
+            }
+        }
+        if container.lampGiven(.drawn) {
+            if let given = try? container.nestedContainer(keyedBy: DrawnKeys.self, forKey: .drawn) {
+                var drawn = Drawn()
+                drawn.with = (try? given.decodeIfPresent(String.self, forKey: .with)) ?? nil
+                if drawn.with == nil, given.lampGiven(.with) { unreadable.insert("drawn.with") }
+                if given.lampGiven(.frames) {
+                    // Read as a composition's frames are: one that isn't an
+                    // object takes its place, so paths count as the file does.
+                    if var list = try? given.nestedUnkeyedContainer(forKey: .frames) {
+                        drawn.frames = LampPresentationComposition.frames(in: &list)
+                    } else {
+                        unreadable.insert("drawn.frames")
+                    }
+                }
+                self.drawn = drawn
+            } else {
+                unreadable.insert("drawn")
+            }
+        }
+        self.unreadable = unreadable
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(page, forKey: .page)
+        try container.encodeIfPresent(settings, forKey: .settings)
+        try container.encodeIfPresent(still, forKey: .still)
+        if let drawn {
+            var nested = container.nestedContainer(keyedBy: DrawnKeys.self, forKey: .drawn)
+            try nested.encodeIfPresent(drawn.with, forKey: .with)
+            try nested.encodeIfPresent(drawn.frames, forKey: .frames)
+        }
+    }
+}
+
+/// Any key an object gives, for an object whose keys are names it chose.
+struct LampPresentationAnyKey: CodingKey {
+    var stringValue: String
+    var intValue: Int? { nil }
+    init(stringValue: String) { self.stringValue = stringValue }
+    init?(intValue: Int) { nil }
+}

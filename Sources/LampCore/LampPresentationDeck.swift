@@ -275,6 +275,10 @@ public struct LampPresentationSlide: Codable, Equatable, Identifiable, Sendable 
     /// `LampPresentationComparisonMode`. Absent, or not a mode Lamp knows,
     /// means `first`, the first a plain reference (record 0105).
     @LampPresentationLenient public var compare: LampPresentationComparisonMode?
+    /// A design a page drew for this slide: its still, and the page and
+    /// settings that drew it; see `LampPresentationSlideDesign`. Absent, or
+    /// not an object, means none.
+    @LampPresentationLenient public var design: LampPresentationSlideDesign?
 
     public init(
         id: String = UUID().uuidString.lowercased(),
@@ -289,7 +293,8 @@ public struct LampPresentationSlide: Codable, Equatable, Identifiable, Sendable 
         variant: LampPresentationSlideVariant? = nil,
         composition: LampPresentationComposition? = nil,
         theme: LampPresentationSlideTheme? = nil,
-        compare: LampPresentationComparisonMode? = nil
+        compare: LampPresentationComparisonMode? = nil,
+        design: LampPresentationSlideDesign? = nil
     ) {
         self.id = id
         self.layout = layout
@@ -302,6 +307,7 @@ public struct LampPresentationSlide: Codable, Equatable, Identifiable, Sendable 
         self.composition = composition
         self.theme = theme
         self.compare = compare
+        self.design = design
         self.speakerNotes = speakerNotes
         self.isHidden = isHidden
     }

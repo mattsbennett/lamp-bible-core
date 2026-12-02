@@ -24,21 +24,27 @@ public struct LampPresentationComposition: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let container = try? decoder.container(keyedBy: CodingKeys.self)
-        let list = try? container?.nestedUnkeyedContainer(forKey: .frames)
+        if var list = try? container?.nestedUnkeyedContainer(forKey: .frames) {
+            frames = Self.frames(in: &list)
+        } else {
+            frames = []
+        }
+    }
+
+    /// The frames in `list`, each read leniently. One frame that is not an
+    /// object still takes its place, so the validator's paths count as the
+    /// file does.
+    static func frames(in list: inout UnkeyedDecodingContainer) -> [LampPresentationFrame] {
         var frames: [LampPresentationFrame] = []
-        if var list {
-            while !list.isAtEnd {
-                // One frame that is not an object still takes its place, so
-                // the validator's paths count as the file does.
-                if let frame = try? list.decode(LampPresentationFrame.self) {
-                    frames.append(frame)
-                } else {
-                    _ = try? list.decode(LampPresentationIgnoredValue.self)
-                    frames.append(LampPresentationFrame())
-                }
+        while !list.isAtEnd {
+            if let frame = try? list.decode(LampPresentationFrame.self) {
+                frames.append(frame)
+            } else {
+                _ = try? list.decode(LampPresentationIgnoredValue.self)
+                frames.append(LampPresentationFrame())
             }
         }
-        self.frames = frames
+        return frames
     }
 
     public func encode(to encoder: Encoder) throws {
