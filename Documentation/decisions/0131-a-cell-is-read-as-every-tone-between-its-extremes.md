@@ -42,10 +42,18 @@ cell is counted at 1:1. Otherwise its nearer extreme decides, as before.**
   and `leastScrim` still finds the least cover that does.
 - **Covered, over its tones where they are kept.** A softened reading
   keeps nine samples a cell, and each cell has them as its tones
-  (`Cell.tones`, a slice of the reading's bytes, none copied), with what
-  lies over them, a wash or a plate (`Cell.laid`). Under a cover the range
-  is taken over those tones covered: exact for the reading, as a wash's
-  extremes are chosen again from its samples (0111).
+  (`Cell.tones`, held in the cell), with what lies over them, a wash or a
+  plate (`Cell.laid`, two places in the cell; a third layer, which nothing
+  lays, leaves the corners). Under a cover the range is taken over those
+  tones covered: exact for the reading, as a wash's extremes are chosen
+  again from its samples (0111).
+- **Read fast where the corners already read.** The search asks only
+  whether words reach a target (`reads`), a dozen times a block. A covered
+  cell with its tones is read first between its corners, two luminances,
+  and over its nine only where the corners fall short: the corners bound
+  the tones, so a pass on them is a pass on the nine, and the verdict is
+  the judge's own, `contrast(of:over:scrim:opacity:)` at the target, by
+  construction (`LampPresentationFastVerdictTests`).
 - **Else between its corners.** A cell also keeps its corners: the least
   of each channel within it and the most (`Cell.floor`, `Cell.ceiling`). A
   cover or a wash mixes each channel toward its colour alike, and
@@ -98,10 +106,10 @@ re-count is unchanged to the line. In the agreement test the busy
 picture's softened frames are covered at 0.18 again, as before the
 corners, and judged within 0.02 of it; its unsoftened frames keep the
 corners' 0.61. The two disagreements the corners added are gone, 21 known
-again. The cost is the time: the golden deck's Least solve, optimised on
-this Mac at a load of about 5, takes 0.876 s on its slowest slide and
-0.386 s at its median, where it took 0.291 s and 0.094 s judged between
-corners, since a covered cell now reads nine luminances where it read two.
+again. The golden deck's Least solve, optimised on this Mac from a quiet
+start, back to back with the third round's build, takes 0.247 s and
+0.250 s on its slowest slide and 0.090 s at its median, where the third
+round took 0.278 s and 0.289 s, and 0.093 s and 0.091 s.
 
 ## Wrong first
 
@@ -123,6 +131,13 @@ softened path is judged over its nine tones again, exactly, and the
 corners kept for the unsoftened one. And a layer laid at nothing was taken
 as a cover, the cell read between its corners where nothing was laid:
 black over that cell read 1:1 with an empty plate and 4.52:1 with none.
+Reading the nine tones then made the Least solve three to four times as
+slow, 0.876 s on the slowest slide and 0.386 s at the median. Most of it
+wasn't the tones: a cell held them as a slice of the reading's bytes, and
+its layers as an array, so every copy of a cell, and the search copies
+them a dozen times a block, counted references, and each washed cell
+allocated. Held in the cell, and read only where the corners fall short,
+it is as fast as the third round.
 
 ## Rejected
 

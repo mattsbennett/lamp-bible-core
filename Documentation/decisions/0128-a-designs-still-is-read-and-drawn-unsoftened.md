@@ -51,7 +51,7 @@ touches.**
 - **The judge doesn't change**, and is stricter: grain and hairlines now
   count, as a cell's extreme wherever they fall in it.
 - **A softened reading keeps each cell's tones.** Its nine samples a cell
-  are each cell's tones too, a slice of the reading's own bytes, so a
+  are each cell's tones too, held in the cell, so a
   cover is judged over them covered, exactly (0131). An unsoftened reading
   keeps none, and is judged between each cell's corners under a cover.
 - **Every picture is read and drawn on the slide's ground.** The sampler

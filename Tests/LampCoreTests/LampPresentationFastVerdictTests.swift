@@ -1,0 +1,99 @@
+import Foundation
+import Testing
+@testable import LampCore
+
+/// The search's pass or fail (`LampPresentationBackdrop.reads`) reads a
+/// covered cell's tones only where its covered corners fall short, and is
+/// the judge's own verdict, `contrast(of:over:scrim:opacity:) >= target`,
+/// by construction (Codex, round 4 on item 8). Over random cells with their
+/// tones kept, as read, washed and laid under a plate, random covers, inks
+/// and targets, seeded: the two agree every time.
+struct LampPresentationFastVerdictTests {
+    /// SplitMix64: the same cases every run.
+    struct Seeded {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+        mutating func unit() -> Double { Double(next() >> 11) / Double(1 << 53) }
+        mutating func byte() -> UInt8 { UInt8(truncatingIfNeeded: next() >> 56) }
+        mutating func color() -> LampPresentationColor { .init(red: unit(), green: unit(), blue: unit()) }
+    }
+
+    /// `count` cells of nine tones each, each tone one of three colours
+    /// chosen for its cell, kept as a reading keeps them.
+    static func reading(_ count: Int, _ random: inout Seeded) -> LampPresentationBackdrop {
+        var rgb: [UInt8] = []
+        var cells: [LampPresentationBackdrop.Cell] = []
+        for _ in 0..<count {
+            let palette = (0..<3).map { _ in [random.byte(), random.byte(), random.byte()] }
+            let tones = (0..<9).map { _ in palette[Int(random.next() % 3)] }
+            rgb += tones.flatMap { $0 }
+            let colors = tones.map { LampPresentationColor(red: Double($0[0]) / 255, green: Double($0[1]) / 255, blue: Double($0[2]) / 255) }
+            let byLuminance = colors.sorted { $0.luminance < $1.luminance }
+            func corner(_ pick: ([UInt8]) -> UInt8) -> LampPresentationColor {
+                .init(red: Double(pick(tones.map { $0[0] })) / 255, green: Double(pick(tones.map { $0[1] })) / 255,
+                      blue: Double(pick(tones.map { $0[2] })) / 255)
+            }
+            cells.append(.init(
+                darkest: byLuminance.first!, lightest: byLuminance.last!,
+                floor: corner { $0.min()! }, ceiling: corner { $0.max()! }
+            ))
+        }
+        return LampPresentationBackdrop(columns: count, rows: 1, cells: cells).keeping(.init(perCell: 9, rgb: rgb))
+    }
+
+    @Test(arguments: [1, 2, 3, 4])
+    func theFastVerdictIsTheJudges(seed: UInt64) {
+        var random = Seeded(state: seed)
+        var checked = 0, passed = 0, shortcut = 0
+        for _ in 0..<400 {
+            let count = 1 + Int(random.next() % 40)
+            var picture = Self.reading(count, &random)
+            switch random.next() % 3 {
+            case 0: break
+            case 1: picture = picture.washed(toward: random.color(), by: max(random.unit(), 0.01))
+            default:
+                let plate = random.color(), opacity = random.unit()
+                picture = LampPresentationBackdrop(
+                    columns: count, rows: 1, cells: picture.cells.map { $0.covered(by: plate, opacity: opacity) }
+                )
+            }
+            #expect(picture.cells.allSatisfy { $0.tones != nil })
+            for _ in 0..<12 {
+                // A scrim chosen against the ink, as the search's is: near
+                // whichever of black and white it reads on more.
+                let ink = random.color()
+                let far = LampPresentationColor(red: 0, green: 0, blue: 0)
+                let pole = LampPresentationColor.contrast(ink, far) > LampPresentationColor.contrast(ink, .init(red: 1, green: 1, blue: 1))
+                    ? far : LampPresentationColor(red: 1, green: 1, blue: 1)
+                let scrim = pole.under(random.color(), opacity: 0.25 * random.unit())
+                let opacity = random.next() % 5 == 0 ? 0 : random.unit()
+                let target = random.next() % 2 == 0 ? LampPresentationBackdrop.targetContrast : 1 + 6 * random.unit()
+                let full = LampPresentationBackdrop.contrast(of: ink, over: picture.cells, scrim: scrim, opacity: opacity) >= target
+                let fast = LampPresentationBackdrop.reads(ink, over: picture.cells, scrim: scrim, opacity: opacity, target: target)
+                #expect(fast == full, "ink #\(ink.hex) under #\(scrim.hex) at \(opacity), target \(target), \(count) cells")
+                checked += 1
+                if full { passed += 1 }
+                // How often the corners alone decide a cell, so the check
+                // isn't all of one side.
+                let inkLuminance = ink.luminance
+                if opacity > 0 {
+                    shortcut += picture.cells.filter { cell in
+                        LampPresentationBackdrop.cellRatio(
+                            dark: cell.floor.under(scrim, opacity: opacity).luminance,
+                            light: cell.ceiling.under(scrim, opacity: opacity).luminance, ink: inkLuminance
+                        ) >= target
+                    }.count
+                }
+            }
+        }
+        // Both verdicts, and cells the corners pass, are among the cases.
+        #expect(passed > checked / 10 && passed < checked * 9 / 10, "\(passed) of \(checked) passed")
+        #expect(shortcut > 1_000, "\(shortcut) cells passed on their corners")
+    }
+}

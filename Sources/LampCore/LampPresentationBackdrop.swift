@@ -80,18 +80,53 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         public var floor: LampPresentationColor
         /// The most of each channel within it.
         public var ceiling: LampPresentationColor
-        /// Its tones as read, three bytes of sRGB each, a slice of the
-        /// reading's own `samples` (none copied); nil where none were kept.
-        public var tones: ArraySlice<UInt8>?
-        /// What lies over `tones`, in order, each a colour and its opacity:
-        /// a wash, a plate. `darkest`, `lightest` and the corners have it
-        /// laid already.
-        public var laid: [Layer] = []
+        /// Its nine tones as read, three bytes of sRGB each, in the first
+        /// 27 of 32; nil where none were kept. Held in the cell, not as a
+        /// slice of the reading's bytes, so a cell is a plain value, copied
+        /// and dropped with no reference counted: the search copies cells
+        /// a dozen times a block (Codex, round 4 on item 8).
+        public var tones: SIMD32<UInt8>?
+        /// What lies over `tones`, in order: a wash, a plate. `darkest`,
+        /// `lightest` and the corners have it laid already.
+        public var laid = Laid()
+
+        /// How many tones a cell keeps: a softened reading's nine samples.
+        public static let toneCount = 9
 
         /// A colour laid over a cell's tones at an opacity.
         public struct Layer: Equatable, Sendable {
             public var color: LampPresentationColor
             public var opacity: Double
+        }
+
+        /// Up to two layers over a cell's tones, held in the cell: a wash
+        /// and one plate are the most any reading lays.
+        public struct Laid: Equatable, Sendable {
+            public var first: Layer?
+            public var second: Layer?
+
+            /// These with `layer` laid over them; nil where both are taken.
+            func adding(_ layer: Layer) -> Self? {
+                if first == nil { return .init(first: layer, second: nil) }
+                if second == nil { return .init(first: first, second: layer) }
+                return nil
+            }
+
+            /// `color` with these laid over it, in order.
+            func over(_ color: LampPresentationColor) -> LampPresentationColor {
+                var color = color
+                if let first { color = color.under(first.color, opacity: first.opacity) }
+                if let second { color = color.under(second.color, opacity: second.opacity) }
+                return color
+            }
+        }
+
+        /// `count` tones of three bytes each from `rgb` at `start`, as a
+        /// cell keeps them.
+        static func tones(_ rgb: [UInt8], at start: Int) -> SIMD32<UInt8> {
+            var tones = SIMD32<UInt8>()
+            for index in 0..<(toneCount * 3) { tones[index] = rgb[start + index] }
+            return tones
         }
 
         /// A cell of two tones, its corners theirs.
@@ -128,11 +163,14 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
             guard opacity > 0 else { return self }
             let floor = floor.under(color, opacity: opacity)
             let ceiling = ceiling.under(color, opacity: opacity)
-            guard let tones else { return .init(darkest: floor, lightest: ceiling, floor: floor, ceiling: ceiling) }
+            // A third layer, which no reading lays, leaves the corners.
+            guard tones != nil, let laid = laid.adding(.init(color: color, opacity: opacity)) else {
+                return .init(darkest: floor, lightest: ceiling, floor: floor, ceiling: ceiling)
+            }
             var cell = self
             cell.floor = floor
             cell.ceiling = ceiling
-            cell.laid.append(.init(color: color, opacity: opacity))
+            cell.laid = laid
             var darkest = (color: floor, luminance: Double.infinity)
             var lightest = (color: ceiling, luminance: -Double.infinity)
             cell.eachTone(under: nil, opacity: 0) { tone, luminance in
@@ -151,16 +189,14 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
             _ body: (LampPresentationColor, Double) -> Void
         ) {
             guard let tones else { return }
-            var offset = tones.startIndex
-            while offset + 2 < tones.endIndex {
-                var tone = LampPresentationColor(
+            for index in 0..<Self.toneCount {
+                let offset = index * 3
+                var tone = laid.over(LampPresentationColor(
                     red: Double(tones[offset]) / 255, green: Double(tones[offset + 1]) / 255,
                     blue: Double(tones[offset + 2]) / 255
-                )
-                for layer in laid { tone = tone.under(layer.color, opacity: layer.opacity) }
+                ))
                 if let cover { tone = tone.under(cover, opacity: opacity) }
                 body(tone, tone.luminance)
-                offset += 3
             }
         }
 
@@ -507,16 +543,16 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
     }
 
     /// This reading with `samples` kept, and each cell given its own as its
-    /// tones (`Cell.tones`), a slice of them, none copied: so a cover is
+    /// tones (`Cell.tones`), where there are nine a cell: so a cover is
     /// judged over the tones it covers, not over corners that may lie far
     /// outside them (record 0131; Codex, round 4 on item 8).
     public func keeping(_ samples: Samples) -> Self {
         var kept = self
         kept.samples = samples
         let size = samples.perCell * 3
-        guard samples.perCell > 0, samples.rgb.count == cells.count * size else { return kept }
+        guard samples.perCell == Cell.toneCount, samples.rgb.count == cells.count * size else { return kept }
         for index in kept.cells.indices {
-            kept.cells[index].tones = samples.rgb[(index * size)..<((index + 1) * size)]
+            kept.cells[index].tones = Cell.tones(samples.rgb, at: index * size)
         }
         return kept
     }
@@ -589,9 +625,10 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
                 darkest: color(darkest.offset), lightest: color(lightest.offset),
                 floor: wash.washed(cells[index].floor), ceiling: wash.washed(cells[index].ceiling)
             )
-            let start = index * samples.perCell * 3
-            cell.tones = rgb[start..<(start + samples.perCell * 3)]
-            cell.laid = [.init(color: wash.ground, opacity: wash.amount)]
+            if samples.perCell == Cell.toneCount {
+                cell.tones = Cell.tones(rgb, at: index * samples.perCell * 3)
+                cell.laid = .init(first: .init(color: wash.ground, opacity: wash.amount))
+            }
             return cell
         }
     }
@@ -663,9 +700,6 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         // The ink is the same against every cell, and luminance is most of
         // the cost of a search that reads every cell a dozen times.
         let inkLuminance = ink.luminance
-        func ratio(_ luminance: Double) -> Double {
-            (max(inkLuminance, luminance) + 0.05) / (min(inkLuminance, luminance) + 0.05)
-        }
         let ratios = cells.map { cell -> Double in
             // Uncovered, its exact extremes; covered, its tones covered
             // where they are kept, exactly (Codex, round 4 on item 8), else
@@ -674,12 +708,60 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
             // cover of almost nothing can read a little worse than none:
             // what rises with cover rises from the least cover up.
             let (dark, light) = cell.range(under: scrim, opacity: opacity)
-            if min(dark, light) <= inkLuminance, inkLuminance <= max(dark, light) { return 1 }
-            return min(ratio(dark), ratio(light))
+            return cellRatio(dark: dark, light: light, ink: inkLuminance)
         }
         .sorted()
-        let index = min(Int((Double(ratios.count) * (1 - coverage)).rounded(.down)), ratios.count - 1)
-        return ratios[index]
+        return ratios[coveredIndex(of: ratios.count)]
+    }
+
+    /// The index, in a cell count's ratios sorted from the least, of the
+    /// one `contrast(of:over:scrim:opacity:)` gives: what the words reach
+    /// over `coverage` of what lies behind them.
+    static func coveredIndex(of count: Int) -> Int {
+        min(Int((Double(count) * (1 - coverage)).rounded(.down)), count - 1)
+    }
+
+    /// What `ink`, of luminance `ink`, reaches over a cell whose range runs
+    /// from `dark` to `light` (record 0131): 1 where the range holds the
+    /// ink's luminance, else at its nearer end.
+    static func cellRatio(dark: Double, light: Double, ink: Double) -> Double {
+        if min(dark, light) <= ink, ink <= max(dark, light) { return 1 }
+        func ratio(_ luminance: Double) -> Double {
+            (max(ink, luminance) + 0.05) / (min(ink, luminance) + 0.05)
+        }
+        return min(ratio(dark), ratio(light))
+    }
+
+    /// Whether `ink` reaches `target` over `cells` with `scrim` laid at
+    /// `opacity`: `contrast(of:over:scrim:opacity:) >= target`, the same
+    /// verdict, found faster for the search that asks it a dozen times a
+    /// block (Codex, round 4 on item 8). A covered cell whose tones are
+    /// kept is first read between its corners, two luminances: the corners
+    /// bound every tone, so a range between them that reads makes the
+    /// tones' range, within it, read too, and the nine are read only where
+    /// the corners fall short. The verdict is whether at most as many
+    /// cells fall short as `contrast` passes over.
+    static func reads(
+        _ ink: LampPresentationColor, over cells: [Cell], scrim: LampPresentationColor, opacity: Double,
+        target: Double = targetContrast
+    ) -> Bool {
+        guard !cells.isEmpty else { return true }
+        let inkLuminance = ink.luminance
+        let allowed = coveredIndex(of: cells.count)
+        var short = 0
+        for cell in cells {
+            if opacity > 0, cell.tones != nil {
+                let floor = cell.floor.under(scrim, opacity: opacity).luminance
+                let ceiling = cell.ceiling.under(scrim, opacity: opacity).luminance
+                if cellRatio(dark: floor, light: ceiling, ink: inkLuminance) >= target { continue }
+            }
+            let (dark, light) = cell.range(under: scrim, opacity: opacity)
+            if cellRatio(dark: dark, light: light, ink: inkLuminance) < target {
+                short += 1
+                if short > allowed { return false }
+            }
+        }
+        return true
     }
 
     /// The cover a laid-out slide draws behind each of `regions` (fractions
@@ -857,8 +939,8 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
     ) -> Double {
         let target = targetContrast
         func reads(_ need: Double) -> Bool {
-            contrast(of: ink, over: cells, scrim: scrim, opacity: need) >= target
-                && contrast(of: ink, over: cells, scrim: scrim, opacity: drawn(need)) >= target
+            Self.reads(ink, over: cells, scrim: scrim, opacity: need, target: target)
+                && Self.reads(ink, over: cells, scrim: scrim, opacity: drawn(need), target: target)
         }
         if reads(0) { return 0 }
         if !reads(1) { return 1 }
@@ -996,7 +1078,7 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
                 guard moments.count > 1 else { return opacity }
                 while opacity < 1, moments.contains(where: { moment in
                     [opacity, drawnFor(opacity)].contains { at in
-                        Self.contrast(of: ink, over: judged(moment, at: at), scrim: scrim, opacity: at) < Self.targetContrast
+                        !Self.reads(ink, over: judged(moment, at: at), scrim: scrim, opacity: at)
                     }
                 }) {
                     opacity = min(((opacity * 100).rounded() + 1) / 100, 1)
@@ -1056,6 +1138,17 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
                 )
             }.min() ?? .infinity
         }
+        // Whether `option` reads at every cover drawn: `drawnContrast` at
+        // the target, the same verdict, found as the search's is.
+        func readsDrawn(_ option: Option) -> Bool {
+            let most = drawnOpacities(option)
+            let least = leastOpacities(option)
+            return blocks.indices.allSatisfy { index in
+                [most[index % max(most.count, 1)], least[index % max(least.count, 1)]].allSatisfy { at in
+                    Self.reads(option.ink, over: judged(index, at: at), scrim: option.scrim, opacity: at)
+                }
+            }
+        }
         // Lamp's own: less covered wins — first where it is covered most,
         // then over all; where both leave the picture alone, the one that
         // reads more clearly. The theme's own foreground wins a tie, so a
@@ -1080,7 +1173,7 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
             // Short of hiding the picture as drawn, not as needed: a shade
             // drawn whole hides it, whatever its words needed.
             guard preferred?.solid == true || drawnCover(candidate) < 1 else { return nil }
-            return drawnContrast(candidate) >= Self.targetContrast ? candidate : nil
+            return readsDrawn(candidate) ? candidate : nil
         }
         let chosen = asked ?? lamps
 
@@ -1093,11 +1186,11 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
         let drawnLeast = blocks.indices.map { chosenLeast[$0 % max(chosenLeast.count, 1)] }
         func reading(_ hex: String) -> String {
             guard let color = LampPresentationColor(hex: hex),
+                  // Its verdict at each cover, as the search's is found.
                   blocks.indices.contains(where: { index in
-                      min(
-                          Self.contrast(of: color, over: judged(index, at: drawn[index]), scrim: chosen.scrim, opacity: drawn[index]),
-                          Self.contrast(of: color, over: judged(index, at: drawnLeast[index]), scrim: chosen.scrim, opacity: drawnLeast[index])
-                      ) < Self.accentContrast
+                      [drawn[index], drawnLeast[index]].contains { at in
+                          !Self.reads(color, over: judged(index, at: at), scrim: chosen.scrim, opacity: at, target: Self.accentContrast)
+                      }
                   })
             else { return hex }
             return chosen.inkHex

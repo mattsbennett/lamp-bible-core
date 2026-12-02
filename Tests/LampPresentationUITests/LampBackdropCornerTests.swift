@@ -132,7 +132,7 @@ struct LampBackdropCornerTests {
         let wash = LampPresentationBackdrop.Wash(ground: random.color(), amount: max(random.unit(), 0.01))
         var bare = read
         bare.samples = nil
-        #expect(read.cells.allSatisfy { $0.tones?.count == samples.perCell * 3 })
+        #expect(samples.perCell == LampPresentationBackdrop.Cell.toneCount && read.cells.allSatisfy { $0.tones != nil })
         let readings = [
             ("softened", read, { (color: LampPresentationColor) in color }),
             ("washed", read.washed(toward: wash.ground, by: wash.amount), wash.washed),
