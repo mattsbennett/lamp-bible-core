@@ -220,3 +220,6 @@ it: each ink is solved at the cover its form draws.
 0132 (the plain-layout check is the author's to choose) is the slide design
 layer's item 9: `render_deck`'s `plain` check is asked for only where a deck
 will be shown on a Lamp that doesn't know composition.
+0133 (Studio writes a design whole) is item 10's first commit: a design is
+written when its drawing lands, only while its slide still asks for it, its
+frames the page's geometry with the author's other edits kept.
