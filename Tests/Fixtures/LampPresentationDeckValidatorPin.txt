@@ -135,3 +135,12 @@ warning	slides[14].theme.foregroundColor	Use a six-digit hexadecimal colour such
 warning	slides[14].blocks[0].frame	This block's frame isn't a name Lamp can read, so Lamp reads the block as naming no frame.
 warning	slides[14].blocks[1].videoRange	A videoRange is an object of low, high and bytes; this one isn't, so the words over it are judged against every grey.
 warning	slides[14].blocks[1].wash	A wash is a number from 0 to 1; this one isn't, so the picture is drawn unwashed.
+warning	slides[15].blocks[1]	This picture is the design's still, and the design drew frames: a Lamp that doesn't know designs draws it behind the layout's words, across cards drawn for the frames. Leave it out; the design draws the still.
+warning	slides[15].design	This design drew frames for words, but the slide has no composition to set them in: the layout's words lie across what was drawn for the frames. Give the slide the composition render_design returned.
+warning	slides[16].design.still	This design names no still, so the slide is drawn as if it had no design. Give it the still render_design wrote.
+warning	slides[17].design.page	A design's page is a file in the workspace's Assets, such as Assets/steps.html; this one isn't, so it is left out.
+warning	slides[17].design.still	A design's still is a file in Assets, such as Assets/steps-3f9a.png; this one isn't, so the slide is drawn as if it had no design.
+warning	slides[17].design.drawn.with	drawn.with is the fingerprint render_design gave, as text; this one isn't, so it is left out.
+warning	slides[17].design.drawn.frames	drawn.frames is a list of frames; this one isn't, so it is left out.
+warning	slides[17].design.settings.a	A setting is true or false, a number, or text of at most 200 characters; this one isn't, so it is left out.
+warning	slides[18].design	A slide's design is an object of its page, settings, still and what drew it; this one isn't, so the slide is drawn without it.

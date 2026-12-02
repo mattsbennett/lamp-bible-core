@@ -249,6 +249,25 @@ struct LampPresentationDeckValidatorPinTests {
             block("ur", .title, "Unreadable") { $0.frame = "@unreadable-frame" },
             picture("urpic"),
         ]) { $0.notesAnchor = "Unreadable" }
+        // 15: a design that drew frames, its still also a background block,
+        // on a slide with no composition (record 0127).
+        add("designed", .titleAndBody, [
+            block("dt", .title, "Designed"),
+            behind("designed"),
+        ]) {
+            $0.design = .init(
+                page: "Assets/designed.html", settings: ["columns": .number(3)], still: "Assets/designed.jpg",
+                drawn: .init(with: "w", frames: [frame("a", 0.1, 0.1, 0.5, 0.3)])
+            )
+        }
+        // 16: a design with no still, and every field of another unreadable,
+        // patched in below.
+        add("stillless", .titleAndBody, [block("st", .title, "Stillless")]) {
+            $0.design = .init(page: "Assets/stillless.html")
+        }
+        add("undesigned", .titleAndBody, [block("ud", .title, "Undesigned")]) { $0.notesAnchor = "Undesigned" }
+        // 18: a design that isn't an object.
+        add("nodesign", .titleAndBody, [block("nd", .title, "No design")]) { $0.notesAnchor = "No design" }
 
         let deck = LampPresentationDeck(
             id: "full", title: "Full", aspectRatio: .standard, theme: theme, slides: slides,
@@ -259,6 +278,11 @@ struct LampPresentationDeckValidatorPinTests {
             (#""notesAnchor":"Unthemed""#, #""notesAnchor":"Unthemed","theme":"dark""#),
             (#""notesAnchor":"Unreadable""#, #""notesAnchor":"Unreadable","theme":{"foregroundColor":5}"#),
             (#""altText":"urpic""#, #""altText":"urpic","videoRange":"bright","wash":true"#),
+            (
+                #""notesAnchor":"Undesigned""#,
+                #""notesAnchor":"Undesigned","design":{"page":3,"still":"../x.png","settings":{"a":[1],"b":true},"drawn":{"with":2,"frames":{}}}"#
+            ),
+            (#""notesAnchor":"No design""#, #""notesAnchor":"No design","design":"steps""#),
         ])
     }
 }

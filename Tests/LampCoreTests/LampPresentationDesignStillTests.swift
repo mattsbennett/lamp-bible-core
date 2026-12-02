@@ -111,4 +111,15 @@ struct LampPresentationDesignStillTests {
         frameless.composition = nil
         #expect(LampPresentationRemoteState.sent(frameless, at: 0).slide?.blocks.first?.id == "old")
     }
+
+    /// A design's still that isn't here is said where the design names it;
+    /// one that is, isn't.
+    @Test func aMissingStillIsSaidWhereTheDesignNamesIt() {
+        let deck = LampPresentationDeck(title: "D", theme: .lampDark, slides: [Self.slide(design: Self.design(framed: true))])
+        let missing = LampPresentationDeckValidator.validate(deck, assetExists: { $0 != Self.still })
+            .filter { $0.path == "slides[0].design.still" }
+        #expect(missing.map(\.severity) == [.warning])
+        #expect(missing.first?.message.contains("No file at 'Assets/steps-3f9a.png'") == true)
+        #expect(!LampPresentationDeckValidator.validate(deck, assetExists: { _ in true }).contains { $0.path.hasPrefix("slides[0].design") })
+    }
 }

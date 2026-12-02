@@ -364,6 +364,9 @@ public enum LampPresentationDeckValidator {
             let ground = slide.backgroundColor.flatMap { isHexColor($0) ? $0 : nil } ?? deck.theme.backgroundColor
             slideThemeIssues(override, ground: ground, path: "\(slidePath).theme").forEach { issue($0.0, $0.1, $0.2) }
         }
+        // A slide's design (record 0127), read leniently: every fault a
+        // warning.
+        designIssues(slide, composed: composed, path: slidePath).forEach { issue($0.0, $0.1, $0.2) }
 
         // A reveal with nothing to bring in a part at a time leaves the
         // slide arriving whole; said, so no one rehearses clicks that
@@ -430,6 +433,74 @@ public enum LampPresentationDeckValidator {
         for duplicate in duplicates(in: blockIDs) {
             issue(.error, "\(slidePath).blocks", "Block ID '\(duplicate)' is duplicated.")
         }
+    }
+
+    /// A slide's design's issues (record 0127), each a warning: one that
+    /// isn't an object, a field Lamp can't read, a design with no still to
+    /// draw, and, where the page drew frames, a background block naming its
+    /// still, which a Lamp that doesn't know designs draws under the
+    /// layout's words, and a slide with no composition to put its words in
+    /// the frames.
+    @inline(never)
+    static func designIssues(
+        _ slide: LampPresentationSlide, composed: LampPresentationComposedPlan?, path slidePath: String
+    ) -> [(LampPresentationDeckIssue.Severity, String, String)] {
+        var issues: [(LampPresentationDeckIssue.Severity, String, String)] = []
+        let path = "\(slidePath).design"
+        if slide.$design.isUnreadable {
+            issues.append((
+                .warning, path,
+                "A slide's design is an object of its page, settings, still and what drew it; this one isn't, "
+                    + "so the slide is drawn without it."
+            ))
+        }
+        guard let design = slide.design else { return issues }
+        let fields: [(String, String)] = [
+            ("page", "A design's page is a file in the workspace's Assets, such as Assets/steps.html; this one "
+                + "isn't, so it is left out."),
+            ("still", "A design's still is a file in Assets, such as Assets/steps-3f9a.png; this one isn't, so "
+                + "the slide is drawn as if it had no design."),
+            ("settings", "A design's settings are an object of names; these aren't, so they are left out."),
+            ("drawn", "A design's drawn is an object of with and frames; this one isn't, so it is left out."),
+            ("drawn.with", "drawn.with is the fingerprint render_design gave, as text; this one isn't, so it is "
+                + "left out."),
+            ("drawn.frames", "drawn.frames is a list of frames; this one isn't, so it is left out."),
+        ]
+        for (field, message) in fields where design.unreadable.contains(field) {
+            issues.append((.warning, "\(path).\(field)", message))
+        }
+        for field in design.unreadable.filter({ $0.hasPrefix("settings.") }).sorted() {
+            issues.append((
+                .warning, "\(path).\(field)",
+                "A setting is true or false, a number, or text of at most "
+                    + "\(LampPresentationSlideDesign.longestText) characters; this one isn't, so it is left out."
+            ))
+        }
+        if design.still == nil, !design.unreadable.contains("still") {
+            issues.append((
+                .warning, "\(path).still",
+                "This design names no still, so the slide is drawn as if it had no design. Give it the still "
+                    + "render_design wrote."
+            ))
+        }
+        guard design.drewFrames, let still = design.drawnStill else { return issues }
+        for (index, block) in slide.blocks.enumerated() where block.isBackground && block.assetPath == still {
+            issues.append((
+                .warning, "\(slidePath).blocks[\(index)]",
+                "This picture is the design's still, and the design drew frames: a Lamp that doesn't know "
+                    + "designs draws it behind the layout's words, across cards drawn for the frames. Leave it "
+                    + "out; the design draws the still."
+            ))
+        }
+        if composed == nil {
+            issues.append((
+                .warning, path,
+                "This design drew frames for words, but the slide has no composition to set them in: the "
+                    + "layout's words lie across what was drawn for the frames. Give the slide the composition "
+                    + "render_design returned."
+            ))
+        }
+        return issues
     }
 
     /// One block's issues, at `blockIndex` on `slide`.
@@ -1324,7 +1395,8 @@ public enum LampPresentationDeckValidator {
     /// Validates a deck and additionally checks that every image and video it
     /// names is really there, which the pure format check cannot know.
     ///
-    /// `assetExists` is asked for each safe `assetPath` and `video`, relative to the
+    /// `assetExists` is asked for each safe `assetPath` and `video`, and each
+    /// design's still (record 0127), relative to the
     /// presentation folder. A named file that is absent renders as a
     /// placeholder on every platform, so it is reported rather than fatal.
     public static func validate(
@@ -1364,6 +1436,16 @@ public enum LampPresentationDeckValidator {
                     ? "No file at '\(file)'. The composed slide doesn't draw this picture, but a Lamp "
                         + "that draws its layout \(what)."
                     : "No file at '\(file)'. Neither the composed slide nor its layout draws this picture."
+            }
+            // A design's still that isn't here draws the slide's ground, its
+            // words unjudged (record 0127).
+            if let still = slide.design?.drawnStill, !assetExists(still) {
+                issues.append(.init(
+                    severity: .warning,
+                    path: "slides[\(slideIndex)].design.still",
+                    message: "No file at '\(still)'. The slide draws its ground behind the words until the "
+                        + "design's still is delivered beside the deck."
+                ))
             }
             for (blockIndex, block) in slide.blocks.enumerated() where block.kind == .image {
                 if let assetPath = block.assetPath, isSafeAssetPath(assetPath), !assetExists(assetPath) {

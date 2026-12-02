@@ -4,14 +4,16 @@ Status: Accepted, 2026-12-01. Core: `LampPresentationSlide.design` and
 `LampPresentationSlideDesign` (its second commit), `plan`'s
 `designStill(taking:)`, `LampPresentationSlide.write(design:altText:)`,
 `withoutFramedDesignsStill` in `LampPresentationRemoteState.sent`, and the
-canvas's choice to draw a design's still unsoftened (0128); held by
+canvas's choice to draw a design's still unsoftened (0128), and the
+validator's `designIssues` and missing still; held by
 `LampPresentationSlideDesignTests`, `LampPresentationDesignStillTests`,
 `LampPresentationDeckValidatorStackTests`, the shipped-shape tests of
 `LampPresentationSlideThemeTests` and `LampPresentationCompositionTests`,
 and `LampSlideSurfaceAgreementTests`' design rows,
 `thePixelUnderAFramesWordsIsTheStillsOnAHairline` and
-`aFallbackBlocksWashIsntRead`. The slide design layer plan's item 8
-(`../SlideDesignLayerPlan.md`), its second and fourth core commits.
+`aFallbackBlocksWashIsntRead`, and `LampPresentationDeckValidatorPinTests`.
+The slide design layer plan's item 8 (`../SlideDesignLayerPlan.md`), its
+second, fourth and fifth core commits.
 
 ## Context
 
@@ -55,6 +57,12 @@ is that still: a block Lamp makes, carrying the path alone.**
   shipped remote carries no picture of the design
   (`withoutFramedDesignsStill`), since it would lay its layout's words over
   cards drawn for frames. A remote that draws composition reads the design.
+- **Warned of, never refused.** Core's validator warns of a design that
+  isn't an object, each field it can't read by its path, a design naming
+  no still, a still whose file isn't there, and, where the page drew
+  frames, a background block naming the still and a slide with no
+  composition to set its words in. The deck skill's `validate_deck.py`
+  doesn't say these yet; it is item 8's seventh commit.
 - **`plan` reads the design out of line** (`@inline(never)`), being on the
   validator's path under 0100's budget. The stack test's slide now carries
   a design: 348,600 bytes, as without one, against 405 KB.
