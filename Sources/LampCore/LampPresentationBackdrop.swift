@@ -1094,7 +1094,7 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
             // a detail the words read against without one, as a pale scrim
             // does a black line under grey words, so the worst moment's
             // alone is not enough.
-            let opacities = (0..<blockCount).map { block -> Double in
+            let alone = (0..<blockCount).map { block -> Double in
                 let moments = Array(stride(from: block, to: each.count, by: max(blockCount, 1)))
                 var opacity = moments.map { each[$0] }.max() ?? 0
                 guard moments.count > 1 else { return opacity }
@@ -1107,6 +1107,23 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
                 }
                 return opacity
             }
+            // A frame lays one cover for all its words, its most: raised from
+            // there until every block reads under it, at it and at the cover
+            // drawn for it. A block solved alone at less can fall short under
+            // another's more, as words read on a pale scrim against a picture
+            // can at 15% and not at 25% (Codex, round 5 on item 8).
+            var shared = alone.max() ?? 0
+            if !laidOut, blockCount > 1, shared > 0 {
+                while shared < 1, blocks.indices.contains(where: { index in
+                    [shared, drawnFor(shared)].contains { at in
+                        !Self.reads(ink, over: judged(index, at: at), scrim: scrim, opacity: at)
+                    }
+                }) {
+                    shared = min(((shared * 100).rounded() + 1) / 100, 1)
+                }
+            }
+            let most = alone.max() ?? 0
+            let opacities = shared > most ? alone.map { $0 == most ? shared : $0 } : alone
             // What the words reach at their need; at the cover drawn is the
             // treatment's `drawnContrast`.
             let contrasts = blocks.indices.map { index in

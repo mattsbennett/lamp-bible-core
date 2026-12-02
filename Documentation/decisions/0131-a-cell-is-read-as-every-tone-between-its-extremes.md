@@ -139,6 +139,17 @@ them a dozen times a block, counted references, and each washed cell
 allocated. Held in the cell, and read only where the corners fall short,
 it is as fast as the third round.
 
+- **A frame's blocks were each solved at their own cover** (Codex, round 5
+  on item 8), while a frame lays one cover for all its words, its most. A
+  block that read under its own 15% could fall short under another's 25%,
+  and Lamp's own pick, ranked by cover, never asked. Each option now
+  raises the frame's shared cover until every block reads under it, at it
+  and at the cover drawn for it; an option that can't short of whole ranks
+  last. Over random two-block frames in every built-in theme, the words
+  read wherever the cover drawn stops short of whole
+  (`LampFrameSharedCoverTests`); solved alone, a Vespers frame was drawn at
+  0.39 reading 3.17:1.
+
 ## Rejected
 
 - **Each pixel's tone kept in the cell**, a histogram: the cells are the
