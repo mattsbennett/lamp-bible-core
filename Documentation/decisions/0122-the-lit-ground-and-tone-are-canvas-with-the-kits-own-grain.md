@@ -51,14 +51,17 @@ theme's tokens, with grain from its own seeded sequence.**
   without grain differs, so there is grain to move.
 - **`tone(picture, options)`** maps each pixel's luminance onto the ground
   to the ink (or to the accent), or washes the picture toward the ground.
-  Given a canvas as `into`, such as the one `ground` returns, it draws the
-  toned picture onto that canvas as it is, never resized, at an alpha and
-  by the picture's own alpha, over what the canvas already holds, then an
-  optional radial fade to the ground: the golden deck's ghost over the lit
-  ground. Given `into: true`, it draws on a new canvas over the slide. A
-  coloured picture toned in a grey theme comes out grey, and where the
-  picture is clear the lit ground is as it is with no picture, to the
-  pixel.
+  The picture is composed on a layer of its own: toned, then, given a
+  `mask`, faded out around a place, the fade taking the picture's own
+  alpha away so what lies under it shows through. That layer is then drawn
+  once onto the destination, at an alpha. Given a canvas as `into`, such
+  as the one `ground` returns, the destination is that canvas as it is,
+  never resized, so the result is the golden deck's ghost over the lit
+  ground; given `into: true`, a new canvas over the kit's canvases already
+  on the slide, such as the lit ground's, and under the page's structure.
+  So wherever the picture is clear or faded out, inside the fade too, and
+  at an alpha of 0 everywhere, the destination keeps what it had, to the
+  pixel. A coloured picture toned in a grey theme comes out grey.
 - **`frame(name, rect, options)`** places a frame of Lamp's words at a rect
   given as fractions of the slide, its border box that rect and its padding
   in design units, with its align, anchor, size, scale, ink, rule and takes.
@@ -76,6 +79,20 @@ wiped the lit ground under it, its glow, vignette and grain, even at an
 alpha of 0. A canvas given is now drawn on as it is, and
 `aPictureIsGhostedOverTheLitGround` holds the ground's pixels where the
 picture is clear.
+
+Its second round found two more in `tone`. The fade was painted in the
+ground's colour onto the destination after the picture was drawn, so
+inside the fade the lit ground lost its glow and grain even where the
+picture was clear, and even at an alpha of 0; the fade is now the
+picture's own, on its layer, and the test reads the clear part inside the
+fade too. And a picture drawn `into: true` was put first in the slide,
+under a lit ground drawn before it, which hid it; it now goes just over the
+kit's canvases (`aPictureOnACanvasOfItsOwnLiesOverTheGround`).
+
+`tone` was found short in both rounds, a new way each time, in the same
+class: what it drew onto that wasn't the picture's. Both fixes were judged
+mechanical, a layer and an order the record already meant, so they weren't
+sent back to the planner.
 
 ## Rejected
 

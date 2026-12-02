@@ -37,8 +37,14 @@ carries each into `use.composition` as the frame's `type.scale`, `ink` and
   `first_covenant`, is kept, and its token reaches the page as
   `--lamp-highlight-first_covenant`. Never a hex: a design is drawn again in
   whatever theme its deck takes, and its words must follow that theme, as
-  the kit's colours do. A hex is refused with a note saying so, even one
-  equal to the theme's own colour.
+  the kit's colours do. A hex, `#` and six hex digits as core's
+  `frameColor` reads one, is refused with a note saying so, even one equal
+  to the theme's own colour; `#mercy` is a name, kept where it names a
+  highlight.
+- **The fingerprint follows the ink.** The highlights a frame may name as
+  its ink, and their colours, enter the drawing's fingerprint beside the
+  tokens: a highlight whose name is no CSS token's, such as `call out`,
+  changes the frames the page reports, so it changes `with` too.
 - **Rule**: an edge, `leading`, `top` or `bottom`, and if given a weight in
   design units from 1 to 16, core's `LampPresentationFrameRule.weights`:
   `leading 8`, or `top`.
@@ -55,6 +61,18 @@ CSS tokens' names, which allow no underscore, so `first_covenant` was
 dropped though core draws it; and a highlight named `background` was kept,
 which core resolves to the ground. Both now follow `frameColor`, held by
 `anInkNamesAHighlightAsCoreReadsIt`.
+
+Its second round found two more. A highlight named `call out`, whose name
+no CSS token takes, changed a frame's ink but not the fingerprint, so two
+compositions could share one `with`; the ink's highlights and colours are
+now fingerprinted (`aHighlightAFrameNamesIsInTheFingerprint`). And a
+highlight named `#mercy` was refused as a hex by its first character; a hex
+is now `#` and six hex digits, as core reads one.
+
+The fingerprint was found missing an input in item 6's rounds too (0114's
+"Wrong first"), and again here: anything the reader resolves from must be
+hashed with it. The fix was judged mechanical, one more input of a shape
+the fingerprint already has, so it wasn't sent back to the planner.
 
 ## Rejected
 
