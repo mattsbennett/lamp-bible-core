@@ -30,6 +30,13 @@ the wrong cards.
   the same name whichever wrote it, and a name stands for its bytes (0136).
   A still the deck no longer names is pruned with the deck's other unused
   pictures.
+- **Controls from the page** (the fifth commit, `LampStudioDesigner` and
+  Studio's Design section): a control for each setting the page's schema
+  offers but a picture (a toggle, a count, an amount, a choice), shown as
+  asked while a drawing is in flight and as the deck holds them otherwise.
+  The schema is learnt from a drawing that writes nothing, so opening a
+  slide never redraws its design (0130). An edit is one step of undo, a
+  drag's drawings one between them.
 - **Through core's writer**, `write(design:altText:)` (0127): a frameless
   drawing gains a background block naming the still for an older Lamp; a
   framed one loses it.
