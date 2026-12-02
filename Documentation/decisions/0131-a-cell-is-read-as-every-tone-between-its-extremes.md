@@ -164,6 +164,14 @@ it is as fast as the third round.
   round 6 on item 8), which bound only its two extremes where `samples` was
   set on a reading directly; the corners now bound every sample too.
 
+- **A laid-out slide's band was drawn at the most its members needed,
+  but each member was solved alone** (Codex, round 7 on item 8), as a
+  frame's blocks were in round 5. Two blocks close enough to share a band
+  fell short under it in the built-in themes: Olive Grove's at 2.35:1,
+  Linen's at 3.46, Harbour's at 3.51. Each option now raises its needs
+  band by band until every member reads under the cover its band draws
+  (`everyBlockReadsUnderItsLayoutBand`).
+
 ## Rejected
 
 - **Each pixel's tone kept in the cell**, a histogram: the cells are the

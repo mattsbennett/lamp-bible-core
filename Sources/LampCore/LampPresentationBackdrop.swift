@@ -1137,7 +1137,30 @@ public struct LampPresentationBackdrop: Equatable, Sendable {
                 }
             }
             let most = alone.max() ?? 0
-            let opacities = shared > most ? alone.map { $0 == most ? shared : $0 } : alone
+            var opacities = shared > most ? alone.map { $0 == most ? shared : $0 } : alone
+            // A laid-out slide draws blocks close together as one band, at
+            // the most any of them needs with the margin above: raised band
+            // by band until every member reads under the cover its band
+            // draws, as a frame's one cover is (Codex, round 7 on item 8).
+            if laidOut, blockCount > 1 {
+                let rects = Array(regions.prefix(blockCount))
+                var raising = true
+                while raising {
+                    raising = false
+                    let banded = Self.bandOpacities(rects, needs: opacities)
+                    for block in 0..<blockCount where banded[block] > 0 && opacities[block] < 1 {
+                        let moments = Array(stride(from: block, to: blocks.count, by: blockCount))
+                        guard moments.contains(where: { moment in
+                            !Self.reads(ink, over: judged(moment, at: banded[block]), scrim: scrim, opacity: banded[block])
+                        }) else { continue }
+                        // Its band raised a hundredth past what it draws now.
+                        let need = max(opacities[block], banded[block] - Self.coverMargin)
+                        opacities[block] = min(((need * 100).rounded() + 1) / 100, 1)
+                        raising = true
+                        break
+                    }
+                }
+            }
             // What the words reach at their need; at the cover drawn is the
             // treatment's `drawnContrast`.
             let contrasts = blocks.indices.map { index in
