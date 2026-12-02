@@ -223,3 +223,6 @@ will be shown on a Lamp that doesn't know composition.
 0133 (Studio writes a design whole) is item 10's first commit: a design is
 written when its drawing lands, only while its slide still asks for it, its
 frames the page's geometry with the author's other edits kept.
+0134 (Studio's redraws are latest-wins, with no clock) is item 10's second
+commit: a slide has one drawing in flight and one waiting, a newer ask
+replacing the waiting one.
