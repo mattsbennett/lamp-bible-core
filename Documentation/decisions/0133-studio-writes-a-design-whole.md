@@ -20,20 +20,27 @@ the wrong cards.
 - **Whole, once the drawing lands.** A control changes what Studio asks
   for; the deck changes only when a drawing comes back, and only while its
   slide still asks for what was drawn: the same page and settings, and the
-  theme, ground and shape it was drawn in (`LampDesignTool.theme(of:in:)`).
-  Otherwise the drawing is dropped. So the deck only ever holds a design
-  whose still was drawn from its settings.
+  theme, ground and shape it was drawn in (`LampDesignTool.theme(of:in:)`),
+  and while the slide still holds the design it was asked over, or the one
+  the slide's last drawing wrote: a deck reloaded or brought in with
+  another design on that slide is left alone. An undo or a redo forgets
+  what was asked before the deck changes, so a drawing in flight lands in
+  neither deck. Otherwise the drawing is dropped. So the deck only ever
+  holds a design whose still was drawn from its settings.
 - **The still into the library**, before the design is written: the
   library's `Presentations/Assets`, where a deck's pictures are, as
   `<template>-<16 hex>.jpg`, by `render_design`'s encoder and naming
   (`LampDesignTool.writeStill`), so the same drawing is the same file under
   the same name whichever wrote it, and a name stands for its bytes (0136).
   A still the deck no longer names is pruned with the deck's other unused
-  pictures.
+  pictures, unless an open Studio window's undo or redo could bring back a
+  deck that names it (`LampDeckEditHistory.assetNamesHeld()`).
 - **Controls from the page** (the fifth commit, `LampStudioDesigner` and
   Studio's Design section): a control for each setting the page's schema
   offers but a picture (a toggle, a count, an amount, a choice), shown as
-  asked while a drawing is in flight and as the deck holds them otherwise.
+  asked while a drawing is in flight and as the deck holds them otherwise,
+  each as the kit's `template` reads it, so as the page drew it: a stored
+  `"3"` is the count 3 (`LampDesignRenderer.Setting.applied`).
   The schema is learnt from a drawing that writes nothing, so opening a
   slide never redraws its design (0130). An edit is one step of undo, a
   drag's drawings one between them.

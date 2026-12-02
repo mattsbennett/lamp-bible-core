@@ -23,8 +23,18 @@ as a theme edit asks, the selected slide's drawing comes first. A landed
 drawing is written only if its slide still asks for it (0133).
 
 G1's tiers now decide only feedback: how soon Studio shows that a still is
-being drawn. Their figures are measured end to end once Studio draws
-(item 10, commit 5).
+being drawn, which Studio shows the moment it is asked.
+
+## G1, measured
+
+Measured end to end in the app once Studio drew (item 10, the fifth
+commit), from a setting's asking to the deck holding its drawing, on a
+Release build on the owner's Mac with the machine quiet: a single edit, a
+median of 172 ms (128 to 207 ms; one turn of the main queue later, about
+176 ms); a drag of eight steps, from its last step to the deck settled, a
+median of 212 ms (162 to 235 ms). Both are under G1's 300 ms tier, so no
+debounce would have been called for even by the clock. The first drawing
+after launch takes about 2 s, the session's WebKit setting itself up.
 
 ## Rejected
 

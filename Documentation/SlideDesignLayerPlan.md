@@ -492,7 +492,13 @@ shrink (record 0100).
       one waiting a slide, applied only if the slide still asks for what it
       drew. A drag is one undo step. A theme, type, ground or shape edit
       redraws the deck's drawable designs, selected slide first. G1's tiers
-      decide only feedback, measured end to end after commit 5.
+      decide only feedback.
+    - **G1, closed** after commit 5 (0134): measured end to end in the app,
+      Release, quiet machine, from a setting's asking to the deck holding
+      its drawing, a single edit takes a median of 172 ms (128 to 207 ms)
+      and a drag of eight steps settles a median of 212 ms after its last
+      (162 to 235 ms), under the 300 ms tier; the first drawing after
+      launch takes about 2 s, the session's WebKit setting itself up.
     - **The gallery** draws its tiles in the deck's theme and shape, in
       memory, and inserts a drawn template as one undo step, with placeholder
       words in each frame and a plain layout from a nine-row table.
@@ -562,6 +568,11 @@ shrink (record 0100).
   hex digits** (found in item 10's fourth commit, 0136): at 32 bits two
   different outputs of one name can meet in a shared folder. A follow-up
   outside item 10: sixteen, as a design's still now is.
+- **Fragile tests**, failing now and then in the Mac's full suite and
+  passing alone: `aSeeThroughVideoGetsNoRange` (the encoder's
+  -11800/-12815), and `textNotYetReportedIsDeliveredAsThePageIsLetGo`,
+  from the writing editor's TipTap work, which the coordinator takes after
+  item 10.
 
 - A share chart with many slices on one side lifts its first labels above its
   area, even in a layout's own slot. A per-kind least height would let a probe
