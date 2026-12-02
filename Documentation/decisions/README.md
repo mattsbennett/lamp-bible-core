@@ -170,3 +170,7 @@ until two kills in a row reach no one, since one kill can miss a process
 forked as it lands.
 0117 (the commentary pane lays its viewport out again until each block's view
 is in) fixes the half-drawn pane the owner saw at a chapter's open, after 0099.
+0118 (the Mac reader draws a translation's lines, markers, headings and notes)
+is the Mac's half of 0090's translation stack and the last rich-modules item on
+the Mac: chapterApparatus, poetry lines on core's runs, cross-reference markers
+with their panel and setting, styled notes, heading kinds, and carry-on.
