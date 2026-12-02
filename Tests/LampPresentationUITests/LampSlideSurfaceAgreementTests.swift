@@ -275,7 +275,7 @@ struct LampSlideSurfaceAgreementTests {
             Case(picture: .blueGrey, arrangement: .titleAndBody, wash: 0.3, pale: true),
             Case(picture: .blueGrey, arrangement: .frame, backing: "auto", pale: true),
         ]
-        // Unsoftened: drawn and read as it is, one sample a design unit,
+        // Unsoftened: drawn and read as it is, at its own pixels,
         // over an engraving, the busy blocks, the halves and the kit's
         // hairline and grain, on a frame and a layout.
         for picture in [Picture.engraved, .busy, .half, .hairline] {
@@ -464,18 +464,20 @@ struct LampSlideSurfaceAgreementTests {
     private static func render(
         _ slide: LampPresentationSlide, picture url: URL?, step: Int? = nil, standard: Bool = false,
         rightToLeft: Bool = false, theme: LampPresentationTheme = Self.theme,
-        locate: ((LampPresentationBlock) -> URL?)? = nil, presenting: Bool = false, unsoftened: Bool = false
+        locate: ((LampPresentationBlock) -> URL?)? = nil, presenting: Bool = false, unsoftened: Bool = false,
+        height: CGFloat = 900
     ) throws -> (pixels: Pixels, marks: [LampSlideMark], frames: [LampPresentationFrameTreatment]) {
         try renderReporting(
             slide, picture: url, step: step, standard: standard, rightToLeft: rightToLeft, theme: theme,
-            locate: locate, presenting: presenting, unsoftened: unsoftened
+            locate: locate, presenting: presenting, unsoftened: unsoftened, height: height
         ).drawn
     }
 
     private static func renderReporting(
         _ slide: LampPresentationSlide, picture url: URL?, step: Int? = nil, standard: Bool = false,
         rightToLeft: Bool = false, theme: LampPresentationTheme = Self.theme,
-        locate: ((LampPresentationBlock) -> URL?)? = nil, presenting: Bool = false, unsoftened: Bool = false
+        locate: ((LampPresentationBlock) -> URL?)? = nil, presenting: Bool = false, unsoftened: Bool = false,
+        height: CGFloat = 900
     ) throws -> (drawn: (pixels: Pixels, marks: [LampSlideMark], frames: [LampPresentationFrameTreatment]),
                  slideWide: LampPresentationBackdrop.Treatment?) {
         var deck = LampPresentationDeck(title: "D", theme: theme, slides: [slide])
@@ -494,7 +496,7 @@ struct LampSlideSurfaceAgreementTests {
                 .presenting(presenting)
                 .probingMarks { marks = $0 }
                 .revealed(atStep: step)
-                .frame(width: standard ? 1_200 : 1_600, height: 900)
+                .frame(width: height * (standard ? 4.0 / 3 : 16.0 / 9), height: height)
                 .environment(\.layoutDirection, rightToLeft ? .rightToLeft : .leftToRight)
         )
         renderer.scale = 1
@@ -1332,6 +1334,53 @@ struct LampSlideSurfaceAgreementTests {
         #expect(apart <= 1, "a pixel under the words stands \(apart) levels from the still's")
     }
 
+    /// A design's still is read at its own pixels (Codex, round 1 on item
+    /// 8): at `render_design`'s sizes, 1,920 by 1,080 and 1,440 by 1,080,
+    /// black hairlines a pixel wide every four on white, under black words,
+    /// drawn at those sizes. Read at the design's 1,600 units, the hairlines
+    /// were averaged into a grey the words read over, and drawn sharp they
+    /// read short.
+    @Test(arguments: [false, true])
+    func aDesignsStillIsReadAtItsOwnPixels(standard: Bool) throws {
+        let width = standard ? 1_440 : 1_920
+        let context = try #require(CGContext(
+            data: nil, width: width, height: 1_080, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: 1_080))
+        context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+        for y in stride(from: 0, to: 1_080, by: 4) { context.fill(CGRect(x: 0, y: y, width: width, height: 1)) }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("lamp-surface-native-\(UUID().uuidString).png")
+        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, try #require(context.makeImage()), nil)
+        #expect(CGImageDestinationFinalize(destination))
+        defer { try? FileManager.default.removeItem(at: url) }
+        // Every cell holds a hairline, read black.
+        let read = try #require(LampPresentationBackdropSampler.backdrop(
+            at: url, aspectRatio: standard ? .standard : .widescreen, softened: false
+        ))
+        #expect(read.cells.allSatisfy { $0.darkest == .init(red: 0, green: 0, blue: 0) }, "a cell read no hairline")
+        let slide = LampPresentationSlide(
+            layout: .titleAndBody,
+            blocks: [
+                .init(id: "title", kind: .title, text: "Grace", frame: "f"),
+                .init(id: "body", kind: .body, text: "By grace you have been saved through faith.", frame: "f"),
+            ],
+            composition: .init(frames: [.init(name: "f", x: 0.2, y: 0.2, width: 0.6, height: 0.5, size: 44)]),
+            design: .init(still: "Assets/still.png", drawn: .init(with: "w"))
+        )
+        let (pixels, marks, _) = try Self.render(slide, picture: url, standard: standard, theme: Self.paleTheme, height: 1_080)
+        #expect(pixels.width == width && pixels.height == 1_080)
+        let words = marks.filter { $0.isShown && $0.kind == .words }
+        #expect(!words.isEmpty)
+        for mark in words {
+            let drawn = try #require(Self.drawnUnder(mark, in: pixels))
+            let low = mark.contrasts.min() ?? mark.contrast
+            #expect(drawn.contrast >= low * (1 - Self.tolerance), "\(mark.key) short: \(drawn.contrast) against \(low)")
+        }
+    }
+
     /// A background block naming a design's still, as an old phone draws
     /// it, is not read for the design (record 0127): its wash, tint and
     /// focus are neither drawn nor judged, and the still is drawn
@@ -1617,8 +1666,8 @@ struct LampSlideSurfaceAgreementTests {
         #expect((apart.max() ?? 0) < 0.02, "\(apart.max() ?? 0) apart in \(apart.filter { $0 >= 0.02 }.count) cells")
     }
 
-    /// Read unsoftened, a cell is its hundred samples' darkest and
-    /// lightest, one a design unit: a single black pixel on white is its
+    /// Read unsoftened, a cell is its hundred pixels' darkest and lightest,
+    /// on a picture of the design's own size: a single black pixel on white is its
     /// cell's darkest wherever in the cell it stands, and no other cell's,
     /// at either shape. Read softened, it is spread into a grey.
     @Test func anUnsoftenedReadingTakesEachCellsExtremesOverItsHundred() throws {

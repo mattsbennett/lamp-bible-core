@@ -1,11 +1,11 @@
 # 0128. A design's still is read and drawn unsoftened
 
 Status: Accepted, 2026-12-01. Core: `BackdropLook.under`, the sampler's
-unsoftened read (`LampPresentationBackdropSampler.unsoftenedSamplesPerCell`),
+unsoftened read (`LampPresentationBackdropSampler.unsoftened(_:shown:columns:)`),
 the canvas's `softensPictureBehind`; held by
 `LampSlideSurfaceAgreementTests`' unsoftened and design rows and their
 cell-grain ceiling, `anUnsoftenedReadingTakesEachCellsExtremesOverItsHundred`,
-`anUnsoftenedPictureIsNeverWashed`,
+`anUnsoftenedPictureIsNeverWashed`, `aDesignsStillIsReadAtItsOwnPixels`,
 `thePixelUnderAFramesWordsIsTheStillsOnAHairline` and
 `LampPresentationAssetImageCacheTests`'
 `softenedAndUnsoftenedReadingsOfOneFileAreKeptApart`. The slide design
@@ -31,8 +31,9 @@ spread every detail across them.
 ## Decision
 
 **A design's still is drawn as the page drew it, with nothing softened
-under the words, and read so: one sample a design unit, each cell's
-darkest and lightest over its hundred.**
+under the words, and read so: at its own pixels, never scaled, each cell's
+darkest and lightest over every pixel of the still that the cell
+touches.**
 
 - **Softening is the look's** (`BackdropLook.under`): `.softened(wash:)`,
   as before, or `.unsoftened`. The canvas draws no blurred copy where it
@@ -41,9 +42,11 @@ darkest and lightest over its hundred.**
   no samples (a hundred a cell would make 4 MB), and washing a cell's own
   two extremes is 0111's known-wrong path, which can reorder what its
   samples would not. A design reads no wash anyway.
-- **The file is read large enough** that the part the slide shows has a
-  pixel a design unit; the softened read's 1440-pixel copy thins a
-  hairline into a grey.
+- **The file is read at its own size**, the 1,920 or 1,440 by 1,080 pixels
+  `render_design` writes, and each of the slide's 160 or 120 by 90 cells
+  takes the pixels it touches: twelve by twelve at those sizes, ten by ten
+  at the design's own. A hairline a pixel wide is drawn sharp wherever the
+  screen has the pixels for it, so it is read so.
 - **The judge doesn't change**, and is stricter: grain and hairlines now
   count, as a cell's extreme wherever they fall in it.
 
@@ -82,6 +85,16 @@ cells' extremes. The kit's grain was made one-sided, away from the ink
 (0122, amended), rather than the judge loosened, and then every one of
 those cases needed no cover, steps in Linen reading 4.58 and 4.62 at grain
 1 (4.58 and 4.61 at 0). The whole matrix on this path is still to be run.
+
+## Wrong first
+
+Commit 1 read the still at the design's units, 1,600 by 900, one sample a
+unit. A 1,920-pixel still, `render_design`'s size, was scaled down first,
+and a hairline a pixel wide was averaged into a grey the judge read the
+words over; drawn at 1,920, the hairline was sharp and the words read
+short (Codex, round 1 on item 8). A still of black hairlines every four
+pixels on white, under black words at 1,920 and at 1,440 by 1,080, now
+holds the floor; read scaled, it fails there.
 
 ## Rejected
 

@@ -225,10 +225,12 @@ extension LampPresentationSlide {
 
 extension LampPresentationSlide {
     /// The picture behind a slide that draws a design (record 0127): a
-    /// block Lamp makes, carrying the still's path alone, so no tint, wash,
-    /// focus, motion or video is read for it; a page draws its own. It takes
-    /// the id of the first background block naming the same file, which is
-    /// then taken from `remaining` as the design's. Nil, and `remaining`
+    /// block Lamp makes, carrying the still's path, so no tint, wash, focus,
+    /// motion or video is read for it; a page draws its own. It takes the
+    /// id and the description (`altText`, for VoiceOver) of the first
+    /// background block naming the same file, which is then taken from
+    /// `remaining` as the design's; with none, an id of its own that no
+    /// block of the slide has (`designStillID`). Nil, and `remaining`
     /// untouched, where no design is drawn.
     ///
     /// Out of line: `plan` is on the validator's path, held to a stack
@@ -236,9 +238,26 @@ extension LampPresentationSlide {
     @inline(never)
     func designStill(taking remaining: inout [LampPresentationBlock]) -> LampPresentationBlock? {
         guard let still = design?.drawnStill else { return nil }
-        let named = remaining.firstIndex { $0.isBackground && $0.assetPath == still }
-        let id = named.map { remaining.remove(at: $0).id } ?? "\(self.id)#design"
-        return LampPresentationBlock(id: id, kind: .image, assetPath: still, placement: .background)
+        guard let named = remaining.firstIndex(where: { $0.isBackground && $0.assetPath == still }) else {
+            return LampPresentationBlock(id: designStillID, kind: .image, assetPath: still, placement: .background)
+        }
+        let block = remaining.remove(at: named)
+        return LampPresentationBlock(id: block.id, kind: .image, assetPath: still, altText: block.altText, placement: .background)
+    }
+
+    /// The id of a design's still where no block names it: the slide's id
+    /// and `#design`, with `#` and a number after it where a block already
+    /// has that, so it is never mistaken for one (Codex, round 1 on item 8).
+    var designStillID: String {
+        let ids = Set(blocks.map(\.id))
+        let base = "\(id)#design"
+        var candidate = base
+        var number = 2
+        while ids.contains(candidate) {
+            candidate = "\(base)#\(number)"
+            number += 1
+        }
+        return candidate
     }
 }
 

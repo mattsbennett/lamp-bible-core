@@ -200,9 +200,9 @@ workspace, recorded and never read.
 0127 (a slide's design, and its still as the picture behind) and 0128 (a
 design's still is read and drawn unsoftened, amending 0071 and 0124) are
 its fourth core commit, after the key itself (its second): the still is
-the slide's picture behind, the path alone; a background block for an old
+the slide's picture behind, its path and words alone; a background block for an old
 phone only where the page drew no frames; no picture of a framed design
 sent to a shipped remote; and the still drawn and read with nothing
-softened, one sample a design unit, after its first commit made softening
+softened, at its own pixels, after its first commit made softening
 the backdrop look's. 0122 is amended beside them: the kit's grain moves a
 pixel only away from the ink.

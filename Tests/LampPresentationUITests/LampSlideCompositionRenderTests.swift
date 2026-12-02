@@ -377,6 +377,19 @@ struct LampSlideCompositionRenderTests {
         #expect(canvas.spokenOrder.map(\.id) == ["ha", "pa", "hb", "pb"])
     }
 
+    /// A design's still is said first, in the words of the background
+    /// block naming it (core record 0127; Codex, round 1 on item 8).
+    @Test func voiceOverSaysADesignsStillInItsBlocksWords() {
+        var slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
+            .init(id: "ha", kind: .title, text: "A", frame: "a"),
+        ], composition: .init(frames: [.init(name: "a", x: 0, y: 0, width: 0.5, height: 1)]))
+        slide.write(design: .init(still: "Assets/still.png", drawn: .init(with: "w")), altText: "Three cards on a lit ground")
+        let canvas = LampPresentationSlideCanvas(slide: slide, deck: LampPresentationDeck(title: "D", slides: [slide]))
+        let first = canvas.spokenOrder.first
+        #expect(first?.assetPath == "Assets/still.png" && first?.altText == "Three cards on a lit ground")
+        #expect(canvas.spokenOrder.map(\.id).dropFirst() == ["ha"])
+    }
+
     @Test func anchoredAtTheBottomTheWordsSitInTheFramesLowerPart() throws {
         let frame = CGRect(x: 0.1, y: 0.1, width: 0.5, height: 0.8)
         func slide(anchor: String) -> LampPresentationSlide {

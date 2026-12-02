@@ -257,13 +257,32 @@ public struct LampPresentationRemoteState: Codable, Equatable, Sendable {
         _ slide: LampPresentationSlide?, at step: Int
     ) -> (slide: LampPresentationSlide?, step: Int, composed: LampPresentationSlide?, composedStep: Int?) {
         let slide = slide?.comparisonProjection
-        guard let slide, slide.composedPlan != nil else { return (slide?.withoutFramedDesignsStill, step, nil, nil) }
-        var projected = slide.layoutProjection.withoutFramedDesignsStill
+        guard let slide, slide.composedPlan != nil else { return (slide.map(legacyProjection), step, nil, nil) }
+        var projected = legacyProjection(of: slide)
         if projected.revealPlan == slide.revealPlan { return (projected, step, slide, step) }
         projected.reveal = nil
         projected.revealsEmphasis = nil
         let playing = slide.playedClip.map { slide.revealPlan.isPlaying($0, atStep: step) } ?? false
         return (projected, playing ? projected.revealPlan.stepCount : 0, slide, step)
+    }
+
+    /// What a remote is sent of the next slide, for its "Up Next": as the
+    /// current slide is sent, a remote that draws only layouts the same
+    /// projection (`legacyProjection(of:)`), and beside it the arranged
+    /// slide where it is one, each a comparison's with its marks written in
+    /// (record 0105). The two can't drift: a framed design's still left
+    /// out of the one is left out of the other (Codex, round 1 on item 8).
+    public static func sentNext(_ slide: LampPresentationSlide?) -> (slide: LampPresentationSlide?, composed: LampPresentationSlide?) {
+        let next = slide?.comparisonProjection
+        return (next.map(legacyProjection), next?.composedPlan == nil ? nil : next)
+    }
+
+    /// `slide`, a comparison already projected, as a remote that draws only
+    /// layouts draws it: its `layoutProjection`, and without a framed
+    /// design's still (`withoutFramedDesignsStill`, record 0127), which it
+    /// would lay its layout's words over.
+    static func legacyProjection(of slide: LampPresentationSlide) -> LampPresentationSlide {
+        slide.layoutProjection.withoutFramedDesignsStill
     }
 }
 

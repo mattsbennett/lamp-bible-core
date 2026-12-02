@@ -20,23 +20,16 @@ enum LampPresentationBackdropSampler {
     /// under it, so a single noisy pixel does not count as a highlight: the
     /// blur has already spread it, as the canvas spreads it under the words.
     static let samplesPerCell = 3
-    /// Samples along each side of a cell, read unsoftened: one a design
-    /// unit, a cell being ten units square. Nothing is spread under the
-    /// words then, so a hairline or a grain a unit wide is drawn there as it
-    /// is, and is read so: a cell's darkest and lightest are taken over its
-    /// hundred. Nine averages read an engraving's black lines on white as a
-    /// grey that neither is.
-    static let unsoftenedSamplesPerCell = 10
-
     /// The design's width in units, across which the softening's radius is
-    /// measured and the unsoftened samples are taken one a unit.
+    /// measured.
     static func designWidth(_ aspectRatio: LampPresentationAspectRatio) -> Double {
         aspectRatio == .widescreen ? 1_600 : 1_200
     }
 
     /// `image` read as the slide shows it: `softened` blurred by
     /// `LampPresentationBackdrop.softening`, as the canvas lays it under the
-    /// words, nine samples a cell; else as it is, one sample a design unit.
+    /// words, nine samples a cell; else as it is
+    /// (`unsoftened(_:shown:columns:)`).
     static func backdrop(
         from image: CGImage,
         aspectRatio: LampPresentationAspectRatio,
@@ -46,16 +39,16 @@ enum LampPresentationBackdropSampler {
         let columns = aspectRatio == .widescreen
             ? widescreenColumns
             : widescreenColumns * 3 / 4
-        let perSide = softened ? samplesPerCell : unsoftenedSamplesPerCell
-        let width = columns * perSide
-        let height = rows * perSide
-
         // The part of the picture the slide shows, measured from its top.
         let shown = LampPresentationFocus.shown(
             in: CGSize(width: image.width, height: image.height),
             frameRatio: aspectRatio.ratio,
             focus: focus
         )
+        guard softened else { return unsoftened(image, shown: shown, columns: columns) }
+        let perSide = samplesPerCell
+        let width = columns * perSide
+        let height = rows * perSide
 
         let bytesPerRow = width * 4
         var pixels = [UInt8](repeating: 0, count: height * bytesPerRow)
@@ -71,11 +64,9 @@ enum LampPresentationBackdropSampler {
               )
         else { return nil }
         context.interpolationQuality = .high
-        // Softened, the words are drawn over the picture blurred by
+        // The words are drawn over the picture blurred by
         // `LampPresentationBackdrop.softening`, so it is read blurred as well.
-        let picture = softened
-            ? Self.softened(image, radius: LampPresentationBackdrop.softening * shown.width / designWidth(aspectRatio)) ?? image
-            : image
+        let picture = Self.softened(image, radius: LampPresentationBackdrop.softening * shown.width / designWidth(aspectRatio)) ?? image
         // Scale the whole picture so that the shown part lands exactly on the
         // bitmap; Core Graphics clips the rest.
         let scaleX = Double(width) / shown.width
@@ -91,16 +82,73 @@ enum LampPresentationBackdropSampler {
         )
 
         // The bitmap's first row in memory is the top of the picture.
-        var cells: [LampPresentationBackdrop.Cell] = []
-        cells.reserveCapacity(columns * rows)
-        // Every sample, cell by cell, for a wash to choose from again; kept
-        // read softened alone, nine a cell. A hundred a cell would make a
-        // reading of 4 MB, and a picture read unsoftened is a design's
-        // still, which is not washed; washed, its own two are.
+        // Every sample, cell by cell, for a wash to choose from again.
         var samples: [UInt8] = []
-        if softened { samples.reserveCapacity(columns * rows * perSide * perSide * 3) }
+        samples.reserveCapacity(columns * rows * perSide * perSide * 3)
+        let cells = Self.extremes(
+            of: pixels, bytesPerRow: bytesPerRow, columns: columns,
+            spans: { column, row in (column * perSide..<(column + 1) * perSide, row * perSide..<(row + 1) * perSide) },
+            keeping: &samples
+        )
+        var backdrop = LampPresentationBackdrop(columns: columns, rows: rows, cells: cells)
+        backdrop.samples = .init(perCell: perSide * perSide, rgb: samples)
+        return backdrop
+    }
+
+    /// `image` read as it is drawn unsoftened, a design's still (record
+    /// 0128): at its own pixels, never scaled, each cell's darkest and
+    /// lightest over every pixel of the shown part that the cell touches.
+    /// Nothing is spread under the words, so a hairline or a grain a pixel
+    /// wide is drawn there as it is, at whatever size the screen shows it,
+    /// and is read so. Read at the design's 1,600 units, a 1,920-pixel
+    /// still's hairline was averaged away (Codex, round 1 on item 8); nine
+    /// averages read an engraving's black lines on white as a grey that
+    /// neither is. No samples are kept: a picture read unsoftened is never
+    /// washed (`BackdropLook.Under.unsoftened`).
+    static func unsoftened(_ image: CGImage, shown: CGRect, columns: Int) -> LampPresentationBackdrop? {
+        let width = image.width, height = image.height
+        guard width > 0, height > 0, shown.width > 0, shown.height > 0 else { return nil }
+        let bytesPerRow = width * 4
+        var pixels = [UInt8](repeating: 0, count: height * bytesPerRow)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(
+                  data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: bytesPerRow,
+                  space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+              )
+        else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        // The pixels a span of the shown part touches: each from the one its
+        // start lies in to the one its end lies in, one at least, inside the
+        // picture.
+        func span(_ index: Int, of count: Int, from start: Double, across length: Double, limit: Int) -> Range<Int> {
+            let low = start + length * Double(index) / Double(count)
+            let high = start + length * Double(index + 1) / Double(count)
+            let first = min(max(Int(low.rounded(.down)), 0), limit - 1)
+            let last = min(max(Int(high.rounded(.up)), first + 1), limit)
+            return first..<last
+        }
+        var unkept: [UInt8] = []
+        let cells = Self.extremes(
+            of: pixels, bytesPerRow: bytesPerRow, columns: columns,
+            spans: { column, row in
+                (span(column, of: columns, from: shown.minX, across: shown.width, limit: width),
+                 span(row, of: rows, from: shown.minY, across: shown.height, limit: height))
+            },
+            keeping: &unkept, keeps: false
+        )
+        return LampPresentationBackdrop(columns: columns, rows: rows, cells: cells)
+    }
+
+    /// Each cell's darkest and lightest by WCAG luminance, the first of a
+    /// tie, over the pixels `spans` gives it, row by row from the top left;
+    /// each pixel kept in `samples` where `keeps`.
+    private static func extremes(
+        of pixels: [UInt8], bytesPerRow: Int, columns: Int,
+        spans: (Int, Int) -> (Range<Int>, Range<Int>),
+        keeping samples: inout [UInt8], keeps: Bool = true
+    ) -> [LampPresentationBackdrop.Cell] {
         // Each byte's share of WCAG luminance, as `LampPresentationColor`
-        // works it, made once: a hundred samples a cell is 1.4 million.
+        // works it, made once.
         let linear = (0..<256).map { byte -> Double in
             let channel = Double(byte) / 255
             return channel <= 0.039_28 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
@@ -108,16 +156,17 @@ enum LampPresentationBackdropSampler {
         func color(_ offset: Int) -> LampPresentationColor {
             .init(red: Double(pixels[offset]) / 255, green: Double(pixels[offset + 1]) / 255, blue: Double(pixels[offset + 2]) / 255)
         }
+        var cells: [LampPresentationBackdrop.Cell] = []
+        cells.reserveCapacity(columns * rows)
         for row in 0..<rows {
             for column in 0..<columns {
+                let (xs, ys) = spans(column, row)
                 var darkest = (offset: 0, luminance: Double.infinity)
                 var lightest = (offset: 0, luminance: -Double.infinity)
-                for dy in 0..<perSide {
-                    for dx in 0..<perSide {
-                        let x = column * perSide + dx
-                        let y = row * perSide + dy
+                for y in ys {
+                    for x in xs {
                         let offset = y * bytesPerRow + x * 4
-                        if softened { samples.append(contentsOf: pixels[offset..<(offset + 3)]) }
+                        if keeps { samples.append(contentsOf: pixels[offset..<(offset + 3)]) }
                         let luminance = 0.2126 * linear[Int(pixels[offset])] + 0.7152 * linear[Int(pixels[offset + 1])]
                             + 0.0722 * linear[Int(pixels[offset + 2])]
                         if luminance < darkest.luminance { darkest = (offset, luminance) }
@@ -127,9 +176,7 @@ enum LampPresentationBackdropSampler {
                 cells.append(.init(darkest: color(darkest.offset), lightest: color(lightest.offset)))
             }
         }
-        var backdrop = LampPresentationBackdrop(columns: columns, rows: rows, cells: cells)
-        if softened { backdrop.samples = .init(perCell: perSide * perSide, rgb: samples) }
-        return backdrop
+        return cells
     }
 
     /// The context the blur is drawn through.
@@ -157,9 +204,8 @@ enum LampPresentationBackdropSampler {
 
     /// Reads the file at `url` upright as it will be drawn: softened, small
     /// enough to be quick, since the blur takes out what a smaller copy
-    /// would lose; unsoftened, large enough that the part the slide shows
-    /// has a pixel for every design unit, so a hairline is not thinned
-    /// into a grey before it is sampled.
+    /// would lose; unsoftened, at its own size, so a hairline is read at
+    /// the pixels it is drawn with.
     static func backdrop(
         at url: URL,
         aspectRatio: LampPresentationAspectRatio,
@@ -176,9 +222,7 @@ enum LampPresentationBackdropSampler {
                   [
                       kCGImageSourceCreateThumbnailFromImageAlways: true,
                       kCGImageSourceCreateThumbnailWithTransform: true,
-                      kCGImageSourceThumbnailMaxPixelSize: softened
-                          ? 1_440
-                          : unsoftenedPixelSize(of: source, aspectRatio: aspectRatio, focus: focus),
+                      kCGImageSourceThumbnailMaxPixelSize: softened ? 1_440 : ownSize(of: source),
                   ] as CFDictionary
               )
         else { return nil }
@@ -190,24 +234,12 @@ enum LampPresentationBackdropSampler {
         return read
     }
 
-    /// The longest side to read `source` at, upright, for the part of it
-    /// the slide shows to be at least the design's width in pixels: the
-    /// file's own where it is no larger.
-    private static func unsoftenedPixelSize(
-        of source: CGImageSource,
-        aspectRatio: LampPresentationAspectRatio,
-        focus: LampPresentationFocus?
-    ) -> Int {
+    /// The longest side of the picture in `source`: read at it, the picture
+    /// is read whole, never scaled.
+    private static func ownSize(of source: CGImageSource) -> Int {
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
-        let width = (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue ?? 0
-        let height = (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue ?? 0
-        // Orientations 5 to 8 turn the picture a quarter.
-        let turned = ((properties?[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1) >= 5
-        let upright = turned ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
-        let longest = max(upright.width, upright.height)
-        guard longest > 0 else { return Int(designWidth(.widescreen)) }
-        let shown = LampPresentationFocus.shown(in: upright, frameRatio: aspectRatio.ratio, focus: focus)
-        guard shown.width > 0 else { return Int(longest) }
-        return Int((longest * min(designWidth(aspectRatio) / shown.width, 1)).rounded(.up))
+        let width = (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
+        let height = (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
+        return max(width, height, 1)
     }
 }

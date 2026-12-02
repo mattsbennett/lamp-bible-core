@@ -41,11 +41,14 @@ is that still: a block Lamp makes, carrying the path alone.**
   to core. Unknown keys are ignored and lost when Lamp writes the deck.
 - **The still is the picture behind** (`plan.background`), so every reader
   of it follows: the judge, the survey, playback, the credit, thumbnails,
-  the presenter, PDF and the remote. It takes the id of the first
-  background block naming the same file, so that block's credit and place
-  are the still's; a background block naming another file has nowhere to
-  go and is reported, as a second picture behind always was. No tint,
-  wash, focus, motion or video is read: a page draws its own.
+  the presenter, PDF and the remote. It takes the id and the description
+  (`altText`, which VoiceOver says) of the first background block naming
+  the same file, so that block's credit, place and words are the still's;
+  with none, an id no block of the slide has (`designStillID`). A
+  background block naming another file has nowhere to go and is reported,
+  as a second picture behind always was. No tint, wash, focus, motion,
+  video or clip is read: a page draws its own, and the validator's
+  one-video and one-clip checks count none of the block's.
 - **A still whose file is missing** draws the slide's ground, its words
   unjudged, as any missing picture behind does.
 - **Old phones.** Whoever writes a design writes it through
@@ -56,9 +59,12 @@ is that still: a block Lamp makes, carrying the path alone.**
   the page drew frames there is no block, and the remote's projection for a
   shipped remote carries no picture of the design
   (`withoutFramedDesignsStill`), since it would lay its layout's words over
-  cards drawn for frames. A remote that draws composition reads the design.
+  cards drawn for frames. The next slide, for a remote's Up Next, is sent
+  the same way (`sentNext`), the two sharing one projection. A remote that
+  draws composition reads the design.
 - **Warned of, never refused.** Core's validator warns of a design that
-  isn't an object, each field it can't read by its path, a design naming
+  isn't an object, each field it can't read by its path (a page or still
+  set in code is checked as a path too), a design naming
   no still, a still whose file isn't there, and, where the page drew
   frames, a background block naming the still and a slide with no
   composition to set its words in. The deck skill's `validate_deck.py`
@@ -66,6 +72,18 @@ is that still: a block Lamp makes, carrying the path alone.**
 - **`plan` reads the design out of line** (`@inline(never)`), being on the
   validator's path under 0100's budget. The stack test's slide now carries
   a design: 348,600 bytes, as without one, against 405 KB.
+
+## Wrong first
+
+Codex's first round on the item found four ways the still's block wasn't
+quite the slide's: it dropped the fallback block's description, so
+VoiceOver said "Image"; its own id, `<slide>#design`, could be a stored
+block's, which then escaped the warning of a second picture behind; a
+clip on the fallback block was counted as the one the slide plays, so a
+held picture's clip was warned of as shown still; and the Mac sent Up Next
+the layout projection without leaving a framed design's still out, so a
+shipped remote showed it and then dropped it as the slide arrived. And a
+page or still set in code, never decoded, wasn't checked as a path.
 
 ## Rejected
 

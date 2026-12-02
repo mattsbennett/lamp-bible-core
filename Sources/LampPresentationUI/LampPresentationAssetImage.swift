@@ -184,8 +184,8 @@ enum LampPresentationAssetImageCache {
             /// the whole picture, after its tint and under any cover
             /// (record 0111), or nil for none.
             case softened(wash: LampPresentationBackdrop.Wash?)
-            /// As it is, one sample a design unit
-            /// (`LampPresentationBackdropSampler.unsoftenedSamplesPerCell`).
+            /// As it is, read at its own pixels
+            /// (`LampPresentationBackdropSampler.unsoftened(_:shown:columns:)`).
             /// Never washed: its reading keeps no samples for a wash to
             /// choose each cell's extremes from again, and washing a cell's
             /// own two can reorder what its samples would not (record 0111).

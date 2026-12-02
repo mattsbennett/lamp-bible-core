@@ -42,6 +42,8 @@ struct LampPresentationDesignStillTests {
             let block = try #require(background)
             // The fallback block's id, so its credit and home are its own.
             #expect(block.id == "old" && block.isBackground && block.assetPath == Self.still)
+            // Its description, for VoiceOver, and nothing it draws.
+            #expect(block.altText == "Steps")
             #expect(block.focus == nil && block.tint == nil && block.motion == nil && block.video == nil)
             #expect(block.clip == nil && block.wash == nil && block.drawnWash == nil)
         }
@@ -57,6 +59,20 @@ struct LampPresentationDesignStillTests {
         #expect(behind.assetPath == Self.still && behind.id == "s#design")
         // A picture behind that isn't the still has nowhere to go.
         #expect(slide.plan.ignored.map(\.id).contains("photo"))
+    }
+
+    /// The still's own id is one no block of the slide has: a stored block
+    /// already called so is never mistaken for it (Codex, round 1 on item 8).
+    @Test func theStillsOwnIdIsNoBlocksId() throws {
+        let squatters = ["s#design", "s#design#2"].map {
+            LampPresentationBlock(id: $0, kind: .image, assetPath: "Assets/photo.jpg", altText: "P", placement: .background)
+        }
+        let slide = Self.slide(design: Self.design(framed: true), blocks: squatters)
+        let behind = try #require(slide.composedPlan?.background)
+        #expect(behind.id == "s#design#3" && behind.assetPath == Self.still)
+        let ignored: Set<String> = Set((slide.composedPlan?.ignored ?? []).map(\.id))
+        #expect(ignored.isSuperset(of: ["s#design", "s#design#2"]))
+        #expect(slide.layoutProjection.withoutFramedDesignsStill.blocks.contains { $0.id == "s#design" } == false)
     }
 
     @Test func aDesignWithNoStillDrawnLeavesThePictureBehindAsItWas() throws {
@@ -110,6 +126,42 @@ struct LampPresentationDesignStillTests {
         var frameless = Self.slide(design: Self.design(framed: false), blocks: [Self.fallback])
         frameless.composition = nil
         #expect(LampPresentationRemoteState.sent(frameless, at: 0).slide?.blocks.first?.id == "old")
+
+        // Up Next is sent the same, current and next can't differ (Codex,
+        // round 1 on item 8).
+        let next = LampPresentationRemoteState.sentNext(framed)
+        #expect(next.slide == sent.slide)
+        #expect(next.composed?.blocks.contains { $0.id == "old" } == true)
+        #expect(LampPresentationRemoteState.sentNext(laidOut).slide?.blocks.contains { $0.isBackground } == false)
+        #expect(LampPresentationRemoteState.sentNext(frameless).slide?.blocks.first?.id == "old")
+        #expect(LampPresentationRemoteState.sentNext(nil).slide == nil)
+    }
+
+    /// A clip on the background block naming a design's still plays
+    /// nothing, the still playing nothing, so a clip a frame's picture
+    /// holds is the one played, and not warned of as shown still (Codex,
+    /// round 1 on item 8).
+    @Test func aFallbackBlocksClipIsntCountedAsPlayed() throws {
+        var held = LampPresentationBlock(id: "held", kind: .image, assetPath: "Assets/held.jpg", altText: "H", frame: "p")
+        held.clip = .init(source: "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        var slide = Self.slide(design: Self.design(framed: true), blocks: [Self.fallback, held])
+        slide.composition?.frames.append(.init(name: "p", x: 0.6, y: 0.1, width: 0.35, height: 0.6))
+        #expect(slide.composedPlan?.heldPicture?.id == "held")
+        #expect(slide.playedClip?.id == "held")
+        let deck = LampPresentationDeck(title: "D", theme: .lampDark, slides: [slide])
+        let issues = LampPresentationDeckValidator.validate(deck)
+        // The held picture, blocks[1], is the one played; the fallback,
+        // blocks[0], is warned of only for what it carries itself.
+        #expect(!issues.contains { $0.path.hasPrefix("slides[0].blocks[1]") }, "\(issues.map(\.path))")
+    }
+
+    /// A page or still set in code, never read from a file, is still checked
+    /// as a path (Codex, round 1 on item 8).
+    @Test func anUnsafePathSetInCodeIsWarnedOf() {
+        let design = LampPresentationSlideDesign(page: "/Users/x/page.html", still: "../still.png", drawn: .init(with: "w"))
+        let deck = LampPresentationDeck(title: "D", theme: .lampDark, slides: [Self.slide(design: design)])
+        let paths = LampPresentationDeckValidator.validate(deck).filter { $0.path.hasPrefix("slides[0].design") }.map(\.path)
+        #expect(paths == ["slides[0].design.page", "slides[0].design.still"], "\(paths)")
     }
 
     /// A design's still that isn't here is said where the design names it;

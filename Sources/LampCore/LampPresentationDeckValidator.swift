@@ -399,8 +399,14 @@ public enum LampPresentationDeckValidator {
         // `playback` ask them, read here from the plans already made.
         // Asked inside the closure, whose frame is its own, so that this
         // function's Debug frame stays small (record 0100).
+        // A background block naming a design's still is drawn as the still,
+        // which plays nothing (record 0127), whatever it carries (Codex,
+        // round 1 on item 8).
+        let designStill = slide.design?.drawnStill
         let drawnMedia = { (index: Int) in
-            composed == nil || [plan.background?.id, composed?.heldPicture?.id].contains(slide.blocks[index].id)
+            let block = slide.blocks[index]
+            guard designStill == nil || !(block.isBackground && block.assetPath == designStill) else { return false }
+            return composed == nil || [plan.background?.id, composed?.heldPicture?.id].contains(block.id)
         }
         // Those that may loop, as `playback` asks it: a picture with a
         // clip plays the clip, and is said to below.
@@ -466,7 +472,13 @@ public enum LampPresentationDeckValidator {
                 + "left out."),
             ("drawn.frames", "drawn.frames is a list of frames; this one isn't, so it is left out."),
         ]
-        for (field, message) in fields where design.unreadable.contains(field) {
+        // A page or still set in code rather than read from a file isn't
+        // checked as it is read, so its path is checked here (Codex, round 1
+        // on item 8).
+        let unsafe: Set<String> = Set([("page", design.page), ("still", design.still)].compactMap { field, value in
+            value.map { isSafeAssetPath($0) ? nil : field } ?? nil
+        })
+        for (field, message) in fields where design.unreadable.contains(field) || unsafe.contains(field) {
             issues.append((.warning, "\(path).\(field)", message))
         }
         for field in design.unreadable.filter({ $0.hasPrefix("settings.") }).sorted() {
