@@ -223,6 +223,25 @@ extension LampPresentationSlide {
     }
 }
 
+extension LampPresentationSlide {
+    /// The picture behind a slide that draws a design (record 0127): a
+    /// block Lamp makes, carrying the still's path alone, so no tint, wash,
+    /// focus, motion or video is read for it; a page draws its own. It takes
+    /// the id of the first background block naming the same file, which is
+    /// then taken from `remaining` as the design's. Nil, and `remaining`
+    /// untouched, where no design is drawn.
+    ///
+    /// Out of line: `plan` is on the validator's path, held to a stack
+    /// budget (record 0100), and its Debug frame is its locals'.
+    @inline(never)
+    func designStill(taking remaining: inout [LampPresentationBlock]) -> LampPresentationBlock? {
+        guard let still = design?.drawnStill else { return nil }
+        let named = remaining.firstIndex { $0.isBackground && $0.assetPath == still }
+        let id = named.map { remaining.remove(at: $0).id } ?? "\(self.id)#design"
+        return LampPresentationBlock(id: id, kind: .image, assetPath: still, placement: .background)
+    }
+}
+
 public extension LampPresentationSlide {
     /// The most columns a column slide draws: four, which still leaves each
     /// a readable measure across a widescreen slide.
@@ -264,9 +283,14 @@ public extension LampPresentationSlide {
 
         // A picture behind the slide is taken before the layout reads the
         // rest, so no layout mistakes it for the picture beside its prose. A
-        // second one has nowhere to go and is reported.
+        // second one has nowhere to go and is reported. A design's still,
+        // where one is drawn, is the picture behind (record 0127).
         var spareBackgrounds: [LampPresentationBlock] = []
-        if let first = remaining.firstIndex(where: \.isBackground) {
+        if let still = designStill(taking: &remaining) {
+            plan.background = still
+            spareBackgrounds = remaining.filter(\.isBackground)
+            remaining.removeAll(where: \.isBackground)
+        } else if let first = remaining.firstIndex(where: \.isBackground) {
             plan.background = remaining.remove(at: first)
             spareBackgrounds = remaining.filter(\.isBackground)
             remaining.removeAll(where: \.isBackground)

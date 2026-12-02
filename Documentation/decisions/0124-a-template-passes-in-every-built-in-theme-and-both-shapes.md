@@ -6,7 +6,9 @@ Status: Accepted, 2026-12-01. `lamp-bible-macos` 9b429d44: the kit's
 `theTemplatesKeepTheGoldenGrid`, `aTemplateOffersItsSettingsAndKeepsThemInRange`
 and `aTrueOrFalseForANumberTakesItsDefault`. Item 7 of the slide design
 layer plan (`../SlideDesignLayerPlan.md`), its fifth commit, and Codex's
-first round on it.
+first round on it. Amended 2026-12-01 by 0128: a design's still is drawn
+and judged unsoftened, which this matrix wasn't (**Judged on the softened
+path**).
 
 ## Context
 
@@ -92,7 +94,12 @@ at each count's least and most and each toggle turned the other way.**
   judging the words over it, even at no wash. So "no cover needed" holds on
   that path, which is how a design is drawn until item 8. Item 8 draws
   `design.still` unsoftened, and must run this matrix on that path before
-  relying on the result there.
+  relying on the result there. Amended 2026-12-01 (0128): read unsoftened
+  as a design's still, cards, table, steps and timeline in Vespers and
+  Linen, and number in Linen, widescreen, at grain 1 and at 0, need no
+  cover once the grain moves only away from the ink (0122, amended); with
+  the old grain, steps in Linen needed 0.21. The whole matrix on that path
+  is still to be run.
 - **No cover needed, with the shade rule as 0119 and 0122 made it.** The
   plan allowed the shade rule to be tuned until every theme passed, never a
   theme on its own. It needed no tuning: Vespers and the other dark themes

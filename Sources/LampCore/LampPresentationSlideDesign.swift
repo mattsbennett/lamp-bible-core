@@ -163,7 +163,43 @@ public struct LampPresentationSlideDesign: Codable, Equatable, Sendable {
     }
 }
 
+public extension LampPresentationSlideDesign {
+    /// Whether the page drew frames for words: its still has cards or
+    /// surfaces laid out for them, which a layout's words would lie across.
+    var drewFrames: Bool { !(drawn?.frames ?? []).isEmpty }
+
+    /// The background block a Lamp that doesn't know designs draws for this
+    /// one (record 0127): the still, named with `altText`, only where the
+    /// page drew no frames; nil where it did, or where no still is drawn.
+    func oldPhoneBackground(altText: String) -> LampPresentationBlock? {
+        guard let still = drawnStill, !drewFrames else { return nil }
+        return LampPresentationBlock(kind: .image, assetPath: still, altText: altText, placement: .background)
+    }
+}
+
 public extension LampPresentationSlide {
+    /// This slide drawing `design`, written as every writer of a design
+    /// writes it (record 0127): the design set, and the background blocks
+    /// naming its old still or its new one taken away; then, where the page
+    /// drew no frames, a background block naming the new still put first,
+    /// for a Lamp that doesn't know designs. Other blocks are left alone.
+    mutating func write(design: LampPresentationSlideDesign?, altText: String) {
+        let stills = Set([self.design?.drawnStill, design?.drawnStill].compactMap { $0 })
+        blocks.removeAll { $0.isBackground && $0.assetPath.map(stills.contains) == true }
+        self.design = design
+        if let block = design?.oldPhoneBackground(altText: altText) { blocks.insert(block, at: 0) }
+    }
+
+    /// This slide as a remote that doesn't know designs is sent it: where
+    /// its design drew frames, without the background blocks naming the
+    /// design's still (record 0127); otherwise as it is.
+    var withoutFramedDesignsStill: Self {
+        guard let design, design.drewFrames, let still = design.drawnStill else { return self }
+        var slide = self
+        slide.blocks.removeAll { $0.isBackground && $0.assetPath == still }
+        return slide
+    }
+
     /// Every file this slide names (record 0125): its blocks' files
     /// (`LampPresentationBlock.assetPaths`), then its design's still where
     /// the design is drawn (`LampPresentationSlideDesign.drawnStill`).

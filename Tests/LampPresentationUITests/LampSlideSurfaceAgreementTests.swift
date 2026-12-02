@@ -183,13 +183,16 @@ struct LampSlideSurfaceAgreementTests {
         /// The picture drawn and read as it is, with no softening under the
         /// words (`BackdropLook.softened`).
         var unsoftened = false
+        /// The picture a design's still (record 0127), which the canvas
+        /// draws unsoftened of itself; with `unsoftened`.
+        var design = false
 
         var description: String {
             [
                 picture.rawValue, arrangement.rawValue, backing, rule ? "rule" : "", step.map { "step \($0)" } ?? "",
                 standard ? "4:3" : "", rightToLeft ? "rtl" : "", video ? "video" : "", ranged ? "ranged" : "", drift ? "drift" : "",
                 slideInk ? "slide-ink" : "", duotone ? "duotone" : "", wash.map { "wash \($0)" } ?? "", pale ? "pale" : "",
-                unsoftened ? "unsoftened" : "",
+                unsoftened ? "unsoftened" : "", design ? "design" : "",
             ].filter { !$0.isEmpty }.joined(separator: " ")
         }
     }
@@ -286,6 +289,11 @@ struct LampSlideSurfaceAgreementTests {
                 Case(picture: picture, arrangement: .frame, backing: "auto", wash: 0.5, unsoftened: true),
             ]
         }
+        // A design's still, drawn unsoftened by the canvas's own choice.
+        cases += [
+            Case(picture: .hairline, arrangement: .frame, backing: "auto", unsoftened: true, design: true),
+            Case(picture: .busy, arrangement: .titleAndBody, unsoftened: true, design: true),
+        ]
         // No picture: a plate in a colour of its own, with a rule outside it.
         cases += [
             Case(picture: .none, arrangement: .named, backing: "named-plate", rule: true),
@@ -311,6 +319,12 @@ struct LampSlideSurfaceAgreementTests {
     }
 
     static func slide(_ c: Case) -> LampPresentationSlide {
+        var slide = arranged(c)
+        if c.design { slide.design = .init(still: "Assets/picture.png", drawn: .init(with: "agreement")) }
+        return slide
+    }
+
+    private static func arranged(_ c: Case) -> LampPresentationSlide {
         var picture = LampPresentationBlock(
             id: "picture", kind: .image, assetPath: "Assets/picture.png", altText: "A picture", placement: .background
         )
@@ -322,14 +336,16 @@ struct LampSlideSurfaceAgreementTests {
         picture.wash = c.wash
         var body = LampPresentationBlock(id: "body", kind: .body, text: "By grace you have been saved through faith.")
         body.emphasis = [.init(text: "faith", highlight: "gold"), .init(text: "grace")]
-        var blocks: [LampPresentationBlock] = (c.picture == .none ? [] : [picture]) + [
+        // A design's still is no block of the slide's (record 0127).
+        let carriesPicture = c.picture != .none && !c.design
+        var blocks: [LampPresentationBlock] = (carriesPicture ? [picture] : []) + [
             .init(id: "title", kind: .title, text: "Grace"),
             body,
             .init(id: "more", kind: .body, text: "Not of works, lest anyone boast."),
             .init(id: "cite", kind: .citation, text: "Ephesians 2:8"),
             .init(id: "credit", kind: .caption, text: "Photo: a test pattern of the agreement test"),
         ]
-        let words = c.picture == .none ? 0 : 1
+        let words = carriesPicture ? 1 : 0
         let reveal: LampPresentationReveal? = c.step == nil ? nil : .stepwise
         func frame(_ name: String, from: Int = words, through: Int) { for index in from...through { blocks[index].frame = name } }
         var slide: LampPresentationSlide
@@ -871,7 +887,7 @@ struct LampSlideSurfaceAgreementTests {
         let theme = c.pale ? Self.paleTheme : Self.theme
         let (pixels, marks, frames) = try Self.render(
             slide, picture: url, step: c.step, standard: c.standard, rightToLeft: c.rightToLeft, theme: theme,
-            unsoftened: c.unsoftened
+            unsoftened: c.unsoftened && !c.design
         )
         let backdrop = url.flatMap {
             LampPresentationAssetImageCache.backdrop(
@@ -1277,6 +1293,67 @@ struct LampSlideSurfaceAgreementTests {
         #expect(unsoftened.washReading() == nil)
         // Far from the words, the picture as it is, not washed.
         let drawn = try Self.render(slide, picture: url, unsoftened: true)
+        let corner = drawn.pixels.color(20, 20)
+        #expect(abs(corner.red - 0.6) <= 2 / 255 && abs(corner.blue - 0.6) <= 2 / 255, "#\(corner.hex)")
+    }
+
+    /// A design's still (record 0127) is drawn as the page drew it, with
+    /// nothing spread under the words: on the hairline and its grain, every
+    /// pixel under a frame's words, drawn with no cover, is the still's own.
+    @Test func thePixelUnderAFramesWordsIsTheStillsOnAHairline() throws {
+        let url = try #require(Self.pictureURLs[.hairline])
+        let slide = Self.slide(Case(picture: .hairline, arrangement: .frame, backing: "auto", unsoftened: true, design: true))
+        let (pixels, marks, frames) = try Self.render(slide, picture: url)
+        #expect(frames.first { $0.name == "f" }?.cover == 0)
+        let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        var still = [UInt8](repeating: 0, count: 1_600 * 900 * 4)
+        let context = try #require(CGContext(
+            data: &still, width: 1_600, height: 900, bitsPerComponent: 8, bytesPerRow: 1_600 * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: 1_600, height: 900))
+        let words = marks.filter { $0.isShown && $0.kind == .words && $0.frame == "f" }
+        #expect(!words.isEmpty)
+        var apart = 0, hairlines = 0
+        for mark in words {
+            for y in Int(mark.rect.minY.rounded(.up))..<Int(mark.rect.maxY.rounded(.down)) {
+                for x in Int(mark.rect.minX.rounded(.up))..<Int(mark.rect.maxX.rounded(.down)) {
+                    let at = (y * 1_600 + x) * 4
+                    let drawn = pixels.color(x, y)
+                    let own = [still[at], still[at + 1], still[at + 2]].map { Double($0) / 255 }
+                    apart = max(apart, Int((max(abs(drawn.red - own[0]), abs(drawn.green - own[1]), abs(drawn.blue - own[2])) * 255).rounded()))
+                    if y % 90 == 45 { hairlines += 1 }
+                }
+            }
+        }
+        // The hairline crosses the words, so there was one to spread.
+        #expect(hairlines > 0)
+        #expect(apart <= 1, "a pixel under the words stands \(apart) levels from the still's")
+    }
+
+    /// A background block naming a design's still, as an old phone draws
+    /// it, is not read for the design (record 0127): its wash, tint and
+    /// focus are neither drawn nor judged, and the still is drawn
+    /// unsoftened, with no wash to read again.
+    @Test func aFallbackBlocksWashIsntRead() throws {
+        let url = try Self.picture(from: 0, 0) { context, rect in
+            context.setFillColor(CGColor(srgbRed: 0.6, green: 0.6, blue: 0.6, alpha: 1))
+            context.fill(rect)
+        }
+        defer { try? FileManager.default.removeItem(at: url) }
+        var slide = Self.loopSlide(nil)
+        slide.blocks[0].video = nil
+        slide.blocks[0].wash = 0.7
+        slide.blocks[0].tint = .duotone
+        slide.blocks[0].focus = .init(x: 0.9, y: 0.9)
+        slide.design = .init(still: slide.blocks[0].assetPath, drawn: .init(with: "w"))
+        let deck = LampPresentationDeck(title: "D", theme: Self.theme, slides: [slide])
+        let canvas = LampPresentationSlideCanvas(slide: slide, style: .init(deck: deck), assetURL: { $0.isBackground ? url : nil })
+        #expect(canvas.backdropLook.under == .unsoftened)
+        #expect(canvas.backdropLook.tint == nil && canvas.backdropLook.focus == nil)
+        #expect(canvas.washReading() == nil)
+        let drawn = try Self.render(slide, picture: url)
         let corner = drawn.pixels.color(20, 20)
         #expect(abs(corner.red - 0.6) <= 2 / 255 && abs(corner.blue - 0.6) <= 2 / 255, "#\(corner.hex)")
     }

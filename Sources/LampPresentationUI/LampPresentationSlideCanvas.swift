@@ -112,15 +112,18 @@ public struct LampPresentationSlideCanvas: View {
     var hidesWords = false
 
     /// Whether the picture behind is softened under the words and read so
-    /// (`BackdropLook.softened`). True wherever the slide is drawn today;
-    /// only the agreement test draws one unsoftened (`unsoftened()`).
-    var softensPictureBehind = true
+    /// (`BackdropLook.softened`): not where it is a design's still, drawn
+    /// and read as the page drew it (record 0128), nor where the agreement
+    /// test asks for any picture so (`unsoftened()`).
+    var softensPictureBehind: Bool { !drawsUnsoftened && slide.design?.drawnStill == nil }
+    private var drawsUnsoftened = false
 
     /// This canvas drawing and reading its picture behind as it is, with no
-    /// softening under the words: for the agreement test.
+    /// softening under the words, as it draws a design's still: for the
+    /// agreement test, over pictures of its own.
     func unsoftened() -> Self {
         var copy = self
-        copy.softensPictureBehind = false
+        copy.drawsUnsoftened = true
         return copy
     }
 

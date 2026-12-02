@@ -40,7 +40,8 @@ struct LampPresentationDeckValidatorStackTests {
     /// Two columns of passages and their citations in frames, a chart in a
     /// frame with a backing and a rule, and a picture behind: of the slides
     /// measured, the one that goes deepest, through composition,
-    /// attribution, the layout's reading and the reveal.
+    /// attribution, the layout's reading and the reveal. Its picture behind
+    /// is a design's still (record 0127), so `plan` reads the design too.
     static var worstSlide: LampPresentationSlide {
         let chart = LampPresentationBlock(
             id: "chart", kind: .chart, text: "Love by book",
@@ -66,7 +67,10 @@ struct LampPresentationDeckValidatorStackTests {
                 name: "chart", x: 0.65, y: 0.1, width: 0.32, height: 0.8,
                 backing: .init(padding: 30), rule: .init(weight: 8)
             ),
-        ]))
+        ]), design: .init(
+            page: "Assets/columns.html", settings: ["columns": .number(2)], still: "Assets/b.jpg",
+            drawn: .init(with: "w", frames: [.init(name: "a", x: 0.05, y: 0.1, width: 0.28, height: 0.8)])
+        ))
     }
 
     @Test func theValidatorStaysInsideItsStackBudget() {

@@ -248,12 +248,17 @@ public struct LampPresentationRemoteState: Codable, Equatable, Sendable {
     /// A comparison goes as its `comparisonProjection`, its marks written in
     /// as emphasis, both ways: a remote that knows no `compare`, or no bound
     /// on a column, would mark it its own way (record 0105).
+    ///
+    /// A design that drew frames goes with no picture in `slide`
+    /// (`withoutFramedDesignsStill`, record 0127): a shipped remote would lay
+    /// its layout's words over cards drawn for the frames. A remote that
+    /// draws composition reads the design itself.
     public static func sent(
         _ slide: LampPresentationSlide?, at step: Int
     ) -> (slide: LampPresentationSlide?, step: Int, composed: LampPresentationSlide?, composedStep: Int?) {
         let slide = slide?.comparisonProjection
-        guard let slide, slide.composedPlan != nil else { return (slide, step, nil, nil) }
-        var projected = slide.layoutProjection
+        guard let slide, slide.composedPlan != nil else { return (slide?.withoutFramedDesignsStill, step, nil, nil) }
+        var projected = slide.layoutProjection.withoutFramedDesignsStill
         if projected.revealPlan == slide.revealPlan { return (projected, step, slide, step) }
         projected.reveal = nil
         projected.revealsEmphasis = nil
