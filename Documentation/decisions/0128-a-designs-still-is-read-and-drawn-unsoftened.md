@@ -150,6 +150,12 @@ over the grey they were judged on, in both copies.
   corners lie outside its pixels and only bound them
   (`anUnsoftenedCellBoundsTheBlendsAResizedStillShows`).
 
+- **A resize blends across a cell's edge** (Codex, round 9 on item 8):
+  red and green stripes as wide as a cell each read over 5.2:1 against
+  black, but drawn at another width they blend at their edges to about
+  2.9:1. An unsoftened cell's corners now reach two pixels past its edges,
+  the resize filter's reach (`anUnsoftenedCellReachesPastItsEdges`).
+
 ## Rejected
 
 - **A percentile within each cell** in place of its extremes: it would

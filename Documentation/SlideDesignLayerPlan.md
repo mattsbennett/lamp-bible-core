@@ -479,6 +479,15 @@ shrink (record 0100).
   on every frame of a native-words corpus, or WebKit-set words stop.
 
 ## Follow-ups found during item 8
+- **Left from Codex's round 9 on item 8 (P3s):**
+  - a frameless design's missing still is warned of twice, once as the
+    design's ground and once as its fallback block's placeholder, in
+    both validators;
+  - the Python validator keeps an emoji join across two zero-width
+    joiners, where Swift breaks;
+  - the kit's grain picks its direction with `Math.round`, where the
+    canvas stores ties to even, so a channel at the ink's own value can
+    move onto it.
 - **A property test for the judge, as an item of its own** (planner,
   round 8 on item 8): random cells, covers, bands and reveal subsets,
   judged against brute-force pixel truth, seeded, so the next case the

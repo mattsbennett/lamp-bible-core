@@ -1814,8 +1814,16 @@ struct LampSlideSurfaceAgreementTests {
             #expect(unsoftened.columns == columns && unsoftened.rows == 90)
             #expect(unsoftened.cells[cell].darkest == black, "\(dot): #\(unsoftened.cells[cell].darkest.hex)")
             #expect(unsoftened.cells[cell].lightest == white, "\(dot)")
-            let others = unsoftened.cells.indices.filter { $0 != cell && unsoftened.cells[$0].darkest != white }
-            #expect(others.isEmpty, "\(dot): \(others.prefix(4))")
+            // And of every cell whose two-pixel apron reaches it, a resize's
+            // blend across a cell's edge (Codex, round 9 on item 8), and no
+            // other.
+            let reached = Set(unsoftened.cells.indices.filter { index in
+                let (row, column) = index.quotientAndRemainder(dividingBy: columns)
+                return (column * 10 - 2..<column * 10 + 12).contains(x) && (row * 10 - 2..<row * 10 + 12).contains(dot.y)
+            })
+            #expect(reached.contains(cell))
+            let others = unsoftened.cells.indices.filter { unsoftened.cells[$0].darkest != white }
+            #expect(Set(others) == reached, "\(dot): \(others.prefix(6)) against \(reached.sorted().prefix(6))")
             let softened = try #require(LampPresentationBackdropSampler.backdrop(at: url, aspectRatio: dot.ratio))
             #expect(softened.cells[cell].darkest.luminance > 0.2, "\(dot): #\(softened.cells[cell].darkest.hex)")
         }
@@ -1842,6 +1850,26 @@ struct LampSlideSurfaceAgreementTests {
         let cell = unsoftened.cells[unsoftened.columns * 45 + 80]
         #expect(cell.darkest.luminance <= blend.luminance, "#\(cell.darkest.hex)")
         #expect(LampPresentationBackdrop.contrast(of: black, over: [cell], scrim: black, opacity: 0) < 4.5)
+    }
+
+    /// A cell's corners reach two pixels past its edges, where a still drawn
+    /// at another size blends its neighbours in: red and green stripes as
+    /// wide as a cell, each read on its own at over 5.2:1 against black,
+    /// blend at their edges to about 2.9:1 (Codex, round 9 on item 8).
+    @Test func anUnsoftenedCellReachesPastItsEdges() throws {
+        let url = try Self.picture(from: 1_600, 900) { context, _ in
+            for x in stride(from: 0, to: 1_600, by: 20) {
+                context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+                context.fill(CGRect(x: x, y: 0, width: 10, height: 900))
+                context.setFillColor(CGColor(srgbRed: 0, green: 0x95 / 255, blue: 0, alpha: 1))
+                context.fill(CGRect(x: x + 10, y: 0, width: 10, height: 900))
+            }
+        }
+        defer { try? FileManager.default.removeItem(at: url) }
+        let unsoftened = try #require(LampPresentationBackdropSampler.backdrop(at: url, aspectRatio: .widescreen, softened: false))
+        let black = LampPresentationColor(red: 0, green: 0, blue: 0)
+        let cell = unsoftened.cells[unsoftened.columns * 45 + 80]
+        #expect(LampPresentationBackdrop.contrast(of: black, over: [cell], scrim: black, opacity: 0) < 4.5, "#\(cell.darkest.hex)")
     }
 
     /// A range measured from a file of another size is not trusted: the

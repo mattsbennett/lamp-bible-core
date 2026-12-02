@@ -132,11 +132,16 @@ enum LampPresentationBackdropSampler {
         // The pixels a span of the shown part touches: each from the one its
         // start lies in to the one its end lies in, one at least, inside the
         // picture.
+        // Two pixels past each side as well: a still drawn at another size
+        // blends pixels across a cell's edge into it, so its corners bound
+        // what the resize filter reaches, not only its own pixels (Codex,
+        // round 9 on item 8).
+        let apron = 2
         func span(_ index: Int, of count: Int, from start: Double, across length: Double, limit: Int) -> Range<Int> {
             let low = start + length * Double(index) / Double(count)
             let high = start + length * Double(index + 1) / Double(count)
-            let first = min(max(Int(low.rounded(.down)), 0), limit - 1)
-            let last = min(max(Int(high.rounded(.up)), first + 1), limit)
+            let first = min(max(Int(low.rounded(.down)) - apron, 0), limit - 1)
+            let last = min(max(Int(high.rounded(.up)) + apron, first + 1), limit)
             return first..<last
         }
         var unkept: [UInt8] = []
