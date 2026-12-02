@@ -31,7 +31,9 @@ the wrong cards.
   picture: one already there under its name with the same bytes is reused,
   and one with other bytes left alone, the still then named by sixteen hex
   digits, then by all of them, since a deck's picture is the same file at
-  its path for good (0007; Codex, on the fourth commit). A still the deck
+  its path for good (0007; Codex, on the fourth commit). It is placed by a
+  rename that fails where the name is taken, so a file another writer puts
+  there meanwhile is read again, never replaced. A still the deck
   no longer names is pruned with the deck's other unused pictures.
 - **Through core's writer**, `write(design:altText:)` (0127): a frameless
   drawing gains a background block naming the still for an older Lamp; a
