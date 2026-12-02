@@ -461,7 +461,9 @@ shrink (record 0100).
      0071 and 0124); a slide's files in one place; pages stay in the
      workspace (answers 0114); `use` carries the design (amends 0115); a
      stale design is said, never redrawn.
-9. The opt-in `plain` check (loosening 8).
+9. The opt-in `plain` check (loosening 8). Done, Mac cc5ca64f, record 0132: the
+   skill, format and tool ask for it only where a deck will be shown on a Lamp
+   that doesn't know composition.
 10. **Studio:** settings, re-render and the template gallery.
 11. **The gate:** one slide type, the banded table, with WebKit-set words.
     Adopted only on G4.

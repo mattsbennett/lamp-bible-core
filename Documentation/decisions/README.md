@@ -217,3 +217,6 @@ amended it: a covered cell's range is taken over its tones covered where
 the reading keeps them, a softened one's nine, else between its corners,
 the least and most of each channel, covered; and 0071 is amended beside
 it: each ink is solved at the cover its form draws.
+0132 (the plain-layout check is the author's to choose) is the slide design
+layer's item 9: `render_deck`'s `plain` check is asked for only where a deck
+will be shown on a Lamp that doesn't know composition.
