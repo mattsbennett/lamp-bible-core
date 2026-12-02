@@ -61,6 +61,22 @@ once more.
   tool that names otherwise, can be replaced by a true still of that name,
   or replace one: the flat folder's old exposure, which names that stand
   for their bytes don't close.
+- **A gap in a replace.** The publisher sets the file it replaces aside
+  before renaming the new one in, so it can put a set back whole; for that
+  moment the name is empty, and a backup listing the folder then would leave
+  the still out. It needs the two in the same instant.
+- **A cancellation just before Studio's writer is watched.** Studio's
+  writer starts as a task of its own a moment before the cancellation
+  handler is in place; a cancellation in that moment isn't passed on, and
+  the still is placed, as a drawing that landed would place it.
+- **`Assets` moved while a still is encoded.** Studio holds the library's
+  `Assets` open from the start of the writing; a folder moved or replaced
+  meanwhile gets the still, and the deck names one the new folder lacks
+  until it is drawn again.
+- **A stem spelled two ways and cut.** A page named with `é` composed and
+  one with it decomposed are one file on APFS, but cut to the byte limit
+  their stems can differ, so the same still can be written under two
+  names. Only for stems over two hundred bytes.
 - **`render_animation` and prepared videos keep eight hex digits.** They
   name their own outputs the same way, and are a follow-up outside item 10.
 
