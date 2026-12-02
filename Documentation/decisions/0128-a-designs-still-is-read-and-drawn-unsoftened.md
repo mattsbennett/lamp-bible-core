@@ -156,6 +156,15 @@ over the grey they were judged on, in both copies.
   2.9:1. An unsoftened cell's corners now reach two pixels past its edges,
   the resize filter's reach (`anUnsoftenedCellReachesPastItsEdges`).
 
+- **The apron's limits** (Codex, on round 9's fix), recorded, not
+  changed: two pixels is the filter's reach at the sizes a slide is shown,
+  a still drawn at about its own size or half it. Below about a fifth, as
+  a 256-wide thumbnail draws it, a resize reaches further, and a pixel past
+  the apron can blend in; no one reads a slide's words at that size. At its
+  own size the apron is cautious: a line two pixels past a cell that never
+  reaches the cell's words still counts against them. Matching the bounds
+  to the drawing's own scale is left with the judge's property test.
+
 ## Rejected
 
 - **A percentile within each cell** in place of its extremes: it would
