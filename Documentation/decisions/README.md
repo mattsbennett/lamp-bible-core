@@ -248,3 +248,8 @@ item 10's sixth commit: a theme, type, ground or shape edit redraws
 nothing, as 0130 has it, and Studio says how many kit designs it left in
 the old look; Redraw Designs draws them all and writes them as one step of
 undo, each only where its slide still asks for what was drawn.
+
+0139 (the gallery inserts a drawn template) is item 10's seventh commit:
+Studio's gallery shows the kit's nine templates drawn in the deck's look,
+in memory, and inserts one drawn whole as one step of undo, a placeholder
+block in each frame and a plain layout from a table of the nine.
