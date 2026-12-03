@@ -21,22 +21,27 @@ be old.
   slide's now, with Redraw Designs beside it. It reads that from the deck
   on screen and the look each still was seen drawn in
   (`LampStudioLooks`), by the still's name, which stands for its bytes
-  (0136): a still first seen in a deck opened or read in is taken to be
+  (0136), and its drawing's fingerprint, since two looks can paint the
+  same bytes: a still first seen in a deck opened or read in is taken to be
   drawn in its slide's look then, and one Studio draws, in the look it was
   drawn in. So an undo, a redo or a copied slide is said as the deck
   holds it.
 - **Redraw Designs is a command**, always in the Deck menu. It draws every
   kit design in the deck as the deck holds it, one after another, showing
-  how far it is, and writes once, when the last drawing lands or fails, as
-  one step of undo of its own, made as it is written and joined to nothing
-  before it. One undo puts every old still back.
+  how far it is, keeping each new still encoded in memory, and writes the
+  stills into the library, and the designs into the deck, only when the
+  last drawing lands or fails: a batch cancelled leaves no still for sync
+  to carry. The deck's change is one step of undo of its own, made as it
+  is written and joined to nothing before it. One undo puts every old
+  still back.
 - **At the write, a slide takes its drawing only if it still holds the
   design the batch began from, and its page, settings, theme and size are
   still those it was drawn for** (0133's check). A slide whose own
   setting's drawing is on its way is passed over: that edit wins for its
-  slide. A design whose drawing comes back with the
-  fingerprint it holds, its still there, is left alone and writes no
-  still; where none changed, there is no step.
+  slide. A design whose drawing comes back with the fingerprint it holds,
+  its still there, is left alone and writes no still, and its still is
+  then known to be in the look it was drawn in; where none changed, there
+  is no step.
 - **A theme or shape edit while it draws cancels it**: nothing it drew is
   written, even where the edit lands with the batch's last drawing, since
   any of its designs, a changed still or not, now in a look other than the
