@@ -242,3 +242,9 @@ what `LampPresentationAssetHolds` holds, Studio's undo, its deck on screen,
 a still being drawn and a picture being added, each held before its file
 exists, and lists the folder before it reads the holds. Another Mac's prune
 is carried out here whatever this Mac holds, a recorded limit.
+
+0138 (Studio redraws designs when asked, as one step), ruled by Fable, is
+item 10's sixth commit: a theme, type, ground or shape edit redraws
+nothing, as 0130 has it, and Studio says how many kit designs it left in
+the old look; Redraw Designs draws them all and writes them as one step of
+undo, each only where its slide still asks for what was drawn.

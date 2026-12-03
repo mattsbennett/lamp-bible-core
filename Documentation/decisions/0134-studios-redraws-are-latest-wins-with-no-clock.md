@@ -18,9 +18,11 @@ Each slide has at most one drawing in flight and one waiting. A newer ask
 replaces the waiting one; a drawing that lands starts its slide's waiting
 one. So however fast the steps come, a drag draws its first step and then
 its latest, and never one superseded while it waited; no timer decides
-anything. A gone slide starts nothing more. Asked for every design at once,
-as a theme edit asks, the selected slide's drawing comes first. A landed
-drawing is written only if its slide still asks for it (0133).
+anything. A gone slide starts nothing more. A landed drawing is written
+only if its slide still asks for it (0133). The queue once also took every
+design at once for a theme edit, the selected slide's first, holding the
+rest behind it; that went with 0138, where a theme edit redraws nothing
+and Redraw Designs draws its batch apart from the queue.
 
 G1's tiers now decide only feedback: how soon Studio shows that a still is
 being drawn, which Studio shows the moment it is asked.

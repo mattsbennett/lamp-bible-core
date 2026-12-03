@@ -490,9 +490,10 @@ shrink (record 0100).
       against `drawn.frames`. Undo restores a whole deck and redraws nothing.
     - **Redrawing** is latest-wins with no clock: one drawing in flight and
       one waiting a slide, applied only if the slide still asks for what it
-      drew. A drag is one undo step. A theme, type, ground or shape edit
-      redraws the deck's drawable designs, selected slide first. G1's tiers
-      decide only feedback.
+      drew. A drag is one undo step. A setting redraws its design; a theme,
+      type, ground or shape edit offers to: Studio says how many designs it
+      left in the old look, and Redraw Designs draws them all as one step
+      (0138). G1's tiers decide only feedback.
     - **G1, closed** after commit 5 (0134): measured end to end in the app,
       Release, quiet machine, from a setting's asking to the deck holding
       its drawing, a single edit takes a median of 172 ms (128 to 207 ms)
@@ -508,7 +509,7 @@ shrink (record 0100).
       3. Kit pages drawn from the kit alone.
       4. The still written into the library.
       5. Settings controls from the schema; then measure.
-      6. Theme edits redraw.
+      6. Redraw Designs, offered after a theme edit (0138).
       7. The gallery.
       8. Workspace pages in Studio.
       9. Core and `validate_deck.py` warn of a drawn design with no `page`
@@ -516,7 +517,7 @@ shrink (record 0100).
       10. Docs, and the plan marked done with the timing.
     - **Records** from 0133: a kit page drawn from the kit alone (amends
       0126); Studio writes a design whole; a latest-wins redraw (closes G1's
-      call); a theme edit in Studio redraws its designs (amends 0130);
+      call); Studio redraws designs when asked, as one step (0138);
       geometry is the page's and the rest merges; the gallery inserts a
       drawn template; a design that can't be checked is warned of.
 11. **The gate:** one slide type, the banded table, with WebKit-set words.
