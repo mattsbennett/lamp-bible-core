@@ -616,10 +616,12 @@ public struct LampPresentationComposedPlan: Equatable, Sendable {
     /// frame holding a picture or chart sizes alone, as one whose name no
     /// other such frame gives does; one with no words has nothing to size.
     public var sizeGroups: [[String]] {
-        var order: [String] = []
-        var members: [String: [String]] = [:]
+        // Keyed by the name's bytes, so two spellings Swift holds equal,
+        // `é` composed and decomposed, name two groups (Codex, round 2).
+        var order: [[UInt8]] = []
+        var members: [[UInt8]: [String]] = [:]
         for placed in frames where placed.picture == nil && !placed.blocks.isEmpty {
-            guard let name = placed.frame.drawnSizeWith else { continue }
+            guard let name = placed.frame.drawnSizeWith.map({ Array($0.utf8) }) else { continue }
             if members[name] == nil { order.append(name) }
             members[name, default: []].append(placed.id)
         }

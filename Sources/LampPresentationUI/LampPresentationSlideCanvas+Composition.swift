@@ -537,10 +537,16 @@ extension LampPresentationSlideCanvas {
                 let inset = placed.frame.wordsInset(onGrid: Double(slideWidth))
                 let across = Double(slideWidth) * (placed.frame.width ?? 0) - 2 * inset
                 let ladder = placed.frame.steppedSizes
-                // The sizes it fits at, as `fits(from:)` judges one alone.
-                let fitting = Set(probes.filter { $0.name == id && !$0.chartRoom && $0.fits }.map(\.size)
-                    .filter { widestWord(of: placed, at: $0, theme: theme, unit: unit) <= across })
-                guard let step = ladder.firstIndex(where: fitting.contains) else { continue }
+                // The sizes whose words fit its height; each probed was
+                // first found to fit its widest word across (`sizes(for:)`),
+                // but for the smallest, probed whether it does or not. So
+                // the largest that fits is asked of its width alone, as
+                // `fits(from:)` asks it of a frame alone, and the smaller,
+                // whose words are narrower, aren't measured again (Codex,
+                // round 2).
+                let fitting = Set(probes.filter { $0.name == id && !$0.chartRoom && $0.fits }.map(\.size))
+                guard let step = ladder.firstIndex(where: fitting.contains),
+                      widestWord(of: placed, at: ladder[step], theme: theme, unit: unit) <= across else { continue }
                 needs.append((placed, ladder, step, fitting))
             }
             guard let deepest = needs.map(\.step).max(),

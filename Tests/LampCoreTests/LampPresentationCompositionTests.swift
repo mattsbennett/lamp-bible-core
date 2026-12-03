@@ -490,6 +490,14 @@ struct LampPresentationCompositionTests {
             .init(kind: .body, text: "Words", frame: $0)
         }, composition: composition)
         #expect(slide.composedPlan?.sizeGroups == [])
+        // Two spellings of one word, `é` composed and decomposed, are two
+        // names; the same spelling twice is one (Codex, round 2).
+        var accents = slide
+        accents.composition?.frames[0].sizeWith = "caf\u{E9}"
+        accents.composition?.frames[1].sizeWith = "cafe\u{301}"
+        #expect(accents.composedPlan?.sizeGroups == [])
+        accents.composition?.frames[1].sizeWith = "caf\u{E9}"
+        #expect(accents.composedPlan?.sizeGroups == [["a", "b"]])
     }
 
     /// Only drawn frames with words and no picture or chart are sized
