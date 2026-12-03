@@ -235,3 +235,10 @@ fourth commit, ruled by Fable: `render_design`'s stills and Studio's are
 named `<stem>-<16 hex>.jpg` by one function, the stem lowercased, and always
 published, replacing what is there, which under that name is the same
 picture.
+
+0137 (the asset prune trusts one registry of holds) is item 10's fifth
+commit's, ruled by Fable: the Mac's prune keeps what saved decks name and
+what `LampPresentationAssetHolds` holds, Studio's undo, its deck on screen,
+a still being drawn and a picture being added, each held before its file
+exists, and lists the folder before it reads the holds. Another Mac's prune
+is carried out here whatever this Mac holds, a recorded limit.

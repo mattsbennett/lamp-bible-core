@@ -33,19 +33,24 @@ the wrong cards.
   (`LampDesignTool.writeStill`), so the same drawing is the same file under
   the same name whichever wrote it, and a name stands for its bytes (0136).
   A still the deck no longer names is pruned with the deck's other unused
-  pictures, unless an open Studio window's deck on screen, saved or not,
-  names it, or its undo or redo could bring back a deck that does
-  (`LampDeckEditHistory.assetNamesHeld()`). A drawing superseded while it
-  drew writes no still.
+  pictures, but not while the app holds it (0137): from before it is
+  written until the deck on screen names it, and while that deck, saved
+  or not, or Studio's undo or redo names it. A drawing superseded while
+  it drew writes no still. Where a design's still is gone from the
+  library, as another Mac's prune may take it, the Design section says so
+  and offers Draw Again, which draws the design as the deck holds it.
 - **Controls from the page** (the fifth commit, `LampStudioDesigner` and
   Studio's Design section): a control for each setting the page's schema
   offers but a picture (a toggle, a count, an amount, a choice), shown as
   asked while a drawing is in flight over the design the slide still
-  holds, and as the deck holds them otherwise,
-  each as the kit's `template` reads it, so as the page drew it: a stored
-  `"3"` is the count 3 (`LampDesignRenderer.Setting.applied`).
+  holds, with a sign beside each control whose drawing is on the way, and
+  as the deck holds them otherwise, each as the kit's `template` reads it,
+  so as the page drew it: a stored `"3"` is the count 3
+  (`LampDesignRenderer.Setting.applied`).
   The schema is learnt from a drawing that writes nothing, so opening a
-  slide never redraws its design (0130). An edit is one step of undo, a
+  slide never redraws its design (0130). Opening a deck that holds a kit
+  design readies the designer's session (`LampDesignRenderer.warm`): its
+  offline rules compiled and an empty web view loaded, no page drawn. An edit is one step of undo, a
   drag's drawings one between them.
 - **Through core's writer**, `write(design:altText:)` (0127): a frameless
   drawing gains a background block naming the still for an older Lamp; a
@@ -59,6 +64,12 @@ the wrong cards.
   page never drew, stays, after the page's.
 
 ## Limits
+
+- **An edit in flight when Studio closes, or moves to another deck, is not
+  taken.** The control shows the asked value while its drawing is on the
+  way, but the deck changes only once the drawing lands, and a window gone
+  takes nothing; waiting on a page to close the window would be the worse
+  failure, and writing the deck after it would be a second writer.
 
 Left from Codex's review of the fifth commit, as rare or slight:
 

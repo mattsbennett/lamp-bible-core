@@ -76,6 +76,26 @@ struct LampPresentationAssetFilesTests {
         #expect(try fixture.contents() == "keep")
     }
 
+    /// The folder is listed before what to keep is read: a file made
+    /// after the listing, as a holder makes one after recording its hold,
+    /// isn't removed though nothing names it, and one listed that nothing
+    /// names or keeps goes (record 0137).
+    @Test func aPruneRemovesOnlyWhatItListedBeforeReadingWhatToKeep() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try LampPresentationAssetFiles.merge([revision("old")], into: fixture.assets)
+        let late = fixture.assets.appendingPathComponent("late.jpg")
+        var asked = 0
+        try fixture.store.pruneUnreferencedAssets(keeping: {
+            asked += 1
+            try Data("late".utf8).write(to: late)
+            return []
+        })
+        #expect(asked == 1)
+        #expect(FileManager.default.fileExists(atPath: late.path))
+        #expect(!FileManager.default.fileExists(atPath: fixture.assets.appendingPathComponent("photo.jpg").path))
+    }
+
     @Test func anAssetDirectoryLinkCannotBeReadMergedOrPruned() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

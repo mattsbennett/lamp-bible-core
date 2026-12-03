@@ -39,16 +39,26 @@ public enum LampPresentationAssetFiles {
     public static func prune(
         in directory: URL, referencedNames: Set<String>, fileManager: FileManager = .default
     ) throws {
-        try requirePlainDirectory(directory.deletingLastPathComponent(), fileManager: fileManager)
-        try requirePlainDirectory(directory, fileManager: fileManager)
-        guard fileManager.fileExists(atPath: directory.path) else { return }
-        for url in try fileManager.contentsOfDirectory(
-            at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
-            options: [.skipsHiddenFiles]
-        ) where !referencedNames.contains(url.lastPathComponent) {
+        for url in try plainFiles(in: directory, fileManager: fileManager)
+        where !referencedNames.contains(url.lastPathComponent) {
             let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
             guard values.isRegularFile == true, values.isSymbolicLink != true else { continue }
             try fileManager.removeItem(at: url)
+        }
+    }
+
+    /// The visible plain files in `directory`, a plain folder in a plain
+    /// folder: what a prune may remove.
+    static func plainFiles(in directory: URL, fileManager: FileManager) throws -> [URL] {
+        try requirePlainDirectory(directory.deletingLastPathComponent(), fileManager: fileManager)
+        try requirePlainDirectory(directory, fileManager: fileManager)
+        guard fileManager.fileExists(atPath: directory.path) else { return [] }
+        return try fileManager.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
+            options: [.skipsHiddenFiles]
+        ).filter { url in
+            let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            return values.isRegularFile == true && values.isSymbolicLink != true
         }
     }
 
@@ -64,25 +74,36 @@ public enum LampPresentationAssetFiles {
 }
 
 public extension LampPresentationDeckStore {
-    /// Decode every stored deck before removing any image. A damaged deck is
-    /// not evidence that its images are unused, so a failed read preserves them.
-    /// `keeping` names images something else still needs, such as an undo
-    /// that would put back a deck showing them.
-    func pruneUnreferencedAssets(keeping: Set<String> = [], fileManager: FileManager = .default) throws {
+    /// Removes the images no stored deck names and `keeping` doesn't give.
+    /// Every stored deck is decoded before any image is removed: a damaged
+    /// deck is not evidence that its images are unused, so a failed read
+    /// preserves them. `keeping` names images something else still needs,
+    /// such as an undo that would put back a deck showing them.
+    ///
+    /// The folder is listed first, and `keeping` and the decks read after,
+    /// and only what was listed is removed. So a holder that records its
+    /// hold before its file exists is always seen: a file in the listing was
+    /// made before it, and its hold before that. A file made since the
+    /// listing is never touched (record 0137).
+    func pruneUnreferencedAssets(keeping: () throws -> Set<String> = { [] }, fileManager: FileManager = .default) throws {
         guard fileManager.fileExists(atPath: decksDirectoryURL.path) else { return }
+        let listed = try LampPresentationAssetFiles.plainFiles(in: assetsDirectoryURL, fileManager: fileManager)
+        guard !listed.isEmpty else { return }
+        var referenced = try keeping()
         let files = try fileManager.contentsOfDirectory(
             at: decksDirectoryURL, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
             options: [.skipsHiddenFiles]
         ).filter { $0.pathExtension.lowercased() == LampPresentationDeckPortableLayout.deckExtension }
-        var referenced = keeping
         for file in files {
             let values = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
             guard values.isRegularFile == true, values.isSymbolicLink != true else { continue }
             referenced.formUnion(try Self.decode(Data(contentsOf: file)).referencedAssetNames)
         }
-        try LampPresentationAssetFiles.prune(
-            in: assetsDirectoryURL, referencedNames: referenced, fileManager: fileManager
-        )
+        for url in listed where !referenced.contains(url.lastPathComponent) {
+            let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            guard values.isRegularFile == true, values.isSymbolicLink != true else { continue }
+            try fileManager.removeItem(at: url)
+        }
     }
 }
 
