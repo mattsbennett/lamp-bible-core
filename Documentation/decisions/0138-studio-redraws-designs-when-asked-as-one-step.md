@@ -59,6 +59,10 @@ be old.
 - **A design replaced by a reload while a batch draws** can be said, in
   its settings and in the batch's count, to have failed, where the design
   replaced did.
+- **A setting's drawing on its way over a design a reload has since
+  replaced** still makes the batch pass that slide over, though the
+  setting's drawing will itself be dropped: the slide keeps its old
+  still.
 - **A typeface named in two Unicode spellings** is one look to Studio and
   two to the fingerprint, so a drawing can land and then be said stale.
 - **A batch cancelled as it writes its stills** leaves those already
