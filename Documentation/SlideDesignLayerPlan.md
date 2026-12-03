@@ -578,6 +578,11 @@ shrink (record 0100).
     (a NaN number fails to save; 201 characters is lost on reopen);
   - render_deck's notes should choose pictures from the slide's plan, not
     its blocks, for a held picture whose poster is the design's still.
+- **Left from Codex's last round on item 10 (a P3):** `validate_deck.py`'s
+  `safe_asset_path` trims with Python's `strip`, which keeps a zero-width
+  space core's trimming takes away, so a path of `Assets/` and one is read
+  apart; the two validators' trimming should agree, with the case in the
+  agreement test.
 - **`render_animation` and prepared videos still name their outputs by eight
   hex digits** (found in item 10's fourth commit, 0136): at 32 bits two
   different outputs of one name can meet in a shared folder. A follow-up
