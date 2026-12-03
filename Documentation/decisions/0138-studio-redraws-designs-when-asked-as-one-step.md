@@ -24,14 +24,26 @@ be old.
   how far it is, and writes once, when the last drawing lands or fails, as
   one step of undo of its own, made as it is written and joined to nothing
   before it. One undo puts every old still back.
-- **At the write, a slide takes its drawing only if its page, settings,
-  theme and size are still those it was drawn for** (0133's check). A
-  slide whose own setting's drawing is on its way is passed over: that
-  edit wins for its slide. A design whose drawing comes back with the
+- **At the write, a slide takes its drawing only if it still holds the
+  design the batch began from, and its page, settings, theme and size are
+  still those it was drawn for** (0133's check). A slide whose own
+  setting's drawing is on its way is passed over: that edit wins for its
+  slide. A design whose drawing comes back with the
   fingerprint it holds, its still there, is left alone and writes no
   still; where none changed, there is no step.
 - **A theme or shape edit while it draws cancels it**: nothing it drew is
-  written. So do an undo, a redo and another deck.
+  written, even where the edit lands with the batch's last drawing, since
+  any slide drawn in a look other than its own drops the whole batch. So
+  do an undo, a redo and another deck.
+- **What Studio says follows the deck**: a design that failed to draw is
+  still said to be in the old look, and an undo or a redo puts back what
+  was said of the deck it restores.
+
+## Limits
+
+- **An edit landing in the same update of the view as the batch** is one
+  change to the deck with it, and one step: undoing it undoes both. Both
+  must come between two updates of the window.
 
 ## Wrong first
 
