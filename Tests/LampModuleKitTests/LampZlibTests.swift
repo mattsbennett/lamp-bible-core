@@ -1,7 +1,10 @@
+import Darwin
 import Foundation
 import Testing
 @testable import LampModuleKit
 
+/// Serialized, so the footprint test is not measuring its neighbours.
+@Suite(.serialized)
 struct LampZlibTests {
     private func temporaryURL() -> URL {
         FileManager.default.temporaryDirectory
@@ -52,5 +55,187 @@ struct LampZlibTests {
         #expect(throws: LampZlib.DecompressionError.invalidData) {
             try LampZlib.decompress(Data(), to: url)
         }
+    }
+
+    // MARK: File to file
+
+    /// What packs to almost nothing, what does not pack at all, and a
+    /// stream shorter than one chunk.
+    private var fixtures: [Data] {
+        var state: UInt64 = 0x5EED
+        var noise = Data(count: 3 << 20)
+        noise.withUnsafeMutableBytes { buffer in
+            for index in buffer.indices {
+                state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+                buffer[index] = UInt8(truncatingIfNeeded: state >> 33)
+            }
+        }
+        return [original, noise, Data("short".utf8), Data(repeating: 0, count: 5 << 20)]
+    }
+
+    private func packedFile(_ data: Data) throws -> URL {
+        let url = temporaryURL()
+        try ((data as NSData).compressed(using: .zlib) as Data).write(to: url)
+        return url
+    }
+
+    @Test func unpacksAFileAsNSDataUnpacksIt() throws {
+        for fixture in fixtures {
+            let packed = try packedFile(fixture)
+            let url = temporaryURL()
+            defer {
+                try? FileManager.default.removeItem(at: packed)
+                try? FileManager.default.removeItem(at: url)
+            }
+
+            try LampZlib.decompress(fileAt: packed, to: url)
+
+            let expected = try (Data(contentsOf: packed) as NSData).decompressed(using: .zlib) as Data
+            #expect(try Data(contentsOf: url) == expected)
+            #expect(expected == fixture)
+        }
+    }
+
+    @Test func aTruncatedFileThrowsAndLeavesNothing() throws {
+        let packed = try (original as NSData).compressed(using: .zlib) as Data
+        for length in [packed.count / 2, packed.count - 1, 1] {
+            let source = temporaryURL()
+            let url = temporaryURL()
+            defer {
+                try? FileManager.default.removeItem(at: source)
+                try? FileManager.default.removeItem(at: url)
+            }
+            try packed.prefix(length).write(to: source)
+
+            #expect(throws: LampZlib.DecompressionError.invalidData) {
+                try LampZlib.decompress(fileAt: source, to: url)
+            }
+            #expect(!FileManager.default.fileExists(atPath: url.path))
+        }
+    }
+
+    @Test func aFileThatIsNotZlibThrowsAndLeavesNothing() throws {
+        for bytes in [Data(repeating: 0xFF, count: 64), Data()] {
+            let source = temporaryURL()
+            let url = temporaryURL()
+            defer {
+                try? FileManager.default.removeItem(at: source)
+                try? FileManager.default.removeItem(at: url)
+            }
+            try bytes.write(to: source)
+
+            #expect(throws: LampZlib.DecompressionError.invalidData) {
+                try LampZlib.decompress(fileAt: source, to: url)
+            }
+            #expect(!FileManager.default.fileExists(atPath: url.path))
+        }
+    }
+
+    @Test func aMissingSourceThrowsAndWritesNothing() {
+        let url = temporaryURL()
+        #expect(throws: (any Error).self) {
+            try LampZlib.decompress(fileAt: temporaryURL(), to: url)
+        }
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+    }
+
+    @Test func unpackingPastTheCapThrowsAndLeavesNothing() throws {
+        let packed = try packedFile(original)
+        let url = temporaryURL()
+        defer {
+            try? FileManager.default.removeItem(at: packed)
+            try? FileManager.default.removeItem(at: url)
+        }
+
+        #expect(throws: LampZlib.DecompressionError.tooLarge) {
+            try LampZlib.decompress(fileAt: packed, to: url, maximumBytes: Int64(original.count - 1))
+        }
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+
+        try LampZlib.decompress(fileAt: packed, to: url, maximumBytes: Int64(original.count))
+        #expect(try Data(contentsOf: url) == original)
+    }
+
+    /// Bytes after the end of the stream are ignored, as `NSData` ignores
+    /// them: a file that unpacked before still unpacks.
+    @Test func bytesAfterTheStreamAreIgnoredAsBefore() throws {
+        var packed = try (original as NSData).compressed(using: .zlib) as Data
+        packed.append(Data("trailing".utf8))
+        let source = temporaryURL()
+        let url = temporaryURL()
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: url)
+        }
+        try packed.write(to: source)
+
+        #expect(try (packed as NSData).decompressed(using: .zlib) as Data == original)
+        try LampZlib.decompress(fileAt: source, to: url)
+        #expect(try Data(contentsOf: url) == original)
+    }
+
+    /// The unpack holds a chunk of each side, never a file: 64 MiB that
+    /// will not pack grows the footprint by far less than its size. The
+    /// bound is half the file, not the two chunks it needs, because the
+    /// footprint is the whole process's and other suites run beside this.
+    /// It catches the unpacked bytes held in memory, as `NSData.decompressed`
+    /// holds them; a mapped read of the source is not in the footprint.
+    @Test func theFootprintStaysBoundedWhileUnpacking() throws {
+        let size = 64 << 20
+        var state: UInt64 = 0x6C61_6D70
+        var noise = Data(count: size)
+        noise.withUnsafeMutableBytes { buffer in
+            let words = buffer.bindMemory(to: UInt64.self)
+            for index in words.indices {
+                state ^= state >> 12
+                state ^= state << 25
+                state ^= state >> 27
+                words[index] = state &* 0x2545_F491_4F6C_DD1D
+            }
+        }
+        let packed = try packedFile(noise)
+        noise = Data()
+        let url = temporaryURL()
+        defer {
+            try? FileManager.default.removeItem(at: packed)
+            try? FileManager.default.removeItem(at: url)
+        }
+
+        let start = Self.footprint()
+        var peak = start
+        try LampZlib.decompress(fileAt: packed, to: url, maximumBytes: .max) {
+            peak = max(peak, Self.footprint())
+        }
+
+        #expect(try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int == size)
+        #expect(peak - start < 32 << 20, "grew \((peak - start) >> 20) MiB")
+    }
+
+    /// The streamed packer writes `NSData.compressed(using: .zlib)`'s bytes
+    /// exactly: module digests are pinned, and any change republishes them.
+    @Test func packingAFileWritesWhatNSDataWrites() throws {
+        for fixture in fixtures {
+            let source = temporaryURL()
+            let url = temporaryURL()
+            defer {
+                try? FileManager.default.removeItem(at: source)
+                try? FileManager.default.removeItem(at: url)
+            }
+            try fixture.write(to: source)
+
+            try LampZlib.compress(fileAt: source, to: url)
+
+            #expect(try Data(contentsOf: url) == (fixture as NSData).compressed(using: .zlib) as Data)
+        }
+    }
+
+    private static func footprint() -> Int {
+        var info = rusage_info_v4()
+        _ = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
+                proc_pid_rusage(getpid(), RUSAGE_INFO_V4, $0)
+            }
+        }
+        return Int(info.ri_phys_footprint)
     }
 }

@@ -12,11 +12,109 @@ public enum LampZlib {
     public enum DecompressionError: Error, Equatable {
         /// The data is damaged, or ends before the stream does.
         case invalidData
+        /// The unpacked bytes would pass the most the caller allows.
+        case tooLarge
     }
 
     /// Replaces whatever is at `url` with the unpacked bytes.
     public static func decompress(_ data: Data, to url: URL) throws {
         try process(data, operation: COMPRESSION_STREAM_DECODE, to: url)
+    }
+
+    /// Unpacks the file at `source` into `url`, a chunk at a time from file
+    /// to file, so neither the packed nor the unpacked bytes are ever held
+    /// in memory. Reads through a file descriptor, not a mapping: a file a
+    /// reader picks may be on a volume that mapping does not trust, where
+    /// `.mappedIfSafe` would read it whole.
+    ///
+    /// Replaces whatever is at `url`. Throws `tooLarge` once the unpacked
+    /// bytes would pass `maximumBytes`, and `invalidData` for damaged or
+    /// truncated input; either way, nothing is left at `url`.
+    public static func decompress(fileAt source: URL, to url: URL, maximumBytes: Int64 = .max) throws {
+        try decompress(fileAt: source, to: url, maximumBytes: maximumBytes, afterEachWrite: {})
+    }
+
+    /// `afterEachWrite` runs after each chunk is written, for a test to
+    /// sample the footprint while the unpack is under way.
+    static func decompress(
+        fileAt source: URL, to url: URL, maximumBytes: Int64, afterEachWrite: () -> Void
+    ) throws {
+        let input = open(source.path, O_RDONLY)
+        guard input >= 0 else { throw posixError(errno, source) }
+        defer { close(input) }
+        let output = open(url.path, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
+        guard output >= 0 else { throw posixError(errno, url) }
+        var finished = false
+        defer {
+            close(output)
+            if !finished { unlink(url.path) }
+        }
+
+        let stream = UnsafeMutablePointer<compression_stream>.allocate(capacity: 1)
+        defer { stream.deallocate() }
+        guard compression_stream_init(stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB)
+            == COMPRESSION_STATUS_OK
+        else { throw DecompressionError.invalidData }
+        defer { compression_stream_destroy(stream) }
+
+        let chunkSize = 1 << 20
+        let inputChunk = UnsafeMutablePointer<UInt8>.allocate(capacity: chunkSize)
+        defer { inputChunk.deallocate() }
+        let outputChunk = UnsafeMutablePointer<UInt8>.allocate(capacity: chunkSize)
+        defer { outputChunk.deallocate() }
+
+        stream.pointee.src_ptr = UnsafePointer(inputChunk)
+        stream.pointee.src_size = 0
+        var inputEnded = false
+        var written: Int64 = 0
+        while true {
+            if stream.pointee.src_size == 0, !inputEnded {
+                let count = read(input, inputChunk, chunkSize)
+                if count < 0, errno == EINTR { continue }
+                guard count >= 0 else { throw posixError(errno, source) }
+                inputEnded = count == 0
+                stream.pointee.src_ptr = UnsafePointer(inputChunk)
+                stream.pointee.src_size = count
+            }
+            stream.pointee.dst_ptr = outputChunk
+            stream.pointee.dst_size = chunkSize
+            let flags = inputEnded ? Int32(bitPattern: COMPRESSION_STREAM_FINALIZE.rawValue) : 0
+            let status = compression_stream_process(stream, flags)
+            let produced = chunkSize - stream.pointee.dst_size
+            if produced > 0 {
+                written += Int64(produced)
+                guard written <= maximumBytes else { throw DecompressionError.tooLarge }
+                try writeAll(outputChunk, count: produced, to: output, url)
+                afterEachWrite()
+            }
+            switch status {
+            case COMPRESSION_STATUS_END:
+                finished = true
+                return
+            case COMPRESSION_STATUS_OK where produced > 0 || stream.pointee.src_size > 0 || !inputEnded:
+                continue
+            default:
+                // An error, or input exhausted with the stream unfinished:
+                // a truncated module must not pass as a short one.
+                throw DecompressionError.invalidData
+            }
+        }
+    }
+
+    private static func writeAll(_ bytes: UnsafeMutablePointer<UInt8>, count: Int, to descriptor: Int32, _ url: URL) throws {
+        var offset = 0
+        while offset < count {
+            let wrote = write(descriptor, bytes + offset, count - offset)
+            if wrote < 0 {
+                if errno == EINTR { continue }
+                throw posixError(errno, url)
+            }
+            offset += wrote
+        }
+    }
+
+    private static func posixError(_ code: Int32, _ url: URL) -> Error {
+        NSError(domain: NSPOSIXErrorDomain, code: Int(code), userInfo: [NSFilePathErrorKey: url.path])
     }
 
     /// Packs the file at `source` into `url`, a chunk at a time, in the
