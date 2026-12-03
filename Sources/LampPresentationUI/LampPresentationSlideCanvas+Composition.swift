@@ -22,55 +22,49 @@ extension LampPresentationSlideCanvas {
     private func composedFrames(
         _ composed: LampPresentationComposedPlan, unit: CGFloat, width: CGFloat, height: CGFloat
     ) -> AnyView {
-        AnyView(
+        // Frames sized together (record 0142): each member's sizes are laid
+        // out unseen under the frames, and the members drawn over them at
+        // the one step their group takes. A slide with no group draws as it
+        // always has.
+        let groups = composed.sizeGroups
+        let grouped = Set(groups.joined())
+        return AnyView(
             ZStack(alignment: .topLeading) {
                 ForEach(composed.frames) { placed in
-                    if let x = placed.frame.x, let y = placed.frame.y,
-                       let frameWidth = placed.frame.width, let frameHeight = placed.frame.height {
-                        // A shade's or a plate's padding lies inside the
-                        // frame, so the backing stays within it (record 0071).
-                        let inset = CGFloat(placed.frame.wordsInset(onGrid: Double(width / unit))) * unit
-                        let inner = (
-                            width: max(frameWidth * width - 2 * inset, unit),
-                            height: max(frameHeight * height - 2 * inset, unit)
-                        )
-                        // In the frame's own colours (record 0071).
-                        inked(frame: placed.id).holding(placed, unit: unit, across: inner.width / unit)
-                            .frame(
-                                width: inner.width,
-                                height: inner.height,
-                                alignment: Self.alignment(of: placed.frame)
-                            )
-                            // Words that don't fit even at the smallest
-                            // size are cut at the frame's edge rather than
-                            // run into the next frame; `reportsFrames` says
-                            // so.
-                            .clipped()
-                            // Inside the frame, the reading direction around
-                            // the slide: leading is its leading, and a
-                            // list's markers stand on that side.
-                            .environment(\.layoutDirection, layoutDirection)
-                            .transformAnchorPreference(key: LampSlideTextBounds.self, value: .bounds) { bounds, frame in
-                                for index in bounds.indices where bounds[index].clip == nil {
-                                    bounds[index].clip = frame
-                                    bounds[index].frame = placed.id
-                                }
-                            }
-                            .background(alignment: .topLeading) {
-                                if reportsFrames != nil {
-                                    fit(of: placed, unit: unit, width: inner.width, height: inner.height)
-                                }
-                            }
-                            .padding(inset)
-                            // Placed by padding, not an offset, so the words'
-                            // bounds, which the picture is read under, are
-                            // where they are drawn.
-                            .padding(.leading, x * width)
-                            .padding(.top, y * height)
+                    if !grouped.contains(placed.id) {
+                        placedFrame(placed, unit: unit, width: width, height: height, probes: reportsFrames != nil ? .report : nil) { across in
+                            // In the frame's own colours (record 0071).
+                            inked(frame: placed.id).holding(placed, unit: unit, across: across)
+                        }
                     }
                 }
             }
             .frame(width: width, height: height, alignment: .topLeading)
+            .background(alignment: .topLeading) {
+                if !grouped.isEmpty {
+                    ZStack(alignment: .topLeading) {
+                        ForEach(composed.frames.filter { grouped.contains($0.id) }) { placed in
+                            placedFrame(placed, unit: unit, width: width, height: height, probes: .group) { _ in
+                                Color.clear
+                            }
+                        }
+                    }
+                    .frame(width: width, height: height, alignment: .topLeading)
+                }
+            }
+            .overlayPreferenceValue(LampGroupFitProbes.self) { probes in
+                if !grouped.isEmpty {
+                    let sizes = Self.groupSizes(from: probes, in: composed, across: width / unit, theme: style.theme, unit: unit)
+                    ZStack(alignment: .topLeading) {
+                        ForEach(composed.frames.filter { grouped.contains($0.id) }) { placed in
+                            placedFrame(placed, unit: unit, width: width, height: height, probes: nil) { across in
+                                inked(frame: placed.id).member(placed, at: sizes[placed.id]?.size, unit: unit, across: across)
+                            }
+                        }
+                    }
+                    .frame(width: width, height: height, alignment: .topLeading)
+                }
+            }
             // A frame's x is from the slide's left, whatever the reading
             // direction around it, so it stays over the picture it was
             // placed against; within it, the words keep that direction.
@@ -90,6 +84,80 @@ extension LampPresentationSlideCanvas {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         )
+    }
+
+    /// Which probes a frame lays of its sizes: for the fit's report, or for
+    /// its size group, which reports with them where a report is asked.
+    private enum FrameProbes {
+        case report
+        case group
+    }
+
+    /// One frame where its author placed it, holding `content`, which is
+    /// given the room across inside its padding, in design units.
+    @ViewBuilder
+    private func placedFrame<Content: View>(
+        _ placed: LampPresentationComposedPlan.Placed, unit: CGFloat, width: CGFloat, height: CGFloat,
+        probes: FrameProbes?, @ViewBuilder content: (CGFloat) -> Content
+    ) -> some View {
+        if let x = placed.frame.x, let y = placed.frame.y,
+           let frameWidth = placed.frame.width, let frameHeight = placed.frame.height {
+            // A shade's or a plate's padding lies inside the
+            // frame, so the backing stays within it (record 0071).
+            let inset = CGFloat(placed.frame.wordsInset(onGrid: Double(width / unit))) * unit
+            let inner = (
+                width: max(frameWidth * width - 2 * inset, unit),
+                height: max(frameHeight * height - 2 * inset, unit)
+            )
+            content(inner.width / unit)
+                .frame(
+                    width: inner.width,
+                    height: inner.height,
+                    alignment: Self.alignment(of: placed.frame)
+                )
+                // Words that don't fit even at the smallest
+                // size are cut at the frame's edge rather than
+                // run into the next frame; `reportsFrames` says
+                // so.
+                .clipped()
+                // Inside the frame, the reading direction around
+                // the slide: leading is its leading, and a
+                // list's markers stand on that side.
+                .environment(\.layoutDirection, layoutDirection)
+                .transformAnchorPreference(key: LampSlideTextBounds.self, value: .bounds) { bounds, frame in
+                    for index in bounds.indices where bounds[index].clip == nil {
+                        bounds[index].clip = frame
+                        bounds[index].frame = placed.id
+                    }
+                }
+                .background(alignment: .topLeading) {
+                    if let probes {
+                        fit(of: placed, unit: unit, width: inner.width, height: inner.height, grouped: probes == .group)
+                    }
+                }
+                .padding(inset)
+                // Placed by padding, not an offset, so the words'
+                // bounds, which the picture is read under, are
+                // where they are drawn.
+                .padding(.leading, x * width)
+                .padding(.top, y * height)
+        }
+    }
+
+    /// A frame sized with others (record 0142): its words at the size its
+    /// group's step gives it, or, where it doesn't speak for the group
+    /// (even its smallest runs past it), alone, as any frame is.
+    private func member(
+        _ placed: LampPresentationComposedPlan.Placed, at size: Double?, unit: CGFloat, across: CGFloat
+    ) -> some View {
+        Group {
+            if let size {
+                framedBlocks(placed, size: CGFloat(size), unit: unit)
+            } else {
+                framed(placed, unit: unit, across: across)
+            }
+        }
+        .modifier(LampHiddenWhenProbing(hidden: hidesWords))
     }
 
     /// One frame's words, and the picture it holds above them where it
@@ -199,7 +267,8 @@ extension LampPresentationSlideCanvas {
         of placed: LampPresentationComposedPlan.Placed,
         unit: CGFloat,
         width: CGFloat,
-        height: CGFloat
+        height: CGFloat,
+        grouped: Bool = false
     ) -> some View {
         // Beside a held chart, the caption is offered what the chart's room
         // leaves, as `LampHeldChartLayout` offers it.
@@ -210,16 +279,18 @@ extension LampPresentationSlideCanvas {
                     .frame(width: width, alignment: .topLeading)
                     .background {
                         GeometryReader { proxy in
-                            Color.clear.preference(
-                                key: LampFrameFitProbes.self,
-                                // Judged as `ViewThatFits` judges it, with no
-                                // slack, so what is said is what is drawn.
-                                value: [.init(
-                                    name: placed.id, size: size, fits: proxy.size.height <= room,
-                                    height: Double(proxy.size.height / max(unit, 0.000_1)),
-                                    pastFrame: proxy.size.height > height
-                                )]
+                            // Judged as `ViewThatFits` judges it, with no
+                            // slack, so what is said is what is drawn.
+                            let probe = LampFrameFitProbes.Probe(
+                                name: placed.id, size: size, fits: proxy.size.height <= room,
+                                height: Double(proxy.size.height / max(unit, 0.000_1)),
+                                pastFrame: proxy.size.height > height
                             )
+                            // A group's member's probes choose its group's
+                            // step, and are its report too (record 0142).
+                            Color.clear
+                                .preference(key: LampFrameFitProbes.self, value: reportsFrames != nil ? [probe] : [])
+                                .preference(key: LampGroupFitProbes.self, value: grouped ? [probe] : [])
                         }
                     }
             }
@@ -366,7 +437,16 @@ extension LampPresentationSlideCanvas {
         from probes: [LampFrameFitProbes.Probe], in composed: LampPresentationComposedPlan, across slideWidth: CGFloat,
         theme: LampPresentationTheme, unit: CGFloat = 1
     ) -> [LampPresentationFrameFit] {
-        composed.frames.compactMap { placed in
+        // A frame sized with others is said at its group's size, as it is
+        // drawn (record 0142); one that doesn't speak for its group is said
+        // alone.
+        let grouped = groupSizes(from: probes, in: composed, across: slideWidth, theme: theme, unit: unit)
+        return composed.frames.compactMap { placed in
+            if let group = grouped[placed.id] {
+                var fit = LampPresentationFrameFit(name: placed.id, size: group.size, overflows: !group.fits)
+                fit.sizedBy = group.sizedBy
+                return fit
+            }
             let holdsChart = placed.picture?.kind == .chart
             // A frame with no words has nothing to fit, unless it holds a
             // chart, whose room is said.
@@ -420,6 +500,55 @@ extension LampPresentationSlideCanvas {
             fit.chartHeight = read
             return fit
         }
+    }
+
+    /// What a frame sized with others is drawn at (record 0142): its size,
+    /// whether it fits there, and the frame whose words set the step.
+    struct GroupSize: Equatable {
+        var size: Double
+        var fits: Bool
+        var sizedBy: String
+    }
+
+    /// Each size group's frames at one step (record 0142), from what was
+    /// measured of their sizes, by frame. Each frame needs the step of the
+    /// largest of its sizes that fits it, height and widest word, as it
+    /// would alone; the group takes the deepest any needs, each frame on
+    /// its own ladder (`steppedSizes`), so frames of one size are set at
+    /// one size and frames of different sizes keep their ratio, until one
+    /// reaches the smallest. A frame whose words run past it even at its
+    /// smallest doesn't speak: it is drawn and said alone, cut, and so
+    /// can't drag the group to the floor. A group none speaks for is drawn
+    /// alone, frame by frame, as it would be without the key.
+    static func groupSizes(
+        from probes: [LampFrameFitProbes.Probe], in composed: LampPresentationComposedPlan, across slideWidth: CGFloat,
+        theme: LampPresentationTheme, unit: CGFloat = 1
+    ) -> [String: GroupSize] {
+        let groups = composed.sizeGroups
+        guard !groups.isEmpty else { return [:] }
+        let placedByID = Dictionary(composed.frames.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var sizes: [String: GroupSize] = [:]
+        for group in groups {
+            var needs: [(placed: LampPresentationComposedPlan.Placed, ladder: [Double], step: Int, fitting: Set<Double>)] = []
+            for id in group {
+                guard let placed = placedByID[id] else { continue }
+                let inset = placed.frame.wordsInset(onGrid: Double(slideWidth))
+                let across = Double(slideWidth) * (placed.frame.width ?? 0) - 2 * inset
+                let ladder = placed.frame.steppedSizes
+                // The sizes it fits at, as `fits(from:)` judges one alone.
+                let fitting = Set(probes.filter { $0.name == id && !$0.chartRoom && $0.fits }.map(\.size)
+                    .filter { widestWord(of: placed, at: $0, theme: theme, unit: unit) <= across })
+                guard let step = ladder.firstIndex(where: fitting.contains) else { continue }
+                needs.append((placed, ladder, step, fitting))
+            }
+            guard let deepest = needs.map(\.step).max(),
+                  let decider = needs.first(where: { $0.step == deepest })?.placed.id else { continue }
+            for need in needs {
+                let size = need.ladder[min(deepest, need.ladder.count - 1)]
+                sizes[need.placed.id] = GroupSize(size: size, fits: need.fitting.contains(size), sizedBy: decider)
+            }
+        }
+        return sizes
     }
 
     /// One block at its role's size beside the frame's prose `size`: a title
@@ -673,11 +802,20 @@ public struct LampPresentationFrameFit: Equatable, Sendable {
     var captionHeight: Double?
     var chartHeight: Double?
 
-    public init(name: String, size: Double, overflows: Bool, chartRoom: ChartRoom = .enough) {
+    /// Where the frame is sized with others (record 0142), the frame whose
+    /// words set their step: the one that needed it deepest, the first
+    /// listed of those that did. Every frame its group set is said with
+    /// the same name, which is its own where it set the step. Nil for a
+    /// frame sized alone, or one that runs past its frame even at its
+    /// smallest and so doesn't speak for its group.
+    public var sizedBy: String?
+
+    public init(name: String, size: Double, overflows: Bool, chartRoom: ChartRoom = .enough, sizedBy: String? = nil) {
         self.name = name
         self.size = size
         self.overflows = overflows
         self.chartRoom = chartRoom
+        self.sizedBy = sizedBy
     }
 }
 
@@ -701,6 +839,17 @@ struct LampFrameFitProbes: PreferenceKey {
     static var defaultValue: [Probe] { [] }
 
     static func reduce(value: inout [Probe], nextValue: () -> [Probe]) {
+        value.append(contentsOf: nextValue())
+    }
+}
+
+/// The sizes of the frames sized together (record 0142), laid out unseen
+/// and read back to choose their group's step: always, where a slide has a
+/// group, not only where a fit's report is asked.
+struct LampGroupFitProbes: PreferenceKey {
+    static var defaultValue: [LampFrameFitProbes.Probe] { [] }
+
+    static func reduce(value: inout [LampFrameFitProbes.Probe], nextValue: () -> [LampFrameFitProbes.Probe]) {
         value.append(contentsOf: nextValue())
     }
 }

@@ -158,6 +158,9 @@ struct LampSlideSurfaceAgreementTests {
             case held
             /// The same with a chart in the picture's place (record 0094).
             case heldChart
+            /// Three frames in a row sized together (record 0142), whose
+            /// words are drawn over the probes that chose their step.
+            case grouped
         }
 
         var picture: Picture
@@ -294,6 +297,15 @@ struct LampSlideSurfaceAgreementTests {
             Case(picture: .hairline, arrangement: .frame, backing: "auto", unsoftened: true, design: true),
             Case(picture: .busy, arrangement: .titleAndBody, unsoftened: true, design: true),
         ]
+        // Frames sized together (record 0142): their words are drawn over
+        // the probes that chose their step, and still reach the judge.
+        for picture in pictures {
+            cases += [
+                Case(picture: picture, arrangement: .grouped, backing: "auto"),
+                Case(picture: picture, arrangement: .grouped, backing: "shade", step: 0),
+            ]
+        }
+        cases.append(Case(picture: .none, arrangement: .grouped, backing: "plate"))
         // No picture: a plate in a colour of its own, with a rule outside it.
         cases += [
             Case(picture: .none, arrangement: .named, backing: "named-plate", rule: true),
@@ -376,6 +388,17 @@ struct LampSlideSurfaceAgreementTests {
             return LampPresentationSlide(layout: .titleAndBody, blocks: blocks, composition: .init(frames: [
                 .init(name: "low", x: 0.35, y: 0.62, width: 0.65, height: 0.38, size: 28, backing: backing(c.backing)),
             ]))
+        case .grouped:
+            // The last cell's words are long enough to step its row down.
+            frame("a", through: words)
+            frame("b", from: words + 1, through: words + 1)
+            frame("c", from: words + 2, through: words + 3)
+            blocks[words + 2].text += " For we are his workmanship, created in Christ Jesus for good works."
+            return LampPresentationSlide(layout: .titleAndBody, blocks: blocks, reveal: reveal, composition: .init(frames: [
+                .init(name: "a", x: 0.04, y: 0.2, width: 0.28, height: 0.4, size: 44, backing: backing(c.backing), sizeWith: "cells"),
+                .init(name: "b", x: 0.36, y: 0.2, width: 0.28, height: 0.4, size: 44, backing: backing(c.backing), sizeWith: "cells"),
+                .init(name: "c", x: 0.68, y: 0.2, width: 0.28, height: 0.4, size: 44, backing: backing(c.backing), sizeWith: "cells"),
+            ]))
         case .held, .heldChart:
             // The caption, which names no frame, goes under the picture as
             // its caption, not the credit of the one behind.
@@ -432,8 +455,12 @@ struct LampSlideSurfaceAgreementTests {
         case .overlap: "a"
         case .creditUnderPlate: "low"
         case .held, .heldChart: "f"
+        case .grouped: "a"
         }
         var keys: Set<String> = ["words \(framed ?? "-")/title"]
+        // Every frame of the group is judged (record 0142); part way
+        // through a reveal, the last cell's words are still to come.
+        if c.arrangement == .grouped { keys.formUnion(["words b/body"] + (c.step == nil ? ["words c/more"] : [])) }
         if c.arrangement == .held || c.arrangement == .heldChart {
             keys.insert("words p/credit")
             if c.rule { keys.insert("rule p/-") }
