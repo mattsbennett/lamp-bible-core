@@ -73,6 +73,12 @@ the wrong cards.
 
 ## Limits
 
+- **A still that goes or comes back on disk alone isn't seen at once.**
+  Where sync removes a design's still, as another Mac's prune may (0137),
+  or puts it back, and the deck file is unchanged, the Design section's
+  Draw Again and the canvas learn of it when they are next drawn, not as
+  it happens.
+
 - **An edit in flight when Studio closes, or moves to another deck, is not
   taken.** The control shows the asked value while its drawing is on the
   way, but the deck changes only once the drawing lands, and a window gone
