@@ -254,6 +254,15 @@ public actor LampLibrary {
 
     @discardableResult
     public func install(from sourceURL: URL) throws -> LampInstalledModule {
+        try installReporting(from: sourceURL).module
+    }
+
+    /// Installs the module at `sourceURL`, and says what was done with any
+    /// pictures and recordings it carried (`LampModuleMedia`). Those are
+    /// placed where sync would place them, never over anything, before the
+    /// module goes in, and the module is stored without them.
+    @discardableResult
+    public func installReporting(from sourceURL: URL) throws -> LampModuleInstallation {
         // Installing replaces a database file that a cached connection may be
         // holding open, so no connection outlives this call.
         defer { forgetOpenDatabases() }
@@ -300,6 +309,43 @@ public actor LampLibrary {
             kind: module.kind,
             verifyIntegrity: false // inspectDatabase just completed quick_check.
         )
+
+        // A module carrying media: each file is staged and checked, and the
+        // module stripped of the table, before anything is written here.
+        // Without a table the stored module stays the source's bytes.
+        var installed = module
+        var databaseToStore = stagedDatabaseURL
+        var moduleToStore = stagedModuleURL
+        var report = LampModuleMediaReport()
+        var carried: [(file: LampModuleMedia.CarriedFile, staged: URL)] = []
+        var namedMedia: [LampBookMedia] = []
+        let found = try LampModuleMedia.inspect(databaseAt: stagedDatabaseURL, moduleID: module.id, kind: module.kind)
+        if found != .none {
+            if case .files(let files, let media) = found {
+                try requireSpace(
+                    files.reduce(0) { $0 + $1.size } + Int64(try Self.byteCount(of: stagedDatabaseURL, fileManager)) * 2
+                )
+                carried = Array(zip(files, try LampModuleMedia.stage(files, from: stagedDatabaseURL, into: staging)))
+                    .map { (file: $0.0, staged: $0.1) }
+                namedMedia = media
+            } else if case .skipped(let count) = found {
+                report.skippedForKind = count
+            }
+            let strippedDatabaseURL = staging.appendingPathComponent("stripped.sqlite")
+            let strippedModuleURL = staging.appendingPathComponent("stripped.lamp")
+            try LampModuleMedia.strip(stagedDatabaseURL, to: strippedDatabaseURL)
+            try LampZlib.compress(fileAt: strippedDatabaseURL, to: strippedModuleURL)
+            installed = try inspectDatabase(
+                at: strippedDatabaseURL,
+                fallbackID: sourceURL.deletingPathExtension().lastPathComponent,
+                compressedByteCount: try Self.byteCount(of: strippedModuleURL, fileManager)
+            )
+            guard installed.id == module.id, installed.kind == module.kind else {
+                throw LampLibraryError.invalidModuleMedia("the module reads differently without its media")
+            }
+            databaseToStore = strippedDatabaseURL
+            moduleToStore = strippedModuleURL
+        }
         try prepareDirectories()
 
         let storageKey = storageKey(for: module.id)
@@ -317,13 +363,101 @@ public actor LampLibrary {
         // intact and the derived database is recoverable. Each is one
         // rename(2): a reader meets the old file or the new one, never part
         // of either.
-        let databaseSource = try onVolume(of: installedDatabaseURL, stagedDatabaseURL)
-        defer { if databaseSource != stagedDatabaseURL { try? fileManager.removeItem(at: databaseSource) } }
-        let moduleSource = try onVolume(of: installedModuleURL, stagedModuleURL)
-        defer { if moduleSource != stagedModuleURL { try? fileManager.removeItem(at: moduleSource) } }
-        try Self.replace(installedDatabaseURL, withFileAt: databaseSource)
-        try Self.replace(installedModuleURL, withFileAt: moduleSource)
-        return module
+        let databaseSource = try onVolume(of: installedDatabaseURL, databaseToStore)
+        defer { if databaseSource != databaseToStore { try? fileManager.removeItem(at: databaseSource) } }
+        let moduleSource = try onVolume(of: installedModuleURL, moduleToStore)
+        defer { if moduleSource != moduleToStore { try? fileManager.removeItem(at: moduleSource) } }
+
+        // The pictures go in before the module: a book's have no folder date
+        // of their own for sync to see, so a module there first could start a
+        // pass that gathers only some of them. A failure on the way removes
+        // only what this install placed, and the install fails whole.
+        var placedHere: [URL] = []
+        do {
+            if !carried.isEmpty {
+                report.files = try placeMedia(carried, of: installed, media: namedMedia, placed: &placedHere)
+            }
+            try Self.replace(installedDatabaseURL, withFileAt: databaseSource)
+            try Self.replace(installedModuleURL, withFileAt: moduleSource)
+        } catch {
+            for url in placedHere { try? fileManager.removeItem(at: url) }
+            throw error
+        }
+        return LampModuleInstallation(module: installed, media: report)
+    }
+
+    /// Places each staged file where sync would place the same file, asking
+    /// the functions the passes ask, and never over anything
+    /// (`LampExclusivePlacement`). Each placed file is added to `placed` as
+    /// it goes in.
+    private func placeMedia(
+        _ carried: [(file: LampModuleMedia.CarriedFile, staged: URL)],
+        of module: LampInstalledModule,
+        media: [LampBookMedia],
+        placed: inout [URL]
+    ) throws -> [LampModuleMediaReport.File] {
+        let root = rootURL
+        let destination: (String) -> URL?
+        if module.kind == .commentary {
+            let commentaries = try installedDatabases().map(\.module).filter { $0.kind == .commentary }.map(\.id)
+            let items = LampBookMediaFiles.referencedMedia(
+                ofCommentary: module.id, media: media,
+                commentaries: commentaries.contains(module.id) ? commentaries : commentaries + [module.id],
+                remotePaths: [],
+                folders: { id, others in
+                    LampBookMediaFiles.libraryFolders(
+                        libraryRootURL: root, moduleID: id, kind: .commentary, otherModulesOfKind: others
+                    )
+                },
+                fileManager: fileManager
+            )
+            let byPath = Dictionary(items.map { ($0.remotePath, $0.localURL) }, uniquingKeysWith: { first, _ in first })
+            destination = { path in
+                (try? LampSyncFolderLayout.commentaryMediaPath(moduleID: module.id, filename: path)).flatMap { byPath[$0] }
+            }
+        } else {
+            destination = { [fileManager] path in
+                guard let remotePath = try? LampSyncFolderLayout.bookMediaPath(moduleID: module.id, path: path)
+                else { return nil }
+                return LampBookMediaFiles.installURL(
+                    forRemotePath: remotePath,
+                    folders: { LampBookMediaFiles.libraryFolders(libraryRootURL: root, moduleID: $0) },
+                    fileManager: fileManager
+                )
+            }
+        }
+        let placement = LampExclusivePlacement(
+            stagingFolder: rootURL.appendingPathComponent(Self.importStagingFolderName, isDirectory: true)
+        )
+        return try carried.map { file, staged in
+            guard let url = destination(file.path) else {
+                return .init(path: file.path, outcome: .leftAlone(.noPlaceHere))
+            }
+            switch try placement.place(staged: staged, at: url) {
+            case .placed:
+                placed.append(url)
+                return .init(path: file.path, outcome: .placed)
+            case .alreadyHere:
+                return .init(path: file.path, outcome: .alreadyHere)
+            case .leftAlone(.otherBytes):
+                return .init(path: file.path, outcome: .leftAlone(.otherBytes))
+            case .leftAlone(.notAFile):
+                return .init(path: file.path, outcome: .leftAlone(.notAFile))
+            }
+        }
+    }
+
+    /// Refuses an install this device has not `bytes` free for, where the
+    /// volume says how much it has.
+    private func requireSpace(_ bytes: Int64) throws {
+        let values = try? rootURL.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        if let available = values?.volumeAvailableCapacityForImportantUsage, available < bytes + (64 << 20) {
+            throw LampLibraryError.insufficientSpace
+        }
+    }
+
+    private static func byteCount(of url: URL, _ fileManager: FileManager) throws -> Int {
+        try fileManager.attributesOfItem(atPath: url.path)[.size] as? Int ?? 0
     }
 
     /// Hidden at the library's root, and nothing sync reads: where a module

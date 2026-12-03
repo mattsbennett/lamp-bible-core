@@ -1785,6 +1785,11 @@ public enum LampLibraryError: Error, LocalizedError, Equatable, Sendable {
     case decompressionFailed
     /// The module unpacks to more than Lamp takes (`LampZlib.largestModule`).
     case moduleTooLarge
+    /// The media a module carries (`LampModuleMedia`) fails a check, for
+    /// the reason given; nothing was installed.
+    case invalidModuleMedia(String)
+    /// This device has too little free space to take the module in.
+    case insufficientSpace
     case integrityCheckFailed(String)
     case unsupportedModuleSchema
     case missingModuleMetadata
@@ -1808,6 +1813,10 @@ public enum LampLibraryError: Error, LocalizedError, Equatable, Sendable {
             return "The file is not a valid compressed Lamp module."
         case .moduleTooLarge:
             return "The module unpacks to more than Lamp can take."
+        case .invalidModuleMedia(let reason):
+            return "The pictures and recordings in this module can't be taken in: \(reason)."
+        case .insufficientSpace:
+            return "There isn't enough free space to add this module."
         case .integrityCheckFailed(let reason):
             return "The module database failed its integrity check: \(reason)"
         case .unsupportedModuleSchema:

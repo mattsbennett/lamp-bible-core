@@ -260,7 +260,7 @@ public enum LampBookMediaFiles {
     /// A name as a case-insensitive, normalization-insensitive volume — the
     /// Mac's and the phone's — tells names apart: `Bookſ` is `Books` there,
     /// and `Study` is `study`.
-    static func fileSystemKey(_ name: String) -> String {
+    public static func fileSystemKey(_ name: String) -> String {
         name.precomposedStringWithCanonicalMapping.folding(options: [.caseInsensitive], locale: nil)
     }
 
