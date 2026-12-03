@@ -1,0 +1,164 @@
+import Foundation
+import LampModuleKit
+import Testing
+@testable import LampCore
+
+/// C2 of the media-carrying `.lamp` plan: a module is unpacked a chunk at a
+/// time to a staging folder at the library's root, and put in place by
+/// rename.
+struct LampStreamedInstallTests {
+    private func translation(name: String) -> String {
+        #"""
+        {"meta":{"schemaVersion":"1.0","id":"T","type":"translation","name":"\#(name)","abbreviation":"T","language":"en","versification":"eng"},
+         "books":[{"id":"John","name":"John","number":43,"testament":"NT","chapters":[{"chapter":1,"verses":[
+           {"v":1,"content":{"text":"In the beginning"}}
+         ]}]}]}
+        """#
+    }
+
+    private struct Fixture {
+        let root: URL
+        let library: LampLibrary
+
+        init() throws {
+            root = FileManager.default.temporaryDirectory
+                .appendingPathComponent("lamp-streamed-install-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            library = LampLibrary(rootURL: root.appendingPathComponent("Library", isDirectory: true))
+        }
+
+        /// The module compiled to `T.lamp` in `folder`, named for its ID as
+        /// the compiler requires.
+        func module(_ json: String, in folder: String = "") throws -> URL {
+            let directory = root.appendingPathComponent(folder, isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let url = directory.appendingPathComponent("T.lamp")
+            try? FileManager.default.removeItem(at: url)
+            _ = try LampModuleCompiler().compile(data: Data(json.utf8), sourceFilename: "T.json", destinationURL: url)
+            return url
+        }
+
+        func installed(_ folder: String, _ suffix: String) throws -> URL {
+            try #require(FileManager.default.contentsOfDirectory(
+                at: library.rootURL.appendingPathComponent(folder), includingPropertiesForKeys: nil
+            ).first { $0.pathExtension == suffix })
+        }
+
+        func date(of folder: String) throws -> Date? {
+            try FileManager.default.attributesOfItem(
+                atPath: library.rootURL.appendingPathComponent(folder).path
+            )[.modificationDate] as? Date
+        }
+
+        /// Nothing an install staged is left behind.
+        var nothingStaged: Bool {
+            let staging = library.rootURL.appendingPathComponent(LampLibrary.importStagingFolderName)
+            return ((try? FileManager.default.contentsOfDirectory(atPath: staging.path)) ?? []).isEmpty
+        }
+
+        func remove() { try? FileManager.default.removeItem(at: root) }
+    }
+
+    @Test func theStoredModuleIsTheSourcesBytesAndTheDatabaseItsUnpacking() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let source = try fixture.module(translation(name: "Alpha"))
+
+        _ = try await fixture.library.install(from: source)
+
+        let stored = try fixture.installed("Modules", "lamp")
+        #expect(try Data(contentsOf: stored) == Data(contentsOf: source))
+        let expanded = try (Data(contentsOf: source) as NSData).decompressed(using: .zlib) as Data
+        #expect(try Data(contentsOf: fixture.installed("Databases", "sqlite")) == expanded)
+        #expect(fixture.nothingStaged)
+    }
+
+    /// A module reached through a link is stored as a file, never as the link.
+    @Test func aModuleReachedThroughALinkIsStoredAsAFile() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let source = try fixture.module(translation(name: "Alpha"))
+        let link = fixture.root.appendingPathComponent("Link.lamp")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: source)
+
+        _ = try await fixture.library.install(from: link)
+
+        let stored = try fixture.installed("Modules", "lamp")
+        let type = try FileManager.default.attributesOfItem(atPath: stored.path)[.type] as? FileAttributeType
+        #expect(type == .typeRegular)
+        #expect(try Data(contentsOf: stored) == Data(contentsOf: source))
+    }
+
+    /// A module that fails to install touches neither folder sync reads as
+    /// work, leaves nothing staged, and leaves the module before it readable.
+    @Test(arguments: ["truncated", "not zlib"])
+    func aFailedInstallMovesNeitherFolderAndKeepsThePreviousModule(_ damage: String) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        _ = try await fixture.library.install(from: fixture.module(translation(name: "Alpha")))
+        let old = Date(timeIntervalSince1970: 1_600_000_000)
+        for folder in ["Modules", "Databases"] {
+            try FileManager.default.setAttributes(
+                [.modificationDate: old], ofItemAtPath: fixture.library.rootURL.appendingPathComponent(folder).path
+            )
+        }
+        let good = try Data(contentsOf: fixture.module(translation(name: "Bravo"), in: "good"))
+        let bad = fixture.root.appendingPathComponent("T.lamp")
+        try (damage == "truncated" ? good.prefix(good.count / 2) : Data(repeating: 0xFF, count: 64)).write(to: bad)
+
+        await #expect(throws: LampLibraryError.decompressionFailed) {
+            try await fixture.library.install(from: bad)
+        }
+
+        #expect(try fixture.date(of: "Modules") == old)
+        #expect(try fixture.date(of: "Databases") == old)
+        for folder in ["Modules", "Databases"] {
+            let names = try FileManager.default.contentsOfDirectory(
+                atPath: fixture.library.rootURL.appendingPathComponent(folder).path
+            )
+            #expect(names.count == 1 && !names[0].hasPrefix("."), "\(folder) holds only the module: \(names)")
+        }
+        #expect(fixture.nothingStaged)
+        #expect(try await fixture.library.installedModules().map(\.name) == ["Alpha"])
+        let chapter = try await fixture.library.chapter(moduleID: "T", bookNumber: 43, chapterNumber: 1)
+        #expect(chapter.verses.first?.text == "In the beginning")
+    }
+
+    /// A library whose first install fails is given neither folder: staging
+    /// is at its root, not inside either.
+    @Test func aFirstInstallThatFailsMakesNeitherFolder() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let bad = fixture.root.appendingPathComponent("T.lamp")
+        try Data(repeating: 0xFF, count: 64).write(to: bad)
+
+        await #expect(throws: LampLibraryError.decompressionFailed) {
+            try await fixture.library.install(from: bad)
+        }
+
+        for folder in ["Modules", "Databases"] {
+            #expect(!FileManager.default.fileExists(atPath: fixture.library.rootURL.appendingPathComponent(folder).path))
+        }
+        #expect(fixture.nothingStaged)
+    }
+
+    /// An install that died more than a day ago leaves a folder the next
+    /// install clears; a younger one may be another process's, still going.
+    @Test func aStaleStagingFolderIsClearedAndAYoungOneKept() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let staging = fixture.library.rootURL.appendingPathComponent(LampLibrary.importStagingFolderName)
+        let stale = staging.appendingPathComponent("stale")
+        let young = staging.appendingPathComponent("young")
+        for folder in [stale, young] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date().addingTimeInterval(-2 * 86_400)], ofItemAtPath: stale.path
+        )
+
+        _ = try await fixture.library.install(from: fixture.module(translation(name: "Alpha")))
+
+        #expect(try FileManager.default.contentsOfDirectory(atPath: staging.path) == ["young"])
+    }
+}

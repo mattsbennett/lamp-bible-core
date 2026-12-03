@@ -182,8 +182,17 @@ public struct LampModuleCompiler: Sendable {
         }
 
         try verifyDatabase(at: databaseURL)
-        let databaseData = try Data(contentsOf: databaseURL, options: [.mappedIfSafe])
-        let compressedData = try compressAndVerify(databaseData)
+        // Packed from file to file and checked by the digest of a streamed
+        // unpack, so neither the database nor the module is ever in memory.
+        let compressedURL = temporaryDirectory.appendingPathComponent("module.lamp")
+        guard (try? LampZlib.compress(fileAt: databaseURL, to: compressedURL)) != nil,
+              let unpacked = try? LampZlib.sha256OfDecompressed(fileAt: compressedURL),
+              unpacked == (try? LampSyncContentRevision.digest(forFileAt: databaseURL)) else {
+            throw ModuleCompilationError.compressionFailed
+        }
+        let uncompressedByteCount = try Self.byteCount(of: databaseURL)
+        let compressedByteCount = try Self.byteCount(of: compressedURL)
+        let digest = try LampSyncContentRevision.digest(forFileAt: compressedURL)
 
         let hasDestinationScope = destinationURL.startAccessingSecurityScopedResource()
         defer {
@@ -191,11 +200,13 @@ public struct LampModuleCompiler: Sendable {
                 destinationURL.stopAccessingSecurityScopedResource()
             }
         }
-        try compressedData.write(to: destinationURL, options: [.atomic])
-
-        let digest = SHA256.hash(data: compressedData)
-            .map { String(format: "%02x", $0) }
-            .joined()
+        // In one step, as an atomic write puts it: a reader never meets a
+        // module half written.
+        if fileManager.fileExists(atPath: destinationURL.path) {
+            _ = try fileManager.replaceItemAt(destinationURL, withItemAt: compressedURL)
+        } else {
+            try fileManager.moveItem(at: compressedURL, to: destinationURL)
+        }
 
         return ModuleCompilationResult(
             outputURL: destinationURL,
@@ -203,8 +214,8 @@ public struct LampModuleCompiler: Sendable {
             kind: kind,
             formatVersion: Self.formatVersion,
             tableCounts: tableCounts,
-            uncompressedByteCount: databaseData.count,
-            compressedByteCount: compressedData.count,
+            uncompressedByteCount: uncompressedByteCount,
+            compressedByteCount: compressedByteCount,
             sha256: digest,
             warnings: warnings()
         )
@@ -275,12 +286,7 @@ public struct LampModuleCompiler: Sendable {
         }
     }
 
-    private func compressAndVerify(_ data: Data) throws -> Data {
-        guard let compressed = try? (data as NSData).compressed(using: .zlib) as Data,
-              let decompressed = try? (compressed as NSData).decompressed(using: .zlib) as Data,
-              decompressed == data else {
-            throw ModuleCompilationError.compressionFailed
-        }
-        return compressed
+    private static func byteCount(of url: URL) throws -> Int {
+        try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int ?? 0
     }
 }

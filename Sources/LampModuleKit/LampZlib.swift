@@ -1,4 +1,5 @@
 import Compression
+import CryptoKit
 import Foundation
 
 /// Unpacks zlib data — the raw DEFLATE that `NSData.compressed(using: .zlib)`
@@ -9,6 +10,10 @@ import Foundation
 /// anything bound for disk should come through here rather than through
 /// `NSData.decompressed(using:)`.
 public enum LampZlib {
+    /// The most a module may unpack to, 6 GiB: the plan's proposal (D4),
+    /// unmeasured, kept the same on both apps.
+    public static let largestModule: Int64 = 6 << 30
+
     public enum DecompressionError: Error, Equatable {
         /// The data is damaged, or ends before the stream does.
         case invalidData
@@ -41,13 +46,8 @@ public enum LampZlib {
     static func decompress(
         fileAt source: URL, to url: URL, maximumBytes: Int64, afterEachWrite: () -> Void
     ) throws {
-        // Not blocking, so a FIFO is refused rather than waited on.
-        let input = open(source.path, O_RDONLY | O_NONBLOCK)
-        guard input >= 0 else { throw posixError(errno, source) }
+        let (input, inputStatus) = try openRegularFile(source)
         defer { close(input) }
-        var inputStatus = stat()
-        guard fstat(input, &inputStatus) == 0 else { throw posixError(errno, source) }
-        guard inputStatus.st_mode & S_IFMT == S_IFREG else { throw DecompressionError.invalidData }
         // Not truncated until it is known not to be the source, by a link
         // or another name: emptying it would destroy what is being read.
         let output = open(url.path, O_WRONLY | O_CREAT, 0o644)
@@ -66,6 +66,51 @@ public enum LampZlib {
         ownsOutput = true
         guard ftruncate(output, 0) == 0 else { throw posixError(errno, url) }
 
+        try decode(input, from: source, maximumBytes: maximumBytes) { chunk, count in
+            try writeAll(chunk, count: count, to: output, url)
+            afterEachWrite()
+        }
+        finished = true
+    }
+
+    /// The SHA-256, in lowercase hex, of what the file at `source` unpacks
+    /// to, read and unpacked a chunk at a time: a check that a packed file
+    /// holds exactly what it was packed from, without unpacking it to memory
+    /// or to disk. Throws as `decompress(fileAt:to:maximumBytes:)` does.
+    public static func sha256OfDecompressed(fileAt source: URL, maximumBytes: Int64 = .max) throws -> String {
+        let (input, _) = try openRegularFile(source)
+        defer { close(input) }
+        var hasher = SHA256()
+        try decode(input, from: source, maximumBytes: maximumBytes) { chunk, count in
+            hasher.update(bufferPointer: UnsafeRawBufferPointer(start: chunk, count: count))
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Opens `url` for reading, refusing anything but a regular file. Not
+    /// blocking, so a FIFO is refused rather than waited on.
+    private static func openRegularFile(_ url: URL) throws -> (Int32, stat) {
+        let descriptor = open(url.path, O_RDONLY | O_NONBLOCK)
+        guard descriptor >= 0 else { throw posixError(errno, url) }
+        var status = stat()
+        guard fstat(descriptor, &status) == 0 else {
+            let failure = errno
+            close(descriptor)
+            throw posixError(failure, url)
+        }
+        guard status.st_mode & S_IFMT == S_IFREG else {
+            close(descriptor)
+            throw DecompressionError.invalidData
+        }
+        return (descriptor, status)
+    }
+
+    /// Unpacks what `input` reads, handing each chunk to `sink` as it is
+    /// made, until the stream ends.
+    private static func decode(
+        _ input: Int32, from source: URL, maximumBytes: Int64,
+        sink: (UnsafeMutablePointer<UInt8>, Int) throws -> Void
+    ) throws {
         let stream = UnsafeMutablePointer<compression_stream>.allocate(capacity: 1)
         defer { stream.deallocate() }
         guard compression_stream_init(stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB)
@@ -82,7 +127,7 @@ public enum LampZlib {
         stream.pointee.src_ptr = UnsafePointer(inputChunk)
         stream.pointee.src_size = 0
         var inputEnded = false
-        var written: Int64 = 0
+        var produced: Int64 = 0
         while true {
             if stream.pointee.src_size == 0, !inputEnded {
                 let count = read(input, inputChunk, chunkSize)
@@ -96,18 +141,16 @@ public enum LampZlib {
             stream.pointee.dst_size = chunkSize
             let flags = inputEnded ? Int32(bitPattern: COMPRESSION_STREAM_FINALIZE.rawValue) : 0
             let status = compression_stream_process(stream, flags)
-            let produced = chunkSize - stream.pointee.dst_size
-            if produced > 0 {
-                written += Int64(produced)
-                guard written <= maximumBytes else { throw DecompressionError.tooLarge }
-                try writeAll(outputChunk, count: produced, to: output, url)
-                afterEachWrite()
+            let made = chunkSize - stream.pointee.dst_size
+            if made > 0 {
+                produced += Int64(made)
+                guard produced <= maximumBytes else { throw DecompressionError.tooLarge }
+                try sink(outputChunk, made)
             }
             switch status {
             case COMPRESSION_STATUS_END:
-                finished = true
                 return
-            case COMPRESSION_STATUS_OK where produced > 0 || stream.pointee.src_size > 0 || !inputEnded:
+            case COMPRESSION_STATUS_OK where made > 0 || stream.pointee.src_size > 0 || !inputEnded:
                 continue
             default:
                 // An error, or input exhausted with the stream unfinished:

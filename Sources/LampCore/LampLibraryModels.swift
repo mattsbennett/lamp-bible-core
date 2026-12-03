@@ -1783,6 +1783,8 @@ public enum LampBibleReferenceFormatter {
 public enum LampLibraryError: Error, LocalizedError, Equatable, Sendable {
     case invalidFileExtension
     case decompressionFailed
+    /// The module unpacks to more than Lamp takes (`LampZlib.largestModule`).
+    case moduleTooLarge
     case integrityCheckFailed(String)
     case unsupportedModuleSchema
     case missingModuleMetadata
@@ -1804,6 +1806,8 @@ public enum LampLibraryError: Error, LocalizedError, Equatable, Sendable {
             return "Choose a file with the .lamp extension."
         case .decompressionFailed:
             return "The file is not a valid compressed Lamp module."
+        case .moduleTooLarge:
+            return "The module unpacks to more than Lamp can take."
         case .integrityCheckFailed(let reason):
             return "The module database failed its integrity check: \(reason)"
         case .unsupportedModuleSchema:

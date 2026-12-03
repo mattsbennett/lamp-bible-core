@@ -268,25 +268,29 @@ public actor LampLibrary {
             }
         }
 
-        let compressedData = try Data(contentsOf: sourceURL, options: [.mappedIfSafe])
-        guard let databaseData = try? (compressedData as NSData).decompressed(using: .zlib) as Data else {
-            throw LampLibraryError.decompressionFailed
-        }
-
-        let temporaryURL = fileManager.temporaryDirectory
-            .appendingPathComponent("lamp-install-\(UUID().uuidString)")
-            .appendingPathExtension("sqlite")
-        try databaseData.write(to: temporaryURL, options: [.atomic])
-        defer { try? fileManager.removeItem(at: temporaryURL) }
+        // Staged at the library's root, never in `Databases` or `Modules`,
+        // whose dates sync reads as work here: a module that keeps failing
+        // to install would otherwise start a pass for ever. The stored
+        // module is the source's bytes, copied, and what is checked is that
+        // copy, so a source changed mid-install cannot pass unchecked.
+        let staging = try makeImportStaging()
+        defer { try? fileManager.removeItem(at: staging) }
+        let stagedModuleURL = staging.appendingPathComponent("module.lamp")
+        let stagedDatabaseURL = staging.appendingPathComponent("module.sqlite")
+        // A link is followed, so what is stored is a file, never a link.
+        try fileManager.copyItem(at: sourceURL.resolvingSymlinksInPath(), to: stagedModuleURL)
+        guard (try fileManager.attributesOfItem(atPath: stagedModuleURL.path))[.type] as? FileAttributeType
+            == .typeRegular else { throw LampLibraryError.decompressionFailed }
+        try Self.unpack(stagedModuleURL, to: stagedDatabaseURL)
 
         let module = try inspectDatabase(
-            at: temporaryURL,
+            at: stagedDatabaseURL,
             fallbackID: sourceURL.deletingPathExtension().lastPathComponent,
-            compressedByteCount: compressedData.count
+            compressedByteCount: try fileManager.attributesOfItem(atPath: stagedModuleURL.path)[.size] as? Int ?? 0
         )
         try validateIdentifier(module.id)
         try LampPortableModuleInspector.validateOwnership(
-            databaseURL: temporaryURL,
+            databaseURL: stagedDatabaseURL,
             expectedID: module.id,
             kind: module.kind,
             verifyIntegrity: false // inspectDatabase just completed quick_check.
@@ -301,11 +305,63 @@ public actor LampLibrary {
             .appendingPathComponent(storageKey)
             .appendingPathExtension("lamp")
 
-        // The database is written first. If the second write fails, an existing
-        // portable module remains intact and the derived database is recoverable.
-        try databaseData.write(to: installedDatabaseURL, options: [.atomic])
-        try compressedData.write(to: installedModuleURL, options: [.atomic])
+        // The database goes in first. If the module then fails to, an
+        // existing portable module remains intact and the derived database
+        // is recoverable. Each is one rename(2) on the same volume: a reader
+        // meets the old file or the new one, never part of either.
+        try Self.replace(installedDatabaseURL, withFileAt: stagedDatabaseURL)
+        try Self.replace(installedModuleURL, withFileAt: stagedModuleURL)
         return module
+    }
+
+    /// Hidden at the library's root, and nothing sync reads: where a module
+    /// being installed is unpacked and checked before it goes in. It is
+    /// made once and kept, so installing never moves the root's date again.
+    static let importStagingFolderName = ".lamp-import-staging"
+
+    /// A folder of its own for one install, in `importStagingFolderName`.
+    /// Any left by an install that died more than a day ago go first; a
+    /// younger one may be another process's, still installing.
+    private func makeImportStaging() throws -> URL {
+        let parent = rootURL.appendingPathComponent(Self.importStagingFolderName, isDirectory: true)
+        try fileManager.createDirectory(at: parent, withIntermediateDirectories: true)
+        let dayAgo = Date().addingTimeInterval(-86_400)
+        for name in (try? fileManager.contentsOfDirectory(atPath: parent.path)) ?? [] {
+            let leftover = parent.appendingPathComponent(name)
+            if let date = (try? fileManager.attributesOfItem(atPath: leftover.path))?[.modificationDate] as? Date,
+               date < dayAgo {
+                try? fileManager.removeItem(at: leftover)
+            }
+        }
+        let folder = parent.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fileManager.createDirectory(at: folder, withIntermediateDirectories: false)
+        return folder
+    }
+
+    /// Unpacks a module file to a file, a chunk at a time, refusing one
+    /// that unpacks to more than `LampZlib.largestModule`.
+    nonisolated static func unpack(_ source: URL, to destination: URL) throws {
+        do {
+            try LampZlib.decompress(fileAt: source, to: destination, maximumBytes: LampZlib.largestModule)
+        } catch LampZlib.DecompressionError.tooLarge {
+            throw LampLibraryError.moduleTooLarge
+        } catch LampZlib.DecompressionError.invalidData {
+            throw LampLibraryError.decompressionFailed
+        }
+    }
+
+    /// Puts the file at `source` at `destination` with rename(2), replacing
+    /// whatever is there in one step.
+    nonisolated static func replace(_ destination: URL, withFileAt source: URL) throws {
+        let failure = source.withUnsafeFileSystemRepresentation { from in
+            destination.withUnsafeFileSystemRepresentation { to -> Int32 in
+                guard let from, let to else { return EINVAL }
+                return Darwin.rename(from, to) == 0 ? 0 : errno
+            }
+        }
+        guard failure == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(failure), userInfo: [NSFilePathErrorKey: destination.path])
+        }
     }
 
     /// Returns the portable formats that can faithfully represent an installed
@@ -2461,19 +2517,16 @@ public actor LampLibrary {
         defer {
             if hasSecurityScope { sourceURL.stopAccessingSecurityScopedResource() }
         }
-        let sourceData = try Data(contentsOf: sourceURL, options: [.mappedIfSafe])
         let devotionals: [LampDevotional]
         if fileExtension == "json" {
+            let sourceData = try Data(contentsOf: sourceURL, options: [.mappedIfSafe])
             devotionals = [try personalDevotional(fromJSONData: sourceData)]
         } else {
-            guard let databaseData = try? (sourceData as NSData).decompressed(using: .zlib) as Data else {
-                throw LampLibraryError.decompressionFailed
-            }
             let temporaryURL = fileManager.temporaryDirectory
                 .appendingPathComponent("lamp-devotional-import-\(UUID().uuidString)")
                 .appendingPathExtension("sqlite")
-            try databaseData.write(to: temporaryURL, options: [.atomic])
             defer { try? fileManager.removeItem(at: temporaryURL) }
+            try Self.unpack(sourceURL, to: temporaryURL)
             devotionals = try devotionalsFromDatabase(at: temporaryURL)
         }
         guard !devotionals.isEmpty else { throw LampLibraryError.unsupportedModuleSchema }
@@ -4500,7 +4553,7 @@ public actor LampLibrary {
 
         if fileExtension == "lamp" {
             return try importPersonalStudyArchive(
-                try Data(contentsOf: sourceURL, options: [.mappedIfSafe]),
+                at: sourceURL,
                 fallbackModuleID: sourceURL.deletingPathExtension().lastPathComponent,
                 forSync: forSync
             )
@@ -4529,7 +4582,7 @@ public actor LampLibrary {
             destinationURL: moduleURL
         )
         return try importPersonalStudyArchive(
-            try Data(contentsOf: moduleURL, options: [.mappedIfSafe]),
+            at: moduleURL,
             fallbackModuleID: moduleID,
             forSync: forSync
         )
@@ -4693,18 +4746,15 @@ public actor LampLibrary {
     }
 
     private func importPersonalStudyArchive(
-        _ compressedData: Data,
+        at archiveURL: URL,
         fallbackModuleID: String,
         forSync: Bool
     ) throws -> LampStudyImportResult {
-        guard let databaseData = try? (compressedData as NSData).decompressed(using: .zlib) as Data else {
-            throw LampLibraryError.decompressionFailed
-        }
         let databaseURL = fileManager.temporaryDirectory
             .appendingPathComponent("lamp-study-import-\(UUID().uuidString)")
             .appendingPathExtension("sqlite")
-        try databaseData.write(to: databaseURL, options: .atomic)
         defer { try? fileManager.removeItem(at: databaseURL) }
+        try Self.unpack(archiveURL, to: databaseURL)
 
         var configuration = Configuration()
         configuration.readonly = true
@@ -5462,24 +5512,20 @@ public actor LampLibrary {
         defer {
             if hasSecurityScope { archiveURL.stopAccessingSecurityScopedResource() }
         }
-        let sourceData = try Data(contentsOf: archiveURL, options: [.mappedIfSafe])
-        let databaseData: Data
-        if archiveURL.pathExtension.lowercased() == "zlib" {
-            guard let decompressed = try? (sourceData as NSData).decompressed(using: .zlib) as Data else {
-                throw LampLibraryError.decompressionFailed
-            }
-            databaseData = decompressed
-        } else {
-            databaseData = sourceData
-        }
         // Extracted and checked under a name of its own, and only then put in
         // place, so no reader meets a file half written or not yet checked, and
         // a bad extraction never takes the place of a good one. Verified here,
-        // once, rather than on every read of the bundled modules.
+        // once, rather than on every read of the bundled modules. Unpacked a
+        // chunk at a time, and an archive that is not packed is copied: the
+        // bundle is far larger than a phone lets an app hold.
         let extractedURL = bundledDatabasesURL
             .appendingPathComponent(".bundled_modules-\(UUID().uuidString).sqlite")
         defer { try? fileManager.removeItem(at: extractedURL) }
-        try databaseData.write(to: extractedURL)
+        if archiveURL.pathExtension.lowercased() == "zlib" {
+            try Self.unpack(archiveURL, to: extractedURL)
+        } else {
+            try fileManager.copyItem(at: archiveURL.resolvingSymlinksInPath(), to: extractedURL)
+        }
         var checking = Configuration()
         checking.readonly = true
         let integrityResults = try DatabaseQueue(path: extractedURL.path, configuration: checking).read { db in

@@ -113,20 +113,20 @@ public enum LampPortableModuleInspector {
         kind: LampModuleKind,
         fileManager: FileManager
     ) throws {
-        let databaseData: Data
-        if uncompressed {
-            databaseData = data
-        } else {
-            guard let decompressed = try? (data as NSData).decompressed(using: .zlib) as Data else {
-                throw InspectionError.invalidArchive
-            }
-            databaseData = decompressed
-        }
         let databaseURL = fileManager.temporaryDirectory
             .appendingPathComponent("lamp-legacy-module-\(UUID().uuidString)")
             .appendingPathExtension("sqlite")
-        try databaseData.write(to: databaseURL, options: .atomic)
         defer { try? fileManager.removeItem(at: databaseURL) }
+        if uncompressed {
+            try data.write(to: databaseURL, options: .atomic)
+        } else {
+            // Unpacked a chunk at a time straight to the file, never to memory.
+            do {
+                try LampZlib.decompress(data, to: databaseURL)
+            } catch {
+                throw InspectionError.invalidArchive
+            }
+        }
 
         var configuration = Configuration()
         configuration.readonly = true
