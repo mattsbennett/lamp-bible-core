@@ -268,3 +268,9 @@ run: what set words would cost outweighs evening a table's cells, which
 place, planned by Fable: a frame's `sizeWith`, written by the kit, groups
 frames of words whose sizes step down together, the deepest any member
 needs, each on its own ladder; a member no size can hold is drawn alone.
+
+0143 (the phone reads a picked module once, by what it holds) is P1 of the
+media-carrying lamp plan, on the phone: a shared `.lamp` copied once and
+streamed to a temporary database with C1's `LampZlib.decompress(fileAt:)`,
+named by core's identity rules rather than its file's name, so a renamed
+file imports.
