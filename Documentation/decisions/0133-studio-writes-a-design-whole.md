@@ -49,18 +49,16 @@ the wrong cards.
   so as the page drew it: a stored `"3"` is the count 3
   (`LampDesignRenderer.Setting.applied`).
   The schema is learnt from a drawing that writes nothing, so opening a
-  slide never redraws its design (0130). Opening a deck that holds a kit
-  design readies the designer's session (`LampDesignRenderer.warm`): its
-  offline rules compiled and an empty web view loaded, no page drawn.
+  slide never redraws its design (0130). An edit is one step of undo, a
+  drag's drawings one between them.
 - **The first drawing**, measured in the app (Release, the owner's Mac,
   quiet) from an edit's asking to the deck holding it, Studio opened on a
   deck with a kit design three seconds after launch: about 400 ms asked as
   Studio opens (397 to 437 ms), about 190 ms half a second on (183 to 198
-  ms), and about 220 ms two seconds on, as any later edit is; the same with
-  the session warmed or not. What the first moments cost is the window
-  opening on the main actor, not WebKit setting up; the 2 s first drawing
-  measured with the controls did not come back. An edit is one step of undo, a
-  drag's drawings one between them.
+  ms), and about 220 ms two seconds on, as any later edit is. What the
+  first moments cost is the window opening on the main actor, not WebKit
+  setting up; the 2 s first drawing measured with the controls did not
+  come back.
 - **Through core's writer**, `write(design:altText:)` (0127): a frameless
   drawing gains a background block naming the still for an older Lamp; a
   framed one loses it.
@@ -103,6 +101,14 @@ Left from Codex's review of the fifth commit, as rare or slight:
   again from another slide of the same page until Studio is reopened.
 
 ## Rejected
+
+- **Readying the designer's session as a deck with a design opens**: its
+  offline rules compiled and an empty web view loaded, ruled to shorten
+  the first drawing after launch. Measured in the app, it gained nothing,
+  the first edit about 400 ms asked as Studio opens with it and without
+  (427 to 437 ms with, 397 to 405 without), and about 190 ms half a second
+  on either way, and cost about 30 ms where an edit came at once. It was
+  removed.
 
 - **Writing the settings as the control moves**, and the still later. The
   deck would hold settings its still doesn't show until the drawing landed,

@@ -478,7 +478,7 @@ shrink (record 0100).
       "lamp/kit/templates/<name>.html"`, drawn from the kit alone, serving no
       `Assets`, on any Mac. That answers 0114 for kit pages. A workspace page
       is drawn in Studio only where the deck's writing's workspace on this
-      Mac holds it (commit 8, which can become a follow-up). No `picture`
+      Mac holds it: commit 8, deferred to a follow-up. No `picture`
       controls in item 10.
     - **The still** goes to the library's `Presentations/Assets` as
       `<template>-<16 hex>.jpg` (0136), by `render_design`'s encoder and naming,
@@ -511,7 +511,7 @@ shrink (record 0100).
       5. Settings controls from the schema; then measure.
       6. Redraw Designs, offered after a theme edit (0138).
       7. The gallery.
-      8. Workspace pages in Studio.
+      8. Workspace pages in Studio: deferred (see the follow-ups).
       9. Core and `validate_deck.py` warn of a drawn design with no `page`
          or `drawn.with`.
       10. Docs, and the plan marked done with the timing.
@@ -569,6 +569,17 @@ shrink (record 0100).
   hex digits** (found in item 10's fourth commit, 0136): at 32 bits two
   different outputs of one name can meet in a shared folder. A follow-up
   outside item 10: sixteen, as a design's still now is.
+- **Workspace pages in Studio** (item 10's commit 8, deferred): Studio
+  draws and edits kit designs only. Drawing a design whose page is in a
+  writing's workspace would need Studio to find the deck's writing's
+  workspace on this Mac (`writingID`), open its `Assets` as
+  `render_design` does, following no link (0114, 0126), and draw there,
+  writing the still into the library as it does now; say where the
+  workspace isn't on this Mac, as a deck from another Mac arrives with no
+  page (0126); and offer `picture` settings, which name a file in that
+  workspace, with a chooser confined to it. 0133's write and 0138's batch
+  stand as they are; the stale check of 0130 would apply to such designs
+  in Studio too.
 - **Fragile tests**, failing now and then in the Mac's full suite and
   passing alone: `aSeeThroughVideoGetsNoRange` (the encoder's
   -11800/-12815), and `textNotYetReportedIsDeliveredAsThePageIsLetGo`,
