@@ -258,3 +258,13 @@ block in each frame and a plain layout from a table of the nine.
 10's ninth commit: core's validator and `validate_deck.py` warn, alike,
 of a design with a still and no `page`, or no `drawn.with`, since it is
 drawn as stored and never checked.
+
+0141 (words set by WebKit are not trialled) is the owner's decision of
+2026-12-03 closing the slide design layer plan's item 11, its gate G4 not
+run: what set words would cost outweighs evening a table's cells, which
+0142 does natively.
+
+0142 (frames that belong together share one size step) takes item 11's
+place, planned by Fable: a frame's `sizeWith`, written by the kit, groups
+frames of words whose sizes step down together, the deepest any member
+needs, each on its own ladder; a member no size can hold is drawn alone.
