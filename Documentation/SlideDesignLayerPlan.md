@@ -95,7 +95,8 @@ The records are numbered as each item lands, from 0096 onwards: check origin's
 ## Rejected
 
 - **Words in HTML components drawn by WebKit, as the end state.** This was
-  the owner's first choice. It is now a gated trial (item 11). Against it:
+  the owner's first choice. It was a gated trial (item 11), which the owner
+  closed as decided on 2026-12-03 without running it (0141). Against it:
   - Every check reads `slide.blocks`, so it would need an HTML parser in core
     and in the Python mirror, or a second source of truth. That is the
     "decided twice" class that records 0069, 0070 and 0084 removed.
@@ -538,8 +539,29 @@ shrink (record 0100).
       call); Studio redraws designs when asked, as one step (0138);
       geometry is the page's and the rest merges; the gallery inserts a
       drawn template; a design that can't be checked is warned of.
-11. **The gate:** one slide type, the banded table, with WebKit-set words.
-    Adopted only on G4.
+11. **Frames sized together** (done: core b31af122 to 8d8c7431, Mac
+    a029851b to 8ddc4d96; records 0141 and 0142). In place of the gate, one
+    slide type, the banded table, with WebKit-set words, adopted only on G4:
+    the owner closed that as decided on 2026-12-03, G4 not run (0141), for
+    what set words would cost (a words digest decided in core and in
+    Python, typing as an asynchronous redraw, a set slide losing its reveal,
+    emphasis, PDF text and per-frame ink) against a small gain. Instead
+    frames that belong together share one step down their sizes (0142):
+    - a lenient frame key, `sizeWith`, written by the kit, for a table's
+      heads and its cells, and a cards template's bodies;
+    - drawn frames of words with no held picture or chart that give one
+      name, two or more, take the deepest step any needs, each on its own
+      ladder; a member no size can hold is drawn and said alone;
+    - drawn over probes read with `overlayPreferenceValue`, the plan's
+      gate, and the words drawn there reach the judge in one
+      `ImageRenderer` pass; the `Layout` fallback wasn't needed;
+    - the fit report's `sizedBy`, one `render_deck` note a group, two
+      warnings in both validators, and the kit's reader at version 6, so
+      every stored kit design reads stale until Redraw Designs (0138).
+    - Codex: two rounds on core (an overlapping frame drawn in order; names
+      keyed by their bytes, a member's width measured once), two on the
+      Mac (a title read by its frame's scale, a group said only of two, a
+      name kept by its bytes, the kit writing only a name; then clean).
 
 ## Gates
 
@@ -550,7 +572,7 @@ shrink (record 0100).
   drawn surfaces on every template.
 - **G3, drift.** Fingerprint the inputs, not the output bytes. Tests compare
   the sampled backdrop.
-- **G4, snapshot judging.** It must give the same verdict as the native judge
+- **G4, snapshot judging** (not run: item 11 closed as decided, 0141). It must give the same verdict as the native judge
   on every frame of a native-words corpus, or WebKit-set words stop.
 
 ## Follow-ups found during item 8
