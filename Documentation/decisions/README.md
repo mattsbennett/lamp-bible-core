@@ -253,3 +253,8 @@ undo, each only where its slide still asks for what was drawn.
 Studio's gallery shows the kit's nine templates drawn in the deck's look,
 in memory, and inserts one drawn whole as one step of undo, a placeholder
 block in each frame and a plain layout from a table of the nine.
+
+0140 (a drawn design with no page or fingerprint is warned of) is item
+10's ninth commit: core's validator and `validate_deck.py` warn, alike,
+of a design with a still and no `page`, or no `drawn.with`, since it is
+drawn as stored and never checked.

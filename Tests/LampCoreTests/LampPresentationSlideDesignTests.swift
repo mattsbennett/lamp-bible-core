@@ -25,6 +25,33 @@ struct LampPresentationSlideDesignTests {
         Data(#"{"id":"s","layout":"title-and-body","blocks":[],"speakerNotes":"","isHidden":false,"design":\#(fragment)}"#.utf8)
     }
 
+    /// A drawn design, one with a still, with no page or no `drawn.with` is
+    /// warned of at each: drawn as stored, it can never be checked against
+    /// what drew it (record 0140). One with both, or with no still, isn't.
+    @Test func aDrawnDesignWithNoPageOrFingerprintIsWarnedOf() {
+        func paths(_ design: LampPresentationSlideDesign) -> Set<String> {
+            let deck = LampPresentationDeck(title: "D", theme: .lampDark, slides: [Self.slide(design)])
+            return Set(LampPresentationDeckValidator.validate(deck).filter { $0.severity == .warning }.map(\.path))
+        }
+        var bare = Self.design
+        bare.page = nil
+        bare.drawn = nil
+        let found = paths(bare)
+        #expect(found.isSuperset(of: ["slides[0].design.page", "slides[0].design.drawn.with"]), "\(found)")
+        let messages = LampPresentationDeckValidator.validate(
+            LampPresentationDeck(title: "D", theme: .lampDark, slides: [Self.slide(bare)])
+        ).filter { $0.path.hasPrefix("slides[0].design.") }.map(\.message)
+        #expect(messages.contains { $0.contains("names no page") } && messages.contains { $0.contains("no drawn.with") })
+
+        var noWith = Self.design
+        noWith.drawn?.with = nil
+        #expect(paths(noWith).contains("slides[0].design.drawn.with") && !paths(noWith).contains("slides[0].design.page"))
+        #expect(!paths(Self.design).contains("slides[0].design.page") && !paths(Self.design).contains("slides[0].design.drawn.with"))
+        var undrawn = bare
+        undrawn.still = nil
+        #expect(!paths(undrawn).contains("slides[0].design.page") && !paths(undrawn).contains("slides[0].design.drawn.with"))
+    }
+
     @Test func aDesignIsWrittenAndReadBackAsItWas() throws {
         let deck = LampPresentationDeck(title: "D", theme: .lampDark, slides: [Self.slide(Self.design)])
         let data = try LampPresentationDeckStore.encodedUnvalidated(deck)

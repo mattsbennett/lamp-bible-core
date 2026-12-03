@@ -560,11 +560,6 @@ shrink (record 0100).
     (a NaN number fails to save; 201 characters is lost on reopen);
   - render_deck's notes should choose pictures from the slide's plan, not
     its blocks, for a held picture whose poster is the design's still.
-- **A design without its page or `drawn.with`** (pasted by hand, say) is
-  drawn as stored but never checked for staleness, and nothing says so.
-  Codex raised it as a P3 in round 6 on item 8; a warning in both
-  validators was deferred, since every fixture without a page would gain
-  it. Worth adding with item 10, when Studio writes designs.
 - **`render_animation` and prepared videos still name their outputs by eight
   hex digits** (found in item 10's fourth commit, 0136): at 32 bits two
   different outputs of one name can meet in a shared folder. A follow-up

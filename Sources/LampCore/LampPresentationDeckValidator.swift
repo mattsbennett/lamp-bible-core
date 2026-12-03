@@ -447,7 +447,7 @@ public enum LampPresentationDeckValidator {
 
     /// A slide's design's issues (record 0127), each a warning: one that
     /// isn't an object, a field Lamp can't read, a design with no still to
-    /// draw, and, where the page drew frames, a background block naming its
+    /// draw, a drawn design with no page or no `drawn.with` (0140), and, where the page drew frames, a background block naming its
     /// still, which a Lamp that doesn't know designs draws under the
     /// layout's words, and a slide with no composition to put its words in
     /// the frames.
@@ -498,6 +498,25 @@ public enum LampPresentationDeckValidator {
                 "This design names no still, so the slide is drawn as if it had no design. Give it the still "
                     + "render_design wrote."
             ))
+        }
+        // A drawn design with no page, or no fingerprint of what drew it, is
+        // drawn as stored and never checked: render_deck can't say when it
+        // is stale, and Studio can't draw it again (record 0140).
+        if design.still != nil {
+            if design.page == nil, !design.unreadable.contains("page") {
+                issues.append((
+                    .warning, "\(path).page",
+                    "This design names no page, so it is drawn as stored and never checked against what drew "
+                        + "it. Paste the use render_design gave, page and all."
+                ))
+            }
+            if design.drawn?.with == nil, !design.unreadable.contains("drawn"), !design.unreadable.contains("drawn.with") {
+                issues.append((
+                    .warning, "\(path).drawn.with",
+                    "This design has no drawn.with, the fingerprint of what drew it, so it is never checked for "
+                        + "staleness. Paste the use render_design gave, drawn and all."
+                ))
+            }
         }
         // Sync carries only files directly in Assets: a still deeper down
         // draws here and is missing on every other device (Codex, round 6
