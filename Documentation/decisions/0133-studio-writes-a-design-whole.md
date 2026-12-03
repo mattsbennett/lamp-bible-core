@@ -50,7 +50,15 @@ the wrong cards.
   The schema is learnt from a drawing that writes nothing, so opening a
   slide never redraws its design (0130). Opening a deck that holds a kit
   design readies the designer's session (`LampDesignRenderer.warm`): its
-  offline rules compiled and an empty web view loaded, no page drawn. An edit is one step of undo, a
+  offline rules compiled and an empty web view loaded, no page drawn.
+- **The first drawing**, measured in the app (Release, the owner's Mac,
+  quiet) from an edit's asking to the deck holding it, Studio opened on a
+  deck with a kit design three seconds after launch: about 400 ms asked as
+  Studio opens (397 to 437 ms), about 190 ms half a second on (183 to 198
+  ms), and about 220 ms two seconds on, as any later edit is; the same with
+  the session warmed or not. What the first moments cost is the window
+  opening on the main actor, not WebKit setting up; the 2 s first drawing
+  measured with the controls did not come back. An edit is one step of undo, a
   drag's drawings one between them.
 - **Through core's writer**, `write(design:altText:)` (0127): a frameless
   drawing gains a background block naming the still for an older Lamp; a
