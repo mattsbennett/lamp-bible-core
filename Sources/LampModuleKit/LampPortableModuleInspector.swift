@@ -177,9 +177,12 @@ public enum LampPortableModuleInspector {
             .appendingPathExtension("sqlite")
     }
 
-    private static func inspect(
+    /// The module an unpacked database at `databaseURL` holds, by the same
+    /// rules as `inspect(compressedData:)`: for a caller that has already
+    /// unpacked it to a file, which need not unpack it again or load it.
+    public static func inspect(
         databaseAt databaseURL: URL,
-        requireImportSchema: Bool
+        requireImportSchema: Bool = false
     ) throws -> LampPortableModuleDescriptor {
         var configuration = Configuration()
         configuration.readonly = true
