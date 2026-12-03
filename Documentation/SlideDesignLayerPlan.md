@@ -464,8 +464,26 @@ shrink (record 0100).
 9. The opt-in `plain` check (loosening 8). Done, Mac cc5ca64f, record 0132: the
    skill, format and tool ask for it only where a deck will be shown on a Lamp
    that doesn't know composition.
-10. **Studio:** settings, re-render and the template gallery. Fable's build
-    plan, 2026-12-02, its claims checked against the code:
+10. **Studio:** settings, re-render and the template gallery (done,
+    2026-12-03; records 0133 to 0140). What it came to:
+    - **Done:** kit pages drawn from the kit alone (0135); a still named for
+      its bytes (0136); a design written whole once its drawing lands, its
+      settings as controls, latest-wins (0133, 0134); one registry of holds
+      for the asset prune, with Draw Again where another Mac's prune took a
+      still (0137); Redraw Designs, offered after a theme edit, as one step
+      (0138, replacing the planned redraw on the edit); the gallery (0139);
+      the warning of a drawn design with no page or `drawn.with` (0140).
+    - **Measured** (in the app, Release, quiet): an edit, from its asking
+      to the deck holding its drawing, a median of 172 ms, and a drag
+      settled 212 ms after its last step (G1, closed in 0134); the first
+      drawing after Studio opens about 400 ms asked at once and about
+      190 ms half a second on. Readying the session as a deck opened was
+      ruled, measured to gain nothing, and removed (0133).
+    - **Deferred:** commit 8, workspace pages in Studio, and with it
+      `picture` controls (see the follow-ups); and the limits each record
+      lists.
+
+    Fable's build plan, 2026-12-02, its claims checked against the code:
     - **Corrections.** A deck built from a writing names it (`writingID`);
       only a standalone deck has no workspace. A drawing can't leave the main
       actor (`LampDesignRenderer` is `@MainActor`, as WebKit is): only
