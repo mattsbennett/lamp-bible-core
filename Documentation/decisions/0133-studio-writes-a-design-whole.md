@@ -20,7 +20,8 @@ the wrong cards.
 - **Whole, once the drawing lands.** A control changes what Studio asks
   for; the deck changes only when a drawing comes back, and only while its
   slide still asks for what was drawn: the same page and settings, and the
-  theme, ground and shape it was drawn in (`LampDesignTool.theme(of:in:)`),
+  look it was drawn in, its theme's tokens, ground and shape as the page is
+  handed them (`LampStudioLook`, 0138),
   and while the slide still holds the design it was asked over, or the one
   the slide's last drawing wrote: a deck reloaded or brought in with
   another design on that slide is left alone. An undo or a redo forgets

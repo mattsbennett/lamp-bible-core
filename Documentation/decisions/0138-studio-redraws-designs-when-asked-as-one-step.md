@@ -52,6 +52,10 @@ be old.
 
 ## Limits
 
+- **A slide deleted, or redrawn by its own setting, while a batch draws**
+  still has the batch's still written, unused, for the prune and for
+  sync: the batch learns only as it writes into the deck that the slide
+  no longer takes it.
 - **A batch cancelled as it writes its stills** leaves those already
   written, unused, for the prune and for sync: the writing takes
   milliseconds, after every drawing has landed.
