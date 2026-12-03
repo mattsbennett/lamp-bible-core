@@ -74,9 +74,9 @@ struct LampPresentationDeckValidatorPinTests {
 
     static func frame(
         _ name: String, _ x: Double, _ y: Double, _ width: Double, _ height: Double,
-        backing: LampPresentationFrameBacking? = nil, rule: LampPresentationFrameRule? = nil
+        backing: LampPresentationFrameBacking? = nil, rule: LampPresentationFrameRule? = nil, sizeWith: String? = nil
     ) -> LampPresentationFrame {
-        .init(name: name, x: x, y: y, width: width, height: height, backing: backing, rule: rule)
+        .init(name: name, x: x, y: y, width: width, height: height, backing: backing, rule: rule, sizeWith: sizeWith)
     }
 
     /// Every deck-wide check that a deck with no slides can trip.
@@ -125,7 +125,10 @@ struct LampPresentationDeckValidatorPinTests {
         let behind = { (id: String) in
             block(id, .image) { $0.assetPath = "Assets/\(id).jpg"; $0.altText = id; $0.placement = .background }
         }
-        let two = LampPresentationComposition(frames: [frame("a", 0.05, 0.1, 0.4, 0.8), frame("b", 0.5, 0.1, 0.4, 0.8)])
+        // Frame b's sizeWith, unreadable, patched in below (record 0142).
+        let two = LampPresentationComposition(frames: [
+            frame("a", 0.05, 0.1, 0.4, 0.8), frame("b", 0.5, 0.1, 0.4, 0.8, sizeWith: "@unreadable-size-with"),
+        ])
         let held = LampPresentationComposition(frames: [
             frame("words", 0.05, 0.1, 0.35, 0.35),
             frame("chart", 0.5, 0.1, 0.42, 0.75, backing: .init(form: "glass", fit: "frame", opacity: 4), rule: .init(weight: 16)),
@@ -269,12 +272,24 @@ struct LampPresentationDeckValidatorPinTests {
         // 18: a design that isn't an object.
         add("nodesign", .titleAndBody, [block("nd", .title, "No design")]) { $0.notesAnchor = "No design" }
 
+        // 19: a frame holding a picture, sized with a frame of words: it
+        // sizes alone (record 0142).
+        add("sized", .titleAndBody, [
+            block("sw", .body, "Words") { $0.frame = "words" },
+            block("sp", .image) { $0.assetPath = "Assets/sp.jpg"; $0.altText = "SP"; $0.frame = "pic" },
+        ]) {
+            $0.composition = .init(frames: [
+                frame("words", 0.05, 0.1, 0.4, 0.4, sizeWith: "cells"), frame("pic", 0.55, 0.1, 0.4, 0.6, sizeWith: "cells"),
+            ])
+        }
+
         let deck = LampPresentationDeck(
             id: "full", title: "Full", aspectRatio: .standard, theme: theme, slides: slides,
             speakerNotesSource: .manuscript
         )
         return try patched(deck, [
             (#""frame":"@unreadable-frame""#, #""frame":7"#),
+            (#""sizeWith":"@unreadable-size-with""#, #""sizeWith":4"#),
             (#""notesAnchor":"Unthemed""#, #""notesAnchor":"Unthemed","theme":"dark""#),
             (#""notesAnchor":"Unreadable""#, #""notesAnchor":"Unreadable","theme":{"foregroundColor":5}"#),
             (#""altText":"urpic""#, #""altText":"urpic","videoRange":"bright","wash":true"#),

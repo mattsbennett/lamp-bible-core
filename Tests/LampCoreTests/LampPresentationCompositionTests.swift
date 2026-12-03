@@ -500,6 +500,8 @@ struct LampPresentationCompositionTests {
             .init(kind: .body, text: "Two", frame: "b"),
             .init(kind: .body, text: "Three", frame: "c"),
             .init(kind: .image, assetPath: "Assets/side.jpg", altText: "Side", frame: "held"),
+            // The held picture's caption: words in its frame, still sized alone.
+            .init(kind: .caption, text: "A caption", frame: "held"),
             .init(kind: .body, text: "Alone", frame: "lone"),
         ], frames: [
             .init(name: "c", x: 0.0, y: 0.0, width: 0.1, height: 0.1, sizeWith: "heads"),
@@ -514,12 +516,37 @@ struct LampPresentationCompositionTests {
             .init(name: "lone", x: 0.0, y: 0.5, width: 0.1, height: 0.1, sizeWith: "lone"),
         ])
         let plan = try #require(slide.composedPlan)
-        #expect(plan.heldPicture != nil)
+        #expect(plan.heldPicture != nil && plan.blocks(in: "held").map(\.kind) == [.caption])
         #expect(plan.sizeGroups == [["a", "b"]])
         // A third cell joins its group; a second head makes one.
         var more = slide
         more.blocks.append(.init(kind: .body, text: "Four", frame: "empty"))
         #expect(more.composedPlan?.sizeGroups == [["c", "empty"], ["a", "b"]])
+    }
+
+    /// The validator says a `sizeWith` it can't read, and one on a frame
+    /// holding a picture or chart, which sizes alone (record 0142); a group
+    /// of frames of words, or a name no other frame gives, is said nothing.
+    @Test func theValidatorSaysASizeWithThatSizesAlone() throws {
+        let json = #"""
+        {"id":"s","layout":"title-and-body","speakerNotes":"","isHidden":false,
+         "blocks":[{"id":"a","kind":"body","text":"One","frame":"a"},{"id":"b","kind":"body","text":"Two","frame":"b"},
+                   {"id":"c","kind":"body","text":"Three","frame":"c"},
+                   {"id":"p","kind":"image","text":"","assetPath":"Assets/p.jpg","altText":"P","frame":"held"}],
+         "composition":{"frames":[
+           {"name":"a","x":0,"y":0,"width":0.2,"height":0.2,"sizeWith":"cells"},
+           {"name":"b","x":0.3,"y":0,"width":0.2,"height":0.2,"sizeWith":"cells"},
+           {"name":"c","x":0,"y":0.3,"width":0.2,"height":0.2,"sizeWith":["cells"]},
+           {"name":"held","x":0.55,"y":0.5,"width":0.4,"height":0.4,"sizeWith":"cells"}]}}
+        """#
+        let slide = try JSONDecoder().decode(LampPresentationSlide.self, from: Data(json.utf8))
+        #expect(slide.composedPlan?.heldPicture?.id == "p")
+        let said = LampPresentationDeckValidator.validate(Self.deck(slide), assetExists: { _ in true })
+            .filter { $0.path.hasSuffix(".sizeWith") }
+        try #require(said.map(\.path) == ["slides[0].composition.frames[2].sizeWith", "slides[0].composition.frames[3].sizeWith"])
+        #expect(said.allSatisfy { $0.severity == .warning })
+        #expect(said[0].message.contains("isn't text Lamp can read"))
+        #expect(said[1].message.contains("holds a picture, so it is sized alone"))
     }
 
     @Test func aMissingPictureTheCompositionLeavesOutIsSaidToBeLeftOut() {

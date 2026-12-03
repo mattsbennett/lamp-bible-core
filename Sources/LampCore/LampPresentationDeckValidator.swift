@@ -1205,6 +1205,15 @@ public enum LampPresentationDeckValidator {
                     "'\(anchor)' is not an anchor Lamp draws; use top, middle or bottom. This frame's words start at the top."
                 ))
             }
+            // Frames sized together (record 0142).
+            if frame.unreadable.contains("sizeWith") {
+                issues.append((
+                    .warning,
+                    "\(framePath).sizeWith",
+                    "This frame's sizeWith isn't text Lamp can read; it names the frames this one is sized with. "
+                        + "This frame is sized alone."
+                ))
+            }
             // Readability (record 0071). A chart's frame over a picture
             // stands on a solid plate whatever its form, fit and opacity,
             // which its own warning says (record 0094).
@@ -1236,6 +1245,17 @@ public enum LampPresentationDeckValidator {
             for placed in composed.frames where placed.drawn.isEmpty {
                 guard let index = drawnIndex[placed.id] else { continue }
                 issues.append((.warning, "\(base).frames[\(index)]", "No block is drawn in this frame."))
+            }
+            // A frame holding a picture or chart sizes its caption alone
+            // (record 0142).
+            for placed in composed.frames where placed.frame.drawnSizeWith != nil {
+                guard let picture = placed.picture, let index = drawnIndex[placed.id] else { continue }
+                issues.append((
+                    .warning,
+                    "\(base).frames[\(index)].sizeWith",
+                    "This frame holds a \(picture.kind == .chart ? "chart" : "picture"), so it is sized alone: only frames holding "
+                        + "words alone are sized together."
+                ))
             }
             issues += heldChartIssues(
                 composition, composed: composed, drawnIndex: drawnIndex, aspectRatio: aspectRatio,
