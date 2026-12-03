@@ -44,7 +44,8 @@ turn, and each was patched on its own.
   check or after the removal, never between. A hold let go once a deck on
   screen names the file is replaced by that deck's own hold before it is,
   and the history publishes each change to what it holds whole, so an
-  undo's deck is held on screen as it leaves the history.
+  undo's deck is held on screen as it leaves the history, and the deck a
+  landed drawing replaces on screen is held until the history records it.
 - **A hold is a token** its owner lets go of, or that goes with its owner.
   One leaked only keeps a file until the app is next opened.
 
@@ -59,6 +60,14 @@ turn, and each was patched on its own.
   stays missing, as one always could. Not closed: closing it means changing
   which deletions sync carries, or what a sync pass may refuse, rules the
   sync model in `../../Verification/` holds.
+
+- **A still handed from a hold to a saved deck mid-prune.** The final
+  check under the lock rereads the holds, not the saved decks. A still
+  whose name already existed, unused, when it was drawn again, whose deck
+  is saved after the prune read the decks, and whose every hold is let go,
+  as by closing the window, before the prune's last check, is removed. All
+  three must fall within one prune, which runs only as a deck is deleted.
+  Not closed: closing it means reading every deck again under the lock.
 
 ## Rejected
 
