@@ -165,4 +165,58 @@ struct LampSlideSizeGroupRenderTests {
         }
         #expect(Set(whole.fits.values.map(\.size)).count == 1)
     }
+
+    /// A frame lying over another is drawn over it as it is without the
+    /// group: every frame is drawn in one stack, in the composition's order
+    /// (Codex, round 1). A group at its first step draws pixel for pixel as
+    /// the slide without the key, a later frame's words over a member's.
+    @Test func aFrameOverAMemberIsDrawnOverItAsWithoutTheGroup() throws {
+        func slide(group: String?) -> LampPresentationSlide {
+            LampPresentationSlide(layout: .titleAndBody, blocks: [
+                .init(id: "a", kind: .body, text: "MMMM", frame: "a"),
+                .init(id: "b", kind: .body, text: "Grace", frame: "b"),
+                .init(id: "over", kind: .body, text: "MMMM", frame: "over"),
+            ], composition: .init(frames: [
+                .init(name: "a", x: 0.1, y: 0.1, width: 0.4, height: 0.3, sizeWith: group),
+                .init(name: "b", x: 0.55, y: 0.1, width: 0.4, height: 0.3, sizeWith: group),
+                .init(name: "over", x: 0.1, y: 0.1, width: 0.4, height: 0.3, ink: "accent"),
+            ]))
+        }
+        let grouped = try drawing(slide(group: "cells"))
+        let plain = try drawing(slide(group: nil))
+        #expect(grouped.fits["a"]?.size == LampPresentationFrame.defaultSize)
+        #expect(grouped.pixels == plain.pixels)
+    }
+
+    /// A frame beside a group, holding a chart, is said as it is without the
+    /// group: its caption's size and the room its chart is drawn in.
+    @Test func aChartBesideAGroupIsSaidAsWithoutTheGroup() throws {
+        func slide(group: String?) -> LampPresentationSlide {
+            LampPresentationSlide(layout: .titleAndBody, blocks: [
+                .init(id: "a", kind: .body, text: "Grace", frame: "a"),
+                .init(id: "b", kind: .body, text: Self.long, frame: "b"),
+                .init(
+                    id: "chart", kind: .chart, text: "Love by book",
+                    chart: .init(
+                        source: .init(strongs: "G26", translationID: "T"), by: .book,
+                        values: [.init(label: "John", value: 7), .init(label: "Romans", value: 9)]
+                    ),
+                    frame: "chart"
+                ),
+                .init(id: "cap", kind: .caption, text: "Counted in a test translation", frame: "chart"),
+            ], composition: .init(frames: [
+                .init(name: "a", x: 0.04, y: 0.1, width: 0.24, height: 0.3, sizeWith: group),
+                .init(name: "b", x: 0.04, y: 0.5, width: 0.24, height: 0.3, sizeWith: group),
+                .init(name: "chart", x: 0.4, y: 0.1, width: 0.55, height: 0.85),
+            ]))
+        }
+        let grouped = try drawing(slide(group: "cells"))
+        let plain = try drawing(slide(group: nil))
+        #expect(slide(group: "cells").composedPlan?.heldPicture?.id == "chart")
+        let chart = try #require(grouped.fits["chart"])
+        #expect(chart == plain.fits["chart"])
+        #expect(chart.chartHeight != nil && chart.captionHeight != nil)
+        #expect(grouped.fits["a"]?.sizedBy == "b")
+    }
 }
+

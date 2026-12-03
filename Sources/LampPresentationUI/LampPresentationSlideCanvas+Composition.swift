@@ -23,42 +23,44 @@ extension LampPresentationSlideCanvas {
         _ composed: LampPresentationComposedPlan, unit: CGFloat, width: CGFloat, height: CGFloat
     ) -> AnyView {
         // Frames sized together (record 0142): each member's sizes are laid
-        // out unseen under the frames, and the members drawn over them at
-        // the one step their group takes. A slide with no group draws as it
-        // always has.
+        // out unseen, the other frames' probes beside them where a report is
+        // asked, and every frame drawn over them, in the composition's order,
+        // the members at the one step their group takes. A slide with no
+        // group draws as it always has.
         let groups = composed.sizeGroups
         let grouped = Set(groups.joined())
         return AnyView(
             ZStack(alignment: .topLeading) {
                 ForEach(composed.frames) { placed in
-                    if !grouped.contains(placed.id) {
+                    if grouped.isEmpty {
                         placedFrame(placed, unit: unit, width: width, height: height, probes: reportsFrames != nil ? .report : nil) { across in
                             // In the frame's own colours (record 0071).
                             inked(frame: placed.id).holding(placed, unit: unit, across: across)
+                        }
+                    } else if grouped.contains(placed.id) || reportsFrames != nil {
+                        placedFrame(
+                            placed, unit: unit, width: width, height: height,
+                            probes: grouped.contains(placed.id) ? .group : .report
+                        ) { _ in
+                            Color.clear
                         }
                     }
                 }
             }
             .frame(width: width, height: height, alignment: .topLeading)
-            .background(alignment: .topLeading) {
-                if !grouped.isEmpty {
-                    ZStack(alignment: .topLeading) {
-                        ForEach(composed.frames.filter { grouped.contains($0.id) }) { placed in
-                            placedFrame(placed, unit: unit, width: width, height: height, probes: .group) { _ in
-                                Color.clear
-                            }
-                        }
-                    }
-                    .frame(width: width, height: height, alignment: .topLeading)
-                }
-            }
             .overlayPreferenceValue(LampGroupFitProbes.self) { probes in
                 if !grouped.isEmpty {
                     let sizes = Self.groupSizes(from: probes, in: composed, across: width / unit, theme: style.theme, unit: unit)
+                    // One stack, so a frame lying over another is drawn
+                    // over it as it is without the group (Codex, round 1).
                     ZStack(alignment: .topLeading) {
-                        ForEach(composed.frames.filter { grouped.contains($0.id) }) { placed in
+                        ForEach(composed.frames) { placed in
                             placedFrame(placed, unit: unit, width: width, height: height, probes: nil) { across in
-                                inked(frame: placed.id).member(placed, at: sizes[placed.id]?.size, unit: unit, across: across)
+                                if grouped.contains(placed.id) {
+                                    inked(frame: placed.id).member(placed, at: sizes[placed.id]?.size, unit: unit, across: across)
+                                } else {
+                                    inked(frame: placed.id).holding(placed, unit: unit, across: across)
+                                }
                             }
                         }
                     }
