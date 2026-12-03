@@ -1,0 +1,203 @@
+import Darwin
+import Foundation
+import Testing
+@testable import LampModuleKit
+
+/// Ported from the Mac pass's tests of placing a commentary's pictures,
+/// which this placement came from.
+struct LampExclusivePlacementTests {
+    private struct Place {
+        let root: URL
+        let staging: URL
+        let folder: URL
+        let source: URL
+
+        init() throws {
+            root = FileManager.default.temporaryDirectory
+                .appendingPathComponent("lamp-place-\(UUID().uuidString)", isDirectory: true)
+            staging = root.appendingPathComponent(".staging", isDirectory: true)
+            folder = root.appendingPathComponent("Media/Books/R", isDirectory: true)
+            source = root.appendingPathComponent("incoming")
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            try Data("theirs".utf8).write(to: source)
+        }
+
+        func contents(_ url: URL) throws -> [String] {
+            try FileManager.default.contentsOfDirectory(atPath: url.path).sorted()
+        }
+
+        /// Nothing staged is left: the folder is empty, or was never made.
+        var nothingStaged: Bool {
+            ((try? FileManager.default.contentsOfDirectory(atPath: staging.path)) ?? []).isEmpty
+        }
+
+        func remove() { try? FileManager.default.removeItem(at: root) }
+    }
+
+    @Test func aFileGoesInWhereNothingIsAndItsSourceStays() throws {
+        let place = try Place()
+        defer { place.remove() }
+        let placement = LampExclusivePlacement(stagingFolder: place.staging)
+
+        let outcome = try placement.place(copyOf: place.source, at: place.folder.appendingPathComponent("one.png"))
+
+        #expect(outcome == .placed)
+        #expect(try Data(contentsOf: place.folder.appendingPathComponent("one.png")) == Data("theirs".utf8))
+        #expect(try Data(contentsOf: place.source) == Data("theirs".utf8))
+        #expect(place.nothingStaged, "the staged copy goes")
+    }
+
+    @Test func aStagedFileIsMovedInAndGone() throws {
+        let place = try Place()
+        defer { place.remove() }
+        try FileManager.default.createDirectory(at: place.staging, withIntermediateDirectories: true)
+        let staged = place.staging.appendingPathComponent("staged")
+        try Data("theirs".utf8).write(to: staged)
+
+        let outcome = try LampExclusivePlacement(stagingFolder: place.staging)
+            .place(staged: staged, at: place.folder.appendingPathComponent("one.png"))
+
+        #expect(outcome == .placed)
+        #expect(place.nothingStaged)
+    }
+
+    /// A file already where one goes is never replaced: the same bytes
+    /// count as placed, and other bytes are left alone, whether they were
+    /// there before or are another spelling the volume takes for this one.
+    @Test func aFileAlreadyThereIsNeverReplaced() throws {
+        let place = try Place()
+        defer { place.remove() }
+        try FileManager.default.createDirectory(at: place.folder, withIntermediateDirectories: true)
+        let placement = LampExclusivePlacement(stagingFolder: place.staging)
+
+        try Data("mine".utf8).write(to: place.folder.appendingPathComponent("one.png"))
+        #expect(try placement.place(copyOf: place.source, at: place.folder.appendingPathComponent("one.png"))
+            == .leftAlone(.otherBytes))
+        #expect(try Data(contentsOf: place.folder.appendingPathComponent("one.png")) == Data("mine".utf8))
+
+        try Data("theirs".utf8).write(to: place.folder.appendingPathComponent("two.png"))
+        #expect(try placement.place(copyOf: place.source, at: place.folder.appendingPathComponent("two.png"))
+            == .alreadyHere)
+
+        try Data("mine".utf8).write(to: place.folder.appendingPathComponent("Map.png"))
+        let folds = FileManager.default.fileExists(atPath: place.folder.appendingPathComponent("map.png").path)
+        #expect(try placement.place(copyOf: place.source, at: place.folder.appendingPathComponent("map.png"))
+            == (folds ? .leftAlone(.otherBytes) : .placed))
+        #expect(try Data(contentsOf: place.folder.appendingPathComponent("Map.png")) == Data("mine".utf8))
+        #expect(try place.contents(place.folder).allSatisfy { !$0.hasPrefix(".") }, "nothing hidden is left behind")
+        #expect(place.nothingStaged)
+    }
+
+    /// A folder or a link where a file goes keeps what it holds or points at.
+    @Test func aFolderOrALinkInTheWayIsLeftAlone() throws {
+        let place = try Place()
+        defer { place.remove() }
+        let mine = place.folder.appendingPathComponent("one.png/notes.txt")
+        try FileManager.default.createDirectory(at: mine.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("mine".utf8).write(to: mine)
+        let target = place.root.appendingPathComponent("target")
+        try Data("theirs".utf8).write(to: target)
+        try FileManager.default.createSymbolicLink(
+            at: place.folder.appendingPathComponent("two.png"), withDestinationURL: target
+        )
+        let placement = LampExclusivePlacement(stagingFolder: place.staging)
+
+        #expect(try placement.place(copyOf: place.source, at: place.folder.appendingPathComponent("one.png"))
+            == .leftAlone(.notAFile))
+        #expect(try placement.place(copyOf: place.source, at: place.folder.appendingPathComponent("two.png"))
+            == .leftAlone(.notAFile), "a link to the same bytes is still not a file")
+        #expect(try Data(contentsOf: mine) == Data("mine".utf8))
+        #expect(try Data(contentsOf: target) == Data("theirs".utf8))
+    }
+
+    /// One put there between staging and the move survives it.
+    @Test func aFileArrivingMidPlacementSurvivesIt() throws {
+        let place = try Place()
+        defer { place.remove() }
+        let placement = LampExclusivePlacement(stagingFolder: place.staging) { destination in
+            try? Data("mine".utf8).write(to: destination)
+        }
+
+        #expect(try placement.place(copyOf: place.source, at: place.folder.appendingPathComponent("one.png"))
+            == .leftAlone(.otherBytes))
+        #expect(try Data(contentsOf: place.folder.appendingPathComponent("one.png")) == Data("mine".utf8))
+        #expect(try place.contents(place.folder) == ["one.png"])
+        #expect(place.nothingStaged)
+    }
+
+    /// On a volume without an exclusive rename, as SMB's is, a file goes in
+    /// by a second name (`link`), and without links by a rename once the
+    /// place is seen empty: where nothing is, and never over a file there.
+    @Test(arguments: [false, true])
+    func aFileGoesInWithoutAnExclusiveRename(withoutLinks: Bool) throws {
+        let place = try Place()
+        defer { place.remove() }
+        let noLink: @Sendable (String, String) -> Int32 = { _, _ in ENOTSUP }
+        let moves = LampExclusivePlacement.Moves(
+            rename: { _, _ in ENOTSUP }, link: withoutLinks ? noLink : LampExclusivePlacement.Moves.system.link
+        )
+        let placement = LampExclusivePlacement(stagingFolder: place.staging, moves: moves)
+
+        #expect(try placement.place(copyOf: place.source, at: place.folder.appendingPathComponent("one.png")) == .placed)
+        #expect(try Data(contentsOf: place.folder.appendingPathComponent("one.png")) == Data("theirs".utf8))
+
+        try Data("mine".utf8).write(to: place.folder.appendingPathComponent("two.png"))
+        #expect(try placement.place(copyOf: place.source, at: place.folder.appendingPathComponent("two.png"))
+            == .leftAlone(.otherBytes))
+        #expect(try Data(contentsOf: place.folder.appendingPathComponent("two.png")) == Data("mine".utf8))
+        #expect(try place.contents(place.folder) == ["one.png", "two.png"])
+        #expect(place.nothingStaged)
+    }
+
+    /// With neither an exclusive rename nor links, a rename that fails
+    /// leaves nothing at the final path, never part of a file.
+    @Test func aFileThatCannotGoInLeavesNothingAtItsPlace() throws {
+        let place = try Place()
+        defer { place.remove() }
+        let moves = LampExclusivePlacement.Moves(
+            rename: { _, _ in ENOTSUP }, link: { _, _ in ENOTSUP }, plainRename: { _, _ in EIO }
+        )
+
+        #expect(throws: POSIXError.self) {
+            try LampExclusivePlacement(stagingFolder: place.staging, moves: moves)
+                .place(copyOf: place.source, at: place.folder.appendingPathComponent("one.png"))
+        }
+        #expect(try place.contents(place.folder).isEmpty)
+        #expect(place.nothingStaged, "the staged copy goes")
+    }
+
+    /// Staged on another volume than its place (`EXDEV`), a file is staged
+    /// beside its place and goes in from there. If it does not go in, the
+    /// folder's date is put back and nothing is left beside it.
+    @Test(arguments: [true, false])
+    func aFileStagedOnAnotherVolumeGoesInFromBesideItsPlace(goesIn: Bool) throws {
+        let place = try Place()
+        defer { place.remove() }
+        try FileManager.default.createDirectory(at: place.folder, withIntermediateDirectories: true)
+        let old = Date(timeIntervalSince1970: 1_600_000_000)
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: place.folder.path)
+        let staging = place.staging.lastPathComponent
+        let moves = LampExclusivePlacement.Moves(
+            rename: { from, to in
+                if from.contains("/\(staging)/") { return EXDEV }
+                guard goesIn else { return EIO }
+                return renamex_np(from, to, UInt32(RENAME_EXCL)) == 0 ? 0 : errno
+            },
+            link: { _, _ in EIO }
+        )
+        let placement = LampExclusivePlacement(stagingFolder: place.staging, moves: moves)
+
+        if goesIn {
+            #expect(try placement.place(copyOf: place.source, at: place.folder.appendingPathComponent("one.png")) == .placed)
+            #expect(try place.contents(place.folder) == ["one.png"])
+        } else {
+            #expect(throws: POSIXError.self) {
+                try placement.place(copyOf: place.source, at: place.folder.appendingPathComponent("one.png"))
+            }
+            #expect(try place.contents(place.folder).isEmpty)
+            let date = try FileManager.default.attributesOfItem(atPath: place.folder.path)[.modificationDate] as? Date
+            #expect(date == old)
+        }
+        #expect(place.nothingStaged)
+    }
+}

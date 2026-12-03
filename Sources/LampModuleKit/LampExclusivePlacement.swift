@@ -1,0 +1,157 @@
+import Darwin
+import Foundation
+
+/// Puts a file where nothing is, and never over anything.
+///
+/// What is already at a destination may be the person's: a file of another
+/// spelling the volume takes for this one (`Map.png` for `map.png`), one put
+/// there a moment ago, a folder, or a link. So a file is staged whole first,
+/// and moved in only where the place is still empty (`RENAME_EXCL`). Nothing
+/// at a destination is ever removed, and the final path never holds part of
+/// a file. The same bytes already there count as placed. Other bytes, or
+/// anything but a file, are left alone and said so.
+///
+/// Files are staged in `stagingFolder`, which the caller keeps out of
+/// anything that reads folder dates as work: making and removing a file
+/// beside its place would move that folder's date. Where the staging folder
+/// is on another volume than the destination (`EXDEV`), a file is staged
+/// beside its place after all, and the folder's date is put back if it does
+/// not go in.
+///
+/// A volume without an exclusive rename, as SMB's is, gets a second name for
+/// the staged copy, which `link` gives only where nothing is. Without links
+/// either, the place is looked at and, if still empty, the staged copy is
+/// renamed in. A file put there in the instant between the look and the
+/// rename would be replaced. That is the one window left, on such a volume
+/// alone, and the bytes at the final path are still never partial.
+///
+/// Ported from the Mac pass's placement of a commentary's pictures, which
+/// can adopt this in its place.
+public struct LampExclusivePlacement: Sendable {
+    /// The calls that put a file in place without replacing anything, each
+    /// answering 0 or the `errno` it failed with. The system's by default; a
+    /// test hands in ones that fail as a volume without them does.
+    public struct Moves: Sendable {
+        /// Moves a file to where nothing is (`renamex_np` with `RENAME_EXCL`).
+        public var rename: @Sendable (_ from: String, _ to: String) -> Int32
+        /// Gives a file a second name where nothing is (`link(2)`).
+        public var link: @Sendable (_ from: String, _ to: String) -> Int32
+        /// Moves a file, over whatever is there (`rename(2)`). Asked only
+        /// where neither of the others is supported, and only once the place
+        /// is seen empty.
+        public var plainRename: @Sendable (_ from: String, _ to: String) -> Int32
+
+        public init(
+            rename: @escaping @Sendable (String, String) -> Int32,
+            link: @escaping @Sendable (String, String) -> Int32,
+            plainRename: @escaping @Sendable (String, String) -> Int32 = { Darwin.rename($0, $1) == 0 ? 0 : errno }
+        ) {
+            self.rename = rename
+            self.link = link
+            self.plainRename = plainRename
+        }
+
+        public static let system = Moves(
+            rename: { renamex_np($0, $1, UInt32(RENAME_EXCL)) == 0 ? 0 : errno },
+            link: { Darwin.link($0, $1) == 0 ? 0 : errno }
+        )
+    }
+
+    public enum Outcome: Equatable, Sendable {
+        /// The file went in.
+        case placed
+        /// The same bytes were there already.
+        case alreadyHere
+        /// Something else is there, and was left as it is.
+        case leftAlone(Reason)
+    }
+
+    public enum Reason: Equatable, Sendable {
+        /// A file with other bytes.
+        case otherBytes
+        /// A folder, a link, or anything else that is not a file.
+        case notAFile
+    }
+
+    public let stagingFolder: URL
+    private let moves: Moves
+    private let beforeMoving: (@Sendable (URL) -> Void)?
+
+    /// `beforeMoving` runs between staging and the move, with the
+    /// destination, for a test to put something in the place mid-placement.
+    public init(stagingFolder: URL, moves: Moves = .system, beforeMoving: (@Sendable (URL) -> Void)? = nil) {
+        self.stagingFolder = stagingFolder
+        self.moves = moves
+        self.beforeMoving = beforeMoving
+    }
+
+    /// Places a copy of the file at `source`, which is left as it is.
+    public func place(copyOf source: URL, at destination: URL) throws -> Outcome {
+        let fileManager = FileManager.default
+        if let held = try held(source, at: destination) { return held }
+        try fileManager.createDirectory(at: stagingFolder, withIntermediateDirectories: true)
+        let staged = stagingFolder.appendingPathComponent(UUID().uuidString)
+        try fileManager.copyItem(at: source, to: staged)
+        return try place(staged: staged, at: destination)
+    }
+
+    /// Places `staged`, a file the caller made for this in `stagingFolder`,
+    /// and removes it whatever happens.
+    public func place(staged: URL, at destination: URL) throws -> Outcome {
+        let fileManager = FileManager.default
+        var incoming = staged
+        var folderDate: Date?
+        var placed = false
+        let folder = destination.deletingLastPathComponent()
+        defer {
+            try? fileManager.removeItem(at: incoming)
+            if !placed, let folderDate {
+                try? fileManager.setAttributes([.modificationDate: folderDate], ofItemAtPath: folder.path)
+            }
+        }
+        if let held = try held(incoming, at: destination) { return held }
+        try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+        beforeMoving?(destination)
+        var failure = moves.rename(incoming.path, destination.path)
+        if failure == EXDEV {
+            folderDate = (try? fileManager.attributesOfItem(atPath: folder.path))?[.modificationDate] as? Date
+            let beside = folder.appendingPathComponent("\(stagingFolder.lastPathComponent)-\(UUID().uuidString)")
+            try fileManager.moveItem(at: incoming, to: beside)
+            incoming = beside
+            failure = moves.rename(incoming.path, destination.path)
+        }
+        if Self.isUnsupported(failure) {
+            failure = moves.link(incoming.path, destination.path)
+        }
+        if Self.isUnsupported(failure) {
+            if let held = try held(incoming, at: destination) { return held }
+            failure = moves.plainRename(incoming.path, destination.path)
+        }
+        if failure == 0 {
+            placed = true
+            return .placed
+        }
+        guard failure == EEXIST, let held = try held(incoming, at: destination) else {
+            throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO)
+        }
+        return held
+    }
+
+    /// The `errno` a volume answers for a call it does not support.
+    private static func isUnsupported(_ failure: Int32) -> Bool {
+        failure == ENOTSUP || failure == EINVAL || failure == EPERM || failure == EOPNOTSUPP
+    }
+
+    /// What is at `destination`, if anything: nil for nothing there,
+    /// `alreadyHere` for the same bytes as `file`, and otherwise why it is
+    /// left alone. A link is never followed.
+    private func held(_ file: URL, at destination: URL) throws -> Outcome? {
+        guard let type = try? FileManager.default.attributesOfItem(atPath: destination.path)[.type] as? FileAttributeType
+        else { return nil }
+        guard type == .typeRegular else { return .leftAlone(.notAFile) }
+        guard try LampSyncContentRevision.digest(forFileAt: destination)
+            == LampSyncContentRevision.digest(forFileAt: file)
+        else { return .leftAlone(.otherBytes) }
+        return .alreadyHere
+    }
+}
