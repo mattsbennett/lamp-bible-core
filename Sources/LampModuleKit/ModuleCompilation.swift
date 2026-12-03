@@ -47,6 +47,8 @@ public enum ModuleCompilationError: Error, LocalizedError, Sendable {
     case databaseCreationFailed(String)
     case integrityCheckFailed(String)
     case compressionFailed
+    /// The database is larger than a library takes (`LampZlib.largestModule`).
+    case moduleTooLarge(byteCount: Int)
 
     public var errorDescription: String? {
         switch self {
@@ -75,6 +77,8 @@ public enum ModuleCompilationError: Error, LocalizedError, Sendable {
             return "The generated module failed its integrity check: \(reason)"
         case .compressionFailed:
             return "Could not compress and verify the generated module."
+        case .moduleTooLarge(let byteCount):
+            return "The generated module is \(byteCount) bytes, more than a library takes."
         }
     }
 }

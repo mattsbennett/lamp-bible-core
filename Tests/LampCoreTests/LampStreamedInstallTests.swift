@@ -142,6 +142,20 @@ struct LampStreamedInstallTests {
         #expect(fixture.nothingStaged)
     }
 
+    /// A folder named like a module is refused before anything is copied.
+    @Test func aFolderNamedLikeAModuleIsRefusedUncopied() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let folder = fixture.root.appendingPathComponent("T.lamp", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(count: 1 << 20).write(to: folder.appendingPathComponent("big"))
+
+        await #expect(throws: LampLibraryError.decompressionFailed) {
+            try await fixture.library.install(from: folder)
+        }
+        #expect(fixture.nothingStaged)
+    }
+
     /// An install that died more than a day ago leaves a folder the next
     /// install clears; a younger one may be another process's, still going.
     @Test func aStaleStagingFolderIsClearedAndAYoungOneKept() async throws {

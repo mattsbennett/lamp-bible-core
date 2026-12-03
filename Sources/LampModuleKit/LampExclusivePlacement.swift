@@ -73,6 +73,12 @@ public struct LampExclusivePlacement: Sendable {
         case notAFile
     }
 
+    public enum PlacementError: Error, Equatable {
+        /// What was given to place is not a regular file: a folder or a
+        /// link would go in and then not be shown by the reader.
+        case notAFile(String)
+    }
+
     public let stagingFolder: URL
     private let moves: Moves
     private let beforeMoving: (@Sendable (URL) -> Void)?
@@ -88,6 +94,7 @@ public struct LampExclusivePlacement: Sendable {
     /// Places a copy of the file at `source`, which is left as it is.
     public func place(copyOf source: URL, at destination: URL) throws -> Outcome {
         let fileManager = FileManager.default
+        try Self.requireRegularFile(source)
         if let held = try held(source, at: destination) { return held }
         try fileManager.createDirectory(at: stagingFolder, withIntermediateDirectories: true)
         let staged = stagingFolder.appendingPathComponent(UUID().uuidString)
@@ -109,6 +116,7 @@ public struct LampExclusivePlacement: Sendable {
                 try? fileManager.setAttributes([.modificationDate: folderDate], ofItemAtPath: folder.path)
             }
         }
+        try Self.requireRegularFile(incoming)
         if let held = try held(incoming, at: destination) { return held }
         try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
         beforeMoving?(destination)
@@ -142,16 +150,32 @@ public struct LampExclusivePlacement: Sendable {
         failure == ENOTSUP || failure == EINVAL || failure == EPERM || failure == EOPNOTSUPP
     }
 
-    /// What is at `destination`, if anything: nil for nothing there,
+    /// What is at `destination`, if anything: nil only for nothing there,
     /// `alreadyHere` for the same bytes as `file`, and otherwise why it is
-    /// left alone. A link is never followed.
+    /// left alone. A link is never followed. A place that cannot be looked
+    /// at throws rather than reading as empty: the fallback without an
+    /// exclusive rename would otherwise replace what it could not see.
+    /// Both files are read through a descriptor, not a mapping, so one
+    /// truncated while it is compared is a short read, not a crash
+    /// (`decisions/0012`).
     private func held(_ file: URL, at destination: URL) throws -> Outcome? {
-        guard let type = try? FileManager.default.attributesOfItem(atPath: destination.path)[.type] as? FileAttributeType
-        else { return nil }
-        guard type == .typeRegular else { return .leftAlone(.notAFile) }
-        guard try LampSyncContentRevision.digest(forFileAt: destination)
-            == LampSyncContentRevision.digest(forFileAt: file)
-        else { return .leftAlone(.otherBytes) }
-        return .alreadyHere
+        var info = stat()
+        guard lstat(destination.path, &info) == 0 else {
+            let failure = errno
+            if failure == ENOENT || failure == ENOTDIR { return nil }
+            throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO)
+        }
+        guard info.st_mode & S_IFMT == S_IFREG else { return .leftAlone(.notAFile) }
+        let here = try LampSyncOpenFile.with(destination) { try $0.digest() }
+        let incoming = try LampSyncOpenFile.with(file) { try $0.digest() }
+        return here == incoming ? .alreadyHere : .leftAlone(.otherBytes)
+    }
+
+    private static func requireRegularFile(_ url: URL) throws {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        guard info.st_mode & S_IFMT == S_IFREG else { throw PlacementError.notAFile(url.path) }
     }
 }

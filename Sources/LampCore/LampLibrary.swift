@@ -277,8 +277,13 @@ public actor LampLibrary {
         defer { try? fileManager.removeItem(at: staging) }
         let stagedModuleURL = staging.appendingPathComponent("module.lamp")
         let stagedDatabaseURL = staging.appendingPathComponent("module.sqlite")
-        // A link is followed, so what is stored is a file, never a link.
-        try fileManager.copyItem(at: sourceURL.resolvingSymlinksInPath(), to: stagedModuleURL)
+        // A link is followed, so what is stored is a file, never a link. A
+        // folder named like a module is refused before anything is copied;
+        // the staged copy is checked again, for a source changed meanwhile.
+        let resolvedSourceURL = sourceURL.resolvingSymlinksInPath()
+        guard (try fileManager.attributesOfItem(atPath: resolvedSourceURL.path))[.type] as? FileAttributeType
+            == .typeRegular else { throw LampLibraryError.decompressionFailed }
+        try fileManager.copyItem(at: resolvedSourceURL, to: stagedModuleURL)
         guard (try fileManager.attributesOfItem(atPath: stagedModuleURL.path))[.type] as? FileAttributeType
             == .typeRegular else { throw LampLibraryError.decompressionFailed }
         try Self.unpack(stagedModuleURL, to: stagedDatabaseURL)
@@ -305,12 +310,19 @@ public actor LampLibrary {
             .appendingPathComponent(storageKey)
             .appendingPathExtension("lamp")
 
-        // The database goes in first. If the module then fails to, an
-        // existing portable module remains intact and the derived database
-        // is recoverable. Each is one rename(2) on the same volume: a reader
-        // meets the old file or the new one, never part of either.
-        try Self.replace(installedDatabaseURL, withFileAt: stagedDatabaseURL)
-        try Self.replace(installedModuleURL, withFileAt: stagedModuleURL)
+        // Both files are on their destinations' volumes before either goes
+        // in, so a folder mounted elsewhere fails the install before the
+        // database moves ahead of the module. The database goes in first.
+        // If the module then fails to, an existing portable module remains
+        // intact and the derived database is recoverable. Each is one
+        // rename(2): a reader meets the old file or the new one, never part
+        // of either.
+        let databaseSource = try onVolume(of: installedDatabaseURL, stagedDatabaseURL)
+        defer { if databaseSource != stagedDatabaseURL { try? fileManager.removeItem(at: databaseSource) } }
+        let moduleSource = try onVolume(of: installedModuleURL, stagedModuleURL)
+        defer { if moduleSource != stagedModuleURL { try? fileManager.removeItem(at: moduleSource) } }
+        try Self.replace(installedDatabaseURL, withFileAt: databaseSource)
+        try Self.replace(installedModuleURL, withFileAt: moduleSource)
         return module
     }
 
@@ -336,6 +348,21 @@ public actor LampLibrary {
         let folder = parent.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fileManager.createDirectory(at: folder, withIntermediateDirectories: false)
         return folder
+    }
+
+    /// `staged`, or, where `destination`'s folder is on another volume than
+    /// the staging folder, a copy of it beside `destination`, so that it can
+    /// go in by rename. That copy moves the folder's date, which only a
+    /// library split across volumes ever pays.
+    private func onVolume(of destination: URL, _ staged: URL) throws -> URL {
+        let folder = destination.deletingLastPathComponent()
+        func device(_ url: URL) throws -> Int {
+            try fileManager.attributesOfItem(atPath: url.path)[.systemNumber] as? Int ?? -1
+        }
+        guard try device(staged) != device(folder) else { return staged }
+        let beside = folder.appendingPathComponent("\(Self.importStagingFolderName)-\(UUID().uuidString)")
+        try fileManager.copyItem(at: staged, to: beside)
+        return beside
     }
 
     /// Unpacks a module file to a file, a chunk at a time, refusing one

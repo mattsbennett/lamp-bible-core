@@ -182,17 +182,11 @@ public struct LampModuleCompiler: Sendable {
         }
 
         try verifyDatabase(at: databaseURL)
-        // Packed from file to file and checked by the digest of a streamed
-        // unpack, so neither the database nor the module is ever in memory.
-        let compressedURL = temporaryDirectory.appendingPathComponent("module.lamp")
-        guard (try? LampZlib.compress(fileAt: databaseURL, to: compressedURL)) != nil,
-              let unpacked = try? LampZlib.sha256OfDecompressed(fileAt: compressedURL),
-              unpacked == (try? LampSyncContentRevision.digest(forFileAt: databaseURL)) else {
-            throw ModuleCompilationError.compressionFailed
-        }
+        // What the library would refuse to install is never written.
         let uncompressedByteCount = try Self.byteCount(of: databaseURL)
-        let compressedByteCount = try Self.byteCount(of: compressedURL)
-        let digest = try LampSyncContentRevision.digest(forFileAt: compressedURL)
+        guard Int64(uncompressedByteCount) <= LampZlib.largestModule else {
+            throw ModuleCompilationError.moduleTooLarge(byteCount: uncompressedByteCount)
+        }
 
         let hasDestinationScope = destinationURL.startAccessingSecurityScopedResource()
         defer {
@@ -200,12 +194,26 @@ public struct LampModuleCompiler: Sendable {
                 destinationURL.stopAccessingSecurityScopedResource()
             }
         }
-        // In one step, as an atomic write puts it: a reader never meets a
-        // module half written.
-        if fileManager.fileExists(atPath: destinationURL.path) {
-            _ = try fileManager.replaceItemAt(destinationURL, withItemAt: compressedURL)
-        } else {
-            try fileManager.moveItem(at: compressedURL, to: destinationURL)
+        // Packed from file to file beside the destination, on its volume, and
+        // checked by the digest of a streamed unpack, so neither the database
+        // nor the module is ever in memory. Then put in place in one rename,
+        // as an atomic write puts it: a reader never meets a module half
+        // written, wherever the destination is.
+        let partialURL = outputDirectory
+            .appendingPathComponent(".\(destinationURL.lastPathComponent)-\(UUID().uuidString)")
+        defer { try? fileManager.removeItem(at: partialURL) }
+        guard (try? LampZlib.compress(fileAt: databaseURL, to: partialURL)) != nil,
+              let unpacked = try? LampZlib.sha256OfDecompressed(fileAt: partialURL),
+              unpacked == (try? LampSyncContentRevision.digest(forFileAt: databaseURL)) else {
+            throw ModuleCompilationError.compressionFailed
+        }
+        let compressedByteCount = try Self.byteCount(of: partialURL)
+        let digest = try LampSyncContentRevision.digest(forFileAt: partialURL)
+        guard rename(partialURL.path, destinationURL.path) == 0 else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [
+                NSFilePathErrorKey: destinationURL.path,
+                NSUnderlyingErrorKey: POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO),
+            ])
         }
 
         return ModuleCompilationResult(

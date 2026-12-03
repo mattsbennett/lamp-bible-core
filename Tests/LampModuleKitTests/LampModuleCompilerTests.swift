@@ -74,6 +74,32 @@ struct LampModuleCompilerTests {
 
     /// The apps list a book's chapters as 1 through its count, so a book only
     /// part of which is here counts to its last chapter.
+    /// A rebuild replaces the module in one step, from a file packed
+    /// beside it, and leaves nothing else in its folder; the result's
+    /// digest and sizes are the file's.
+    @Test func aRebuildReplacesTheModuleAndLeavesNothingBeside() throws {
+        let fixture = try FixtureDirectory()
+        defer { fixture.remove() }
+        let outputURL = fixture.url.appendingPathComponent("T.lamp")
+        func json(_ text: String) -> Data {
+            Data(#"""
+            {"meta":{"schemaVersion":"1.0","id":"T","type":"translation","name":"T","abbreviation":"T","language":"en"},
+             "books":[{"id":"Gen","name":"Genesis","number":1,"testament":"OT","chapters":[{"chapter":1,
+               "verses":[{"v":1,"ref":1001001,"content":{"text":"\#(text)"}}]}]}]}
+            """#.utf8)
+        }
+
+        _ = try LampModuleCompiler().compile(data: json("first"), sourceFilename: "T.json", destinationURL: outputURL)
+        let result = try LampModuleCompiler().compile(data: json("second"), sourceFilename: "T.json", destinationURL: outputURL)
+
+        let bytes = try Data(contentsOf: outputURL)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.url.path) == ["T.lamp"])
+        #expect(result.sha256 == LampSyncContentRevision.digest(for: bytes))
+        #expect(result.compressedByteCount == bytes.count)
+        let unpacked = try (bytes as NSData).decompressed(using: .zlib) as Data
+        #expect(result.uncompressedByteCount == unpacked.count)
+    }
+
     @Test func countsAPartialBookToItsLastChapter() throws {
         let fixture = try FixtureDirectory()
         defer { fixture.remove() }

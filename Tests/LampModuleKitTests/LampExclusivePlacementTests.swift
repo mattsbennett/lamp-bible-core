@@ -200,4 +200,64 @@ struct LampExclusivePlacementTests {
         }
         #expect(place.nothingStaged)
     }
+
+    /// Only a regular file is placed: a folder or a link would go in and
+    /// then not be shown by the reader.
+    @Test func aFolderOrALinkIsNeverPlaced() throws {
+        let place = try Place()
+        defer { place.remove() }
+        let folder = place.root.appendingPathComponent("a-folder", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let link = place.root.appendingPathComponent("a-link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: place.source)
+        let placement = LampExclusivePlacement(stagingFolder: place.staging)
+
+        for source in [folder, link] {
+            #expect(throws: LampExclusivePlacement.PlacementError.notAFile(source.path)) {
+                try placement.place(copyOf: source, at: place.folder.appendingPathComponent("one.png"))
+            }
+        }
+        try FileManager.default.createDirectory(at: place.staging, withIntermediateDirectories: true)
+        let stagedFolder = place.staging.appendingPathComponent("staged", isDirectory: true)
+        try FileManager.default.createDirectory(at: stagedFolder, withIntermediateDirectories: true)
+        #expect(throws: LampExclusivePlacement.PlacementError.notAFile(stagedFolder.path)) {
+            try placement.place(staged: stagedFolder, at: place.folder.appendingPathComponent("one.png"))
+        }
+        #expect(!FileManager.default.fileExists(atPath: place.folder.appendingPathComponent("one.png").path))
+    }
+
+    /// A place that cannot be looked at is not taken for empty: without an
+    /// exclusive rename or links, that would replace what is there unseen.
+    @Test func aPlaceThatCannotBeLookedAtThrowsAndIsNotReplaced() throws {
+        let place = try Place()
+        defer {
+            chmod(place.folder.path, 0o755)
+            place.remove()
+        }
+        try FileManager.default.createDirectory(at: place.folder, withIntermediateDirectories: true)
+        let mine = place.folder.appendingPathComponent("one.png")
+        try Data("mine".utf8).write(to: mine)
+        // Records whether the replacing rename was reached at all: a volume
+        // that hid the file's attributes might still let it be replaced.
+        let asked = Asked()
+        let moves = LampExclusivePlacement.Moves(
+            rename: { _, _ in ENOTSUP }, link: { _, _ in ENOTSUP },
+            plainRename: { _, _ in asked.set(); return EIO }
+        )
+        try #require(chmod(place.folder.path, 0o000) == 0)
+
+        #expect(throws: (any Error).self) {
+            try LampExclusivePlacement(stagingFolder: place.staging, moves: moves).place(copyOf: place.source, at: mine)
+        }
+        try #require(chmod(place.folder.path, 0o755) == 0)
+        #expect(!asked.value, "the replacing rename was asked for a place never seen")
+        #expect(try Data(contentsOf: mine) == Data("mine".utf8))
+    }
+}
+
+private final class Asked: @unchecked Sendable {
+    private let lock = NSLock()
+    private var asked = false
+    var value: Bool { lock.withLock { asked } }
+    func set() { lock.withLock { asked = true } }
 }
