@@ -18,7 +18,9 @@ be old.
 
 - **A theme, type, ground or shape edit redraws nothing.** 0130 stands.
   Studio says how many kit designs are drawn in a look other than their
-  slide's now, with Redraw Designs beside it. It reads that from the deck
+  slide's now, with Redraw Designs beside it. A look is what the page is
+  handed: the theme's tokens and the slide's size, so an edit the page
+  never reads, such as a type token, is no new look. It reads that from the deck
   on screen and the look each still was seen drawn in
   (`LampStudioLooks`), by the still's name, which stands for its bytes
   (0136), and its drawing's fingerprint, since two looks can paint the
@@ -50,6 +52,9 @@ be old.
 
 ## Limits
 
+- **A batch cancelled as it writes its stills** leaves those already
+  written, unused, for the prune and for sync: the writing takes
+  milliseconds, after every drawing has landed.
 - **An edit landing in the same update of the view as the batch** is one
   change to the deck with it, and one step: undoing it undoes both. Both
   must come between two updates of the window.
