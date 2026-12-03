@@ -17,8 +17,14 @@ be old.
 ## Decision
 
 - **A theme, type, ground or shape edit redraws nothing.** 0130 stands.
-  Studio says how many kit designs an edit left in the old look
-  (`LampStudioDesign.designsInOldLook`), with Redraw Designs beside it.
+  Studio says how many kit designs are drawn in a look other than their
+  slide's now, with Redraw Designs beside it. It reads that from the deck
+  on screen and the look each still was seen drawn in
+  (`LampStudioLooks`), by the still's name, which stands for its bytes
+  (0136): a still first seen in a deck opened or read in is taken to be
+  drawn in its slide's look then, and one Studio draws, in the look it was
+  drawn in. So an undo, a redo or a copied slide is said as the deck
+  holds it.
 - **Redraw Designs is a command**, always in the Deck menu. It draws every
   kit design in the deck as the deck holds it, one after another, showing
   how far it is, and writes once, when the last drawing lands or fails, as
@@ -33,11 +39,9 @@ be old.
   still; where none changed, there is no step.
 - **A theme or shape edit while it draws cancels it**: nothing it drew is
   written, even where the edit lands with the batch's last drawing, since
-  any slide drawn in a look other than its own drops the whole batch. So
-  do an undo, a redo and another deck.
-- **What Studio says follows the deck**: a design that failed to draw is
-  still said to be in the old look, and an undo or a redo puts back what
-  was said of the deck it restores.
+  any of its designs, a changed still or not, now in a look other than the
+  one it was drawn in drops the whole batch. So do an undo, a redo and
+  another deck, and a batch is never written into a deck but its own.
 
 ## Limits
 
