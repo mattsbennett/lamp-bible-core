@@ -33,12 +33,15 @@ the wrong cards.
   (`LampDesignTool.writeStill`), so the same drawing is the same file under
   the same name whichever wrote it, and a name stands for its bytes (0136).
   A still the deck no longer names is pruned with the deck's other unused
-  pictures, unless an open Studio window's undo or redo could bring back a
-  deck that names it (`LampDeckEditHistory.assetNamesHeld()`).
+  pictures, unless an open Studio window's deck on screen, saved or not,
+  names it, or its undo or redo could bring back a deck that does
+  (`LampDeckEditHistory.assetNamesHeld()`). A drawing superseded while it
+  drew writes no still.
 - **Controls from the page** (the fifth commit, `LampStudioDesigner` and
   Studio's Design section): a control for each setting the page's schema
   offers but a picture (a toggle, a count, an amount, a choice), shown as
-  asked while a drawing is in flight and as the deck holds them otherwise,
+  asked while a drawing is in flight over the design the slide still
+  holds, and as the deck holds them otherwise,
   each as the kit's `template` reads it, so as the page drew it: a stored
   `"3"` is the count 3 (`LampDesignRenderer.Setting.applied`).
   The schema is learnt from a drawing that writes nothing, so opening a
@@ -62,9 +65,10 @@ Left from Codex's review of the fifth commit, as rare or slight:
 - **Two edits before the first lands are one step of undo.** A second
   control changed while the first's drawing is in flight asks for both, and
   the drawing that lands holds both, so one undo takes back both.
-- **A superseded drawing's still is written.** A drawing asked again while
-  it draws is still encoded and written into the library before Studio
-  drops it; the unused still waits for the prune.
+- **A drawing superseded as its still is written writes it.** Asked again
+  in the moment between its drawing and its still being placed, it is
+  written into the library before Studio drops it; the unused still waits
+  for the prune, and sync may carry it meanwhile.
 - **`LAMP_STUDIO_TIMING` can be a drawing behind**: a measuring aid, its
   line written before the drawing's own time is kept.
 - **An amount's slider ignores the page's step**, so a value between steps
