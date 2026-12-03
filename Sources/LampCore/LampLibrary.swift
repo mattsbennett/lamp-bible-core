@@ -322,9 +322,12 @@ public actor LampLibrary {
         let found = try LampModuleMedia.inspect(databaseAt: stagedDatabaseURL, moduleID: module.id, kind: module.kind)
         if found != .none {
             if case .files(let files, let media) = found {
-                try requireSpace(
-                    files.reduce(0) { $0 + $1.size } + Int64(try Self.byteCount(of: stagedDatabaseURL, fileManager)) * 2
-                )
+                // The files staged, then the module without them twice over:
+                // stripped, and packed. The unpacked module is on disk
+                // already, and the media's pages are not rewritten.
+                let carriedBytes = files.reduce(0) { $0 + $1.size }
+                let rest = max(0, Int64(try Self.byteCount(of: stagedDatabaseURL, fileManager)) - carriedBytes)
+                try requireSpace(carriedBytes + rest * 2)
                 carried = Array(zip(files, try LampModuleMedia.stage(files, from: stagedDatabaseURL, into: staging)))
                     .map { (file: $0.0, staged: $0.1) }
                 namedMedia = media
@@ -371,8 +374,10 @@ public actor LampLibrary {
         // The pictures go in before the module: a book's have no folder date
         // of their own for sync to see, so a module there first could start a
         // pass that gathers only some of them. A failure on the way removes
-        // only what this install placed, and the install fails whole.
-        var placedHere: [URL] = []
+        // only what this install placed, and the install fails whole: each
+        // file only while it is still the one placed, so what another
+        // process put there meanwhile stays. Found by Codex.
+        var placedHere: [PlacedFile] = []
         do {
             if !carried.isEmpty {
                 report.files = try placeMedia(carried, of: installed, media: namedMedia, placed: &placedHere)
@@ -380,7 +385,7 @@ public actor LampLibrary {
             try Self.replace(installedDatabaseURL, withFileAt: databaseSource)
             try Self.replace(installedModuleURL, withFileAt: moduleSource)
         } catch {
-            for url in placedHere { try? fileManager.removeItem(at: url) }
+            for file in placedHere where file.isStillHere { unlink(file.url.path) }
             throw error
         }
         return LampModuleInstallation(module: installed, media: report)
@@ -394,7 +399,7 @@ public actor LampLibrary {
         _ carried: [(file: LampModuleMedia.CarriedFile, staged: URL)],
         of module: LampInstalledModule,
         media: [LampBookMedia],
-        placed: inout [URL]
+        placed: inout [PlacedFile]
     ) throws -> [LampModuleMediaReport.File] {
         let root = rootURL
         let destination: (String) -> URL?
@@ -435,7 +440,7 @@ public actor LampLibrary {
             }
             switch try placement.place(staged: staged, at: url) {
             case .placed:
-                placed.append(url)
+                if let here = PlacedFile(url) { placed.append(here) }
                 return .init(path: file.path, outcome: .placed)
             case .alreadyHere:
                 return .init(path: file.path, outcome: .alreadyHere)
@@ -444,6 +449,26 @@ public actor LampLibrary {
             case .leftAlone(.notAFile):
                 return .init(path: file.path, outcome: .leftAlone(.notAFile))
             }
+        }
+    }
+
+    /// A file an import placed, by its identity on disk, so that undoing the
+    /// import removes it only while it is still that file.
+    private struct PlacedFile {
+        let url: URL
+        let device: dev_t
+        let inode: ino_t
+
+        init?(_ url: URL) {
+            var info = stat()
+            guard lstat(url.path, &info) == 0 else { return nil }
+            (self.url, device, inode) = (url, info.st_dev, info.st_ino)
+        }
+
+        var isStillHere: Bool {
+            var info = stat()
+            return lstat(url.path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
+                && info.st_dev == device && info.st_ino == inode
         }
     }
 
@@ -487,11 +512,16 @@ public actor LampLibrary {
     /// `staged`, or, where `destination`'s folder is on another volume than
     /// the staging folder, a copy of it beside `destination`, so that it can
     /// go in by rename. That copy moves the folder's date, which only a
-    /// library split across volumes ever pays.
+    /// library split across volumes ever pays. The folder's volume is the
+    /// one it is on once a link to it is followed. Found by Codex.
     private func onVolume(of destination: URL, _ staged: URL) throws -> URL {
         let folder = destination.deletingLastPathComponent()
-        func device(_ url: URL) throws -> Int {
-            try fileManager.attributesOfItem(atPath: url.path)[.systemNumber] as? Int ?? -1
+        func device(_ url: URL) throws -> dev_t {
+            var info = stat()
+            guard fstatat(AT_FDCWD, url.path, &info, 0) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            return info.st_dev
         }
         guard try device(staged) != device(folder) else { return staged }
         let beside = folder.appendingPathComponent("\(Self.importStagingFolderName)-\(UUID().uuidString)")

@@ -210,6 +210,65 @@ struct LampModuleMediaImportTests {
         #expect(try await fixture.library.installedModules().map(\.id).contains("B"))
     }
 
+    /// A file an older version left where a folder of this one's goes keeps
+    /// its place, and the module still installs. Found by Codex.
+    @Test func aFileWhereAFolderGoesIsKeptAndTheModuleStillInstalls() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let older = fixture.libraryRoot.appendingPathComponent("Media/Books/B/figures")
+        try FileManager.default.createDirectory(at: older.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("older".utf8).write(to: older)
+        let plain = try fixture.compiled(Data(Self.book.utf8), id: "B", in: "plain")
+        let source = try fixture.carrying(plain, files: [("figures/one.png", Self.one), ("two.png", Self.two)])
+
+        let installation = try await fixture.library.installReporting(from: source)
+
+        #expect(installation.media.files.map(\.outcome) == [.leftAlone(.notAFile), .placed])
+        #expect(try Data(contentsOf: older) == Data("older".utf8))
+        #expect(try await fixture.library.installedModules().map(\.id).contains("B"))
+    }
+
+    /// Stripping the table deletes nothing else, even rows that reference
+    /// it to be deleted with it. Found by Codex.
+    @Test func strippingDeletesNoRowThatReferencesTheTable() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let plain = try fixture.compiled(Data(Self.book.utf8), id: "B", in: "plain")
+        let source = try fixture.carrying(plain) { db in
+            try Self.createTable(in: db)
+            try Self.insert("two.png", Self.two, in: db)
+            try db.execute(sql: """
+                CREATE TABLE captions (path TEXT REFERENCES module_media(path) ON DELETE CASCADE, caption TEXT)
+                """)
+            try db.execute(sql: "INSERT INTO captions VALUES ('two.png', 'kept')")
+        }
+
+        _ = try await fixture.library.install(from: source)
+
+        func captions(in url: URL) throws -> [String] {
+            let queue = try DatabaseQueue(path: url.path)
+            defer { try? queue.close() }
+            return try queue.read { try String.fetchAll($0, sql: "SELECT caption FROM captions") }
+        }
+        #expect(try captions(in: fixture.stored("Databases", "sqlite")) == ["kept"])
+    }
+
+    /// A path longer than any path here is refused before it is read, for
+    /// its length. Found by Codex.
+    @Test func aPathLongerThanAnyHereIsRefusedForItsLength() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let plain = try fixture.compiled(Data(Self.book.utf8), id: "B", in: "plain")
+        let long = String(repeating: "a", count: LampModuleMedia.longestPath) + ".png"
+        let source = try fixture.carrying(plain, files: [(long, Self.one)])
+
+        await #expect(throws: LampLibraryError.invalidModuleMedia(
+            "a path is longer than \(LampModuleMedia.longestPath) bytes"
+        )) {
+            try await fixture.library.install(from: source)
+        }
+    }
+
     /// A module's folder reached through a link takes nothing in, and what
     /// the link points at is untouched.
     @Test func aFolderReachedThroughALinkPlacesNothing() async throws {

@@ -198,9 +198,9 @@ public struct LampModuleCompiler: Sendable {
         // checked by the digest of a streamed unpack, so neither the database
         // nor the module is ever in memory. Then put in place in one rename,
         // as an atomic write puts it: a reader never meets a module half
-        // written, wherever the destination is.
-        let partialURL = outputDirectory
-            .appendingPathComponent(".\(destinationURL.lastPathComponent)-\(UUID().uuidString)")
+        // written, wherever the destination is. Its name is short whatever
+        // the module's is: an ID has no length limit but the file system's.
+        let partialURL = outputDirectory.appendingPathComponent(".lamp-compile-\(UUID().uuidString)")
         defer { try? fileManager.removeItem(at: partialURL) }
         guard (try? LampZlib.compress(fileAt: databaseURL, to: partialURL)) != nil,
               let unpacked = try? LampZlib.sha256OfDecompressed(fileAt: partialURL),

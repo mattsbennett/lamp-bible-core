@@ -100,6 +100,24 @@ struct LampModuleCompilerTests {
         #expect(result.uncompressedByteCount == unpacked.count)
     }
 
+    /// An ID as long as a file name can hold with `.lamp` after it compiles:
+    /// the file written beside on the way is named short. Found by Codex.
+    @Test func anIDAsLongAsAFileNameAllowsCompiles() throws {
+        let fixture = try FixtureDirectory()
+        defer { fixture.remove() }
+        let id = String(repeating: "L", count: 250)
+        let outputURL = fixture.url.appendingPathComponent("\(id).lamp")
+        let json = Data(#"""
+            {"meta":{"schemaVersion":"1.0","id":"\#(id)","type":"translation","name":"T","abbreviation":"T","language":"en"},
+             "books":[{"id":"Gen","name":"Genesis","number":1,"testament":"OT","chapters":[{"chapter":1,
+               "verses":[{"v":1,"ref":1001001,"content":{"text":"long"}}]}]}]}
+            """#.utf8)
+
+        _ = try LampModuleCompiler().compile(data: json, sourceFilename: "\(id).json", destinationURL: outputURL)
+
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.url.path) == ["\(id).lamp"])
+    }
+
     @Test func countsAPartialBookToItsLastChapter() throws {
         let fixture = try FixtureDirectory()
         defer { fixture.remove() }

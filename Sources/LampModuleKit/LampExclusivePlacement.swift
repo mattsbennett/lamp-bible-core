@@ -69,7 +69,8 @@ public struct LampExclusivePlacement: Sendable {
     public enum Reason: Equatable, Sendable {
         /// A file with other bytes.
         case otherBytes
-        /// A folder, a link, or anything else that is not a file.
+        /// A folder, a link, or anything else that is not a file, there or
+        /// where one of its folders should be.
         case notAFile
     }
 
@@ -162,7 +163,11 @@ public struct LampExclusivePlacement: Sendable {
         var info = stat()
         guard lstat(destination.path, &info) == 0 else {
             let failure = errno
-            if failure == ENOENT || failure == ENOTDIR { return nil }
+            if failure == ENOENT { return nil }
+            // A file where one of its folders should be: occupied, as a
+            // folder in its own place is, not a failure of the whole
+            // import. Found by Codex.
+            if failure == ENOTDIR { return .leftAlone(.notAFile) }
             throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO)
         }
         guard info.st_mode & S_IFMT == S_IFREG else { return .leftAlone(.notAFile) }

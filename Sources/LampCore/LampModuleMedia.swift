@@ -23,6 +23,9 @@ public enum LampModuleMedia {
     public static let largestFile: Int64 = 512 << 20
     public static let largestTotal: Int64 = 4 << 30
     public static let mostFiles = 20_000
+    /// The longest path a row may give, in bytes: the longest a path on
+    /// this platform can be (`PATH_MAX`).
+    public static let longestPath = 1024
 
     /// One file the table carries, its row checked.
     struct CarriedFile: Equatable {
@@ -91,15 +94,21 @@ public enum LampModuleMedia {
 
     /// Every row, each column of the type it must be, each size its bytes'
     /// length, within the limits. Values are read only once their type is
-    /// known: reading a blob as text stops the app.
+    /// known: reading a blob as text stops the app. A path or digest is read
+    /// only once SQLite has said its length is within bounds, so a row
+    /// whose path is hundreds of megabytes is refused, not loaded.
     private static func checkedRows(in db: Database) throws -> [CarriedFile] {
         let rows = try Row.fetchCursor(db, sql: """
             SELECT rowid,
                    typeof(path) AS path_type, typeof(size) AS size_type,
                    typeof(sha256) AS sha_type, typeof(bytes) AS bytes_type,
-                   CASE WHEN typeof(path) = 'text' THEN CAST(path AS BLOB) END AS path_bytes,
+                   CASE WHEN typeof(path) = 'text' THEN octet_length(path) END AS path_length,
+                   CASE WHEN typeof(path) = 'text' AND octet_length(path) <= \(longestPath)
+                        THEN CAST(path AS BLOB) END AS path_bytes,
                    CASE WHEN typeof(size) = 'integer' THEN size END AS size,
-                   CASE WHEN typeof(sha256) = 'text' THEN CAST(sha256 AS BLOB) END AS sha_bytes,
+                   CASE WHEN typeof(sha256) = 'text' THEN octet_length(sha256) END AS sha_length,
+                   CASE WHEN typeof(sha256) = 'text' AND octet_length(sha256) = 64
+                        THEN CAST(sha256 AS BLOB) END AS sha_bytes,
                    CASE WHEN typeof(bytes) = 'blob' THEN length(bytes) END AS length
             FROM \(tableName) ORDER BY rowid
             """)
@@ -111,13 +120,16 @@ public enum LampModuleMedia {
                   (row["sha_type"] as String) == "text", (row["bytes_type"] as String) == "blob" else {
                 throw refusal("a row's columns are not text, integer, text and blob")
             }
+            guard (row["path_length"] as Int) <= longestPath else {
+                throw refusal("a path is longer than \(longestPath) bytes")
+            }
             let pathBytes = (row["path_bytes"] as Data?) ?? Data()
             guard !pathBytes.contains(0), let path = String(data: pathBytes, encoding: .utf8),
                   Data(path.utf8) == pathBytes else {
                 throw refusal("a path is not UTF-8 text")
             }
             let shaBytes = (row["sha_bytes"] as Data?) ?? Data()
-            guard shaBytes.count == 64, shaBytes.allSatisfy(hex.contains) else {
+            guard (row["sha_length"] as Int) == 64, shaBytes.count == 64, shaBytes.allSatisfy(hex.contains) else {
                 throw refusal("\(path)'s sha256 is not 64 lowercase hex digits")
             }
             let size: Int64 = row["size"]
@@ -241,8 +253,14 @@ public enum LampModuleMedia {
     /// compacted. `databaseURL` is the import's own scratch copy: the table
     /// is dropped from it in place first, unjournalled, its freed pages not
     /// zeroed, since nothing else ever reads it.
+    ///
+    /// Foreign keys are off: with them on, as GRDB has them, the drop is a
+    /// delete of every row first, and a table whose rows reference the
+    /// media's `ON DELETE CASCADE` would lose them. Found by Codex.
     static func strip(_ databaseURL: URL, to strippedURL: URL) throws {
-        let queue = try DatabaseQueue(path: databaseURL.path)
+        var configuration = Configuration()
+        configuration.foreignKeysEnabled = false
+        let queue = try DatabaseQueue(path: databaseURL.path, configuration: configuration)
         defer { try? queue.close() }
         try queue.writeWithoutTransaction { db in
             try db.execute(sql: "PRAGMA journal_mode = OFF")
@@ -272,7 +290,8 @@ public struct LampModuleMediaReport: Equatable, Sendable {
         /// Another file of that name is there, and is kept. A changed
         /// picture needs a new name (the owner's decision, D6).
         case otherBytes
-        /// A folder, a link or anything but a file is there.
+        /// A folder, a link or anything but a file is there, or where one of
+        /// its folders should be.
         case notAFile
         /// The module's folder is not one this library writes it into: it
         /// is reached through a link, shared with a module of another

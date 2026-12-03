@@ -110,6 +110,21 @@ struct LampExclusivePlacementTests {
         #expect(try Data(contentsOf: target) == Data("theirs".utf8))
     }
 
+    /// A file where one of the place's folders should be is left alone, as
+    /// a folder in its own place is, rather than failing. Found by Codex.
+    @Test func aFileWhereAFolderShouldBeIsLeftAlone() throws {
+        let place = try Place()
+        defer { place.remove() }
+        let mine = place.folder.appendingPathComponent("figures")
+        try FileManager.default.createDirectory(at: place.folder, withIntermediateDirectories: true)
+        try Data("mine".utf8).write(to: mine)
+
+        #expect(try LampExclusivePlacement(stagingFolder: place.staging)
+            .place(copyOf: place.source, at: mine.appendingPathComponent("one.png")) == .leftAlone(.notAFile))
+        #expect(try Data(contentsOf: mine) == Data("mine".utf8))
+        #expect(place.nothingStaged)
+    }
+
     /// One put there between staging and the move survives it.
     @Test func aFileArrivingMidPlacementSurvivesIt() throws {
         let place = try Place()
