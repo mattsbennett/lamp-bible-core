@@ -97,8 +97,14 @@ public struct LampPresentationFrame: Codable, Equatable, Sendable {
     /// How this frame sets its words, laid over the slide's and the deck's
     /// type; see `LampPresentationTypeTokens`. Absent means theirs.
     public var type: LampPresentationTypeTokens?
-    /// Of `align`, `anchor`, `size`, `ink`, `backing`, `rule` and `type`,
-    /// those given as something Lamp can't read, such as a number for an
+    /// The name of the frames this one is sized with (record 0142): drawn
+    /// frames with words, and no picture or chart, giving the same name
+    /// share one step down their sizes, so a table's cells read as one
+    /// size. Matched exactly, with nothing trimmed; empty is none. Written
+    /// by a design's kit. See `drawnSizeWith`.
+    public var sizeWith: String?
+    /// Of `align`, `anchor`, `size`, `ink`, `backing`, `rule`, `type` and
+    /// `sizeWith`, those given as something Lamp can't read, such as a number for an
     /// alignment: drawn as if absent, and kept only so the validator can say
     /// so. Never written back.
     public var unreadable: Set<String> = []
@@ -127,9 +133,11 @@ public struct LampPresentationFrame: Codable, Equatable, Sendable {
         ink: String? = nil,
         backing: LampPresentationFrameBacking? = nil,
         rule: LampPresentationFrameRule? = nil,
-        type: LampPresentationTypeTokens? = nil
+        type: LampPresentationTypeTokens? = nil,
+        sizeWith: String? = nil
     ) {
         self.type = type // Type tokens (record 0066).
+        self.sizeWith = sizeWith
         self.name = name
         self.x = x
         self.y = y
@@ -147,6 +155,7 @@ public struct LampPresentationFrame: Codable, Equatable, Sendable {
         case name, x, y, width, height, align, anchor, size
         case ink, backing, rule
         case type
+        case sizeWith
     }
 
     public init(from decoder: Decoder) throws {
@@ -186,9 +195,12 @@ public struct LampPresentationFrame: Codable, Equatable, Sendable {
             type = try? container.decode(LampPresentationTypeTokens.self, forKey: .type)
             if type == nil { unreadable.insert("type") }
         }
+        // Frames sized together (record 0142): a name that isn't text draws
+        // the frame alone.
+        sizeWith = text(.sizeWith)
         // Only these are drawn as if absent; a name or a place that can't be
         // read is an error of its own.
-        self.unreadable = unreadable.intersection(["align", "anchor", "size", "ink", "backing", "rule", "type"])
+        self.unreadable = unreadable.intersection(["align", "anchor", "size", "ink", "backing", "rule", "type", "sizeWith"])
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -205,6 +217,7 @@ public struct LampPresentationFrame: Codable, Equatable, Sendable {
         try container.encodeIfPresent(backing, forKey: .backing)
         try container.encodeIfPresent(rule, forKey: .rule)
         try container.encodeIfPresent(type, forKey: .type) // Type tokens (record 0066).
+        try container.encodeIfPresent(sizeWith, forKey: .sizeWith)
     }
 
     public var trimmedName: String? {
@@ -233,6 +246,10 @@ public struct LampPresentationFrame: Codable, Equatable, Sendable {
     /// How far past the slide's edge a frame may run, for fractions an author
     /// rounded.
     public static let tolerance = 0.000_1
+
+    /// The name this frame is sized with, as given; nil where none is, or
+    /// it is empty (record 0142).
+    public var drawnSizeWith: String? { sizeWith?.isEmpty == false ? sizeWith : nil }
 
     public var drawnAlign: Align { align.flatMap(Align.init(rawValue:)) ?? .leading }
     public var drawnAnchor: Anchor { anchor.flatMap(Anchor.init(rawValue:)) ?? .top }
@@ -590,6 +607,23 @@ public struct LampPresentationComposedPlan: Equatable, Sendable {
     /// The blocks of the frame named `name`.
     public func blocks(in name: String) -> [LampPresentationBlock] {
         frames.first { $0.id == name }?.blocks ?? []
+    }
+
+    /// The frames sized together (record 0142), each group by the ids of
+    /// its frames in the order the composition lists them, the groups in
+    /// the order their first frame comes: drawn frames with words, holding
+    /// no picture or chart, giving the same `sizeWith`, two or more. A
+    /// frame holding a picture or chart sizes alone, as one whose name no
+    /// other such frame gives does; one with no words has nothing to size.
+    public var sizeGroups: [[String]] {
+        var order: [String] = []
+        var members: [String: [String]] = [:]
+        for placed in frames where placed.picture == nil && !placed.blocks.isEmpty {
+            guard let name = placed.frame.drawnSizeWith else { continue }
+            if members[name] == nil { order.append(name) }
+            members[name, default: []].append(placed.id)
+        }
+        return order.compactMap { name in members[name].flatMap { $0.count > 1 ? $0 : nil } }
     }
 }
 

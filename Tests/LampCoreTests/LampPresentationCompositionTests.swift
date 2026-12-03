@@ -441,6 +441,87 @@ struct LampPresentationCompositionTests {
         #expect(try JSONDecoder().decode(LampPresentationSlide.self, from: data) == slide)
     }
 
+    /// Frames sized together (record 0142): a table's cells naming one
+    /// `sizeWith`. A shipped phone, which knows no such key, still opens the
+    /// slide, and this build reads back what it wrote.
+    @Test func aPhoneThatKnowsNoSizeWithStillOpensAGroupedSlide() throws {
+        let slide = Self.composed([
+            .init(kind: .body, text: "Grace", frame: "a"),
+            .init(kind: .body, text: "Peace", frame: "b"),
+        ], frames: [
+            .init(name: "a", x: 0.1, y: 0.1, width: 0.3, height: 0.2, sizeWith: "cells"),
+            .init(name: "b", x: 0.5, y: 0.1, width: 0.3, height: 0.2, sizeWith: "cells"),
+        ])
+        let data = try JSONEncoder().encode(slide)
+        #expect(String(decoding: data, as: UTF8.self).contains(#""sizeWith":"cells""#))
+        let shipped = try JSONDecoder().decode(ShippedSlide.self, from: data)
+        #expect(shipped.blocks.map(\.text) == ["Grace", "Peace"])
+        let read = try JSONDecoder().decode(LampPresentationSlide.self, from: data)
+        #expect(read == slide)
+        #expect(read.composedPlan?.sizeGroups == [["a", "b"]])
+        // A frame with none writes no key.
+        let plain = try JSONEncoder().encode(LampPresentationFrame(name: "a"))
+        #expect(!String(decoding: plain, as: UTF8.self).contains("sizeWith"))
+    }
+
+    /// A `sizeWith` that isn't text reads as none, and is kept as
+    /// unreadable for the validator; an empty one is none; names match
+    /// exactly, with nothing trimmed.
+    @Test func aSizeWithIsReadLenientlyAndMatchedExactly() throws {
+        let json = #"""
+        {"frames":[
+          {"name":"a","x":0,"y":0,"width":0.2,"height":0.2,"sizeWith":7},
+          {"name":"b","x":0.3,"y":0,"width":0.2,"height":0.2,"sizeWith":""},
+          {"name":"c","x":0.6,"y":0,"width":0.2,"height":0.2,"sizeWith":"row"},
+          {"name":"d","x":0,"y":0.5,"width":0.2,"height":0.2,"sizeWith":"row "},
+          {"name":"e","x":0.3,"y":0.5,"width":0.2,"height":0.2,"sizeWith":null}]}
+        """#
+        let composition = try JSONDecoder().decode(LampPresentationComposition.self, from: Data(json.utf8))
+        let frames = composition.frames
+        #expect(frames[0].sizeWith == nil && frames[0].unreadable == ["sizeWith"])
+        #expect(frames[1].sizeWith == "" && frames[1].drawnSizeWith == nil && frames[1].unreadable.isEmpty)
+        #expect(frames[2].drawnSizeWith == "row" && frames[3].drawnSizeWith == "row ")
+        #expect(frames[4].sizeWith == nil && frames[4].unreadable.isEmpty)
+        // Written back, the unreadable one is gone, as any unreadable key is.
+        let written = String(decoding: try JSONEncoder().encode(composition), as: UTF8.self)
+        #expect(!written.contains(#""sizeWith":7"#))
+        // Each names a group of its own, so none is sized with another.
+        let slide = LampPresentationSlide(layout: .titleAndBody, blocks: ["a", "b", "c", "d", "e"].map {
+            .init(kind: .body, text: "Words", frame: $0)
+        }, composition: composition)
+        #expect(slide.composedPlan?.sizeGroups == [])
+    }
+
+    /// Only drawn frames with words and no picture or chart are sized
+    /// together, two or more to a group, in the composition's order.
+    @Test func aSizeGroupHoldsDrawnFramesWithWordsAndNoPicture() throws {
+        let slide = Self.composed([
+            .init(kind: .body, text: "One", frame: "a"),
+            .init(kind: .body, text: "Two", frame: "b"),
+            .init(kind: .body, text: "Three", frame: "c"),
+            .init(kind: .image, assetPath: "Assets/side.jpg", altText: "Side", frame: "held"),
+            .init(kind: .body, text: "Alone", frame: "lone"),
+        ], frames: [
+            .init(name: "c", x: 0.0, y: 0.0, width: 0.1, height: 0.1, sizeWith: "heads"),
+            .init(name: "a", x: 0.2, y: 0.0, width: 0.1, height: 0.1, sizeWith: "cells"),
+            .init(name: "b", x: 0.4, y: 0.0, width: 0.1, height: 0.1, sizeWith: "cells"),
+            // No words: nothing to size.
+            .init(name: "empty", x: 0.6, y: 0.0, width: 0.1, height: 0.1, sizeWith: "heads"),
+            // Holding a picture: sized alone.
+            .init(name: "held", x: 0.55, y: 0.5, width: 0.4, height: 0.4, sizeWith: "cells"),
+            // Off the slide: not drawn.
+            .init(name: "off", x: 0.95, y: 0.0, width: 0.2, height: 0.1, sizeWith: "heads"),
+            .init(name: "lone", x: 0.0, y: 0.5, width: 0.1, height: 0.1, sizeWith: "lone"),
+        ])
+        let plan = try #require(slide.composedPlan)
+        #expect(plan.heldPicture != nil)
+        #expect(plan.sizeGroups == [["a", "b"]])
+        // A third cell joins its group; a second head makes one.
+        var more = slide
+        more.blocks.append(.init(kind: .body, text: "Four", frame: "empty"))
+        #expect(more.composedPlan?.sizeGroups == [["c", "empty"], ["a", "b"]])
+    }
+
     @Test func aMissingPictureTheCompositionLeavesOutIsSaidToBeLeftOut() {
         let slide = Self.composed([
             .init(kind: .image, assetPath: "Assets/side.jpg", altText: "Side"),
