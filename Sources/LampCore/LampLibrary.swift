@@ -376,16 +376,22 @@ public actor LampLibrary {
         // pass that gathers only some of them. A failure on the way removes
         // only what this install placed, and the install fails whole: each
         // file only while it is still the one placed, so what another
-        // process put there meanwhile stays. Found by Codex.
+        // process put there meanwhile stays. Once the database is in, its
+        // pictures stay with it: the library reads the new text, and only
+        // the portable file lags, as it would without media. Found by Codex.
         var placedHere: [PlacedFile] = []
+        var databaseIsIn = false
         do {
             if !carried.isEmpty {
                 report.files = try placeMedia(carried, of: installed, media: namedMedia, placed: &placedHere)
             }
             try Self.replace(installedDatabaseURL, withFileAt: databaseSource)
+            databaseIsIn = true
             try Self.replace(installedModuleURL, withFileAt: moduleSource)
         } catch {
-            for file in placedHere where file.isStillHere { unlink(file.url.path) }
+            if !databaseIsIn {
+                for file in placedHere where file.isStillHere { unlink(file.url.path) }
+            }
             throw error
         }
         return LampModuleInstallation(module: installed, media: report)
@@ -421,12 +427,21 @@ public actor LampLibrary {
                 (try? LampSyncFolderLayout.commentaryMediaPath(moduleID: module.id, filename: path)).flatMap { byPath[$0] }
             }
         } else {
+            // A book whose ID is another installed book's in another case
+            // has no folder of its own on a volume that ignores case, and
+            // takes nothing: a file from anywhere would be shown, and
+            // published, as the other's. Found by Codex.
+            let books = try installedDatabases().map(\.module).filter { $0.kind == .book }.map(\.id)
             destination = { [fileManager] path in
                 guard let remotePath = try? LampSyncFolderLayout.bookMediaPath(moduleID: module.id, path: path)
                 else { return nil }
                 return LampBookMediaFiles.installURL(
                     forRemotePath: remotePath,
-                    folders: { LampBookMediaFiles.libraryFolders(libraryRootURL: root, moduleID: $0) },
+                    folders: {
+                        LampBookMediaFiles.libraryFolders(
+                            libraryRootURL: root, moduleID: $0, kind: .book, otherModulesOfKind: books
+                        )
+                    },
                     fileManager: fileManager
                 )
             }

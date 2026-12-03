@@ -167,9 +167,17 @@ public enum LampModuleMedia {
     /// Every row is a file the module names, an image or a recording, by
     /// the path the passes keep it under, compared as bytes. No two are one
     /// name on a volume that ignores case, and none lies in another's place.
+    /// A book's web address is not a file it can carry: the reader fetches
+    /// it, and never looks on disk (`LampBookMediaFiles.url`). Found by Codex.
     private static func checkBelonging(_ files: [CarriedFile], to media: [LampBookMedia], kind: LampModuleKind) throws {
         let folderKind: LampBookMediaFiles.Kind = kind == .commentary ? .commentary : .book
-        let allowed = Set(media.filter { $0.type == "image" || $0.type == "audio" }.compactMap {
+        func isWebAddress(_ filename: String) -> Bool {
+            guard folderKind == .book, let scheme = URL(string: filename)?.scheme?.lowercased() else { return false }
+            return scheme == "https" || scheme == "http"
+        }
+        let allowed = Set(media.filter {
+            ($0.type == "image" || $0.type == "audio") && !isWebAddress($0.filename)
+        }.compactMap {
             LampBookMediaFiles.relativePath(forFilename: $0.filename, kind: folderKind).map { Array($0.utf8) }
         })
         var keys = Set<String>()

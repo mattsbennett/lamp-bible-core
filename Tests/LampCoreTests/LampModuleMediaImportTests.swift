@@ -20,7 +20,8 @@ struct LampModuleMediaImportTests {
        {"id":"One","type":"image","filename":"One.png","mimeType":"image/png"},
        {"id":"lower","type":"image","filename":"one.png","mimeType":"image/png"},
        {"id":"fig","type":"image","filename":"figures","mimeType":"image/png"},
-       {"id":"film","type":"video","filename":"film.mp4","mimeType":"video/mp4"}
+       {"id":"film","type":"video","filename":"film.mp4","mimeType":"video/mp4"},
+       {"id":"web","type":"image","filename":"https://example.org/map.png","mimeType":"image/png"}
      ]}
     """#
 
@@ -269,6 +270,43 @@ struct LampModuleMediaImportTests {
         }
     }
 
+    /// A book whose ID is an installed book's in another case takes no
+    /// pictures in: on a volume that ignores case the two share a folder.
+    /// Found by Codex.
+    @Test func aBookNamedLikeAnotherInAnotherCasePlacesNothing() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        func book(_ id: String) -> Data { Data(Self.book.replacingOccurrences(of: #""id":"B""#, with: #""id":"\#(id)""#).utf8) }
+        _ = try await fixture.library.install(from: fixture.compiled(book("Study"), id: "Study", in: "upper"))
+        let plain = try fixture.compiled(book("study"), id: "study", in: "lower")
+        let source = try fixture.carrying(plain, files: [("two.png", Self.two)])
+
+        let installation = try await fixture.library.installReporting(from: source)
+
+        #expect(installation.media.files.map(\.outcome) == [.leftAlone(.noPlaceHere)])
+        #expect(!FileManager.default.fileExists(atPath: fixture.libraryRoot.appendingPathComponent("Media").path))
+    }
+
+    /// An install whose module fails to go in after its database did keeps
+    /// the pictures: the library reads the new text, which shows them.
+    /// Found by Codex.
+    @Test func aModuleThatFailsAfterItsDatabaseKeepsItsPictures() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let key = SHA256.hash(data: Data("B".utf8)).map { String(format: "%02x", $0) }.joined()
+        let inTheWay = fixture.libraryRoot.appendingPathComponent("Modules/\(key).lamp/kept")
+        try FileManager.default.createDirectory(at: inTheWay.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("kept".utf8).write(to: inTheWay)
+        let plain = try fixture.compiled(Data(Self.book.utf8), id: "B", in: "plain")
+        let source = try fixture.carrying(plain, files: [("two.png", Self.two)])
+
+        await #expect(throws: (any Error).self) { try await fixture.library.install(from: source) }
+
+        let picture = fixture.libraryRoot.appendingPathComponent("Media/Books/B/two.png")
+        #expect(try Data(contentsOf: picture) == Self.two)
+        #expect(try Data(contentsOf: inTheWay) == Data("kept".utf8))
+    }
+
     /// A module's folder reached through a link takes nothing in, and what
     /// the link points at is untouched.
     @Test func aFolderReachedThroughALinkPlacesNothing() async throws {
@@ -314,7 +352,7 @@ struct LampModuleMediaImportTests {
         "a view", "no rowid", "an extra column", "a path as a blob", "a size as text", "bytes as text",
         "a NUL in a path", "a path not named", "two names one on this device", "a file another's folder",
         "a size not its bytes", "an empty file", "a digest not its bytes", "a digest in capitals",
-        "a video", "a skipped kind's view",
+        "a video", "a skipped kind's view", "a web address",
     ])
     func aMalformedTableRefusesTheWholeFile(_ damage: String) async throws {
         let fixture = try Fixture()
@@ -371,6 +409,8 @@ struct LampModuleMediaImportTests {
                 try db.execute(sql: "INSERT INTO module_media VALUES ('two.png', ?, ?, ?)", arguments: [one.count, Self.sha(one).uppercased(), one])
             case "a video":
                 try standard([("film.mp4", one)])
+            case "a web address":
+                try standard([("https:/example.org/map.png", one)])
             default:
                 Issue.record("no case \(damage)")
             }

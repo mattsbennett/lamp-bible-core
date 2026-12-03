@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 import GRDB
@@ -127,8 +128,10 @@ struct LampStreamingMeasurementTests {
 
     /// Writes the media-heavy synthetic to `LAMP_STREAM_MEDIA` if it is not
     /// there: the book at `LAMP_STREAM_BOOK` with 400 files of 1 MiB of
-    /// seeded random bytes in a `module_media` table. The same seed gives
-    /// the same file before and after.
+    /// seeded random bytes in a `module_media` table, each with its digest
+    /// and named in the book's media, so an import places them. The same
+    /// seed gives the same file before and after. A change to what it holds
+    /// takes a new name in the script, so an older one is never reused.
     @Test func mediaHeavy() throws {
         guard Self.enabled(), let book = Self.input("LAMP_STREAM_BOOK"),
               let destination = Self.input("LAMP_STREAM_MEDIA"),
@@ -147,10 +150,17 @@ struct LampStreamingMeasurementTests {
                 """)
             for index in 0..<400 {
                 let bytes = generator.next(1 << 20)
+                let path = "synthetic/\(index).jpg"
+                let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
                 try db.execute(
                     sql: "INSERT INTO module_media VALUES (?, ?, ?, ?)",
-                    arguments: ["synthetic/\(index).jpg", bytes.count, "", bytes]
+                    arguments: [path, bytes.count, digest, bytes]
                 )
+                try db.execute(sql: """
+                    UPDATE book_modules SET media_json = json_insert(
+                        CASE WHEN json_valid(media_json) THEN media_json ELSE '[]' END, '$[#]',
+                        json_object('id', ?, 'type', 'image', 'filename', ?, 'mimeType', 'image/jpeg'))
+                    """, arguments: ["synthetic-\(index)", path])
             }
         }
         try queue.close()

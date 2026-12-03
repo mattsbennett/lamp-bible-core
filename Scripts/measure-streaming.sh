@@ -24,7 +24,8 @@ export LAMP_STREAM_BUNDLE="$modules/bundled_modules.db.zlib"
 export LAMP_STREAM_NIC="$modules/commentaries/NIC.lamp"
 export LAMP_STREAM_ESVSB="$modules/commentaries/ESVSB.lamp"
 export LAMP_STREAM_BOOK="$modules/books/let-her-be-covered.lamp"
-export LAMP_STREAM_MEDIA="$inputs/media-heavy.lamp"
+# Versioned: a change to what the synthetic holds takes a new name.
+export LAMP_STREAM_MEDIA="$inputs/media-heavy-v2.lamp"
 
 # swift test builds with testable imports, which swift build --build-tests
 # does not, so the first run builds and the rest skip it.
