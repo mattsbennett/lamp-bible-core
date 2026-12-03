@@ -29,7 +29,9 @@ public enum LampZlib {
     ///
     /// Replaces whatever is at `url`. Throws `tooLarge` once the unpacked
     /// bytes would pass `maximumBytes`, and `invalidData` for damaged or
-    /// truncated input; either way, nothing is left at `url`.
+    /// truncated input; either way, nothing is left at `url`. A source that
+    /// is not a regular file is `invalidData`, and a `url` that is the
+    /// source, by any name, is refused before anything is written.
     public static func decompress(fileAt source: URL, to url: URL, maximumBytes: Int64 = .max) throws {
         try decompress(fileAt: source, to: url, maximumBytes: maximumBytes, afterEachWrite: {})
     }
@@ -39,16 +41,30 @@ public enum LampZlib {
     static func decompress(
         fileAt source: URL, to url: URL, maximumBytes: Int64, afterEachWrite: () -> Void
     ) throws {
-        let input = open(source.path, O_RDONLY)
+        // Not blocking, so a FIFO is refused rather than waited on.
+        let input = open(source.path, O_RDONLY | O_NONBLOCK)
         guard input >= 0 else { throw posixError(errno, source) }
         defer { close(input) }
-        let output = open(url.path, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
+        var inputStatus = stat()
+        guard fstat(input, &inputStatus) == 0 else { throw posixError(errno, source) }
+        guard inputStatus.st_mode & S_IFMT == S_IFREG else { throw DecompressionError.invalidData }
+        // Not truncated until it is known not to be the source, by a link
+        // or another name: emptying it would destroy what is being read.
+        let output = open(url.path, O_WRONLY | O_CREAT, 0o644)
         guard output >= 0 else { throw posixError(errno, url) }
         var finished = false
+        var ownsOutput = false
         defer {
             close(output)
-            if !finished { unlink(url.path) }
+            if ownsOutput, !finished { unlink(url.path) }
         }
+        var outputStatus = stat()
+        guard fstat(output, &outputStatus) == 0 else { throw posixError(errno, url) }
+        guard outputStatus.st_dev != inputStatus.st_dev || outputStatus.st_ino != inputStatus.st_ino else {
+            throw posixError(EINVAL, url)
+        }
+        ownsOutput = true
+        guard ftruncate(output, 0) == 0 else { throw posixError(errno, url) }
 
         let stream = UnsafeMutablePointer<compression_stream>.allocate(capacity: 1)
         defer { stream.deallocate() }

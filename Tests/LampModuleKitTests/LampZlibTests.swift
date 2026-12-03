@@ -139,6 +139,40 @@ struct LampZlibTests {
         #expect(!FileManager.default.fileExists(atPath: url.path))
     }
 
+    /// An output that is the source, by its own name or a link's, is
+    /// refused before it is emptied: the source is left whole.
+    @Test func anOutputThatIsTheSourceIsRefusedAndTheSourceKept() throws {
+        let packed = try packedFile(original)
+        let link = temporaryURL()
+        defer {
+            try? FileManager.default.removeItem(at: packed)
+            try? FileManager.default.removeItem(at: link)
+        }
+        let bytes = try Data(contentsOf: packed)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: packed)
+
+        for output in [packed, link] {
+            #expect(throws: (any Error).self) { try LampZlib.decompress(fileAt: packed, to: output) }
+            #expect(try Data(contentsOf: packed) == bytes)
+        }
+    }
+
+    /// A FIFO is refused at once, not waited on for a writer.
+    @Test func aSourceThatIsNotAFileIsRefusedWithoutWaiting() throws {
+        let fifo = temporaryURL()
+        let url = temporaryURL()
+        defer {
+            try? FileManager.default.removeItem(at: fifo)
+            try? FileManager.default.removeItem(at: url)
+        }
+        try #require(mkfifo(fifo.path, 0o600) == 0)
+
+        #expect(throws: LampZlib.DecompressionError.invalidData) {
+            try LampZlib.decompress(fileAt: fifo, to: url)
+        }
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+    }
+
     @Test func unpackingPastTheCapThrowsAndLeavesNothing() throws {
         let packed = try packedFile(original)
         let url = temporaryURL()

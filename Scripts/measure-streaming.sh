@@ -13,6 +13,9 @@ set -eu
 
 modules=${1:?usage: $0 <lamp-bible-modules/modules_db> [runs]}
 runs=${2:-5}
+case $runs in
+    *[!0-9]* | '' | *[02468]) echo "runs must be a positive odd number" >&2; exit 64 ;;
+esac
 inputs=${TMPDIR:-/tmp}/lamp-stream-inputs
 mkdir -p "$inputs"
 
@@ -28,12 +31,24 @@ export LAMP_STREAM_MEDIA="$inputs/media-heavy.lamp"
 swift test -c release --filter 'LampStreamingMeasurementTests/mediaHeavy\(\)' >/dev/null
 
 raw=$(mktemp)
-trap 'rm -f "$raw"' EXIT
+run=$(mktemp)
+trap 'rm -f "$raw" "$run"' EXIT
 for name in bundle installNIC installESVSB installMediaHeavy compileNIC; do
     i=0
     while [ "$i" -lt "$runs" ]; do
-        swift test -c release --skip-build --filter "LampStreamingMeasurementTests/$name\(\)" 2>&1 \
-            | grep '^STREAM ' | tee -a "$raw"
+        # Each run must pass and give exactly one sample, or the medians
+        # would be taken over fewer runs than they say.
+        if ! swift test -c release --skip-build --filter "LampStreamingMeasurementTests/$name\(\)" >"$run" 2>&1; then
+            cat "$run" >&2
+            echo "$name failed" >&2
+            exit 1
+        fi
+        if [ "$(grep -c '^STREAM ' "$run")" -ne 1 ]; then
+            cat "$run" >&2
+            echo "$name gave no single sample" >&2
+            exit 1
+        fi
+        grep '^STREAM ' "$run" | tee -a "$raw"
         i=$((i + 1))
     done
 done

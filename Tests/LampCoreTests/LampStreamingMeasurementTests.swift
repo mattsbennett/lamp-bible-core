@@ -68,6 +68,7 @@ struct LampStreamingMeasurementTests {
 
     static func install(_ variable: String, label: String) async throws {
         guard enabled(), let source = input(variable) else { return }
+        try #require(FileManager.default.fileExists(atPath: source.path))
         let root = try scratch()
         defer { try? FileManager.default.removeItem(at: root) }
         let library = LampLibrary(rootURL: root)
@@ -80,6 +81,8 @@ struct LampStreamingMeasurementTests {
     /// that changes the bundle does.
     @Test func bundle() async throws {
         guard Self.enabled(), let archive = Self.input("LAMP_STREAM_BUNDLE") else { return }
+        // Without the archive the library has no bundle and unpacks nothing.
+        try #require(FileManager.default.fileExists(atPath: archive.path))
         let root = try Self.scratch()
         defer { try? FileManager.default.removeItem(at: root) }
         let library = LampLibrary(rootURL: root, bundledModulesArchiveURL: archive)
@@ -151,7 +154,13 @@ struct LampStreamingMeasurementTests {
             }
         }
         try queue.close()
-        try LampZlib.compress(fileAt: database, to: destination)
+        // Written beside and renamed, so an interrupted write never leaves
+        // a partial file that later runs take for the synthetic.
+        let partial = destination.deletingLastPathComponent()
+            .appendingPathComponent(".\(destination.lastPathComponent)-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: partial) }
+        try LampZlib.compress(fileAt: database, to: partial)
+        try FileManager.default.moveItem(at: partial, to: destination)
         print("STREAM wrote \(destination.path)")
     }
 }
