@@ -84,8 +84,17 @@ public extension LampPresentationDeckStore {
     /// and only what was listed is removed. So a holder that records its
     /// hold before its file exists is always seen: a file in the listing was
     /// made before it, and its hold before that. A file made since the
-    /// listing is never touched (record 0137).
-    func pruneUnreferencedAssets(keeping: () throws -> Set<String> = { [] }, fileManager: FileManager = .default) throws {
+    /// listing is never touched (record 0137). What is left to remove is
+    /// handed to `removing` with the means to remove each, so a holder of a
+    /// name that already exists, as a still's does, can be checked for once
+    /// more as the removal is made, under the holders' own lock.
+    func pruneUnreferencedAssets(
+        keeping: () throws -> Set<String> = { [] },
+        removing: (_ unneeded: [URL], _ remove: (URL) throws -> Void) throws -> Void = { unneeded, remove in
+            for url in unneeded { try remove(url) }
+        },
+        fileManager: FileManager = .default
+    ) throws {
         guard fileManager.fileExists(atPath: decksDirectoryURL.path) else { return }
         let listed = try LampPresentationAssetFiles.plainFiles(in: assetsDirectoryURL, fileManager: fileManager)
         guard !listed.isEmpty else { return }
@@ -99,9 +108,10 @@ public extension LampPresentationDeckStore {
             guard values.isRegularFile == true, values.isSymbolicLink != true else { continue }
             referenced.formUnion(try Self.decode(Data(contentsOf: file)).referencedAssetNames)
         }
-        for url in listed where !referenced.contains(url.lastPathComponent) {
-            let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-            guard values.isRegularFile == true, values.isSymbolicLink != true else { continue }
+        try removing(listed.filter { !referenced.contains($0.lastPathComponent) }) { url in
+            // Read afresh: a URL keeps the values it was listed with.
+            let values = try URL(fileURLWithPath: url.path).resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            guard values.isRegularFile == true, values.isSymbolicLink != true else { return }
             try fileManager.removeItem(at: url)
         }
     }

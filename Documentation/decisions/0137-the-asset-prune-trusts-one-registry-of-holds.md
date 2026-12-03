@@ -1,8 +1,8 @@
 # 0137. The asset prune trusts one registry of holds
 
 Status: Accepted, 2026-12-02. `lamp-bible-core`:
-`LampPresentationDeckStore.pruneUnreferencedAssets(keeping:)`, which lists
-the folder before it reads what to keep; held by
+`LampPresentationDeckStore.pruneUnreferencedAssets(keeping:removing:)`,
+which lists the folder before it reads what to keep; held by
 `LampPresentationAssetFilesTests`. `lamp-bible-macos`:
 `LampPresentationAssetHolds`, held by its prune tests in
 `PresentationDeckSyncTests` and `StudioDesignerTests`. Ruled by Fable on the
@@ -34,11 +34,17 @@ turn, and each was patched on its own.
   video Studio is adding, from before it is written until the edit naming it
   is on screen.
 - **Order, with no clock or counter.** A hold is recorded before its file
-  exists. The prune lists the folder first, then reads the holds and the
-  decks, and removes only what it listed. A file in the listing was made
-  before it, and its hold, if any, before that, so the prune sees the hold;
-  a file made after the listing isn't touched. A hold let go once a deck on
-  screen names the file is replaced by that deck's own hold before it is.
+  is written. The prune lists the folder first, then reads the holds and
+  the decks, and removes only what it listed. A file in the listing was
+  made before it, and its hold, if any, before that, so the prune sees the
+  hold; a file made after the listing isn't touched. A still's name may
+  already exist, unused, when it is drawn again, so the prune checks the
+  holds once more as it removes, under the lock a hold is taken under
+  (`LampPresentationAssetHolds.removeUnheld`): a hold is taken before that
+  check or after the removal, never between. A hold let go once a deck on
+  screen names the file is replaced by that deck's own hold before it is,
+  and the history publishes each change to what it holds whole, so an
+  undo's deck is held on screen as it leaves the history.
 - **A hold is a token** its owner lets go of, or that goes with its owner.
   One leaked only keeps a file until the app is next opened.
 
