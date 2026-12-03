@@ -20,15 +20,15 @@ every fixture without a page would gain it.
 
 ## Decision
 
-- **A drawn design, one with a still, is warned of where it has no
-  `page`, and where it has no `drawn.with`**, each at its own path,
+- **A drawn design, one with a still Lamp can draw, is warned of where it
+  has no `page`, and where it has no `drawn.with`**, each at its own path,
   `slides[i].design.page` and `slides[i].design.drawn.with`, saying it is
   drawn as stored and never checked, and that the remedy is the `use`
   `render_design` gave, whole.
 - **A warning, not an error**: the deck opens and draws as before.
 - **A field Lamp can't read** keeps its own warning (0127), and isn't
-  warned of again as missing; **a design with no still** has its own
-  warning, and isn't warned of for these.
+  warned of again as missing; **a design with no still, or one Lamp can't
+  draw**, has its own warning, and isn't warned of for these.
 - **Core's validator and `validate_deck.py` say it alike**, held by the
   agreement test.
 

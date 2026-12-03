@@ -47,6 +47,11 @@ struct LampPresentationSlideDesignTests {
         noWith.drawn?.with = nil
         #expect(paths(noWith).contains("slides[0].design.drawn.with") && !paths(noWith).contains("slides[0].design.page"))
         #expect(!paths(Self.design).contains("slides[0].design.page") && !paths(Self.design).contains("slides[0].design.drawn.with"))
+        // A still Lamp can't draw, set in code: warned of as such alone.
+        var unsafe = bare
+        unsafe.still = "../x.png"
+        #expect(paths(unsafe).contains("slides[0].design.still"))
+        #expect(!paths(unsafe).contains("slides[0].design.page") && !paths(unsafe).contains("slides[0].design.drawn.with"))
         var undrawn = bare
         undrawn.still = nil
         #expect(!paths(undrawn).contains("slides[0].design.page") && !paths(undrawn).contains("slides[0].design.drawn.with"))

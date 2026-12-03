@@ -502,7 +502,10 @@ public enum LampPresentationDeckValidator {
         // A drawn design with no page, or no fingerprint of what drew it, is
         // drawn as stored and never checked: render_deck can't say when it
         // is stale, and Studio can't draw it again (record 0140).
-        if design.still != nil {
+        // A still Lamp can draw: one it can't is warned of above, and the
+        // slide drawn as if it had no design (Codex, on item 10's ninth
+        // commit).
+        if design.drawnStill != nil {
             if design.page == nil, !design.unreadable.contains("page") {
                 issues.append((
                     .warning, "\(path).page",
