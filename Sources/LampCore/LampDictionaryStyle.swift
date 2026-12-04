@@ -124,6 +124,16 @@ enum LampDictionaryStyles {
     static func shownRange(
         of annotation: [String: Any], in paragraph: Paragraph, shown: [Unicode.Scalar], reach: Int = linkReach
     ) -> Range<Int>? {
+        var looks = 0
+        return shownRange(of: annotation, in: paragraph, shown: shown, reach: reach, looks: &looks)
+    }
+
+    /// The same, adding to `looks` each place the words were looked for, so
+    /// a test counts the search rather than timing it.
+    static func shownRange(
+        of annotation: [String: Any], in paragraph: Paragraph, shown: [Unicode.Scalar], reach: Int = linkReach,
+        looks: inout Int
+    ) -> Range<Int>? {
         // Read as a link's words are cut, a number written as a string
         // included. Found by Codex.
         guard let start = LampModuleText.integerValue(annotation["start"]),
@@ -163,7 +173,7 @@ enum LampDictionaryStyles {
         // the ones annotated. Found by Codex.
         let own = min(paragraph.offset, shown.count)..<min(paragraph.offset + visible.count, shown.count)
         let near = paragraph.offset + min(max(low, visible.lowerBound), visible.upperBound) - visible.lowerBound
-        return match(expected, in: shown, within: own, near: near, reach: reach)
+        return match(expected, in: shown, within: own, near: near, reach: reach, looks: &looks)
     }
 
     private static func kind(of annotation: [String: Any]) -> LampDictionaryStyle.Kind? {
@@ -194,12 +204,14 @@ enum LampDictionaryStyles {
         in shown: [Unicode.Scalar],
         within bounds: Range<Int>,
         near position: Int,
-        reach limit: Int
+        reach limit: Int,
+        looks: inout Int
     ) -> Range<Int>? {
         let length = expected.count
         guard length <= bounds.count else { return nil }
         func holds(_ start: Int) -> Bool {
-            start >= bounds.lowerBound && start + length <= bounds.upperBound
+            looks += 1
+            return start >= bounds.lowerBound && start + length <= bounds.upperBound
                 && shown[start] == expected[0] && shown[start..<start + length].elementsEqual(expected)
         }
         // Outward from `position`, the earlier of two as near, stopping at

@@ -7752,7 +7752,11 @@ public actor LampLibrary {
             // Each annotated text at its distance into what is shown, a list
             // at any depth joined by a blank line as `LampModuleText` shows
             // it; anything else the field holds gives its links placed
-            // nowhere, as does a blank paragraph. Found by Codex.
+            // nowhere, as does a blank paragraph. Found by Codex. That
+            // includes a legacy wrapper, an annotated text under `content`
+            // or the like: placement covers the shapes the lexicon schema
+            // writes, and a reader finds an unplaced link by its words, as
+            // it did before there were places.
             func walk(_ value: Any, at offset: Int) {
                 if let values = value as? [Any] {
                     var offset = offset
