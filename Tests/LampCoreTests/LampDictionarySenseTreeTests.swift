@@ -437,5 +437,21 @@ struct LampDictionarySenseTreeTests {
         #expect(sense.dictionaryLinks.map(\.field) == [.definition, .definition])
         #expect(sense.dictionaryLinks.map(\.range) == [17..<26, 28..<37])
         #expect(sense.scriptureLinks.map(\.range) == [10..<12])
+        // The agent is told each entry once. Found by Codex.
+        #expect(LampAgentDictionarySense(sense).relatedEntries == ["G1537"])
+    }
+
+    /// Found by Codex: a label written to look like another link's place
+    /// is still its own link.
+    @Test func aLabelCannotPassForAPlacedLinksPlace() throws {
+        let senses = LampLibrary.dictionarySenses(from: """
+        [{"id": "1", "definition": {"text": "G1 x", "annotations": [
+            {"type": "lexicon-ref", "start": 0, "end": 2, "text": "G1", "data": {"strongs": "G1"}}]},
+          "annotations": [
+            {"type": "lexicon-ref", "text": "G1\\u0000definition:0-2", "data": {"strongs": "G1"}}]}]
+        """)
+        let links = try #require(senses.first).dictionaryLinks
+        #expect(links.count == 2)
+        #expect(links.compactMap(\.range) == [0..<2])
     }
 }

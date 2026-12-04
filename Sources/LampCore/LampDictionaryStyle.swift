@@ -175,6 +175,9 @@ enum LampDictionaryStyles {
         }
     }
 
+    /// How far from its offsets a label is looked for.
+    static let reach = 256
+
     /// Where `expected` is in `shown`, within `bounds`: at `position` if it
     /// is there, else the occurrence nearest it. Nearest, not first, because
     /// a gloss word such as "cover" can recur, and the offset still says
@@ -192,9 +195,11 @@ enum LampDictionaryStyles {
                 && shown[start..<start + length].elementsEqual(expected)
         }
         // Outward from `position`, the earlier of two as near, stopping at
-        // the first: a scan of the whole paragraph for each shifted offset
-        // read a long definition's hundreds of links slowly. Found by Codex.
-        let reach = max(position - bounds.lowerBound, bounds.upperBound - position)
+        // the first, and no further than `reach`: a scan of the whole
+        // paragraph for each shifted offset, or each label not in it, read a
+        // long definition's hundreds of links slowly. Found by Codex. Words
+        // further off than that are left unplaced.
+        let reach = min(max(position - bounds.lowerBound, bounds.upperBound - position), Self.reach)
         for distance in 0...max(reach, 0) {
             if holds(position - distance) { return (position - distance)..<(position - distance + length) }
             if holds(position + distance) { return (position + distance)..<(position + distance + length) }

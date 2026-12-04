@@ -212,4 +212,33 @@ struct LampDictionaryAnnotationOffsetTests {
         #expect(placed == (0..<750).map { Optional($0 * 40..<($0 * 40 + 4)) })
         #expect(elapsed < 0.5, "placing 750 shifted annotations took \(elapsed)s")
     }
+
+    /// Found by Codex on the sixth round: a label not in its paragraph is
+    /// looked for near its offsets only, not through the whole definition
+    /// for each of hundreds of links.
+    @Test func manyLabelsNotInTheirDefinitionStayCheap() async throws {
+        let sentence = "אוֹר light as diffused in nature, the light of day, from רֵאשִׁית onward;"
+        let body = Array(repeating: sentence, count: 450).joined(separator: " ")
+        let annotations = (0..<750).map { index -> String in
+            """
+            {"type": "scripture", "start": \(index * 40), "end": \(index * 40 + 4), "text": "zzzz",
+             "data": {"sv": \(43_001_001 + index)}}
+            """
+        }.joined(separator: ",")
+        let (library, root) = try await install(entries: """
+        [{
+          "key": "G3", "lemma": "gamma", "transliteration": "g",
+          "senses": [{"shortDefinition": "third", "definition": [{"text": "\(body)", "annotations": [\(annotations)]}]}]
+        }]
+        """)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let started = Date()
+        let sense = try #require(try await library.searchDictionaries(query: "gamma").first?.senses.first)
+        let elapsed = Date().timeIntervalSince(started)
+
+        #expect(sense.scriptureLinks.count == 750)
+        #expect(sense.scriptureLinks.allSatisfy { $0.range == nil })
+        #expect(elapsed < 0.5, "looking for 750 missing labels took \(elapsed)s")
+    }
 }

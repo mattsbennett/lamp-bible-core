@@ -990,7 +990,7 @@ struct LampLibraryTests {
         let dictionarySense = try #require(dictionaryResults.first?.senses.first)
         #expect(dictionarySense.derivation == "from G25 (ἀγαπάω)")
         #expect(dictionarySense.dictionaryLinks == [
-            LampDictionaryLink(text: "G25 (ἀγαπάω)", key: "G25"),
+            LampDictionaryLink(text: "G25 (ἀγαπάω)", key: "G25", field: .derivation, range: 5..<17),
         ])
         #expect(dictionarySense.scriptureLinks.contains {
             $0.text == "John 1:1" && $0.startReference == 43_001_001

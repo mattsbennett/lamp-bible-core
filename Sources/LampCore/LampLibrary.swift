@@ -7718,8 +7718,16 @@ public actor LampLibrary {
         walkLinks(of: sense) { value, field, placing in
             Self.collectDictionaryEntryLinks(from: value, field: field, placing: placing, into: &links)
         }
-        var seen = Set<String>()
-        return links.filter { seen.insert($0.id).inserted }
+        // Folded as their ids are, but by their parts, so no label, NUL and
+        // all, can pass for another link's place. Found by Codex.
+        struct Identity: Hashable {
+            let key: String, text: String?, field: LampDictionaryStyle.Field?, range: Range<Int>?
+        }
+        var seen = Set<Identity>()
+        return links.filter {
+            seen.insert(Identity(key: $0.key, text: $0.text, field: $0.range == nil ? nil : $0.field, range: $0.range))
+                .inserted
+        }
     }
 
     /// Hands each part of a lexicon sense to `collect`, a scripture link's
