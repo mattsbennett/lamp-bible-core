@@ -127,4 +127,37 @@ struct LampDictionarySenseTreeTests {
         #expect(child.relatedEntries == ["BDB1"])
         #expect(child.senses == nil)
     }
+
+    /// Search finds an entry by words printed at any level of its outline:
+    /// the entry's search text, unified search's snippet and its Strong's
+    /// filter. A child's other spelling is made one, as a top-level sense's
+    /// is, so the words it holds are found.
+    @Test func searchFindsAnEntryByWordsUnderASense() async throws {
+        let (library, root) = try await install(entry: """
+        {"key": "G25", "lemma": "deep", "senses": [
+          {"id": "1", "gloss": "head", "definition": "top", "senses": [
+            {"id": "1.a", "definition": null, "def": "burrowing", "senses": [
+              {"id": "1.a.i", "gloss": "mole"}]}]}
+        ]}
+        """)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        #expect(try await library.searchDictionaries(query: "burrowing").map(\.key) == ["G25"])
+        #expect(try await library.searchDictionaries(query: "mole").map(\.key) == ["G25"])
+
+        let found = try #require(try await library.searchModules(query: "burrowing", kinds: [.dictionary]).first)
+        #expect(found.snippet.contains("burrowing"))
+        #expect(found.glosses.contains("mole"))
+        let filtered = try await library.searchModules(query: "mole", kinds: [.dictionary], strongsKey: "G25")
+        #expect(filtered.map(\.entryKey) == ["G25"])
+    }
+
+    @Test func theSeptuagintsHebrewIsReadUnderASenseToo() {
+        let child = LampDictionarySense(septuagintHebrew: [LampSeptuagintHebrew(text: "רנן", strongs: "H7442")])
+        let senses = [
+            LampDictionarySense(septuagintHebrew: [LampSeptuagintHebrew(text: "שׂמח")]),
+            LampDictionarySense(children: [child, child]),
+        ]
+        #expect(LampSeptuagintSection.words(in: senses).map(\.text) == ["שׂמח", "רנן"])
+    }
 }

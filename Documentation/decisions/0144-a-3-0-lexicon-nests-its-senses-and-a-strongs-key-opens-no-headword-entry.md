@@ -4,8 +4,8 @@ Status: Proposed, 2026-12-03. `../LexiconNestedSensesPlan.md`, planned by
 Fable and approved by the owner. Item 1 (a Strong's key opens no headword
 entry) is held by `LampDictionaryHeadwordTests`, item 2 (the key checks) by
 `LampDictionaryKeyCheckTests`, item 3 (one count) by
-`LampDictionaryAnnotationOffsetTests`, item 4 (the tree in the model) by
-`LampDictionarySenseTreeTests`.
+`LampDictionaryAnnotationOffsetTests`, items 4 (the tree in the model)
+and 5 (every level read) by `LampDictionarySenseTreeTests`.
 
 ## Context
 
@@ -75,8 +75,17 @@ Strong's lookup.
   had been its parent's (the agent's sense now carries its `label` and the
   `senses` under it).
 
-The rest of the decision lands with the plan's later items: search and the
-agent reading every level, and the 3.0 schema with its gate.
+- **Search and the agent read every level.** An entry's search text holds
+  each sense's words and then those of the senses under it, in print order;
+  unified search's snippet, gloss names and Strong's filter read the whole
+  outline (`LampDictionaryResult.everySense`); the Septuagint's Hebrew is
+  gathered from every level; and the agent's sense carries its `label` and
+  the `senses` under it. The compiler makes a child sense as it makes a
+  top-level one, its other spellings folded and its nulls dropped, so
+  search finds one spelling at every depth.
+
+The rest of the decision lands with the plan's last items: the 3.0 schema
+with its gate, and the record accepted.
 
 ## Rejected
 

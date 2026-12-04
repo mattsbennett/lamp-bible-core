@@ -47,15 +47,7 @@ extension LampModuleCompiler {
                 let key = try JSONSupport.requiredString(entry["key"], path: "\(path)/key")
                 let senses = normalizedSenses(for: entry)
                 let metadata = dictionaryMetadata(for: entry)
-                let searchText = senses
-                    .flatMap { sense -> [String] in
-                        var parts = [
-                            JSONSupport.plainText(sense["definition"]),
-                            JSONSupport.plainText(sense["shortDefinition"]),
-                        ]
-                        if let gloss = JSONSupport.string(sense["gloss"]) { parts.append(gloss) }
-                        return parts
-                    }
+                let searchText = Self.searchParts(of: senses)
                     .filter { !$0.isEmpty }
                     .joined(separator: " ")
 
@@ -121,6 +113,20 @@ extension LampModuleCompiler {
         try db.execute(sql: "CREATE INDEX idx_dict_module ON dictionary_entries(module_id)")
         try db.execute(sql: "CREATE INDEX idx_dict_key ON dictionary_entries(key)")
         try db.execute(sql: "CREATE INDEX idx_dict_lemma ON dictionary_entries(lemma)")
+    }
+
+    /// The words a search finds an entry by: each sense's text, then the
+    /// senses printed under it, in print order (record 0144).
+    private static func searchParts(of senses: [[String: Any]]) -> [String] {
+        senses.flatMap { sense -> [String] in
+            var parts = [
+                JSONSupport.plainText(sense["definition"]),
+                JSONSupport.plainText(sense["shortDefinition"]),
+            ]
+            if let gloss = JSONSupport.string(sense["gloss"]) { parts.append(gloss) }
+            let children = JSONSupport.array(sense["senses"])?.compactMap(JSONSupport.object) ?? []
+            return parts + searchParts(of: children)
+        }
     }
 
     private func normalizedSenses(for entry: [String: Any]) -> [[String: Any]] {
@@ -194,6 +200,11 @@ extension LampModuleCompiler {
         } else {
             // As before: an id of any other shape is no id.
             sense.removeValue(forKey: "id")
+        }
+        // The senses printed under this one, each made the same way, so a
+        // reader finds one spelling at every depth (record 0144).
+        if let children = JSONSupport.array(source["senses"]) {
+            sense["senses"] = children.compactMap(JSONSupport.object).map(normalizedSense)
         }
         // A key explicitly null says nothing, and reaching the file would
         // make a sense that differs from one where it was left out.

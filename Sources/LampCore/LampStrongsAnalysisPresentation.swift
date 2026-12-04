@@ -833,8 +833,8 @@ public enum LampStrongsDefinitionChoice {
 /// stands. Every heading says so, because a bare number beside a Greek word
 /// reads as the Greek word's own, and would be wrong.
 public enum LampSeptuagintSection {
-    /// The Hebrew words a Greek entry's senses name, in the order the lexicon
-    /// prints them, without the same word twice.
+    /// The Hebrew words a Greek entry's senses name, at every level, in the
+    /// order the lexicon prints them, without the same word twice.
     ///
     /// A word repeated across senses is one word to a reader. Identity is the
     /// printed word with its number, so two different words that happen to
@@ -842,7 +842,10 @@ public enum LampSeptuagintSection {
     /// together.
     public static func words(in senses: [LampDictionarySense]) -> [LampSeptuagintHebrew] {
         var seen = Set<String>()
-        return senses.flatMap(\.septuagintHebrew).filter {
+        func everySense(_ senses: [LampDictionarySense]) -> [LampDictionarySense] {
+            senses.flatMap { [$0] + everySense($0.children) }
+        }
+        return everySense(senses).flatMap(\.septuagintHebrew).filter {
             seen.insert("\($0.text)|\($0.strongs ?? "")").inserted
         }
     }
