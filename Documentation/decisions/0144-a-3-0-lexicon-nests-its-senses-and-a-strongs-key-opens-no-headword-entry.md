@@ -116,12 +116,23 @@ Strong's lookup.
   the evaluator's regular expressions (the key is said as no character
   outside printable ASCII); a major version past an Int was read as 2.x
   (compared as digits now); and the example's `lexiconId` opened nothing.
+  A second round found five more, each held by a test: a version with a
+  newline around it was read as 2.x (`3.0` is matched exactly, and any
+  other version 3 is refused past its spaces and newlines); two sense ids
+  differing only in an accent's form were taken for one (they are compared
+  byte for byte, `LampExactID`); underline, which no lexicon reader draws,
+  passed as a 3.0 style (3.0 names bold and italic alone); a 3.0
+  `scripture` annotation's list of passages in `data.refs`, which the
+  schema gives for "7:21, 28", opened nothing (a lexicon's annotations
+  read the list, each passage once, a commentary's as before); and
+  `lexiconId` was read before an annotation's own `strongs` or `key`.
 
 - **`lexiconId` opens the entry it names.** The lexicon schema has always
   named another entry of the same lexicon by `data.lexiconId`, and core's
   link reader looked only at `strongs` and `key`. It reads `lexiconId`
-  after them now, in every version, so a 2.x lexicon's `lexicon-ref`
-  annotations become entry links where they carry one.
+  last, after every other key an annotation gives, in every version, so a
+  2.x lexicon's `lexicon-ref` annotations become entry links where they
+  carry one and no other key.
 
 The rest of the decision lands with the plan's last item: the record
 accepted.

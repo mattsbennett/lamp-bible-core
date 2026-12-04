@@ -7683,7 +7683,7 @@ public actor LampLibrary {
     /// not occur verbatim in the prose.
     private static func dictionaryScriptureLinks(from sense: [String: Any]) -> [LampScriptureLink] {
         var links: [LampScriptureLink] = []
-        Self.collectScriptureLinks(from: sense, into: &links)
+        Self.collectScriptureLinks(from: sense, readingLists: true, into: &links)
 
         if let references = sense["references"] as? [Any] {
             for value in references {
@@ -7734,13 +7734,15 @@ public actor LampLibrary {
                 guard let annotation = annotationValue as? [String: Any] else { continue }
                 let annotationData = annotation["data"] as? [String: Any]
                 // `lexiconId` is how the lexicon schema names another entry
-                // of the same lexicon, which no link opened. Found by Codex.
+                // of the same lexicon, which no link opened; read last, so an
+                // annotation's other key is still the one it opens. Found by
+                // Codex.
                 guard let key = LampModuleText.stringValue(
                     annotationData?["strongs"]
                         ?? annotationData?["key"]
-                        ?? annotationData?["lexiconId"]
                         ?? annotation["strongs"]
                         ?? annotation["key"]
+                        ?? annotationData?["lexiconId"]
                 )?.trimmingCharacters(in: .whitespacesAndNewlines),
                       !key.isEmpty else { continue }
                 var text = LampModuleText.stringValue(annotation["text"])
@@ -7949,10 +7951,14 @@ public actor LampLibrary {
         return links.filter { seen.insert($0.id).inserted }
     }
 
-    private static func collectScriptureLinks(from value: Any, into links: inout [LampScriptureLink]) {
+    /// `readingLists`: a lexicon's annotations, whose schema gives a list of
+    /// passages as `data.refs`, read with it; a commentary's as before.
+    private static func collectScriptureLinks(
+        from value: Any, readingLists: Bool = false, into links: inout [LampScriptureLink]
+    ) {
         if let values = value as? [Any] {
             for value in values {
-                Self.collectScriptureLinks(from: value, into: &links)
+                Self.collectScriptureLinks(from: value, readingLists: readingLists, into: &links)
             }
             return
         }
@@ -7968,9 +7974,20 @@ public actor LampLibrary {
                     continue
                 }
                 let annotationData = annotation["data"] as? [String: Any]
-                guard let startReference = LampModuleText.integerValue(annotationData?["sv"] ?? annotation["sv"]) else {
-                    continue
+                // Its passage, and then each of a list's (`data.refs`, as
+                // "7:21, 28" is written), once each: the list was not read,
+                // so its passages opened nothing. Found by Codex.
+                var passages: [(start: Int, end: Int?)] = []
+                if let start = LampModuleText.integerValue(annotationData?["sv"] ?? annotation["sv"]) {
+                    passages.append((start, LampModuleText.integerValue(annotationData?["ev"] ?? annotation["ev"])))
                 }
+                for value in readingLists ? annotationData?["refs"] as? [Any] ?? [] : [] {
+                    guard let reference = value as? [String: Any],
+                          let start = LampModuleText.integerValue(reference["sv"]) else { continue }
+                    let end = LampModuleText.integerValue(reference["ev"])
+                    if !passages.contains(where: { $0.start == start && $0.end == end }) { passages.append((start, end)) }
+                }
+                guard !passages.isEmpty else { continue }
                 // Only an annotation without its own text needs cutting out of
                 // the parent, so neither the offsets nor the cut is paid for
                 // until one asks.
@@ -7983,16 +8000,14 @@ public actor LampLibrary {
                     parentOffsets = offsets
                     text = offsets.substring(from: start, to: end)
                 }
-                links.append(LampScriptureLink(
-                    text: text,
-                    startReference: startReference,
-                    endReference: LampModuleText.integerValue(annotationData?["ev"] ?? annotation["ev"])
-                ))
+                for passage in passages {
+                    links.append(LampScriptureLink(text: text, startReference: passage.start, endReference: passage.end))
+                }
             }
         }
 
         for (key, nestedValue) in object where key != "annotations" {
-            Self.collectScriptureLinks(from: nestedValue, into: &links)
+            Self.collectScriptureLinks(from: nestedValue, readingLists: readingLists, into: &links)
         }
     }
 

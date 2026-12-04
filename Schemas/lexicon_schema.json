@@ -384,7 +384,7 @@
             "additionalProperties": false
           }
         },
-        "style": { "type": "string", "enum": ["bold", "italic", "underline"] },
+        "style": { "type": "string", "enum": ["bold", "italic"], "description": "An emphasis's style, none being italic; underline, which no lexicon reader draws, is 2.1's alone" },
         "strongs": { "type": "string" },
         "lexiconId": { "type": "string", "description": "The key of another entry in this lexicon, which the link opens" },
         "transliteration": { "type": "string" },

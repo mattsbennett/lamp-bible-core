@@ -71,8 +71,9 @@ public struct ModuleJSONInspector: Sendable {
     static func isLexiconVersionPastThisBuild(_ version: String) -> Bool {
         guard version != lexiconVersion3 else { return false }
         // Compared as digits, so a major past an Int is past this build
-        // too, not read as 2.x. Found by Codex.
-        let major = version.trimmingCharacters(in: .whitespaces).prefix { $0.isASCII && $0.isNumber }.drop { $0 == "0" }
+        // too, not read as 2.x; and past any space or newline around it, so
+        // "\n3.1" or "\n3.0" is not read as 2.x either. Found by Codex.
+        let major = version.trimmingCharacters(in: .whitespacesAndNewlines).prefix { $0.isASCII && $0.isNumber }.drop { $0 == "0" }
         return major.count > 1 || (major.first.map { $0 >= "3" } ?? false)
     }
 
@@ -1414,7 +1415,9 @@ public struct ModuleJSONInspector: Sendable {
     private func validateLexiconOutline(root: [String: Any], issues: inout [ModuleValidationIssue]) {
         for (index, value) in (array(root["entries"]) ?? []).enumerated() {
             guard let entry = object(value), let senses = array(entry["senses"]) else { continue }
-            var firstPathByID: [String: String] = [:]
+            // Byte for byte, as an id is stored (`LampExactID`): a composed
+            // and a decomposed accent are two ids. Found by Codex.
+            var firstPathByID: [LampExactID: String] = [:]
             func read(_ senses: [Any], at path: String, level: Int) {
                 for (senseIndex, value) in senses.enumerated() {
                     guard let sense = object(value) else { continue }
@@ -1428,14 +1431,14 @@ public struct ModuleJSONInspector: Sendable {
                         continue
                     }
                     if let id = string(sense["id"]) {
-                        if let first = firstPathByID[id] {
+                        if let first = firstPathByID[LampExactID(id)] {
                             issues.append(.init(
                                 severity: .error,
                                 path: "\(sensePath)/id",
                                 message: "Sense id ‘\(id)’ is given twice in this entry; it first appears at \(first)."
                             ))
                         } else {
-                            firstPathByID[id] = "\(sensePath)/id"
+                            firstPathByID[LampExactID(id)] = "\(sensePath)/id"
                         }
                     }
                     let children = array(sense["senses"]) ?? []

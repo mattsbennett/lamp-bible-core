@@ -239,4 +239,26 @@ struct LexiconSchemaTests {
         #expect(!ModuleJSONInspector.isLexiconVersionPastThisBuild("02.1"))
         #expect(!ModuleJSONInspector.isLexiconVersionPastThisBuild("3.0"))
     }
+
+    /// Found by Codex on the second round: a version with a newline before
+    /// it was read as 2.x; two ids that differ only in an accent's form
+    /// were taken for one; and underline, which no lexicon reader draws,
+    /// passed.
+    @Test(arguments: ["\n3.1", "\n3.0", " 3.0", "3.0\n"])
+    func aPaddedVersion3IsRefused(_ version: String) throws {
+        let inspection = try Self.inspect(Self.lexicon(version: version, senses: [["id": "1", "gloss": "g"]]))
+        #expect(Self.errors(inspection) == ["/meta/schemaVersion"])
+    }
+
+    @Test func senseIDsAreComparedByteForByte() throws {
+        let root = Self.lexicon(senses: [["id": "caf\u{E9}", "gloss": "g"], ["id": "cafe\u{301}", "gloss": "g"]])
+        #expect(Self.errors(try Self.inspect(root)).isEmpty)
+    }
+
+    @Test func underlineIsNotA3_0Style() throws {
+        let root = Self.lexicon(senses: [["id": "1", "definition": ["text": "see", "annotations": [
+            ["type": "emphasis", "start": 0, "end": 3, "text": "see", "data": ["style": "underline"]],
+        ]]]])
+        #expect(!Self.errors(try Self.inspect(root)).isEmpty)
+    }
 }

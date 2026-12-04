@@ -214,4 +214,25 @@ struct LampDictionarySenseTreeTests {
         #expect(lettered.styles.map(\.kind) == [.hebrew])
         #expect(entry.senses[0].scriptureLinks.map(\.startReference) == [1001003])
     }
+
+    /// An annotation's other key opens before its `lexiconId`, which is read
+    /// last; and a list of passages in `data.refs` opens each. Found by
+    /// Codex.
+    @Test func lexiconIdIsReadLastAndAListOfPassagesIsRead() async throws {
+        let (library, root) = try await install(entry: """
+        {"key": "BDB6", "lemma": "listed", "senses": [
+          {"id": "1", "definition": {"text": "see G26 and K1; 7:21, 28", "annotations": [
+            {"type": "strongs", "start": 4, "end": 7, "text": "G26", "strongs": "G26", "data": {"lexiconId": "BDB9"}},
+            {"type": "lexicon-ref", "start": 12, "end": 14, "text": "K1", "key": "K1", "data": {"lexiconId": ""}},
+            {"type": "scripture", "start": 16, "end": 24, "text": "7:21, 28", "data": {"refs": [
+              {"sv": 1007021}, {"sv": 1007028}, {"sv": 1007021}]}}]}}
+        ]}
+        """)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let sense = try #require(try await library.dictionaryEntries(keys: ["BDB6"]).first?.senses.first)
+        #expect(sense.dictionaryLinks.map(\.key) == ["G26", "K1"])
+        #expect(sense.scriptureLinks.map(\.startReference) == [1007021, 1007028])
+        #expect(sense.scriptureLinks.map(\.text) == ["7:21, 28", "7:21, 28"])
+    }
 }
