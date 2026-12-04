@@ -33,6 +33,10 @@ Package.resolved, a non-Swift file under Sources/ or Tests/ that no test
 names, a Swift file no test reaches. A file outside every target that no
 test names (Documentation/, a README) runs nothing, and it says so.
 
+It follows code, not resources a test reaches only through the code that
+loads them (TipTap's index.html through TipTapEditorPool, say), so a suite
+can be missed; the full gate before each push catches it.
+
 A core change also builds the Mac whenever a Mac file names something the
 change declares, since the Mac resolves `../lamp-bible-core` and a core API
 change can break it; the Mac's suites run only where they were picked.

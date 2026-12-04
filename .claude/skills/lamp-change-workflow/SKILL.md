@@ -99,7 +99,10 @@ One item at a time, each landing green. Per item:
   whichever one it runs in. `--base HEAD` checks only what is uncommitted,
   and `--dry-run` prints the choice without running it. It prints why each
   suite was picked. What it can't map runs that repo's whole suite, and a
-  core change runs the Mac suites that reach it.
+  core change runs the Mac suites that reach it. It follows code, not
+  resources a test reaches only through the code that loads them (TipTap's
+  `index.html` through `TipTapEditorPool`, say), so a suite can be missed;
+  the full gate before each push catches it.
 - **Before each push, the full gate, once**, on the revision you will push,
   after the last rebase:
   - the full core and Mac `swift test`;
