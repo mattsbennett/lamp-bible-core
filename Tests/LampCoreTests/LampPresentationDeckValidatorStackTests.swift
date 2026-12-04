@@ -33,13 +33,17 @@ import Testing
 /// - with the plan getters asked in turn and handed down (record 0145):
 ///   270,704 bytes once the composed plan, the layout's reading and the
 ///   reveal take what they need rather than build it again under
-///   themselves.
+///   themselves;
+/// - with the validator's checks handed the reading, both plans and the
+///   attribution `validate` asks: 235,664 bytes, under half the thread.
+///   What is left is `validate`'s own frame, about 67 KB, over the
+///   composed plan's 171 KB.
 ///
 /// The budget is 1.25 times the latest figure rounded up to a KB: room for
 /// the checks to grow, and short of what came before. Release isn't held
 /// here: it reached 190,688 bytes before the split, 140,000 after.
 struct LampPresentationDeckValidatorStackTests {
-    static let budget = 331 * 1024
+    static let budget = 288 * 1024
 
     /// Two columns of passages and their citations in frames, a chart in a
     /// frame with a backing and a rule, and a picture behind: of the slides

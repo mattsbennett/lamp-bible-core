@@ -102,7 +102,11 @@ struct LampPresentationAttributionTests {
         for seed in Self.seeds {
             let slide = Self.slide(seed)
             guard let composed = slide.composedPlan else { continue }
-            let said = LampPresentationDeckValidator.attributionIssues(slide, composed: composed, path: "s")
+            let reading = slide.layoutReading
+            let said = LampPresentationDeckValidator.attributionIssues(
+                slide, composed: composed, reading: reading, readingPlan: reading.plan, attribution: slide.attribution,
+                path: "s"
+            )
             guard said.isEmpty else { continue }
             unwarned += 1
             let attribution = slide.attribution

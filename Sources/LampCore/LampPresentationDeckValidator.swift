@@ -18,24 +18,32 @@ public enum LampPresentationDeckValidator {
             let slidePath = "slides[\(slideIndex)]"
             // The deepest of a slide's plans are asked here, where the frame
             // is small, and handed down: under a slide's checks, each ran
-            // the stack 100 KB deeper (record 0100). An arranged slide is
-            // read as its projection is, by the layout it is projected as
-            // (record 0070).
-            let composed = slide.composedPlan
-            let read = composed == nil ? slide : slide.layoutReading
-            let reveal = slide.revealPlan
+            // the stack 100 KB deeper (record 0100). Each is asked once and
+            // handed to the next, which would otherwise build it again under
+            // itself (record 0145). An arranged slide is read as its
+            // projection is, by the layout it is projected as (record 0070).
+            let plan = slide.plan
+            let composed = slide.composedPlan(over: plan)
+            let read = slide.layoutReading(composed: composed)
+            let readPlan = composed == nil ? plan : read.plan
+            let attribution = composed == nil ? nil : read.laidOutAttribution(plan: readPlan)
+            let reveal = slide.revealPlan(plan: plan, composed: composed, attribution: attribution)
             slideIssues(slide, path: slidePath, composed: composed, in: deck, into: &issues)
             // Frames place words and never pair them: where they set a
             // passage beside a citation the stored order doesn't give it,
             // the room and a phone that draws the layout read different
             // credits (record 0070).
-            if let composed {
-                for (severity, path, message) in attributionIssues(slide, composed: composed, path: slidePath) {
+            if let composed, let attribution {
+                for (severity, path, message) in attributionIssues(
+                    slide, composed: composed, reading: read, readingPlan: readPlan, attribution: attribution,
+                    path: slidePath
+                ) {
                     issues.append(.init(severity: severity, path: path, message: message))
                 }
             }
             slideContentIssues(
-                slide, path: slidePath, composed: composed, reading: read, reveal: reveal, in: deck, into: &issues
+                slide, path: slidePath, plan: plan, composed: composed, reading: read, readingPlan: readPlan,
+                reveal: reveal, in: deck, into: &issues
             )
             for (blockIndex, block) in slide.blocks.enumerated() {
                 blockIssues(block, at: blockIndex, on: slide, path: slidePath, composed: composed, in: deck, into: &issues)
@@ -217,8 +225,9 @@ public enum LampPresentationDeckValidator {
     /// plays, and its block IDs.
     @inline(never)
     static func slideContentIssues(
-        _ slide: LampPresentationSlide, path slidePath: String, composed: LampPresentationComposedPlan?,
-        reading read: LampPresentationSlide, reveal: LampPresentationRevealPlan,
+        _ slide: LampPresentationSlide, path slidePath: String, plan: LampPresentationSlidePlan,
+        composed: LampPresentationComposedPlan?, reading read: LampPresentationSlide,
+        readingPlan readPlan: LampPresentationSlidePlan, reveal: LampPresentationRevealPlan,
         in deck: LampPresentationDeck, into issues: inout [LampPresentationDeckIssue]
     ) {
         func issue(
@@ -232,8 +241,8 @@ public enum LampPresentationDeckValidator {
         // Blocks a layout will never draw. The deck is still valid — an
         // older deck should not stop opening — but the author has said
         // something the slide cannot show, and silence here is what sent
-        // deck authors reading the renderer to find out.
-        let plan = slide.plan
+        // deck authors reading the renderer to find out. `plan` is the
+        // slide's, `readPlan` its reading's, handed down (record 0145).
         // A composed slide draws its words in frames, one picture
         // behind them and the picture beside them a frame holds,
         // whatever its layout would leave out; a picture or chart not
@@ -261,7 +270,7 @@ public enum LampPresentationDeckValidator {
         // before them credits none of the quotations after it. An
         // arranged slide is read as its projection is, by the layout it
         // is projected as (record 0070): `read`.
-        let quoted = read.plan.quoteGroups
+        let quoted = readPlan.quoteGroups
             .map { group in
                 (group.quotations.filter { $0.kind == .quotation || $0.kind == .scripture }, group.citation)
             }
@@ -787,13 +796,16 @@ public enum LampPresentationDeckValidator {
     /// citation crediting passages in two frames, a passage followed in its
     /// own frame by a citation that isn't its own, and on a two-column
     /// slide, a passage that falls under another frame's heading.
+    ///
+    /// `reading` is the slide's `layoutReading`, `readingPlan` its plan and
+    /// `attribution` the slide's, handed down by the driver that holds
+    /// them, so none is built again under this check (record 0145).
     static func attributionIssues(
-        _ slide: LampPresentationSlide, composed: LampPresentationComposedPlan, path: String
+        _ slide: LampPresentationSlide, composed: LampPresentationComposedPlan, reading: LampPresentationSlide,
+        readingPlan: LampPresentationSlidePlan, attribution: LampPresentationAttribution, path: String
     ) -> [(LampPresentationDeckIssue.Severity, String, String)] {
         var issues: [(LampPresentationDeckIssue.Severity, String, String)] = []
-        let attribution = slide.attribution
-        let reading = slide.layoutReading
-        let columns = reading.layout == .twoColumn ? reading.plan.columnGroups : []
+        let columns = reading.layout == .twoColumn ? readingPlan.columnGroups : []
         let headed = columns.contains { $0.heading != nil }
         let frameOf = Dictionary(
             composed.frames.flatMap { placed in placed.blocks.map { ($0.id, placed.id) } },
