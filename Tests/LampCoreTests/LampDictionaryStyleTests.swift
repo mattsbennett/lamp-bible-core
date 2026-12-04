@@ -58,6 +58,17 @@ struct LampDictionaryStyleTests {
         #expect(try await sense(#"{"shortDefinition": "love", "definition": {"text": "love, goodwill"}}"#).styles.isEmpty)
     }
 
+    /// A style's own words find it though its offsets fall in space the
+    /// field trims. Found by Codex.
+    @Test func aStylesWordsFindItThoughItsOffsetsAreInTrimmedSpace() async throws {
+        let entry = try await sense(#"""
+            {"definition": {"text": "   love", "annotations": [
+              {"type": "emphasis", "start": 0, "end": 2, "text": "love", "data": {"style": "italic"}}]}}
+            """#)
+        let definition = try #require(entry.definition)
+        #expect(entry.styles.map { words(definition, $0) } == ["love"])
+    }
+
     private func words(_ text: String, _ style: LampDictionaryStyle) -> String {
         let scalars = Array(text.unicodeScalars)
         var view = String.UnicodeScalarView()

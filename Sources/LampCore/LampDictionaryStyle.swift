@@ -78,8 +78,7 @@ enum LampDictionaryStyles {
     /// Each annotated text of a field's value, with its distance into what
     /// is shown: one annotated text at none, or each of a list's, at any
     /// depth, a list shown joined by a blank line, as `LampModuleText`
-    /// shows it. A list within a list was not read, and its links were
-    /// lost. Found by Codex.
+    /// shows it. A list within a list was not read. Found by Codex.
     static func segments(of value: Any, from base: Int = 0) -> [(object: [String: Any], offset: Int)] {
         if let object = value as? [String: Any] { return [(object, base)] }
         guard let values = value as? [Any] else { return [] }
@@ -130,26 +129,31 @@ enum LampDictionaryStyles {
         // Only the stretch the field shows: a span over space it trims was
         // matched with that space, and found at a later occurrence. Found
         // by Codex.
-        let low = max(start, paragraph.visible.lowerBound), high = min(end, paragraph.visible.upperBound)
-        guard low < high else { return nil }
+        let visible = paragraph.visible
+        let low = max(start, visible.lowerBound), high = min(end, visible.upperBound)
         // The module's own words for the stretch, which a count in another
         // unit — graphemes, UTF-16 — would miss on pointed Hebrew, cut as
         // the span is where they are the space it lost; words that are not
-        // that space outrank the offsets. Without them, the offsets are all
-        // there is to go on.
+        // that space outrank the offsets, even offsets wholly in that space.
+        // Found by Codex. Without them, the offsets are all there is to go on.
         let expected: [Unicode.Scalar]
         if var given = (annotation["text"] as? String).map({ Array($0.unicodeScalars) }) {
-            let front = low - start, back = end - high
-            if given.count > front + back,
+            let front = max(0, low - start), back = max(0, end - high)
+            if low < high, given.count > front + back,
                given.prefix(front).allSatisfy(Paragraph.isSpace), given.suffix(back).allSatisfy(Paragraph.isSpace) {
                 given = Array(given[front..<(given.count - back)])
             }
             guard !given.isEmpty else { return nil }
             expected = given
         } else {
+            guard low < high else { return nil }
             expected = Array(paragraph.raw[low..<high])
         }
-        return match(expected, in: shown, near: paragraph.offset + low - paragraph.visible.lowerBound)
+        // Found only in its own paragraph: words found in another were never
+        // the ones annotated. Found by Codex.
+        let own = min(paragraph.offset, shown.count)..<min(paragraph.offset + visible.count, shown.count)
+        let near = paragraph.offset + min(max(low, visible.lowerBound), visible.upperBound) - visible.lowerBound
+        return match(expected, in: shown, within: own, near: near)
     }
 
     private static func kind(of annotation: [String: Any]) -> LampDictionaryStyle.Kind? {
@@ -167,22 +171,25 @@ enum LampDictionaryStyles {
         }
     }
 
-    /// Where `expected` is in `shown`: at `position` if it is there, else the
-    /// occurrence nearest it. Nearest, not first, because a gloss word such as
-    /// "cover" can recur, and the offset still says roughly where it was meant.
+    /// Where `expected` is in `shown`, within `bounds`: at `position` if it
+    /// is there, else the occurrence nearest it. Nearest, not first, because
+    /// a gloss word such as "cover" can recur, and the offset still says
+    /// roughly where it was meant.
     private static func match(
         _ expected: [Unicode.Scalar],
         in shown: [Unicode.Scalar],
+        within bounds: Range<Int>,
         near position: Int
     ) -> Range<Int>? {
         let length = expected.count
-        guard length <= shown.count else { return nil }
+        guard length <= bounds.count else { return nil }
         func holds(_ start: Int) -> Bool {
-            start >= 0 && start + length <= shown.count && Array(shown[start..<start + length]) == expected
+            start >= bounds.lowerBound && start + length <= bounds.upperBound
+                && shown[start..<start + length].elementsEqual(expected)
         }
         if holds(position) { return position..<position + length }
         var best: Int?
-        for start in 0...(shown.count - length) where holds(start) {
+        for start in bounds.lowerBound...(bounds.upperBound - length) where holds(start) {
             if best.map({ abs(start - position) < abs($0 - position) }) ?? true { best = start }
         }
         return best.map { $0..<$0 + length }

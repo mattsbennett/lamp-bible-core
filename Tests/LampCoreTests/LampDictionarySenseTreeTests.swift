@@ -375,4 +375,33 @@ struct LampDictionarySenseTreeTests {
         #expect(links.map(\.field) == [nil])
         #expect(links.map(\.range) == [nil])
     }
+
+    /// Found by Codex on the fourth round: a link whose words are not in
+    /// its own paragraph is placed nowhere, not on the same words in the
+    /// next one.
+    @Test func aLinksWordsAreLookedForOnlyInItsOwnParagraph() throws {
+        let senses = LampLibrary.dictionarySenses(from: """
+        [{"id": "1", "definition": [{"text": "Gn 1:1 here"}, {"text": "see it", "annotations": [
+            {"type": "scripture", "start": 4, "end": 6, "text": "Gn 1:1", "data": {"sv": 1001001}}]}]}]
+        """)
+        let links = try #require(senses.first).scriptureLinks
+        #expect(links.map(\.startReference) == [1001001])
+        #expect(links.map(\.range) == [nil])
+    }
+
+    /// Found by Codex on the fourth round: a field, or a paragraph of one,
+    /// that shows nothing still gives its passages, placed nowhere.
+    @Test func aBlankFieldOrParagraphStillGivesItsPassages() throws {
+        let senses = LampLibrary.dictionarySenses(from: """
+        [{"id": "1", "definition": "words",
+          "derivation": {"text": "   ", "annotations": [
+            {"type": "scripture", "start": 0, "end": 3, "data": {"sv": 1001001}}]},
+          "usage": [{"text": "a"}, {"text": " ", "annotations": [
+            {"type": "scripture", "start": 0, "end": 1, "data": {"sv": 2002002}}]}]}]
+        """)
+        let links = try #require(senses.first).scriptureLinks
+        #expect(links.map(\.startReference) == [1001001, 2002002])
+        #expect(links.map(\.field) == [.derivation, .usage])
+        #expect(links.map(\.range) == [nil, nil])
+    }
 }

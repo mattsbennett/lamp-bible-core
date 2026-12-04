@@ -7699,15 +7699,31 @@ public actor LampLibrary {
         }
         for (field, keys) in LampDictionaryStyles.fieldKeys {
             fieldKeys.formUnion(keys)
-            guard let value = LampDictionaryStyles.field(keys, in: sense),
-                  let shown = LampModuleText.plainText(from: value) else { continue }
-            let shownScalars = Array(shown.unicodeScalars)
-            for segment in LampDictionaryStyles.segments(of: value) {
-                Self.collectScriptureLinks(
-                    from: segment.object, lexicon: true, field: field,
-                    placing: (shownScalars, segment.offset), into: &links
-                )
+            guard let value = LampDictionaryStyles.field(keys, in: sense) else { continue }
+            // A field that shows nothing still gives its passages, placed
+            // nowhere. Found by Codex.
+            guard let shown = LampModuleText.plainText(from: value).map({ Array($0.unicodeScalars) }) else {
+                Self.collectScriptureLinks(from: value, lexicon: true, field: field, into: &links)
+                continue
             }
+            // Each annotated text at its distance into what is shown, a list
+            // at any depth joined by a blank line as `LampModuleText` shows
+            // it; anything else the field holds gives its passages placed
+            // nowhere, as does a blank paragraph. Found by Codex.
+            func walk(_ value: Any, at offset: Int) {
+                if let values = value as? [Any] {
+                    var offset = offset
+                    for element in values {
+                        walk(element, at: offset)
+                        if let text = LampModuleText.plainText(from: element) { offset += text.unicodeScalars.count + 2 }
+                    }
+                } else if value is [String: Any] {
+                    Self.collectScriptureLinks(
+                        from: value, lexicon: true, field: field, placing: (shown, offset), into: &links
+                    )
+                }
+            }
+            walk(value, at: 0)
         }
         for key in sense.keys.sorted() where !fieldKeys.contains(key) {
             Self.collectScriptureLinks(from: sense[key]!, lexicon: true, into: &links)
