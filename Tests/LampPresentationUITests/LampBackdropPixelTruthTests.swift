@@ -26,13 +26,18 @@ import Testing
 /// The checks are one-sided. The judge is cautious by design, a cell read
 /// as every tone between its extremes, so it is checked never to pass what
 /// the pixels fail: its contrast is at most the truth's, and it doesn't say
-/// the words read at a target a millionth past the truth.
+/// the words read at a target a millionth past the truth. Its least cover
+/// reads by the truth, and where it reads exactly, one colour a cell, is
+/// least. A treatment's cover is taken from the drawing code, a frame's
+/// `drawnOpacity` and a layout's bands as the canvas joins and fades them
+/// for each subset a reveal shows; wherever it is drawn short of whole the
+/// words read by their pixels.
 @MainActor
 struct LampBackdropPixelTruthTests {
     // MARK: - Randomness
 
     /// SplitMix64: the same pictures every run.
-    struct Seeded {
+    struct Seeded: RandomNumberGenerator {
         var state: UInt64
 
         init(state: UInt64) { self.state = state }
@@ -582,6 +587,323 @@ struct LampBackdropPixelTruthTests {
             drawn: { $0 > 0 ? min(1, $0 + LampPresentationBackdrop.coverMargin) : 0 }, exact: true
         )
         let failures = Self.leastFailures(kase)
+        #expect(failures.isEmpty, "\(failures)")
+    }
+
+    // MARK: - Treatments
+
+    /// The treatment's grid: 90 rows, as the sampler reads, so every cell
+    /// under a block lies within the 36 units the canvas pads a band by,
+    /// at its full strength; fewer rows put judged cells in the band's
+    /// fade. Columns don't touch the fade, and fewer are quicker.
+    static let gridColumns = 32, gridRows = 90
+    /// The slide in design units, as the canvas lays a band.
+    static let slide = CGSize(width: 1_600, height: 900)
+
+    /// A picture, the blocks of words over it, and how they are laid.
+    struct Scene {
+        var name: String
+        var theme: LampPresentationTheme
+        /// Fractions of the slide, one a block.
+        var regions: [CGRect]
+        var laidOut: Bool
+        /// Each block cell's nine pixels, row by row of a three by three;
+        /// every other cell is `ground` throughout.
+        var pixels: [Int: [RGB]]
+        var ground: RGB
+        /// What it was built to reach, if anything: a frame or a band whose
+        /// cover lands in a neighbour's valley, or a partial band that does.
+        var built: String?
+
+        /// As the judge reads it: a cell of one colour exactly, a cell of
+        /// several between its corners.
+        var picture: LampPresentationBackdrop {
+            typealias Cell = LampPresentationBackdrop.Cell
+            var cells = Array(repeating: Cell(darkest: ground.color, lightest: ground.color), count: gridColumns * gridRows)
+            for (index, pixels) in pixels {
+                let colors = pixels.map(\.color)
+                let darkest = colors.min { $0.luminance < $1.luminance }!, lightest = colors.max { $0.luminance < $1.luminance }!
+                cells[index] = Cell(
+                    darkest: darkest, lightest: lightest,
+                    floor: .init(red: colors.map(\.red).min()!, green: colors.map(\.green).min()!, blue: colors.map(\.blue).min()!),
+                    ceiling: .init(red: colors.map(\.red).max()!, green: colors.map(\.green).max()!, blue: colors.map(\.blue).max()!)
+                )
+            }
+            return LampPresentationBackdrop(columns: gridColumns, rows: gridRows, cells: cells)
+        }
+
+        /// The truth's figure for `ink` over the cells `region` touches,
+        /// found by intersecting it with every cell, with `scrim` laid at
+        /// the strength `cover` gives each pixel's height in design units.
+        func truth(_ region: CGRect, ink: RGB, scrim: RGB, cover: (Double) -> Double) -> Double {
+            let luminance = Truth.luminance(ink)
+            var figures: [Double] = []
+            // Every cell `touched(by:)` finds, row by row.
+            for row in 0..<gridRows {
+                guard region.minY * Double(gridRows) < Double(row + 1), region.maxY * Double(gridRows) > Double(row) else { continue }
+                for column in 0..<gridColumns {
+                    guard region.minX * Double(gridColumns) < Double(column + 1), region.maxX * Double(gridColumns) > Double(column)
+                    else { continue }
+                    let cell = pixels[row * gridColumns + column] ?? Array(repeating: ground, count: 9)
+                    var least = Double.infinity
+                    for (index, pixel) in cell.enumerated() {
+                        let y = (Double(row) + (Double(index / 3) + 0.5) / 3) * slide.height / Double(gridRows)
+                        let laid = Truth.laid(pixel, under: [Layer(color: scrim, opacity: cover(y))])
+                        least = min(least, Truth.contrast(luminance, Truth.luminance(laid)))
+                    }
+                    figures.append(least)
+                }
+            }
+            return Truth.block(figures)
+        }
+    }
+
+    /// The cells of the treatment's grid `region` overlaps, found by
+    /// intersecting it with each, not by the judge's rounding.
+    static func touched(by region: CGRect) -> [Int] {
+        (0..<(gridColumns * gridRows)).filter { index in
+            let column = Double(index % gridColumns), row = Double(index / gridColumns)
+            return region.minX * Double(gridColumns) < column + 1 && region.maxX * Double(gridColumns) > column
+                && region.minY * Double(gridRows) < row + 1 && region.maxY * Double(gridRows) > row
+        }
+    }
+
+    /// The canvas's cover at each height down the slide, in design units,
+    /// for `shown` of `regions` with the needs `strengths`: its bands and
+    /// their fades, as it draws them, the gradient followed between stops.
+    static func layoutCover(_ regions: [CGRect], strengths: [Double], shown: [Int]) -> (Double) -> Double {
+        let frames = shown.map {
+            CGRect(x: regions[$0].minX * slide.width, y: regions[$0].minY * slide.height,
+                   width: regions[$0].width * slide.width, height: regions[$0].height * slide.height)
+        }
+        let joined = LampPresentationSlideCanvas.bands(joining: frames, strengths: shown.map { strengths[$0] }, within: 2 * 36 + 90)
+        let stops = LampPresentationSlideCanvas.profile(
+            around: joined.frames, strengths: joined.strengths.map(LampPresentationSlideCanvas.drawnStrength),
+            pad: 36, feather: 90, height: slide.height
+        )
+        return { y in
+            let at = y / slide.height
+            guard let after = stops.firstIndex(where: { $0.location >= at }) else { return stops.last?.strength ?? 0 }
+            guard after > 0 else { return stops[0].strength }
+            let (low, high) = (stops[after - 1], stops[after])
+            let span = high.location - low.location
+            return span > 0 ? low.strength + (high.strength - low.strength) * (at - low.location) / span : high.strength
+        }
+    }
+
+    /// What one scene's treatment says and what its pixels give: where the
+    /// cover it draws short of whole doesn't read, at every reveal subset
+    /// on a laid-out slide; where its numbers pass the truth; and where an
+    /// accent it kept doesn't read at what is drawn.
+    static func treatmentFailures(_ scene: Scene, census: inout TreatmentCensus) -> [String] {
+        let treatment = scene.picture.treatment(for: scene.regions, theme: scene.theme, laidOut: scene.laidOut)
+        guard let ink = LampPresentationColor(hex: treatment.text).map({ RGB($0.red, $0.green, $0.blue) }),
+              let scrim = LampPresentationColor(hex: treatment.scrim).map({ RGB($0.red, $0.green, $0.blue) })
+        else { return ["\(scene.name): no colours in \(treatment)"] }
+        let accent = LampPresentationColor(hex: treatment.accent).map { RGB($0.red, $0.green, $0.blue) }
+        let keptAccent = accent != nil && treatment.accent == scene.theme.accentColor && treatment.accent != treatment.text
+        let target = LampPresentationBackdrop.targetContrast
+        let said = "\(scene.name): ink \(treatment.text) on \(treatment.scrim), "
+            + "\(scene.laidOut ? "laid out" : "a frame") over " + scene.regions.map { region in
+                Set(touched(by: region).compactMap { scene.pixels[$0]?.first?.hex }).sorted().prefix(3).joined(separator: " ")
+            }.joined(separator: "; ")
+        var failures: [String] = []
+        func uniform(_ opacity: Double) -> (Double) -> Double { { _ in opacity } }
+        func figure(_ block: Int, _ cover: (Double) -> Double, in color: RGB? = nil) -> Double {
+            scene.truth(scene.regions[block], ink: color ?? ink, scrim: scrim, cover: cover)
+        }
+        let blocks = scene.regions.indices
+        // Its numbers: at the needs, and at the covers drawn.
+        let atNeeds = blocks.map { figure($0, uniform(treatment.scrimOpacities[$0])) }.min() ?? .infinity
+        if treatment.contrast > atNeeds * (1 + 1e-9) {
+            failures.append("\(said): contrast \(treatment.contrast) at the needs \(treatment.scrimOpacities), where the pixels give \(atNeeds)")
+        }
+        let atDrawn = blocks.map { block in
+            min(figure(block, uniform(treatment.judgedOpacities[block])), figure(block, uniform(treatment.judgedLeastOpacities[block])))
+        }.min() ?? .infinity
+        if treatment.drawnContrast > atDrawn * (1 + 1e-9) {
+            failures.append("\(said): drawn contrast \(treatment.drawnContrast) at \(treatment.judgedOpacities), where the pixels give \(atDrawn)")
+        }
+        // The cover promise, at each subset a reveal may show.
+        let subsets = scene.laidOut ? (1..<(1 << blocks.count)).map { mask in blocks.filter { mask & (1 << $0) != 0 } } : [Array(blocks)]
+        for shown in subsets {
+            let cover = scene.laidOut
+                ? layoutCover(scene.regions, strengths: treatment.scrimOpacities, shown: shown)
+                : uniform(treatment.drawnOpacity)
+            for block in shown {
+                let region = scene.regions[block]
+                let strongest = stride(from: region.minY * slide.height - 10, through: region.maxY * slide.height + 10, by: 1).map(cover).max() ?? 0
+                if strongest < 1 - 1e-9 {
+                    census.promised += 1
+                    if shown.count > 1, shown.count < blocks.count { census.partial += 1 }
+                    let found = figure(block, cover)
+                    if found < target - 1e-9 {
+                        failures.append("\(said): block \(block) of \(shown) drawn at \(strongest) reads \(found) by its pixels")
+                    }
+                }
+                if keptAccent, let accent {
+                    let found = figure(block, cover, in: accent)
+                    if found < LampPresentationBackdrop.accentContrast - 1e-9 {
+                        failures.append("\(said): accent \(treatment.accent) kept, block \(block) of \(shown) at \(strongest) reads \(found)")
+                    }
+                }
+            }
+        }
+        if let built = scene.built { census.reached[built, default: 0] += 1 }
+        return failures
+    }
+
+    struct TreatmentCensus {
+        var promised = 0, partial = 0
+        var reached: [String: Int] = [:]
+    }
+
+    /// A random scene. Most are built as a valley: dark words on a
+    /// saturated scrim they only just read on; blocks over the scrim
+    /// darkened until it fails bare, which need some of it; and a block over
+    /// a hue that reads bare and falls short at the cover a neighbour's need
+    /// draws. That one construction serves a frame's one cover, a band's,
+    /// and, with two needy blocks, a band shown in part. The rest are
+    /// random blocks in a random theme, laid out or not.
+    static func scene(_ random: inout Seeded, name: String) -> Scene {
+        let target = LampPresentationBackdrop.targetContrast
+        let kinds = ["a frame's cover", "a band", "a partial band", "random"]
+        let kind = kinds[random.below(kinds.count)]
+        let laidOut = kind == "a band" || kind == "a partial band" || (kind == "random" && random.chance(0.5))
+        // Blocks two to eight cells wide and one to three tall, their edges
+        // off the cell grid so the judge's rounding and the truth's
+        // intersection agree; on a laid-out slide close enough to share a
+        // band, on a frame anywhere below one another.
+        let count = kind == "a partial band" ? 3 : kind == "random" ? random.within(1...3) : random.within(2...3)
+        var regions: [CGRect] = []
+        var row = random.within(4...20)
+        for _ in 0..<count {
+            let width = random.within(2...8), height = random.within(1...3), column = random.within(0...(gridColumns - width))
+            regions.append(CGRect(
+                x: (Double(column) + 0.3) / Double(gridColumns), y: (Double(row) + 0.3) / Double(gridRows),
+                width: (Double(width) - 0.6) / Double(gridColumns), height: (Double(height) - 0.6) / Double(gridRows)
+            ))
+            // Within a band any two blocks are close enough to join with
+            // the third hidden: their gaps and the middle block together
+            // stay under the canvas's 162 units.
+            row += height + (laidOut && kind != "random" ? random.within(1...5) : random.within(1...24))
+        }
+        regions = regions.filter { $0.maxY < 1 }
+        if kind == "random" {
+            let themes = LampPresentationTheme.builtIn + [LampPresentationTheme(
+                id: "chromatic", backgroundColor: RGB(random.hue()[...]).hex, foregroundColor: RGB(random.hue()[...]).hex,
+                accentColor: RGB(random.hue()[...]).hex
+            )]
+            var pixels: [Int: [RGB]] = [:]
+            for region in regions {
+                let hues = (0..<random.within(1...3)).map { _ in RGB(random.hue()[...]) }
+                for index in touched(by: region) {
+                    pixels[index] = random.chance(0.5) ? Array(repeating: hues[random.below(hues.count)], count: 9)
+                        : (0..<9).map { _ in hues[random.below(hues.count)] }
+                }
+            }
+            return Scene(
+                name: name, theme: themes[random.below(themes.count)], regions: regions, laidOut: laidOut,
+                pixels: pixels, ground: RGB(random.hue()[...]), built: nil
+            )
+        }
+        let ink = random.chance(0.5) ? RGB(0, 0, 0) : RGB(Double(random.below(40)) / 255, Double(random.below(40)) / 255, Double(random.below(40)) / 255)
+        var scrim = RGB(random.hue()[...])
+        for _ in 0..<60 where !(target...6).contains(Truth.contrast(ink, scrim)) { scrim = RGB(random.hue()[...]) }
+        func reads(_ hue: RGB, _ opacity: Double) -> Bool {
+            Truth.contrast(ink, Truth.laid(hue, under: [Layer(color: scrim, opacity: opacity)])) >= target
+        }
+        let drawn = { (need: Double) in need > 0 ? min(1, need + LampPresentationBackdrop.coverMargin) : 0 }
+        func need(_ hue: RGB) -> Double {
+            (0...100).map { Double($0) / 100 }.first { reads(hue, $0) && reads(hue, drawn($0)) } ?? 1
+        }
+        // The scrim darkened by steps: the first that fails bare needs
+        // least, and each further step more.
+        let darker = stride(from: 0.98, to: 0.2, by: -0.02).map { RGB(scrim.r * $0, scrim.g * $0, scrim.b * $0) }
+        let first = darker.firstIndex { !reads($0, 0) } ?? 0
+        let needy = darker[first..<min(first + 12, darker.count)].map { (hue: $0, need: need($0)) }.filter { $0.need < 1 }
+        // A hue reading bare that falls short where a needy block's cover
+        // lands: for a partial band at a shallow block's, and not at a
+        // deeper one's own need or cover, so only a band shown in part
+        // draws it.
+        var hues: [RGB] = []
+        for _ in 0..<200 where hues.isEmpty {
+            let valley = RGB(random.hue()[...])
+            guard reads(valley, 0) else { continue }
+            let order = needy.shuffled(using: &random)
+            if kind == "a partial band" {
+                for shallow in order where !reads(valley, drawn(shallow.need)) {
+                    if let deep = order.first(where: { $0.need > shallow.need && reads(valley, $0.need) && reads(valley, drawn($0.need)) }) {
+                        hues = [deep.hue, shallow.hue, valley]
+                        break
+                    }
+                }
+            } else if let deep = order.first(where: { !reads(valley, drawn($0.need)) }) {
+                hues = [deep.hue, valley] + (order.first.map { [$0.hue] } ?? [])
+            }
+        }
+        let fits = !hues.isEmpty
+        if !fits { hues = needy.prefix(regions.count).map(\.hue) }
+        let order = regions.indices.shuffled(using: &random)
+        var pixels: [Int: [RGB]] = [:]
+        for (position, block) in order.enumerated() where position < hues.count {
+            for index in touched(by: regions[block]) { pixels[index] = Array(repeating: hues[position], count: 9) }
+        }
+        let theme = LampPresentationTheme(
+            id: "valley", backgroundColor: scrim.hex, foregroundColor: ink.hex, accentColor: RGB(random.hue()[...]).hex
+        )
+        return Scene(
+            name: name, theme: theme, regions: regions, laidOut: laidOut, pixels: pixels, ground: scrim,
+            built: fits && regions.count >= (kind == "a partial band" ? 3 : 2) ? kind : nil
+        )
+    }
+
+    static let treatmentCases = 20
+
+    /// Random scenes, most built so a neighbour's cover lands in a block's
+    /// valley: wherever the cover drawn stops short of whole, at every
+    /// subset a reveal shows, the words read by their pixels; the
+    /// treatment's numbers are no better than the pixels'; and an accent
+    /// kept reads at what is drawn.
+    @Test(arguments: seeds)
+    func everyCoverDrawnShortOfWholeReadsByThePixels(seed: UInt64) {
+        var census = TreatmentCensus()
+        var failures: [String] = []
+        for index in 0..<Self.treatmentCases {
+            var random = Seeded(seed: seed, case: index)
+            let scene = Self.scene(&random, name: "seed \(seed) scene \(index)")
+            failures += Self.treatmentFailures(scene, census: &census)
+        }
+        for failure in failures.prefix(3) { Issue.record(Comment(rawValue: failure)) }
+        #expect(failures.isEmpty, "\(failures.count) failures over \(Self.treatmentCases) scenes")
+        #expect(["a frame's cover", "a band", "a partial band"].allSatisfy { census.reached[$0, default: 0] > 0 } && census.partial > 0,
+                "\(census)")
+    }
+
+    /// Codex's picture on the treatment's grid: black words on red, the top
+    /// half `#1674F9`, which reads 4.90:1 bare and 3.25:1 under 30% red,
+    /// the bottom half `#E3054C`, which needs a little red. Laid out, the
+    /// top block shared the bottom's band (round 7 on item 8); as a frame,
+    /// its one cover (round 5). Codex's bottom cells also held `#80A51B`,
+    /// whose corners with the red now ask nearly a whole cover, which the
+    /// blue reads under.
+    @Test(arguments: [true, false])
+    func codexsPictureReadsUnderTheCoverDrawn(laidOut: Bool) {
+        let blue = RGB("#1674F9"), red = RGB("#E3054C")
+        var pixels: [Int: [RGB]] = [:]
+        for index in 0..<(Self.gridColumns * Self.gridRows) {
+            pixels[index] = index / Self.gridColumns < Self.gridRows / 2
+                ? Array(repeating: blue, count: 9) : Array(repeating: red, count: 9)
+        }
+        let scene = Scene(
+            name: "Codex's picture", theme: LampPresentationTheme(
+                id: "red", backgroundColor: "#FF0000", foregroundColor: "#000000", accentColor: "#000000"
+            ),
+            regions: [CGRect(x: 0.11, y: 0.255, width: 0.07, height: 0.14), CGRect(x: 0.11, y: 0.505, width: 0.07, height: 0.19)],
+            laidOut: laidOut, pixels: pixels, ground: blue, built: nil
+        )
+        var census = TreatmentCensus()
+        let failures = Self.treatmentFailures(scene, census: &census)
         #expect(failures.isEmpty, "\(failures)")
     }
 }
