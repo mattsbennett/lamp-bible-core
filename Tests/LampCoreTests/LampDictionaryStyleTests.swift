@@ -58,6 +58,42 @@ struct LampDictionaryStyleTests {
         #expect(try await sense(#"{"shortDefinition": "love", "definition": {"text": "love, goodwill"}}"#).styles.isEmpty)
     }
 
+    /// A style's own words find it though its offsets fall in space the
+    /// field trims. Found by Codex.
+    @Test func aStylesWordsFindItThoughItsOffsetsAreInTrimmedSpace() async throws {
+        let entry = try await sense(#"""
+            {"definition": {"text": "   love", "annotations": [
+              {"type": "emphasis", "start": 0, "end": 2, "text": "love", "data": {"style": "italic"}}]}}
+            """#)
+        let definition = try #require(entry.definition)
+        #expect(entry.styles.map { words(definition, $0) } == ["love"])
+    }
+
+    /// A style counted in graphemes, far from its place in scalars, is
+    /// still found by its words, however far: a sense has few styles.
+    /// Found by Codex.
+    @Test func aStyleFarFromItsOffsetsIsStillFoundByItsWords() async throws {
+        let text = String(repeating: "כָּפַר ", count: 100) + "love"
+        let entry = try await sense(#"""
+            {"definition": {"text": "\#(text)", "annotations": [
+              {"type": "emphasis", "start": 400, "end": 404, "text": "love", "data": {"style": "italic"}}]}}
+            """#)
+        let definition = try #require(entry.definition)
+        #expect(entry.styles.map { words(definition, $0) } == ["love"])
+    }
+
+    /// Offsets counted in graphemes are not trusted to cut a style's words:
+    /// " yo" names the second "yo", whatever space it seems to start in.
+    /// Found by Codex.
+    @Test func offsetsInGraphemesDoNotCutAStylesWords() async throws {
+        let entry = try await sense(#"""
+            {"definition": {"text": "\r\n\r\n\r\nyo yo", "annotations": [
+              {"type": "emphasis", "start": 5, "end": 8, "text": " yo", "data": {"style": "italic"}}]}}
+            """#)
+        let definition = try #require(entry.definition)
+        #expect(entry.styles.map { words(definition, $0) } == [" yo"])
+    }
+
     private func words(_ text: String, _ style: LampDictionaryStyle) -> String {
         let scalars = Array(text.unicodeScalars)
         var view = String.UnicodeScalarView()

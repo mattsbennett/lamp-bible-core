@@ -799,14 +799,33 @@ public struct LampDictionarySenseRow: Equatable, Sendable {
 /// derivation such as "from G25". The label is preserved separately because many
 /// lexicons include the related lemma alongside the key.
 public struct LampDictionaryLink: Identifiable, Equatable, Sendable {
-    public var id: String { "\(key):\(text ?? "")" }
+    /// Two annotations opening one entry with the same words are two links
+    /// where each has its own place, so a reader puts each on its own words.
+    /// The key and the words are each written after their length, so no
+    /// key or label can pass for another link's, or for a place. Found by
+    /// Codex.
+    public var id: String {
+        let words = text.map { "\($0.utf8.count):\($0)" } ?? "-"
+        // Its field even unplaced, so each field keeps its own. Found by Codex.
+        let place = "@\(field?.rawValue ?? "")" + (range.map { ":\($0.lowerBound)-\($0.upperBound)" } ?? "")
+        return "\(key.utf8.count):\(key)\(words)\(place)"
+    }
 
     public let text: String?
     public let key: String
+    /// The lexicon field the link's annotation is in, as a scripture link's.
+    public let field: LampDictionaryStyle.Field?
+    /// Where the link's words are in that field's shown text, in Unicode
+    /// scalars, as a scripture link's; nil where they cannot be placed.
+    public let range: Range<Int>?
 
-    public init(text: String? = nil, key: String) {
+    public init(
+        text: String? = nil, key: String, field: LampDictionaryStyle.Field? = nil, range: Range<Int>? = nil
+    ) {
         self.text = text
         self.key = key
+        self.field = field
+        self.range = range
     }
 
     public var displayDescription: String { text ?? key }
@@ -1085,16 +1104,51 @@ final class KeptValue<Value: Sendable>: @unchecked Sendable, Equatable {
 }
 
 public struct LampScriptureLink: Identifiable, Equatable, Sendable {
-    public var id: String { "\(startReference):\(endReference ?? startReference):\(text ?? "")" }
+    /// The passage, the annotation it came from and its words: two
+    /// annotations printing the same citation are two links. The number
+    /// comes before the words, which are free text, so an annotated link's
+    /// id is never an unannotated one's. Found by Codex.
+    public var id: String {
+        guard let annotation else { return passageID }
+        return "\(startReference):\(endReference ?? startReference)#\(annotation):\(text ?? "")"
+    }
+
+    /// The passage and its words alone, the same for every annotation that
+    /// prints them: what a list of passages shows each of once.
+    public var passageID: String { "\(startReference):\(endReference ?? startReference):\(text ?? "")" }
 
     public let text: String?
     public let startReference: Int
     public let endReference: Int?
+    /// Which annotation of its text the link came from, where it came from
+    /// one: the same for every passage of one annotation's list (a
+    /// lexicon's "7:21, 28"), and different for each annotation, so a
+    /// reader places each annotation once even where two print the same
+    /// words. Nil for a passage no annotation gives, such as a sense's
+    /// `references`, and for a commentary's links.
+    public let annotation: Int?
+    /// The field of a lexicon's sense whose text holds the annotation, so a
+    /// reader drawing one field places only that field's links: the same
+    /// words in two fields can cite two passages. Found by Codex. Nil where
+    /// no field's text holds it.
+    public let field: LampDictionaryStyle.Field?
+    /// Where the annotation is in `field`'s text as the sense gives it,
+    /// counted in Unicode scalars, as a style's offsets are: so a reader
+    /// links the very words the annotation marks, where the same words are
+    /// printed more than once and not every time as a link. Found by Codex.
+    /// Nil where it cannot be placed there.
+    public let range: Range<Int>?
 
-    public init(text: String? = nil, startReference: Int, endReference: Int? = nil) {
+    public init(
+        text: String? = nil, startReference: Int, endReference: Int? = nil,
+        annotation: Int? = nil, field: LampDictionaryStyle.Field? = nil, range: Range<Int>? = nil
+    ) {
         self.text = text
         self.startReference = startReference
         self.endReference = endReference
+        self.annotation = annotation
+        self.field = field
+        self.range = range
     }
 
     public var displayDescription: String {

@@ -72,36 +72,34 @@ struct LampBareLinksTests {
         #expect(found("😀https://example.com") == ["https://example.com"])
     }
 
-    /// The seconds of this thread's own work `body` takes: not the time it
-    /// waits while other work has the machine, which a wall clock counts and
-    /// a loaded machine stretched past the bound.
-    private func workSeconds(_ body: () -> Void) -> Double {
-        var start = timespec()
-        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &start)
-        body()
-        var end = timespec()
-        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &end)
-        return Double(end.tv_sec - start.tv_sec) + Double(end.tv_nsec - start.tv_nsec) / 1e9
-    }
-
-    /// Read in time linear in the text: a reading that went back over a
-    /// run for each of its characters would take minutes here, not the
-    /// quarter of a second it does.
-    @Test("a long run with no address in it is read quickly")
-    func longRunsAreQuick() {
+    /// Read a few times over, in work linear in the text: a reading that
+    /// went back over a run for each of its characters would read it
+    /// thousands of times over here. Counted, not timed: a clock read in a
+    /// full run, even the thread's own, measured the run's load as well (it
+    /// failed once so, 2026-12-03). The count covers the reader's own
+    /// searches, counted where they search; copies of a word, Foundation's
+    /// URL parsing and the email pattern are counted at the length they are
+    /// given, taken as linear in it.
+    @Test("a long run with no address in it is read a few times over")
+    func longRunsAreReadAFewTimesOver() {
         let run = String(repeating: "a.b-c_d+", count: 10_000) + " " + String(repeating: ")", count: 20_000)
             + " " + String(repeating: ";", count: 20_000) + " " + String(repeating: "(", count: 40_000)
-        var found: [LampBareLinks.Address] = []
-        let reading = workSeconds {
-            found = LampBareLinks.addresses(in: run + " https://example.com" + String(repeating: ")", count: 20_000))
-        }
+        let text = run + " https://example.com" + String(repeating: ")", count: 20_000)
+        var read = 0
+        let found = LampBareLinks.addresses(in: text, reading: { read += $0 })
         #expect(found.count == 1)
-        #expect(reading < 1)
+        // About six and a third times the text, held to eight: each place
+        // is tried against the three ways an address may begin, each word
+        // is looked at whole a few times, and the address again in parts.
+        let length = (text as NSString).length
+        #expect(read <= 8 * length, "\(read) places read of \(length)")
         let words = String(repeating: "plain words here and there ", count: 3_000)
-        var none: [LampBareLinks.Address] = [.init(range: NSRange(), url: URL(string: "https://example.com")!)]
-        let wordsReading = workSeconds { none = LampBareLinks.addresses(in: words) }
+        var wordsRead = 0
+        let none = LampBareLinks.addresses(in: words, reading: { wordsRead += $0 })
+        // About three times.
         #expect(none.isEmpty)
-        #expect(wordsReading < 1)
+        let wordsLength = (words as NSString).length
+        #expect(wordsRead <= 8 * wordsLength, "\(wordsRead) places read of \(wordsLength)")
     }
 
     @Test("a name with a dot that isn't an address is words")

@@ -163,7 +163,8 @@ over the grey they were judged on, in both copies.
   the apron can blend in; no one reads a slide's words at that size. At its
   own size the apron is cautious: a line two pixels past a cell that never
   reaches the cell's words still counts against them. Matching the bounds
-  to the drawing's own scale is left with the judge's property test.
+  to the drawing's own scale is left open; the judge's property test
+  holds the limit as a known issue (`LampBackdropPixelTruthTests`).
 
 ## Rejected
 

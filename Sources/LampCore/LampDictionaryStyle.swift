@@ -64,55 +64,117 @@ enum LampDictionaryStyles {
         shown: String
     ) -> [LampDictionaryStyle] {
         let shownScalars = Array(shown.unicodeScalars)
-        var segments: [(object: [String: Any], offset: Int)] = []
-        if let object = value as? [String: Any] {
-            segments = [(object, 0)]
-        } else if let values = value as? [Any] {
-            var offset = 0
-            for element in values {
-                guard let text = LampModuleText.plainText(from: element) else { continue }
-                if let object = element as? [String: Any] { segments.append((object, offset)) }
-                offset += text.unicodeScalars.count + 2
+        return segments(of: value).flatMap { segment -> [LampDictionaryStyle] in
+            guard let paragraph = Paragraph(segment.object, at: segment.offset) else { return [] }
+            return (segment.object["annotations"] as? [Any] ?? []).compactMap { value in
+                guard let annotation = value as? [String: Any], let kind = kind(of: annotation),
+                      // A style looks as far as it ever did: a sense has few
+                      // of them, and one counted in graphemes can be far off.
+                      // Found by Codex.
+                      let range = shownRange(of: annotation, in: paragraph, shown: shownScalars, reach: .max)
+                else { return nil }
+                return LampDictionaryStyle(field: field, kind: kind, start: range.lowerBound, end: range.upperBound)
             }
-        }
-        return segments.flatMap { segment in
-            placed(in: segment.object, at: segment.offset, field: field, shown: shownScalars)
         }
     }
 
-    private static func placed(
-        in object: [String: Any],
-        at offset: Int,
-        field: LampDictionaryStyle.Field,
-        shown: [Unicode.Scalar]
-    ) -> [LampDictionaryStyle] {
-        guard let raw = object["text"] as? String,
-              let annotations = object["annotations"] as? [Any] else { return [] }
-        // What the shown text dropped from the front of this one.
-        let trimmed = raw.unicodeScalars.prefix {
-            CharacterSet.whitespacesAndNewlines.contains($0)
-        }.count
-        let rawScalars = Array(raw.unicodeScalars)
-        return annotations.compactMap { value -> LampDictionaryStyle? in
-            guard let annotation = value as? [String: Any],
-                  let kind = kind(of: annotation),
-                  let start = (annotation["start"] as? NSNumber)?.intValue,
-                  let end = (annotation["end"] as? NSNumber)?.intValue,
-                  // Offsets past the text are no place in it, and one near
-                  // Int.max overflowed the placing below. Found by Codex.
-                  start >= 0, end > start, end <= rawScalars.count else { return nil }
-            // The module's own words for the stretch, which a count in
-            // another unit — graphemes, UTF-16 — would miss on pointed
-            // Hebrew. Without them, the offsets are all there is to go on.
-            let expected: [Unicode.Scalar] = (annotation["text"] as? String).map { Array($0.unicodeScalars) }
-                ?? Array(rawScalars[start..<end])
-            guard !expected.isEmpty else { return nil }
-            let at = offset + start - trimmed
-            if let range = match(expected, in: shown, near: at) {
-                return LampDictionaryStyle(field: field, kind: kind, start: range.lowerBound, end: range.upperBound)
-            }
-            return nil
+    /// Each annotated text of a field's value, with its distance into what
+    /// is shown: one annotated text at none, or each of a list's, at any
+    /// depth, a list shown joined by a blank line, as `LampModuleText`
+    /// shows it. A list within a list was not read. Found by Codex.
+    static func segments(of value: Any, from base: Int = 0) -> [(object: [String: Any], offset: Int)] {
+        if let object = value as? [String: Any] { return [(object, base)] }
+        guard let values = value as? [Any] else { return [] }
+        var segments: [(object: [String: Any], offset: Int)] = []
+        var offset = base
+        for element in values {
+            guard let text = LampModuleText.plainText(from: element) else { continue }
+            segments += self.segments(of: element, from: offset)
+            offset += text.unicodeScalars.count + 2
         }
+        return segments
+    }
+
+    /// One annotated text of a field, read once however many annotations
+    /// it holds: its scalars, the stretch of them the field shows (its
+    /// space trimmed at both ends), and its distance into the field. Read
+    /// per annotation, a long definition's scalars were read once for each
+    /// of its hundreds of links. Found by Codex.
+    struct Paragraph {
+        let raw: [Unicode.Scalar]
+        let visible: Range<Int>
+        let offset: Int
+
+        init?(_ object: [String: Any], at offset: Int) {
+            guard let text = object["text"] as? String else { return nil }
+            raw = Array(text.unicodeScalars)
+            let leading = raw.prefix(while: Self.isSpace).count
+            let trailing = raw[leading...].reversed().prefix(while: Self.isSpace).count
+            visible = leading..<(raw.count - trailing)
+            self.offset = offset
+        }
+
+        static func isSpace(_ scalar: Unicode.Scalar) -> Bool {
+            CharacterSet.whitespacesAndNewlines.contains(scalar)
+        }
+    }
+
+    /// Where an annotation of `paragraph` falls in what its field shows,
+    /// counted in Unicode scalars: how a style and a link are both placed.
+    static func shownRange(
+        of annotation: [String: Any], in paragraph: Paragraph, shown: [Unicode.Scalar], reach: Int = linkReach
+    ) -> Range<Int>? {
+        var looks = 0
+        return shownRange(of: annotation, in: paragraph, shown: shown, reach: reach, looks: &looks)
+    }
+
+    /// The same, adding to `looks` each place the words were looked for, so
+    /// a test counts the search rather than timing it.
+    static func shownRange(
+        of annotation: [String: Any], in paragraph: Paragraph, shown: [Unicode.Scalar], reach: Int = linkReach,
+        looks: inout Int
+    ) -> Range<Int>? {
+        // Read as a link's words are cut, a number written as a string
+        // included. Found by Codex.
+        guard let start = LampModuleText.integerValue(annotation["start"]),
+              let end = LampModuleText.integerValue(annotation["end"]),
+              // Offsets past the text are no place in it, and one near
+              // Int.max overflowed the placing below. Found by Codex.
+              start >= 0, end > start, end <= paragraph.raw.count else { return nil }
+        // Only the stretch the field shows: a span over space it trims was
+        // matched with that space, and found at a later occurrence. Found
+        // by Codex.
+        let visible = paragraph.visible
+        let low = max(start, visible.lowerBound), high = min(end, visible.upperBound)
+        // The module's own words for the stretch, which a count in another
+        // unit — graphemes, UTF-16 — would miss on pointed Hebrew, cut as
+        // the span is where they are the space it lost; words that are not
+        // that space outrank the offsets, even offsets wholly in that space.
+        // Found by Codex. Without them, the offsets are all there is to go on.
+        let expected: [Unicode.Scalar]
+        // Read as the link shows it, a number included. Found by Codex.
+        if var given = LampModuleText.stringValue(annotation["text"]).map({ Array($0.unicodeScalars) }) {
+            let front = max(0, low - start), back = max(0, end - high)
+            // Only where the text itself confirms the offsets count scalars:
+            // counted in graphemes, they name other words, and the space
+            // they cut is not the trimmed space. Found by Codex.
+            if low < high, given.count > front + back, paragraph.raw[start..<end].elementsEqual(given),
+               given.prefix(front).allSatisfy(Paragraph.isSpace), given.suffix(back).allSatisfy(Paragraph.isSpace) {
+                given = Array(given[front..<(given.count - back)])
+            }
+            // Space the field trimmed is no place in it, wherever else a
+            // space is. Found by Codex.
+            guard !given.isEmpty, low < high || !given.allSatisfy(Paragraph.isSpace) else { return nil }
+            expected = given
+        } else {
+            guard low < high else { return nil }
+            expected = Array(paragraph.raw[low..<high])
+        }
+        // Found only in its own paragraph: words found in another were never
+        // the ones annotated. Found by Codex.
+        let own = min(paragraph.offset, shown.count)..<min(paragraph.offset + visible.count, shown.count)
+        let near = paragraph.offset + min(max(low, visible.lowerBound), visible.upperBound) - visible.lowerBound
+        return match(expected, in: shown, within: own, near: near, reach: reach, looks: &looks)
     }
 
     private static func kind(of annotation: [String: Any]) -> LampDictionaryStyle.Kind? {
@@ -130,24 +192,39 @@ enum LampDictionaryStyles {
         }
     }
 
-    /// Where `expected` is in `shown`: at `position` if it is there, else the
-    /// occurrence nearest it. Nearest, not first, because a gloss word such as
-    /// "cover" can recur, and the offset still says roughly where it was meant.
+    /// How far from its offsets a link's label is looked for: a definition
+    /// can hold hundreds of links, each looked for in turn.
+    static let linkReach = 256
+
+    /// Where `expected` is in `shown`, within `bounds`: at `position` if it
+    /// is there, else the occurrence nearest it. Nearest, not first, because
+    /// a gloss word such as "cover" can recur, and the offset still says
+    /// roughly where it was meant.
     private static func match(
         _ expected: [Unicode.Scalar],
         in shown: [Unicode.Scalar],
-        near position: Int
+        within bounds: Range<Int>,
+        near position: Int,
+        reach limit: Int,
+        looks: inout Int
     ) -> Range<Int>? {
         let length = expected.count
-        guard length <= shown.count else { return nil }
+        guard length <= bounds.count else { return nil }
         func holds(_ start: Int) -> Bool {
-            start >= 0 && start + length <= shown.count && Array(shown[start..<start + length]) == expected
+            looks += 1
+            return start >= bounds.lowerBound && start + length <= bounds.upperBound
+                && shown[start] == expected[0] && shown[start..<start + length].elementsEqual(expected)
         }
-        if holds(position) { return position..<position + length }
-        var best: Int?
-        for start in 0...(shown.count - length) where holds(start) {
-            if best.map({ abs(start - position) < abs($0 - position) }) ?? true { best = start }
+        // Outward from `position`, the earlier of two as near, stopping at
+        // the first, and no further than `reach`: a scan of the whole
+        // paragraph for each shifted offset, or each label not in it, read a
+        // long definition's hundreds of links slowly. Found by Codex. Words
+        // further off than that are left unplaced.
+        let reach = min(max(position - bounds.lowerBound, bounds.upperBound - position), limit)
+        for distance in 0...max(reach, 0) {
+            if holds(position - distance) { return (position - distance)..<(position - distance + length) }
+            if holds(position + distance) { return (position + distance)..<(position + distance + length) }
         }
-        return best.map { $0..<$0 + length }
+        return nil
     }
 }

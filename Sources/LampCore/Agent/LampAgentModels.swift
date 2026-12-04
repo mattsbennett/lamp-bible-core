@@ -276,7 +276,10 @@ public struct LampAgentDictionarySense: Codable, Equatable, Sendable {
         definition = sense.definition
         derivation = sense.derivation
         usage = sense.usage
-        relatedEntries = sense.dictionaryLinks.map(\.key)
+        // Each entry once, though a sense links it from several places.
+        // Found by Codex.
+        var seen = Set<String>()
+        relatedEntries = sense.dictionaryLinks.map(\.key).filter { seen.insert($0).inserted }
         let hebrew = sense.septuagintHebrew.map(LampAgentSeptuagintHebrew.init)
         septuagintHebrew = hebrew.isEmpty ? nil : hebrew
         senses = sense.children.isEmpty ? nil : sense.children.map(LampAgentDictionarySense.init)

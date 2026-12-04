@@ -1,5 +1,5 @@
 import Foundation
-import LampCore
+@testable import LampCore
 import LampModuleKit
 import Testing
 
@@ -96,7 +96,9 @@ struct LampDictionaryAnnotationOffsetTests {
             try await library.searchDictionaries(query: "beginning").first?.senses.first
         )
         #expect(sense.scriptureLinks.map(\.text) == ["Gen 1:1"])
-        #expect(sense.dictionaryLinks == [LampDictionaryLink(text: hebrew, key: "H7225")])
+        #expect(sense.dictionaryLinks == [
+            LampDictionaryLink(text: hebrew, key: "H7225", field: .definition, range: 0..<hebrewScalars)
+        ])
     }
 
     @Test func anAnnotationKeepsItsOwnTextAndOutOfRangeOffsetsYieldNone() async throws {
@@ -174,6 +176,60 @@ struct LampDictionaryAnnotationOffsetTests {
             String(String.UnicodeScalarView(scalars[($0 * 40)..<($0 * 40 + 4)]))
         }.sorted()
         #expect(sense.scriptureLinks.compactMap(\.text).sorted() == expected)
+        // Each placed in the text too, inside the time allowed.
+        #expect(sense.scriptureLinks.allSatisfy { $0.range != nil })
         #expect(elapsed < 0.5, "resolving 750 annotations took \(elapsed)s")
+    }
+
+    /// Found by Codex on the fifth and sixth rounds: a label a little off
+    /// its offsets is found by looking outward from them, and a label not
+    /// there at all is looked for near them only, not through the whole
+    /// definition for each of hundreds of links. The looks are counted,
+    /// not timed, so a busy machine cannot fail it (record 0150).
+    @Test func aLabelIsLookedForNearItsOffsetsOnly() async throws {
+        let sentence = "אוֹר light as diffused in nature, the light of day, from רֵאשִׁית onward;"
+        let body = Array(repeating: sentence, count: 450).joined(separator: " ")
+        let scalars = Array(body.unicodeScalars)
+        let label = { (index: Int) in String(String.UnicodeScalarView(scalars[(index * 40)..<(index * 40 + 4)])) }
+        let paragraph = try #require(LampDictionaryStyles.Paragraph(["text": body], at: 0))
+
+        var shiftedLooks = 0
+        var placed: [Range<Int>?] = []
+        for index in 0..<750 {
+            let annotation: [String: Any] = ["start": index * 40 + 2, "end": index * 40 + 6, "text": label(index)]
+            placed.append(LampDictionaryStyles.shownRange(
+                of: annotation, in: paragraph, shown: scalars, looks: &shiftedLooks
+            ))
+        }
+        #expect(placed == (0..<750).map { Optional($0 * 40..<($0 * 40 + 4)) })
+        // Two before it, two after, and the one found: five at most each.
+        // A search of the whole paragraph made 24 million.
+        #expect(shiftedLooks <= 750 * 5)
+
+        var missingLooks = 0
+        for index in 0..<750 {
+            let annotation: [String: Any] = ["start": index * 40, "end": index * 40 + 4, "text": "zzzz"]
+            #expect(LampDictionaryStyles.shownRange(
+                of: annotation, in: paragraph, shown: scalars, looks: &missingLooks
+            ) == nil)
+        }
+        #expect(missingLooks <= 750 * (2 * LampDictionaryStyles.linkReach + 2))
+
+        // And read so by a lookup, end to end.
+        let annotations = (0..<750).map { index -> String in
+            """
+            {"type": "scripture", "start": \(index * 40 + 2), "end": \(index * 40 + 6), "text": "\(label(index))",
+             "data": {"sv": \(43_001_001 + index)}}
+            """
+        }.joined(separator: ",")
+        let (library, root) = try await install(entries: """
+        [{
+          "key": "G3", "lemma": "gamma", "transliteration": "g",
+          "senses": [{"shortDefinition": "third", "definition": [{"text": "\(body)", "annotations": [\(annotations)]}]}]
+        }]
+        """)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sense = try #require(try await library.searchDictionaries(query: "gamma").first?.senses.first)
+        #expect(sense.scriptureLinks.sorted { $0.startReference < $1.startReference }.map(\.range) == placed)
     }
 }

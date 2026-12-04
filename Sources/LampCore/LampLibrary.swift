@@ -7683,15 +7683,20 @@ public actor LampLibrary {
     /// not occur verbatim in the prose.
     private static func dictionaryScriptureLinks(from sense: [String: Any]) -> [LampScriptureLink] {
         var links: [LampScriptureLink] = []
-        Self.collectScriptureLinks(from: sense, readingLists: true, into: &links)
+        walkLinks(of: sense) { value, field, placing in
+            Self.collectScriptureLinks(from: value, lexicon: true, field: field, placing: placing, into: &links)
+        }
 
         if let references = sense["references"] as? [Any] {
             for value in references {
                 guard let reference = value as? [String: Any],
                       let startReference = LampModuleText.integerValue(reference["sv"]) else { continue }
                 let endReference = LampModuleText.integerValue(reference["ev"])
+                // The same passage however its end is written: a verse's own
+                // end given, or none. Found by Codex.
                 guard !links.contains(where: {
-                    $0.startReference == startReference && $0.endReference == endReference
+                    $0.startReference == startReference
+                        && ($0.endReference ?? $0.startReference) == (endReference ?? startReference)
                 }) else { continue }
                 links.append(LampScriptureLink(
                     text: LampModuleText.stringValue(reference["label"] ?? reference["text"]),
@@ -7710,18 +7715,77 @@ public actor LampLibrary {
     /// complete sense also supports links embedded in definitions and usage notes.
     private static func dictionaryEntryLinks(from sense: [String: Any]) -> [LampDictionaryLink] {
         var links: [LampDictionaryLink] = []
-        Self.collectDictionaryEntryLinks(from: sense, into: &links)
+        walkLinks(of: sense) { value, field, placing in
+            Self.collectDictionaryEntryLinks(from: value, field: field, placing: placing, into: &links)
+        }
         var seen = Set<String>()
         return links.filter { seen.insert($0.id).inserted }
     }
 
+    /// Hands each part of a lexicon sense to `collect`, a scripture link's
+    /// or an entry link's, with the field it is in and where in that field's
+    /// shown text, so both are placed alike. Each text field is read as it
+    /// is shown, under the spelling its text is read from; a spelling not
+    /// shown is not read, so no link points into words no one sees. Found by
+    /// Codex. Then any other key, as before, placed nowhere.
+    private static func walkLinks(
+        of sense: [String: Any],
+        _ collect: (Any, LampDictionaryStyle.Field?, (shown: [Unicode.Scalar], offset: Int)?) -> Void
+    ) {
+        var fieldKeys: Set<String> = []
+        // A legacy sense may carry annotations beside its fields, read with
+        // its text as the old walk read them, with no field or place. Found
+        // by Codex.
+        if sense["annotations"] != nil {
+            collect(sense.filter { $0.key == "annotations" || $0.key == "text" }, nil, nil)
+            fieldKeys.formUnion(["annotations", "text"])
+        }
+        for (field, keys) in LampDictionaryStyles.fieldKeys {
+            fieldKeys.formUnion(keys)
+            guard let value = LampDictionaryStyles.field(keys, in: sense) else { continue }
+            // A field that shows nothing still gives its links, placed
+            // nowhere. Found by Codex.
+            guard let shown = LampModuleText.plainText(from: value).map({ Array($0.unicodeScalars) }) else {
+                collect(value, field, nil)
+                continue
+            }
+            // Each annotated text at its distance into what is shown, a list
+            // at any depth joined by a blank line as `LampModuleText` shows
+            // it; anything else the field holds gives its links placed
+            // nowhere, as does a blank paragraph. Found by Codex. That
+            // includes a legacy wrapper, an annotated text under `content`
+            // or the like: placement covers the shapes the lexicon schema
+            // writes, and a reader finds an unplaced link by its words, as
+            // it did before there were places.
+            func walk(_ value: Any, at offset: Int) {
+                if let values = value as? [Any] {
+                    var offset = offset
+                    for element in values {
+                        walk(element, at: offset)
+                        if let text = LampModuleText.plainText(from: element) { offset += text.unicodeScalars.count + 2 }
+                    }
+                } else if value is [String: Any] {
+                    collect(value, field, (shown, offset))
+                }
+            }
+            walk(value, at: 0)
+        }
+        for key in sense.keys.sorted() where !fieldKeys.contains(key) {
+            collect(sense[key]!, nil, nil)
+        }
+    }
+
+    /// An entry link is told its field and its place as a scripture link
+    /// is, so a reader need not look for its words. Asked for by the Mac.
     private static func collectDictionaryEntryLinks(
         from value: Any,
+        field: LampDictionaryStyle.Field? = nil,
+        placing: (shown: [Unicode.Scalar], offset: Int)? = nil,
         into links: inout [LampDictionaryLink]
     ) {
         if let values = value as? [Any] {
             for value in values {
-                Self.collectDictionaryEntryLinks(from: value, into: &links)
+                Self.collectDictionaryEntryLinks(from: value, field: field, into: &links)
             }
             return
         }
@@ -7729,6 +7793,7 @@ public actor LampLibrary {
 
         let parentText = LampModuleText.stringValue(object["text"])
         var parentOffsets: ScalarOffsets?
+        let paragraph = placing.flatMap { LampDictionaryStyles.Paragraph(object, at: $0.offset) }
         if let annotations = object["annotations"] as? [Any] {
             for annotationValue in annotations {
                 guard let annotation = annotationValue as? [String: Any] else { continue }
@@ -7754,15 +7819,16 @@ public actor LampLibrary {
                     parentOffsets = offsets
                     text = offsets.substring(from: start, to: end)
                 }
-                links.append(LampDictionaryLink(
-                    text: text,
-                    key: key
-                ))
+                let range = paragraph.flatMap { paragraph in
+                    placing.flatMap { LampDictionaryStyles.shownRange(of: annotation, in: paragraph, shown: $0.shown) }
+                }
+                links.append(LampDictionaryLink(text: text, key: key, field: field, range: range))
             }
         }
 
-        for (key, nestedValue) in object where key != "annotations" {
-            Self.collectDictionaryEntryLinks(from: nestedValue, into: &links)
+        // In key order, so the links come the same way at every reading.
+        for key in object.keys.sorted() where key != "annotations" {
+            Self.collectDictionaryEntryLinks(from: object[key]!, field: field, into: &links)
         }
     }
 
@@ -7948,17 +8014,24 @@ public actor LampLibrary {
         var links: [LampScriptureLink] = []
         Self.collectScriptureLinks(from: value, into: &links)
         var seen: Set<String> = []
-        return links.filter { seen.insert($0.id).inserted }
+        return links.filter { seen.insert($0.passageID).inserted }
     }
 
-    /// `readingLists`: a lexicon's annotations, whose schema gives a list of
-    /// passages as `data.refs`, read with it; a commentary's as before.
+    /// `lexicon`: a lexicon sense's annotations, whose schema gives a list of
+    /// passages as `data.refs`, read with it, each link told its annotation,
+    /// the field it is in, and where in that field's shown text, which
+    /// `placing` gives with this annotated text's distance into it. A
+    /// commentary's are read as before, with none of these: its units join
+    /// several texts' links, so a number would mean nothing across them.
+    /// Found by Codex.
     private static func collectScriptureLinks(
-        from value: Any, readingLists: Bool = false, into links: inout [LampScriptureLink]
+        from value: Any, lexicon: Bool = false, field: LampDictionaryStyle.Field? = nil,
+        placing: (shown: [Unicode.Scalar], offset: Int)? = nil,
+        into links: inout [LampScriptureLink]
     ) {
         if let values = value as? [Any] {
             for value in values {
-                Self.collectScriptureLinks(from: value, readingLists: readingLists, into: &links)
+                Self.collectScriptureLinks(from: value, lexicon: lexicon, field: field, into: &links)
             }
             return
         }
@@ -7966,6 +8039,8 @@ public actor LampLibrary {
 
         let parentText = LampModuleText.stringValue(object["text"])
         var parentOffsets: ScalarOffsets?
+        // Read once for every annotation it holds.
+        let paragraph = placing.flatMap { LampDictionaryStyles.Paragraph(object, at: $0.offset) }
         if let annotations = object["annotations"] as? [Any] {
             for annotationValue in annotations {
                 guard let annotation = annotationValue as? [String: Any],
@@ -7981,7 +8056,7 @@ public actor LampLibrary {
                 if let start = LampModuleText.integerValue(annotationData?["sv"] ?? annotation["sv"]) {
                     passages.append((start, LampModuleText.integerValue(annotationData?["ev"] ?? annotation["ev"])))
                 }
-                for value in readingLists ? annotationData?["refs"] as? [Any] ?? [] : [] {
+                for value in lexicon ? annotationData?["refs"] as? [Any] ?? [] : [] {
                     guard let reference = value as? [String: Any],
                           let start = LampModuleText.integerValue(reference["sv"]) else { continue }
                     let end = LampModuleText.integerValue(reference["ev"])
@@ -8000,14 +8075,26 @@ public actor LampLibrary {
                     parentOffsets = offsets
                     text = offsets.substring(from: start, to: end)
                 }
+                // One number for the annotation, the next after the last
+                // one given, shared by each passage of its list.
+                let annotationIndex = lexicon ? (links.last { $0.annotation != nil }?.annotation ?? -1) + 1 : nil
+                let range = paragraph.flatMap { paragraph in
+                    placing.flatMap { LampDictionaryStyles.shownRange(of: annotation, in: paragraph, shown: $0.shown) }
+                }
                 for passage in passages {
-                    links.append(LampScriptureLink(text: text, startReference: passage.start, endReference: passage.end))
+                    links.append(LampScriptureLink(
+                        text: text, startReference: passage.start, endReference: passage.end,
+                        annotation: annotationIndex, field: lexicon ? field : nil, range: lexicon ? range : nil
+                    ))
                 }
             }
         }
 
-        for (key, nestedValue) in object where key != "annotations" {
-            Self.collectScriptureLinks(from: nestedValue, readingLists: readingLists, into: &links)
+        // In key order, so the links, and the numbers their annotations
+        // are given, are the same at every reading: a dictionary's own
+        // order changes from one run to the next.
+        for key in object.keys.sorted() where key != "annotations" {
+            Self.collectScriptureLinks(from: object[key]!, lexicon: lexicon, field: field, into: &links)
         }
     }
 
