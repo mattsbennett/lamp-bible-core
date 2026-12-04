@@ -122,7 +122,10 @@ public enum LampDeflate {
     /// The first `count` unpacked bytes, or all of them if the stream holds
     /// fewer, without unpacking the rest. `data` is taken as all there is:
     /// if it ends before `count` bytes and before the stream does, throws
-    /// `invalidData`.
+    /// `invalidData`. From a stream cut short it may give bytes Apple's
+    /// decoder refuses, as Apple's will not decode the last symbol before a
+    /// cut; they are the stream's true bytes, and for a SWORD block, which
+    /// asks for its whole declared size, they are all of them.
     public static func inflatePrefix(_ data: Data, count: Int) throws -> Data {
         guard count > 0 else { return Data() }
         let stream = try Stream(deflating: false)

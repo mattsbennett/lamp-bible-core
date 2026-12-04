@@ -168,10 +168,23 @@ at level 6 they fail on the text, database and mixed inputs, the streamed
 encoder and the digest pin. The core suite is green with the digest pins
 unchanged, and the Mac app builds Debug against it. The off-Apple branch of
 `LampZlib` was also type-checked and run on the Mac from a copy with the
-`#if` flipped, and matched NSData's bytes. Codex took three rounds, all
-fixed: a `z_errmsg` a stock static zlib also defines, a 32-bit trap, and
-twice the same class, packed bytes that depend on how the input is split.
-Found on the way:
+`#if` flipped, and matched NSData's bytes. Codex took four rounds: a
+`z_errmsg` a stock static zlib also defines, a 32-bit trap, and twice the
+same class, packed bytes that depend on how the input is split, all fixed;
+then the prefix read below, kept as it is, and a test fixture that could go
+silently empty, fixed. Found on the way:
+
+- The prefix read, like the start probe, can give bytes where Apple's
+  decoder refuses: Apple's will not decode the last symbol before a cut, so
+  a SWORD block cut just short of its terminator, read at its whole
+  declared size, fails on Apple and passes off it. Kept: zlib gives only
+  bytes it has decoded, so what passes is the block's true text, all of it.
+  Making it fail as Apple's does was tried. It needs a stream end whenever
+  a read is filled from the last of the input, and that refused reads
+  Apple's decoder gives, such as 594 bytes of a 604-byte stream missing its
+  last byte. Matching Apple exactly would mean following zlib's symbol
+  boundaries. The test holds the contract instead: wherever Apple gives
+  bytes, the same; wherever ours does, the true ones.
 
 - zlib's bytes are not independent of how its input arrives, even at
   level 5: a first piece of 65,535 bytes followed by the rest packed a

@@ -94,7 +94,7 @@ struct LampDeflateTests {
     /// both: damaged and truncated input fails, a zlib header is not
     /// skipped, and bytes after the end are ignored.
     @Test func unpacksAndFailsAsAppleDoes() throws {
-        let text = Self.corpus.first { $0.name == "sources" }!.data
+        let text = try Self.sourceText()
         let packed = try (text as NSData).compressed(using: .zlib) as Data
         let short = try (Data("short".utf8) as NSData).compressed(using: .zlib) as Data
         let inputs: [(String, Data)] = [
@@ -122,9 +122,39 @@ struct LampDeflateTests {
         }
     }
 
+    /// Reads up to a block's whole declared size, as SWORD makes, from
+    /// streams cut a few bytes short and whole. Wherever Apple's decoder
+    /// gives bytes, ours gives the same. From a cut stream ours may also
+    /// give bytes where Apple's refuses, since Apple's will not decode the
+    /// last symbol before a cut; they must be the true bytes.
+    @Test func readsAWholeBlockAsAppleDoes() throws {
+        let verse = Data("And God said, Let there be light: and there was light. And God saw the light.".utf8)
+        let run = Data("tail".utf8) + Data(repeating: 0x78, count: 600)
+        for text in [verse, run, try Self.sourceText().prefix(70_000)] {
+            let packed = try (text as NSData).compressed(using: .zlib) as Data
+            for cut in 0...min(8, packed.count - 1) {
+                let input = packed.dropLast(cut)
+                for count in [text.count - 300, text.count - 10, text.count - 1, text.count, text.count + 1] where count > 0 {
+                    let place = "\(text.count) bytes, cut \(cut), \(count) asked"
+                    let apple = Result { try LampZlib.decompressedPrefix(of: input, count: count) }
+                    let ours = Result { try LampDeflate.inflatePrefix(input, count: count) }
+                    if case let .success(bytes) = apple {
+                        #expect(try ours.get() == bytes, "\(place)")
+                    }
+                    if case let .success(bytes) = ours {
+                        #expect(bytes == text.prefix(count), "\(place)")
+                    }
+                    if cut == 0 {
+                        #expect(apple.isSuccess && ours.isSuccess, "\(place)")
+                    }
+                }
+            }
+        }
+    }
+
     /// A bounded read of the start: the same bytes, or a failure on both.
     @Test func readsAPrefixAsAppleDoes() throws {
-        let text = Self.corpus.first { $0.name == "sources" }!.data
+        let text = try Self.sourceText()
         let packed = try (text as NSData).compressed(using: .zlib) as Data
         for input in [packed, packed.prefix(packed.count / 2), packed.prefix(10), Data([0x03, 0x00])] {
             for count in [0, 1, 100, 4096, 70_000, text.count, text.count + 10] {
@@ -146,7 +176,7 @@ struct LampDeflateTests {
     /// unpacks the whole archive when they do not settle it, so more of
     /// the start only settles it sooner.
     @Test func readsAStartAsAppleDoes() throws {
-        let text = Self.corpus.first { $0.name == "sources" }!.data
+        let text = try Self.sourceText()
         let packed = try (text as NSData).compressed(using: .zlib) as Data
         for cut in [0, 1, 2, 10, 100, 4096, packed.count / 2, packed.count] {
             for count in [0, 1, 100, 4096, text.count + 10] {
@@ -266,6 +296,14 @@ struct LampDeflateTests {
             words.append(vocabulary[Int(state >> 33) % vocabulary.count])
         }
         return words.joined(separator: " ")
+    }
+
+    /// The sources, refused if the checkout could not be read: an empty
+    /// text would let the decoder tests pass on nothing.
+    static func sourceText() throws -> Data {
+        let text = sources
+        try #require(text.count > 100_000, "LampModuleKit's sources were not readable at \(#filePath)")
+        return text
     }
 
     // MARK: Pinned values
