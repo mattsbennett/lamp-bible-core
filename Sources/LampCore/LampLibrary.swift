@@ -7974,8 +7974,8 @@ public actor LampLibrary {
                     continue
                 }
                 let annotationData = annotation["data"] as? [String: Any]
-                // Its passage, and then each of a list's (`data.refs`, as
-                // "7:21, 28" is written), once each: the list was not read,
+                // Its passage, and then each of a list's, once each: a list
+                // is `data.refs`, as "7:21, 28" is written, and was not read,
                 // so its passages opened nothing. Found by Codex.
                 var passages: [(start: Int, end: Int?)] = []
                 if let start = LampModuleText.integerValue(annotationData?["sv"] ?? annotation["sv"]) {
