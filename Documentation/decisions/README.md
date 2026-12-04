@@ -286,3 +286,9 @@ asks each plan once, so `validate` reaches 234,288 bytes of stack in Debug
 rather than 348,952, held to 286 KB.
 0146 (the Mac says what became of a module's media files, and publishes it
 stripped) is the Mac's M1 of the media-carrying lamp plan, on core's C4a.
+
+0147 (the phone places the media a module carries where its pass would) is P2
+of the media-carrying lamp plan, on the phone: core's checks, staging and
+placement made public for a caller with its own library
+(`LampModuleMedia.prepare` and `place`), each file placed where the phone's
+pass would put it, and a hand import published without its table.
