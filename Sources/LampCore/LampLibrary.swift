@@ -7645,7 +7645,7 @@ public actor LampLibrary {
         guard let object = value as? [String: Any] else { return }
 
         let parentText = LampModuleText.stringValue(object["text"])
-        var parentOffsets: CharacterOffsets?
+        var parentOffsets: ScalarOffsets?
         if let annotations = object["annotations"] as? [Any] {
             for annotationValue in annotations {
                 guard let annotation = annotationValue as? [String: Any] else { continue }
@@ -7662,7 +7662,7 @@ public actor LampLibrary {
                    let parentText,
                    let start = LampModuleText.integerValue(annotation["start"]),
                    let end = LampModuleText.integerValue(annotation["end"]) {
-                    let offsets = parentOffsets ?? CharacterOffsets(parentText)
+                    let offsets = parentOffsets ?? ScalarOffsets(parentText)
                     parentOffsets = offsets
                     text = offsets.substring(from: start, to: end)
                 }
@@ -7711,44 +7711,25 @@ public actor LampLibrary {
         }
     }
 
-    /// One parent text's characters, counted once.
+    /// A text addressed the way its annotations address it: by code point,
+    /// a verse's and a dictionary entry's alike, its scalars counted once.
     ///
-    /// Annotation offsets are character offsets into a single parent text, and a
-    /// dictionary entry carries dozens of them — every scripture reference in a
-    /// definition is one. Resolving each through `String.index(_:offsetBy:)`
-    /// walks the text from its start again, and `text.count` walks it a third
-    /// time, so the work grows with annotations times length. These strings come
-    /// from `JSONSerialization`, which hands back lazily bridged `NSString`s
-    /// whose every character step is an Objective-C call, and that turned one
-    /// BDB entry into tens of milliseconds. A hundred of them was the two and a
-    /// half seconds a dictionary search took.
+    /// A verse's counted Characters and was named for it, so a Hebrew
+    /// annotation without its own `text` (a pointed word is more code points
+    /// than Characters) fell outside the verse and came back nil, and the
+    /// study pane showed the lemma where the word should have been. A
+    /// dictionary entry's counted Characters too, on the word that the
+    /// compiler wrote them so; every lexicon written counts code points, as
+    /// core's styles and the phone read them, so a link after a pointed word
+    /// cut a different word (record 0144).
+    ///
+    /// Counted once per text, because a definition carries scores of
+    /// annotations and `JSONSerialization` hands back bridged strings whose
+    /// every step is an Objective-C call: walked once per annotation, one BDB
+    /// entry took tens of milliseconds.
     ///
     /// Built on demand, because an annotation that carries its own text needs
-    /// nothing from the parent.
-    /// A dictionary entry's own text, addressed the way its annotations
-    /// address it: by `Character`. That is what Lamp's module compiler writes
-    /// for a lexicon entry, and `LampDictionaryAnnotationOffsetTests` holds
-    /// it to that. **Verse** tags are a different source and count code
-    /// points — see `ScalarOffsets`, and do not merge the two.
-    private struct CharacterOffsets {
-        private let characters: [Character]
-
-        init(_ text: String) {
-            characters = Array(text)
-        }
-
-        func substring(from start: Int, to end: Int) -> String? {
-            guard start >= 0, end > start, end <= characters.count else { return nil }
-            return String(characters[start..<end])
-        }
-    }
-
-    /// A verse addressed the way its annotations address it: by code point.
-    ///
-    /// It counted Characters and was named for it, so a Hebrew annotation
-    /// without its own `text` — a pointed word is more code points than
-    /// Characters — fell outside the verse and came back nil, and the study
-    /// pane showed the lemma where the word should have been.
+    /// nothing from its parent.
     private struct ScalarOffsets {
         private let scalars: [Unicode.Scalar]
 
@@ -7892,7 +7873,7 @@ public actor LampLibrary {
         guard let object = value as? [String: Any] else { return }
 
         let parentText = LampModuleText.stringValue(object["text"])
-        var parentOffsets: CharacterOffsets?
+        var parentOffsets: ScalarOffsets?
         if let annotations = object["annotations"] as? [Any] {
             for annotationValue in annotations {
                 guard let annotation = annotationValue as? [String: Any],
@@ -7912,7 +7893,7 @@ public actor LampLibrary {
                    let parentText,
                    let start = LampModuleText.integerValue(annotation["start"]),
                    let end = LampModuleText.integerValue(annotation["end"]) {
-                    let offsets = parentOffsets ?? CharacterOffsets(parentText)
+                    let offsets = parentOffsets ?? ScalarOffsets(parentText)
                     parentOffsets = offsets
                     text = offsets.substring(from: start, to: end)
                 }

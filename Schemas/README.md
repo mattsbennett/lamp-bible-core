@@ -389,6 +389,8 @@ Text fields can be plain strings or `annotatedText` objects with inline annotati
 }
 ```
 
+`start` and `end` count Unicode scalars (code points) into the field's `text`, as a verse's offsets do: Python `str` indices, not UTF-16 units, bytes or grapheme clusters, so a pointed Hebrew word counts each point. Give each annotation its `text`, the words it covers: a reader checks the offsets against it, and uses the offsets alone only where it is missing.
+
 **Annotation Types:**
 - `scripture` - Bible verse reference
 - `strongs` - Strong's number reference

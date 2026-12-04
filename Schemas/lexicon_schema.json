@@ -13,8 +13,8 @@
           "type": "string",
           "enum": ["footnote", "scripture", "strongs", "greek", "hebrew", "crossref", "abbrev", "page", "lexicon-ref", "emphasis"]
         },
-        "start": { "type": "integer", "description": "Character offset start position" },
-        "end": { "type": "integer", "description": "Character offset end position" },
+        "start": { "type": "integer", "description": "Code-point (Unicode scalar) offset start position" },
+        "end": { "type": "integer", "description": "Code-point (Unicode scalar) offset end position" },
         "id": { "type": "string", "description": "Reference ID (e.g. a Strong's key)" },
         "text": { "type": "string", "description": "The annotated text itself" },
         "implicit": { "type": "boolean", "description": "True if this was an implicit reference (e.g., 'v. 5' or '7:21, 28') rather than explicit (e.g., 'Rom 10:5')" },

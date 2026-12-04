@@ -3,7 +3,8 @@
 Status: Proposed, 2026-12-03. `../LexiconNestedSensesPlan.md`, planned by
 Fable and approved by the owner. Item 1 (a Strong's key opens no headword
 entry) is held by `LampDictionaryHeadwordTests`, item 2 (the key checks) by
-`LampDictionaryKeyCheckTests`.
+`LampDictionaryKeyCheckTests`, item 3 (one count) by
+`LampDictionaryAnnotationOffsetTests`.
 
 ## Context
 
@@ -45,9 +46,16 @@ Strong's lookup.
   LampModuleKit (`LampStrongsKeyShape`) for the inspector to read it, and
   `LampStrongsKey` forwards to it.
 
+- **A lexicon annotation counts code points, everywhere.** Its `start` and
+  `end` index the field's `text` by Unicode scalar, as a verse's do (0090).
+  Core's styles and the phone already read them so, and every lexicon the
+  modules repository writes was written so; core's fallback for an
+  annotation without `text` alone counted Characters, so a link after a
+  pointed word cut a different word. It counts code points now, and the
+  schema and its README say so.
+
 The rest of the decision lands with the plan's later items: nested senses
-in 3.0, each with the text its source prints at its own level; offsets in
-code points throughout; a summary and a popover from top-level senses; and
+in 3.0, each with the text its source prints at its own level; a summary and a popover from top-level senses; and
 the inspector's key checks.
 
 ## Rejected
