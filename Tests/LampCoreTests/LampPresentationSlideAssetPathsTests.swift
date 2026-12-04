@@ -3,7 +3,8 @@ import Testing
 @testable import LampCore
 
 /// A slide's files asked in one place (record 0125): its blocks' and its
-/// design's still, never its design's page (record 0126); kept by the prune,
+/// design's still, never its design's page, which stays in its writing's
+/// workspace and doesn't sync; kept by the prune,
 /// copied by an import, renamed by a writing's import, and held by a phone
 /// with large files off.
 struct LampPresentationSlideAssetPathsTests {

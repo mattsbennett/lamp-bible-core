@@ -5,7 +5,9 @@ Status: Accepted, 2026-12-02. `lamp-bible-macos` 789bfa84:
 `mergedFrames(page:drawnBefore:current:)`; held by `StudioDesignTests`. The
 slide design layer plan's item 10 (`../SlideDesignLayerPlan.md`), its
 first commit; where the still goes, its fourth (`LampStudioStill`, held by
-`StudioStillTests`).
+`StudioStillTests`). Amended 2026-12-04: a design whose page is in its
+deck's writing's workspace on this Mac is written so too, its controls
+read from that page (0154).
 
 ## Context
 

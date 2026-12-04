@@ -539,15 +539,16 @@ nesting, `composedPlan` built up to nine times under one `validate`.
       5. Settings controls from the schema; then measure.
       6. Redraw Designs, offered after a theme edit (0138).
       7. The gallery.
-      8. Workspace pages in Studio: deferred (see the follow-ups).
+      8. Workspace pages in Studio (done, Mac abc336a4 to 34e1cb86; 0154).
       9. Core and `validate_deck.py` warn of a drawn design with no `page`
          or `drawn.with`.
       10. Docs, and the plan marked done with the timing.
-    - **Records** from 0133: a kit page drawn from the kit alone (amends
-      0126); Studio writes a design whole; a latest-wins redraw (closes G1's
+    - **Records** from 0133: a kit page drawn from the kit alone; Studio writes a design whole; a latest-wins redraw (closes G1's
       call); Studio redraws designs when asked, as one step (0138);
       geometry is the page's and the rest merges; the gallery inserts a
-      drawn template; a design that can't be checked is warned of.
+      drawn template; a design that can't be checked is warned of; and
+      Studio draws a workspace page only from its deck's own writing (0154,
+      replacing 0126).
 11. **Frames sized together** (done: core b31af122 to 8d8c7431, Mac
     a029851b to 8ddc4d96; records 0141 and 0142). In place of the gate, one
     slide type, the banded table, with WebKit-set words, adopted only on G4:
@@ -631,17 +632,17 @@ nesting, `composedPlan` built up to nine times under one `validate`.
   core 442f7e1d: both name by sixteen, each name cut under 255 bytes, and
   `prepare_video` still lists an earlier prepare's eight-digit files; no
   deck file is renamed).
-- **Workspace pages in Studio** (item 10's commit 8, deferred): Studio
-  draws and edits kit designs only. Drawing a design whose page is in a
-  writing's workspace would need Studio to find the deck's writing's
-  workspace on this Mac (`writingID`), open its `Assets` as
-  `render_design` does, following no link (0114, 0126), and draw there,
-  writing the still into the library as it does now; say where the
-  workspace isn't on this Mac, as a deck from another Mac arrives with no
-  page (0126); and offer `picture` settings, which name a file in that
-  workspace, with a chooser confined to it. 0133's write and 0138's batch
-  stand as they are; the stale check of 0130 would apply to such designs
-  in Studio too.
+- **Workspace pages in Studio** (item 10's commit 8; done, Mac abc336a4 to 34e1cb86;
+  0154): Studio finds the deck's writing's workspace on this Mac by
+  `writingID`, opens its `Assets` from the library following no link, and
+  draws there, writing the still into the library, with the fingerprint
+  and still `render_design` gives; says why where the workspace or page
+  isn't here, and draws the design as stored; takes such designs into
+  Redraw Designs and the old-look count; and says a design whose page no
+  longer gives its `drawn.with` and offers Draw Again. 0133's write and
+  0138's batch stand as they are.
+  - Follow-up: a `picture` control for workspace designs, a menu confined to
+    the workspace's `Assets`.
 - **Fragile tests**, failing now and then in the Mac's full suite and
   passing alone: `aSeeThroughVideoGetsNoRange` (the encoder's
   -11800/-12815), and `textNotYetReportedIsDeliveredAsThePageIsLetGo`,

@@ -221,7 +221,8 @@ public extension LampPresentationSlide {
     /// (`LampPresentationBlock.assetPaths`), then its design's still where
     /// the design is drawn (`LampPresentationSlideDesign.drawnStill`).
     /// Everything that lists a deck's files asks this. A design's page is
-    /// not among them: it stays in the writing's workspace (record 0126).
+    /// not among them: it stays in the writing's workspace, which doesn't
+    /// sync, since its own files are named by no deck and would be pruned.
     var assetPaths: [String] {
         blocks.flatMap(\.assetPaths) + [design?.drawnStill].compactMap { $0 }
     }

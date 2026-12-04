@@ -25,7 +25,7 @@ fingerprint differs from its `with`, or whose page isn't there.**
   design renderer. A design with no page or no `with`, or one that can't be
   drawn, is left to the validators, which speak of its shape.
 - **A page that isn't there** is said too: a deck from another Mac arrives
-  with its still and frames and no page (0126), so it can't be drawn again
+  with its still and frames and no page (0154), so it can't be drawn again
   here, and the note says the still can't be checked.
 - **The remedy is the agent's**: `render_design` again, and paste its
   `use`.

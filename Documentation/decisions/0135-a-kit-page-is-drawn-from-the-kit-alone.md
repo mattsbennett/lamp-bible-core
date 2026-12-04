@@ -6,13 +6,14 @@ Status: Accepted, 2026-12-02. `lamp-bible-macos`: `LampDesignRenderer.isKitPage`
 nine `templates/<name>.html`; held by `DesignKitTests`'
 `aKitPageIsDrawnFromTheKitAlone` and `theStaleCheckChecksAKitDesign`, and
 `DesignToolTests`' `aKitDesignIsDrawnAndCheckedWithOrWithoutAWorkspace`. The slide design layer plan's item 10
-(`../SlideDesignLayerPlan.md`), its third commit. Amends 0126 (a design's
-page stays in its workspace); answers 0114 (a page Lamp draws is walled in)
+(`../SlideDesignLayerPlan.md`), its third commit. Amended what was then
+0126 (a design's page stays in its workspace), since replaced by 0154;
+answers 0114 (a page Lamp draws is walled in)
 for the kit's own pages.
 
 ## Context
 
-0126 keeps a design's page in its writing's workspace, so a deck that came
+A design's page stays in its writing's workspace (0154), so a deck that came
 from elsewhere, or a standalone deck with no workspace, can't be drawn
 again. Studio (item 10) has to draw designs on any Mac: its gallery inserts
 a template, and a theme edit redraws a deck's designs. Most of those are
@@ -47,9 +48,9 @@ with or without a workspace.**
   is.
 
 So 0114 is answered for kit pages: their author is Lamp, their files Lamp's,
-and they read nothing of the Mac that draws them. And 0126 is amended: a
-design whose page is a kit page is drawn again on any Mac, a synced or
-imported deck's included; a workspace page stays where 0126 puts it.
+and they read nothing of the Mac that draws them. A design whose page is a
+kit page is drawn again on any Mac, a synced or imported deck's included; a
+workspace page stays in its workspace, drawn only as 0154 says.
 
 ## What it doesn't hold
 

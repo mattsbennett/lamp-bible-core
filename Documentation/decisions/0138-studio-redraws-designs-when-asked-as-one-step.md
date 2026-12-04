@@ -4,7 +4,9 @@ Status: Accepted, 2026-12-02. `lamp-bible-macos`:
 `LampStudioDesigner.redrawAll`, `LampStudioDesign.applyingBatch` and
 `designsInOldLook`, and Studio's Redraw Designs; held by
 `StudioDesignerTests`. Ruled by Fable on the slide design layer plan's item
-10 (`../SlideDesignLayerPlan.md`), its sixth commit.
+10 (`../SlideDesignLayerPlan.md`), its sixth commit. Amended 2026-12-04:
+Redraw Designs and the old-look count take in every design Studio can
+draw here, a workspace page's on the Mac that holds it (0154).
 
 ## Context
 

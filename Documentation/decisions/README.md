@@ -193,12 +193,11 @@ under the lit ground) records that no theme was added for it.
 0124 (a template passes in every built-in theme and both shapes) is its
 fifth commit: the nine templates, each one script after the kit's, drawn in
 all seven themes with words in every frame, judged needing no cover.
-0125 (a slide's files are asked in one place) and 0126 (a design's page
-stays in its workspace, answering 0114) are the slide design layer pass's
-item 8, its third core commit: `LampPresentationSlide.assetPaths`, a
+0125 (a slide's files are asked in one place) is the slide design layer
+pass's item 8, its third core commit: `LampPresentationSlide.assetPaths`, a
 slide's blocks' files and its design's still, asked by everything that
-lists a deck's files, and the design's page left in the writing's
-workspace, recorded and never read.
+lists a deck's files; the design's page is left in the writing's
+workspace, recorded and never read (0154).
 0127 (a slide's design, and its still as the picture behind) and 0128 (a
 design's still is read and drawn unsoftened, amending 0071 and 0124) are
 its fourth core commit, after the key itself (its second): the still is
@@ -228,7 +227,7 @@ frames the page's geometry with the author's other edits kept.
 0134 (Studio's redraws are latest-wins, with no clock) is item 10's second
 commit: a slide has one drawing in flight and one waiting, a newer ask
 replacing the waiting one.
-0135 (a kit page is drawn from the kit alone, amending 0126) is item 10's
+0135 (a kit page is drawn from the kit alone) is item 10's
 third commit: the kit's nine pages, `lamp/kit/templates/<name>.html`, are
 drawn on any Mac with no workspace opened and nothing of it served, which
 answers 0114 for them.
@@ -318,3 +317,6 @@ names the copy it moved) is that plan's follow-up: one mapping of a module's
 carried media for both apps, and a rollback that never takes another
 process's file for the one placed, closing what 0147 and 0149 left.
 0153 adopts this bar and the glossary (the domain-modeling skill).
+0154 (Studio draws a workspace page only from its deck's own writing, on
+this Mac) is item 10's eighth commit, and replaces 0126 (a design's page
+stays in its workspace), deleted.

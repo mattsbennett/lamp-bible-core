@@ -30,7 +30,7 @@ deck's files asks it.**
   clips, so a phone with large files off still holds a design's still, as
   it holds every picture.
 - **A design's page is not among them**: it stays in the writing's
-  workspace (0126).
+  workspace (0154).
 - **The writing import** renames a design's still as it renames a block's
   picture, by the deck's id and the file's bytes, so the copy it stores is
   the one the slide names.
