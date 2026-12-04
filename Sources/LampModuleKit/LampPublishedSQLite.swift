@@ -63,14 +63,27 @@ public enum LampPublishedSQLite {
     /// Stamps the SQLite file at `database` in place and packs it into
     /// `url`, file to file, checked by the digest of a streamed unpack, so
     /// neither is ever held in memory. As `pack(databaseAt:)`, the file must
-    /// be finished.
+    /// be finished. A `url` that is the database, by any name, is refused
+    /// before anything is written: packing over it would destroy it.
     public static func pack(fileAt database: URL, to url: URL) throws {
+        guard !isSameFile(database, url) else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(EINVAL), userInfo: [NSFilePathErrorKey: url.path])
+        }
         try stamp(fileAt: database)
         try LampZlib.compress(fileAt: database, to: url)
         let unpacked = try? LampZlib.sha256OfDecompressed(fileAt: url)
         guard unpacked != nil, unpacked == (try LampSyncContentRevision.digest(forFileAt: database)) else {
             throw Failure.notVerified
         }
+    }
+
+    /// Whether `url` already names the file at `database`, through a link or
+    /// another path. A `url` with nothing at it is not.
+    private static func isSameFile(_ database: URL, _ url: URL) -> Bool {
+        var first = stat()
+        var second = stat()
+        guard stat(database.path, &first) == 0, stat(url.path, &second) == 0 else { return false }
+        return first.st_dev == second.st_dev && first.st_ino == second.st_ino
     }
 
     /// Sets the writer version of the SQLite file at `url` in place.

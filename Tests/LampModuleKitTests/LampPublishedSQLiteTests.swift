@@ -74,6 +74,22 @@ struct LampPublishedSQLiteTests {
         }
     }
 
+    /// Packing a file over itself, by its own name or through a link, is
+    /// refused before anything is written.
+    @Test func refusesToPackAFileOverItself() throws {
+        let theirs = try database(writtenBy: 3_050_004)
+        try withFolder { folder in
+            let file = folder.appendingPathComponent("module.sqlite")
+            let link = folder.appendingPathComponent("link.lamp")
+            try theirs.write(to: file)
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+            for destination in [file, link] {
+                #expect(throws: (any Error).self) { try LampPublishedSQLite.pack(fileAt: file, to: destination) }
+                #expect(try Data(contentsOf: file) == theirs)
+            }
+        }
+    }
+
     private func withFolder(_ body: (URL) throws -> Void) throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("lamp-stamp-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)

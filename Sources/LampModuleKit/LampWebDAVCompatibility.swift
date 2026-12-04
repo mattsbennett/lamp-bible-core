@@ -66,7 +66,12 @@ public enum LampWebDAVPersonalArchiveAdapter {
         }
         try rewrite.get()
 
-        guard let compressed = try? LampPublishedSQLite.pack(databaseAt: databaseURL) else {
+        // Packed file to file, checked by a streamed unpack, so the rewritten
+        // database is not held in memory a second time for the check.
+        let packedURL = databaseURL.appendingPathExtension("lamp")
+        defer { try? fileManager.removeItem(at: packedURL) }
+        guard (try? LampPublishedSQLite.pack(fileAt: databaseURL, to: packedURL)) != nil,
+              let compressed = try? Data(contentsOf: packedURL) else {
             throw LampWebDAVCompatibilityError.archiveConversionFailed
         }
         return compressed
