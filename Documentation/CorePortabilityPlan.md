@@ -168,11 +168,12 @@ at level 6 they fail on the text, database and mixed inputs, the streamed
 encoder and the digest pin. The core suite is green with the digest pins
 unchanged, and the Mac app builds Debug against it. The off-Apple branch of
 `LampZlib` was also type-checked and run on the Mac from a copy with the
-`#if` flipped, and matched NSData's bytes. Codex took four rounds: a
+`#if` flipped, and matched NSData's bytes. Codex took five rounds: a
 `z_errmsg` a stock static zlib also defines, a 32-bit trap, and twice the
 same class, packed bytes that depend on how the input is split, all fixed;
 then the prefix read below, kept as it is, and a test fixture that could go
-silently empty, fixed. Found on the way:
+silently empty, fixed in the decoder tests and, in the fifth round, the
+encoder test, the only finding left. Found on the way:
 
 - The prefix read, like the start probe, can give bytes where Apple's
   decoder refuses: Apple's will not decode the last symbol before a cut, so

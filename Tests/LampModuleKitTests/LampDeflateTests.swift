@@ -68,6 +68,7 @@ struct LampDeflateTests {
     @Test(arguments: LampDeflateTests.corpus.indices)
     func packsTheBytesAppleDoes(_ index: Int) throws {
         let (name, data) = Self.corpus[index]
+        if name == "sources" { _ = try Self.sourceText() }
         let apple = try (data as NSData).compressed(using: .zlib) as Data
         let ours = try LampDeflate.deflate(data)
         #expect(ours.count == apple.count, "\(name): \(ours.count) bytes, Apple \(apple.count)")
