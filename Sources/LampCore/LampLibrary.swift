@@ -7761,8 +7761,9 @@ public actor LampLibrary {
             }
         }
 
-        for (key, nestedValue) in object where key != "annotations" {
-            Self.collectDictionaryEntryLinks(from: nestedValue, into: &links)
+        // In key order, so the links come the same way at every reading.
+        for key in object.keys.sorted() where key != "annotations" {
+            Self.collectDictionaryEntryLinks(from: object[key]!, into: &links)
         }
     }
 
@@ -7948,7 +7949,7 @@ public actor LampLibrary {
         var links: [LampScriptureLink] = []
         Self.collectScriptureLinks(from: value, into: &links)
         var seen: Set<String> = []
-        return links.filter { seen.insert($0.id).inserted }
+        return links.filter { seen.insert($0.passageID).inserted }
     }
 
     /// `readingLists`: a lexicon's annotations, whose schema gives a list of
@@ -8000,14 +8001,22 @@ public actor LampLibrary {
                     parentOffsets = offsets
                     text = offsets.substring(from: start, to: end)
                 }
+                // One number for the annotation, the next after the last
+                // one given, shared by each passage of its list.
+                let annotationIndex = (links.last { $0.annotation != nil }?.annotation ?? -1) + 1
                 for passage in passages {
-                    links.append(LampScriptureLink(text: text, startReference: passage.start, endReference: passage.end))
+                    links.append(LampScriptureLink(
+                        text: text, startReference: passage.start, endReference: passage.end, annotation: annotationIndex
+                    ))
                 }
             }
         }
 
-        for (key, nestedValue) in object where key != "annotations" {
-            Self.collectScriptureLinks(from: nestedValue, readingLists: readingLists, into: &links)
+        // In key order, so the links, and the numbers their annotations
+        // are given, are the same at every reading: a dictionary's own
+        // order changes from one run to the next.
+        for key in object.keys.sorted() where key != "annotations" {
+            Self.collectScriptureLinks(from: object[key]!, readingLists: readingLists, into: &links)
         }
     }
 

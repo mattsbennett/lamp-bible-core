@@ -1085,16 +1085,30 @@ final class KeptValue<Value: Sendable>: @unchecked Sendable, Equatable {
 }
 
 public struct LampScriptureLink: Identifiable, Equatable, Sendable {
-    public var id: String { "\(startReference):\(endReference ?? startReference):\(text ?? "")" }
+    /// The passage, its words and the annotation it came from: two
+    /// annotations printing the same citation are two links.
+    public var id: String { annotation.map { "\(passageID)#\($0)" } ?? passageID }
+
+    /// The passage and its words alone, the same for every annotation that
+    /// prints them: what a list of passages shows each of once.
+    public var passageID: String { "\(startReference):\(endReference ?? startReference):\(text ?? "")" }
 
     public let text: String?
     public let startReference: Int
     public let endReference: Int?
+    /// Which annotation of its text the link came from, where it came from
+    /// one: the same for every passage of one annotation's list (a
+    /// lexicon's "7:21, 28"), and different for each annotation, so a
+    /// reader places each annotation once even where two print the same
+    /// words. Nil for a passage no annotation gives, such as a sense's
+    /// `references`.
+    public let annotation: Int?
 
-    public init(text: String? = nil, startReference: Int, endReference: Int? = nil) {
+    public init(text: String? = nil, startReference: Int, endReference: Int? = nil, annotation: Int? = nil) {
         self.text = text
         self.startReference = startReference
         self.endReference = endReference
+        self.annotation = annotation
     }
 
     public var displayDescription: String {

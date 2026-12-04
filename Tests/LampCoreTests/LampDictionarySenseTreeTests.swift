@@ -237,4 +237,38 @@ struct LampDictionarySenseTreeTests {
         #expect(sense.scriptureLinks.map(\.startReference) == [1007021, 1007028])
         #expect(sense.scriptureLinks.map(\.text) == ["7:21, 28", "7:21, 28"])
     }
+
+    /// Each passage says which annotation gave it, so a reader places each
+    /// annotation once: two lists printing the same words, two citations
+    /// written alike, and one citation printed twice. Asked for by the Mac,
+    /// whose guess from the label's commas got the second case wrong.
+    @Test func eachLinkSaysWhichAnnotationGaveIt() async throws {
+        let text = "Dn 7:21, 28; Mt 7:21, 28; 7,21; 7,21; Gn 1:1, Gn 1:1"
+        let (library, root) = try await install(entry: """
+        {"key": "BDB8", "lemma": "cited", "senses": [{"id": "1", "definition": {"text": "\(text)", "annotations": [
+          {"type": "scripture", "start": 3, "end": 11, "text": "7:21, 28", "data": {"refs": [{"sv": 27007021}, {"sv": 27007028}]}},
+          {"type": "scripture", "start": 16, "end": 24, "text": "7:21, 28", "data": {"refs": [{"sv": 40007021}, {"sv": 40007028}]}},
+          {"type": "scripture", "start": 26, "end": 30, "text": "7,21", "data": {"sv": 27007021}},
+          {"type": "scripture", "start": 32, "end": 36, "text": "7,21", "data": {"sv": 40007021}},
+          {"type": "scripture", "start": 38, "end": 44, "text": "Gn 1:1", "data": {"sv": 1001001}},
+          {"type": "scripture", "start": 46, "end": 52, "text": "Gn 1:1", "data": {"sv": 1001001}}]},
+          "derivation": {"text": "cf. Ps 1:1", "annotations": [
+            {"type": "scripture", "start": 4, "end": 10, "text": "Ps 1:1", "data": {"sv": 19001001}}]},
+          "references": [{"sv": 19023001}]}]}
+        """)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let sense = try #require(try await library.dictionaryEntries(keys: ["BDB8"]).first?.senses.first)
+        // Fields in key order, `definition` before `derivation`, whatever
+        // order a dictionary keeps them in.
+        #expect(sense.scriptureLinks.map(\.annotation) == [0, 0, 1, 1, 2, 3, 4, 5, 6, nil])
+        #expect(sense.scriptureLinks.map(\.startReference) == [
+            27007021, 27007028, 40007021, 40007028, 27007021, 40007021, 1001001, 1001001, 19001001, 19023001,
+        ])
+        // One citation printed twice is two links, told apart by their ids.
+        #expect(Set(sense.scriptureLinks.map(\.id)).count == sense.scriptureLinks.count)
+        // The same numbers at every reading.
+        let again = try #require(try await library.dictionaryEntries(keys: ["BDB8"]).first?.senses.first)
+        #expect(again.scriptureLinks == sense.scriptureLinks)
+    }
 }
