@@ -615,11 +615,22 @@ nesting, `composedPlan` built up to nine times under one `validate`.
   `safe_asset_path` trims with Python's `strip`, which keeps a zero-width
   space core's trimming takes away, so a path of `Assets/` and one is read
   apart; the two validators' trimming should agree, with the case in the
-  agreement test.
+  agreement test (done, Mac 059ace7c: every trim in the script is
+  Foundation's set, with a path's length, a Strong's key's first letter and
+  typed quotation marks read in characters). Codex's round on it found
+  path syntax read two ways, by code points in the script and the walk and
+  by characters in `isSafeAssetPath`, as item 3's rounds did again; closed
+  by one rule in both (core e9ebaf3e, Mac fa16a49f): a safe path starts
+  with no mark, and each of its `/`, `\`, `:`, `~` and `.` is a whole
+  character, nothing marked on it or joined to it, so every path either
+  passes reads the same both ways.
 - **`render_animation` and prepared videos still name their outputs by eight
   hex digits** (found in item 10's fourth commit, 0136): at 32 bits two
   different outputs of one name can meet in a shared folder. A follow-up
-  outside item 10: sixteen, as a design's still now is.
+  outside item 10: sixteen, as a design's still now is (done, Mac 90cb9725,
+  core 442f7e1d: both name by sixteen, each name cut under 255 bytes, and
+  `prepare_video` still lists an earlier prepare's eight-digit files; no
+  deck file is renamed).
 - **Workspace pages in Studio** (item 10's commit 8, deferred): Studio
   draws and edits kit designs only. Drawing a design whose page is in a
   writing's workspace would need Studio to find the deck's writing's
@@ -658,4 +669,13 @@ nesting, `composedPlan` built up to nine times under one `validate`.
   the MCP deck tools, given a deck by `path`, resolve them against the
   workspace's top (`DeckToolSupport.swift:418–421`). They should agree;
   once they do, `render_design` can take a deck in a subfolder, which it
-  refuses for now (0115).
+  refuses for now (0115). Done, Mac d394fa6f, core a3b40328: beside the
+  deck, as the deck format, the library, Studio, the phone and the
+  skill's validator read; no deck in the wild stood in a folder the tools
+  read, so none resolves differently. `render_design` draws a page in the
+  `Assets` beside such a deck and writes its still there.
+- Found in item 3's second round, and older than it: `render_deck` and
+  `survey_backdrop` draw a picture missing beside the deck from the
+  library's `Presentations/Assets` when one there has its name, while
+  `validate_deck` says it is missing, a deck at the top as well as one in a
+  folder.
