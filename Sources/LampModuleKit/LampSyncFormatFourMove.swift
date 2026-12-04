@@ -316,7 +316,7 @@ public enum LampSyncFormatFourMove {
     /// name says.
     static func renameCollection(at url: URL, path: String) throws {
         guard let compressed = try? Data(contentsOf: url),
-              let database = try? (compressed as NSData).decompressed(using: .zlib) as Data
+              let database = try? LampZlib.decompress(compressed)
         else { throw MoveError.unreadableCollection(path) }
         let sqliteURL = url.appendingPathExtension("sqlite")
         try database.write(to: sqliteURL, options: .atomic)
@@ -349,7 +349,7 @@ public enum LampSyncFormatFourMove {
         sqlite3_close(handle)
         guard ok,
               let rewritten = try? Data(contentsOf: sqliteURL),
-              let recompressed = try? (rewritten as NSData).compressed(using: .zlib) as Data
+              let recompressed = try? LampZlib.compress(rewritten)
         else { throw MoveError.unreadableCollection(path) }
         try recompressed.write(to: url, options: .atomic)
     }

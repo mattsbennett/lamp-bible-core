@@ -1,4 +1,8 @@
+#if canImport(Compression)
 import Compression
+#else
+import LampDeflate
+#endif
 import CryptoKit
 import Foundation
 
@@ -19,11 +23,6 @@ public enum LampZlib {
         case invalidData
         /// The unpacked bytes would pass the most the caller allows.
         case tooLarge
-    }
-
-    /// Replaces whatever is at `url` with the unpacked bytes.
-    public static func decompress(_ data: Data, to url: URL) throws {
-        try process(data, operation: COMPRESSION_STREAM_DECODE, to: url)
     }
 
     /// Unpacks the file at `source` into `url`, a chunk at a time from file
@@ -105,6 +104,119 @@ public enum LampZlib {
         return (descriptor, status)
     }
 
+    private static func writeAll(_ bytes: UnsafeMutablePointer<UInt8>, count: Int, to descriptor: Int32, _ url: URL) throws {
+        var offset = 0
+        while offset < count {
+            let wrote = write(descriptor, bytes + offset, count - offset)
+            if wrote < 0 {
+                if errno == EINTR { continue }
+                throw posixError(errno, url)
+            }
+            offset += wrote
+        }
+    }
+
+    private static func posixError(_ code: Int32, _ url: URL) -> Error {
+        NSError(domain: NSPOSIXErrorDomain, code: Int(code), userInfo: [NSFilePathErrorKey: url.path])
+    }
+}
+
+// Apple platforms unpack and pack through Compression, everywhere else
+// through core's own zlib at the same settings; the Mac's tests hold the two
+// to the same bytes.
+#if canImport(Compression)
+extension LampZlib {
+    /// Replaces whatever is at `url` with the unpacked bytes.
+    public static func decompress(_ data: Data, to url: URL) throws {
+        try process(data, operation: COMPRESSION_STREAM_DECODE, to: url)
+    }
+
+    /// Packs the file at `source` into `url`, a chunk at a time, in the
+    /// format `NSData.compressed(using: .zlib)` writes.
+    public static func compress(fileAt source: URL, to url: URL) throws {
+        try process(Data(contentsOf: source, options: .alwaysMapped), operation: COMPRESSION_STREAM_ENCODE, to: url)
+    }
+
+    /// As much of the unpacked start as `data`, which may be only the start
+    /// of a compressed body, yields, up to `count` bytes. Never throws: a
+    /// short or truncated input gives a shorter start.
+    public static func decompressedStart(of data: Data, upTo count: Int) -> Data {
+        let stream = UnsafeMutablePointer<compression_stream>.allocate(capacity: 1)
+        defer { stream.deallocate() }
+        guard count > 0, !data.isEmpty,
+              compression_stream_init(stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK
+        else { return Data() }
+        defer { compression_stream_destroy(stream) }
+        var start = Data(count: count)
+        let produced = start.withUnsafeMutableBytes { (output: UnsafeMutableRawBufferPointer) -> Int in
+            data.withUnsafeBytes { (source: UnsafeRawBufferPointer) -> Int in
+                guard let from = source.bindMemory(to: UInt8.self).baseAddress,
+                      let to = output.bindMemory(to: UInt8.self).baseAddress else { return 0 }
+                stream.pointee.src_ptr = from
+                stream.pointee.src_size = source.count
+                stream.pointee.dst_ptr = to
+                stream.pointee.dst_size = count
+                while stream.pointee.dst_size > 0 {
+                    let before = stream.pointee.dst_size
+                    let status = compression_stream_process(stream, 0)
+                    guard status == COMPRESSION_STATUS_OK, stream.pointee.dst_size < before else { break }
+                }
+                return count - stream.pointee.dst_size
+            }
+        }
+        return start.prefix(produced)
+    }
+
+    /// The first `count` unpacked bytes, or all of them if there are fewer,
+    /// without unpacking the rest: enough to read a header from a body that
+    /// may unpack to hundreds of megabytes.
+    public static func decompressedPrefix(of data: Data, count: Int) throws -> Data {
+        let stream = UnsafeMutablePointer<compression_stream>.allocate(capacity: 1)
+        defer { stream.deallocate() }
+        guard compression_stream_init(stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB)
+            == COMPRESSION_STATUS_OK
+        else { throw DecompressionError.invalidData }
+        defer { compression_stream_destroy(stream) }
+        var prefix = Data(count: count)
+        let produced = try prefix.withUnsafeMutableBytes { (output: UnsafeMutableRawBufferPointer) -> Int in
+            try data.withUnsafeBytes { (source: UnsafeRawBufferPointer) -> Int in
+                guard let start = source.bindMemory(to: UInt8.self).baseAddress,
+                      let destination = output.bindMemory(to: UInt8.self).baseAddress
+                else { throw DecompressionError.invalidData }
+                stream.pointee.src_ptr = start
+                stream.pointee.src_size = source.count
+                stream.pointee.dst_ptr = destination
+                stream.pointee.dst_size = count
+                // All the input is given at once, so it is final from the start.
+                let finalize = Int32(bitPattern: COMPRESSION_STREAM_FINALIZE.rawValue)
+                while stream.pointee.dst_size > 0 {
+                    let before = stream.pointee.dst_size
+                    let status = compression_stream_process(stream, finalize)
+                    if status == COMPRESSION_STATUS_END { break }
+                    guard status == COMPRESSION_STATUS_OK, stream.pointee.dst_size < before else {
+                        throw DecompressionError.invalidData
+                    }
+                }
+                return count - stream.pointee.dst_size
+            }
+        }
+        return prefix.prefix(produced)
+    }
+
+    /// Packs `data` in memory, as `NSData.compressed(using: .zlib)` does.
+    /// A file bound for disk should go through `compress(fileAt:to:)`.
+    public static func compress(_ data: Data) throws -> Data {
+        try (data as NSData).compressed(using: .zlib) as Data
+    }
+
+    /// Unpacks `data` in memory. Throws for data that is damaged, truncated
+    /// or empty; bytes after the stream's end are ignored. Anything that may
+    /// unpack to more than a few megabytes should go to disk through
+    /// `decompress(_:to:)`.
+    public static func decompress(_ data: Data) throws -> Data {
+        try (data as NSData).decompressed(using: .zlib) as Data
+    }
+
     /// Unpacks what `input` reads, handing each chunk to `sink` as it is
     /// made, until the stream ends.
     private static func decode(
@@ -160,94 +272,6 @@ public enum LampZlib {
         }
     }
 
-    private static func writeAll(_ bytes: UnsafeMutablePointer<UInt8>, count: Int, to descriptor: Int32, _ url: URL) throws {
-        var offset = 0
-        while offset < count {
-            let wrote = write(descriptor, bytes + offset, count - offset)
-            if wrote < 0 {
-                if errno == EINTR { continue }
-                throw posixError(errno, url)
-            }
-            offset += wrote
-        }
-    }
-
-    private static func posixError(_ code: Int32, _ url: URL) -> Error {
-        NSError(domain: NSPOSIXErrorDomain, code: Int(code), userInfo: [NSFilePathErrorKey: url.path])
-    }
-
-    /// Packs the file at `source` into `url`, a chunk at a time, in the
-    /// format `NSData.compressed(using: .zlib)` writes.
-    public static func compress(fileAt source: URL, to url: URL) throws {
-        try process(Data(contentsOf: source, options: .alwaysMapped), operation: COMPRESSION_STREAM_ENCODE, to: url)
-    }
-
-    /// The first `count` unpacked bytes, or all of them if there are fewer,
-    /// without unpacking the rest: enough to read a header from a body that
-    /// may unpack to hundreds of megabytes.
-    /// As much of the unpacked start as `data`, which may be only the start
-    /// of a compressed body, yields, up to `count` bytes. Never throws: a
-    /// short or truncated input gives a shorter start.
-    public static func decompressedStart(of data: Data, upTo count: Int) -> Data {
-        let stream = UnsafeMutablePointer<compression_stream>.allocate(capacity: 1)
-        defer { stream.deallocate() }
-        guard count > 0, !data.isEmpty,
-              compression_stream_init(stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK
-        else { return Data() }
-        defer { compression_stream_destroy(stream) }
-        var start = Data(count: count)
-        let produced = start.withUnsafeMutableBytes { (output: UnsafeMutableRawBufferPointer) -> Int in
-            data.withUnsafeBytes { (source: UnsafeRawBufferPointer) -> Int in
-                guard let from = source.bindMemory(to: UInt8.self).baseAddress,
-                      let to = output.bindMemory(to: UInt8.self).baseAddress else { return 0 }
-                stream.pointee.src_ptr = from
-                stream.pointee.src_size = source.count
-                stream.pointee.dst_ptr = to
-                stream.pointee.dst_size = count
-                while stream.pointee.dst_size > 0 {
-                    let before = stream.pointee.dst_size
-                    let status = compression_stream_process(stream, 0)
-                    guard status == COMPRESSION_STATUS_OK, stream.pointee.dst_size < before else { break }
-                }
-                return count - stream.pointee.dst_size
-            }
-        }
-        return start.prefix(produced)
-    }
-
-    public static func decompressedPrefix(of data: Data, count: Int) throws -> Data {
-        let stream = UnsafeMutablePointer<compression_stream>.allocate(capacity: 1)
-        defer { stream.deallocate() }
-        guard compression_stream_init(stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB)
-            == COMPRESSION_STATUS_OK
-        else { throw DecompressionError.invalidData }
-        defer { compression_stream_destroy(stream) }
-        var prefix = Data(count: count)
-        let produced = try prefix.withUnsafeMutableBytes { (output: UnsafeMutableRawBufferPointer) -> Int in
-            try data.withUnsafeBytes { (source: UnsafeRawBufferPointer) -> Int in
-                guard let start = source.bindMemory(to: UInt8.self).baseAddress,
-                      let destination = output.bindMemory(to: UInt8.self).baseAddress
-                else { throw DecompressionError.invalidData }
-                stream.pointee.src_ptr = start
-                stream.pointee.src_size = source.count
-                stream.pointee.dst_ptr = destination
-                stream.pointee.dst_size = count
-                // All the input is given at once, so it is final from the start.
-                let finalize = Int32(bitPattern: COMPRESSION_STREAM_FINALIZE.rawValue)
-                while stream.pointee.dst_size > 0 {
-                    let before = stream.pointee.dst_size
-                    let status = compression_stream_process(stream, finalize)
-                    if status == COMPRESSION_STATUS_END { break }
-                    guard status == COMPRESSION_STATUS_OK, stream.pointee.dst_size < before else {
-                        throw DecompressionError.invalidData
-                    }
-                }
-                return count - stream.pointee.dst_size
-            }
-        }
-        return prefix.prefix(produced)
-    }
-
     private static func process(_ data: Data, operation: compression_stream_operation, to url: URL) throws {
         guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
             throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path])
@@ -298,3 +322,98 @@ public enum LampZlib {
         }
     }
 }
+#else
+extension LampZlib {
+    /// Replaces whatever is at `url` with the unpacked bytes.
+    public static func decompress(_ data: Data, to url: URL) throws {
+        let handle = try openForWriting(url)
+        defer { try? handle.close() }
+        try portable {
+            try LampDeflate.inflate(data) { try handle.write(contentsOf: $0) }
+        }
+    }
+
+    /// Packs the file at `source` into `url`, a chunk at a time, in the
+    /// format `NSData.compressed(using: .zlib)` writes.
+    public static func compress(fileAt source: URL, to url: URL) throws {
+        let input = try FileHandle(forReadingFrom: source)
+        defer { try? input.close() }
+        let output = try openForWriting(url)
+        defer { try? output.close() }
+        try portable {
+            try LampDeflate.deflate(reading: { buffer in
+                guard let chunk = try input.read(upToCount: buffer.count) else { return 0 }
+                buffer.copyBytes(from: chunk)
+                return chunk.count
+            }, sink: { try output.write(contentsOf: $0) })
+        }
+    }
+
+    /// As much of the unpacked start as `data`, which may be only the start
+    /// of a compressed body, yields, up to `count` bytes. Never throws: a
+    /// short or truncated input gives a shorter start.
+    public static func decompressedStart(of data: Data, upTo count: Int) -> Data {
+        LampDeflate.inflateStart(data, upTo: count)
+    }
+
+    /// The first `count` unpacked bytes, or all of them if there are fewer,
+    /// without unpacking the rest: enough to read a header from a body that
+    /// may unpack to hundreds of megabytes.
+    public static func decompressedPrefix(of data: Data, count: Int) throws -> Data {
+        try portable { try LampDeflate.inflatePrefix(data, count: count) }
+    }
+
+    /// Packs `data` in memory, as `NSData.compressed(using: .zlib)` does.
+    /// A file bound for disk should go through `compress(fileAt:to:)`.
+    public static func compress(_ data: Data) throws -> Data {
+        try portable { try LampDeflate.deflate(data) }
+    }
+
+    /// Unpacks `data` in memory. Throws for data that is damaged, truncated
+    /// or empty; bytes after the stream's end are ignored. Anything that may
+    /// unpack to more than a few megabytes should go to disk through
+    /// `decompress(_:to:)`.
+    public static func decompress(_ data: Data) throws -> Data {
+        try portable { try LampDeflate.inflate(data) }
+    }
+
+    /// Unpacks what `input` reads, handing each chunk to `sink` as it is
+    /// made, until the stream ends.
+    private static func decode(
+        _ input: Int32, from source: URL, maximumBytes: Int64,
+        sink: (UnsafeMutablePointer<UInt8>, Int) throws -> Void
+    ) throws {
+        try portable {
+            try LampDeflate.inflate(maximumBytes: maximumBytes, reading: { buffer in
+                while true {
+                    let count = read(input, buffer.baseAddress, buffer.count)
+                    if count < 0, errno == EINTR { continue }
+                    guard count >= 0 else { throw posixError(errno, source) }
+                    return count
+                }
+            }, sink: { piece in
+                try sink(UnsafeMutablePointer(mutating: piece.assumingMemoryBound(to: UInt8.self).baseAddress!), piece.count)
+            })
+        }
+    }
+
+    private static func openForWriting(_ url: URL) throws -> FileHandle {
+        guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path])
+        }
+        return try FileHandle(forWritingTo: url)
+    }
+
+    /// LampDeflate's failures as this type's own; any other error, from a
+    /// read or a write, passes through.
+    private static func portable<T>(_ body: () throws -> T) throws -> T {
+        do {
+            return try body()
+        } catch LampDeflate.Failure.invalidData {
+            throw DecompressionError.invalidData
+        } catch LampDeflate.Failure.tooLarge {
+            throw DecompressionError.tooLarge
+        }
+    }
+}
+#endif

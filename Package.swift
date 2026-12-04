@@ -36,7 +36,22 @@ let package = Package(
             name: "LampModuleKit",
             dependencies: [
                 .product(name: "GRDB", package: "GRDB.swift"),
+                // Apple platforms deflate through Compression; everywhere
+                // else through core's own zlib, at the same settings, so a
+                // published file has the same bytes on every device.
+                .target(name: "LampDeflate", condition: .when(platforms: [.linux, .android, .windows])),
             ]
+        ),
+        // zlib 1.3.1 with its symbols prefixed, so it never collides with
+        // the zlib a process already links.
+        .target(
+            name: "CLampZlib",
+            exclude: ["LICENSE", "README.md"],
+            cSettings: [.define("Z_PREFIX")]
+        ),
+        .target(
+            name: "LampDeflate",
+            dependencies: ["CLampZlib"]
         ),
         .target(
             name: "LampCore",
@@ -68,6 +83,11 @@ let package = Package(
         .testTarget(
             name: "LampModuleKitTests",
             dependencies: [
+                // Linked on the Mac too, so its bytes are checked against
+                // Apple's encoder. Listed before LampModuleKit, whose edge
+                // to it is off Apple only: listed after, the Mac's test
+                // build neither built nor linked it.
+                "LampDeflate",
                 "LampModuleKit",
                 .product(name: "GRDB", package: "GRDB.swift"),
             ]

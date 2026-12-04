@@ -7315,8 +7315,8 @@ public actor LampLibrary {
         }
         try createPersonalHighlightsDatabase(at: databaseURL)
         let databaseData = try Data(contentsOf: databaseURL, options: [.mappedIfSafe])
-        guard let compressedData = try? (databaseData as NSData).compressed(using: .zlib) as Data,
-              let verification = try? (compressedData as NSData).decompressed(using: .zlib) as Data,
+        guard let compressedData = try? LampZlib.compress(databaseData),
+              let verification = try? LampZlib.decompress(compressedData),
               verification == databaseData else {
             throw LampLibraryError.invalidPersonalContent(
                 "Lamp Bible could not create the portable \(LampPersonalModule.highlights.name) archive."

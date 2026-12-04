@@ -158,7 +158,7 @@ public struct LampSyncSettingsBundle: Equatable, Sendable {
         var json = Data(#"{"formatVersion":\#(version),"entries":[],"bundle":"#.utf8)
         json.append(payload)
         json.append(Data("}".utf8))
-        return try (json as NSData).compressed(using: .zlib) as Data
+        return try LampZlib.compress(json)
     }
 
     public static func decode(_ data: Data) throws -> Self {
@@ -186,7 +186,7 @@ public struct LampSyncSettingsBundle: Equatable, Sendable {
         let file: File
         do {
             file = try JSONDecoder().decode(
-                File.self, from: (data as NSData).decompressed(using: .zlib) as Data
+                File.self, from: LampZlib.decompress(data)
             )
         } catch {
             throw BundleError.damaged

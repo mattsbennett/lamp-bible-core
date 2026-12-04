@@ -27,7 +27,7 @@ public enum LampWebDAVPersonalArchiveAdapter {
         guard !moduleID.isEmpty,
               !moduleID.contains("/"),
               !moduleID.contains("\0"),
-              let databaseData = try? (compressedData as NSData).decompressed(using: .zlib) as Data else {
+              let databaseData = try? LampZlib.decompress(compressedData) else {
             throw LampWebDAVCompatibilityError.archiveConversionFailed
         }
         let databaseURL = fileManager.temporaryDirectory
@@ -67,7 +67,7 @@ public enum LampWebDAVPersonalArchiveAdapter {
         try rewrite.get()
 
         let rewrittenData = try Data(contentsOf: databaseURL, options: .mappedIfSafe)
-        guard let compressed = try? (rewrittenData as NSData).compressed(using: .zlib) as Data else {
+        guard let compressed = try? LampZlib.compress(rewrittenData) else {
             throw LampWebDAVCompatibilityError.archiveConversionFailed
         }
         return compressed
@@ -119,7 +119,7 @@ public enum LampWebDAVPersonalArchiveAdapter {
         in compressedData: Data,
         fileManager: FileManager = .default
     ) throws -> String? {
-        guard let databaseData = try? (compressedData as NSData).decompressed(using: .zlib) as Data else {
+        guard let databaseData = try? LampZlib.decompress(compressedData) else {
             throw LampWebDAVCompatibilityError.archiveConversionFailed
         }
         let databaseURL = fileManager.temporaryDirectory
