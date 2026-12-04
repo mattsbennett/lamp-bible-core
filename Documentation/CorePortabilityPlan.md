@@ -143,7 +143,7 @@ before the change and passes after it.
 | 6 | Inline intent under Foundation's names and raw values, off Apple only | S–M | `LampBookTextGraphemeTests` and `LampProseTests` pass on Linux | none |
 | 7 | Picture size and MIME type: a Swift header reader and an extension table | M | `picturesComeInWithTheirWriting…` on Linux, with height and MIME type asserted beside width; Mac parity against ImageIO and `UTType` | none |
 | 8 | The 18 set-aside files brought back, `LampSyncBundlePassTests` first; Darwin-only cases guarded one by one, with a reason; a ratchet of totals **and named tests** | M | The check fails if fewer tests run than the recorded floor, a named test disappears, or an unlisted whole-file guard appears | none |
-| 9 | The SQLite stamp: **owner's decision**. Finished SQLite exports only; existing synced files and records untouched | S | The three pins on Linux; the stamping function on a 3050004 header; the format-four move retried across writer versions; the oldest shipped iPhone importer reads a stamped file | deliberate (below) |
+| 9 | The SQLite stamp, frozen at 3054000 (**decided by the owner 2026-12-03**, built after item 1). Finished SQLite exports only; existing synced files and records untouched | S | The three pins on Linux; the stamping function on a 3050004 header; the format-four move retried across writer versions; the oldest shipped iPhone importer reads a stamped file | deliberate (below) |
 | 10 | Last reds: each platform's trust answer stated in its tests; the deck cache takes the trust as a parameter; the time budget | S | each named test | none |
 | 11 | Two behavioural checks core ships, run against the Mac's and iPhone's real pass libraries: an unchanged editable install uploads nothing on the next pass, and an edit made during a pass, or a pending publication, still reaches the other device | M | each, with the other half of the contract broken | none |
 | 12 | When an Android or Windows app is real: GRDB 7 in core and both apps, then a SQLite core builds, linked without forking GRDB if the build setup holds (see SQLite and GRDB), proven on Linux | L | The check passes with the system SQLite removed from the image | the GRDB major version; a dependency URL only if a fork is needed |
@@ -163,7 +163,17 @@ so a reader that insists on consuming every byte would break it.
 Done when the parity test fails at level 6 and passes at 5, and the Mac suite
 is green with the pins unchanged.
 
-## The SQLite stamp: decision owed
+## The SQLite stamp: frozen at 3054000
+
+Decided by the owner on 2026-12-03: freeze the stamp at 3054000, built right
+after item 1, whose single deflate function is where it goes. The owner asked
+whether this rules out changing it later. It doesn't: another value, or the
+real version again, costs every device one republish of each editable
+collection and new values in the digest pins, the same as an OS update's
+SQLite change costs today, once. Bundling SQLite on Apple later works
+alongside it.
+
+The options as they were weighed:
 
 | Option | One-time cost | Ongoing |
 |---|---|---|
@@ -302,8 +312,9 @@ change. Four meet it, each a paragraph, numbered from origin as it lands:
   zlib core carries.** Published bytes depend on it, level 5 is not zlib's
   default, and a system zlib was rejected because Android's and some
   distributions' zlib can encode differently.
-- **A published SQLite file carries a fixed version stamp** (until the owner
-  decides, the record waits). It gives up the writer's provenance to keep
+- **A published SQLite file carries a fixed version stamp** (decided
+  2026-12-03; written in the commit that builds item 9, since a record
+  says why the code does what it does). It gives up the writer's provenance to keep
   digests stable across SQLite versions.
 - **Off Apple, a file's attributes are unknown and no filesystem's identity
   is trusted.** Sync then rereads and keeps files it could otherwise skip or
