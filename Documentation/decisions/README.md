@@ -21,6 +21,11 @@ record — git keeps it. Delete, too, any record that fails the bar. Before
 deleting, point everything that cites it (code comments in core and both apps,
 plans, other records, this index) at the new one.
 
+**Code doesn't cite records.** New code says its *why* in a sentence, never
+"see NNNN"; existing citations are replaced as the code around them is touched
+or the record is deleted. Comments citing the Lean model's rules in
+`Verification/` are not records, and stay.
+
 **Numbering**: the next number on origin, checked again just before pushing;
 sessions write records at the same time.
 

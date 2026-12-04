@@ -32,8 +32,25 @@ delete any record that fails the bar below.
 
 Before deleting a record, find what cites it — code comments
 (`git grep -n "NNNN"` across core and both apps), plan documents, other records
-and the README's index — and point each at the new record, so no reference
-dangles.
+and the README's index. A plan, record or index line points at the new record.
+A code comment loses the number and gets the reason in a sentence instead (see
+below), so no reference dangles.
+
+## Code doesn't cite records
+
+Because a record is deleted when the code moves on, a comment that says "see
+0098" eventually points at nothing, and it tempts a session to keep a stale
+record alive because code names it.
+
+- **New code never cites a record number.** Where the *why* matters, the comment
+  says it in a sentence. A record, if there is one, names the code it is about;
+  the code doesn't name the record.
+- **Existing citations stay** until the code around them is touched, or the
+  record they cite is deleted. Then replace the number with the sentence. No
+  sweep: they go as the work reaches them.
+- **Not this rule:** a comment citing a rule of the Lean model in
+  `Verification/` (core's coverage test checks those). Those rules aren't
+  decision records and aren't deleted this way, so keep citing them.
 
 ## Numbering
 

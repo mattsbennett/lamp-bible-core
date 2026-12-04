@@ -79,3 +79,7 @@ Only when all three hold:
 
 If any is missing, skip the record. Format, numbering and what to do when a
 decision changes: [ADR-FORMAT.md](./ADR-FORMAT.md).
+
+New code never cites a record number: a comment says the *why* in a sentence,
+since a record is deleted when the code moves on. Existing citations go as the
+code around them is touched (ADR-FORMAT.md, "Code doesn't cite records").
