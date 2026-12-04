@@ -66,8 +66,7 @@ public enum LampWebDAVPersonalArchiveAdapter {
         }
         try rewrite.get()
 
-        let rewrittenData = try Data(contentsOf: databaseURL, options: .mappedIfSafe)
-        guard let compressed = try? LampPublishedSQLite.pack(rewrittenData) else {
+        guard let compressed = try? LampPublishedSQLite.pack(databaseAt: databaseURL) else {
             throw LampWebDAVCompatibilityError.archiveConversionFailed
         }
         return compressed

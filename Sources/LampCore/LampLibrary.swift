@@ -319,7 +319,13 @@ public actor LampLibrary {
         )
         if let strippedDatabaseURL = prepared.strippedDatabaseURL {
             let strippedModuleURL = staging.appendingPathComponent("stripped.lamp")
-            try LampPublishedSQLite.pack(fileAt: strippedDatabaseURL, to: strippedModuleURL)
+            // Checked before either file is installed: a pack that does not
+            // unpack to the stripped file would be stored, and synced, as is.
+            do {
+                try LampPublishedSQLite.pack(fileAt: strippedDatabaseURL, to: strippedModuleURL)
+            } catch LampPublishedSQLite.Failure.notVerified {
+                throw LampLibraryError.decompressionFailed
+            }
             // `prepare` has just run `quick_check` on this same file. Found
             // by Codex.
             installed = try Self.inspectDatabase(
@@ -7314,8 +7320,7 @@ public actor LampLibrary {
             try? fileManager.removeItem(atPath: databaseURL.path + "-wal")
         }
         try createPersonalHighlightsDatabase(at: databaseURL)
-        let databaseData = try Data(contentsOf: databaseURL, options: [.mappedIfSafe])
-        guard let compressedData = try? LampPublishedSQLite.pack(databaseData) else {
+        guard let compressedData = try? LampPublishedSQLite.pack(databaseAt: databaseURL) else {
             throw LampLibraryError.invalidPersonalContent(
                 "Lamp Bible could not create the portable \(LampPersonalModule.highlights.name) archive."
             )

@@ -347,15 +347,17 @@ public enum LampSyncFormatFourMove {
         ok = ok && sqlite3_exec(handle, "COMMIT", nil, nil, nil) == SQLITE_OK
         if !ok { sqlite3_exec(handle, "ROLLBACK", nil, nil, nil) }
         sqlite3_close(handle)
+        guard ok else { throw MoveError.unreadableCollection(path) }
         // Packed file to file and checked by a streamed unpack, so a large
-        // collection is never held in memory twice over on a phone.
+        // collection is never held in memory twice over on a phone. A full
+        // disk is said as itself, not as a damaged collection.
         let packedURL = url.appendingPathExtension("packed")
         defer { try? FileManager.default.removeItem(at: packedURL) }
-        guard ok,
-              (try? LampPublishedSQLite.pack(fileAt: sqliteURL, to: packedURL)) != nil,
-              let unpacked = try? LampZlib.sha256OfDecompressed(fileAt: packedURL),
-              unpacked == (try? LampSyncContentRevision.digest(forFileAt: sqliteURL))
-        else { throw MoveError.unreadableCollection(path) }
+        do {
+            try LampPublishedSQLite.pack(fileAt: sqliteURL, to: packedURL)
+        } catch LampPublishedSQLite.Failure.notVerified {
+            throw MoveError.unreadableCollection(path)
+        }
         guard rename(packedURL.path, url.path) == 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }

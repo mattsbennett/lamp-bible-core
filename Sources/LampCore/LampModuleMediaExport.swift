@@ -308,9 +308,9 @@ extension LampModuleMedia {
         let size = try fileManager.attributesOfItem(atPath: database.path)[.size] as? Int64 ?? 0
         guard size <= LampZlib.largestModule else { throw LampLibraryError.moduleTooLarge }
         let packed = scratch.appendingPathComponent("module.lamp")
-        try LampPublishedSQLite.pack(fileAt: database, to: packed)
-        guard try LampZlib.sha256OfDecompressed(fileAt: packed, maximumBytes: LampZlib.largestModule)
-            == LampSyncContentRevision.digest(forFileAt: database) else {
+        do {
+            try LampPublishedSQLite.pack(fileAt: database, to: packed)
+        } catch LampPublishedSQLite.Failure.notVerified {
             throw ExportError.notVerified
         }
         // And stripped, as an import stores it, it still reads as itself.

@@ -29,7 +29,7 @@ public enum LampPublishedSQLite {
     /// that are not a SQLite file are returned as they are, and so is a
     /// file that already says `writerVersion`, without a copy: on macOS 27
     /// and iOS 27 that is every file, and a copy would be database-sized.
-    public static func stamped(_ database: Data) -> Data {
+    static func stamped(_ database: Data) -> Data {
         guard database.count >= field.upperBound, database.prefix(header.count) == header else { return database }
         let start = database.startIndex
         let range = (start + field.lowerBound)..<(start + field.upperBound)
@@ -39,22 +39,38 @@ public enum LampPublishedSQLite {
         return stamped
     }
 
-    /// `database` stamped, packed, and checked by unpacking it again.
-    public static func pack(_ database: Data) throws -> Data {
-        let stamped = stamped(database)
-        let packed = try LampZlib.compress(stamped)
-        guard try LampZlib.decompress(packed) == stamped else {
-            throw LampZlib.DecompressionError.invalidData
-        }
+    public enum Failure: Error, Equatable {
+        /// What was packed does not unpack to the stamped file.
+        case notVerified
+    }
+
+    // Both packers stamp the file where it lies, which every caller has
+    // closed by then: stamping a copy read into memory would copy the whole
+    // database wherever its SQLite writes another version.
+
+    /// Stamps the SQLite file at `database` in place and packs it in
+    /// memory, checked by unpacking it again. The file must be finished:
+    /// every connection to it closed. A file that is not a SQLite file is
+    /// packed as it is.
+    public static func pack(databaseAt database: URL) throws -> Data {
+        try stamp(fileAt: database)
+        let bytes = try Data(contentsOf: database, options: .mappedIfSafe)
+        let packed = try LampZlib.compress(bytes)
+        guard (try? LampZlib.decompress(packed)) == bytes else { throw Failure.notVerified }
         return packed
     }
 
-    /// Stamps the SQLite file at `database` in place, then packs it into
-    /// `url`. The file must be finished: every connection to it closed.
-    /// A file that is not a SQLite file is packed as it is.
+    /// Stamps the SQLite file at `database` in place and packs it into
+    /// `url`, file to file, checked by the digest of a streamed unpack, so
+    /// neither is ever held in memory. As `pack(databaseAt:)`, the file must
+    /// be finished.
     public static func pack(fileAt database: URL, to url: URL) throws {
         try stamp(fileAt: database)
         try LampZlib.compress(fileAt: database, to: url)
+        let unpacked = try? LampZlib.sha256OfDecompressed(fileAt: url)
+        guard unpacked != nil, unpacked == (try LampSyncContentRevision.digest(forFileAt: database)) else {
+            throw Failure.notVerified
+        }
     }
 
     /// Sets the writer version of the SQLite file at `url` in place.

@@ -31,33 +31,30 @@ struct LampPublishedSQLiteTests {
         #expect(stamped.withUnsafeBytes { $0.baseAddress } == ours.withUnsafeBytes { $0.baseAddress })
     }
 
-    /// The same content from two SQLite versions packs to the same bytes.
+    /// The same content from two SQLite versions packs to the same bytes,
+    /// in memory and file to file, and the file is left stamped.
     @Test func packsTheSameContentToTheSameBytesWhicheverSQLiteWroteIt() throws {
         let ours = try database(writtenBy: LampPublishedSQLite.writerVersion)
         let theirs = try database(writtenBy: 3_050_004)
         #expect(ours != theirs)
+        try withFolder { folder in
+            let oursFile = folder.appendingPathComponent("ours.sqlite")
+            let theirsFile = folder.appendingPathComponent("theirs.sqlite")
+            try ours.write(to: oursFile)
+            try theirs.write(to: theirsFile)
 
-        let packed = try LampPublishedSQLite.pack(theirs)
+            let packed = try LampPublishedSQLite.pack(databaseAt: theirsFile)
 
-        #expect(packed == (try LampPublishedSQLite.pack(ours)))
-        #expect(try LampZlib.decompress(packed) == ours)
-    }
+            #expect(packed == (try LampPublishedSQLite.pack(databaseAt: oursFile)))
+            #expect(try LampZlib.decompress(packed) == ours)
+            #expect(try Data(contentsOf: theirsFile) == ours)
 
-    @Test func stampsAFileInPlaceAndPacksIt() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("lamp-stamp-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let file = directory.appendingPathComponent("module.sqlite")
-        let packed = directory.appendingPathComponent("module.lamp")
-        let theirs = try database(writtenBy: 3_050_004)
-        try theirs.write(to: file)
-
-        try LampPublishedSQLite.pack(fileAt: file, to: packed)
-
-        let stamped = try Data(contentsOf: file)
-        #expect(stamped == LampPublishedSQLite.stamped(theirs))
-        #expect(try LampZlib.decompress(Data(contentsOf: packed)) == stamped)
-        #expect(try Data(contentsOf: packed) == LampPublishedSQLite.pack(theirs))
+            try theirs.write(to: theirsFile)
+            let packedFile = folder.appendingPathComponent("theirs.lamp")
+            try LampPublishedSQLite.pack(fileAt: theirsFile, to: packedFile)
+            #expect(try Data(contentsOf: packedFile) == packed)
+            #expect(try Data(contentsOf: theirsFile) == ours)
+        }
     }
 
     /// Bytes that are not a SQLite file are packed as they are.
@@ -65,18 +62,23 @@ struct LampPublishedSQLiteTests {
         for bytes in [Data(), Data("SQLite format 3\u{0}".utf8), Data(repeating: 0x41, count: 200),
                       Data("SQLite format 2\u{0}".utf8) + Data(count: 200)] {
             #expect(LampPublishedSQLite.stamped(bytes) == bytes)
-            #expect(try LampZlib.decompress(LampPublishedSQLite.pack(bytes)) == bytes)
+            try withFolder { folder in
+                let file = folder.appendingPathComponent("file")
+                try bytes.write(to: file)
+                #expect(try LampZlib.decompress(LampPublishedSQLite.pack(databaseAt: file)) == bytes)
+                let packed = folder.appendingPathComponent("file.lamp")
+                try LampPublishedSQLite.pack(fileAt: file, to: packed)
+                #expect(try LampZlib.decompress(Data(contentsOf: packed)) == bytes)
+                #expect(try Data(contentsOf: file) == bytes)
+            }
         }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("lamp-stamp-\(UUID().uuidString)")
-        let packed = url.appendingPathExtension("lamp")
-        defer {
-            try? FileManager.default.removeItem(at: url)
-            try? FileManager.default.removeItem(at: packed)
-        }
-        let text = Data(repeating: 0x41, count: 200)
-        try text.write(to: url)
-        try LampPublishedSQLite.pack(fileAt: url, to: packed)
-        #expect(try Data(contentsOf: url) == text)
+    }
+
+    private func withFolder(_ body: (URL) throws -> Void) throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("lamp-stamp-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try body(folder)
     }
 
     /// A small database, closed, as the SQLite numbered `version` would

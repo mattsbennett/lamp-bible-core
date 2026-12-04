@@ -85,8 +85,8 @@ public enum LampPersonalFile {
             throw LampLibraryError.integrityCheckFailed(integrityResults.joined(separator: "; "))
         }
 
-        let databaseData = try Data(contentsOf: databaseURL, options: [.mappedIfSafe])
-        guard let compressed = try? LampPublishedSQLite.pack(databaseData) else {
+        try queue.close()
+        guard let compressed = try? LampPublishedSQLite.pack(databaseAt: databaseURL) else {
             throw LampLibraryError.invalidPersonalContent(
                 "Lamp Bible could not create the portable archive."
             )
