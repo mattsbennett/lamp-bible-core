@@ -1890,11 +1890,40 @@ public enum LampPresentationDeckValidator {
         guard !value.hasPrefix("/"), !value.hasPrefix("~"), !value.hasPrefix("\\") else { return false }
         guard !value.contains("\\"), !value.contains(":") else { return false }
         guard value.unicodeScalars.allSatisfy({ $0 != "\0" }) else { return false }
+        // The checks here read the path's syntax by characters, and a path is
+        // walked, and read by the skill's script, a scalar at a time: the two
+        // agree only where each of `/ \ : ~ .` is a whole character, with no
+        // mark on it and nothing joined to it, and the path doesn't start
+        // with a mark. A slash joined to a prepended mark before it is one
+        // character to Swift, so `Assets\u{600}/..` would be one component
+        // here and `..` to the walk; a slash with a combining mark on it
+        // likewise hides a folder. No real name is refused: a mark needs a
+        // base before it, and nothing is prepended to a slash.
+        guard let first = value.unicodeScalars.first, !extendsCharacter(first) else { return false }
+        let syntax: Set<Unicode.Scalar> = ["/", "\\", ":", "~", "."]
+        guard !value.contains(where: { $0.unicodeScalars.count > 1 && $0.unicodeScalars.contains(where: syntax.contains) })
+        else { return false }
 
         let components = value.split(separator: "/", omittingEmptySubsequences: false)
         guard !components.isEmpty else { return false }
         return components.allSatisfy { component in
             !component.isEmpty && component != "." && component != ".." && !component.hasPrefix(".")
+        }
+    }
+
+    /// Whether `scalar` joins the character before it: a mark of any kind,
+    /// a zero-width joiner or non-joiner, a halfwidth sound mark, an emoji
+    /// modifier or a tag. The skill's script holds the same set, in its
+    /// test of whether a code point extends a grapheme, so both validators
+    /// refuse the same paths.
+    static func extendsCharacter(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .nonspacingMark, .spacingMark, .enclosingMark: return true
+        default: break
+        }
+        switch scalar.value {
+        case 0x200C, 0x200D, 0xFF9E, 0xFF9F, 0x1F3FB...0x1F3FF, 0xE0020...0xE007F: return true
+        default: return false
         }
     }
 

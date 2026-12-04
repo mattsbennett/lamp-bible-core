@@ -330,6 +330,15 @@ struct LampPresentationAssetTests {
             "Assets/.hidden.jpg",
             "C:\\Windows\\win.ini",
             "Assets\\photo.jpg",
+            // Syntax under a mark, or joined to what precedes it, read apart
+            // by characters and by scalars: the walk would see `..`, a
+            // hidden name or a second folder.
+            "Assets/\u{301}../x.jpg",
+            "\u{301}Assets/photo.jpg",
+            "Assets/.\u{301}hidden.jpg",
+            "Assets\u{600}/../x.jpg",
+            "~\u{301}/x.jpg",
+            "Assets/a:\u{301}b.jpg",
         ]
         for path in refused {
             #expect(store.assetURL(forAssetPath: path) == nil, "resolved \(path)")
