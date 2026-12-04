@@ -7718,16 +7718,8 @@ public actor LampLibrary {
         walkLinks(of: sense) { value, field, placing in
             Self.collectDictionaryEntryLinks(from: value, field: field, placing: placing, into: &links)
         }
-        // Folded as their ids are, but by their parts, so no label, NUL and
-        // all, can pass for another link's place. Found by Codex.
-        struct Identity: Hashable {
-            let key: String, text: String?, field: LampDictionaryStyle.Field?, range: Range<Int>?
-        }
-        var seen = Set<Identity>()
-        return links.filter {
-            seen.insert(Identity(key: $0.key, text: $0.text, field: $0.range == nil ? nil : $0.field, range: $0.range))
-                .inserted
-        }
+        var seen = Set<String>()
+        return links.filter { seen.insert($0.id).inserted }
     }
 
     /// Hands each part of a lexicon sense to `collect`, a scripture link's
@@ -7740,7 +7732,7 @@ public actor LampLibrary {
         of sense: [String: Any],
         _ collect: (Any, LampDictionaryStyle.Field?, (shown: [Unicode.Scalar], offset: Int)?) -> Void
     ) {
-        var fieldKeys: Set<String> = ["references"]
+        var fieldKeys: Set<String> = []
         // A legacy sense may carry annotations beside its fields, read with
         // its text as the old walk read them, with no field or place. Found
         // by Codex.

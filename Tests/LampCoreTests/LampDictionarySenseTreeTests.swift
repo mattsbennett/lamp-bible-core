@@ -453,5 +453,21 @@ struct LampDictionarySenseTreeTests {
         let links = try #require(senses.first).dictionaryLinks
         #expect(links.count == 2)
         #expect(links.compactMap(\.range) == [0..<2])
+        // And told apart by a reader. Found by Codex.
+        #expect(Set(links.map(\.id)).count == 2)
+    }
+
+    /// Found by Codex on the seventh round: annotations within a legacy
+    /// reference are read, as the old walk read them, placed nowhere.
+    @Test func annotationsWithinAReferenceAreStillRead() throws {
+        let senses = LampLibrary.dictionarySenses(from: """
+        [{"id": "1", "definition": "d", "references": [{"sv": 1001001, "note": {"text": "see Ex 2:2 (G2)", "annotations": [
+            {"type": "scripture", "start": 4, "end": 10, "data": {"sv": 2002002}},
+            {"type": "lexicon-ref", "start": 12, "end": 14, "data": {"strongs": "G2"}}]}}]}]
+        """)
+        let sense = try #require(senses.first)
+        #expect(sense.scriptureLinks.map(\.startReference) == [2002002, 1001001])
+        #expect(sense.dictionaryLinks.map(\.key) == ["G2"])
+        #expect(sense.dictionaryLinks.map(\.range) == [nil])
     }
 }

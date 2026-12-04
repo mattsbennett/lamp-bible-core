@@ -68,7 +68,10 @@ enum LampDictionaryStyles {
             guard let paragraph = Paragraph(segment.object, at: segment.offset) else { return [] }
             return (segment.object["annotations"] as? [Any] ?? []).compactMap { value in
                 guard let annotation = value as? [String: Any], let kind = kind(of: annotation),
-                      let range = shownRange(of: annotation, in: paragraph, shown: shownScalars)
+                      // A style looks as far as it ever did: a sense has few
+                      // of them, and one counted in graphemes can be far off.
+                      // Found by Codex.
+                      let range = shownRange(of: annotation, in: paragraph, shown: shownScalars, reach: .max)
                 else { return nil }
                 return LampDictionaryStyle(field: field, kind: kind, start: range.lowerBound, end: range.upperBound)
             }
@@ -119,7 +122,7 @@ enum LampDictionaryStyles {
     /// Where an annotation of `paragraph` falls in what its field shows,
     /// counted in Unicode scalars: how a style and a link are both placed.
     static func shownRange(
-        of annotation: [String: Any], in paragraph: Paragraph, shown: [Unicode.Scalar]
+        of annotation: [String: Any], in paragraph: Paragraph, shown: [Unicode.Scalar], reach: Int = linkReach
     ) -> Range<Int>? {
         // Read as a link's words are cut, a number written as a string
         // included. Found by Codex.
@@ -157,7 +160,7 @@ enum LampDictionaryStyles {
         // the ones annotated. Found by Codex.
         let own = min(paragraph.offset, shown.count)..<min(paragraph.offset + visible.count, shown.count)
         let near = paragraph.offset + min(max(low, visible.lowerBound), visible.upperBound) - visible.lowerBound
-        return match(expected, in: shown, within: own, near: near)
+        return match(expected, in: shown, within: own, near: near, reach: reach)
     }
 
     private static func kind(of annotation: [String: Any]) -> LampDictionaryStyle.Kind? {
@@ -175,8 +178,9 @@ enum LampDictionaryStyles {
         }
     }
 
-    /// How far from its offsets a label is looked for.
-    static let reach = 256
+    /// How far from its offsets a link's label is looked for: a definition
+    /// can hold hundreds of links, each looked for in turn.
+    static let linkReach = 256
 
     /// Where `expected` is in `shown`, within `bounds`: at `position` if it
     /// is there, else the occurrence nearest it. Nearest, not first, because
@@ -186,7 +190,8 @@ enum LampDictionaryStyles {
         _ expected: [Unicode.Scalar],
         in shown: [Unicode.Scalar],
         within bounds: Range<Int>,
-        near position: Int
+        near position: Int,
+        reach limit: Int
     ) -> Range<Int>? {
         let length = expected.count
         guard length <= bounds.count else { return nil }
@@ -199,7 +204,7 @@ enum LampDictionaryStyles {
         // paragraph for each shifted offset, or each label not in it, read a
         // long definition's hundreds of links slowly. Found by Codex. Words
         // further off than that are left unplaced.
-        let reach = min(max(position - bounds.lowerBound, bounds.upperBound - position), Self.reach)
+        let reach = min(max(position - bounds.lowerBound, bounds.upperBound - position), limit)
         for distance in 0...max(reach, 0) {
             if holds(position - distance) { return (position - distance)..<(position - distance + length) }
             if holds(position + distance) { return (position + distance)..<(position + distance + length) }

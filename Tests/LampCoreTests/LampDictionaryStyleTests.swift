@@ -69,6 +69,19 @@ struct LampDictionaryStyleTests {
         #expect(entry.styles.map { words(definition, $0) } == ["love"])
     }
 
+    /// A style counted in graphemes, far from its place in scalars, is
+    /// still found by its words, however far: a sense has few styles.
+    /// Found by Codex.
+    @Test func aStyleFarFromItsOffsetsIsStillFoundByItsWords() async throws {
+        let text = String(repeating: "כָּפַר ", count: 100) + "love"
+        let entry = try await sense(#"""
+            {"definition": {"text": "\#(text)", "annotations": [
+              {"type": "emphasis", "start": 400, "end": 404, "text": "love", "data": {"style": "italic"}}]}}
+            """#)
+        let definition = try #require(entry.definition)
+        #expect(entry.styles.map { words(definition, $0) } == ["love"])
+    }
+
     private func words(_ text: String, _ style: LampDictionaryStyle) -> String {
         let scalars = Array(text.unicodeScalars)
         var view = String.UnicodeScalarView()

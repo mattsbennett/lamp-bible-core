@@ -801,11 +801,13 @@ public struct LampDictionarySenseRow: Equatable, Sendable {
 public struct LampDictionaryLink: Identifiable, Equatable, Sendable {
     /// Two annotations opening one entry with the same words are two links
     /// where each has its own place, so a reader puts each on its own words.
-    /// The place follows a NUL, which no key or label a reader shows holds,
-    /// so a label cannot pass for a place. Found by Codex.
+    /// The key and the words are each written after their length, so no
+    /// key or label can pass for another link's, or for a place. Found by
+    /// Codex.
     public var id: String {
-        guard let range else { return "\(key):\(text ?? "")" }
-        return "\(key):\(text ?? "")\u{0}\(field?.rawValue ?? ""):\(range.lowerBound)-\(range.upperBound)"
+        let words = text.map { "\($0.utf8.count):\($0)" } ?? "-"
+        let place = range.map { "@\(field?.rawValue ?? ""):\($0.lowerBound)-\($0.upperBound)" } ?? ""
+        return "\(key.utf8.count):\(key)\(words)\(place)"
     }
 
     public let text: String?
