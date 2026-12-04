@@ -335,17 +335,14 @@ extension LampZlib {
 
     /// Packs the file at `source` into `url`, a chunk at a time, in the
     /// format `NSData.compressed(using: .zlib)` writes.
+    /// The file is mapped and packed whole, as on Apple platforms: zlib's
+    /// bytes can depend on where its input runs out.
     public static func compress(fileAt source: URL, to url: URL) throws {
-        let input = try FileHandle(forReadingFrom: source)
-        defer { try? input.close() }
+        let data = try Data(contentsOf: source, options: .alwaysMapped)
         let output = try openForWriting(url)
         defer { try? output.close() }
         try portable {
-            try LampDeflate.deflate(reading: { buffer in
-                guard let chunk = try input.read(upToCount: buffer.count) else { return 0 }
-                buffer.copyBytes(from: chunk)
-                return chunk.count
-            }, sink: { try output.write(contentsOf: $0) })
+            try LampDeflate.deflate(data) { try output.write(contentsOf: $0) }
         }
     }
 

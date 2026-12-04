@@ -33,22 +33,6 @@ struct LampDeflateTests {
         #expect(try LampDeflate.inflate(Data([0x03, 0x00])) == Data())
     }
 
-    /// The bytes do not depend on how the input arrives.
-    @Test func packsTheSameBytesHoweverTheInputIsSplit() throws {
-        let small = Self.mixed.prefix(200_000)
-        for (input, piece) in [(small, 1), (Self.mixed, 7_919), (Self.mixed, 65_536), (Self.mixed, (1 << 20) - 1)] {
-            var offset = input.startIndex
-            var packed = Data()
-            try LampDeflate.deflate(reading: { buffer in
-                let count = min(piece, buffer.count, input.endIndex - offset)
-                buffer.copyBytes(from: input[offset..<offset + count])
-                offset += count
-                return count
-            }, sink: { packed.append(contentsOf: $0) })
-            #expect(packed == (try LampDeflate.deflate(input)), "split every \(piece) bytes")
-        }
-    }
-
     @Test func stopsReadingAtTheStreamsEnd() throws {
         let packed = try LampDeflate.deflate(Data("short".utf8)) + Data("trailing".utf8)
         var reads = 0
@@ -193,7 +177,18 @@ struct LampDeflateTests {
         ("noise", noise(count: 3 << 20, seed: 0x5EED)),
         ("zeros", Data(repeating: 0, count: 5 << 20)),
         ("mixed", mixed),
+        ("window edge", windowEdge),
     ]
+
+    /// A match at zlib's farthest distance, 32,506 bytes, ending just short
+    /// of 64 KiB: handed to zlib as a first piece of 65,535 bytes and then
+    /// the rest, this packed to other bytes than Apple's. Whole, it packs
+    /// to Apple's.
+    static let windowEdge: Data = {
+        var data = noise(count: 80_000, seed: 4)
+        data.replaceSubrange(65_274..<65_374, with: data[32_768..<32_868])
+        return data
+    }()
 
     /// LampModuleKit's own sources, end to end: some hundreds of KB of text.
     static let sources: Data = {

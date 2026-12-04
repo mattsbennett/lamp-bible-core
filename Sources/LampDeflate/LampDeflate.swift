@@ -29,46 +29,33 @@ public enum LampDeflate {
     /// final block, as Apple's encoder writes.
     public static func deflate(_ data: Data) throws -> Data {
         var packed = Data()
-        var offset = data.startIndex
-        try deflate(reading: { buffer in
-            let count = min(buffer.count, data.endIndex - offset)
-            buffer.copyBytes(from: data[offset..<offset + count])
-            offset += count
-            return count
-        }, sink: { packed.append(contentsOf: $0) })
+        try deflate(data) { packed.append(contentsOf: $0) }
         return packed
     }
 
-    /// Packs what `read` gives, a chunk at a time, handing each piece of
-    /// output to `sink`. `read` fills as much of its buffer as it likes and
-    /// returns the count, 0 once the input has ended. The bytes do not
-    /// depend on how the input is split.
-    public static func deflate(
-        reading read: (UnsafeMutableRawBufferPointer) throws -> Int,
-        sink: (UnsafeRawBufferPointer) throws -> Void
-    ) throws {
+    /// Packs `data`, handing each piece of output to `sink`. The input is
+    /// offered to zlib whole, as Apple's encoder takes it: zlib's bytes can
+    /// depend on where its input runs out, so input handed over in pieces
+    /// may pack differently (a first piece of 65,535 bytes did). A file is
+    /// mapped and passed whole, not read in chunks.
+    public static func deflate(_ data: Data, sink: (UnsafeRawBufferPointer) throws -> Void) throws {
         let stream = try Stream(deflating: true)
-        let input = UnsafeMutableRawBufferPointer.allocate(byteCount: chunkSize, alignment: 1)
-        defer { input.deallocate() }
         let output = UnsafeMutableRawBufferPointer.allocate(byteCount: chunkSize, alignment: 1)
         defer { output.deallocate() }
-        while true {
-            let count = try read(input)
-            let finishing = count == 0
-            var offered = UnsafeRawBufferPointer(rebasing: input[..<count])
+        try data.withUnsafeBytes { input in
+            var offered = input
             while true {
+                // zlib takes at most 4 GiB a call, so only input larger than
+                // that reaches it in more than one piece.
+                let finishing = offered.count <= Stream.limit
                 let step = stream.step(offered, output, flush: finishing ? Z_FINISH : Z_NO_FLUSH)
                 offered = UnsafeRawBufferPointer(rebasing: offered[step.consumed...])
                 if step.produced > 0 {
                     try sink(UnsafeRawBufferPointer(rebasing: output[..<step.produced]))
                 }
                 if step.status == Z_STREAM_END { return }
-                guard step.status == Z_OK || step.status == Z_BUF_ERROR,
-                      step.consumed > 0 || step.produced > 0 || !finishing
+                guard step.status == Z_OK || step.status == Z_BUF_ERROR, step.consumed > 0 || step.produced > 0
                 else { throw Failure.invalidData }
-                // Without finishing, a call that took everything offered and
-                // left room in the output has nothing more to give yet.
-                if !finishing, offered.isEmpty, step.produced < output.count { break }
             }
         }
     }
@@ -190,6 +177,10 @@ public enum LampDeflate {
         private let deflating: Bool
         private let started: Bool
 
+        /// The most zlib takes or fills in one call. Clamped, as
+        /// `Int(UInt32.max)` traps where `Int` is 32 bits.
+        static let limit = Int(clamping: UInt32.max)
+
         /// A stream that packs at Apple's settings, or one that unpacks.
         init(deflating: Bool) throws {
             stream = .allocate(capacity: 1)
@@ -215,10 +206,8 @@ public enum LampDeflate {
         func step(
             _ input: UnsafeRawBufferPointer, _ output: UnsafeMutableRawBufferPointer, flush: Int32
         ) -> (status: Int32, consumed: Int, produced: Int) {
-            // Clamped, as `Int(UInt32.max)` traps where `Int` is 32 bits.
-            let limit = Int(clamping: UInt32.max)
-            let offered = min(input.count, limit)
-            let room = min(output.count, limit)
+            let offered = min(input.count, Self.limit)
+            let room = min(output.count, Self.limit)
             stream.pointee.next_in = UnsafeMutablePointer(mutating: input.baseAddress?.assumingMemoryBound(to: UInt8.self))
             stream.pointee.avail_in = UInt32(offered)
             stream.pointee.next_out = output.baseAddress?.assumingMemoryBound(to: UInt8.self)

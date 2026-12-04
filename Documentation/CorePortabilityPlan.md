@@ -168,10 +168,21 @@ at level 6 they fail on the text, database and mixed inputs, the streamed
 encoder and the digest pin. The core suite is green with the digest pins
 unchanged, and the Mac app builds Debug against it. The off-Apple branch of
 `LampZlib` was also type-checked and run on the Mac from a copy with the
-`#if` flipped, and matched NSData's bytes. Codex took two rounds (a
-`z_errmsg` a stock static zlib also defines, a 32-bit trap, a level
-parameter that made split input matter at level 0), all fixed. Found on the
-way:
+`#if` flipped, and matched NSData's bytes. Codex took three rounds, all
+fixed: a `z_errmsg` a stock static zlib also defines, a 32-bit trap, and
+twice the same class, packed bytes that depend on how the input is split.
+Found on the way:
+
+- zlib's bytes are not independent of how its input arrives, even at
+  level 5: a first piece of 65,535 bytes followed by the rest packed a
+  match at the farthest distance differently from Apple's. So LampDeflate
+  takes its input whole, as Apple's encoder does, and the off-Apple
+  `compress(fileAt:to:)` maps the file instead of reading it in chunks.
+  Input over 4 GiB still reaches zlib in pieces, since zlib takes at most
+  that much per call; such a file might pack to bytes other than Apple's
+  and be republished once. That is left as it is: published files are far
+  smaller (the bundled module set is 130 MB packed), and the cost is one
+  republish, not a loss.
 
 - 11 sites called NSData's zlib directly; the other 7 of the 18 already
   went through `LampZlib`.
