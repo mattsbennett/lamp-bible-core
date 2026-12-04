@@ -1332,7 +1332,10 @@ public struct ModuleJSONInspector: Sendable {
         issues: inout [ModuleValidationIssue]
     ) {
         guard let entries = array(root["entries"]) else { return }
+        let meta = object(root["meta"]) ?? root
+        let headword = LampDictionaryKeyType.isHeadword(string(meta["keyType"]))
         var firstIndexByKey: [String: Int] = [:]
+        var firstIndexByFoldedKey: [[UInt8]: Int] = [:]
 
         for (index, value) in entries.enumerated() {
             guard let entry = object(value), let key = string(entry["key"]), !key.isEmpty else { continue }
@@ -1342,8 +1345,36 @@ public struct ModuleJSONInspector: Sendable {
                     path: "/entries/\(index)/key",
                     message: "Duplicate entry key ‘\(key)’; it first appears at /entries/\(firstIndex)/key."
                 ))
+                continue
+            }
+            firstIndexByKey[key] = index
+            // Checked as stored: SQLite keeps a bound key up to its first NUL
+            // (Codex).
+            let storedKey = String(key.prefix { $0 != "\0" })
+            // A lookup matches keys as SQLite's NOCASE does, folding ASCII
+            // letters only and comparing bytes, so two keys equal so are one
+            // key to a reader. Bytes, not Swift's equality, which takes a
+            // composed and a decomposed accent for one (Codex).
+            let folded = Array(storedKey.utf8).map { (0x41...0x5A).contains($0) ? $0 + 32 : $0 }
+            if let firstIndex = firstIndexByFoldedKey[folded] {
+                issues.append(.init(
+                    severity: .warning,
+                    path: "/entries/\(index)/key",
+                    message: "Entry key ‘\(key)’ differs from the one at /entries/\(firstIndex)/key only in case; "
+                        + "a lookup matches keys without case, so one hides the other."
+                ))
             } else {
-                firstIndexByKey[key] = index
+                firstIndexByFoldedKey[folded] = index
+            }
+            // A Strong's key never opens a headword dictionary's entry
+            // (record 0144), so an entry keyed like one is never found by it.
+            if headword, LampStrongsKeyShape.typedKey(storedKey) != nil {
+                issues.append(.init(
+                    severity: .warning,
+                    path: "/entries/\(index)/key",
+                    message: "Entry key ‘\(key)’ reads as a Strong's number in a headword dictionary; "
+                        + "a Strong's lookup never opens it, so key it by its headword."
+                ))
             }
         }
     }

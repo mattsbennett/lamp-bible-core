@@ -2,7 +2,8 @@
 
 Status: Proposed, 2026-12-03. `../LexiconNestedSensesPlan.md`, planned by
 Fable and approved by the owner. Item 1 (a Strong's key opens no headword
-entry) is held by `LampDictionaryHeadwordTests`.
+entry) is held by `LampDictionaryHeadwordTests`, item 2 (the key checks) by
+`LampDictionaryKeyCheckTests`.
 
 ## Context
 
@@ -34,6 +35,15 @@ Strong's lookup.
   by Codex). A key type missing, not
   text, or kept nowhere is not headword, so every dictionary written before
   reads as before.
+
+- **Keys a reader would miss are warned of where they are written.** The
+  inspector warns of a key that reads as a Strong's number in a headword
+  dictionary, since a Strong's lookup never opens it, and of two keys equal
+  under SQLite's NOCASE, which folds ASCII letters only, since a lookup
+  takes them for one. Warnings in 2.x, which has an installed base; no
+  measured file trips either. The Strong's key's shape moved to
+  LampModuleKit (`LampStrongsKeyShape`) for the inspector to read it, and
+  `LampStrongsKey` forwards to it.
 
 The rest of the decision lands with the plan's later items: nested senses
 in 3.0, each with the text its source prints at its own level; offsets in
