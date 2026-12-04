@@ -2,7 +2,8 @@
 
 Status: **Done in core** (items 1–7, 2026-12-03). Planned by Fable, its
 load-bearing claims checked against the code before work began. Record 0144.
-The hand-offs below are the apps' and the modules repository's.
+Both apps' hand-offs are done (2026-12-04); the modules repository's is
+under way.
 
 Asked for by the modules session for BDB, whose source marks its outline,
 and approved by the owner on 2026-12-03 in place of a new module kind for
@@ -78,6 +79,23 @@ article dictionaries. Article bodies (the book block model, for DNTB) are
 7. Record 0144 written to the domain-modeling bar (0153).
 
 ## Hand-offs
+
+Where each stands, as of 2026-12-04:
+
+- **Phone:** done (iOS b379f0e).
+- **Mac:** done. The outline drew first. Each annotation is now one tap
+  target, placed by where core says its words are (Mac a706e802, on core
+  529b11fb). Core's part: every lexicon link, to a passage
+  (`LampScriptureLink`) or to an entry (`LampDictionaryLink`), names the
+  field its annotation sits in and where its words fall in that field's shown text,
+  counted in Unicode scalars. A passage link also says which annotation
+  gave it. A link core cannot place has no range, and a reader finds it by
+  its words.
+- **Modules:** under way. A CC0 BDB is converted to a 3.0 lexicon in
+  lamp-bible-modules, a private repository (1af88fa, 75ba3c9); it enters
+  the bundle now that both apps read the tree.
+
+What each was asked to do:
 
 - **Phone:** skip a headword dictionary in `userDictionaryEntries` by the
   same key rule; decode `label` and `senses`, a bad child dropped alone;
