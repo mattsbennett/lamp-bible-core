@@ -1901,17 +1901,32 @@ public actor LampLibrary {
         let dictionaries = try installedModules().filter {
             $0.kind == .dictionary && (moduleIDs == nil || moduleIDs?.contains($0.id) == true)
         }
-        let placeholders = Array(repeating: "?", count: normalizedKeys.count).joined(separator: ", ")
+        // A headword dictionary (a Bible dictionary's articles) is asked for
+        // words only: a Strong's key never answers from one, so a lookup of
+        // G26 cannot open an article that happens to be keyed so. Any other
+        // key does, which is how a search hit or an entry link opens it.
+        let wordKeys = normalizedKeys.filter { LampStrongsKey.typedKey($0) == nil }
         var results: [LampDictionaryResult] = []
 
         for dictionary in dictionaries {
-            let queue = try openDatabase(moduleID: dictionary.id)
+            // Bundled or installed by the file opened, not by the list read
+            // before it: another process may install over a bundled one
+            // in between (Codex).
+            let url = try databaseURL(moduleID: dictionary.id)
+            let bundled = url.path != databasesURL
+                .appendingPathComponent(storageKey(for: dictionary.id)).appendingPathExtension("sqlite").path
+            let queue = try openReadOnlyDatabase(at: url)
             let entries = try queue.read { db -> [LampDictionaryResult] in
                 let tables = try tableNames(in: db)
                 guard tables.contains("dictionary_entries") else { return [] }
                 let columns = Set(try Row.fetchAll(db, sql: "PRAGMA table_info(dictionary_entries)")
                     .compactMap { $0["name"] as String? })
                 guard columns.contains("senses_json") else { return [] }
+                let keysAsked = try dictionaryIsHeadword(
+                    db, tables: tables, moduleID: dictionary.id, bundled: bundled
+                ) ? wordKeys : normalizedKeys
+                guard !keysAsked.isEmpty else { return [] }
+                let placeholders = Array(repeating: "?", count: keysAsked.count).joined(separator: ", ")
 
                 var arguments = StatementArguments()
                 let moduleCondition: String
@@ -1921,7 +1936,7 @@ public actor LampLibrary {
                 } else {
                     moduleCondition = ""
                 }
-                arguments += StatementArguments(normalizedKeys)
+                arguments += StatementArguments(keysAsked)
                 let rows = try Row.fetchAll(db, sql: """
                     SELECT id, key, lemma, transliteration, pronunciation, senses_json
                     FROM dictionary_entries
@@ -1957,6 +1972,27 @@ public actor LampLibrary {
             if lhsOrder != rhsOrder { return lhsOrder < rhsOrder }
             return $0.moduleName.localizedStandardCompare($1.moduleName) == .orderedAscending
         }
+    }
+
+    /// Whether the dictionary `moduleID` in `db` is keyed by headword
+    /// (`LampDictionaryKeyType`), by the key type kept where its kind of file
+    /// keeps it: a bundled lexicon's in the bundle's `lexicons` row for it,
+    /// an installed file's in its `module_metadata`. Chosen by where the
+    /// module comes from, not by which tables the file happens to have: an
+    /// installed file holding an empty `lexicons` too was read from it, and
+    /// its headword entries answered a Strong's key (Codex). A key type
+    /// missing, not text, or not kept there is not headword, so every
+    /// dictionary written before is read as before.
+    private func dictionaryIsHeadword(
+        _ db: Database, tables: Set<String>, moduleID: String, bundled: Bool
+    ) throws -> Bool {
+        let table = bundled ? "lexicons" : "module_metadata"
+        guard tables.contains(table), try columnNames(in: db, table: table).contains("key_type") else { return false }
+        let stored = bundled
+            ? try DatabaseValue.fetchOne(db, sql: "SELECT key_type FROM lexicons WHERE id = ?", arguments: [moduleID])
+            : try DatabaseValue.fetchOne(db, sql: "SELECT key_type FROM module_metadata LIMIT 1")
+        guard case .string(let keyType)? = stored?.storage else { return false }
+        return LampDictionaryKeyType.isHeadword(keyType)
     }
 
     /// Resolves a lexicon key through the mappings embedded in the bundled

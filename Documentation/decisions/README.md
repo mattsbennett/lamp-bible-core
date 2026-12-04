@@ -274,3 +274,7 @@ media-carrying lamp plan, on the phone: a shared `.lamp` copied once and
 streamed to a temporary database with C1's `LampZlib.decompress(fileAt:)`,
 named by core's identity rules rather than its file's name, so a renamed
 file imports.
+
+0144 (a 3.0 lexicon nests its senses, and a Strong's key opens no headword
+entry) is the lexicon nested-senses plan: a headword dictionary answers
+words only, never a Strong's key, wherever its key type is kept.
