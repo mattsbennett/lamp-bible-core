@@ -86,6 +86,7 @@ MEMBER_DECL = re.compile(
     + r"(?:struct|class|enum|actor|typealias|func|var|let|case)\s+([A-Za-z_]\w*)",
     re.M,
 )
+FREE_TEST = re.compile(r"^@Test\b", re.M)
 TEST_MARK = re.compile(r"@Test\b|@Suite\b|\bfunc test[A-Z_]\w*\s*\(")
 # Names too common to say anything about who uses a file.
 COMMON = {"init", "body", "id", "value", "name", "text", "url", "data", "count"}
@@ -101,6 +102,7 @@ class SwiftFile:
     literals: list[str]
     is_test: bool
     target: str
+    free_tests: bool = False  # a top-level `@Test func`, which no suite filter names
     # Each top-level declaration: what it declares, and the names its body uses.
     parts: list[tuple[frozenset[str], set[str]]] = field(default_factory=list)
 
@@ -157,8 +159,9 @@ def parse(repo: str, path: str, text: str) -> SwiftFile:
             if name not in suites:
                 suites.append(name)
     folders = path.split("/")
+    free = is_test and bool(FREE_TEST.search(text))
     return SwiftFile(repo, path, tokens, declared, suites, literals, is_test,
-                     folders[1] if len(folders) > 2 else "", parts)
+                     folders[1] if len(folders) > 2 else "", free, parts)
 
 
 class Index:
@@ -206,12 +209,13 @@ class Index:
         return out
 
     def users_of_declarations(self, names: set[str], repos: tuple[str, ...]) -> set[str]:
-        """The names of the source declarations whose bodies use `names`: one
-        step out. A declaration, not its whole file, so a large file that
-        mentions a name once does not bring in everything it declares."""
+        """The names of the declarations whose bodies use `names`: one step
+        out. Test files count, since a suite often reaches the change through
+        a fixture helper. A declaration, not its whole file, so a large file
+        that mentions a name once does not bring in everything it declares."""
         out = set()
         for (repo, _), f in self.files.items():
-            if repo in repos and not f.is_test and f.tokens & names:
+            if repo in repos and f.tokens & names:
                 for items, used in f.parts:
                     if used & names:
                         out |= self.names_of(items)
@@ -224,15 +228,18 @@ class Index:
         ]
 
 
+# Paths are read NUL-delimited: otherwise git quotes a name holding a
+# non-ASCII letter, and the quoted name matches no folder.
 def tracked_and_untracked(repo_dir: str) -> list[str]:
-    tracked = git(repo_dir, "ls-files").splitlines()
-    untracked = git(repo_dir, "ls-files", "--others", "--exclude-standard").splitlines()
-    return tracked + untracked
+    tracked = git(repo_dir, "ls-files", "-z").split("\0")
+    untracked = git(repo_dir, "ls-files", "-z", "--others", "--exclude-standard").split("\0")
+    return [p for p in tracked + untracked if p]
 
 
 def changed_files(repo_dir: str, base: str) -> list[str]:
-    names = git(repo_dir, "diff", "--name-only", base).splitlines()
-    names += git(repo_dir, "ls-files", "--others", "--exclude-standard").splitlines()
+    # Both sides of a rename: tests may read the old path.
+    names = git(repo_dir, "diff", "-z", "--name-only", "--no-renames", base).split("\0")
+    names += git(repo_dir, "ls-files", "-z", "--others", "--exclude-standard").split("\0")
     return sorted(set(n for n in names if n))
 
 
@@ -283,6 +290,8 @@ class Pick:
     why: list[str] = field(default_factory=list)
 
     def add_file(self, f: SwiftFile) -> int:
+        if f.free_tests and not any(f.path in r for r in self.full):
+            self.full.append(f"{f.path}: holds a top-level @Test func, which a suite filter cannot name")
         added = 0
         for suite in f.suites:
             bucket = self.suites.setdefault(f.target, set())
@@ -391,7 +400,9 @@ def select(root: str, changes: dict[str, list[str]], index: Index,
                 note(repo, f"{label}: changed test file, runs {', '.join(f.suites)}")
             subject = f or old
             names = index.names(subject, old)
-            reach_repos = (repo,) + DOWNSTREAM.get(repo, ())
+            # A test file's declarations live in its test target, which no
+            # other repo can import.
+            reach_repos = (repo,) + (DOWNSTREAM.get(repo, ()) if top == "Sources" else ())
             reached: list[tuple[SwiftFile, str]] = []
             frontier, known = names, set(names)
             for step in range(depth + 1):
@@ -408,7 +419,7 @@ def select(root: str, changes: dict[str, list[str]], index: Index,
                 tstem = os.path.splitext(os.path.basename(t.path))[0]
                 if tstem.endswith("Tests") and tstem.startswith(stem) and not t.path == path:
                     reached.append((t, f"named for {stem}"))
-            if repo == CORE:
+            if repo == CORE and top == "Sources":
                 mac_users = [s for s in index.users(names, (MAC,), tests=False)] if names else []
                 if mac_users:
                     picks[MAC].build.append(f"{label}: the Mac names {sorted(mac_users[0].tokens & names)[0]} ({mac_users[0].path})")
