@@ -305,3 +305,6 @@ amending 0029 and 0095.
 the owner's process-wins plan: six tests that failed only in full runs made
 deterministic, one of them a real race in Studio's still write, and the
 workflow skill's flake triage step.
+0151 (the Mac offers a book's or commentary's media files in its export) is the
+Mac's M2 of the media-carrying lamp plan, on core's C4b (0148, 0149); with it
+the plan is done on core, the Mac (0146) and the phone (0143, 0147).
