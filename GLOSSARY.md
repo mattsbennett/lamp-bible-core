@@ -107,6 +107,30 @@ The pictures and recordings a book or **Commentary** names, kept in folders of
 their own beside its **Module**; a shared `.lamp` may carry them inside.
 _Avoid_: assets, attachments, images (for both kinds)
 
+## Lexicon
+
+**Lexicon**:
+A **Module** of **Entries** looked up by key: a Greek or Hebrew lexicon such as
+BDB or Strong's, or a Bible dictionary's articles.
+_In code_: dictionary (`LampModuleKind.dictionary`)
+
+**Entry**:
+One word or article in a **Lexicon**, found by its key.
+
+**Sense**:
+One meaning of an **Entry** as its source prints it, holding its own level's text
+and the **Senses** printed under it, marked by a label such as `1.` or `a.`.
+
+**Outline**:
+An **Entry**'s **Senses** at every level, in print order; a summary or a popover
+reads only its top level.
+_Avoid_: tree (in anything a reader sees)
+
+**Headword dictionary**:
+A **Lexicon** keyed by its words rather than by numbers, such as a Bible
+dictionary's articles; a Strong's number never opens its **Entries**.
+_In code_: key type `headword` (`LampDictionaryKeyType`)
+
 ## Writing
 
 **Writing**:
