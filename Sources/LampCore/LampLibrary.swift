@@ -8001,8 +8001,8 @@ public actor LampLibrary {
 
     /// `lexicon`: a lexicon sense's annotations, whose schema gives a list of
     /// passages as `data.refs`, read with it, each link told its annotation,
-    /// the field it is in, and where in that field's shown text (`placing`:
-    /// the text, and this annotated text's distance into it). A
+    /// the field it is in, and where in that field's shown text, which
+    /// `placing` gives with this annotated text's distance into it. A
     /// commentary's are read as before, with none of these: its units join
     /// several texts' links, so a number would mean nothing across them.
     /// Found by Codex.
