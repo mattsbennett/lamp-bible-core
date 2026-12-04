@@ -4,7 +4,8 @@ Status: Proposed, 2026-12-03. `../LexiconNestedSensesPlan.md`, planned by
 Fable and approved by the owner. Item 1 (a Strong's key opens no headword
 entry) is held by `LampDictionaryHeadwordTests`, item 2 (the key checks) by
 `LampDictionaryKeyCheckTests`, item 3 (one count) by
-`LampDictionaryAnnotationOffsetTests`.
+`LampDictionaryAnnotationOffsetTests`, item 4 (the tree in the model) by
+`LampDictionarySenseTreeTests`.
 
 ## Context
 
@@ -54,9 +55,19 @@ Strong's lookup.
   pointed word cut a different word. It counts code points now, and the
   schema and its README say so.
 
-The rest of the decision lands with the plan's later items: nested senses
-in 3.0, each with the text its source prints at its own level; a summary and a popover from top-level senses; and
-the inspector's key checks.
+- **A sense holds the senses printed under it, and only its own level's
+  text and links.** `LampDictionarySense` gains `id`, `label` (the printed
+  mark) and `children`, read from a sense's `senses` to a depth of 8, the
+  most 3.0 builds, so no file makes the reader recurse without end. A
+  sense's `senses` are taken out before its links and styles are read,
+  since those readers walk every value they are given and would have made a
+  child's links its parent's. `LampDictionaryResult.outline` gives every
+  sense at its depth in print order, for both apps to draw as indented rows,
+  and `summary`, what a popover shows, reads top-level senses only. Core and
+  the phone's bundled dictionaries read senses through the one reader.
+
+The rest of the decision lands with the plan's later items: search and the
+agent reading every level, and the 3.0 schema with its gate.
 
 ## Rejected
 

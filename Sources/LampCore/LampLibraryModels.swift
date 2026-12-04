@@ -727,6 +727,12 @@ public struct LampSeptuagintHebrew: Equatable, Sendable {
 }
 
 public struct LampDictionarySense: Equatable, Sendable {
+    /// As the lexicon gives it, an integer read as its digits. Nil where it
+    /// gives none, as most 2.x senses do.
+    public let id: String?
+    /// The mark the source prints for this sense ("1.", "a.", "Qal"), not
+    /// repeated in its text. Nil for unmarked text such as an entry's head.
+    public let label: String?
     public let partOfSpeech: String?
     public let gloss: String?
     public let shortDefinition: String?
@@ -740,8 +746,14 @@ public struct LampDictionarySense: Equatable, Sendable {
     /// The Hebrew this sense renders in the Septuagint, where the lexicon says
     /// so. Empty for every dictionary that does not carry the note.
     public let septuagintHebrew: [LampSeptuagintHebrew]
+    /// The senses printed under this one, in print order (a 3.0 lexicon's
+    /// outline, record 0144). Each sense's text, links and styles are its own
+    /// level's: a parent holds nothing of its children's.
+    public let children: [LampDictionarySense]
 
     public init(
+        id: String? = nil,
+        label: String? = nil,
         partOfSpeech: String? = nil,
         gloss: String? = nil,
         shortDefinition: String? = nil,
@@ -751,8 +763,11 @@ public struct LampDictionarySense: Equatable, Sendable {
         scriptureLinks: [LampScriptureLink] = [],
         dictionaryLinks: [LampDictionaryLink] = [],
         styles: [LampDictionaryStyle] = [],
-        septuagintHebrew: [LampSeptuagintHebrew] = []
+        septuagintHebrew: [LampSeptuagintHebrew] = [],
+        children: [LampDictionarySense] = []
     ) {
+        self.id = id
+        self.label = label
         self.partOfSpeech = partOfSpeech
         self.gloss = gloss
         self.shortDefinition = shortDefinition
@@ -763,6 +778,20 @@ public struct LampDictionarySense: Equatable, Sendable {
         self.dictionaryLinks = dictionaryLinks
         self.styles = styles
         self.septuagintHebrew = septuagintHebrew
+        self.children = children
+    }
+}
+
+/// One sense of an entry's outline at its depth: what an app draws as an
+/// indented row, the same in both apps, without a view per level.
+public struct LampDictionarySenseRow: Equatable, Sendable {
+    public let sense: LampDictionarySense
+    /// 0 for a top-level sense, 1 for one printed under it, and so on.
+    public let depth: Int
+
+    public init(sense: LampDictionarySense, depth: Int) {
+        self.sense = sense
+        self.depth = depth
     }
 }
 
@@ -815,6 +844,25 @@ public struct LampDictionaryResult: Identifiable, Equatable, Sendable {
         self.senses = senses
     }
 
+    /// Every sense at every level, each at its depth, in print order: a
+    /// sense, then the senses under it.
+    public var outline: [LampDictionarySenseRow] {
+        var rows: [LampDictionarySenseRow] = []
+        func add(_ senses: [LampDictionarySense], depth: Int) {
+            for sense in senses {
+                rows.append(LampDictionarySenseRow(sense: sense, depth: depth))
+                add(sense.children, depth: depth + 1)
+            }
+        }
+        add(senses, depth: 0)
+        return rows
+    }
+
+    /// Every sense at every level, in print order, for a reader that looks
+    /// through all of them, as search does.
+    public var everySense: [LampDictionarySense] { outline.map(\.sense) }
+
+    /// From top-level senses only: what a popover shows (record 0144).
     public var summary: String? {
         senses.lazy.compactMap { $0.shortDefinition ?? $0.gloss ?? $0.definition }.first
     }

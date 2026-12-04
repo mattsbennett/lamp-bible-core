@@ -7691,9 +7691,27 @@ public actor LampLibrary {
               let values = try? JSONSerialization.jsonObject(with: data) as? [Any] else {
             return []
         }
-        return values.compactMap { value in
-            guard let object = value as? [String: Any] else { return nil }
+        return dictionarySenses(in: values, depth: 0)
+    }
+
+    /// How deep a sense outline is read: 3.0 refuses a deeper one when it is
+    /// built (record 0144), and the reader, which reads every version alike,
+    /// stops there too, so no file can make it recurse without end.
+    static let deepestDictionarySense = 8
+
+    /// `values` as senses at `depth`, each with the senses under it. A sense
+    /// is read from its own fields: its `senses` are taken out before its
+    /// links, styles and notes are, which walk every value they are given and
+    /// so made a child's links its parent's.
+    private static func dictionarySenses(in values: [Any], depth: Int) -> [LampDictionarySense] {
+        values.compactMap { value in
+            guard var object = value as? [String: Any] else { return nil }
+            let childValues = object.removeValue(forKey: "senses") as? [Any] ?? []
+            let children = depth + 1 < deepestDictionarySense
+                ? dictionarySenses(in: childValues, depth: depth + 1) : []
             return LampDictionarySense(
+                id: LampModuleText.stringValue(object["id"]),
+                label: LampModuleText.stringValue(object["label"]),
                 partOfSpeech: LampModuleText.plainText(from: object["partOfSpeech"] ?? object["part_of_speech"]),
                 gloss: LampModuleText.plainText(from: object["gloss"]),
                 shortDefinition: LampModuleText.plainText(from: object["shortDefinition"] ?? object["short_definition"]),
@@ -7705,7 +7723,8 @@ public actor LampLibrary {
                 styles: LampDictionaryStyles.styles(in: object),
                 septuagintHebrew: LampSeptuagintHebrew.list(
                     from: object["septuagintHebrew"] ?? object["septuagint_hebrew"]
-                )
+                ),
+                children: children
             )
         }
     }
