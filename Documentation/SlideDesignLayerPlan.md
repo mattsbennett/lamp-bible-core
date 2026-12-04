@@ -181,8 +181,9 @@ nesting, `composedPlan` built up to nine times under one `validate`.
   `laidOutAttribution(plan:)`, `revealPlan(plan:composed:attribution:)`,
   `playedClip(behind:beside:)`); the validator's driver asks each plan
   once and hands it to its checks.
-- `validate` reaches 235,664 bytes in Debug, from 348,952 (331,368 at
-  0100); the stack test's budget is 288 KB, 1.25 times that.
+- `validate` reaches 234,288 bytes in Debug, 245,736 as a process's first
+  call, from 348,952 (331,368 at 0100); the stack test's budget is
+  286 KB, 1.25 times the warmed figure.
 - A plan pin, written first, holds what seven getters answer over every
   layout and form, laid out and arranged.
 - Splitting `plan` by layout and hoisting `place` weren't needed for half

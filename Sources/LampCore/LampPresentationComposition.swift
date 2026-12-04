@@ -643,20 +643,23 @@ extension LampPresentationSlide {
     /// How this slide's composition places its blocks, or nil where it has
     /// no frame Lamp draws, which leaves the slide to its layout.
     public var composedPlan: LampPresentationComposedPlan? {
-        guard composition?.drawnFrames.isEmpty == false else { return nil }
-        return composedPlan(over: plan)
+        // No frame drawn, no layout's plan built.
+        guard let frames = composition?.drawnFrames, !frames.isEmpty else { return nil }
+        return composedPlan(over: plan, frames: frames)
     }
 
     /// `composedPlan`, `plan` being this slide's `plan`, asked by a caller
     /// that needs it too. Asked in turn rather than from inside this
     /// function, the layout's plan and the placing are each as deep as
     /// itself, not their sum, and each is built once for a caller that
-    /// needs both (record 0145).
+    /// needs both (record 0145). `frames`, where given, is the
+    /// composition's `drawnFrames`, found once by the caller (Codex, round
+    /// 1 on record 0145).
     @inline(never)
-    func composedPlan(over plan: LampPresentationSlidePlan) -> LampPresentationComposedPlan? {
-        guard let composition else { return nil }
-        let frames = composition.drawnFrames
-        guard !frames.isEmpty else { return nil }
+    func composedPlan(
+        over plan: LampPresentationSlidePlan, frames given: [LampPresentationFrame]? = nil
+    ) -> LampPresentationComposedPlan? {
+        guard let frames = given ?? composition?.drawnFrames, !frames.isEmpty else { return nil }
         let names = frames.compactMap(\.trimmedName)
         // A caption credits the picture its layout gives it to. Where that is
         // a picture or chart beside the words, the caption is that one's, and

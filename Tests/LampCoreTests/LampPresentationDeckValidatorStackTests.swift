@@ -3,6 +3,47 @@ import Foundation
 import Testing
 @testable import LampCore
 
+/// The slide the budget is measured on, outside the Debug guard so the plan
+/// pin, which runs in Release too, reads the same slide (Codex, round 1 on
+/// record 0145).
+enum LampPresentationStackSlides {
+    /// Two columns of passages and their citations in frames, a chart in a
+    /// frame with a backing and a rule, and a picture behind: of the slides
+    /// measured, the one that goes deepest, through composition,
+    /// attribution, the layout's reading and the reveal. Its picture behind
+    /// is a design's still (record 0127), so `plan` reads the design too.
+    static var worst: LampPresentationSlide {
+        let chart = LampPresentationBlock(
+            id: "chart", kind: .chart, text: "Love by book",
+            chart: .init(
+                source: .init(strongs: "G26", translationID: "BSB"), by: .book,
+                values: [.init(label: "John", value: 7), .init(label: "Romans", value: 9)]
+            ),
+            frame: "chart"
+        )
+        return LampPresentationSlide(id: "worst", layout: .twoColumn, blocks: [
+            .init(id: "m", kind: .subtitle, text: "Matthew", frame: "a"),
+            .init(id: "mq", kind: .quotation, text: "Blessed are the poor in spirit", frame: "a"),
+            .init(id: "mc", kind: .citation, text: "Matthew 5:3", frame: "a"),
+            .init(id: "l", kind: .subtitle, text: "Luke", frame: "b"),
+            .init(id: "lq", kind: .quotation, text: "Blessed are you who are poor", frame: "b"),
+            .init(id: "lc", kind: .citation, text: "Luke 6:20", frame: "b"),
+            chart,
+            .init(id: "bg", kind: .image, assetPath: "Assets/b.jpg", altText: "B", placement: .background),
+        ], composition: .init(frames: [
+            .init(name: "a", x: 0.05, y: 0.1, width: 0.28, height: 0.8),
+            .init(name: "b", x: 0.35, y: 0.1, width: 0.28, height: 0.8),
+            .init(
+                name: "chart", x: 0.65, y: 0.1, width: 0.32, height: 0.8,
+                backing: .init(padding: 30), rule: .init(weight: 8)
+            ),
+        ]), design: .init(
+            page: "Assets/columns.html", settings: ["columns": .number(2)], still: "Assets/b.jpg",
+            drawn: .init(with: "w", frames: [.init(name: "a", x: 0.05, y: 0.1, width: 0.28, height: 0.8)])
+        ))
+    }
+}
+
 // Debug only, as record 0100 holds it: under -O the painter's own
 // recursion is made a loop in one frame, so its check reads 0 bytes (Codex),
 // and Release frames are what the budget leaves aside anyway.
@@ -35,51 +76,19 @@ import Testing
 ///   reveal take what they need rather than build it again under
 ///   themselves;
 /// - with the validator's checks handed the reading, both plans and the
-///   attribution `validate` asks: 235,664 bytes, under half the thread.
+///   attribution `validate` asks: 234,288 bytes, under half the thread,
+///   and 245,736 as a process's first call, which sets something up once.
 ///   What is left is `validate`'s own frame, about 67 KB, over the
-///   composed plan's 171 KB.
+///   composed plan's 169 KB.
 ///
-/// The budget is 1.25 times the latest figure rounded up to a KB: room for
-/// the checks to grow, and short of what came before. Release isn't held
+/// The budget is 1.25 times the latest warmed figure rounded up to a KB:
+/// room for the checks to grow, and short of what came before. The first
+/// call's figure is well inside it. Release isn't held
 /// here: it reached 190,688 bytes before the split, 140,000 after.
 struct LampPresentationDeckValidatorStackTests {
-    static let budget = 288 * 1024
+    static let budget = 286 * 1024
 
-    /// Two columns of passages and their citations in frames, a chart in a
-    /// frame with a backing and a rule, and a picture behind: of the slides
-    /// measured, the one that goes deepest, through composition,
-    /// attribution, the layout's reading and the reveal. Its picture behind
-    /// is a design's still (record 0127), so `plan` reads the design too.
-    static var worstSlide: LampPresentationSlide {
-        let chart = LampPresentationBlock(
-            id: "chart", kind: .chart, text: "Love by book",
-            chart: .init(
-                source: .init(strongs: "G26", translationID: "BSB"), by: .book,
-                values: [.init(label: "John", value: 7), .init(label: "Romans", value: 9)]
-            ),
-            frame: "chart"
-        )
-        return LampPresentationSlide(id: "worst", layout: .twoColumn, blocks: [
-            .init(id: "m", kind: .subtitle, text: "Matthew", frame: "a"),
-            .init(id: "mq", kind: .quotation, text: "Blessed are the poor in spirit", frame: "a"),
-            .init(id: "mc", kind: .citation, text: "Matthew 5:3", frame: "a"),
-            .init(id: "l", kind: .subtitle, text: "Luke", frame: "b"),
-            .init(id: "lq", kind: .quotation, text: "Blessed are you who are poor", frame: "b"),
-            .init(id: "lc", kind: .citation, text: "Luke 6:20", frame: "b"),
-            chart,
-            .init(id: "bg", kind: .image, assetPath: "Assets/b.jpg", altText: "B", placement: .background),
-        ], composition: .init(frames: [
-            .init(name: "a", x: 0.05, y: 0.1, width: 0.28, height: 0.8),
-            .init(name: "b", x: 0.35, y: 0.1, width: 0.28, height: 0.8),
-            .init(
-                name: "chart", x: 0.65, y: 0.1, width: 0.32, height: 0.8,
-                backing: .init(padding: 30), rule: .init(weight: 8)
-            ),
-        ]), design: .init(
-            page: "Assets/columns.html", settings: ["columns": .number(2)], still: "Assets/b.jpg",
-            drawn: .init(with: "w", frames: [.init(name: "a", x: 0.05, y: 0.1, width: 0.28, height: 0.8)])
-        ))
-    }
+    static var worstSlide: LampPresentationSlide { LampPresentationStackSlides.worst }
 
     @Test func theValidatorStaysInsideItsStackBudget() {
         let deck = LampPresentationDeck(id: "stack", title: "Stack", slides: [Self.worstSlide])

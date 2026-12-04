@@ -58,7 +58,8 @@ unchanged.
 **It stops at half the thread.** Item 1b offered two more steps: splitting
 `plan` into a function for each layout, and hoisting `place` out of
 `composedPlan(over:)`. Those were only to reach 256 KB. Handing the plans
-down reached 235,664 bytes, so neither was taken.
+down reached 235,664 bytes, and 234,288 once Codex's round had the
+drawn frames found once, so neither was taken.
 
 ## Measured
 
@@ -71,12 +72,18 @@ each gave the same number:
 | Before (4cd89207, the pin) | 348,952 | 237,560 | 135,112 | 259,672 | 283,080 | 296,856 | 286,392 |
 | Getters handed down | 270,704 | 183,072 | 135,112 | 184,320 | 204,832 | 193,808 | 200,288 |
 | Validator handed down | 235,664 | 183,072 | 135,112 | 184,320 | 204,832 | 193,808 | 200,288 |
+| Drawn frames found once (Codex) | 234,288 | 181,696 | 135,112 | 182,944 | 203,456 | 192,432 | 198,912 |
+
+These are the figures with the process warmed. The first `validate` in a
+process goes deeper, through something it sets up once: 245,736 bytes on
+the last row, measured with nothing run before it. The stack test runs
+`validate` once, so it may read either.
 
 Of the handed functions, measured alone:
 
 | Function | Reach |
 |---|---|
-| `composedPlan(over:)` | 170,864 |
+| `composedPlan(over:)` | 169,488 |
 | `layoutReading(composed:)` | 155,272 |
 | `laidOutAttribution(plan:)` | 6,184 |
 | `revealPlan(plan:composed:attribution:)` | 66,320 (was 238,512 while it still asked `playedClip`) |
@@ -84,7 +91,7 @@ Of the handed functions, measured alone:
 Debug frames, from the prologues in the object files:
 
 - unchanged:
-  - `composedPlan(over:)`, 104,304;
+  - `composedPlan(over:)`, 102,928, from the getter's 104,304;
   - its `place`, 62,576;
   - `plan`, 93,152;
   - `layoutReading(composed:)`, 23,488;
@@ -100,10 +107,11 @@ real.
 
 ## What follows
 
-- **The budget** is 1.25 times the latest figure, rounded up to a KB:
-  288 KB, down from 0100's 405. Putting the nesting back fails it: the
-  attribution asked again under `attributionIssues`, or `playedClip` under
-  the reveal.
+- **The budget** is 1.25 times the warmed figure, rounded up to a KB:
+  286 KB, down from 0100's 405. The first call's 245,736 is well inside
+  it. Putting the nesting back fails it: the attribution asked again
+  under `attributionIssues`, or `playedClip` under the reveal. A budget
+  from the first call's figure, 300 KB, would let either back unseen.
 - **The plan pin** holds what seven getters answer:
   - `plan`, `composedPlan`, `layoutReading`, `attribution`, `revealPlan`,
     `layoutProjection` and `playedClip`;

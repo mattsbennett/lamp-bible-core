@@ -282,5 +282,5 @@ words only, never a Strong's key, wherever its key type is kept.
 0145 (the plan getters are asked once and handed down) is the slide design
 layer plan's item 1b, amending 0100's budget: each public plan getter is a
 wrapper over an internal variant handed what it needs, and the validator
-asks each plan once, so `validate` reaches 235,664 bytes of stack in Debug
-rather than 348,952, held to 288 KB.
+asks each plan once, so `validate` reaches 234,288 bytes of stack in Debug
+rather than 348,952, held to 286 KB.

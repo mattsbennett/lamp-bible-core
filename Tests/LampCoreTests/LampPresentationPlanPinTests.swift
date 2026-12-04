@@ -145,9 +145,7 @@ struct LampPresentationPlanPinTests {
                 slides.append(("pin deck \(deckIndex) slide \(slideIndex) \(slide.id)", slide))
             }
         }
-        #if DEBUG
-        slides.append(("worst", LampPresentationDeckValidatorStackTests.worstSlide))
-        #endif
+        slides.append(("worst", LampPresentationStackSlides.worst))
         for layout in LampPresentationSlideLayout.allCases {
             // None, each the layout has a form of, and one it hasn't, which
             // draws it plain.
