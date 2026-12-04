@@ -163,6 +163,33 @@ so a reader that insists on consuming every byte would break it.
 Done when the parity test fails at level 6 and passes at 5, and the Mac suite
 is green with the pins unchanged.
 
+**Item 1 done, 2026-12-04.** At level 5 the parity and pin tests pass, and
+at level 6 they fail on the text, database and mixed inputs, the streamed
+encoder and the digest pin. The core suite is green with the digest pins
+unchanged, and the Mac app builds Debug against it. The off-Apple branch of
+`LampZlib` was also type-checked and run on the Mac from a copy with the
+`#if` flipped, and matched NSData's bytes. Codex took two rounds (a
+`z_errmsg` a stock static zlib also defines, a 32-bit trap, a level
+parameter that made split input matter at level 0), all fixed. Found on the
+way:
+
+- 11 sites called NSData's zlib directly; the other 7 of the 18 already
+  went through `LampZlib`.
+- The start probe can give more bytes than Apple's decoder from a cut
+  stream, since Apple's holds back its last decoded bytes. Its one caller,
+  `LampSyncSettingsStore.entryPaths(inStart:)`, only settles sooner. The
+  test asserts "Apple's bytes, then perhaps more"; for a whole stream, the
+  same.
+- `zutil.c` needs `gzguts.h`, so it is vendored too. `Z_SOLO` would drop
+  zlib's default allocator.
+- Swift Build quirks: `LampModuleKitTests` must list `LampDeflate` before
+  `LampModuleKit`, or the Mac test build neither builds nor links it. And
+  Xcode compiles `CLampZlib` for the Mac app and links it into the Debug
+  dylib despite the off-Apple condition, while `LampDeflate` is not
+  linked. The symbols are prefixed and unused, so nothing changes at run
+  time; a Release executable should dead-strip them (not checked). It adds
+  23 zlib warnings to the Mac build log.
+
 ## The SQLite stamp: frozen at 3054000
 
 Decided by the owner on 2026-12-03: freeze the stamp at 3054000, built right

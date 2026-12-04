@@ -11,8 +11,9 @@ import Foundation
 /// `LampZlib` calls it where Compression is missing. The Mac's tests call it
 /// beside Compression to hold the two to the same bytes.
 public enum LampDeflate {
-    /// Apple's level. zlib's own default, 6, gives different bytes for most
-    /// inputs.
+    /// Apple's level, and the only one offered: zlib's own default, 6,
+    /// gives different bytes for most inputs, and at 0 the bytes depend on
+    /// how the input is split.
     public static let level: Int32 = 5
 
     public enum Failure: Error, Equatable {
@@ -26,10 +27,10 @@ public enum LampDeflate {
 
     /// Packs `data` in memory. Empty data packs to the two bytes of an empty
     /// final block, as Apple's encoder writes.
-    public static func deflate(_ data: Data, level: Int32 = level) throws -> Data {
+    public static func deflate(_ data: Data) throws -> Data {
         var packed = Data()
         var offset = data.startIndex
-        try deflate(level: level, reading: { buffer in
+        try deflate(reading: { buffer in
             let count = min(buffer.count, data.endIndex - offset)
             buffer.copyBytes(from: data[offset..<offset + count])
             offset += count
@@ -43,11 +44,10 @@ public enum LampDeflate {
     /// returns the count, 0 once the input has ended. The bytes do not
     /// depend on how the input is split.
     public static func deflate(
-        level: Int32 = level,
         reading read: (UnsafeMutableRawBufferPointer) throws -> Int,
         sink: (UnsafeRawBufferPointer) throws -> Void
     ) throws {
-        let stream = try Stream(deflatingAt: level)
+        let stream = try Stream(deflating: true)
         let input = UnsafeMutableRawBufferPointer.allocate(byteCount: chunkSize, alignment: 1)
         defer { input.deallocate() }
         let output = UnsafeMutableRawBufferPointer.allocate(byteCount: chunkSize, alignment: 1)
@@ -104,7 +104,7 @@ public enum LampDeflate {
         reading read: (UnsafeMutableRawBufferPointer) throws -> Int,
         sink: (UnsafeRawBufferPointer) throws -> Void
     ) throws {
-        let stream = try Stream(inflating: ())
+        let stream = try Stream(deflating: false)
         let input = UnsafeMutableRawBufferPointer.allocate(byteCount: chunkSize, alignment: 1)
         defer { input.deallocate() }
         let output = UnsafeMutableRawBufferPointer.allocate(byteCount: chunkSize, alignment: 1)
@@ -138,7 +138,7 @@ public enum LampDeflate {
     /// `invalidData`.
     public static func inflatePrefix(_ data: Data, count: Int) throws -> Data {
         guard count > 0 else { return Data() }
-        let stream = try Stream(inflating: ())
+        let stream = try Stream(deflating: false)
         var prefix = Data(count: count)
         let filled = try prefix.withUnsafeMutableBytes { output in
             try data.withUnsafeBytes { input in
@@ -165,7 +165,7 @@ public enum LampDeflate {
     /// cut stream it may give more than Apple's decoder, which holds back
     /// the last bytes it has decoded; from a whole one, the same.
     public static func inflateStart(_ data: Data, upTo count: Int) -> Data {
-        guard count > 0, !data.isEmpty, let stream = try? Stream(inflating: ()) else { return Data() }
+        guard count > 0, !data.isEmpty, let stream = try? Stream(deflating: false) else { return Data() }
         var start = Data(count: count)
         let filled = start.withUnsafeMutableBytes { output in
             data.withUnsafeBytes { input in
@@ -190,22 +190,15 @@ public enum LampDeflate {
         private let deflating: Bool
         private let started: Bool
 
-        init(deflatingAt level: Int32) throws {
+        /// A stream that packs at Apple's settings, or one that unpacks.
+        init(deflating: Bool) throws {
             stream = .allocate(capacity: 1)
             stream.initialize(to: z_stream())
-            deflating = true
-            started = z_deflateInit2_(
-                stream, level, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY,
-                ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)
-            ) == Z_OK
-            guard started else { throw Failure.invalidData }
-        }
-
-        init(inflating: Void) throws {
-            stream = .allocate(capacity: 1)
-            stream.initialize(to: z_stream())
-            deflating = false
-            started = z_inflateInit2_(stream, -MAX_WBITS, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK
+            self.deflating = deflating
+            let size = Int32(MemoryLayout<z_stream>.size)
+            started = deflating
+                ? z_deflateInit2_(stream, LampDeflate.level, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY, ZLIB_VERSION, size) == Z_OK
+                : z_inflateInit2_(stream, -MAX_WBITS, ZLIB_VERSION, size) == Z_OK
             guard started else { throw Failure.invalidData }
         }
 
