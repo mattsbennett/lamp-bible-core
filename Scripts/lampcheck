@@ -1,0 +1,538 @@
+#!/usr/bin/env python3
+"""Run the test suites a change needs, and say why each was picked.
+
+    Scripts/lampcheck [--base REV] [--root DIR] [--only core|macos]
+                      [--dry-run] [--full] [--here] [--name LABEL]
+
+Run it from any checkout in a set (`DIR` holds lamp-bible-core,
+lamp-bible-macos and lamp-bible-ios side by side: `Personal Repos` itself or
+a scratch worktree set). For each repo it reads `git diff --name-only BASE`
+plus untracked files, where BASE defaults to the merge base with origin/main:
+everything not yet pushed, committed or not. `--base HEAD` checks only what
+is uncommitted.
+
+It picks suites from the code's own structure, so there is no list to keep:
+
+- a changed test file runs the suites it declares;
+- a changed Swift file runs every test file that names a type or function it
+  declares, and every test file that names a declaration whose body uses one
+  of those: one step out, in its own repo and, for a core file, in the Mac
+  too. One step, because tests often reach a helper through the type that
+  calls it; a declaration rather than its whole file, so a large file that
+  uses the change once does not bring in everything it declares;
+- a test file named for a changed source file (`FooSupport.swift`,
+  `Foo+Bar.swift` -> `FooTests.swift`, `FooSomethingTests.swift`) runs too;
+- any changed file runs the tests whose string literals name its path, its
+  folder or its file name: the tests that read the tree at run time;
+- a script that names a suite (a measurement script's `--filter`) runs it;
+- a file core's `Verification/coverage.json` lists or matches, in any repo,
+  runs the tests that read coverage.json.
+
+What it cannot map runs that repo's whole suite: Package.swift or
+Package.resolved, a non-Swift file under Sources/ or Tests/ that no test
+names, a Swift file no test reaches. A file outside every target that no
+test names (Documentation/, a README) runs nothing, and it says so.
+
+A core change also builds the Mac whenever a Mac file names something the
+change declares, since the Mac resolves `../lamp-bible-core` and a core API
+change can break it; the Mac's suites run only where they were picked.
+
+Every build goes through `~/.claude/bin/anybuild` (the build lock); exit 75
+is the lock timing out, so wait and run it again. The full suites, the
+Debug `xcodebuild` and, where shared UI changed, the iOS Release build of
+LampPresentationUI stay the gate before a push (lamp-change-workflow).
+"""
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+
+HOME = os.path.expanduser("~")
+ANYBUILD = os.path.join(HOME, ".claude/bin/anybuild")
+CORE, MAC, IOS = "lamp-bible-core", "lamp-bible-macos", "lamp-bible-ios"
+SWIFT_REPOS = (CORE, MAC)  # the repos with SwiftPM suites
+DOWNSTREAM = {CORE: (MAC,)}  # who resolves whom through the sibling checkout
+DEPTH = 1  # steps out from a changed file through the code that uses it
+
+# A token is an identifier; comments are dropped, strings are kept (a type
+# named inside one is a reference worth following, and strings are where the
+# tree-reading tests name paths).
+LEXEME = re.compile(
+    r'//[^\n]*|/\*.*?\*/|("""[\s\S]*?"""|"(?:[^"\\\n]|\\.)*")|([A-Za-z_][A-Za-z0-9_]*)',
+    re.S,
+)
+MODIFIERS = (
+    r"(?:(?:public|internal|private|fileprivate|open|package|final|nonisolated|"
+    r"indirect|static|dynamic|override|mutating|nonmutating|lazy|weak|unowned|"
+    r"convenience|required|class)\s+)*"
+)
+ATTRIBUTES = r"(?:@[\w.]+(?:\([^)\n]*\))?\s+)*"
+TOP_DECL = re.compile(
+    r"^" + ATTRIBUTES + MODIFIERS
+    + r"(struct|class|enum|protocol|actor|typealias|extension|func|var|let|macro)\s+"
+    + r"([A-Za-z_]\w*)",
+    re.M,
+)
+MEMBER_DECL = re.compile(
+    r"^    " + ATTRIBUTES + MODIFIERS
+    + r"(?:struct|class|enum|actor|typealias|func|var|let|case)\s+([A-Za-z_]\w*)",
+    re.M,
+)
+TEST_MARK = re.compile(r"@Test\b|@Suite\b|\bfunc test[A-Z_]\w*\s*\(")
+# Names too common to say anything about who uses a file.
+COMMON = {"init", "body", "id", "value", "name", "text", "url", "data", "count"}
+
+
+@dataclass
+class SwiftFile:
+    repo: str
+    path: str  # relative to the repo
+    tokens: set[str]
+    declared: set[str]  # what a reference to this file looks like
+    suites: list[str]  # test files only: the suites it holds tests in
+    literals: list[str]
+    is_test: bool
+    target: str
+    # Each top-level declaration: what it declares, and the names its body uses.
+    parts: list[tuple[frozenset[str], set[str]]] = field(default_factory=list)
+
+
+def git(repo_dir: str, *args: str, check: bool = True) -> str:
+    result = subprocess.run(
+        ["git", "-C", repo_dir, *args], capture_output=True, text=True, stdin=subprocess.DEVNULL
+    )
+    if check and result.returncode != 0:
+        raise SystemExit(f"lampcheck: git {' '.join(args)} failed in {repo_dir}: {result.stderr.strip()}")
+    return result.stdout
+
+
+def lex(text: str) -> tuple[set[str], list[str]]:
+    tokens: set[str] = set()
+    literals: list[str] = []
+    for match in LEXEME.finditer(text):
+        literal, ident = match.group(1), match.group(2)
+        if ident:
+            tokens.add(ident)
+        elif literal:
+            body = literal.strip('"')
+            literals.append(body)
+            tokens.update(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", body))
+    return tokens, literals
+
+
+def blocks(text: str) -> list[tuple[str, str, str]]:
+    """Each top-level declaration: (keyword, name, its text up to the next)."""
+    found = list(TOP_DECL.finditer(text))
+    out = []
+    for index, match in enumerate(found):
+        end = found[index + 1].start() if index + 1 < len(found) else len(text)
+        out.append((match.group(1), match.group(2), text[match.start():end]))
+    return out
+
+
+def parse(repo: str, path: str, text: str) -> SwiftFile:
+    tokens, literals = lex(text)
+    is_test = path.startswith("Tests/")
+    declared: set[str] = set()
+    suites: list[str] = []
+    parts = []
+    for keyword, name, body in blocks(text):
+        if keyword == "extension":
+            # Who extends a type is reached through the type, unless the type
+            # is not ours (String, View): then through what the extension adds.
+            items = {"ext:" + name} | {"member:" + m for m in MEMBER_DECL.findall(body)}
+        else:
+            items = {name}
+        declared |= items
+        parts.append((frozenset(items), lex(body)[0]))
+        if is_test and keyword in ("struct", "class", "enum", "actor", "extension") and TEST_MARK.search(body):
+            if name not in suites:
+                suites.append(name)
+    folders = path.split("/")
+    return SwiftFile(repo, path, tokens, declared, suites, literals, is_test,
+                     folders[1] if len(folders) > 2 else "", parts)
+
+
+class Index:
+    """Every Swift file under Sources/ and Tests/ in the set's Swift repos."""
+
+    def __init__(self, root: str):
+        self.root = root
+        self.files: dict[tuple[str, str], SwiftFile] = {}
+        for repo in SWIFT_REPOS:
+            repo_dir = os.path.join(root, repo)
+            if not os.path.isdir(repo_dir):
+                continue
+            for path in tracked_and_untracked(repo_dir):
+                if path.endswith(".swift") and path.split("/")[0] in ("Sources", "Tests"):
+                    full = os.path.join(repo_dir, path)
+                    if os.path.isfile(full):
+                        with open(full, encoding="utf-8", errors="replace") as handle:
+                            self.files[(repo, path)] = parse(repo, path, handle.read())
+        self.owned_types = {
+            name for f in self.files.values() for name in f.declared
+            if not name.startswith(("ext:", "member:"))
+        }
+
+    def names_of(self, items: frozenset[str] | set[str]) -> set[str]:
+        """The identifiers that mean a reference to one declaration: its name,
+        an extended type if it is ours, or what an extension of a type that
+        is not ours (String, View) adds to it."""
+        out = set()
+        for item in items:
+            if item.startswith("ext:"):
+                name = item[4:]
+                if name in self.owned_types:
+                    out.add(name)
+                else:
+                    out.update(i[7:] for i in items if i.startswith("member:"))
+            elif not item.startswith("member:"):
+                out.add(item)
+        return {n for n in out if n not in COMMON and len(n) > 2}
+
+    def names(self, f: SwiftFile, old: SwiftFile | None = None) -> set[str]:
+        """The identifiers that mean a reference to `f` (or to what it used to declare)."""
+        out = set()
+        for items, _ in f.parts + (old.parts if old else []):
+            out |= self.names_of(items)
+        return out
+
+    def users_of_declarations(self, names: set[str], repos: tuple[str, ...]) -> set[str]:
+        """The names of the source declarations whose bodies use `names`: one
+        step out. A declaration, not its whole file, so a large file that
+        mentions a name once does not bring in everything it declares."""
+        out = set()
+        for (repo, _), f in self.files.items():
+            if repo in repos and not f.is_test and f.tokens & names:
+                for items, used in f.parts:
+                    if used & names:
+                        out |= self.names_of(items)
+        return out
+
+    def users(self, names: set[str], repos: tuple[str, ...], tests: bool) -> list[SwiftFile]:
+        return [
+            f for (repo, _), f in self.files.items()
+            if repo in repos and f.is_test == tests and f.tokens & names
+        ]
+
+
+def tracked_and_untracked(repo_dir: str) -> list[str]:
+    tracked = git(repo_dir, "ls-files").splitlines()
+    untracked = git(repo_dir, "ls-files", "--others", "--exclude-standard").splitlines()
+    return tracked + untracked
+
+
+def changed_files(repo_dir: str, base: str) -> list[str]:
+    names = git(repo_dir, "diff", "--name-only", base).splitlines()
+    names += git(repo_dir, "ls-files", "--others", "--exclude-standard").splitlines()
+    return sorted(set(n for n in names if n))
+
+
+def default_base(repo_dir: str) -> str:
+    upstream = git(repo_dir, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}", check=False).strip()
+    ref = upstream or "origin/main"
+    return git(repo_dir, "merge-base", "HEAD", ref).strip()
+
+
+def literal_paths(literal: str) -> tuple[str | None, str | None]:
+    """A literal as (sibling repo it names, path in it): interpolations cut it
+    off, leading ../ and ./ go, and a path naming no sibling is in the test's
+    own repo."""
+    cut = literal.split("\\(")[0].strip()
+    if not cut or "\n" in cut:
+        return None, None
+    while cut.startswith(("../", "./")):
+        cut = cut.split("/", 1)[1]
+    for sibling in (CORE, MAC, IOS):
+        if cut.startswith(sibling + "/"):
+            return sibling, cut[len(sibling) + 1:].rstrip("/") or None
+    return None, cut.rstrip("/") or None
+
+
+def names_path(literal: str, test_repo: str, repo: str, path: str) -> bool:
+    """Whether a literal in a `test_repo` test names `path` (in `repo`), its
+    folder or its file."""
+    named_repo, lit = literal_paths(literal)
+    if not lit or len(lit) < 4 or (named_repo or test_repo) != repo:
+        return False
+    if lit == path or path.startswith(lit + "/") or path.endswith("/" + lit):
+        return True
+    base = os.path.basename(path)
+    if lit == base:
+        return True
+    if not path.endswith(".swift") and "/" not in lit:
+        # A resource folder by its own name ("AgentSkills"), or a resource by
+        # its stem: a bundle lookup names the stem and the extension apart.
+        return lit in path.split("/")[:-1] or lit == os.path.splitext(base)[0]
+    return False
+
+
+@dataclass
+class Pick:
+    suites: dict[str, set[str]] = field(default_factory=dict)  # test target -> suite names
+    full: list[str] = field(default_factory=list)  # reasons this repo runs everything
+    build: list[str] = field(default_factory=list)  # reasons it must at least build
+    why: list[str] = field(default_factory=list)
+
+    def add_file(self, f: SwiftFile) -> int:
+        added = 0
+        for suite in f.suites:
+            bucket = self.suites.setdefault(f.target, set())
+            if suite not in bucket:
+                bucket.add(suite)
+                added += 1
+        return added
+
+    def count(self) -> int:
+        return sum(len(v) for v in self.suites.values())
+
+
+def file_words(path: str) -> set[str]:
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", handle.read(4_000_000)))
+    except OSError:
+        return set()
+
+
+def coverage_rules(root: str) -> list[tuple[str, str]]:
+    """(repo, pattern) for every file core's coverage.json lists or matches."""
+    path = os.path.join(root, CORE, "Verification", "coverage.json")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return []
+    rules = []
+    for key in ("patterns", "sources"):
+        rules += [(CORE, p) for p in data.get(key, []) if isinstance(p, str)]
+    for key in ("platformPatterns", "platformSources"):
+        for p in data.get(key, []):
+            if isinstance(p, str) and p.startswith("../"):
+                repo, _, rest = p[3:].partition("/")
+                rules.append((repo, rest))
+    return rules
+
+
+def select(root: str, changes: dict[str, list[str]], index: Index,
+           base_text: dict[tuple[str, str], str] | None = None, depth: int = DEPTH) -> dict[str, Pick]:
+    picks = {repo: Pick() for repo in SWIFT_REPOS}
+    coverage = coverage_rules(root)
+    tests_by_repo = {repo: [f for (r, _), f in index.files.items() if r == repo and f.is_test] for repo in SWIFT_REPOS}
+
+    def note(repo: str, text: str) -> None:
+        picks[repo].why.append(text)
+
+    for repo, paths in changes.items():
+        for path in paths:
+            label = f"{repo.replace('lamp-bible-', '')}:{path}"
+            top = path.split("/")[0]
+            # Tests that read this path at run time, in either Swift repo.
+            readers = []
+            for test_repo in SWIFT_REPOS:
+                for f in tests_by_repo[test_repo]:
+                    lits = [l for l in f.literals if names_path(l, test_repo, repo, path)]
+                    if lits:
+                        readers.append((f, lits[0]))
+            if any(fnmatch.fnmatchcase(path, pattern) for r, pattern in coverage if r == repo):
+                for f in tests_by_repo[CORE]:
+                    if any((literal_paths(l)[1] or "").endswith("coverage.json") for l in f.literals):
+                        readers.append((f, "coverage.json lists it"))
+            if (repo in SWIFT_REPOS and not path.endswith((".swift", ".md"))
+                    and top != "Documentation"):
+                # A script or a document that names a suite (a measurement
+                # script's `--filter`) is that suite's to check.
+                words = file_words(os.path.join(root, repo, path))
+                for f in tests_by_repo[repo]:
+                    named = [s for s in f.suites if s in words]
+                    if named:
+                        readers.append((f, f"it names {named[0]}"))
+            for f, lit in readers:
+                if picks[f.repo].add_file(f):
+                    note(f.repo, f"{label}: {f.path} reads it ({lit!r})")
+
+            if repo not in SWIFT_REPOS:
+                if not readers:
+                    note(CORE, f"{label}: iOS, no SwiftPM suite reads it (its gate is the Xcode build)")
+                continue
+            pick = picks[repo]
+            key = (repo, path)
+            if path in ("Package.swift", "Package.resolved"):
+                pick.full.append(f"{label}: the package itself")
+                for downstream in DOWNSTREAM.get(repo, ()):
+                    picks[downstream].build.append(f"{label}: the package it resolves")
+                continue
+            if top not in ("Sources", "Tests"):
+                if not readers:
+                    note(repo, f"{label}: outside every target and named by no test, so nothing runs for it")
+                continue
+            if not path.endswith(".swift"):
+                if not readers:
+                    pick.full.append(f"{label}: a resource no test names")
+                continue
+
+            f = index.files.get(key)
+            old_text = (base_text or {}).get(key)
+            old = parse(repo, path, old_text) if old_text else None
+            if f is None and old is None:
+                pick.full.append(f"{label}: deleted, and its old declarations could not be read")
+                continue
+            gone_tests = f is None and bool(old.suites)
+            if f is not None and f.is_test and f.suites:
+                pick.add_file(f)
+                note(repo, f"{label}: changed test file, runs {', '.join(f.suites)}")
+            subject = f or old
+            names = index.names(subject, old)
+            reach_repos = (repo,) + DOWNSTREAM.get(repo, ())
+            reached: list[tuple[SwiftFile, str]] = []
+            frontier, known = names, set(names)
+            for step in range(depth + 1):
+                for t in index.users(frontier, reach_repos, tests=True):
+                    hit = sorted(t.tokens & frontier)[0]
+                    reached.append((t, hit if step == 0 else f"{hit}, which uses it"))
+                if step == depth or not frontier:
+                    break
+                frontier = index.users_of_declarations(frontier, reach_repos) - known
+                known |= frontier
+            stem = os.path.splitext(os.path.basename(path))[0].split("+")[0]
+            stem = re.sub(r"(?<=.)Support$", "", stem)
+            for t in tests_by_repo[repo]:
+                tstem = os.path.splitext(os.path.basename(t.path))[0]
+                if tstem.endswith("Tests") and tstem.startswith(stem) and not t.path == path:
+                    reached.append((t, f"named for {stem}"))
+            if repo == CORE:
+                mac_users = [s for s in index.users(names, (MAC,), tests=False)] if names else []
+                if mac_users:
+                    picks[MAC].build.append(f"{label}: the Mac names {sorted(mac_users[0].tokens & names)[0]} ({mac_users[0].path})")
+            new_by_repo: dict[str, list[str]] = {}
+            for t, why in reached:
+                if picks[t.repo].add_file(t):
+                    new_by_repo.setdefault(t.repo, []).append(f"{os.path.basename(t.path)} ({why})")
+            for r, items in new_by_repo.items():
+                shown = ", ".join(items[:6]) + (f", and {len(items) - 6} more" if len(items) > 6 else "")
+                note(r, f"{label}: {shown}")
+            if gone_tests and not reached:
+                note(repo, f"{label}: a deleted test file, and nothing else names what it declared")
+            elif not reached and not (f is not None and f.is_test and f.suites):
+                if subject.is_test:
+                    pick.full.append(f"{label}: a test helper no test file names")
+                else:
+                    pick.full.append(f"{label}: no test reaches it within {depth} step(s)")
+    return picks
+
+
+def filter_regex(pick: Pick) -> str:
+    parts = []
+    for target in sorted(pick.suites):
+        names = "|".join(sorted(pick.suites[target]))
+        parts.append(f"{target}\\.({names})/")
+    return "|".join(parts)
+
+
+def suite_total(index: Index, repo: str) -> int:
+    return len({(f.target, s) for (r, _), f in index.files.items() if r == repo and f.is_test for s in f.suites})
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--root", help="the folder holding the three checkouts (default: found from here)")
+    parser.add_argument("--base", help="diff against this revision in every repo (default: merge base with origin/main)")
+    parser.add_argument("--only", choices=["core", "macos"], help="run only this repo's suites")
+    parser.add_argument("--dry-run", action="store_true", help="print the choice, run nothing")
+    parser.add_argument("--full", action="store_true", help="run the full suites of every changed repo")
+    parser.add_argument("--here", action="store_true", help="pass --here to anybuild (timings, this Mac's products)")
+    parser.add_argument("--name", default=os.environ.get("LAMPCHECK_NAME", "lampcheck"), help="build-lock label")
+    args = parser.parse_args()
+
+    if args.root:
+        root = os.path.realpath(args.root)
+    else:
+        top = git(os.getcwd(), "rev-parse", "--show-toplevel").strip()
+        root = os.path.dirname(top)
+    for repo in SWIFT_REPOS:
+        if not os.path.isdir(os.path.join(root, repo)):
+            raise SystemExit(f"lampcheck: {root} has no {repo} beside the others; pass --root")
+
+    changes: dict[str, list[str]] = {}
+    base_text: dict[tuple[str, str], str] = {}
+    for repo in (CORE, MAC, IOS):
+        repo_dir = os.path.join(root, repo)
+        if not os.path.isdir(os.path.join(repo_dir, ".git")) and not os.path.isfile(os.path.join(repo_dir, ".git")):
+            continue
+        base = args.base or default_base(repo_dir)
+        paths = changed_files(repo_dir, base)
+        if paths:
+            changes[repo] = paths
+            print(f"lampcheck: {repo}: {len(paths)} changed file(s) since {base[:10]}")
+        for p in paths:
+            if p.endswith(".swift") and repo in SWIFT_REPOS:
+                text = git(repo_dir, "show", f"{base}:{p}", check=False)
+                if text:
+                    base_text[(repo, p)] = text
+    if not changes:
+        print("lampcheck: nothing changed; nothing to run")
+        return 0
+
+    index = Index(root)
+    picks = select(root, changes, index, base_text)
+    plan: list[tuple[str, list[str]]] = []
+    for repo in SWIFT_REPOS:
+        pick = picks[repo]
+        short = repo.replace("lamp-bible-", "")
+        if args.only and args.only != short:
+            continue
+        print(f"\n== {repo}")
+        for line in pick.why:
+            print(f"  {line}")
+        if args.full and repo in changes:
+            pick.full.append("--full")
+        if pick.full:
+            for reason in pick.full:
+                print(f"  FULL SUITE: {reason}")
+            plan.append((repo, ["swift", "test"]))
+        elif pick.suites:
+            print(f"  runs {pick.count()} of {suite_total(index, repo)} suites")
+            plan.append((repo, ["swift", "test", "--filter", filter_regex(pick)]))
+        elif pick.build:
+            for reason in pick.build[:3]:
+                print(f"  BUILD ONLY: {reason}")
+            plan.append((repo, ["swift", "build", "--build-tests"]))
+        else:
+            print("  nothing to run")
+
+    if any(p.startswith("Sources/LampPresentationUI/") for p in changes.get(CORE, [])):
+        print("\nlampcheck: LampPresentationUI changed, so the gate before a push includes its iOS Release build:"
+              "\n  xcodebuild -scheme LampPresentationUI -configuration Release -destination generic/platform=iOS"
+              " -derivedDataPath <dd>")
+
+    status = 0
+    for repo, command in plan:
+        call = [ANYBUILD, "--name", args.name, "--root", root, "--repo", repo]
+        if args.here:
+            call.append("--here")
+        call += ["--", *command]
+        print(f"\nlampcheck: {' '.join(shlex.quote(c) for c in call)}", flush=True)
+        if args.dry_run:
+            continue
+        started = time.monotonic()
+        code = subprocess.run(call, stdin=subprocess.DEVNULL).returncode
+        print(f"lampcheck: {repo} took {time.monotonic() - started:.0f}s, any wait for the lock included", flush=True)
+        if code == 75:
+            print("lampcheck: the build lock timed out (75); wait and run lampcheck again", file=sys.stderr)
+            return 75
+        if code != 0:
+            print(f"lampcheck: {repo} failed ({code})", file=sys.stderr)
+            status = status or code
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main())

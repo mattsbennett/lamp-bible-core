@@ -87,8 +87,30 @@ One item at a time, each landing green. Per item:
   test failure**: wait and retry, never build without it.
 - Checks are **Debug, arm64 only**. Release universal is for installs. A
   Release benchmark in core is a different thing from a universal app build.
+- **Each commit runs the focused suites**, not the full ones. `lampcheck`
+  reads the diff, picks the suites that reach it, and runs them through
+  `anybuild`:
+
+  ```
+  <dir>/lamp-bible-core/Scripts/lampcheck --name <session>
+  ```
+
+  It checks everything not yet pushed, in every checkout of the set, from
+  whichever one it runs in. `--base HEAD` checks only what is uncommitted,
+  and `--dry-run` prints the choice without running it. It prints why each
+  suite was picked. What it can't map runs that repo's whole suite, and a
+  core change runs the Mac suites that reach it.
+- **Before each push, the full gate, once**, on the revision you will push,
+  after the last rebase:
+  - the full core and Mac `swift test`;
+  - the Mac app's Debug `xcodebuild`;
+  - where `LampPresentationUI` changed, its iOS Release build, in core:
+    `xcodebuild -scheme LampPresentationUI -configuration Release -destination generic/platform=iOS -derivedDataPath <dd>`.
+    Debug never runs the optimizer that has crashed on it.
 - A new test must **bite**: break the fix, watch the test fail, restore. A
-  test that passes either way reads as cover and is worse than none.
+  test that passes either way reads as cover and is worse than none. Run the
+  bite with `lampcheck` (or the filter its `--dry-run` prints), not the full
+  suite.
 - **A test that fails in a full run is run alone five times** before anyone
   treats it as caused by the change, and the result goes in the commit
   message or the report. Failing alone, it is the change's. Passing alone,
