@@ -434,6 +434,23 @@ struct LampBackdropPixelTruthTests {
         #expect(failures.isEmpty, "\(failures)")
     }
 
+    /// A block forgives one cell in twenty that fails, not one in
+    /// nineteen: black words over white cells and one of `#404040`, which
+    /// reads at 2.0:1, pass with twenty cells and fail with nineteen, by
+    /// the judge as by the pixels.
+    @Test func oneCellInTwentyIsForgivenAndNotOneInNineteen() {
+        let white = RGB(1, 1, 1), grey = RGB("#404040"), black = Truth.luminance(RGB(0, 0, 0))
+        for count in [19, 20] {
+            let cells = [grey] + Array(repeating: white, count: count - 1)
+            let truth = Truth.block(cells.map { Truth.cell([$0], ink: black, under: []) })
+            let judged = LampPresentationBackdrop.reads(
+                RGB(0, 0, 0).color, over: cells.map { .init(darkest: $0.color, lightest: $0.color) }, scrim: white.color, opacity: 0
+            )
+            #expect((truth >= LampPresentationBackdrop.targetContrast) == (count == 20), "\(count) cells: the pixels give \(truth)")
+            #expect(judged == (count == 20), "\(count) cells: the judge reads \(judged)")
+        }
+    }
+
     // MARK: - The least cover
 
     /// What a least-cover solve is asked: cells, an ink, a scrim, and the
@@ -707,7 +724,7 @@ struct LampBackdropPixelTruthTests {
     /// What one scene's treatment says and what its pixels give: where the
     /// cover it draws short of whole doesn't read, at every reveal subset
     /// on a laid-out slide; where its numbers, at its own opacities and at
-    /// the cover drawn with every block shown, pass the truth; and where an
+    /// the cover drawn for each subset shown, pass the truth; and where an
     /// accent it kept doesn't read at what is drawn.
     static func treatmentFailures(_ scene: Scene, census: inout TreatmentCensus) -> [String] {
         let treatment = scene.picture.treatment(for: scene.regions, theme: scene.theme, laidOut: scene.laidOut)
@@ -744,13 +761,13 @@ struct LampBackdropPixelTruthTests {
             let cover = scene.laidOut
                 ? layoutCover(scene.regions, strengths: treatment.scrimOpacities, shown: shown)
                 : uniform(treatment.drawnOpacity)
-            // What is drawn once every block is shown, by its pixels, is
-            // no less than what the treatment says is drawn.
-            if shown.count == blocks.count {
-                let found = blocks.map { figure($0, cover) }.min() ?? .infinity
-                if treatment.drawnContrast > found * (1 + 1e-9) {
-                    failures.append("\(said): drawn contrast \(treatment.drawnContrast), where the cover drawn gives \(found)")
-                }
+            // What the shown blocks read at under the cover drawn for
+            // them, by their pixels, is no less than what the treatment
+            // says is drawn: each member of a band is judged at the band's
+            // whole strength, so hiding blocks only splits it.
+            let found = shown.map { figure($0, cover) }.min() ?? .infinity
+            if treatment.drawnContrast > found * (1 + 1e-9) {
+                failures.append("\(said): drawn contrast \(treatment.drawnContrast), where the cover drawn for \(shown) gives \(found)")
             }
             for block in shown {
                 let region = scene.regions[block]
@@ -1140,8 +1157,8 @@ struct LampBackdropPixelTruthTests {
     /// resize blends at their edges (round 9); and in stripes five cells
     /// wide, for the apron's limit; and red with a green column every six
     /// pixels, so some red cells have green two pixels past their edge.
-    /// Drawn at three quarters, and the last at 0.55, which reaches it, no
-    /// cell reads better than its pixels. Drawn at a quarter or a fifth, as a
+    /// Drawn at three quarters, and the last at 0.55, which reaches it,
+    /// bare and under a tenth of red, no cell reads better than its pixels. Drawn at a quarter or a fifth, as a
     /// thumbnail draws a slide, a resize reaches past the two pixels each
     /// cell's corners take in, and a cell in a stripe reads better than
     /// what is blended into it: a known limit, kept since no one reads a
@@ -1176,10 +1193,12 @@ struct LampBackdropPixelTruthTests {
         )
         #expect(shown.isEmpty, "\(shown.prefix(3))")
         #expect(census.within > 0 && census.across > 0, "\(census)")
-        let halved = Self.grainFailures(
-            still, read: read, ink: black, scale: 0.55, cover: nil, window: (60..<78, 40..<46), census: &census
-        )
-        #expect(halved.isEmpty, "\(halved.prefix(3))")
+        for cover in [nil, Layer(color: red, opacity: 0.1)] {
+            let halved = Self.grainFailures(
+                still, read: read, ink: black, scale: 0.55, cover: cover, window: (60..<78, 40..<46), census: &census
+            )
+            #expect(halved.isEmpty, "\(halved.prefix(3))")
+        }
         withKnownIssue("Below about a fifth of its size a resize reaches past a cell's apron of two pixels") {
             for scale in [0.25, 0.2] {
                 let small = Self.grainFailures(
