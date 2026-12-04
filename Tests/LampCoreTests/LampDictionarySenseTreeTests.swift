@@ -404,4 +404,19 @@ struct LampDictionarySenseTreeTests {
         #expect(links.map(\.field) == [.derivation, .usage])
         #expect(links.map(\.range) == [nil, nil])
     }
+
+    /// Found by Codex on the fifth round: offsets written as strings place
+    /// a link as they cut its words, and a label of only the space the
+    /// field trims places it nowhere.
+    @Test func stringOffsetsPlaceALinkAndTrimmedSpacePlacesNone() throws {
+        let senses = LampLibrary.dictionarySenses(from: """
+        [{"id": "1", "definition": [{"text": "see Gn 1:1", "annotations": [
+            {"type": "scripture", "start": "4", "end": "10", "data": {"sv": 1001001}}]},
+          {"text": " Gen 2:2", "annotations": [
+            {"type": "scripture", "start": 0, "end": 1, "text": " ", "data": {"sv": 2002002}}]}]}]
+        """)
+        let links = try #require(senses.first).scriptureLinks
+        #expect(links.map(\.startReference) == [1001001, 2002002])
+        #expect(links.map(\.range) == [4..<10, nil])
+    }
 }

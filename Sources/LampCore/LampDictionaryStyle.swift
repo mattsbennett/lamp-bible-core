@@ -121,8 +121,10 @@ enum LampDictionaryStyles {
     static func shownRange(
         of annotation: [String: Any], in paragraph: Paragraph, shown: [Unicode.Scalar]
     ) -> Range<Int>? {
-        guard let start = (annotation["start"] as? NSNumber)?.intValue,
-              let end = (annotation["end"] as? NSNumber)?.intValue,
+        // Read as a link's words are cut, a number written as a string
+        // included. Found by Codex.
+        guard let start = LampModuleText.integerValue(annotation["start"]),
+              let end = LampModuleText.integerValue(annotation["end"]),
               // Offsets past the text are no place in it, and one near
               // Int.max overflowed the placing below. Found by Codex.
               start >= 0, end > start, end <= paragraph.raw.count else { return nil }
@@ -143,7 +145,9 @@ enum LampDictionaryStyles {
                given.prefix(front).allSatisfy(Paragraph.isSpace), given.suffix(back).allSatisfy(Paragraph.isSpace) {
                 given = Array(given[front..<(given.count - back)])
             }
-            guard !given.isEmpty else { return nil }
+            // Space the field trimmed is no place in it, wherever else a
+            // space is. Found by Codex.
+            guard !given.isEmpty, low < high || !given.allSatisfy(Paragraph.isSpace) else { return nil }
             expected = given
         } else {
             guard low < high else { return nil }
@@ -187,11 +191,14 @@ enum LampDictionaryStyles {
             start >= bounds.lowerBound && start + length <= bounds.upperBound
                 && shown[start..<start + length].elementsEqual(expected)
         }
-        if holds(position) { return position..<position + length }
-        var best: Int?
-        for start in bounds.lowerBound...(bounds.upperBound - length) where holds(start) {
-            if best.map({ abs(start - position) < abs($0 - position) }) ?? true { best = start }
+        // Outward from `position`, the earlier of two as near, stopping at
+        // the first: a scan of the whole paragraph for each shifted offset
+        // read a long definition's hundreds of links slowly. Found by Codex.
+        let reach = max(position - bounds.lowerBound, bounds.upperBound - position)
+        for distance in 0...max(reach, 0) {
+            if holds(position - distance) { return (position - distance)..<(position - distance + length) }
+            if holds(position + distance) { return (position + distance)..<(position + distance + length) }
         }
-        return best.map { $0..<$0 + length }
+        return nil
     }
 }
