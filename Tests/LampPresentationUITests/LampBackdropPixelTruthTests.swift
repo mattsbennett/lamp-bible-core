@@ -740,8 +740,22 @@ struct LampBackdropPixelTruthTests {
             }.joined(separator: "; ")
         var failures: [String] = []
         func uniform(_ opacity: Double) -> (Double) -> Double { { _ in opacity } }
+        // A block's figure depends only on the cover at its own pixel rows,
+        // which reveal subsets that split a band elsewhere leave alone.
+        var known: [[Double]: Double] = [:]
         func figure(_ block: Int, _ cover: (Double) -> Double, in color: RGB? = nil) -> Double {
-            scene.truth(scene.regions[block], ink: color ?? ink, scrim: scrim, cover: cover)
+            let region = scene.regions[block]
+            let rows = (0..<gridRows).filter {
+                region.minY * Double(gridRows) < Double($0 + 1) && region.maxY * Double(gridRows) > Double($0)
+            }
+            var key: [Double] = [Double(block), color == nil ? 0 : 1]
+            for row in rows {
+                for line in 0..<3 { key.append(cover((Double(row) + (Double(line) + 0.5) / 3) * slide.height / Double(gridRows))) }
+            }
+            if let figure = known[key] { return figure }
+            let figure = scene.truth(region, ink: color ?? ink, scrim: scrim, cover: cover)
+            known[key] = figure
+            return figure
         }
         let blocks = scene.regions.indices
         // Its numbers: at the needs, and at the covers drawn.
@@ -765,17 +779,17 @@ struct LampBackdropPixelTruthTests {
             // them, by their pixels, is no less than what the treatment
             // says is drawn: each member of a band is judged at the band's
             // whole strength, so hiding blocks only splits it.
-            let found = shown.map { figure($0, cover) }.min() ?? .infinity
-            if treatment.drawnContrast > found * (1 + 1e-9) {
-                failures.append("\(said): drawn contrast \(treatment.drawnContrast), where the cover drawn for \(shown) gives \(found)")
+            let figures = shown.map { figure($0, cover) }
+            if let least = figures.min(), treatment.drawnContrast > least * (1 + 1e-9) {
+                failures.append("\(said): drawn contrast \(treatment.drawnContrast), where the cover drawn for \(shown) gives \(least)")
             }
-            for block in shown {
+            for (position, block) in shown.enumerated() {
                 let region = scene.regions[block]
                 let strongest = stride(from: region.minY * slide.height - 10, through: region.maxY * slide.height + 10, by: 1).map(cover).max() ?? 0
                 if strongest < 1 - 1e-9 {
                     census.promised += 1
                     if shown.count > 1, shown.count < blocks.count { census.partial += 1 }
-                    let found = figure(block, cover)
+                    let found = figures[position]
                     if found < target - 1e-9 {
                         failures.append("\(said): block \(block) of \(shown) drawn at \(strongest) reads \(found) by its pixels")
                     }
