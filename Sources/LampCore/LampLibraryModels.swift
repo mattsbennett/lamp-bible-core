@@ -799,14 +799,28 @@ public struct LampDictionarySenseRow: Equatable, Sendable {
 /// derivation such as "from G25". The label is preserved separately because many
 /// lexicons include the related lemma alongside the key.
 public struct LampDictionaryLink: Identifiable, Equatable, Sendable {
-    public var id: String { "\(key):\(text ?? "")" }
+    /// Two annotations opening one entry with the same words are two links
+    /// where each has its own place, so a reader puts each on its own words.
+    public var id: String {
+        guard let range else { return "\(key):\(text ?? "")" }
+        return "\(key):\(text ?? "")@\(field?.rawValue ?? ""):\(range.lowerBound)-\(range.upperBound)"
+    }
 
     public let text: String?
     public let key: String
+    /// The lexicon field the link's annotation is in, as a scripture link's.
+    public let field: LampDictionaryStyle.Field?
+    /// Where the link's words are in that field's shown text, in Unicode
+    /// scalars, as a scripture link's; nil where they cannot be placed.
+    public let range: Range<Int>?
 
-    public init(text: String? = nil, key: String) {
+    public init(
+        text: String? = nil, key: String, field: LampDictionaryStyle.Field? = nil, range: Range<Int>? = nil
+    ) {
         self.text = text
         self.key = key
+        self.field = field
+        self.range = range
     }
 
     public var displayDescription: String { text ?? key }

@@ -419,4 +419,23 @@ struct LampDictionarySenseTreeTests {
         #expect(links.map(\.startReference) == [1001001, 2002002])
         #expect(links.map(\.range) == [4..<10, nil])
     }
+
+    /// Asked for by the Mac: an entry link says its field and where its
+    /// words are, as a scripture link does, so the annotated "ek (1537)" is
+    /// linked, not an earlier "1537" no annotation names; and two
+    /// annotations opening one entry with the same words are two links.
+    @Test func anEntryLinkSaysItsFieldAndWhereItIs() throws {
+        let senses = LampLibrary.dictionarySenses(from: """
+        [{"id": "1", "definition": {"text": "1537 then 15 and ek (1537), ek (1537)", "annotations": [
+            {"type": "scripture", "start": 10, "end": 12, "text": "15", "data": {"sv": 43015001}},
+            {"type": "lexicon-ref", "start": 17, "end": 26, "text": "ek (1537)", "data": {"strongs": "G1537"}},
+            {"type": "lexicon-ref", "start": 28, "end": 37, "text": "ek (1537)", "data": {"strongs": "G1537"}}]},
+          "usage": "from G1"}]
+        """)
+        let sense = try #require(senses.first)
+        #expect(sense.dictionaryLinks.map(\.key) == ["G1537", "G1537"])
+        #expect(sense.dictionaryLinks.map(\.field) == [.definition, .definition])
+        #expect(sense.dictionaryLinks.map(\.range) == [17..<26, 28..<37])
+        #expect(sense.scriptureLinks.map(\.range) == [10..<12])
+    }
 }

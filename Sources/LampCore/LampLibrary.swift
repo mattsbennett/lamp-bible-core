@@ -7683,50 +7683,8 @@ public actor LampLibrary {
     /// not occur verbatim in the prose.
     private static func dictionaryScriptureLinks(from sense: [String: Any]) -> [LampScriptureLink] {
         var links: [LampScriptureLink] = []
-        // Each text field as it is shown, under the spelling its text is
-        // read from, each annotation placed in that text; a spelling not
-        // shown is not read, so no link points into words no one sees.
-        // Found by Codex. Then any other key, as before.
-        var fieldKeys: Set<String> = ["references"]
-        // A legacy sense may carry annotations beside its fields, read with
-        // its text as the old walk read them, with no field or place. Found
-        // by Codex.
-        if sense["annotations"] != nil {
-            Self.collectScriptureLinks(
-                from: sense.filter { $0.key == "annotations" || $0.key == "text" }, lexicon: true, into: &links
-            )
-            fieldKeys.formUnion(["annotations", "text"])
-        }
-        for (field, keys) in LampDictionaryStyles.fieldKeys {
-            fieldKeys.formUnion(keys)
-            guard let value = LampDictionaryStyles.field(keys, in: sense) else { continue }
-            // A field that shows nothing still gives its passages, placed
-            // nowhere. Found by Codex.
-            guard let shown = LampModuleText.plainText(from: value).map({ Array($0.unicodeScalars) }) else {
-                Self.collectScriptureLinks(from: value, lexicon: true, field: field, into: &links)
-                continue
-            }
-            // Each annotated text at its distance into what is shown, a list
-            // at any depth joined by a blank line as `LampModuleText` shows
-            // it; anything else the field holds gives its passages placed
-            // nowhere, as does a blank paragraph. Found by Codex.
-            func walk(_ value: Any, at offset: Int) {
-                if let values = value as? [Any] {
-                    var offset = offset
-                    for element in values {
-                        walk(element, at: offset)
-                        if let text = LampModuleText.plainText(from: element) { offset += text.unicodeScalars.count + 2 }
-                    }
-                } else if value is [String: Any] {
-                    Self.collectScriptureLinks(
-                        from: value, lexicon: true, field: field, placing: (shown, offset), into: &links
-                    )
-                }
-            }
-            walk(value, at: 0)
-        }
-        for key in sense.keys.sorted() where !fieldKeys.contains(key) {
-            Self.collectScriptureLinks(from: sense[key]!, lexicon: true, into: &links)
+        walkLinks(of: sense) { value, field, placing in
+            Self.collectScriptureLinks(from: value, lexicon: true, field: field, placing: placing, into: &links)
         }
 
         if let references = sense["references"] as? [Any] {
@@ -7757,18 +7715,73 @@ public actor LampLibrary {
     /// complete sense also supports links embedded in definitions and usage notes.
     private static func dictionaryEntryLinks(from sense: [String: Any]) -> [LampDictionaryLink] {
         var links: [LampDictionaryLink] = []
-        Self.collectDictionaryEntryLinks(from: sense, into: &links)
+        walkLinks(of: sense) { value, field, placing in
+            Self.collectDictionaryEntryLinks(from: value, field: field, placing: placing, into: &links)
+        }
         var seen = Set<String>()
         return links.filter { seen.insert($0.id).inserted }
     }
 
+    /// Hands each part of a lexicon sense to `collect`, a scripture link's
+    /// or an entry link's, with the field it is in and where in that field's
+    /// shown text, so both are placed alike. Each text field is read as it
+    /// is shown, under the spelling its text is read from; a spelling not
+    /// shown is not read, so no link points into words no one sees. Found by
+    /// Codex. Then any other key, as before, placed nowhere.
+    private static func walkLinks(
+        of sense: [String: Any],
+        _ collect: (Any, LampDictionaryStyle.Field?, (shown: [Unicode.Scalar], offset: Int)?) -> Void
+    ) {
+        var fieldKeys: Set<String> = ["references"]
+        // A legacy sense may carry annotations beside its fields, read with
+        // its text as the old walk read them, with no field or place. Found
+        // by Codex.
+        if sense["annotations"] != nil {
+            collect(sense.filter { $0.key == "annotations" || $0.key == "text" }, nil, nil)
+            fieldKeys.formUnion(["annotations", "text"])
+        }
+        for (field, keys) in LampDictionaryStyles.fieldKeys {
+            fieldKeys.formUnion(keys)
+            guard let value = LampDictionaryStyles.field(keys, in: sense) else { continue }
+            // A field that shows nothing still gives its links, placed
+            // nowhere. Found by Codex.
+            guard let shown = LampModuleText.plainText(from: value).map({ Array($0.unicodeScalars) }) else {
+                collect(value, field, nil)
+                continue
+            }
+            // Each annotated text at its distance into what is shown, a list
+            // at any depth joined by a blank line as `LampModuleText` shows
+            // it; anything else the field holds gives its links placed
+            // nowhere, as does a blank paragraph. Found by Codex.
+            func walk(_ value: Any, at offset: Int) {
+                if let values = value as? [Any] {
+                    var offset = offset
+                    for element in values {
+                        walk(element, at: offset)
+                        if let text = LampModuleText.plainText(from: element) { offset += text.unicodeScalars.count + 2 }
+                    }
+                } else if value is [String: Any] {
+                    collect(value, field, (shown, offset))
+                }
+            }
+            walk(value, at: 0)
+        }
+        for key in sense.keys.sorted() where !fieldKeys.contains(key) {
+            collect(sense[key]!, nil, nil)
+        }
+    }
+
+    /// An entry link is told its field and its place as a scripture link
+    /// is, so a reader need not look for its words. Asked for by the Mac.
     private static func collectDictionaryEntryLinks(
         from value: Any,
+        field: LampDictionaryStyle.Field? = nil,
+        placing: (shown: [Unicode.Scalar], offset: Int)? = nil,
         into links: inout [LampDictionaryLink]
     ) {
         if let values = value as? [Any] {
             for value in values {
-                Self.collectDictionaryEntryLinks(from: value, into: &links)
+                Self.collectDictionaryEntryLinks(from: value, field: field, into: &links)
             }
             return
         }
@@ -7776,6 +7789,7 @@ public actor LampLibrary {
 
         let parentText = LampModuleText.stringValue(object["text"])
         var parentOffsets: ScalarOffsets?
+        let paragraph = placing.flatMap { LampDictionaryStyles.Paragraph(object, at: $0.offset) }
         if let annotations = object["annotations"] as? [Any] {
             for annotationValue in annotations {
                 guard let annotation = annotationValue as? [String: Any] else { continue }
@@ -7801,16 +7815,16 @@ public actor LampLibrary {
                     parentOffsets = offsets
                     text = offsets.substring(from: start, to: end)
                 }
-                links.append(LampDictionaryLink(
-                    text: text,
-                    key: key
-                ))
+                let range = paragraph.flatMap { paragraph in
+                    placing.flatMap { LampDictionaryStyles.shownRange(of: annotation, in: paragraph, shown: $0.shown) }
+                }
+                links.append(LampDictionaryLink(text: text, key: key, field: field, range: range))
             }
         }
 
         // In key order, so the links come the same way at every reading.
         for key in object.keys.sorted() where key != "annotations" {
-            Self.collectDictionaryEntryLinks(from: object[key]!, into: &links)
+            Self.collectDictionaryEntryLinks(from: object[key]!, field: field, into: &links)
         }
     }
 

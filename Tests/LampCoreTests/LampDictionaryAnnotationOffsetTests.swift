@@ -96,7 +96,9 @@ struct LampDictionaryAnnotationOffsetTests {
             try await library.searchDictionaries(query: "beginning").first?.senses.first
         )
         #expect(sense.scriptureLinks.map(\.text) == ["Gen 1:1"])
-        #expect(sense.dictionaryLinks == [LampDictionaryLink(text: hebrew, key: "H7225")])
+        #expect(sense.dictionaryLinks == [
+            LampDictionaryLink(text: hebrew, key: "H7225", field: .definition, range: 0..<hebrewScalars)
+        ])
     }
 
     @Test func anAnnotationKeepsItsOwnTextAndOutOfRangeOffsetsYieldNone() async throws {
