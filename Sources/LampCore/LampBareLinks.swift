@@ -38,17 +38,32 @@ public enum LampBareLinks {
     /// `. + - _`. Never part of one, which would open somewhere else. A
     /// file's name (`outline.md`) or a reference (`John 3.16`) stays words.
     public static func addresses(in text: String) -> [Address] {
+        addresses(in: text, reading: { _ in })
+    }
+
+    /// `addresses(in:)`, telling `reading` how many places it looks at, so a
+    /// test can hold the work to the text's length by count, not by a
+    /// clock. Each search over a word goes through the counted helpers
+    /// below (`firstIndex`, `hasPrefix`, `count`), or counts in its own
+    /// loop, so the count is the searching's own and not a tally kept
+    /// beside it. Copies of a word, Foundation's URL parsing and the email
+    /// pattern are counted at the length they are given.
+    static func addresses(in text: String, reading: (Int) -> Void) -> [Address] {
         let source = text as NSString
         var found: [Address] = []
         var at = 0
         while at < source.length {
             guard !isSpace(source.character(at: at)) else {
+                reading(1)
                 at += 1
                 continue
             }
             var end = at
             while end < source.length, !isSpace(source.character(at: end)) { end += 1 }
-            if let address = address(in: source, word: NSRange(location: at, length: end - at)) { found.append(address) }
+            reading(end - at)
+            if let address = address(in: source, word: NSRange(location: at, length: end - at), reading: reading) {
+                found.append(address)
+            }
             at = end
         }
         return found
@@ -60,12 +75,14 @@ public enum LampBareLinks {
     }
 
     /// The address a word is, if it's one.
-    private static func address(in source: NSString, word: NSRange) -> Address? {
+    private static func address(in source: NSString, word: NSRange, reading: (Int) -> Void) -> Address? {
         let scalars = Array(source.substring(with: word).unicodeScalars)
+        reading(word.length)
         // A web address may follow words it's written against with no space
         // (`参照：https://…`), but only after punctuation, never a letter.
-        if let start = webStart(in: scalars) {
+        if let start = webStart(in: scalars, reading: reading) {
             var kept = Array(scalars[start...])
+            reading(kept.count)
             // Up to the quote or bracket that closes the one before it, and
             // never past another script's closing punctuation (`」`, `。`).
             if start > 0, let opener = Optional(scalars[start - 1]), let closer = closers[opener] {
@@ -74,6 +91,7 @@ public enum LampBareLinks {
                     // address hasn't opened itself.
                     var depth = 0
                     for (index, scalar) in kept.enumerated() {
+                        reading(1)
                         if scalar == opener { depth += 1 }
                         if scalar == closer {
                             if depth == 0 {
@@ -83,61 +101,101 @@ public enum LampBareLinks {
                             depth -= 1
                         }
                     }
-                } else if let end = opener == "'" ? kept.lastIndex(of: closer) : kept.firstIndex(of: closer) {
+                } else if let end = opener == "'"
+                    ? lastIndex(in: kept[...], reading: reading, where: { $0 == closer })
+                    : firstIndex(in: kept[...], reading: reading, where: { $0 == closer }) {
                     // A quote: the first that closes it, but for an
                     // apostrophe, which may stand in the address: the last.
                     kept.removeSubrange(end...)
                 }
             }
-            if let end = kept.firstIndex(where: { !$0.isASCII && closingPunctuation.contains($0) }) {
+            if let end = firstIndex(in: kept[...], reading: reading, where: { !$0.isASCII && closingPunctuation.contains($0) }) {
                 // Another script's punctuation ends it, unless it's a dot
                 // between a host's labels (`example.com。au`): then it's
                 // no address to guess at.
-                let host = hasPrefix(kept[...], "https://") ? 8 : hasPrefix(kept[...], "http://") ? 7 : 0
+                let host = hasPrefix(kept[...], "https://", reading: reading) ? 8
+                    : hasPrefix(kept[...], "http://", reading: reading) ? 7 : 0
                 if end + 1 < kept.count, CharacterSet.alphanumerics.contains(kept[end + 1]),
-                   host <= end, !kept[host..<end].contains("/") { return nil }
+                   host <= end, firstIndex(in: kept[host..<end], reading: reading, where: { $0 == "/" }) == nil { return nil }
                 kept.removeSubrange(end...)
             }
-            trimClosing(&kept)
-            if let address = web(kept, at: word.location + utf16Count(scalars[..<start])) { return address }
+            trimClosing(&kept, reading: reading)
+            if let address = web(kept, at: word.location + utf16Count(scalars[..<start], reading: reading), reading: reading) {
+                return address
+            }
         }
         // An email address is the whole word, less the punctuation around it.
-        guard scalars.contains("@") else { return nil }
-        var start = 0
-        while start < scalars.count, opening.contains(scalars[start]) { start += 1 }
+        guard firstIndex(in: scalars[...], reading: reading, where: { $0 == "@" }) != nil else { return nil }
+        let start = firstIndex(in: scalars[...], reading: reading, where: { !opening.contains($0) }) ?? scalars.count
         var kept = Array(scalars[start...])
-        trimClosing(&kept)
+        reading(kept.count)
+        trimClosing(&kept, reading: reading)
         // `'`, `*` and `~` may begin a mailbox's name: one is taken as a
         // wrapper only where the same closes it.
         var head = 0
         var closer = start + kept.count
         while head < kept.count, "'*~".unicodeScalars.contains(kept[head]), closer < scalars.count, scalars[closer] == kept[head] {
+            reading(1)
             head += 1
             closer += 1
         }
+        let named = start + head
         if head > 0 {
-            start += head
             kept = Array(kept[head...])
+            reading(kept.count)
         }
         // An address ended by `_` is no address (GFM).
-        if start + kept.count < scalars.count, scalars[start + kept.count] == "_" { return nil }
+        if named + kept.count < scalars.count, scalars[named + kept.count] == "_" { return nil }
         let written = String(String.UnicodeScalarView(kept))
+        // Making it, matching it against the pattern, and its URL.
+        reading(3 * kept.count)
         guard !written.isEmpty,
               written.wholeMatch(of: #/[A-Za-z0-9.+_-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]*[A-Za-z0-9])+/#) != nil,
               let url = URL(string: "mailto:" + written) else { return nil }
-        return Address(range: NSRange(location: word.location + utf16Count(scalars[..<start]), length: (written as NSString).length), url: url)
+        let location = word.location + utf16Count(scalars[..<named], reading: reading)
+        return Address(range: NSRange(location: location, length: (written as NSString).length), url: url)
     }
 
-    private static func utf16Count(_ scalars: ArraySlice<Unicode.Scalar>) -> Int {
-        scalars.reduce(0) { $0 + String($1).utf16.count }
+    private static func utf16Count(_ scalars: ArraySlice<Unicode.Scalar>, reading: (Int) -> Void) -> Int {
+        reading(scalars.count)
+        return scalars.reduce(0) { $0 + String($1).utf16.count }
+    }
+
+    /// Where `scalars` first holds one that `matches`, telling `reading`
+    /// each place looked at.
+    private static func firstIndex(
+        in scalars: ArraySlice<Unicode.Scalar>, reading: (Int) -> Void, where matches: (Unicode.Scalar) -> Bool
+    ) -> Int? {
+        let found = scalars.firstIndex(where: matches)
+        reading(found.map { $0 - scalars.startIndex + 1 } ?? scalars.count)
+        return found
+    }
+
+    /// Where `scalars` last holds one that `matches`, telling `reading`
+    /// each place looked at.
+    private static func lastIndex(
+        in scalars: ArraySlice<Unicode.Scalar>, reading: (Int) -> Void, where matches: (Unicode.Scalar) -> Bool
+    ) -> Int? {
+        let found = scalars.lastIndex(where: matches)
+        reading(found.map { scalars.endIndex - $0 } ?? scalars.count)
+        return found
+    }
+
+    /// How many of `scalars` are `scalar`, telling `reading` each place
+    /// looked at.
+    private static func count(of scalar: Unicode.Scalar, in scalars: [Unicode.Scalar], reading: (Int) -> Void) -> Int {
+        reading(scalars.count)
+        return scalars.reduce(0) { $1 == scalar ? $0 + 1 : $0 }
     }
 
     /// A web address beginning `https://`, `http://` or `www.`, if `scalars`
     /// is one: a valid host, no user before it, and no `<`, which ends one.
-    private static func web(_ scalars: [Unicode.Scalar], at location: Int) -> Address? {
-        guard !scalars.isEmpty, !scalars.contains("<") else { return nil }
+    private static func web(_ scalars: [Unicode.Scalar], at location: Int, reading: (Int) -> Void) -> Address? {
+        guard !scalars.isEmpty, firstIndex(in: scalars[...], reading: reading, where: { $0 == "<" }) == nil else { return nil }
+        // Making the string, parsing it, and reading its host.
+        reading(3 * scalars.count)
         let written = String(String.UnicodeScalarView(scalars))
-        let full = hasPrefix(scalars[...], "www.") ? "http://" + written : written
+        let full = hasPrefix(scalars[...], "www.", reading: reading) ? "http://" + written : written
         // A name before `@` would be what Foundation calls the host's user,
         // and the link would open the host after it.
         guard let url = URL(string: full), url.user == nil, url.password == nil,
@@ -145,25 +203,32 @@ public enum LampBareLinks {
         return Address(range: NSRange(location: location, length: (written as NSString).length), url: url)
     }
 
-    /// Whether `scalars` begins with ASCII `prefix`, either case.
-    private static func hasPrefix(_ scalars: ArraySlice<Unicode.Scalar>, _ prefix: String) -> Bool {
+    /// Whether `scalars` begins with ASCII `prefix`, either case, telling
+    /// `reading` each place compared.
+    private static func hasPrefix(_ scalars: ArraySlice<Unicode.Scalar>, _ prefix: String, reading: (Int) -> Void) -> Bool {
         let wanted = Array(prefix.unicodeScalars)
         guard scalars.count >= wanted.count else { return false }
-        return zip(scalars, wanted).allSatisfy { pair in
-            pair.0 == pair.1 || (pair.0.isASCII && Character(pair.0).lowercased() == String(pair.1))
+        var compared = 0
+        defer { reading(compared) }
+        for (have, want) in zip(scalars, wanted) {
+            compared += 1
+            guard have == want || (have.isASCII && Character(have).lowercased() == String(want)) else { return false }
         }
+        return true
     }
 
     /// Where a web address begins in a word: at its start, or after
     /// punctuation (a quote, a bracket, a colon in another script).
-    private static func webStart(in scalars: [Unicode.Scalar]) -> Int? {
+    private static func webStart(in scalars: [Unicode.Scalar], reading: (Int) -> Void) -> Int? {
         for index in scalars.indices {
             let rest = scalars[index...]
-            guard hasPrefix(rest, "http://") || hasPrefix(rest, "https://") || hasPrefix(rest, "www.") else { continue }
+            guard hasPrefix(rest, "http://", reading: reading) || hasPrefix(rest, "https://", reading: reading)
+                || hasPrefix(rest, "www.", reading: reading) else { continue }
             guard index > 0 else { return 0 }
             // Inside another scheme's address (`ftp://…(https://…)`) it's
             // that address's.
-            if scalars[..<index].contains(":") || hasPrefix(scalars[...], "//") { return nil }
+            if firstIndex(in: scalars[..<index], reading: reading, where: { $0 == ":" }) != nil
+                || hasPrefix(scalars[...], "//", reading: reading) { return nil }
             let before = scalars[index - 1]
             if CharacterSet.alphanumerics.contains(before) || ".+_-/:@=&?#%\\".unicodeScalars.contains(before) {
                 // The word goes on, or names another scheme (`mailto:`).
@@ -185,9 +250,13 @@ public enum LampBareLinks {
     }
 
     /// Where a trailing `&name;` begins, reading back only through its name.
-    private static func entityStart(in scalars: [Unicode.Scalar]) -> Int? {
+    private static func entityStart(in scalars: [Unicode.Scalar], reading: (Int) -> Void) -> Int? {
         var index = scalars.count - 2
-        while index >= 0, CharacterSet.alphanumerics.contains(scalars[index]) { index -= 1 }
+        while index >= 0, CharacterSet.alphanumerics.contains(scalars[index]) {
+            reading(1)
+            index -= 1
+        }
+        reading(1)
         guard index >= 0, index < scalars.count - 2, scalars[index] == "&" else { return nil }
         return index
     }
@@ -207,15 +276,16 @@ public enum LampBareLinks {
 
     /// The sentence's punctuation off an address's end: a closing bracket
     /// only where the address didn't open it, and a trailing `&name;` whole.
-    private static func trimClosing(_ scalars: inout [Unicode.Scalar]) {
-        var parens = (open: scalars.filter { $0 == "(" }.count, close: scalars.filter { $0 == ")" }.count)
-        var squares = (open: scalars.filter { $0 == "[" }.count, close: scalars.filter { $0 == "]" }.count)
+    private static func trimClosing(_ scalars: inout [Unicode.Scalar], reading: (Int) -> Void) {
+        var parens = (open: count(of: "(", in: scalars, reading: reading), close: count(of: ")", in: scalars, reading: reading))
+        var squares = (open: count(of: "[", in: scalars, reading: reading), close: count(of: "]", in: scalars, reading: reading))
         while let last = scalars.last {
+            reading(1)
             if last == ")", parens.close > parens.open {
                 parens.close -= 1
             } else if last == "]", squares.close > squares.open {
                 squares.close -= 1
-            } else if last == ";", let ampersand = entityStart(in: scalars) {
+            } else if last == ";", let ampersand = entityStart(in: scalars, reading: reading) {
                 scalars.removeSubrange(ampersand...)
                 continue
             } else if !closingPunctuation.contains(last) {
