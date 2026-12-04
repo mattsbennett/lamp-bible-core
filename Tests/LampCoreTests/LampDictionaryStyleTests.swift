@@ -82,6 +82,18 @@ struct LampDictionaryStyleTests {
         #expect(entry.styles.map { words(definition, $0) } == ["love"])
     }
 
+    /// Offsets counted in graphemes are not trusted to cut a style's words:
+    /// " yo" names the second "yo", whatever space it seems to start in.
+    /// Found by Codex.
+    @Test func offsetsInGraphemesDoNotCutAStylesWords() async throws {
+        let entry = try await sense(#"""
+            {"definition": {"text": "\r\n\r\n\r\nyo yo", "annotations": [
+              {"type": "emphasis", "start": 5, "end": 8, "text": " yo", "data": {"style": "italic"}}]}}
+            """#)
+        let definition = try #require(entry.definition)
+        #expect(entry.styles.map { words(definition, $0) } == [" yo"])
+    }
+
     private func words(_ text: String, _ style: LampDictionaryStyle) -> String {
         let scalars = Array(text.unicodeScalars)
         var view = String.UnicodeScalarView()

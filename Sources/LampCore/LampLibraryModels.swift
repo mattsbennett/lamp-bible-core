@@ -806,7 +806,8 @@ public struct LampDictionaryLink: Identifiable, Equatable, Sendable {
     /// Codex.
     public var id: String {
         let words = text.map { "\($0.utf8.count):\($0)" } ?? "-"
-        let place = range.map { "@\(field?.rawValue ?? ""):\($0.lowerBound)-\($0.upperBound)" } ?? ""
+        // Its field even unplaced, so each field keeps its own. Found by Codex.
+        let place = "@\(field?.rawValue ?? "")" + (range.map { ":\($0.lowerBound)-\($0.upperBound)" } ?? "")
         return "\(key.utf8.count):\(key)\(words)\(place)"
     }
 

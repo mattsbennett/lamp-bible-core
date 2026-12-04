@@ -144,7 +144,10 @@ enum LampDictionaryStyles {
         let expected: [Unicode.Scalar]
         if var given = (annotation["text"] as? String).map({ Array($0.unicodeScalars) }) {
             let front = max(0, low - start), back = max(0, end - high)
-            if low < high, given.count > front + back,
+            // Only where the text itself confirms the offsets count scalars:
+            // counted in graphemes, they name other words, and the space
+            // they cut is not the trimmed space. Found by Codex.
+            if low < high, given.count > front + back, paragraph.raw[start..<end].elementsEqual(given),
                given.prefix(front).allSatisfy(Paragraph.isSpace), given.suffix(back).allSatisfy(Paragraph.isSpace) {
                 given = Array(given[front..<(given.count - back)])
             }
@@ -197,7 +200,7 @@ enum LampDictionaryStyles {
         guard length <= bounds.count else { return nil }
         func holds(_ start: Int) -> Bool {
             start >= bounds.lowerBound && start + length <= bounds.upperBound
-                && shown[start..<start + length].elementsEqual(expected)
+                && shown[start] == expected[0] && shown[start..<start + length].elementsEqual(expected)
         }
         // Outward from `position`, the earlier of two as near, stopping at
         // the first, and no further than `reach`: a scan of the whole

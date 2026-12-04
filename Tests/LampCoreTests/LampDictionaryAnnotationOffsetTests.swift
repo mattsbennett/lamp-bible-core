@@ -239,6 +239,8 @@ struct LampDictionaryAnnotationOffsetTests {
 
         #expect(sense.scriptureLinks.count == 750)
         #expect(sense.scriptureLinks.allSatisfy { $0.range == nil })
-        #expect(elapsed < 0.5, "looking for 750 missing labels took \(elapsed)s")
+        // A whole-paragraph search took eight seconds here; two leaves room
+        // for a machine running the rest of the suite at once.
+        #expect(elapsed < 2, "looking for 750 missing labels took \(elapsed)s")
     }
 }

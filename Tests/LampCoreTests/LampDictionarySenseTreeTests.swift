@@ -470,4 +470,17 @@ struct LampDictionarySenseTreeTests {
         #expect(sense.dictionaryLinks.map(\.key) == ["G2"])
         #expect(sense.dictionaryLinks.map(\.range) == [nil])
     }
+
+    /// Found by Codex on the eighth round: an entry linked with the same
+    /// words from two fields, placed in neither, is a link in each.
+    @Test func anUnplacedEntryLinkKeepsItsField() throws {
+        let senses = LampLibrary.dictionarySenses(from: """
+        [{"id": "1",
+          "definition": {"text": " ", "annotations": [{"type": "lexicon-ref", "text": "G1", "data": {"strongs": "G1"}}]},
+          "usage": {"text": " ", "annotations": [{"type": "lexicon-ref", "text": "G1", "data": {"strongs": "G1"}}]}}]
+        """)
+        let links = try #require(senses.first).dictionaryLinks
+        #expect(links.map(\.field) == [.definition, .usage])
+        #expect(links.map(\.range) == [nil, nil])
+    }
 }
