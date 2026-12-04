@@ -8,8 +8,8 @@ P1 is 0143 and its P2 (placement and stripped publishing, through core's
 `LampModuleMedia.prepare` and `place`) is 0147; the Mac's M1 (import
 summary and pass tests) is 0146, and its M2 (the export's "Include media
 files", on `mediaToCarry` and `exportModuleCarryingMedia`) is 0151. Every
-item is done. Left as a follow-up: moving `installReporting` onto `prepare`
-and `place`, which retires its own `PlacedFile` and `fitsHere`.
+item is done, and so is the follow-up, the library placing by `prepare` and
+`place` (0152).
 
 What landed differs from the plan below in these, each found by review or a
 test:

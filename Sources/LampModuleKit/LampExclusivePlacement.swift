@@ -74,6 +74,26 @@ public struct LampExclusivePlacement: Sendable {
         case notAFile
     }
 
+    /// A file on disk, by its device and inode: what a rename or a link
+    /// keeps, and a file put in its place afterwards does not have.
+    public struct FileIdentity: Equatable, Sendable {
+        public let device: dev_t
+        public let inode: ino_t
+
+        public init(device: dev_t, inode: ino_t) {
+            self.device = device
+            self.inode = inode
+        }
+
+        /// The identity of what is at `url`, a link not followed, if
+        /// anything is there.
+        public init?(of url: URL) {
+            var info = stat()
+            guard lstat(url.path, &info) == 0 else { return nil }
+            (device, inode) = (info.st_dev, info.st_ino)
+        }
+    }
+
     public enum PlacementError: Error, Equatable {
         /// What was given to place is not a regular file: a folder or a
         /// link would go in and then not be shown by the reader.
@@ -106,6 +126,15 @@ public struct LampExclusivePlacement: Sendable {
     /// Places `staged`, a file the caller made for this in `stagingFolder`,
     /// and removes it whatever happens.
     public func place(staged: URL, at destination: URL) throws -> Outcome {
+        try placeIdentifying(staged: staged, at: destination).outcome
+    }
+
+    /// `place(staged:at:)`, and for a file that went in, the identity of the
+    /// copy moved there, read just before the move: a rename or a link keeps
+    /// it, so a file another process puts there in the instant after is
+    /// never taken for this one, even where the staged file had to be
+    /// copied to the destination's volume first, which gives it a new one.
+    public func placeIdentifying(staged: URL, at destination: URL) throws -> (outcome: Outcome, moved: FileIdentity?) {
         let fileManager = FileManager.default
         var incoming = staged
         var folderDate: Date?
@@ -118,32 +147,35 @@ public struct LampExclusivePlacement: Sendable {
             }
         }
         try Self.requireRegularFile(incoming)
-        if let held = try held(incoming, at: destination) { return held }
+        if let held = try held(incoming, at: destination) { return (held, nil) }
         try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
         beforeMoving?(destination)
+        var moved = FileIdentity(of: incoming)
         var failure = moves.rename(incoming.path, destination.path)
         if failure == EXDEV {
             folderDate = (try? fileManager.attributesOfItem(atPath: folder.path))?[.modificationDate] as? Date
             let beside = folder.appendingPathComponent("\(stagingFolder.lastPathComponent)-\(UUID().uuidString)")
             try fileManager.moveItem(at: incoming, to: beside)
             incoming = beside
+            // A copy on the destination's volume: a file of its own.
+            moved = FileIdentity(of: incoming)
             failure = moves.rename(incoming.path, destination.path)
         }
         if Self.isUnsupported(failure) {
             failure = moves.link(incoming.path, destination.path)
         }
         if Self.isUnsupported(failure) {
-            if let held = try held(incoming, at: destination) { return held }
+            if let held = try held(incoming, at: destination) { return (held, nil) }
             failure = moves.plainRename(incoming.path, destination.path)
         }
         if failure == 0 {
             placed = true
-            return .placed
+            return (.placed, moved)
         }
         guard failure == EEXIST, let held = try held(incoming, at: destination) else {
             throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO)
         }
-        return held
+        return (held, nil)
     }
 
     /// The `errno` a volume answers for a call it does not support.

@@ -327,6 +327,29 @@ struct LampModuleMediaImportTests {
         #expect(try Data(contentsOf: inTheWay) == Data("kept".utf8))
     }
 
+    /// A module that fails before its database goes in takes back the
+    /// pictures it placed, and only those: one already there stays.
+    @Test func aModuleThatFailsBeforeItsDatabaseTakesBackItsPictures() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let key = SHA256.hash(data: Data("B".utf8)).map { String(format: "%02x", $0) }.joined()
+        let inTheWay = fixture.libraryRoot.appendingPathComponent("Databases/\(key).sqlite/kept")
+        try FileManager.default.createDirectory(at: inTheWay.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("kept".utf8).write(to: inTheWay)
+        let mine = fixture.libraryRoot.appendingPathComponent("Media/Books/B/figures/one.png")
+        try FileManager.default.createDirectory(at: mine.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Self.one.write(to: mine)
+        let plain = try fixture.compiled(Data(Self.book.utf8), id: "B", in: "plain")
+        let source = try fixture.carrying(plain, files: [("figures/one.png", Self.one), ("two.png", Self.two)])
+
+        await #expect(throws: (any Error).self) { try await fixture.library.install(from: source) }
+
+        let folder = fixture.libraryRoot.appendingPathComponent("Media/Books/B")
+        #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("two.png").path))
+        #expect(try Data(contentsOf: mine) == Self.one, "already here, so never this install's")
+        #expect(try Data(contentsOf: inTheWay) == Data("kept".utf8))
+    }
+
     /// A module's folder reached through a link takes nothing in, and what
     /// the link points at is untouched.
     @Test func aFolderReachedThroughALinkPlacesNothing() async throws {

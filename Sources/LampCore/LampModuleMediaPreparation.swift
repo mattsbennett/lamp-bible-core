@@ -62,7 +62,25 @@ extension LampModuleMedia {
         beforeStaging: (_ bytesNeeded: Int64) throws -> Void = { _ in },
         afterEachChunk: () -> Void = {}
     ) throws -> Prepared {
-        let found = try inspect(databaseAt: databaseURL, moduleID: moduleID, kind: kind)
+        try prepare(
+            try inspect(databaseAt: databaseURL, moduleID: moduleID, kind: kind),
+            databaseAt: databaseURL, moduleID: moduleID, kind: kind, stagingFolder: stagingFolder,
+            beforeStaging: beforeStaging, afterEachChunk: afterEachChunk
+        )
+    }
+
+    /// `prepare(databaseAt:…)`, for a caller that has read the table
+    /// already (`inspect`): the library, whose checks of a module read it
+    /// with the rest (`LampLibrary.importable`).
+    static func prepare(
+        _ found: Carried,
+        databaseAt databaseURL: URL,
+        moduleID: String,
+        kind: LampModuleKind,
+        stagingFolder: URL,
+        beforeStaging: (_ bytesNeeded: Int64) throws -> Void = { _ in },
+        afterEachChunk: () -> Void = {}
+    ) throws -> Prepared {
         let carried: [CarriedFile]
         let media: [LampBookMedia]
         let skipped: Int
@@ -137,7 +155,7 @@ extension LampModuleMedia {
     /// within what the system takes. A carried path may be up to
     /// `longestPath` bytes, which with a folder in front of it may not fit;
     /// such a file is not placed, rather than failing the whole import.
-    /// Found by Codex in the library's (`LampLibrary.fitsHere`).
+    /// Found by Codex.
     static func fits(_ url: URL, placement: LampExclusivePlacement) -> Bool {
         let folder = url.deletingLastPathComponent().path.utf8.count
         let beside = folder + 1 + placement.stagingFolder.lastPathComponent.utf8.count + 1 + UUID().uuidString.utf8.count
@@ -149,38 +167,25 @@ extension LampModuleMedia {
     /// undoing the import removes it only while it is still that file and
     /// never what another process put there since.
     ///
-    /// The identity is the staged file's, taken before it moved: a rename
-    /// or a link keeps it, so a file put in its place in the instant after
-    /// is never taken for it. Only where the staged copy had to be copied
-    /// to another volume first is it the identity found there after. One
-    /// window stays, between the look and the removal.
+    /// The identity is the copy the placement moved, read just before the
+    /// move (`LampExclusivePlacement.placeIdentifying`): a rename or a link
+    /// keeps it, so a file put in its place in the instant after is never
+    /// taken for it, even where the staged file was first copied to the
+    /// destination's volume. One window stays, between the look and the
+    /// removal.
     public struct Placed: Sendable {
         public let url: URL
-        let device: dev_t
-        let inode: ino_t
+        let identity: LampExclusivePlacement.FileIdentity
 
-        /// The identity of the file at `url`, if anything is there.
-        static func identity(of url: URL) -> (dev_t, ino_t)? {
-            var info = stat()
-            guard lstat(url.path, &info) == 0 else { return nil }
-            return (info.st_dev, info.st_ino)
-        }
-
-        /// The file `staged` was, as `identity` read it before it moved, at
-        /// `url`. On the same volume a move keeps it, so whatever is there
-        /// now under another identity was put there since, and is never
-        /// taken for this. Only a copy from another volume is what is there.
-        init?(_ url: URL, staged: (dev_t, ino_t)?) {
-            guard let here = Self.identity(of: url) else { return nil }
-            let identity = staged.flatMap { $0.0 == here.0 ? $0 : nil } ?? here
-            (self.url, device, inode) = (url, identity.0, identity.1)
+        init(_ url: URL, identity: LampExclusivePlacement.FileIdentity) {
+            (self.url, self.identity) = (url, identity)
         }
 
         /// Whether the file at `url` is still the one placed.
         public var isStillHere: Bool {
             var info = stat()
             return lstat(url.path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
-                && info.st_dev == device && info.st_ino == inode
+                && info.st_dev == identity.device && info.st_ino == identity.inode
         }
 
         /// Removes the file, only while it is still the one placed.
@@ -221,10 +226,10 @@ extension LampModuleMedia {
                 continue
             }
             let outcome: LampModuleMediaReport.Outcome
-            let staged = Placed.identity(of: file.staged)
-            switch try placement.place(staged: file.staged, at: url) {
+            let result = try placement.placeIdentifying(staged: file.staged, at: url)
+            switch result.outcome {
             case .placed:
-                if let here = Placed(url, staged: staged) { placed.append(here) }
+                if let moved = result.moved { placed.append(Placed(url, identity: moved)) }
                 outcome = .placed
             case .alreadyHere:
                 outcome = .alreadyHere

@@ -307,32 +307,18 @@ public actor LampLibrary {
         let module = importable.module
 
         // A module carrying media: each file is staged and checked, and the
-        // module stripped of the table, before anything is written here.
-        // Without a table the stored module stays the source's bytes.
+        // module stripped of the table, before anything is written here, by
+        // the steps the phone takes too (`LampModuleMedia.prepare`). Without
+        // a table the stored module stays the source's bytes.
         var installed = module
         var databaseToStore = stagedDatabaseURL
         var moduleToStore = stagedModuleURL
-        var report = LampModuleMediaReport()
-        var carried: [(file: LampModuleMedia.CarriedFile, staged: URL)] = []
-        var namedMedia: [LampBookMedia] = []
-        let found = importable.media
-        if found != .none {
-            if case .files(let files, let media) = found {
-                // The files staged, then the module without them twice over:
-                // stripped, and packed. The unpacked module is on disk
-                // already, and the media's pages are not rewritten.
-                let carriedBytes = files.reduce(0) { $0 + $1.size }
-                let rest = max(0, Int64(try Self.byteCount(of: stagedDatabaseURL, fileManager)) - carriedBytes)
-                try requireSpace(carriedBytes + rest * 2)
-                carried = Array(zip(files, try LampModuleMedia.stage(files, from: stagedDatabaseURL, into: staging)))
-                    .map { (file: $0.0, staged: $0.1) }
-                namedMedia = media
-            } else if case .skipped(let count) = found {
-                report.skippedForKind = count
-            }
-            let strippedDatabaseURL = staging.appendingPathComponent("stripped.sqlite")
+        let prepared = try LampModuleMedia.prepare(
+            importable.media, databaseAt: stagedDatabaseURL, moduleID: module.id, kind: module.kind,
+            stagingFolder: staging, beforeStaging: requireSpace
+        )
+        if let strippedDatabaseURL = prepared.strippedDatabaseURL {
             let strippedModuleURL = staging.appendingPathComponent("stripped.lamp")
-            try LampModuleMedia.strip(stagedDatabaseURL, to: strippedDatabaseURL)
             try LampZlib.compress(fileAt: strippedDatabaseURL, to: strippedModuleURL)
             installed = try Self.inspectDatabase(
                 at: strippedDatabaseURL,
@@ -375,34 +361,43 @@ public actor LampLibrary {
         // process put there meanwhile stays. Once the database is in, its
         // pictures stay with it: the library reads the new text, and only
         // the portable file lags, as it would without media. Found by Codex.
-        var placedHere: [PlacedFile] = []
+        //
+        // A commentary's picture whose name its folder holds in another
+        // spelling is not refused as the phone's pass refuses it
+        // (`isNameTaken`): the Mac's pass, through core's
+        // `LampSyncReferencedMedia`, takes such a file as here, and its
+        // reader shows it. So it reads as the same bytes or as other bytes.
+        var placedHere: [LampModuleMedia.Placed] = []
+        var report = LampModuleMediaReport()
         var databaseIsIn = false
         do {
-            if !carried.isEmpty {
-                report.files = try placeMedia(carried, of: installed, media: namedMedia, placed: &placedHere)
-            }
+            report = try LampModuleMedia.place(
+                prepared,
+                destination: prepared.files.isEmpty
+                    ? { _ in nil } : try mediaDestination(of: installed, media: prepared.media),
+                placement: LampExclusivePlacement(
+                    stagingFolder: rootURL.appendingPathComponent(Self.importStagingFolderName, isDirectory: true)
+                ),
+                placed: &placedHere
+            )
             try Self.replace(installedDatabaseURL, withFileAt: databaseSource)
             databaseIsIn = true
             try Self.replace(installedModuleURL, withFileAt: moduleSource)
         } catch {
             if !databaseIsIn {
-                for file in placedHere where file.isStillHere { unlink(file.url.path) }
+                for file in placedHere { file.removeIfStillHere() }
             }
             throw error
         }
         return LampModuleInstallation(module: installed, media: report)
     }
 
-    /// Places each staged file where sync would place the same file, asking
-    /// the functions the passes ask, and never over anything
-    /// (`LampExclusivePlacement`). Each placed file is added to `placed` as
-    /// it goes in.
-    private func placeMedia(
-        _ carried: [(file: LampModuleMedia.CarriedFile, staged: URL)],
-        of module: LampInstalledModule,
-        media: [LampBookMedia],
-        placed: inout [PlacedFile]
-    ) throws -> [LampModuleMediaReport.File] {
+    /// Where each carried file of `module` goes: where sync would place the
+    /// same file, by the functions the passes ask, or nil where it has no
+    /// place here.
+    private func mediaDestination(
+        of module: LampInstalledModule, media: [LampBookMedia]
+    ) throws -> (String) -> URL? {
         let root = rootURL
         let destination: (String) -> URL?
         if module.kind == .commentary {
@@ -442,45 +437,7 @@ public actor LampLibrary {
                 )
             }
         }
-        let placement = LampExclusivePlacement(
-            stagingFolder: rootURL.appendingPathComponent(Self.importStagingFolderName, isDirectory: true)
-        )
-        return try carried.map { file, staged in
-            guard let url = destination(file.path), Self.fitsHere(url) else {
-                return .init(path: file.path, outcome: .leftAlone(.noPlaceHere))
-            }
-            switch try placement.place(staged: staged, at: url) {
-            case .placed:
-                if let here = PlacedFile(url) { placed.append(here) }
-                return .init(path: file.path, outcome: .placed)
-            case .alreadyHere:
-                return .init(path: file.path, outcome: .alreadyHere)
-            case .leftAlone(.otherBytes):
-                return .init(path: file.path, outcome: .leftAlone(.otherBytes))
-            case .leftAlone(.notAFile):
-                return .init(path: file.path, outcome: .leftAlone(.notAFile))
-            }
-        }
-    }
-
-    /// A file an import placed, by its identity on disk, so that undoing the
-    /// import removes it only while it is still that file.
-    private struct PlacedFile {
-        let url: URL
-        let device: dev_t
-        let inode: ino_t
-
-        init?(_ url: URL) {
-            var info = stat()
-            guard lstat(url.path, &info) == 0 else { return nil }
-            (self.url, device, inode) = (url, info.st_dev, info.st_ino)
-        }
-
-        var isStillHere: Bool {
-            var info = stat()
-            return lstat(url.path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
-                && info.st_dev == device && info.st_ino == inode
-        }
+        return destination
     }
 
     /// Refuses an install this device has not `bytes` free for, where the
@@ -507,18 +464,6 @@ public actor LampLibrary {
     /// being installed is unpacked and checked before it goes in. It is
     /// made once and kept, so installing never moves the root's date again.
     static let importStagingFolderName = ".lamp-import-staging"
-
-    /// Whether a file can go in at `url`: its path, and the staged copy's
-    /// beside it on another volume, within what the system takes. A path
-    /// that fits under the folder it came from may not fit under this
-    /// library's, and is then not placed, rather than failing the whole
-    /// install. Found by Codex.
-    static func fitsHere(_ url: URL) -> Bool {
-        let folder = url.deletingLastPathComponent().path.utf8.count
-        let beside = folder + 1 + importStagingFolderName.utf8.count + 1 + UUID().uuidString.utf8.count
-        return max(url.path.utf8.count, beside) < Int(PATH_MAX)
-            && url.pathComponents.allSatisfy { $0.utf8.count <= Int(NAME_MAX) }
-    }
 
     /// A folder of its own for one install, in `importStagingFolderName`.
     /// Any left by an install that died more than a day ago go first; a

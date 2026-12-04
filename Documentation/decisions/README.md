@@ -308,3 +308,8 @@ workflow skill's flake triage step.
 0151 (the Mac offers a book's or commentary's media files in its export) is the
 Mac's M2 of the media-carrying lamp plan, on core's C4b (0148, 0149); with it
 the plan is done on core, the Mac (0146) and the phone (0143, 0147).
+
+0152 (the library places carried media by the phone's steps, and placement
+names the copy it moved) is that plan's follow-up: one mapping of a module's
+carried media for both apps, and a rollback that never takes another
+process's file for the one placed, closing what 0147 and 0149 left.

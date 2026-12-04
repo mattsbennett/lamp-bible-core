@@ -216,6 +216,46 @@ struct LampExclusivePlacementTests {
         #expect(place.nothingStaged)
     }
 
+    /// What a placement says went in is the copy it moved, read before the
+    /// move, not whatever is at the place after: a file another process
+    /// puts there in the instant after is never taken for it. So too from
+    /// beside its place, where a file staged on another volume goes in
+    /// from.
+    @Test(arguments: [false, true])
+    func whatWentInIsKnownByTheCopyMovedNotByWhatIsThereAfter(fromBeside: Bool) throws {
+        let place = try Place()
+        defer { place.remove() }
+        final class Seen: @unchecked Sendable {
+            var moved: LampExclusivePlacement.FileIdentity?
+            var after: LampExclusivePlacement.FileIdentity?
+        }
+        let seen = Seen()
+        let staging = place.staging.lastPathComponent
+        let moves = LampExclusivePlacement.Moves(
+            rename: { from, to in
+                if fromBeside, from.contains("/\(staging)/") { return EXDEV }
+                seen.moved = LampExclusivePlacement.FileIdentity(of: URL(fileURLWithPath: from))
+                guard renamex_np(from, to, UInt32(RENAME_EXCL)) == 0 else { return errno }
+                // Another process's file, in the instant after.
+                unlink(to)
+                FileManager.default.createFile(atPath: to, contents: Data("another's".utf8))
+                seen.after = LampExclusivePlacement.FileIdentity(of: URL(fileURLWithPath: to))
+                return 0
+            },
+            link: { _, _ in EIO }
+        )
+        try FileManager.default.createDirectory(at: place.staging, withIntermediateDirectories: true)
+        let staged = place.staging.appendingPathComponent("one")
+        try Data("theirs".utf8).write(to: staged)
+
+        let result = try LampExclusivePlacement(stagingFolder: place.staging, moves: moves)
+            .placeIdentifying(staged: staged, at: place.folder.appendingPathComponent("one.png"))
+
+        #expect(result.outcome == .placed)
+        #expect(result.moved != nil && result.moved == seen.moved)
+        #expect(result.moved != seen.after)
+    }
+
     /// Only a regular file is placed: a folder or a link would go in and
     /// then not be shown by the reader.
     @Test func aFolderOrALinkIsNeverPlaced() throws {
