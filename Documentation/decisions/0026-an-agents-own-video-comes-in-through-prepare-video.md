@@ -4,7 +4,8 @@ Status: Accepted for the Mac, 2026-11-26, held by `LampVideoPreparationTests`
 and `onlyTheWriteToolsSayTheyWrite` (`lamp-bible-macos`). Planned by Fable
 (`../AnimationRuntimePlan.md`); the owner asked that agents be "completely
 unshackled to create immersive visualizations", and chose where their scratch
-output goes.
+output goes. Amended 2026-12-04 by 0136: the name carries sixteen hex
+digits, not eight.
 
 ## Context
 
@@ -36,7 +37,7 @@ and:
   nothing written;
 - takes the first frame as its still;
 - writes both into the workspace's `Assets`, named after the video and the
-  first eight hex digits of its SHA-256, through the animation renderer's
+  first sixteen hex digits of its SHA-256 (0136), through the animation renderer's
   all-or-none publish, so a changed video arrives under new names;
 - returns frames from across it, no larger than 640 pixels either way, and
   for a loop its last frame, found by its own presentation time, and how far

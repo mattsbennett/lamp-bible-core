@@ -6,7 +6,9 @@ write through, and `LampAnimationRenderer.publish`'s staging; held by
 `StudioStillTests`. The slide design layer plan's item 10
 (`../SlideDesignLayerPlan.md`), its fourth commit, ruled by Fable after four
 Codex rounds. Amends 0115 (`render_design` named a still by eight hex
-digits).
+digits) and, from 2026-12-04, 0026: `render_animation` and `prepare_video`
+name what they write by sixteen digits too, through
+`LampAnimationRenderer.fingerprint`.
 
 ## Context
 
@@ -43,6 +45,13 @@ picture.**
 - **Off the main actor for Studio.** Studio's drawing stays on the main
   actor, as WebKit does, and its still is encoded, hashed and written off
   it, the cancellation passed on (Codex, on this ruling's commit).
+- **`render_animation` and `prepare_video` name by sixteen digits too**,
+  `<stem>-<16 hex>.mp4` and `.jpg`, the stem cut at a character so the name
+  stays under 255 bytes but not lowercased: each has one writer, which
+  names a page's or a video's outputs from that file's own name. Their
+  eight-digit files already in decks are read as any name is, and
+  `prepare_video` still lists an eight-digit file named as the video's
+  among its earlier copies.
 
 ## What a replace costs sync
 
@@ -77,8 +86,6 @@ once more.
   one with it decomposed are one file on APFS, but cut to the byte limit
   their stems can differ, so the same still can be written under two
   names. Only for stems over two hundred bytes.
-- **`render_animation` and prepared videos keep eight hex digits.** They
-  name their own outputs the same way, and are a follow-up outside item 10.
 
 ## Rejected
 
