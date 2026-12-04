@@ -291,8 +291,10 @@ struct LampDictionarySenseTreeTests {
         defer { try? FileManager.default.removeItem(at: root) }
 
         let links = try #require(try await library.dictionaryEntries(keys: ["BDB9"]).first?.senses.first).scriptureLinks
-        #expect(links.map(\.field) == [.definition, .shortDefinition, .shortDefinition, nil])
-        #expect(links.map(\.startReference) == [27007021, 27007021, 40007021, 1001001])
+        // Fields as a sense shows them: short definition before definition.
+        #expect(links.map(\.field) == [.shortDefinition, .shortDefinition, .definition, nil])
+        #expect(links.map(\.startReference) == [27007021, 40007021, 27007021, 1001001])
+        #expect(links.map(\.range) == [0..<4, 9..<13, 4..<8, nil])
 
         let annotated = LampScriptureLink(text: "Gen 1:1", startReference: 1001001, annotation: 0)
         let written = LampScriptureLink(text: "Gen 1:1#0", startReference: 1001001)
@@ -303,5 +305,28 @@ struct LampDictionarySenseTreeTests {
         """)
         #expect(commentary.map(\.annotation) == [nil])
         #expect(commentary.map(\.field) == [nil])
+    }
+
+    /// Found by Codex on the second round of the annotation numbers: each
+    /// link says where its words are in its field's shown text, so a label
+    /// printed three times and linked twice is linked where it is marked;
+    /// and a spelling a sense does not show gives no link.
+    @Test func eachLinkSaysWhereItIsAndAHiddenSpellingGivesNone() throws {
+        let senses = LampLibrary.dictionarySenses(from: """
+        [{"id": "1",
+          "definition": {"text": "  7:21; 7:21; 7:21", "annotations": [
+            {"type": "scripture", "start": 2, "end": 6, "text": "7:21", "data": {"sv": 27007021}},
+            {"type": "scripture", "start": 14, "end": 18, "text": "7:21", "data": {"sv": 27007021}}]},
+          "def": {"text": "7:21", "annotations": [
+            {"type": "scripture", "start": 0, "end": 4, "text": "7:21", "data": {"sv": 40007021}}]},
+          "usage": [{"text": "first"}, {"text": "see Gn 1:1", "annotations": [
+            {"type": "scripture", "start": 4, "end": 10, "text": "Gn 1:1", "data": {"sv": 1001001}}]}]}]
+        """)
+        let links = try #require(senses.first).scriptureLinks
+        #expect(links.map(\.startReference) == [27007021, 27007021, 1001001])
+        // Trimmed as the field is shown; the second annotated text of a list
+        // is past the first and its blank line.
+        #expect(links.map(\.range) == [0..<4, 12..<16, 11..<17])
+        #expect(links.map(\.field) == [.definition, .definition, .usage])
     }
 }

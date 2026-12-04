@@ -39,12 +39,6 @@ enum LampDictionaryStyles {
         (.usage, ["usage"]),
     ]
 
-    /// The field a sense's key spells, any of its spellings, or nil for a
-    /// key that is no text field.
-    static func field(named key: String) -> LampDictionaryStyle.Field? {
-        fieldKeys.first { $0.1.contains(key) }?.0
-    }
-
     /// A sense's field under the first of its spellings it is written with,
     /// a null passing to the next, as the compiler reads a top-level sense:
     /// how both the text and its styles are read, at every depth.
@@ -70,55 +64,54 @@ enum LampDictionaryStyles {
         shown: String
     ) -> [LampDictionaryStyle] {
         let shownScalars = Array(shown.unicodeScalars)
-        var segments: [(object: [String: Any], offset: Int)] = []
-        if let object = value as? [String: Any] {
-            segments = [(object, 0)]
-        } else if let values = value as? [Any] {
-            var offset = 0
-            for element in values {
-                guard let text = LampModuleText.plainText(from: element) else { continue }
-                if let object = element as? [String: Any] { segments.append((object, offset)) }
-                offset += text.unicodeScalars.count + 2
+        return segments(of: value).flatMap { segment -> [LampDictionaryStyle] in
+            (segment.object["annotations"] as? [Any] ?? []).compactMap { value in
+                guard let annotation = value as? [String: Any], let kind = kind(of: annotation),
+                      let range = shownRange(of: annotation, in: segment.object, at: segment.offset, shown: shownScalars)
+                else { return nil }
+                return LampDictionaryStyle(field: field, kind: kind, start: range.lowerBound, end: range.upperBound)
             }
-        }
-        return segments.flatMap { segment in
-            placed(in: segment.object, at: segment.offset, field: field, shown: shownScalars)
         }
     }
 
-    private static func placed(
-        in object: [String: Any],
-        at offset: Int,
-        field: LampDictionaryStyle.Field,
-        shown: [Unicode.Scalar]
-    ) -> [LampDictionaryStyle] {
-        guard let raw = object["text"] as? String,
-              let annotations = object["annotations"] as? [Any] else { return [] }
-        // What the shown text dropped from the front of this one.
-        let trimmed = raw.unicodeScalars.prefix {
-            CharacterSet.whitespacesAndNewlines.contains($0)
-        }.count
-        let rawScalars = Array(raw.unicodeScalars)
-        return annotations.compactMap { value -> LampDictionaryStyle? in
-            guard let annotation = value as? [String: Any],
-                  let kind = kind(of: annotation),
-                  let start = (annotation["start"] as? NSNumber)?.intValue,
-                  let end = (annotation["end"] as? NSNumber)?.intValue,
-                  // Offsets past the text are no place in it, and one near
-                  // Int.max overflowed the placing below. Found by Codex.
-                  start >= 0, end > start, end <= rawScalars.count else { return nil }
-            // The module's own words for the stretch, which a count in
-            // another unit — graphemes, UTF-16 — would miss on pointed
-            // Hebrew. Without them, the offsets are all there is to go on.
-            let expected: [Unicode.Scalar] = (annotation["text"] as? String).map { Array($0.unicodeScalars) }
-                ?? Array(rawScalars[start..<end])
-            guard !expected.isEmpty else { return nil }
-            let at = offset + start - trimmed
-            if let range = match(expected, in: shown, near: at) {
-                return LampDictionaryStyle(field: field, kind: kind, start: range.lowerBound, end: range.upperBound)
-            }
-            return nil
+    /// Each annotated text of a field's value, with its distance into what
+    /// is shown: one annotated text at none, or each of a list's, the list
+    /// shown joined by a blank line.
+    static func segments(of value: Any) -> [(object: [String: Any], offset: Int)] {
+        if let object = value as? [String: Any] { return [(object, 0)] }
+        guard let values = value as? [Any] else { return [] }
+        var segments: [(object: [String: Any], offset: Int)] = []
+        var offset = 0
+        for element in values {
+            guard let text = LampModuleText.plainText(from: element) else { continue }
+            if let object = element as? [String: Any] { segments.append((object, offset)) }
+            offset += text.unicodeScalars.count + 2
         }
+        return segments
+    }
+
+    /// Where an annotation of `object`, the annotated text `offset` into a
+    /// field, falls in what the field shows, counted in Unicode scalars:
+    /// how a style and a link are both placed.
+    static func shownRange(
+        of annotation: [String: Any], in object: [String: Any], at offset: Int, shown: [Unicode.Scalar]
+    ) -> Range<Int>? {
+        guard let raw = object["text"] as? String,
+              let start = (annotation["start"] as? NSNumber)?.intValue,
+              let end = (annotation["end"] as? NSNumber)?.intValue else { return nil }
+        let rawScalars = Array(raw.unicodeScalars)
+        // Offsets past the text are no place in it, and one near Int.max
+        // overflowed the placing below. Found by Codex.
+        guard start >= 0, end > start, end <= rawScalars.count else { return nil }
+        // What the shown text dropped from the front of this one.
+        let trimmed = raw.unicodeScalars.prefix { CharacterSet.whitespacesAndNewlines.contains($0) }.count
+        // The module's own words for the stretch, which a count in another
+        // unit — graphemes, UTF-16 — would miss on pointed Hebrew. Without
+        // them, the offsets are all there is to go on.
+        let expected: [Unicode.Scalar] = (annotation["text"] as? String).map { Array($0.unicodeScalars) }
+            ?? Array(rawScalars[start..<end])
+        guard !expected.isEmpty else { return nil }
+        return match(expected, in: shown, near: offset + start - trimmed)
     }
 
     private static func kind(of annotation: [String: Any]) -> LampDictionaryStyle.Kind? {

@@ -7683,7 +7683,26 @@ public actor LampLibrary {
     /// not occur verbatim in the prose.
     private static func dictionaryScriptureLinks(from sense: [String: Any]) -> [LampScriptureLink] {
         var links: [LampScriptureLink] = []
-        Self.collectScriptureLinks(from: sense, lexicon: true, into: &links)
+        // Each text field as it is shown, under the spelling its text is
+        // read from, each annotation placed in that text; a spelling not
+        // shown is not read, so no link points into words no one sees.
+        // Found by Codex. Then any other key, as before.
+        var fieldKeys: Set<String> = ["references"]
+        for (field, keys) in LampDictionaryStyles.fieldKeys {
+            fieldKeys.formUnion(keys)
+            guard let value = LampDictionaryStyles.field(keys, in: sense),
+                  let shown = LampModuleText.plainText(from: value) else { continue }
+            let shownScalars = Array(shown.unicodeScalars)
+            for segment in LampDictionaryStyles.segments(of: value) {
+                Self.collectScriptureLinks(
+                    from: segment.object, lexicon: true, field: field,
+                    placing: (shownScalars, segment.offset), into: &links
+                )
+            }
+        }
+        for key in sense.keys.sorted() where !fieldKeys.contains(key) {
+            Self.collectScriptureLinks(from: sense[key]!, lexicon: true, into: &links)
+        }
 
         if let references = sense["references"] as? [Any] {
             for value in references {
@@ -7956,13 +7975,15 @@ public actor LampLibrary {
     }
 
     /// `lexicon`: a lexicon sense's annotations, whose schema gives a list of
-    /// passages as `data.refs`, read with it, each link told its annotation
-    /// and the sense's field it is in (`field`, given as the walk enters
-    /// one). A commentary's are read as before, with neither: its units
-    /// join several texts' links, so a number would mean nothing across
-    /// them. Found by Codex.
+    /// passages as `data.refs`, read with it, each link told its annotation,
+    /// the field it is in, and where in that field's shown text (`placing`:
+    /// the text, and this annotated text's distance into it). A
+    /// commentary's are read as before, with none of these: its units join
+    /// several texts' links, so a number would mean nothing across them.
+    /// Found by Codex.
     private static func collectScriptureLinks(
         from value: Any, lexicon: Bool = false, field: LampDictionaryStyle.Field? = nil,
+        placing: (shown: [Unicode.Scalar], offset: Int)? = nil,
         into links: inout [LampScriptureLink]
     ) {
         if let values = value as? [Any] {
@@ -8012,10 +8033,13 @@ public actor LampLibrary {
                 // One number for the annotation, the next after the last
                 // one given, shared by each passage of its list.
                 let annotationIndex = lexicon ? (links.last { $0.annotation != nil }?.annotation ?? -1) + 1 : nil
+                let range = placing.flatMap {
+                    LampDictionaryStyles.shownRange(of: annotation, in: object, at: $0.offset, shown: $0.shown)
+                }
                 for passage in passages {
                     links.append(LampScriptureLink(
                         text: text, startReference: passage.start, endReference: passage.end,
-                        annotation: annotationIndex, field: lexicon ? field : nil
+                        annotation: annotationIndex, field: lexicon ? field : nil, range: lexicon ? range : nil
                     ))
                 }
             }
@@ -8025,10 +8049,7 @@ public actor LampLibrary {
         // are given, are the same at every reading: a dictionary's own
         // order changes from one run to the next.
         for key in object.keys.sorted() where key != "annotations" {
-            Self.collectScriptureLinks(
-                from: object[key]!, lexicon: lexicon, field: field ?? LampDictionaryStyles.field(named: key),
-                into: &links
-            )
+            Self.collectScriptureLinks(from: object[key]!, lexicon: lexicon, field: field, into: &links)
         }
     }
 

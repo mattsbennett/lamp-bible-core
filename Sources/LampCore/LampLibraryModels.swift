@@ -1113,16 +1113,23 @@ public struct LampScriptureLink: Identifiable, Equatable, Sendable {
     /// words in two fields can cite two passages. Found by Codex. Nil where
     /// no field's text holds it.
     public let field: LampDictionaryStyle.Field?
+    /// Where the annotation is in `field`'s text as the sense gives it,
+    /// counted in Unicode scalars, as a style's offsets are: so a reader
+    /// links the very words the annotation marks, where the same words are
+    /// printed more than once and not every time as a link. Found by Codex.
+    /// Nil where it cannot be placed there.
+    public let range: Range<Int>?
 
     public init(
         text: String? = nil, startReference: Int, endReference: Int? = nil,
-        annotation: Int? = nil, field: LampDictionaryStyle.Field? = nil
+        annotation: Int? = nil, field: LampDictionaryStyle.Field? = nil, range: Range<Int>? = nil
     ) {
         self.text = text
         self.startReference = startReference
         self.endReference = endReference
         self.annotation = annotation
         self.field = field
+        self.range = range
     }
 
     public var displayDescription: String {
