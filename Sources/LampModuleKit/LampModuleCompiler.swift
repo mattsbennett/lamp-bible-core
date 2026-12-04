@@ -202,7 +202,7 @@ public struct LampModuleCompiler: Sendable {
         // the module's is: an ID has no length limit but the file system's.
         let partialURL = outputDirectory.appendingPathComponent(".lamp-compile-\(UUID().uuidString)")
         defer { try? fileManager.removeItem(at: partialURL) }
-        guard (try? LampZlib.compress(fileAt: databaseURL, to: partialURL)) != nil,
+        guard (try? LampPublishedSQLite.pack(fileAt: databaseURL, to: partialURL)) != nil,
               let unpacked = try? LampZlib.sha256OfDecompressed(fileAt: partialURL),
               unpacked == (try? LampSyncContentRevision.digest(forFileAt: databaseURL)) else {
             throw ModuleCompilationError.compressionFailed

@@ -349,7 +349,7 @@ public enum LampSyncFormatFourMove {
         sqlite3_close(handle)
         guard ok,
               let rewritten = try? Data(contentsOf: sqliteURL),
-              let recompressed = try? LampZlib.compress(rewritten)
+              let recompressed = try? LampPublishedSQLite.pack(rewritten)
         else { throw MoveError.unreadableCollection(path) }
         try recompressed.write(to: url, options: .atomic)
     }

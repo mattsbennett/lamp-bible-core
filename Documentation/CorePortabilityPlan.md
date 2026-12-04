@@ -260,6 +260,27 @@ Details of the recommendation:
   fixtures, not guaranteed. If a later SQLite changes what `VACUUM` or
   `ANALYZE` writes, bundling SQLite on Apple is the answer.
 
+**Item 9 done, 2026-12-04** (record 0156; 0155 is item 1's, written with
+it). `LampPublishedSQLite` stamps, packs and checks a finished SQLite
+export, from memory or from a closed file. It is used at the five sites
+above and at two more that pack a SQLite file someone else reads: the
+media-carrying module export (`LampModuleMediaExport`) and the stripped
+module an import stores (`LampLibrary`), which the phone strips by the same
+steps. The format-four move's decision got its tests first, run on the
+unchanged move: a copy carrying the published writer version is kept, and
+one from another SQLite, while the format-3 bundle stands as read, is
+replaced by a stamped copy. Both pass before and after, so stamping did not
+change the decision.
+
+This Mac's SQLite is 3054000, and SQLite rewrites bytes 96–99 on every
+commit, so on the Mac the stamp changes nothing at any site, and only the
+stamping function's own tests can fail without it (checked by mutation).
+The sites are proven by the digest pins on Linux once item 2's check runs
+there. The plan's other check, the oldest shipped iPhone importer reading
+a stamped file, rests on SQLite reading only bytes 18–19 for compatibility,
+and on Astra's reopen with 3.48.0; it was not run against a shipped
+iPhone build.
+
 ## SQLite and GRDB
 
 - **Linux now:** GRDB 6.29.3 unchanged, linking a SQLite that the image

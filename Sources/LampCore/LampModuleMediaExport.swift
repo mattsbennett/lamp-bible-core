@@ -308,7 +308,7 @@ extension LampModuleMedia {
         let size = try fileManager.attributesOfItem(atPath: database.path)[.size] as? Int64 ?? 0
         guard size <= LampZlib.largestModule else { throw LampLibraryError.moduleTooLarge }
         let packed = scratch.appendingPathComponent("module.lamp")
-        try LampZlib.compress(fileAt: database, to: packed)
+        try LampPublishedSQLite.pack(fileAt: database, to: packed)
         guard try LampZlib.sha256OfDecompressed(fileAt: packed, maximumBytes: LampZlib.largestModule)
             == LampSyncContentRevision.digest(forFileAt: database) else {
             throw ExportError.notVerified

@@ -488,6 +488,71 @@ struct LampSyncFormatFourMoveTests {
         #expect(moved["Devotionals/sermons.lamp"] == nil)
     }
 
+    // MARK: - The collection across SQLite versions
+
+    /// A copy of the collection another device's move left, written by the
+    /// SQLite this move writes with or stamped as published files are, is
+    /// what this move would write, and is kept.
+    @Test func aMovedCollectionWithThePublishedWriterVersionIsKept() async throws {
+        let collection = try writingCollection(id: "devotionals")
+        let theirs = try withWriterVersion(LampPublishedSQLite.writerVersion, try await movedCollection(from: collection))
+        let store = try storeMidMove(collection: collection, copyThere: theirs)
+
+        let snapshot = try #require(try await LampSyncSettingsStore.read(from: store, patience: .immediate))
+
+        #expect(store.conditions["Writing/writing.lamp"] == nil)
+        #expect(store.data("Writing/writing.lamp") == theirs)
+        #expect(snapshot.bundle.manifest.entry(at: "Writing/writing.lamp")?.revision == "\"x\"")
+    }
+
+    /// One a device on another SQLite left before published files were
+    /// stamped differs in the writer version alone. While the format-3 bundle
+    /// stands as read it is a move's copy, and it is replaced by this move's,
+    /// which carries the published writer version and nothing else new.
+    @Test func aMovedCollectionFromAnotherSQLiteIsReplacedWhileTheBundleStandsAsRead() async throws {
+        let collection = try writingCollection(id: "devotionals")
+        let theirs = try withWriterVersion(3_050_004, try await movedCollection(from: collection))
+        let store = try storeMidMove(collection: collection, copyThere: theirs)
+
+        let snapshot = try #require(try await LampSyncSettingsStore.read(from: store, patience: .immediate))
+
+        #expect(store.conditions["Writing/writing.lamp"] == [.ifRevision("\"x\"")])
+        let written = try #require(store.data("Writing/writing.lamp"))
+        #expect(try writerVersion(of: written) == LampPublishedSQLite.writerVersion)
+        #expect(try LampZlib.decompress(written) == LampZlib.decompress(try withWriterVersion(LampPublishedSQLite.writerVersion, theirs)))
+        #expect(snapshot.bundle.manifest.entry(at: "Writing/writing.lamp")?.revision == store.revision(of: "Writing/writing.lamp"))
+    }
+
+    /// The collection as this Mac's move writes it at its new path.
+    private func movedCollection(from collection: Data) async throws -> Data {
+        let store = try storeMidMove(collection: collection, copyThere: nil)
+        _ = try await LampSyncSettingsStore.read(from: store, patience: .immediate)
+        return try #require(store.data("Writing/writing.lamp"))
+    }
+
+    /// A format-3 library holding `collection`, with `copyThere` already at
+    /// its new path, as a move cut short leaves it.
+    private func storeMidMove(collection: Data, copyThere: Data?) throws -> MoveStore {
+        let store = MoveStore()
+        store.put("Devotionals/devotionals.lamp", collection, "\"a\"")
+        if let copyThere { store.put("Writing/writing.lamp", copyThere, "\"x\"") }
+        store.put(LampSyncSettingsStore.path, try LampSyncSettingsBundle(manifest: try formatThreeManifest([
+            ("Devotionals/devotionals.lamp", 5, "\"a\"", nil, nil),
+        ])).encoded(version: 3), "\"bundle3\"")
+        return store
+    }
+
+    /// `packed` as if the SQLite that last wrote it were `version`.
+    private func withWriterVersion(_ version: UInt32, _ packed: Data) throws -> Data {
+        var database = try LampZlib.decompress(packed)
+        database.replaceSubrange(96..<100, with: withUnsafeBytes(of: version.bigEndian) { Data($0) })
+        return try LampZlib.compress(database)
+    }
+
+    private func writerVersion(of packed: Data) throws -> UInt32 {
+        try LampZlib.decompress(packed)[96..<100].reduce(0) { $0 << 8 | UInt32($1) }
+    }
+
     // MARK: - Fixtures
 
     /// A manifest as a format-3 client wrote it, at paths this version's

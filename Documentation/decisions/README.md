@@ -320,3 +320,8 @@ process's file for the one placed, closing what 0147 and 0149 left.
 0154 (Studio draws a workspace page only from its deck's own writing, on
 this Mac) is item 10's eighth commit, and replaces 0126 (a design's page
 stays in its workspace), deleted.
+
+0155 (a published file is deflated at zlib level 5, by Apple's encoder or a
+zlib core carries) and 0156 (a published SQLite file says SQLite 3054000
+wrote it) come out of the core portability plan of 2026-12-03
+(`../CorePortabilityPlan.md`), its items 1 and 9.
