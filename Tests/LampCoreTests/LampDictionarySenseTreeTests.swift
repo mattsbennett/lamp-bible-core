@@ -483,4 +483,16 @@ struct LampDictionarySenseTreeTests {
         #expect(links.map(\.field) == [.definition, .usage])
         #expect(links.map(\.range) == [nil, nil])
     }
+
+    /// Found by Codex on the tenth round: a label written as a number
+    /// places its link as it labels it, not by stale offsets alone.
+    @Test func aLabelWrittenAsANumberPlacesItsLink() throws {
+        let senses = LampLibrary.dictionarySenses(from: """
+        [{"id": "1", "definition": {"text": "word 1537", "annotations": [
+            {"type": "lexicon-ref", "start": 0, "end": 4, "text": 1537, "data": {"strongs": "G1537"}}]}}]
+        """)
+        let links = try #require(senses.first).dictionaryLinks
+        #expect(links.map(\.text) == ["1537"])
+        #expect(links.map(\.range) == [5..<9])
+    }
 }

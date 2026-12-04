@@ -152,7 +152,8 @@ enum LampDictionaryStyles {
         // that space outrank the offsets, even offsets wholly in that space.
         // Found by Codex. Without them, the offsets are all there is to go on.
         let expected: [Unicode.Scalar]
-        if var given = (annotation["text"] as? String).map({ Array($0.unicodeScalars) }) {
+        // Read as the link shows it, a number included. Found by Codex.
+        if var given = LampModuleText.stringValue(annotation["text"]).map({ Array($0.unicodeScalars) }) {
             let front = max(0, low - start), back = max(0, end - high)
             // Only where the text itself confirms the offsets count scalars:
             // counted in graphemes, they name other words, and the space
