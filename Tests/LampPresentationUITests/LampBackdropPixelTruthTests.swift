@@ -35,7 +35,10 @@ import Testing
 /// pixels drawn at a half to twice its size through a triangle filter, as a
 /// resize blends them; a filter with negative lobes, which can overshoot,
 /// isn't modelled, and below about a fifth of its size a resize reaches
-/// past what a cell's corners take in, a known limit.
+/// past what a cell's corners take in, a known limit. The random stills
+/// reach the apron's second pixel in only some seeds; Codex's stripes,
+/// with green two pixels past a red cell's edge drawn at 0.55, are what
+/// pin it.
 @MainActor
 struct LampBackdropPixelTruthTests {
     // MARK: - Randomness
