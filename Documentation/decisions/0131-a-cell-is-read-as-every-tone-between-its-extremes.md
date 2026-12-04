@@ -186,7 +186,7 @@ it is as fast as the third round.
   only if it removes a state or is one sound bound; a case that needs a
   chromatic cover and adversarial pixels besides is recorded as a known
   limit. A seeded property test, judged against brute-force pixel truth,
-  is to take the reviewer's place in finding them (the plan's follow-ups).
+  takes the reviewer's place in finding them (`LampBackdropPixelTruthTests`).
 
 ## Rejected
 

@@ -595,9 +595,11 @@ nesting, `composedPlan` built up to nine times under one `validate`.
     canvas stores ties to even, so a channel at the ink's own value can
     move onto it.
 - **A property test for the judge, as an item of its own** (planner,
-  round 8 on item 8): random cells, covers, bands and reveal subsets,
+  round 8 on item 8; done, core e6cf9032 to 4d85cdf9): random cells,
+  covers, bands and reveal subsets, and stills drawn at other sizes,
   judged against brute-force pixel truth, seeded, so the next case the
-  judge gets wrong is found by a test rather than a review round.
+  judge gets wrong is found by a test rather than a review round. It
+  found no new case; each of rounds 5 to 9's fixes, reverted, fails it.
 - **Left from Codex's round 7 on item 8:**
   - a design still wider than 3,840 pixels is judged on a capped raster
     but drawn at its own size, so a hairline only the full size shows
