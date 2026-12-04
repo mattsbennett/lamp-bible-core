@@ -6,10 +6,10 @@ Planned by Fable on 2026-12-02; the owner's decisions are at the end. Core's
 part is done: C1 and C2 (record 0148), C3, C4a and C4b (0149). The phone's
 P1 is 0143 and its P2 (placement and stripped publishing, through core's
 `LampModuleMedia.prepare` and `place`) is 0147; the Mac's M1 (import
-summary and pass tests) is 0146. Still to come: the Mac's M2 (the export's
-toggle, on `mediaToCarry` and `exportModuleCarryingMedia`), and moving
-`installReporting` onto `prepare` and `place`, which retires its own
-`PlacedFile`.
+summary and pass tests) is 0146, and its M2 (the export's "Include media
+files", on `mediaToCarry` and `exportModuleCarryingMedia`) is 0151. Every
+item is done. Left as a follow-up: moving `installReporting` onto `prepare`
+and `place`, which retires its own `PlacedFile` and `fitsHere`.
 
 What landed differs from the plan below in these, each found by review or a
 test:
