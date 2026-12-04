@@ -1,0 +1,105 @@
+{
+  "meta": {
+    "schemaVersion": "3.0",
+    "id": "lexicon_example",
+    "type": "dictionary",
+    "name": "Example Lexicon",
+    "description": "A made-up lexicon showing 3.0's sense outline: labels, nested senses, annotated text whose offsets count code points, and references.",
+    "keyType": "example",
+    "language": "hebrew"
+  },
+  "entries": [
+    {
+      "key": "EX1",
+      "lemma": "דָּבָר",
+      "transliteration": "dabar",
+      "senses": [
+        {
+          "id": "0",
+          "partOfSpeech": "noun masculine",
+          "gloss": "word, thing",
+          "definition": {
+            "text": "speech, a thing spoken; often of what God says, as in Gen 1:3.",
+            "annotations": [
+              {
+                "type": "scripture",
+                "start": 54,
+                "end": 61,
+                "text": "Gen 1:3",
+                "data": {
+                  "sv": 1001003
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "1",
+          "label": "1.",
+          "definition": "speech, words:",
+          "senses": [
+            {
+              "id": "1.a",
+              "label": "a.",
+              "definition": {
+                "text": "הַדְּבָרִים, the words; cf. EX2.",
+                "annotations": [
+                  {
+                    "type": "hebrew",
+                    "start": 0,
+                    "end": 11,
+                    "text": "הַדְּבָרִים"
+                  },
+                  {
+                    "type": "lexicon-ref",
+                    "start": 28,
+                    "end": 31,
+                    "text": "EX2",
+                    "data": {
+                      "lexiconId": "EX2"
+                    }
+                  }
+                ]
+              },
+              "references": [
+                {
+                  "sv": 5001001
+                }
+              ]
+            },
+            {
+              "id": "1.b",
+              "label": "b.",
+              "shortDefinition": "a saying",
+              "senses": [
+                {
+                  "id": "1.b.i",
+                  "label": "i.",
+                  "gloss": "proverb"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "2",
+          "label": "2.",
+          "definition": "a matter, an affair."
+        }
+      ]
+    },
+    {
+      "key": "EX2",
+      "lemma": "דָּבַר",
+      "transliteration": "dabar",
+      "senses": [
+        {
+          "id": "1",
+          "partOfSpeech": "verb",
+          "gloss": "speak",
+          "definition": "to speak; see EX1."
+        }
+      ]
+    }
+  ]
+}

@@ -23,7 +23,7 @@ All schemas share common definitions for annotations, verse references and metad
 
 **Schema Versions:**
 - Commentary: v2.3 (bodies as blocks, media, front matter as sections, declared ids and links; each unit read whole or refused). v2.2 and earlier are read as they always were.
-- Lexicon: v2.1 (dictionaries only)
+- Lexicon: v3.0 (nested senses as the source prints its outline, every object closed; read whole or refused, and any later version refused). v2.1 and earlier are read as they always were.
 - Notes: v1.1 (adds media support)
 - Devotional: v1.1 (adds media support)
 - Book: v1.0
@@ -400,6 +400,27 @@ Text fields can be plain strings or `annotatedText` objects with inline annotati
 - `lexicon-ref` - Reference to another lexicon entry
 - `abbrev` - Abbreviation with expansion
 - `page` - Page number reference
+
+### Version 3.0
+
+A 3.0 lexicon (`meta.schemaVersion: "3.0"`) carries its senses as its source prints them: numbered points, lettered points under them, and so on. It is read whole: `lamp-module inspect` and `build` hold it to `lexicon_schema.json` itself and tell each place it fails at its JSON pointer, and a field the schema does not name is refused where it is written. Only a lexicon that keeps to the schema is built, and its builder then checks what the schema cannot say (below). Any other version 3 or above is refused, so what a later version adds is never lost. `lexicon_example.json` shows each form.
+
+**What it adds:**
+- `senses` on a sense: the senses printed under it, in print order, at most eight levels deep.
+- `label` on a sense: the mark the source prints for it (`1.`, `a.`, `Qal`), not repeated in its text.
+- Each sense holds the text its source prints at its own level, and its own links. A sense holds some text (`definition`, `shortDefinition` or `gloss`), the senses under it, or both. No summary is made from children: a summary and a popover read the top-level senses, so the first top-level sense carries the head gloss and part of speech.
+
+**Stricter than 2.1:**
+- Every object is closed: meta, entry, sense, annotated text, annotation, reference, Septuagint note and translation usage.
+- A sense's `id` is a string, given on every sense, and once in its entry across the whole tree.
+- `meta.keyType` and `meta.language` are required. A key is printable ASCII without spaces.
+- An annotation is `type`, `start`, `end`, `text` and `data`, with `text` required, and every sense field 2.1 names is kept at every level.
+
+**What the schema cannot say, and the builder checks.** A sense's id once in its entry at every level; no sense deeper than eight levels; a sense's text not only space where it has no senses under it; each annotation's offsets a stretch of its text, and its `text` that stretch, code point for code point (a composed and a decomposed accent differ). Two faults a lookup would hide are refusals in 3.0 and warnings before: a key that reads as a Strong's number in a dictionary whose `keyType` is `headword` (a Strong's lookup never opens it), and two keys that differ only in ASCII case (a lookup matches keys without case, so one hides the other).
+
+**Before 3.0.** A 2.x lexicon's nested senses and labels are read the same way, but not checked: `lamp-module inspect` warns once, where the first is written, that they are 3.0's.
+
+**How it is read.** Core reads each sense with the senses under it, each holding only its own level's text, links and styles, to the same eight levels. Search finds an entry by words at any level, a quoted phrase within one text and not across two. The compiled file is unchanged: the outline lives in `senses_json`.
 
 ---
 

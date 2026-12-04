@@ -1,0 +1,204 @@
+import Foundation
+import GRDB
+import Testing
+@testable import LampModuleKit
+
+/// The lexicon schema's 3.0 branch (record 0144): read whole by the strict
+/// evaluator and held equal to the inspector's copy; a 3.0 lexicon read
+/// whole or refused, and any later version refused; what the schema cannot
+/// say told by the inspector; and a 2.x lexicon read as it was.
+struct LexiconSchemaTests {
+    private static let schemasURL = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Schemas")
+
+    private static func json(_ name: String) throws -> [String: Any] {
+        try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: schemasURL.appendingPathComponent(name))) as? [String: Any])
+    }
+
+    private static func inspect(_ root: [String: Any]) throws -> ModuleInspection {
+        try ModuleJSONInspector().inspect(JSONSerialization.data(withJSONObject: root))
+    }
+
+    /// A 3.0 lexicon of one entry holding `senses`, its meta overridable.
+    private static func lexicon(
+        version: String = "3.0", keyType: String = "bdb", key: String = "BDB1",
+        meta extra: [String: Any] = [:], senses: [Any]
+    ) -> [String: Any] {
+        var meta: [String: Any] = [
+            "schemaVersion": version, "id": "lex", "type": "dictionary", "name": "Lex",
+            "keyType": keyType, "language": "hebrew",
+        ]
+        meta.merge(extra) { $1 }
+        return ["meta": meta, "entries": [["key": key, "lemma": "w", "senses": senses]]]
+    }
+
+    private static func errors(_ inspection: ModuleInspection) -> [String] {
+        inspection.issues.filter { $0.severity == .error }.map(\.path)
+    }
+
+    @Test func theWholeSchemaIsRead() throws {
+        let schema = try Self.json("lexicon_schema.json")
+        try DraftSevenEvaluator(root: schema).audit(schema)
+    }
+
+    @Test func theInspectorsSchemaIsThePublishedOne() throws {
+        let text = try String(contentsOf: Self.schemasURL.appendingPathComponent("lexicon_schema.json"), encoding: .utf8)
+        #expect(text == LexiconSchemaText.json)
+        #expect(ModuleJSONInspector.lexiconSchema != nil)
+    }
+
+    /// The published example is valid, inspects with nothing to say, and
+    /// compiles with its outline whole.
+    @Test func theExampleIsValidInspectsCleanAndCompilesWhole() throws {
+        let schema = try Self.json("lexicon_schema.json")
+        let example = try Self.json("lexicon_example.json")
+        #expect(try DraftSevenEvaluator(root: schema).validates(example, against: schema))
+        let data = try JSONSerialization.data(withJSONObject: example)
+        let inspection = try ModuleJSONInspector().inspect(data)
+        #expect(inspection.issues.isEmpty, "\(inspection.issues)")
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("lexicon-example-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let result = try LampModuleCompiler().compile(
+            data: data, sourceFilename: "lexicon_example.json", destinationURL: folder.appendingPathComponent("lexicon_example.lamp")
+        )
+        let database = folder.appendingPathComponent("lexicon_example.sqlite")
+        try ((Data(contentsOf: result.outputURL) as NSData).decompressed(using: .zlib) as Data).write(to: database)
+        let senses = try DatabaseQueue(path: database.path).read { db in
+            try String.fetchOne(db, sql: "SELECT senses_json FROM dictionary_entries WHERE key = 'EX1'")
+        }
+        let sensesJSON = try #require(senses)
+        let stored = try #require(try JSONSerialization.jsonObject(with: Data(sensesJSON.utf8)) as? [[String: Any]])
+        let lettered = try #require((stored[1]["senses"] as? [[String: Any]])?.last)
+        #expect(lettered["label"] as? String == "b.")
+        #expect((lettered["senses"] as? [[String: Any]])?.first?["id"] as? String == "1.b.i")
+    }
+
+    /// A 2.1 lexicon is valid as it was, an integer sense id and all.
+    @Test func aLexiconBefore3IsValidAsItWas() throws {
+        let schema = try Self.json("lexicon_schema.json")
+        let old: [String: Any] = [
+            "meta": ["schemaVersion": "2.1", "id": "old", "type": "dictionary", "name": "Old", "extra": true],
+            "entries": [["key": "G26", "senses": [["id": 1, "definition": "love", "note": "kept"]]]],
+        ]
+        #expect(try DraftSevenEvaluator(root: schema).validates(old, against: schema))
+        #expect(try Self.inspect(old).canCompile)
+    }
+
+    @Test(arguments: ["3.1", "3", "4.0", "10.2"])
+    func aLaterVersionIsRefused(_ version: String) throws {
+        let inspection = try Self.inspect(Self.lexicon(version: version, senses: [["id": "1", "gloss": "g"]]))
+        #expect(Self.errors(inspection) == ["/meta/schemaVersion"])
+    }
+
+    @Test(arguments: ["2.1", "2.0", "1.0", "2.9"])
+    func anEarlierVersionIsReadAsBefore(_ version: String) throws {
+        let inspection = try Self.inspect(Self.lexicon(version: version, senses: [["id": "1", "gloss": "g"]]))
+        #expect(inspection.canCompile, "\(inspection.issues)")
+    }
+
+    /// Closed at every level: a field 3.0 does not name is refused, wherever
+    /// it is written.
+    @Test func a3_0LexiconIsClosedAtEveryLevel() throws {
+        let annotated: [String: Any] = ["text": "see it", "annotations": [
+            ["type": "emphasis", "start": 4, "end": 6, "text": "it", "implicit": true],
+        ]]
+        let cases: [([String: Any], String)] = [
+            (Self.lexicon(meta: ["extra": 1], senses: [["id": "1", "gloss": "g"]]), "/meta"),
+            (Self.lexicon(senses: [["id": "1", "gloss": "g", "note": "x"]]), "/entries/0/senses/0"),
+            (Self.lexicon(senses: [["id": "1", "senses": [["id": "2", "gloss": "g", "def": "x"]]]]), "/entries/0/senses/0/senses/0"),
+            (Self.lexicon(senses: [["id": "1", "definition": annotated]]), "/entries/0/senses/0/definition"),
+        ]
+        for (root, path) in cases {
+            let errors = Self.errors(try Self.inspect(root))
+            #expect(errors.contains { $0.hasPrefix(path) }, "\(path): \(errors)")
+        }
+    }
+
+    @Test func a3_0LexiconsFieldsAreTheirOwnShape() throws {
+        // An integer id, a missing key type, a key with a space, an
+        // annotation without its text, and a sense with nothing in it.
+        #expect(!Self.errors(try Self.inspect(Self.lexicon(senses: [["id": 1, "gloss": "g"]]))).isEmpty)
+        var noKeyType = Self.lexicon(senses: [["id": "1", "gloss": "g"]])
+        var meta = noKeyType["meta"] as! [String: Any]
+        meta.removeValue(forKey: "keyType")
+        noKeyType["meta"] = meta
+        #expect(!Self.errors(try Self.inspect(noKeyType)).isEmpty)
+        #expect(!Self.errors(try Self.inspect(Self.lexicon(key: "two words", senses: [["id": "1", "gloss": "g"]]))).isEmpty)
+        let untexted: [String: Any] = ["text": "see it", "annotations": [["type": "emphasis", "start": 4, "end": 6]]]
+        #expect(!Self.errors(try Self.inspect(Self.lexicon(senses: [["id": "1", "definition": untexted]]))).isEmpty)
+        let labelOnly = try Self.inspect(Self.lexicon(senses: [["id": "1", "label": "1."]]))
+        // Told where the sense is, with what a sense holds.
+        #expect(Self.errors(labelOnly).first == "/entries/0/senses/0", "\(labelOnly.issues)")
+        #expect(Self.errors(labelOnly).allSatisfy { $0.hasPrefix("/entries/0/senses/0") })
+    }
+
+    /// What the schema cannot say: an id given twice in the tree, a sense
+    /// at level nine, text that is only space, and an annotation whose text
+    /// is not the stretch its code-point offsets mark.
+    @Test func whatTheSchemaCannotSayIsTold() throws {
+        let twice = Self.lexicon(senses: [["id": "1", "senses": [["id": "1", "gloss": "g"]]]])
+        #expect(Self.errors(try Self.inspect(twice)) == ["/entries/0/senses/0/senses/0/id"])
+
+        var deep: [String: Any] = ["id": "9", "gloss": "deepest"]
+        for level in (1...8).reversed() { deep = ["id": "\(level)", "gloss": "g", "senses": [deep]] }
+        let ninth = "/entries/0/senses/0" + String(repeating: "/senses/0", count: 8)
+        #expect(Self.errors(try Self.inspect(Self.lexicon(senses: [deep]))) == [ninth])
+        let eighth = (deep["senses"] as! [[String: Any]])[0]
+        #expect(Self.errors(try Self.inspect(Self.lexicon(senses: [eighth]))).isEmpty)
+
+        #expect(Self.errors(try Self.inspect(Self.lexicon(senses: [["id": "1", "gloss": "  "]]))) == ["/entries/0/senses/0"])
+
+        // A pointed word is eleven code points and fewer Characters: offsets
+        // counted in Characters mark the wrong stretch.
+        let text = "הַדְּבָרִים, see EX2"
+        func annotated(_ start: Int, _ end: Int, _ given: String) -> [String: Any] {
+            Self.lexicon(senses: [["id": "1", "definition": ["text": text, "annotations": [
+                ["type": "lexicon-ref", "start": start, "end": end, "text": given],
+            ]]]])
+        }
+        #expect(Self.errors(try Self.inspect(annotated(17, 20, "EX2"))).isEmpty)
+        #expect(Self.errors(try Self.inspect(annotated(12, 15, "EX2"))) == ["/entries/0/senses/0/definition/annotations/0/text"])
+        #expect(Self.errors(try Self.inspect(annotated(17, 40, "EX2"))) == ["/entries/0/senses/0/definition/annotations/0"])
+        // Equal as Swift strings, not scalar for scalar.
+        let composed = Self.lexicon(senses: [["id": "1", "definition": ["text": "caf\u{E9}", "annotations": [
+            ["type": "emphasis", "start": 0, "end": 4, "text": "cafe\u{301}"],
+        ]]]])
+        #expect(Self.errors(try Self.inspect(composed)) == ["/entries/0/senses/0/definition/annotations/0/text"])
+    }
+
+    /// The two keys a reader would miss are errors in 3.0, warnings before.
+    @Test func a3_0LexiconsKeyFaultsAreErrors() throws {
+        let headword = Self.lexicon(keyType: "headword", key: "G26", senses: [["id": "1", "gloss": "g"]])
+        #expect(Self.errors(try Self.inspect(headword)) == ["/entries/0/key"])
+        var cased = Self.lexicon(senses: [["id": "1", "gloss": "g"]])
+        cased["entries"] = [
+            ["key": "Abba", "senses": [["id": "1", "gloss": "g"]]],
+            ["key": "abba", "senses": [["id": "1", "gloss": "g"]]],
+        ]
+        #expect(Self.errors(try Self.inspect(cased)) == ["/entries/1/key"])
+
+        let before = Self.lexicon(version: "2.1", keyType: "headword", key: "G26", senses: [["id": "1", "gloss": "g"]])
+        let inspection = try Self.inspect(before)
+        #expect(inspection.canCompile)
+        #expect(inspection.issues.contains { $0.severity == .warning && $0.path == "/entries/0/key" })
+    }
+
+    /// A 2.x lexicon's outline is read and not checked, and its author told
+    /// so once.
+    @Test func aNestedSenseBefore3IsWarnedOfOnce() throws {
+        let root: [String: Any] = [
+            "meta": ["schemaVersion": "2.1", "id": "old", "type": "dictionary", "name": "Old"],
+            "entries": [
+                ["key": "A", "senses": [["id": 1, "definition": "d"], ["id": 2, "label": "2.", "senses": [["id": 3, "gloss": "g"]]]]],
+                ["key": "B", "senses": [["id": 1, "label": "1.", "definition": "d"]]],
+            ],
+        ]
+        let inspection = try Self.inspect(root)
+        #expect(inspection.canCompile)
+        let warnings = inspection.issues.filter { $0.message.contains("3.0") }
+        #expect(warnings.map(\.path) == ["/entries/0/senses/1/senses"])
+    }
+}

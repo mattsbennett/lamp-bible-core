@@ -52,6 +52,28 @@ public struct ModuleJSONInspector: Sendable {
         return (try? evaluator.audit(schema)) == nil ? nil : evaluator
     }()
 
+    /// The lexicon schema, read once, as the commentary's is; nil only if
+    /// this build's own copy is broken, which `LexiconSchemaTests` holds
+    /// against.
+    static let lexiconSchema: DraftSevenEvaluator? = {
+        guard let schema = (try? JSONSerialization.jsonObject(with: Data(LexiconSchemaText.json.utf8))) as? [String: Any] else { return nil }
+        let evaluator = DraftSevenEvaluator(root: schema)
+        return (try? evaluator.audit(schema)) == nil ? nil : evaluator
+    }()
+
+    /// The lexicon version read whole, against its closed schema (record
+    /// 0144). Any other version 3 or above is refused; anything below is
+    /// read as it always was.
+    static let lexiconVersion3 = "3.0"
+
+    /// Whether a lexicon's version is one past what this build reads: a
+    /// major version of 3 or more, other than 3.0.
+    static func isLexiconVersionPastThisBuild(_ version: String) -> Bool {
+        guard version != lexiconVersion3 else { return false }
+        let major = version.trimmingCharacters(in: .whitespaces).prefix { $0.isASCII && $0.isNumber }
+        return Int(major).map { $0 >= 3 } ?? false
+    }
+
     func inspect(root: [String: Any], sourceFilename: String? = nil) -> ModuleInspection {
         let meta = object(root["meta"]) ?? root
         let declaredType = string(meta["type"]) ?? string(root["type"])
@@ -125,6 +147,15 @@ public struct ModuleJSONInspector: Sendable {
         case .dictionary:
             requireStrings(meta, keys: ["schemaVersion", "id", "type", "name"], issues: &issues)
             requireArray(root, key: "entries", issues: &issues)
+            // Refused, not read as 3.0: what a later version adds would be
+            // lost, as a commentary's is (record 0144).
+            if let version = string(meta["schemaVersion"]), Self.isLexiconVersionPastThisBuild(version) {
+                issues.append(.init(
+                    severity: .error,
+                    path: "/meta/schemaVersion",
+                    message: "Lexicon version \(version) is not one this build reads (2.1 and earlier, and 3.0); building it would lose what it adds."
+                ))
+            }
         case .commentary:
             requireStrings(meta, keys: ["schemaVersion", "seriesAbbrev", "seriesFull"], issues: &issues)
             // A version this compiler does not know is refused, not read as
@@ -227,7 +258,7 @@ public struct ModuleJSONInspector: Sendable {
         case .translation:
             validateTranslationReferences(root: root, issues: &issues)
         case .dictionary:
-            validateDictionaryKeys(root: root, issues: &issues)
+            validateLexicon(root: root, issues: &issues)
         case .book:
             validateBook(root: root, issues: &issues)
         case .devotional:
@@ -248,6 +279,22 @@ public struct ModuleJSONInspector: Sendable {
             validateQuiz(root: root, issues: &issues)
         case .commentary:
             validateRichCommentary(root: root, issues: &issues)
+        }
+    }
+
+    /// A schema's failures as issues: one a place, each thing it fails for
+    /// told once, since a base schema and a version's branch both read some
+    /// fields.
+    private func tell(_ failures: [DraftSevenEvaluator.Failure], in issues: inout [ModuleValidationIssue]) {
+        var order: [String] = []
+        var told: [String: [String]] = [:]
+        for failure in failures {
+            let path = failure.path.isEmpty ? "/" : failure.path
+            if told[path] == nil { order.append(path) }
+            if !(told[path] ?? []).contains(failure.message) { told[path, default: []].append(failure.message) }
+        }
+        for path in order {
+            issues.append(.init(severity: .error, path: path, message: told[path]!.joined(separator: " ")))
         }
     }
 
@@ -272,18 +319,7 @@ public struct ModuleJSONInspector: Sendable {
             return
         }
         if !failures.isEmpty {
-            // One issue a place, each thing it fails for told once: the
-            // base schema and the 2.3 branch both read some fields.
-            var order: [String] = []
-            var told: [String: [String]] = [:]
-            for failure in failures {
-                let path = failure.path.isEmpty ? "/" : failure.path
-                if told[path] == nil { order.append(path) }
-                if !(told[path] ?? []).contains(failure.message) { told[path, default: []].append(failure.message) }
-            }
-            for path in order {
-                issues.append(.init(severity: .error, path: path, message: told[path]!.joined(separator: " ")))
-            }
+            tell(failures, in: &issues)
             return
         }
         // A whole book number, 1 to 66, told once, and only such a number
@@ -1327,8 +1363,135 @@ public struct ModuleJSONInspector: Sendable {
         ))
     }
 
+    /// A lexicon: a 3.0 one held to its closed schema first and then to what
+    /// a schema cannot say, its key faults errors; one before 3.0 read as it
+    /// always was, its key faults warnings, and told that a nested sense it
+    /// carries is 3.0's (record 0144).
+    private func validateLexicon(root: [String: Any], issues: inout [ModuleValidationIssue]) {
+        let version = object(root["meta"]).flatMap { string($0["schemaVersion"]) }
+        guard version == Self.lexiconVersion3 else {
+            if let version, Self.isLexiconVersionPastThisBuild(version) { return }
+            validateDictionaryKeys(root: root, faultSeverity: .warning, issues: &issues)
+            warnOfAnOutlineBefore3(root: root, issues: &issues)
+            return
+        }
+        guard let schema = Self.lexiconSchema, let failures = try? schema.failures(root) else {
+            issues.append(.init(severity: .error, path: "/meta/schemaVersion", message: "This build cannot read its own 3.0 schema, so reads no 3.0 lexicon."))
+            return
+        }
+        // A fault of shape is told before one between values, which is told
+        // once the shape is right, as for a 2.3 commentary.
+        guard failures.isEmpty else {
+            tell(failures, in: &issues)
+            return
+        }
+        validateDictionaryKeys(root: root, faultSeverity: .error, issues: &issues)
+        validateLexiconOutline(root: root, issues: &issues)
+    }
+
+    /// A 2.x lexicon's nested senses and labels are read, but checked only
+    /// in 3.0, so its author is told once, where the first is written.
+    private func warnOfAnOutlineBefore3(root: [String: Any], issues: inout [ModuleValidationIssue]) {
+        for (index, value) in (array(root["entries"]) ?? []).enumerated() {
+            for (senseIndex, sense) in (object(value).flatMap { array($0["senses"]) } ?? []).enumerated() {
+                guard let sense = object(sense), let field = ["senses", "label"].first(where: { sense[$0] != nil }) else { continue }
+                issues.append(.init(
+                    severity: .warning,
+                    path: "/entries/\(index)/senses/\(senseIndex)/\(field)",
+                    message: "Nested senses and sense labels are lexicon 3.0's: this file's are read, but checked only when it declares schemaVersion 3.0."
+                ))
+                return
+            }
+        }
+    }
+
+    /// What a 3.0 lexicon's schema cannot say of its outline: each sense's
+    /// id unique in its entry at every level, no deeper than eight levels,
+    /// some text or a sense under it, and each annotation's `text` the slice
+    /// its offsets mark, counted in code points.
+    private func validateLexiconOutline(root: [String: Any], issues: inout [ModuleValidationIssue]) {
+        for (index, value) in (array(root["entries"]) ?? []).enumerated() {
+            guard let entry = object(value), let senses = array(entry["senses"]) else { continue }
+            var firstPathByID: [String: String] = [:]
+            func read(_ senses: [Any], at path: String, level: Int) {
+                for (senseIndex, value) in senses.enumerated() {
+                    guard let sense = object(value) else { continue }
+                    let sensePath = "\(path)/\(senseIndex)"
+                    guard level <= LampLexiconOutline.deepestLevel else {
+                        issues.append(.init(
+                            severity: .error,
+                            path: sensePath,
+                            message: "A sense outline is at most \(LampLexiconOutline.deepestLevel) levels deep; this sense is at level \(level)."
+                        ))
+                        continue
+                    }
+                    if let id = string(sense["id"]) {
+                        if let first = firstPathByID[id] {
+                            issues.append(.init(
+                                severity: .error,
+                                path: "\(sensePath)/id",
+                                message: "Sense id ‘\(id)’ is given twice in this entry; it first appears at \(first)."
+                            ))
+                        } else {
+                            firstPathByID[id] = "\(sensePath)/id"
+                        }
+                    }
+                    let children = array(sense["senses"]) ?? []
+                    let holdsText = ["definition", "shortDefinition", "gloss"].contains {
+                        !JSONSupport.plainText(sense[$0]).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    }
+                    if !holdsText, children.isEmpty {
+                        issues.append(.init(
+                            severity: .error,
+                            path: sensePath,
+                            message: "A sense holds some text (a definition, short definition or gloss) or the senses under it."
+                        ))
+                    }
+                    for field in ["shortDefinition", "definition", "derivation"] {
+                        validateAnnotationSlices(sense[field], at: "\(sensePath)/\(field)", issues: &issues)
+                    }
+                    read(children, at: "\(sensePath)/senses", level: level + 1)
+                }
+            }
+            read(senses, at: "/entries/\(index)/senses", level: 1)
+        }
+    }
+
+    /// Each annotation's offsets within its text, counted in code points, and
+    /// its `text` the slice they mark, scalar for scalar: a reader places it
+    /// by either, so the two must agree (record 0144).
+    private func validateAnnotationSlices(_ value: Any?, at path: String, issues: inout [ModuleValidationIssue]) {
+        guard let text = object(value), let raw = string(text["text"]),
+              let annotations = array(text["annotations"]) else { return }
+        let scalars = Array(raw.unicodeScalars)
+        for (index, value) in annotations.enumerated() {
+            guard let annotation = object(value),
+                  let start = JSONSupport.integer(annotation["start"]),
+                  let end = JSONSupport.integer(annotation["end"]),
+                  let given = string(annotation["text"]) else { continue }
+            let annotationPath = "\(path)/annotations/\(index)"
+            guard start < end, end <= scalars.count else {
+                issues.append(.init(
+                    severity: .error,
+                    path: annotationPath,
+                    message: "Annotation offsets \(start)–\(end) are not a stretch of its text, which is \(scalars.count) code points long."
+                ))
+                continue
+            }
+            let slice = Array(scalars[start..<end])
+            if Array(given.unicodeScalars) != slice {
+                issues.append(.init(
+                    severity: .error,
+                    path: "\(annotationPath)/text",
+                    message: "Annotation text ‘\(given)’ is not the stretch its offsets mark, ‘\(String(String.UnicodeScalarView(slice)))’; offsets count code points."
+                ))
+            }
+        }
+    }
+
     private func validateDictionaryKeys(
         root: [String: Any],
+        faultSeverity: ModuleValidationSeverity,
         issues: inout [ModuleValidationIssue]
     ) {
         guard let entries = array(root["entries"]) else { return }
@@ -1358,7 +1521,7 @@ public struct ModuleJSONInspector: Sendable {
             let folded = Array(storedKey.utf8).map { (0x41...0x5A).contains($0) ? $0 + 32 : $0 }
             if let firstIndex = firstIndexByFoldedKey[folded] {
                 issues.append(.init(
-                    severity: .warning,
+                    severity: faultSeverity,
                     path: "/entries/\(index)/key",
                     message: "Entry key ‘\(key)’ differs from the one at /entries/\(firstIndex)/key only in case; "
                         + "a lookup matches keys without case, so one hides the other."
@@ -1370,7 +1533,7 @@ public struct ModuleJSONInspector: Sendable {
             // (record 0144), so an entry keyed like one is never found by it.
             if headword, LampStrongsKeyShape.typedKey(storedKey) != nil {
                 issues.append(.init(
-                    severity: .warning,
+                    severity: faultSeverity,
                     path: "/entries/\(index)/key",
                     message: "Entry key ‘\(key)’ reads as a Strong's number in a headword dictionary; "
                         + "a Strong's lookup never opens it, so key it by its headword."

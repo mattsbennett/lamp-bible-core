@@ -7643,10 +7643,8 @@ public actor LampLibrary {
         return dictionarySenses(in: values, depth: 0)
     }
 
-    /// How deep a sense outline is read: 3.0 refuses a deeper one when it is
-    /// built (record 0144), and the reader, which reads every version alike,
-    /// stops there too, so no file can make it recurse without end.
-    static let deepestDictionarySense = 8
+    /// How deep a sense outline is read (`LampLexiconOutline`).
+    static let deepestDictionarySense = LampLexiconOutline.deepestLevel
 
     /// `values` as senses at `depth`, each with the senses under it. A sense
     /// is read from its own fields: its `senses` are taken out before its

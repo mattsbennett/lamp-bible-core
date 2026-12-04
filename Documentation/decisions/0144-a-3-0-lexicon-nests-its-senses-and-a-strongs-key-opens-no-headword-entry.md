@@ -5,7 +5,8 @@ Fable and approved by the owner. Item 1 (a Strong's key opens no headword
 entry) is held by `LampDictionaryHeadwordTests`, item 2 (the key checks) by
 `LampDictionaryKeyCheckTests`, item 3 (one count) by
 `LampDictionaryAnnotationOffsetTests`, items 4 (the tree in the model)
-and 5 (every level read) by `LampDictionarySenseTreeTests`.
+and 5 (every level read) by `LampDictionarySenseTreeTests`, item 6 (the 3.0
+schema and its gate) by `LexiconSchemaTests`.
 
 ## Context
 
@@ -89,8 +90,28 @@ Strong's lookup.
   and snippet read a sense's short definition, which may be its only text.
   Both found by Codex on the second round, which closed the loop.
 
-The rest of the decision lands with the plan's last items: the 3.0 schema
-with its gate, and the record accepted.
+- **A 3.0 lexicon is read whole or refused, and any later version is
+  refused.** `lexicon_schema.json` branches on `schemaVersion` as the
+  commentary schema does on 2.3: a 3.0 lexicon is held to a closed branch
+  (every object closed; a sense's `id` a string; `keyType` and `language`
+  required; a key printable ASCII without spaces; an annotation's `text`
+  required; a sense holding text or senses), and anything else to the 2.1
+  schema as it was. The inspector holds a 3.0 file to the schema itself, its
+  copy (`LexiconSchemaText`) held equal to the file by a test, and once the
+  shape holds, checks what a schema cannot say: an id once in its entry at
+  every level, no sense deeper than eight levels (`LampLexiconOutline`,
+  which the reader stops at too), text that is not only space, and each
+  annotation's `text` the stretch its code-point offsets mark, scalar for
+  scalar. The two key faults are errors in 3.0. Any other version whose
+  major is 3 or more is refused, as a commentary version this build does
+  not know is. A 2.x file's nested senses are read and not checked, and
+  the inspector warns once that they are 3.0's. Every 2.1 sense field is
+  kept at every level, `references` among them; the modules session
+  checked that its seven lexicons' annotations use only the five fields
+  3.0 keeps.
+
+The rest of the decision lands with the plan's last item: the record
+accepted.
 
 ## Rejected
 
