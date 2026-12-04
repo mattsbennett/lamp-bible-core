@@ -63,10 +63,14 @@ The file is read as record 0026 reaches a file:
   short of filling the helper's memory.
 
 The bytes read are then handed to the same functions as `deck`'s text, so a
-file and its text give the same answer: `validate` and `surveyBackdrop`
-with the workspace, `render` with its files brought in by
-`LampWorkspaceFiles.bringIn`, and `build` with its charts worked out
-through the agent library, under the access policy.
+file at the workspace's top and its text give the same answer: `validate`
+and `surveyBackdrop` with the workspace, `render` with its files brought in
+by `LampWorkspaceFiles.bringIn`, and `build` with its charts worked out
+through the agent library, under the access policy. The files a deck names
+are found beside it, in its file's own folder, a deck given as its text
+standing at the top (since 2026-12-04, when they agreed with
+`lamp-mcp --render-deck`, the deck format and every other reader of a
+deck; before then a deck in a subfolder had them found at the top).
 
 ## What follows
 

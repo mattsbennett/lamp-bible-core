@@ -8,7 +8,8 @@ drawn as record 0114 walls it in. Amended 2026-12-02 by 0129: `use` carries
 the slide's design, and a background block only where the page drew no
 frames; and by 0127: Lamp draws the still as the slide's ground,
 unsoftened; and by 0136: a still is named by sixteen hex digits, its stem
-lowercased.
+lowercased. Amended 2026-12-04: a deck in a folder of the workspace is
+drawn for, its page and still beside it.
 
 ## Context
 
@@ -24,15 +25,15 @@ takes, so it never places a frame by hand again.
 **`render_design` is one of the animation tools, offered only to a session
 opened on a writing's workspace.**
 
-- **It takes** `page`, a file directly in the workspace's `Assets`, since a
-  deck's pictures sync only from there and the still goes beside the page
-  (one in a folder inside `Assets` is refused before anything is read or
-  written); `settings`,
+- **It takes** `page`, a file directly in the `Assets` beside the deck (the
+  workspace's own with a theme), since a deck's pictures sync only from
+  there and the still goes beside the page (one in a folder inside `Assets`
+  is refused before anything is read or written); `settings`,
   what `window.lampSettings` holds; and a theme to draw in: exactly one of
   `deck` and `theme`. The schema says `anyOf`, since some clients refuse a
   top-level `oneOf` (0102); a call naming both, or `slide` without `deck`,
   is refused with what to pass.
-  - `deck`, a deck file at the workspace's top, read as the deck tools read
+  - `deck`, a deck file in the workspace, read as the deck tools read
     one (0102), with optional `slide`, whose own theme and ground are laid
     over the deck's. The size follows the deck's aspect: 1920 × 1080 or
     1440 × 1080.
@@ -78,11 +79,13 @@ opened on a writing's workspace.**
   by pattern, the schema parsed in Swift, notes and errors capped. Settings
   given are checked the same way: at most 32, each named by the frame
   pattern, numbers finite, text at most 200 characters.
-- **A deck in a subfolder is refused, for now,** before anything is read or
-  written, with a note saying why. Lamp's deck tools find a subfolder deck's
-  pictures from the workspace's top, and `lamp-mcp --render-deck` from the
-  deck's own folder, so no one path to the still would serve both. Once the
-  two agree (the plan's follow-ups), subfolder decks can be drawn for.
+- **A deck in a folder of the workspace is drawn for beside it.** A deck
+  finds its pictures beside it, and the deck tools now do too (0102), so
+  the page is in the `Assets` beside the deck, a kit template's still goes
+  there, and `use` names the page and the still as the deck does, from its
+  folder. A page anywhere else is refused before anything is read or
+  written. The page is fingerprinted by that name, so a design draws the
+  same, with the same `with`, wherever its deck stands.
 - **Clips are judged by a closed rule, unmeasured.** A frame is left out,
   with a note, under a `clip-path` other than `none`, a mask (`mask-image`
   or `-webkit-mask-image` other than `none`) or a legacy `clip` other than

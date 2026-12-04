@@ -82,6 +82,11 @@ once more.
   `Assets` open from the start of the writing; a folder moved or replaced
   meanwhile gets the still, and the deck names one the new folder lacks
   until it is drawn again.
+- **A deck's folder swapped while a design is drawn.** Replaced by another
+  ordinary folder between `render_design` reading the deck and opening the
+  `Assets` beside it, the new folder's page is drawn in the old deck's theme
+  and gets the still; only the workspace's own agent can do it, nothing
+  leaves the workspace, and a deck at the top has the same race.
 - **A stem spelled two ways and cut.** A page named with `é` composed and
   one with it decomposed are one file on APFS, but cut to the byte limit
   their stems can differ, so the same still can be written under two
