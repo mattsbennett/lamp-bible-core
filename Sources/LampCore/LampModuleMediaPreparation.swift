@@ -132,6 +132,19 @@ extension LampModuleMedia {
         return try queue.read { try Int64.fetchOne($0, sql: "SELECT coalesce(sum(size), 0) FROM \(tableName)") } ?? 0
     }
 
+    /// Whether a file can go in at `url`: its path, each of its names, and
+    /// the name `placement` gives a staged copy beside it on another volume,
+    /// within what the system takes. A carried path may be up to
+    /// `longestPath` bytes, which with a folder in front of it may not fit;
+    /// such a file is not placed, rather than failing the whole import.
+    /// Found by Codex in the library's (`LampLibrary.fitsHere`).
+    static func fits(_ url: URL, placement: LampExclusivePlacement) -> Bool {
+        let folder = url.deletingLastPathComponent().path.utf8.count
+        let beside = folder + 1 + placement.stagingFolder.lastPathComponent.utf8.count + 1 + UUID().uuidString.utf8.count
+        return max(url.path.utf8.count, beside) < Int(PATH_MAX)
+            && url.pathComponents.allSatisfy { $0.utf8.count <= Int(NAME_MAX) }
+    }
+
     /// A file an import placed, known by its identity on disk, so that
     /// undoing the import removes it only while it is still that file and
     /// never what another process put there since.
@@ -178,7 +191,8 @@ extension LampModuleMedia {
 
     /// Places each prepared file at `destination(path)`, never over
     /// anything (`placement`), and says what became of each. A path with no
-    /// destination is left alone as having no place here; one whose name
+    /// destination, or one too long for the system there (`fits`), is left
+    /// alone as having no place here; one whose name
     /// the caller's rules say another file already holds (`isNameTaken`: a
     /// commentary's picture under another spelling, say, which its sync
     /// refuses) is left alone as other bytes, whatever is there. Each file
@@ -195,6 +209,10 @@ extension LampModuleMedia {
         report.skippedForKind = prepared.skippedForKind
         for file in prepared.files {
             guard let url = destination(file.path) else {
+                report.files.append(.init(path: file.path, outcome: .leftAlone(.noPlaceHere)))
+                continue
+            }
+            guard fits(url, placement: placement) else {
                 report.files.append(.init(path: file.path, outcome: .leftAlone(.noPlaceHere)))
                 continue
             }

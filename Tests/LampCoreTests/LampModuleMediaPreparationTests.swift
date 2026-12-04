@@ -357,4 +357,30 @@ struct LampModuleMediaPreparationTests {
         #expect(!FileManager.default.fileExists(atPath: scratch.at("two.png").path))
         #expect(placed.map(\.url) == [scratch.at("One.png")])
     }
+
+    /// A file whose path is too long for the system where it goes is left
+    /// with no place here, and the rest still go in: never the whole
+    /// import failing on it.
+    @Test func aFileTooLongForWhereItGoesHasNoPlaceAndTheRestGoIn() throws {
+        let scratch = try Scratch()
+        defer { scratch.remove() }
+        let database = try scratch.database(Imports.book, id: "B", files: [("two.png", Imports.two), ("One.png", Imports.one)])
+        let prepared = try LampModuleMedia.prepare(
+            databaseAt: database, moduleID: "B", kind: .book, stagingFolder: scratch.staging
+        )
+        // Each folder name within NAME_MAX, the whole over PATH_MAX.
+        let deep = (0..<Int(PATH_MAX) / 200 + 1).reduce(scratch.destination) {
+            $0.appendingPathComponent(String(repeating: "d", count: 200) + "\($1)", isDirectory: true)
+        }
+        #expect(deep.path.utf8.count > Int(PATH_MAX))
+        var placed: [LampModuleMedia.Placed] = []
+
+        let report = try LampModuleMedia.place(
+            prepared, destination: { $0 == "two.png" ? deep.appendingPathComponent($0) : scratch.at($0) },
+            placement: scratch.placement, placed: &placed
+        )
+
+        #expect(report.files.map(\.outcome) == [.leftAlone(.noPlaceHere), .placed])
+        #expect(placed.map(\.url) == [scratch.at("One.png")])
+    }
 }
