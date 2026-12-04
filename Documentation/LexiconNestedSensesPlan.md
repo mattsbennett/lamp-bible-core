@@ -1,7 +1,8 @@
 # Lexicon 3.0: nested senses — plan
 
-Status: **In progress.** Planned 2026-12-03 (Fable), its load-bearing claims
-checked against the code before work began. Record 0144.
+Status: **Done in core** (items 1–7, 2026-12-03). Planned by Fable, its
+load-bearing claims checked against the code before work began. Record 0144.
+The hand-offs below are the apps' and the modules repository's.
 
 Asked for by the modules session for BDB, whose source marks its outline,
 and approved by the owner on 2026-12-03 in place of a new module kind for
@@ -74,7 +75,7 @@ article dictionaries. Article bodies (the book block model, for DNTB) are
 5. Search, unified search's snippet and filter, and the agent read every
    level.
 6. Schema 3.0 and its gate, the example file and the schema README.
-7. Record 0144 Accepted.
+7. Record 0144 written to the domain-modeling bar (0153).
 
 ## Hand-offs
 
@@ -82,7 +83,10 @@ article dictionaries. Article bodies (the book block model, for DNTB) are
   same key rule; decode `label` and `senses`, a bad child dropped alone;
   count children's text in the blank-entry check; draw labels by depth;
   search text over every level; stop guessing a key type from a first key.
-- **Mac:** draw the outline with labels where it numbers senses itself.
+- **Mac:** draw the outline with labels where it numbers senses itself;
+  give each passage of a lexicon annotation's list (`data.refs`, several
+  `scriptureLinks` sharing one label) its own tap, where today the label
+  opens only the first.
 - **Modules:** keep gloss and part of speech on the first top-level sense;
   run `lamp-module inspect` on each lexicon; walk every level for
   `search_text`; bundle a nested BDB only after both apps read the tree.

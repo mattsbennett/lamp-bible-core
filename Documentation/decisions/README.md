@@ -278,8 +278,10 @@ named by core's identity rules rather than its file's name, so a renamed
 file imports.
 
 0144 (a 3.0 lexicon nests its senses, and a Strong's key opens no headword
-entry) is the lexicon nested-senses plan: a headword dictionary answers
-words only, never a Strong's key, wherever its key type is kept.
+entry) is the lexicon nested-senses plan: BDB's outline carried in the
+lexicon itself rather than a new module kind, each sense its own level's
+text, read whole against a closed schema, offsets in code points; and a
+headword dictionary answers words only, never a Strong's key.
 
 0145 (the plan getters are asked once and handed down) is the slide design
 layer plan's item 1b, amending 0100's budget: each public plan getter is a
