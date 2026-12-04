@@ -706,7 +706,8 @@ struct LampBackdropPixelTruthTests {
 
     /// What one scene's treatment says and what its pixels give: where the
     /// cover it draws short of whole doesn't read, at every reveal subset
-    /// on a laid-out slide; where its numbers pass the truth; and where an
+    /// on a laid-out slide; where its numbers, at its own opacities and at
+    /// the cover drawn with every block shown, pass the truth; and where an
     /// accent it kept doesn't read at what is drawn.
     static func treatmentFailures(_ scene: Scene, census: inout TreatmentCensus) -> [String] {
         let treatment = scene.picture.treatment(for: scene.regions, theme: scene.theme, laidOut: scene.laidOut)
@@ -743,6 +744,14 @@ struct LampBackdropPixelTruthTests {
             let cover = scene.laidOut
                 ? layoutCover(scene.regions, strengths: treatment.scrimOpacities, shown: shown)
                 : uniform(treatment.drawnOpacity)
+            // What is drawn once every block is shown, by its pixels, is
+            // no less than what the treatment says is drawn.
+            if shown.count == blocks.count {
+                let found = blocks.map { figure($0, cover) }.min() ?? .infinity
+                if treatment.drawnContrast > found * (1 + 1e-9) {
+                    failures.append("\(said): drawn contrast \(treatment.drawnContrast), where the cover drawn gives \(found)")
+                }
+            }
             for block in shown {
                 let region = scene.regions[block]
                 let strongest = stride(from: region.minY * slide.height - 10, through: region.maxY * slide.height + 10, by: 1).map(cover).max() ?? 0
@@ -1094,8 +1103,9 @@ struct LampBackdropPixelTruthTests {
         ))
     }
 
-    /// A random still a seed, read unsoftened and drawn at a half to twice
-    /// its size, once bare and once under a cover: no cell reads better
+    /// A random still a seed, read unsoftened and drawn once bare at a half
+    /// to three quarters of its size and once under a cover at a half to
+    /// twice: no cell reads better
     /// than the pixels a resize draws in it, blended within it or across
     /// its edge.
     @Test(arguments: seeds)
@@ -1108,7 +1118,10 @@ struct LampBackdropPixelTruthTests {
         let still = try Self.still(&random, name: "seed \(seed)'s still, \(perCell) a cell", ink: ink, perCell: perCell, columns: 40)
         let read = try Self.unsoftened(still)
         for covered in [false, true] {
-            var scale = 0.5 + random.unit() * 1.5
+            // Bare, shrunk to between a half and three quarters, where a
+            // resize reaches into the apron's second pixel; covered, at
+            // anything from a half to twice.
+            var scale = covered ? 0.5 + random.unit() * 1.5 : 0.5 + random.unit() * 0.25
             if abs(scale - 1) < 0.05 { scale += 0.1 }
             let cover = covered ? Layer(color: RGB(random.hue()[...]), opacity: 0.1 + random.unit() * 0.8) : nil
             let row = random.below(90 - 6)
@@ -1125,21 +1138,23 @@ struct LampBackdropPixelTruthTests {
     /// `#009500`, each 5.25:1, in columns a pixel wide, whose half blend
     /// reads 2.90:1 (round 8 on item 8); in stripes a cell wide, which a
     /// resize blends at their edges (round 9); and in stripes five cells
-    /// wide, for the apron's limit. Drawn at three quarters, no cell reads
-    /// better than its pixels. Drawn at a quarter or a fifth, as a
+    /// wide, for the apron's limit; and red with a green column every six
+    /// pixels, so some red cells have green two pixels past their edge.
+    /// Drawn at three quarters, and the last at 0.55, which reaches it, no
+    /// cell reads better than its pixels. Drawn at a quarter or a fifth, as a
     /// thumbnail draws a slide, a resize reaches past the two pixels each
     /// cell's corners take in, and a cell in a stripe reads better than
     /// what is blended into it: a known limit, kept since no one reads a
     /// slide's words at that size.
     @Test func codexsStripesReadNoBetterThanTheirPixelsAtTheSizesASlideIsShown() throws {
         let red = RGB("#FF0000"), green = RGB("#009500"), black = RGB(0, 0, 0)
-        let width = 120, height = 180
+        let width = 156, height = 180
         var pixels = [RGB](repeating: red, count: width * height)
         var bytes = [UInt8](repeating: 255, count: width * height * 4)
         for y in 0..<height {
             for x in 0..<width {
                 let stripe = x < 40 ? x : x < 80 ? x / 2 : x / 10
-                let hue = stripe % 2 == 0 ? red : green
+                let hue = x < 120 ? (stripe % 2 == 0 ? red : green) : (x % 6 == 0 ? green : red)
                 pixels[y * width + x] = hue
                 let offset = (y * width + x) * 4
                 (bytes[offset], bytes[offset + 1], bytes[offset + 2]) = (hue == red ? 255 : 0, hue == red ? 0 : 0x95, 0)
@@ -1152,7 +1167,7 @@ struct LampBackdropPixelTruthTests {
             provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
         ))
         let still = Still(
-            name: "Codex's stripes", width: width, height: height, columns: 60, pixels: pixels, image: image, palette: [red, green]
+            name: "Codex's stripes", width: width, height: height, columns: 78, pixels: pixels, image: image, palette: [red, green]
         )
         let read = try Self.unsoftened(still)
         var census = GrainCensus()
@@ -1161,6 +1176,10 @@ struct LampBackdropPixelTruthTests {
         )
         #expect(shown.isEmpty, "\(shown.prefix(3))")
         #expect(census.within > 0 && census.across > 0, "\(census)")
+        let halved = Self.grainFailures(
+            still, read: read, ink: black, scale: 0.55, cover: nil, window: (60..<78, 40..<46), census: &census
+        )
+        #expect(halved.isEmpty, "\(halved.prefix(3))")
         withKnownIssue("Below about a fifth of its size a resize reaches past a cell's apron of two pixels") {
             for scale in [0.25, 0.2] {
                 let small = Self.grainFailures(
