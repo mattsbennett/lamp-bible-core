@@ -240,7 +240,7 @@
       "type": "object",
       "description": "A 3.0 entry. Its key is printable ASCII without spaces, matched without case.",
       "properties": {
-        "key": { "type": "string", "pattern": "^[!-~]+$", "description": "Entry key (e.g., H1234, BDB123, Abraham)" },
+        "key": { "type": "string", "minLength": 1, "not": { "pattern": "[^!-~]" }, "description": "Entry key (e.g., H1234, BDB123, Abraham): printable ASCII, no spaces. Said as no character outside it, since a pattern's $ may match before a final newline." },
         "lemma": { "type": "string" },
         "transliteration": { "type": "string" },
         "pronunciation": { "type": "string" },
@@ -360,9 +360,37 @@
         "start": { "type": "integer", "minimum": 0 },
         "end": { "type": "integer", "minimum": 0 },
         "text": { "type": "string" },
-        "data": { "$ref": "#/definitions/annotation/properties/data" }
+        "data": { "$ref": "#/definitions/annotationData3" }
       },
       "required": ["type", "start", "end", "text"],
+      "additionalProperties": false
+    },
+
+    "annotationData3": {
+      "type": "object",
+      "description": "What a 3.0 annotation points at, closed: a passage (sv, ev, refs), an emphasis's style, a Strong's number, another entry of this lexicon (lexiconId, its key), or an abbreviation's expansion.",
+      "properties": {
+        "sv": { "$ref": "#/definitions/verseRef" },
+        "ev": { "$ref": "#/definitions/verseRef" },
+        "refs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "sv": { "$ref": "#/definitions/verseRef" },
+              "ev": { "$ref": "#/definitions/verseRef" }
+            },
+            "required": ["sv"],
+            "additionalProperties": false
+          }
+        },
+        "style": { "type": "string", "enum": ["bold", "italic", "underline"] },
+        "strongs": { "type": "string" },
+        "lexiconId": { "type": "string", "description": "The key of another entry in this lexicon, which the link opens" },
+        "transliteration": { "type": "string" },
+        "expansion": { "type": "string" },
+        "pageNum": { "type": "string" }
+      },
       "additionalProperties": false
     }
   },

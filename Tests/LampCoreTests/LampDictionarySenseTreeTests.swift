@@ -184,4 +184,34 @@ struct LampDictionarySenseTreeTests {
         ]
         #expect(LampSeptuagintSection.words(in: senses).map(\.text) == ["שׂמח", "רנן"])
     }
+
+    /// The published 3.0 example, read as an app reads it: its outline, and
+    /// the entry its lettered point names by `lexiconId`, which no link
+    /// opened. Found by Codex.
+    @Test func thePublishedExampleReadsWithItsLinks() async throws {
+        let schemas = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Schemas")
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lamp-sense-example-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archiveURL = root.appendingPathComponent("lexicon_example.lamp")
+        _ = try LampModuleCompiler().compile(
+            data: Data(contentsOf: schemas.appendingPathComponent("lexicon_example.json")),
+            sourceFilename: "lexicon_example.json",
+            destinationURL: archiveURL
+        )
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        _ = try await library.install(from: archiveURL)
+
+        let entry = try #require(try await library.dictionaryEntries(keys: ["EX1"]).first)
+        #expect(entry.outline.map(\.sense.label) == [nil, "1.", "a.", "b.", "i.", "2."])
+        #expect(entry.outline.map(\.depth) == [0, 0, 1, 1, 2, 0])
+        let lettered = entry.senses[1].children[0]
+        #expect(lettered.dictionaryLinks.map(\.key) == ["EX2"])
+        #expect(lettered.dictionaryLinks.map(\.text) == ["EX2"])
+        #expect(lettered.styles.map(\.kind) == [.hebrew])
+        #expect(entry.senses[0].scriptureLinks.map(\.startReference) == [1001003])
+    }
 }

@@ -108,7 +108,20 @@ Strong's lookup.
   the inspector warns once that they are 3.0's. Every 2.1 sense field is
   kept at every level, `references` among them; the modules session
   checked that its seven lexicons' annotations use only the five fields
-  3.0 keeps.
+  3.0 keeps. Codex found five faults in the first cut, each now held by a
+  test: offsets past an Int wrapped to a negative start and trapped the
+  inspector's slice (they are read exactly now); an annotation's `data`
+  was the open 2.1 one (3.0's is closed, `refs` too); a key ending in a
+  newline passed `^[!-~]+$`, whose `$` matches before a final newline in
+  the evaluator's regular expressions (the key is said as no character
+  outside printable ASCII); a major version past an Int was read as 2.x
+  (compared as digits now); and the example's `lexiconId` opened nothing.
+
+- **`lexiconId` opens the entry it names.** The lexicon schema has always
+  named another entry of the same lexicon by `data.lexiconId`, and core's
+  link reader looked only at `strongs` and `key`. It reads `lexiconId`
+  after them now, in every version, so a 2.x lexicon's `lexicon-ref`
+  annotations become entry links where they carry one.
 
 The rest of the decision lands with the plan's last item: the record
 accepted.

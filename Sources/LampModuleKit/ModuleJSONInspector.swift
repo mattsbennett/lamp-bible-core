@@ -70,8 +70,10 @@ public struct ModuleJSONInspector: Sendable {
     /// major version of 3 or more, other than 3.0.
     static func isLexiconVersionPastThisBuild(_ version: String) -> Bool {
         guard version != lexiconVersion3 else { return false }
-        let major = version.trimmingCharacters(in: .whitespaces).prefix { $0.isASCII && $0.isNumber }
-        return Int(major).map { $0 >= 3 } ?? false
+        // Compared as digits, so a major past an Int is past this build
+        // too, not read as 2.x. Found by Codex.
+        let major = version.trimmingCharacters(in: .whitespaces).prefix { $0.isASCII && $0.isNumber }.drop { $0 == "0" }
+        return major.count > 1 || (major.first.map { $0 >= "3" } ?? false)
     }
 
     func inspect(root: [String: Any], sourceFilename: String? = nil) -> ModuleInspection {
@@ -1465,16 +1467,17 @@ public struct ModuleJSONInspector: Sendable {
               let annotations = array(text["annotations"]) else { return }
         let scalars = Array(raw.unicodeScalars)
         for (index, value) in annotations.enumerated() {
-            guard let annotation = object(value),
-                  let start = JSONSupport.integer(annotation["start"]),
-                  let end = JSONSupport.integer(annotation["end"]),
-                  let given = string(annotation["text"]) else { continue }
+            guard let annotation = object(value), let given = string(annotation["text"]) else { continue }
             let annotationPath = "\(path)/annotations/\(index)"
-            guard start < end, end <= scalars.count else {
+            // Read exactly: one past an Int wrapped to a negative start, and
+            // its slice trapped. Found by Codex.
+            guard let start = LampJSONNumber.wholeNumber(annotation["start"]),
+                  let end = LampJSONNumber.wholeNumber(annotation["end"]),
+                  start >= 0, start < end, end <= scalars.count else {
                 issues.append(.init(
                     severity: .error,
                     path: annotationPath,
-                    message: "Annotation offsets \(start)–\(end) are not a stretch of its text, which is \(scalars.count) code points long."
+                    message: "Annotation offsets are not a stretch of its text, which is \(scalars.count) code points long."
                 ))
                 continue
             }

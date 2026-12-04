@@ -201,4 +201,42 @@ struct LexiconSchemaTests {
         let warnings = inspection.issues.filter { $0.message.contains("3.0") }
         #expect(warnings.map(\.path) == ["/entries/0/senses/1/senses"])
     }
+
+    /// Found by Codex on the first round: offsets past an Int wrapped and
+    /// trapped the slice; annotation data was open; a key ending in a
+    /// newline passed a pattern's `$`; and a major version past an Int was
+    /// read as 2.x.
+    @Test(arguments: ["9223372036854775808", "18446744073709551615", "100000000000000000000"])
+    func anOffsetPastAnIntIsToldNotTrapped(_ start: String) throws {
+        let data = Data("""
+        {"meta": {"schemaVersion": "3.0", "id": "lex", "type": "dictionary", "name": "Lex", "keyType": "bdb", "language": "hebrew"},
+         "entries": [{"key": "BDB1", "senses": [{"id": "1", "definition": {"text": "see it", "annotations": [
+           {"type": "emphasis", "start": \(start), "end": 2, "text": "se"}]}}]}]}
+        """.utf8)
+        let inspection = try ModuleJSONInspector().inspect(data)
+        #expect(!inspection.canCompile)
+    }
+
+    @Test func a3_0AnnotationsDataIsClosed() throws {
+        func with(_ data: [String: Any]) -> [String: Any] {
+            Self.lexicon(senses: [["id": "1", "definition": ["text": "Gen 1:1", "annotations": [
+                ["type": "scripture", "start": 0, "end": 7, "text": "Gen 1:1", "data": data],
+            ]]]])
+        }
+        #expect(Self.errors(try Self.inspect(with(["sv": 1001001]))).isEmpty)
+        #expect(!Self.errors(try Self.inspect(with(["svv": 1001001]))).isEmpty)
+        #expect(!Self.errors(try Self.inspect(with(["refs": [["sv": 1001001, "x": 1]]]))).isEmpty)
+    }
+
+    @Test(arguments: ["BDB1\n", "BDB 1", "", "BDB\u{E9}"])
+    func a3_0KeyIsPrintableASCIIAlone(_ key: String) throws {
+        #expect(!Self.errors(try Self.inspect(Self.lexicon(key: key, senses: [["id": "1", "gloss": "g"]]))).isEmpty)
+    }
+
+    @Test func aMajorVersionPastAnIntIsRefused() throws {
+        #expect(ModuleJSONInspector.isLexiconVersionPastThisBuild("99999999999999999999.0"))
+        #expect(ModuleJSONInspector.isLexiconVersionPastThisBuild("03.1"))
+        #expect(!ModuleJSONInspector.isLexiconVersionPastThisBuild("02.1"))
+        #expect(!ModuleJSONInspector.isLexiconVersionPastThisBuild("3.0"))
+    }
 }

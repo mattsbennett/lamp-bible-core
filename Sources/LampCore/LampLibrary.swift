@@ -7733,9 +7733,12 @@ public actor LampLibrary {
             for annotationValue in annotations {
                 guard let annotation = annotationValue as? [String: Any] else { continue }
                 let annotationData = annotation["data"] as? [String: Any]
+                // `lexiconId` is how the lexicon schema names another entry
+                // of the same lexicon, which no link opened. Found by Codex.
                 guard let key = LampModuleText.stringValue(
                     annotationData?["strongs"]
                         ?? annotationData?["key"]
+                        ?? annotationData?["lexiconId"]
                         ?? annotation["strongs"]
                         ?? annotation["key"]
                 )?.trimmingCharacters(in: .whitespacesAndNewlines),
