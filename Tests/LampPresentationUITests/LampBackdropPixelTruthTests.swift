@@ -424,4 +424,164 @@ struct LampBackdropPixelTruthTests {
         let failures = Self.verdictFailures(kase)
         #expect(failures.isEmpty, "\(failures)")
     }
+
+    // MARK: - The least cover
+
+    /// What a least-cover solve is asked: cells, an ink, a scrim, and the
+    /// cover drawn for a need.
+    struct LeastCase {
+        var name: String
+        var cells: [[UInt8]]
+        var ink: RGB
+        var scrim: RGB
+        var form: String
+        var drawn: (Double) -> Double
+        /// Whether every cell is of one colour, where the judge reads it
+        /// exactly and its least is the truth's own.
+        var exact: Bool
+        /// Whether it was built so a cover under a half reads and a half
+        /// doesn't.
+        var skips = false
+    }
+
+    /// The truth's figure for `cells` under `scrim` at `opacity`.
+    static func truth(_ cells: [[RGB]], ink: RGB, scrim: RGB, at opacity: Double) -> Double {
+        let luminance = Truth.luminance(ink)
+        return Truth.block(cells.map { Truth.cell($0, ink: luminance, under: [Layer(color: scrim, opacity: opacity)]) })
+    }
+
+    /// Whether the truth reads `cells` at `need` and at the cover drawn for
+    /// it, the two a solve must satisfy; `slack` signed, so a tie of float
+    /// noise is never a finding either way.
+    static func truthReads(
+        _ cells: [[RGB]], ink: RGB, scrim: RGB, need: Double, drawn: (Double) -> Double, slack: Double
+    ) -> Bool {
+        [need, drawn(need)].allSatisfy { truth(cells, ink: ink, scrim: scrim, at: $0) >= LampPresentationBackdrop.targetContrast + slack }
+    }
+
+    /// A random solve. Three in five are built as a valley: black words, a
+    /// hue that reads bare but not at a half of the scrim or at the cover
+    /// drawn for a half, beside a darker one that needs less than a half,
+    /// so the covers that read are not one run and a search that halved
+    /// its way skips the least. The rest are random cells, of one colour or
+    /// several, in a random ink.
+    static func leastCase(_ random: inout Seeded, name: String) -> LeastCase {
+        let target = LampPresentationBackdrop.targetContrast
+        let valley = random.chance(0.6)
+        let ink = valley || random.chance(0.5) ? RGB(0, 0, 0) : RGB(random.hue()[...])
+        // A scrim the ink only just reads on, where a valley is likeliest.
+        var scrim = RGB(random.hue()[...])
+        for _ in 0..<40 where !(target...(valley ? 7 : 21)).contains(Truth.contrast(ink, scrim)) { scrim = RGB(random.hue()[...]) }
+        let form: LampPresentationFrameBacking.Form? = random.chance(0.6) ? nil : [.auto, .shade, .plate][random.below(3)]
+        let floor: Double? = form != nil && random.chance(0.4) ? Double(random.below(60)) / 100 : nil
+        let drawn: (Double) -> Double = form.map { form in
+            { LampPresentationBackdrop.drawnCover(need: $0, form: form, floor: floor) }
+        } ?? { $0 > 0 ? min(1, $0 + LampPresentationBackdrop.coverMargin) : 0 }
+        let formName = form.map { "a \($0.rawValue) frame, floor \(floor.map { "\($0)" } ?? "none")" } ?? "a layout band"
+        func one(_ hue: [UInt8]) -> [UInt8] { (0..<9).flatMap { _ in hue } }
+        var cells: [[UInt8]] = []
+        var built = false
+        if valley {
+            // A single colour at a cover, at it and at the cover drawn.
+            func reads(_ hue: [UInt8], _ need: Double) -> Bool {
+                [need, drawn(need)].allSatisfy { Truth.contrast(ink, Truth.laid(RGB(hue[...]), under: [Layer(color: scrim, opacity: $0)])) >= target }
+            }
+            // The scrim darkened until it first fails bare: the needy hue
+            // that needs least.
+            let needy = stride(from: 0.98, to: 0.2, by: -0.02).lazy.map { shade in
+                [scrim.r, scrim.g, scrim.b].map { UInt8(($0 * shade * 255).rounded()) }
+            }.first { !reads($0, 0) }
+            let least = needy.flatMap { hue in (1..<40).first { reads(hue, Double($0) / 100) } }.map { Double($0) / 100 }
+            var low = random.hue()
+            for _ in 0..<60 {
+                if let least, reads(low, 0), reads(low, least), !reads(low, 0.5) {
+                    built = true
+                    break
+                }
+                low = random.hue()
+            }
+            if built, let needy {
+                cells = Array(repeating: one(needy), count: random.within(1...3)) + Array(repeating: one(low), count: random.within(1...3))
+            }
+        }
+        if !built, random.chance(0.5) {
+            cells = (0..<random.within(1...8)).map { _ in one(random.hue()) }
+        } else if !built {
+            cells = (0..<random.within(1...8)).map { _ in
+                let hues = (0..<random.within(1...3)).map { _ in random.hue() }
+                return (0..<9).flatMap { index in hues[index < hues.count ? index : random.below(hues.count)] }
+            }
+        }
+        let exact = cells.allSatisfy { cell in (0..<9).allSatisfy { cell[$0 * 3..<$0 * 3 + 3] == cell[0..<3] } }
+        return LeastCase(name: name, cells: cells, ink: ink, scrim: scrim, form: formName, drawn: drawn, exact: exact, skips: built)
+    }
+
+    /// Where `kase`'s least cover passes what the pixels fail at it or at
+    /// the cover drawn for it, or, where the judge reads exactly, where a
+    /// lesser hundredth reads by the truth.
+    static func leastFailures(_ kase: LeastCase) -> [String] {
+        let made = CellCase(
+            name: kase.name, cells: kase.cells, ink: kase.ink, cover: kase.scrim, opacity: 0,
+            directWash: Layer(color: kase.scrim, opacity: 0.01)
+        )
+        let cells = judged(made, .sampled).cells
+        let ink = kase.ink.color, scrim = kase.scrim.color
+        let least = LampPresentationBackdrop.leastScrim(for: ink, over: cells, scrim: scrim, drawn: kase.drawn)
+        let said = "\(kase.name): ink \(kase.ink.hex), scrim \(kase.scrim.hex), \(kase.form), cells "
+            + kase.cells.prefix(3).map(hues).joined(separator: "; ")
+        var failures: [String] = []
+        // At 1 the solve may mean only that nothing reads.
+        let claims = least < 1 || [1, kase.drawn(1)].allSatisfy {
+            LampPresentationBackdrop.reads(ink, over: cells, scrim: scrim, opacity: $0)
+        }
+        if claims, !truthReads(made.distinct, ink: kase.ink, scrim: kase.scrim, need: least, drawn: kase.drawn, slack: -1e-9) {
+            failures.append("\(said): least \(least), where the pixels give "
+                + "\(truth(made.distinct, ink: kase.ink, scrim: kase.scrim, at: least)) and "
+                + "\(truth(made.distinct, ink: kase.ink, scrim: kase.scrim, at: kase.drawn(least))) drawn")
+        }
+        if kase.exact, let lesser = (0..<Int((least * 100).rounded())).first(where: {
+            truthReads(made.distinct, ink: kase.ink, scrim: kase.scrim, need: Double($0) / 100, drawn: kase.drawn, slack: 1e-9)
+        }) {
+            failures.append("\(said): least \(least), where the pixels read at \(Double(lesser) / 100)")
+        }
+        return failures
+    }
+
+    static let leastCases = 60
+
+    /// Random solves, many built so a cover reads below one that doesn't:
+    /// the least found reads by the pixels, at itself and at the cover
+    /// drawn, and where the judge reads exactly no lesser hundredth does.
+    @Test(arguments: seeds)
+    func theLeastCoverReadsAndIsLeast(seed: UInt64) {
+        var failures: [String] = []
+        var skipping = 0, exact = 0
+        for index in 0..<Self.leastCases {
+            var random = Seeded(seed: seed, case: index)
+            let kase = Self.leastCase(&random, name: "seed \(seed) solve \(index)")
+            failures += Self.leastFailures(kase)
+            if kase.exact { exact += 1 }
+            if kase.skips { skipping += 1 }
+        }
+        for failure in failures.prefix(3) { Issue.record(Comment(rawValue: failure)) }
+        #expect(failures.isEmpty, "\(failures.count) of \(Self.leastCases) solves failed")
+        #expect(exact >= Self.leastCases / 2 && skipping >= Self.leastCases / 3, "\(exact) exact, \(skipping) skipping")
+    }
+
+    /// Codex's solve: black over a `#F00000` shade on `#E01070` and
+    /// `#A0A000`, drawn 0.14 above the need. 40% reads, at itself and at
+    /// 54%; a search that halved tried 64% drawn first and ended opaque
+    /// (round 6 on item 8).
+    @Test func codexsSolveFindsTheLeastCover() {
+        let kase = LeastCase(
+            name: "Codex's solve", cells: ["#E01070", "#A0A000"].map { hex in
+                let color = LampPresentationColor(hex: hex)!
+                return (0..<9).flatMap { _ in [color.red, color.green, color.blue].map { UInt8(($0 * 255).rounded()) } }
+            },
+            ink: RGB("#000000"), scrim: RGB("#F00000"), form: "a layout band",
+            drawn: { $0 > 0 ? min(1, $0 + LampPresentationBackdrop.coverMargin) : 0 }, exact: true
+        )
+        let failures = Self.leastFailures(kase)
+        #expect(failures.isEmpty, "\(failures)")
+    }
 }
