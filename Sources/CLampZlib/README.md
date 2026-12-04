@@ -7,7 +7,10 @@ need are kept, with `gzguts.h`, which `zutil.c` includes for zlib's own
 allocator; `LICENSE` is zlib's.
 
 Built with `Z_PREFIX`, so its symbols are `z_`-prefixed and never collide
-with the zlib a process already links. `LampDeflate` is its only user.
+with the zlib a process already links. `Z_PREFIX` leaves `z_errmsg` alone,
+as it already starts with `z_`, and a stock zlib exports that name too, so
+`Package.swift` renames it `z_lamp_errmsg`. Every other exported symbol is
+one a stock zlib does not have. `LampDeflate` is its only user.
 
 Carried rather than taken from the system because a published file's bytes
 depend on the encoder: Android's zlib is Chromium's fork and some Linux

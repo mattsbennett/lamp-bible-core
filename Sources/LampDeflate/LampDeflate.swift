@@ -222,8 +222,10 @@ public enum LampDeflate {
         func step(
             _ input: UnsafeRawBufferPointer, _ output: UnsafeMutableRawBufferPointer, flush: Int32
         ) -> (status: Int32, consumed: Int, produced: Int) {
-            let offered = min(input.count, Int(UInt32.max))
-            let room = min(output.count, Int(UInt32.max))
+            // Clamped, as `Int(UInt32.max)` traps where `Int` is 32 bits.
+            let limit = Int(clamping: UInt32.max)
+            let offered = min(input.count, limit)
+            let room = min(output.count, limit)
             stream.pointee.next_in = UnsafeMutablePointer(mutating: input.baseAddress?.assumingMemoryBound(to: UInt8.self))
             stream.pointee.avail_in = UInt32(offered)
             stream.pointee.next_out = output.baseAddress?.assumingMemoryBound(to: UInt8.self)

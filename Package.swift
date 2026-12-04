@@ -43,11 +43,13 @@ let package = Package(
             ]
         ),
         // zlib 1.3.1 with its symbols prefixed, so it never collides with
-        // the zlib a process already links.
+        // the zlib a process already links. `Z_PREFIX` leaves `z_errmsg`,
+        // already `z_`, under the name a stock zlib gives it, so it is
+        // renamed here: beside a static stock zlib the two would not link.
         .target(
             name: "CLampZlib",
             exclude: ["LICENSE", "README.md"],
-            cSettings: [.define("Z_PREFIX")]
+            cSettings: [.define("Z_PREFIX"), .define("z_errmsg", to: "z_lamp_errmsg")]
         ),
         .target(
             name: "LampDeflate",
