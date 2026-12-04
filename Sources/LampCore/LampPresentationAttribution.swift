@@ -41,15 +41,24 @@ extension LampPresentationSlide {
     /// this slide's layout, or of its projection where it is arranged, of
     /// its blocks in the order they are stored.
     public var attribution: LampPresentationAttribution {
-        let slide = composedPlan == nil ? self : layoutReading
-        let plan = slide.plan
-        if slide.layout == .twoColumn {
+        let composed = composedPlan
+        let slide = composed == nil ? self : layoutReading(composed: composed)
+        return slide.laidOutAttribution(plan: slide.plan)
+    }
+
+    /// `attribution`, of a slide already read as its layout reads it
+    /// (`layoutReading`), `plan` being its `plan`: the composed plan isn't
+    /// asked again, nor its frame paid for, by a caller that holds both
+    /// (record 0145).
+    @inline(never)
+    func laidOutAttribution(plan: LampPresentationSlidePlan) -> LampPresentationAttribution {
+        if layout == .twoColumn {
             return .init(groups: plan.columnGroups.flatMap(\.groups))
         }
         // A blank slide draws its citations together at its foot and pairs
         // none: each passage and each citation stands alone. Arranged, it is
         // read as title and body (`layoutReading`).
-        if slide.layout == .blank {
+        if layout == .blank {
             return .init(groups: plan.quoteGroups.flatMap { group -> [LampPresentationSlidePlan.QuoteGroup] in
                 (group.quotations.isEmpty ? [] : [.init(quotations: group.quotations, citation: nil)])
                     + (group.citation.map { [.init(quotations: [], citation: $0)] } ?? [])
@@ -71,8 +80,13 @@ extension LampPresentationSlide {
     /// and a heading after the first, which no layout has a second place
     /// for, as a subtitle. Never as a blank slide, which draws its
     /// citations together at its foot, apart from the passages they credit.
-    var layoutReading: Self {
-        guard let composed = composedPlan else { return self }
+    var layoutReading: Self { layoutReading(composed: composedPlan) }
+
+    /// `layoutReading`, `composed` being this slide's `composedPlan`, asked
+    /// by a caller that holds it (record 0145).
+    @inline(never)
+    func layoutReading(composed: LampPresentationComposedPlan?) -> Self {
+        guard let composed else { return self }
         let drawn = Set(composed.drawn.map(\.id))
         let captions = Set([composed.credit?.id, composed.pictureCaption?.id].compactMap { $0 })
         var slide = removingArrangement()

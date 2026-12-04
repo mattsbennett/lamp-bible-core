@@ -27,15 +27,19 @@ import Testing
 ///   attribution asked in `validate`: 331,368 bytes. Of that, 308,616 is
 ///   the attribution path alone, under `validate`'s own 28 KB.
 ///
-/// The budget, 405 KB, is 1.25 times the split's figure rounded up: room
-/// for the checks to grow, and well short of what one function held. What
-/// is left is mostly the shared plan getters' own Debug frames
-/// (`composedPlan` 100 KB, `plan` 87 KB, its `place` 61 KB, and
-/// `layoutReading`), a follow-up in the slide design layer plan towards
-/// 160 KB. Release isn't held here: it reached 190,688 bytes before the
-/// split, 140,000 after.
+/// On 2026-12-03, 348,952 bytes once slide composition's later items had
+/// grown the getters, and then:
+///
+/// - with the plan getters asked in turn and handed down (record 0145):
+///   270,704 bytes once the composed plan, the layout's reading and the
+///   reveal take what they need rather than build it again under
+///   themselves.
+///
+/// The budget is 1.25 times the latest figure rounded up to a KB: room for
+/// the checks to grow, and short of what came before. Release isn't held
+/// here: it reached 190,688 bytes before the split, 140,000 after.
 struct LampPresentationDeckValidatorStackTests {
-    static let budget = 405 * 1024
+    static let budget = 331 * 1024
 
     /// Two columns of passages and their citations in frames, a chart in a
     /// frame with a backing and a rule, and a picture behind: of the slides

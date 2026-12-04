@@ -643,10 +643,20 @@ extension LampPresentationSlide {
     /// How this slide's composition places its blocks, or nil where it has
     /// no frame Lamp draws, which leaves the slide to its layout.
     public var composedPlan: LampPresentationComposedPlan? {
+        guard composition?.drawnFrames.isEmpty == false else { return nil }
+        return composedPlan(over: plan)
+    }
+
+    /// `composedPlan`, `plan` being this slide's `plan`, asked by a caller
+    /// that needs it too. Asked in turn rather than from inside this
+    /// function, the layout's plan and the placing are each as deep as
+    /// itself, not their sum, and each is built once for a caller that
+    /// needs both (record 0145).
+    @inline(never)
+    func composedPlan(over plan: LampPresentationSlidePlan) -> LampPresentationComposedPlan? {
         guard let composition else { return nil }
         let frames = composition.drawnFrames
         guard !frames.isEmpty else { return nil }
-        let plan = self.plan
         let names = frames.compactMap(\.trimmedName)
         // A caption credits the picture its layout gives it to. Where that is
         // a picture or chart beside the words, the caption is that one's, and
@@ -856,13 +866,13 @@ extension LampPresentationSlide {
     /// what the arranged slide does, picture and clip included. A slide not
     /// arranged is sent as it is.
     public var layoutProjection: Self {
-        guard composedPlan != nil else { return self }
+        guard let composed = composedPlan else { return self }
         // The stored order, less what the arrangement leaves out, with
         // nothing moved: a Lamp that draws only layouts pairs each passage
         // with a citation by that order, and so does every other reading of
         // the slide (`attribution`, record 0070). Where the layout would
         // drop framed words, read as a title and body slide.
-        var slide = layoutReading
+        var slide = layoutReading(composed: composed)
         // A figure in a frame is drawn as its lines, so the layout is given
         // them as lines too, not a timeline to zoom or a map to draw.
         for index in slide.blocks.indices where slide.blocks[index].figure != nil {

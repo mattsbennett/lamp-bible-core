@@ -155,8 +155,27 @@ extension LampPresentationSlide {
     /// What this slide reveals and in what order, read from what its layout
     /// draws, so a block the layout leaves out never becomes a step.
     public var revealPlan: LampPresentationRevealPlan {
-        if let composed = composedPlan { return revealPlan(composed: composed) }
         let plan = self.plan
+        let composed = composedPlan(over: plan)
+        // Only a composed reveal in steps pairs its citations.
+        var attribution: LampPresentationAttribution?
+        if composed != nil, reveal == .stepwise {
+            let reading = layoutReading(composed: composed)
+            attribution = reading.laidOutAttribution(plan: reading.plan)
+        }
+        return revealPlan(plan: plan, composed: composed, attribution: attribution)
+    }
+
+    /// `revealPlan`, `plan` being this slide's `plan`, `composed` its
+    /// `composedPlan`, and `attribution` its `attribution` where it is
+    /// composed and revealed in steps, asked by a caller that holds them
+    /// (record 0145).
+    @inline(never)
+    func revealPlan(
+        plan: LampPresentationSlidePlan, composed: LampPresentationComposedPlan?,
+        attribution: LampPresentationAttribution?
+    ) -> LampPresentationRevealPlan {
+        if let composed { return revealPlan(composed: composed, attribution: attribution) }
         var units: [[LampPresentationRevealPlan.Part]] = []
         // A zoomed timeline moves its view a step at a time whether or not
         // the rest of the slide arrives in parts; the rest is there from the
@@ -210,7 +229,7 @@ extension LampPresentationSlide {
         }
         // A clip that waits for a click plays on a step of its own, once
         // everything else has arrived.
-        if let player = playedClip, player.clip?.starts != .arrival {
+        if let player = Self.playedClip(behind: plan.background, beside: plan.image), player.clip?.starts != .arrival {
             if units.isEmpty { units.append([]) }
             units.append([.play(player.id)])
         }
@@ -225,9 +244,23 @@ extension LampPresentationSlide {
     /// words, where a layout frames it or a frame holds it (record 0069,
     /// amended). The renderer and the validator choose the same way.
     public var playedClip: LampPresentationBlock? {
+        let plan = self.plan
+        if let composed = composedPlan(over: plan) {
+            return Self.playedClip(behind: composed.background, beside: composed.heldPicture)
+        }
+        return Self.playedClip(behind: plan.background, beside: plan.image)
+    }
+
+    /// `playedClip`, of the pictures a slide draws behind and beside its
+    /// words (`pictureBehind` and `pictureBeside`), handed by a reveal that
+    /// holds its plans, so the composed plan isn't built again under it
+    /// (record 0145).
+    static func playedClip(
+        behind: LampPresentationBlock?, beside: LampPresentationBlock?
+    ) -> LampPresentationBlock? {
         // Asked of what the slide draws, so a held picture plays where it
         // is drawn, and one a frame doesn't hold plays nowhere.
-        [pictureBehind, pictureBeside].compactMap { $0 }.first { block in
+        [behind, beside].compactMap { $0 }.first { block in
             block.kind == .image && block.clip.map { $0.origin != .unplayable } == true
         }
     }
@@ -242,7 +275,9 @@ extension LampPresentationSlide {
     /// as text, so it arrives whole unless it is also a list. A picture a
     /// frame holds, or a chart (record 0094), is there from the start, with its
     /// caption, as a layout draws them (record 0080).
-    private func revealPlan(composed: LampPresentationComposedPlan) -> LampPresentationRevealPlan {
+    private func revealPlan(
+        composed: LampPresentationComposedPlan, attribution: LampPresentationAttribution?
+    ) -> LampPresentationRevealPlan {
         var units: [[LampPresentationRevealPlan.Part]] = []
         if reveal == .stepwise {
             // Each passage's last part, where its citation arrives.
@@ -271,7 +306,7 @@ extension LampPresentationSlide {
             // order pairs them (record 0070), whichever frame holds it: with
             // the last of them to arrive. One crediting no passage that
             // arrives is there from the start.
-            for group in attribution.groups {
+            for group in attribution?.groups ?? [] {
                 guard let citation = group.citation,
                       let last = group.quotations.compactMap({ lastUnit[$0.id] }).max() else { continue }
                 units[last].append(.block(citation.id))
@@ -286,7 +321,8 @@ extension LampPresentationSlide {
         let hasEmphasis = composed.drawn.map { comparedBlocks[$0.id] ?? $0 }.contains { block in
             block.kind != .image && block.kind != .chart && block.drawnRuns(on: layout).contains { $0.mark != nil }
         }
-        if let player = playedClip, player.clip?.starts != .arrival {
+        if let player = Self.playedClip(behind: composed.background, beside: composed.heldPicture),
+           player.clip?.starts != .arrival {
             if units.isEmpty { units.append([]) }
             units.append([.play(player.id)])
         }
