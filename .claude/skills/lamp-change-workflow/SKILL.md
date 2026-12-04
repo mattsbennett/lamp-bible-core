@@ -125,6 +125,29 @@ One item at a time, each landing green. Per item:
 
 ## 3. Review — Codex, the latest Sol, xhigh
 
+**Before Codex sees the diff, check it against the classes reviews keep
+finding.** Each has cost several rounds:
+
+- **Ids and inputs compare by bytes.** Swift's `String` `==` takes
+  canonically equivalent text for one; SQLite and stored JSON don't
+  (`LampExactID`).
+- **Python counts what Swift counts.** A limit in a Python script
+  (`validate_deck.py`) counts grapheme clusters by Swift's rules, or warns
+  on the cautious side.
+- **Publishing into a shared folder keeps its order.** What readers rely on
+  is recorded before the files it covers, and nothing checks and then acts:
+  check again as you act, under the lock (`LampPresentationAssetHolds`).
+- **Cancellation on every path.** Each return, catch and wait checks it;
+  `try? await Task.sleep` swallows a cancel and runs on.
+- **Memory and size have bounds.** Anything read whole or cached has a byte
+  or count limit, and a long input has a test that counts its work.
+- **A shipped phone reads what a deck stores.** A new value is a new
+  optional key, never a new case of a plain Codable enum: a phone that
+  doesn't know the case fails the whole deck.
+- **Tests are deterministic, with no wall clock.** Await what the code
+  signals, count work instead of timing it, and inject a clock where time
+  is the subject. Encodes in tests go through `LampVideoEncodeGate`.
+
 Find the current model rather than remembering one:
 
 ```
@@ -146,6 +169,14 @@ codex exec review --base <sha-before-the-change> \
 - A prompt cannot be combined with `--uncommitted`, `--commit` or `--base`.
   For a focused question (reviewing a document, say), pass the prompt as the
   sole argument to `codex exec` instead.
+- **Tell the reviewer what is already decided.** Where a review would meet
+  recorded limits, run `codex exec` from a checkout at the change's last
+  commit with a prompt instead of `--base`: what the change is, the limits
+  under "already decided, don't raise these", quoted from the records and
+  the files' headers, then the raw diff (`rtk proxy git diff`, as rtk
+  rewrites `git diff`). Tried on process win 1's first round, it found both
+  of `--base`'s findings and two more, and raised no listed limit; with no
+  limits to give, `--base` is simpler.
 - If a `review_model` is set in `~/.codex/config.toml` it governs reviews,
   whatever `-m` says.
 - Codex reviews the diff, **not the plan**. Checking the change against the
@@ -165,7 +196,7 @@ either way. A fix is not by itself a reason to review again: the round has
 already read the diff, and a cheap fix with a test that bites is checked by
 the suite.
 
-- **Review again** when this round's fixes resolved:
+- **Review again only** when this round's fixes resolved:
   - a P0 or P1 (one dispositioned as unreachable doesn't count);
   - a P2 that ordinary use hits;
   - a rare finding that loses data or corrupts state;
@@ -192,16 +223,25 @@ and impact yourself. A P1 that is truly unreachable is resolved by
 dispositioning it as not a defect, with the evidence. If a later round raises
 it again, point to that disposition. It does not reopen the loop.
 
-If the rounds stop converging, with each one turning up the same class of
-defect, go to step 5. Another round won't fix it.
+**When a class recurs twice, stop and report it to whoever wrote the
+plan** (step 5): the lead decides for a plan the lead wrote, Fable for a
+plan Fable wrote. Another round won't fix it. After that decision, a fix in
+that class is taken only if it removes a state or is one sound bound.
+Anything else becomes a recorded limit, with its trigger, its impact and
+why it stays, where the next reviewer will read it.
+
+The usual case is a test or a script that doesn't reach far enough, found
+again in the second round, and the usual decision is this: fix the class
+once, prove the fix bites, write what is still out of reach in the file's
+header, and push without a third round.
 
 ## 5. When the evidence contradicts the plan — back to Fable
 
 Go back when:
 
 - a reproducible test contradicts something the plan assumed;
-- **two or more review rounds keep finding the same class of defect** — that
-  is a hole in the plan, not a run of coding slips;
+- **two review rounds find the same class of defect** — that is a hole in
+  the plan, not a run of coding slips;
 - a measurement moves the order of the items, or shows one gains nothing;
 - a load-bearing claim fails verification, including during step 1's check;
 - the fix for a finding would change a shape the plan fixed.
