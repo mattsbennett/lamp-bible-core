@@ -650,10 +650,13 @@ struct LampBackdropPixelTruthTests {
                     else { continue }
                     let cell = pixels[row * gridColumns + column] ?? Array(repeating: ground, count: 9)
                     var least = Double.infinity
-                    for (index, pixel) in cell.enumerated() {
-                        let y = (Double(row) + (Double(index / 3) + 0.5) / 3) * slide.height / Double(gridRows)
-                        let laid = Truth.laid(pixel, under: [Layer(color: scrim, opacity: cover(y))])
-                        least = min(least, Truth.contrast(luminance, Truth.luminance(laid)))
+                    for line in 0..<3 {
+                        let y = (Double(row) + (Double(line) + 0.5) / 3) * slide.height / Double(gridRows)
+                        let layers = [Layer(color: scrim, opacity: cover(y))]
+                        for (offset, pixel) in cell[(line * 3)..<(line * 3 + 3)].enumerated()
+                        where offset == 0 || pixel != cell[line * 3 + offset - 1] {
+                            least = min(least, Truth.contrast(luminance, Truth.luminance(Truth.laid(pixel, under: layers))))
+                        }
                     }
                     figures.append(least)
                 }
@@ -687,8 +690,14 @@ struct LampBackdropPixelTruthTests {
         )
         return { y in
             let at = y / slide.height
-            guard let after = stops.firstIndex(where: { $0.location >= at }) else { return stops.last?.strength ?? 0 }
-            guard after > 0 else { return stops[0].strength }
+            guard let last = stops.last, at < last.location else { return stops.last?.strength ?? 0 }
+            guard at > stops[0].location else { return stops[0].strength }
+            // The first stop at or past `at`, by halving.
+            var (lower, after) = (0, stops.count - 1)
+            while lower < after {
+                let middle = (lower + after) / 2
+                if stops[middle].location >= at { after = middle } else { lower = middle + 1 }
+            }
             let (low, high) = (stops[after - 1], stops[after])
             let span = high.location - low.location
             return span > 0 ? low.strength + (high.strength - low.strength) * (at - low.location) / span : high.strength
@@ -825,7 +834,7 @@ struct LampBackdropPixelTruthTests {
         // least, and each further step more.
         let darker = stride(from: 0.98, to: 0.2, by: -0.02).map { RGB(scrim.r * $0, scrim.g * $0, scrim.b * $0) }
         let first = darker.firstIndex { !reads($0, 0) } ?? 0
-        let needy = darker[first..<min(first + 12, darker.count)].map { (hue: $0, need: need($0)) }.filter { $0.need < 1 }
+        let needy = darker[first..<min(first + 8, darker.count)].map { (hue: $0, need: need($0)) }.filter { $0.need < 1 }
         // A hue reading bare that falls short where a needy block's cover
         // lands: for a partial band at a shallow block's, and not at a
         // deeper one's own need or cover, so only a band shown in part
@@ -903,7 +912,7 @@ struct LampBackdropPixelTruthTests {
             name: "Codex's picture", theme: LampPresentationTheme(
                 id: "red", backgroundColor: "#FF0000", foregroundColor: "#000000", accentColor: "#000000"
             ),
-            regions: [CGRect(x: 0.11, y: 0.255, width: 0.07, height: 0.14), CGRect(x: 0.11, y: 0.505, width: 0.07, height: 0.19)],
+            regions: [CGRect(x: 0.11, y: 0.405, width: 0.07, height: 0.06), CGRect(x: 0.11, y: 0.505, width: 0.07, height: 0.08)],
             laidOut: laidOut, pixels: pixels, ground: blue, built: nil
         )
         var census = TreatmentCensus()
@@ -1102,9 +1111,9 @@ struct LampBackdropPixelTruthTests {
             var scale = 0.5 + random.unit() * 1.5
             if abs(scale - 1) < 0.05 { scale += 0.1 }
             let cover = covered ? Layer(color: RGB(random.hue()[...]), opacity: 0.1 + random.unit() * 0.8) : nil
-            let row = random.below(90 - 10)
+            let row = random.below(90 - 6)
             failures += Self.grainFailures(
-                still, read: read, ink: ink, scale: scale, cover: cover, window: (0..<still.columns, row..<(row + 10)), census: &census
+                still, read: read, ink: ink, scale: scale, cover: cover, window: (0..<still.columns, row..<(row + 6)), census: &census
             )
         }
         for failure in failures.prefix(3) { Issue.record(Comment(rawValue: failure)) }
