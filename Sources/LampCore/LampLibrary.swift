@@ -7688,6 +7688,15 @@ public actor LampLibrary {
         // shown is not read, so no link points into words no one sees.
         // Found by Codex. Then any other key, as before.
         var fieldKeys: Set<String> = ["references"]
+        // A legacy sense may carry annotations beside its fields, read with
+        // its text as the old walk read them, with no field or place. Found
+        // by Codex.
+        if sense["annotations"] != nil {
+            Self.collectScriptureLinks(
+                from: sense.filter { $0.key == "annotations" || $0.key == "text" }, lexicon: true, into: &links
+            )
+            fieldKeys.formUnion(["annotations", "text"])
+        }
         for (field, keys) in LampDictionaryStyles.fieldKeys {
             fieldKeys.formUnion(keys)
             guard let value = LampDictionaryStyles.field(keys, in: sense),
@@ -7996,6 +8005,8 @@ public actor LampLibrary {
 
         let parentText = LampModuleText.stringValue(object["text"])
         var parentOffsets: ScalarOffsets?
+        // Read once for every annotation it holds.
+        let paragraph = placing.flatMap { LampDictionaryStyles.Paragraph(object, at: $0.offset) }
         if let annotations = object["annotations"] as? [Any] {
             for annotationValue in annotations {
                 guard let annotation = annotationValue as? [String: Any],
@@ -8033,8 +8044,8 @@ public actor LampLibrary {
                 // One number for the annotation, the next after the last
                 // one given, shared by each passage of its list.
                 let annotationIndex = lexicon ? (links.last { $0.annotation != nil }?.annotation ?? -1) + 1 : nil
-                let range = placing.flatMap {
-                    LampDictionaryStyles.shownRange(of: annotation, in: object, at: $0.offset, shown: $0.shown)
+                let range = paragraph.flatMap { paragraph in
+                    placing.flatMap { LampDictionaryStyles.shownRange(of: annotation, in: paragraph, shown: $0.shown) }
                 }
                 for passage in passages {
                     links.append(LampScriptureLink(

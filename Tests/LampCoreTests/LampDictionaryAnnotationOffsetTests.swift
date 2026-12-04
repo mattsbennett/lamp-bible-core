@@ -174,6 +174,8 @@ struct LampDictionaryAnnotationOffsetTests {
             String(String.UnicodeScalarView(scalars[($0 * 40)..<($0 * 40 + 4)]))
         }.sorted()
         #expect(sense.scriptureLinks.compactMap(\.text).sorted() == expected)
+        // Each placed in the text too, inside the time allowed.
+        #expect(sense.scriptureLinks.allSatisfy { $0.range != nil })
         #expect(elapsed < 0.5, "resolving 750 annotations took \(elapsed)s")
     }
 }

@@ -329,4 +329,50 @@ struct LampDictionarySenseTreeTests {
         #expect(links.map(\.range) == [0..<4, 12..<16, 11..<17])
         #expect(links.map(\.field) == [.definition, .definition, .usage])
     }
+
+    /// Found by Codex on the third round: a span over space its field trims
+    /// is placed by its visible words, not matched with the space at a
+    /// later occurrence or at none.
+    @Test func aSpanOverTrimmedSpaceIsPlacedByItsVisibleWords() throws {
+        let senses = LampLibrary.dictionarySenses(from: """
+        [{"id": "1",
+          "definition": {"text": " 7:21; 7:21 ", "annotations": [
+            {"type": "scripture", "start": 0, "end": 5, "text": " 7:21", "data": {"sv": 27007021}},
+            {"type": "scripture", "start": 7, "end": 12, "text": "7:21 ", "data": {"sv": 40007021}}]}}]
+        """)
+        let links = try #require(senses.first).scriptureLinks
+        #expect(links.map(\.startReference) == [27007021, 40007021])
+        #expect(links.map(\.range) == [0..<4, 6..<10])
+    }
+
+    /// Found by Codex on the third round: a list within a field's list is
+    /// shown joined as the outer one is, and its links are read and placed.
+    @Test func aListWithinAListIsReadAndPlaced() throws {
+        let senses = LampLibrary.dictionarySenses(from: """
+        [{"id": "1",
+          "definition": [[{"text": "a"}, {"text": "see Gn 1:1", "annotations": [
+            {"type": "scripture", "start": 4, "end": 10, "text": "Gn 1:1", "data": {"sv": 1001001}}]}],
+            {"text": "Ex 2:2", "annotations": [
+            {"type": "scripture", "start": 0, "end": 6, "text": "Ex 2:2", "data": {"sv": 2002002}}]}]}]
+        """)
+        let links = try #require(senses.first).scriptureLinks
+        #expect(links.map(\.startReference) == [1001001, 2002002])
+        // "a", a blank line, "see Gn 1:1", a blank line, "Ex 2:2".
+        #expect(links.map(\.range) == [7..<13, 15..<21])
+        #expect(links.map(\.field) == [.definition, .definition])
+    }
+
+    /// Found by Codex on the third round: annotations written beside a
+    /// sense's fields, not in one, are still read, with no field or place.
+    @Test func annotationsBesideASensesFieldsAreStillRead() throws {
+        let senses = LampLibrary.dictionarySenses(from: """
+        [{"id": "1", "definition": "see Gn 1:1", "annotations": [
+            {"type": "scripture", "start": 4, "end": 10, "data": {"sv": 1001001}}]}]
+        """)
+        let links = try #require(senses.first).scriptureLinks
+        #expect(links.map(\.startReference) == [1001001])
+        #expect(links.map(\.annotation) == [0])
+        #expect(links.map(\.field) == [nil])
+        #expect(links.map(\.range) == [nil])
+    }
 }
