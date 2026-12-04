@@ -37,7 +37,7 @@ Swift 6.4.3. The probe copy, its patches and logs are in
 
 - **Apple's `.zlib` is zlib at level 5, windowBits −15, memLevel 8, not the
   default level 6.** The probe used level 6 and matched only because, for
-  that one notes file, both levels give the same bytes. Checked on the Mac:
+  that one personal-notes file, both levels give the same bytes. Checked on the Mac:
   `Package.swift` (3,447 bytes) deflates identically to Apple at level 5 and
   differently at 6. Fable matched level 5 against Apple on 12 files, from
   928 bytes to 186 MB.
@@ -71,8 +71,8 @@ into the items below:
 - The file layer must keep Apple's public error (item 4).
 
 Corrected counts: the pins hold three distinct compressed digests (two
-notes exports, one writing export), and the iPhone repeats the
-published-notes one. Confirmed: level 5 matched Apple on all 536 Swift files
+personal-notes exports, one writing export), and the iPhone repeats
+the published personal-notes one. Confirmed: level 5 matched Apple on all 536 Swift files
 in `Sources` and `Tests`; the fail-open diagnosis; the install digest flow.
 
 ### The SQLite version stamp
@@ -292,28 +292,26 @@ folder provider off Apple until that's decided.
 
 ## Decision records
 
-Number each as it lands. 0113 is taken; the next free one was 0114 on
-2026-12-01.
+Under the bar in force since 2026-12-03 (record 0153: hard to reverse,
+surprising without context, a real trade-off), most items need none: the
+seams, the JSON helper, the inline-intent and picture readers, the Linux
+check and the pass-library checks are each visible in the code and cheap to
+change. Four meet it, each a paragraph, numbered from origin as it lands:
 
-- Core's headless targets build off Apple platforms, and its Apple-only
-  targets compile to nothing there
-- A published file is deflated at zlib level 5, by Apple's encoder or by a
-  zlib core carries
-- A published SQLite file carries a fixed version stamp (Proposed until the
-  owner decides)
-- A JSON Boolean is told from a number in one place
-- Off Apple, a file's attributes are unknown and no filesystem's identity is
-  trusted (amends 0007 and 0012)
-- The folder store is offered only where writers are coordinated, and dates
-  a read's copy itself
-- Core's text carries inline intent under Foundation's name where Foundation
-  has none
-- A picture's size and type are read by core where ImageIO is absent
-- Linux is checked on northtail and does not gate an Apple commit
-- A client's pass library is held, by checks core ships, to settling after
-  an unchanged install and to never swallowing an edit made during a pass
-- Off Apple, core links a SQLite it builds, under GRDB 7, forking GRDB's
-  manifest only if the build setup proves fragile (Proposed)
+- **A published file is deflated at zlib level 5, by Apple's encoder or by a
+  zlib core carries.** Published bytes depend on it, level 5 is not zlib's
+  default, and a system zlib was rejected because Android's and some
+  distributions' zlib can encode differently.
+- **A published SQLite file carries a fixed version stamp** (until the owner
+  decides, the record waits). It gives up the writer's provenance to keep
+  digests stable across SQLite versions.
+- **Off Apple, a file's attributes are unknown and no filesystem's identity
+  is trusted.** Sync then rereads and keeps files it could otherwise skip or
+  delete. It replaces the parts of records 0007 and 0012 that assume Darwin,
+  which are deleted with their citations moved, as 0153 asks.
+- **Off Apple, core links a SQLite it builds, under GRDB 7, forking GRDB only
+  if the build setup proves fragile.** A dependency choice both apps carry,
+  with the fork's upgrade cost weighed.
 
 ## Not verified
 
