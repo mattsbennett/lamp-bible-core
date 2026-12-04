@@ -1,0 +1,190 @@
+# Lamp
+
+Lamp is a Bible reading and study app for Mac and iPhone, with a shared core:
+translations and commentaries to read, the reader's own writing and notes, and
+agent chats that work with both. Everything a reader adds syncs through a
+folder on their own server.
+
+## Reading
+
+**Translation**:
+A Bible text in one language and edition, which the reader reads.
+_Avoid_: version, Bible (for one edition)
+
+**Companion**:
+A second **Translation** shown with the one being read, beside it or stacked
+under it.
+_Avoid_: parallel, secondary translation
+
+**Numbering**:
+How a **Translation** divides its books into chapters and verses; the
+Septuagint's Psalms, for one, are numbered apart from English Bibles.
+_Avoid_: versification (in anything a reader sees)
+_In code_: versification
+
+**Footnote**:
+A translator's note on a verse, marked in the text by a numeral.
+_Avoid_: note (alone), translator's note
+
+**Cross-reference**:
+A pointer from a verse to other passages, printed by the **Translation** and
+marked in the text by its own label, or † where it has none.
+_Avoid_: reference, link
+
+**Marker**:
+The numeral or label set into a verse's text that opens its **Footnote** or
+**Cross-reference**.
+_Avoid_: letter, sign
+
+**Poetry line**:
+One printed line of a poetic verse, with its indent; a verse can hold several.
+_Avoid_: stich, colon
+
+**Heading**:
+A title the **Translation** prints between verses; its kind says whether it is
+a section, division, superscription, acrostic letter, speaker or note.
+_Avoid_: title (alone), caption
+
+**Psalm title**:
+A psalm's superscription, kept as its verse 0 where the **Translation** numbers
+it as a verse.
+_Avoid_: superscription (for this case), heading
+
+## Commentary
+
+**Commentary**:
+A module of **Commentary notes** on the Bible's text, read beside the **Translation** in
+the **Study pane**.
+_Avoid_: study notes, notes
+
+**Commentary note**:
+One piece of a **Commentary**'s text on a verse or a range of verses, shown in
+the **Study pane** under its verse label. Always named in full, never "note"
+alone, which could as well be a **Personal note** or a **Footnote**.
+_Avoid_: note (alone), unit, entry, comment
+_In code_: unit (`LampCommentaryUnit`)
+
+**Front matter**:
+A **Commentary**'s introductory sections for a book — introduction, outline,
+key themes — read in the **Study pane** in place of the chapter's notes.
+_Avoid_: article, introduction (for the whole set)
+
+**Block**:
+A figure, table, picture or recording inside a **Commentary note**, a book
+section or **Front matter**, drawn as one piece in the text.
+_Avoid_: attachment, embed
+
+**Study pane**:
+The pane beside the reader holding the Commentary, Verse, Notes and Dictionary
+tools.
+_Avoid_: inspector, sidebar
+_In code_: study inspector
+
+**Away**:
+The **Study pane** showing a place other than the reader's own chapter — a
+**Commentary note**'s own chapter, or **Front matter** — with a way back.
+_Avoid_: detached, unlinked
+
+## Library
+
+**Library**:
+Everything installed on one device: the modules, and the reader's own writing,
+notes and decks.
+_Avoid_: collection, account
+
+**Module**:
+One installable piece of content — a **Translation**, a **Commentary**, a book,
+a lexicon — kept as one `.lamp` file.
+_Avoid_: package, resource
+
+**Bundled modules**:
+The **Modules** that ship inside the app, installed with no download.
+_Avoid_: built-ins, defaults
+_In code_: the bundled archive (`LampBundledModules`)
+
+**Media files**:
+The pictures and recordings a book or **Commentary** names, kept in folders of
+their own beside its **Module**; a shared `.lamp` may carry them inside.
+_Avoid_: assets, attachments, images (for both kinds)
+
+## Writing
+
+**Writing**:
+A piece the reader writes in Lamp — a devotional, an exhortation, a study,
+a prayer — kept in their **Library**.
+_Avoid_: devotional (in anything a reader sees; it is one category)
+_In code_: devotional
+
+**Category**:
+The kind of a **Writing**, from suggestions or typed by the writer; open, not a
+fixed list.
+_Avoid_: type, genre
+
+**Personal note**:
+A note the reader attaches to a verse, shown in the Notes tool.
+_Avoid_: note (alone), annotation
+_In code_: personal notes (`personal-notes`)
+
+## Sync
+
+**Server**:
+The folder on the reader's own server (a NAS share) that every device syncs
+through.
+_Avoid_: cloud, backend
+
+**Pass**:
+One run of sync on a device: read what changed, then send and fetch.
+_Avoid_: sync (for one run), cycle
+
+**Manifest**:
+The **Server**'s list of the files Lamp has sent; a device fetches only what it
+names, so a file put on the **Server** by hand is never fetched.
+_Avoid_: index, listing
+
+## Chat
+
+**Chat**:
+A conversation with an agent run by a **Provider**, in Lamp.
+_Avoid_: session, conversation (for the feature)
+
+**Reader chat**:
+A **Chat** about what is being read: it reads the **Library** but edits nothing
+in it, though it can start a new **Writing**.
+_Avoid_: study chat, reading assistant
+
+**Writing chat**:
+A **Chat** working in a **Writing**'s own folder, which can edit it.
+_Avoid_: devotional chat, editor chat
+
+**Provider**:
+The agent tool a **Chat** runs: Claude, Codex, OpenCode or Antigravity.
+_Avoid_: model, backend, engine
+
+**Turn**:
+One message the reader sends and the agent's reply to it, start to finish.
+_Avoid_: request, run
+
+**Steer**:
+Sending a waiting message into a **Turn** that is still running, without
+stopping it; only some **Providers** take one.
+_Avoid_: interrupt, inject
+
+**Stop and Send**:
+Stopping a running **Turn** and sending a waiting message as the next one.
+_Avoid_: interrupt and send, restart
+
+**Full access**:
+A **Writing chat** let run without asking for each tool, until it is turned
+off, the conversation changes or Lamp quits.
+_Avoid_: yolo, unrestricted, bypass
+
+## Decks
+
+**Deck**:
+A slide presentation made in Lamp, kept in the reader's **Library**.
+_Avoid_: presentation (for the file), slideshow
+_In code_: presentation (`LampPresentationDeck`)
+
+**Studio**:
+The editor where a **Deck**'s slides are made and changed.
+_Avoid_: designer, editor (alone)

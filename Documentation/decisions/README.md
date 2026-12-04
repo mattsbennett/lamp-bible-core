@@ -1,40 +1,37 @@
 # Decision records
 
-One file per decision that changes a shape, a rule, or what the code is allowed
-to trust. Numbered in the order they were taken, `NNNN-short-title.md`.
+A record says *that* a decision was made and *why*, where the code alone would
+not tell a reader. The code stays the source of truth for *what* Lamp does.
 
-A record is worth writing when a reader a year from now would otherwise ask "why
-is it done this way?" and the answer is not in the code. That includes decisions
-*not* to change something: a rejected shortcut, written down, stops being
-re-proposed every time someone notices the cost.
+Write one only when all three hold (from 2026-12-03; the bar and the format are
+in core's `.claude/skills/domain-modeling/ADR-FORMAT.md`):
 
-Each record says: the context, the decision, what follows from it, and what was
-rejected. Short — a page is plenty. The code says what it does; the record says
-why this and not that.
+1. **Hard to reverse** — changing your mind later costs something real.
+2. **Surprising without context** — a reader will wonder "why this way?"
+3. **A real trade-off** — there were genuine alternatives, and one was picked
+   for reasons.
 
-**Status** is one of:
+A record can be one paragraph: `# NNNN. Title`, then the context, the decision
+and the reason. Add **Considered options** or **Consequences** only when they
+earn their place.
 
-- `Proposed` — the decision is made in principle but not implemented, or it is
-  waiting on a measurement or an owner's call. Say which.
-- `Accepted` — in the code.
-- `Superseded by NNNN` — left in place, never edited away. A record is history;
-  it is not documentation of current behaviour, which is the one exception to
-  "docs describe current code only".
+**When the code moves on from a record**, write a new record for the new
+decision, name the old approach in its Considered options, and delete the old
+record — git keeps it. Delete, too, any record that fails the bar. Before
+deleting, point everything that cites it (code comments in core and both apps,
+plans, other records, this index) at the new one.
 
-When a `Proposed` record lands, change its status and name what landed it — an
-earlier commit, or the tests that hold it, since a commit cannot cite its own
-hash. When a decision turns out to be wrong, write the next record and
-supersede this one rather than rewriting it.
+**Numbering**: the next number on origin, checked again just before pushing;
+sessions write records at the same time.
 
-A record is also where a *wrong* answer belongs, not only the right one. Three
-of these carry the keys and conditions that were tried first and failed, and
-why: a reader deciding whether to revisit one needs to know what has already
-been ruled out by something other than taste. 0002's first two keys were
-useless and then unsound; 0007 trusted a filesystem it should not have; 0008
-removed a snapshot without noticing what had depended on it; 0009 is the
-answer, with three alternatives measured and rejected, and 0010 is the second
-thing that snapshot had been doing silently. 0008 also carries a measurement
-that measured the wrong thing, and what it cost to believe it.
+Records 0001–0152 were written under the earlier rule (a record for every
+change to a shape, a rule or what the code may trust, kept as history and
+superseded rather than deleted). They stay until each is replaced or found to
+fail the bar.
+
+The terms records use are defined in core's `GLOSSARY.md`.
+
+## Index
 
 Records 0001–0017 come out of the scalability pass of 2026-11-24, and 0018–0024 from the context-sync question it raised,
 (`../ScalabilityPlan.md`), which holds the measurements and the sequencing.
@@ -313,3 +310,4 @@ the plan is done on core, the Mac (0146) and the phone (0143, 0147).
 names the copy it moved) is that plan's follow-up: one mapping of a module's
 carried media for both apps, and a rollback that never takes another
 process's file for the one placed, closing what 0147 and 0149 left.
+0153 adopts this bar and the glossary (the domain-modeling skill).

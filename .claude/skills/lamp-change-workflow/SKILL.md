@@ -42,8 +42,8 @@ The brief is the whole input. It must carry:
 
 - the goal, and the **constraints that are not negotiable** — here usually:
   the Lean model in `Verification/` and the boundary prose in
-  `Verification/coverage.json` stay true, a decision record gets written,
-  docs describe current code only;
+  `Verification/coverage.json` stay true, a decision record gets written if
+  the change meets the `domain-modeling` bar, docs describe current code only;
 - what you have already **ruled out, with the evidence** — a measurement, a
   failing test, a reverted attempt;
 - the files worth reading, by path, rather than their contents;
@@ -199,15 +199,16 @@ update the plan document and the records, and resume.
 
 ## 6. Record it
 
-One decision record per decision, in core's `Documentation/decisions/`. Read
-that directory's `README.md` for the numbering, what qualifies, and the
-status transitions.
+Write a decision record only when the change meets the bar in the
+`domain-modeling` skill (core's `.claude/skills/domain-modeling/`): hard to
+reverse, surprising without context, and the result of a real trade-off. Most
+changes don't need one. Its `ADR-FORMAT.md` has the format, the numbering, and
+what to do when a decision changes (a new record, and the old one deleted). A
+rejected alternative belongs in the record when someone would otherwise
+propose it again.
 
-**Rejections and wrong answers belong in the record**, with what they broke
-and how they were caught. Revise a record still `Proposed`; supersede an
-`Accepted` one with a new record rather than rewriting it. The plan and the
-records are the one exception to "docs describe current code only" — a record
-is history.
+New terms the change settles go into core's `GLOSSARY.md` as they settle, by
+the same skill.
 
 ## House rules this workflow assumes
 
