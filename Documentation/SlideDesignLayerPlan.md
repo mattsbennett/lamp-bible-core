@@ -172,13 +172,21 @@ The records are numbered as each item lands, from 0096 onwards: check origin's
    the app's own import, now read the bundled translations; the commands
    read them under the agent access policy.
 
-**1b. Shrink the shared plan getters' Debug frames (`composedPlan`, `plan`,
-`place`, `layoutReading`) toward a 160 KB validator budget.** Their Debug
-frames are 100, 87, 61 and 22 KB, and `compositionIssues`' is 65 KB; on
-its own `composedPlan` reaches 226 KB, `plan` 128 KB and `layoutReading`
-246 KB. They are renderer code both apps share, so each change needs the
-iOS Release build in the loop. Lower the stack test's budget as they
-shrink (record 0100).
+**1b. The shared plan getters asked once and handed down** (done: core
+commits after 4cd89207; record 0145, amending 0100's budget). Planned as
+shrinking their Debug frames toward 160 KB; measured, the depth was
+nesting, `composedPlan` built up to nine times under one `validate`.
+- Each public getter is a wrapper over an internal variant handed what it
+  needs (`composedPlan(over:)`, `layoutReading(composed:)`,
+  `laidOutAttribution(plan:)`, `revealPlan(plan:composed:attribution:)`,
+  `playedClip(behind:beside:)`); the validator's driver asks each plan
+  once and hands it to its checks.
+- `validate` reaches 235,664 bytes in Debug, from 348,952 (331,368 at
+  0100); the stack test's budget is 288 KB, 1.25 times that.
+- A plan pin, written first, holds what seven getters answer over every
+  layout and form, laid out and arranged.
+- Splitting `plan` by layout and hoisting `place` weren't needed for half
+  the thread, and are left for a budget that needs them.
 
 5. **The wash, and its solve in the survey** (core: record 0111, amending
    0072 and 0078). Then re-count the golden deck's frames that still need
