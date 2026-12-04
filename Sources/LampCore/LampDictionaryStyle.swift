@@ -39,10 +39,17 @@ enum LampDictionaryStyles {
         (.usage, ["usage"]),
     ]
 
+    /// A sense's field under the first of its spellings it is written with,
+    /// a null passing to the next, as the compiler reads a top-level sense:
+    /// how both the text and its styles are read, at every depth.
+    static func field(_ keys: [String], in sense: [String: Any]) -> Any? {
+        keys.lazy.compactMap { sense[$0] }.first { !($0 is NSNull) }
+    }
+
     /// Every style a sense's fields carry, placed on the text the sense shows.
     static func styles(in sense: [String: Any]) -> [LampDictionaryStyle] {
         fieldKeys.flatMap { field, keys -> [LampDictionaryStyle] in
-            guard let value = keys.lazy.compactMap({ sense[$0] }).first(where: { !($0 is NSNull) }),
+            guard let value = Self.field(keys, in: sense),
                   let shown = LampModuleText.plainText(from: value) else { return [] }
             return styles(of: field, in: value, shown: shown)
         }
@@ -91,12 +98,14 @@ enum LampDictionaryStyles {
                   let kind = kind(of: annotation),
                   let start = (annotation["start"] as? NSNumber)?.intValue,
                   let end = (annotation["end"] as? NSNumber)?.intValue,
-                  start >= 0, end > start else { return nil }
+                  // Offsets past the text are no place in it, and one near
+                  // Int.max overflowed the placing below. Found by Codex.
+                  start >= 0, end > start, end <= rawScalars.count else { return nil }
             // The module's own words for the stretch, which a count in
             // another unit — graphemes, UTF-16 — would miss on pointed
             // Hebrew. Without them, the offsets are all there is to go on.
             let expected: [Unicode.Scalar] = (annotation["text"] as? String).map { Array($0.unicodeScalars) }
-                ?? (end <= rawScalars.count ? Array(rawScalars[start..<end]) : [])
+                ?? Array(rawScalars[start..<end])
             guard !expected.isEmpty else { return nil }
             let at = offset + start - trimmed
             if let range = match(expected, in: shown, near: at) {

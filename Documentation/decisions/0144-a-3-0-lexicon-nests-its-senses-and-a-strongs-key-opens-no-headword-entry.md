@@ -64,7 +64,16 @@ Strong's lookup.
   child's links its parent's. `LampDictionaryResult.outline` gives every
   sense at its depth in print order, for both apps to draw as indented rows,
   and `summary`, what a popover shows, reads top-level senses only. Core and
-  the phone's bundled dictionaries read senses through the one reader.
+  the phone's bundled dictionaries read senses through the one reader. Codex
+  found three faults in the first cut, each now held by a test: a child's
+  styles were read for the first time, and a style with offsets past its
+  text overflowed and trapped the lookup, as a top-level one always could
+  (offsets past the text are dropped now); a child's field written null hid
+  its other spelling, which the compiler drops for a top-level sense only
+  (the reader skips a null at every depth, for text and styles alike); and
+  the agent, reading top-level senses, lost a link printed under one, which
+  had been its parent's (the agent's sense now carries its `label` and the
+  `senses` under it).
 
 The rest of the decision lands with the plan's later items: search and the
 agent reading every level, and the 3.0 schema with its gate.

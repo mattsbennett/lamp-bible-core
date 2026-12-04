@@ -7709,21 +7709,22 @@ public actor LampLibrary {
             let childValues = object.removeValue(forKey: "senses") as? [Any] ?? []
             let children = depth + 1 < deepestDictionarySense
                 ? dictionarySenses(in: childValues, depth: depth + 1) : []
+            // The compiler drops a null for a top-level sense's other
+            // spelling but keeps a child as written. Found by Codex.
+            func field(_ keys: String...) -> Any? { LampDictionaryStyles.field(keys, in: object) }
             return LampDictionarySense(
                 id: LampModuleText.stringValue(object["id"]),
                 label: LampModuleText.stringValue(object["label"]),
-                partOfSpeech: LampModuleText.plainText(from: object["partOfSpeech"] ?? object["part_of_speech"]),
+                partOfSpeech: LampModuleText.plainText(from: field("partOfSpeech", "part_of_speech")),
                 gloss: LampModuleText.plainText(from: object["gloss"]),
-                shortDefinition: LampModuleText.plainText(from: object["shortDefinition"] ?? object["short_definition"]),
-                definition: LampModuleText.plainText(from: object["definition"] ?? object["def"]),
+                shortDefinition: LampModuleText.plainText(from: field("shortDefinition", "short_definition")),
+                definition: LampModuleText.plainText(from: field("definition", "def")),
                 derivation: LampModuleText.plainText(from: object["derivation"]),
                 usage: LampModuleText.plainText(from: object["usage"]),
                 scriptureLinks: Self.dictionaryScriptureLinks(from: object),
                 dictionaryLinks: Self.dictionaryEntryLinks(from: object),
                 styles: LampDictionaryStyles.styles(in: object),
-                septuagintHebrew: LampSeptuagintHebrew.list(
-                    from: object["septuagintHebrew"] ?? object["septuagint_hebrew"]
-                ),
+                septuagintHebrew: LampSeptuagintHebrew.list(from: field("septuagintHebrew", "septuagint_hebrew")),
                 children: children
             )
         }

@@ -250,6 +250,9 @@ public struct LampAgentCommentary: Codable, Equatable, Identifiable, Sendable {
 }
 
 public struct LampAgentDictionarySense: Codable, Equatable, Sendable {
+    /// The mark the lexicon prints for this sense ("1.", "a."), where it
+    /// prints one.
+    public let label: String?
     public let partOfSpeech: String?
     public let gloss: String?
     public let shortDefinition: String?
@@ -261,8 +264,12 @@ public struct LampAgentDictionarySense: Codable, Equatable, Sendable {
     /// word, each with its Strong's number where one fits. Absent, rather
     /// than empty, for the lexicons that carry no such note.
     public let septuagintHebrew: [LampAgentSeptuagintHebrew]?
+    /// The senses printed under this one, each with its own text and links
+    /// (record 0144). Absent, rather than empty, for a sense with none.
+    public let senses: [LampAgentDictionarySense]?
 
     public init(_ sense: LampDictionarySense) {
+        label = sense.label
         partOfSpeech = sense.partOfSpeech
         gloss = sense.gloss
         shortDefinition = sense.shortDefinition
@@ -272,6 +279,7 @@ public struct LampAgentDictionarySense: Codable, Equatable, Sendable {
         relatedEntries = sense.dictionaryLinks.map(\.key)
         let hebrew = sense.septuagintHebrew.map(LampAgentSeptuagintHebrew.init)
         septuagintHebrew = hebrew.isEmpty ? nil : hebrew
+        senses = sense.children.isEmpty ? nil : sense.children.map(LampAgentDictionarySense.init)
     }
 }
 
