@@ -26,12 +26,16 @@ public enum LampPublishedSQLite {
     }
 
     /// `database` with its writer version set to `writerVersion`. Bytes
-    /// that are not a SQLite file are returned as they are.
+    /// that are not a SQLite file are returned as they are, and so is a
+    /// file that already says `writerVersion`, without a copy: on macOS 27
+    /// and iOS 27 that is every file, and a copy would be database-sized.
     public static func stamped(_ database: Data) -> Data {
         guard database.count >= field.upperBound, database.prefix(header.count) == header else { return database }
+        let start = database.startIndex
+        let range = (start + field.lowerBound)..<(start + field.upperBound)
+        guard database[range] != writerVersionBytes else { return database }
         var stamped = database
-        let start = stamped.startIndex
-        stamped.replaceSubrange((start + field.lowerBound)..<(start + field.upperBound), with: writerVersionBytes)
+        stamped.replaceSubrange(range, with: writerVersionBytes)
         return stamped
     }
 

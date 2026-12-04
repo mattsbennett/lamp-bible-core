@@ -22,6 +22,15 @@ struct LampPublishedSQLiteTests {
         #expect(LampPublishedSQLite.stamped(stamped) == stamped)
     }
 
+    /// A file that already says the published version is handed back as
+    /// it is, not copied: on macOS 27 and iOS 27 that is every export.
+    @Test func leavesAFileAlreadyStampedUncopied() throws {
+        let ours = try database(writtenBy: LampPublishedSQLite.writerVersion)
+        let stamped = LampPublishedSQLite.stamped(ours)
+        #expect(stamped == ours)
+        #expect(stamped.withUnsafeBytes { $0.baseAddress } == ours.withUnsafeBytes { $0.baseAddress })
+    }
+
     /// The same content from two SQLite versions packs to the same bytes.
     @Test func packsTheSameContentToTheSameBytesWhicheverSQLiteWroteIt() throws {
         let ours = try database(writtenBy: LampPublishedSQLite.writerVersion)
