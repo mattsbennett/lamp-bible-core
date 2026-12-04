@@ -49,7 +49,7 @@ extension LampModuleCompiler {
                 let metadata = dictionaryMetadata(for: entry)
                 let searchText = Self.searchParts(of: senses)
                     .filter { !$0.isEmpty }
-                    .joined(separator: " ")
+                    .joined(separator: Self.searchTextBoundary)
 
                 try db.execute(
                     sql: """
@@ -114,6 +114,11 @@ extension LampModuleCompiler {
         try db.execute(sql: "CREATE INDEX idx_dict_key ON dictionary_entries(key)")
         try db.execute(sql: "CREATE INDEX idx_dict_lemma ON dictionary_entries(lemma)")
     }
+
+    /// Between two texts in an entry's search text: not white space, so a
+    /// quoted phrase is found within one text and not across two, as when
+    /// one sense ends "scarlet" and the next begins "thread". Found by Codex.
+    public static let searchTextBoundary = " • "
 
     /// The words a search finds an entry by: each sense's text, then the
     /// senses printed under it, in print order (record 0144).

@@ -3594,15 +3594,15 @@ public actor LampLibrary {
                     try self.dictionaryEntries(keys: [key], moduleIDs: dictionaryIDs).filter { entry in
                         !hasTextQuery || parsedQuery.matches([
                             entry.key, entry.lemma, entry.transliteration,
-                            entry.everySense.map { [$0.gloss, $0.definition].compactMap { $0 }.joined(separator: " ") }
-                                .joined(separator: " "),
+                            entry.everySense.flatMap { [$0.gloss, $0.shortDefinition, $0.definition].compactMap { $0 } }
+                                .joined(separator: LampModuleCompiler.searchTextBoundary),
                         ].compactMap { $0 }.joined(separator: " "))
                     }
                 } ?? self.searchDictionaries(query: request.query, moduleIDs: dictionaryIDs, limit: limit)
                 return matches.map { match in
                     // Every level of the outline, as the entry's search text holds it.
                     let definition = match.everySense
-                        .map { [$0.partOfSpeech, $0.gloss, $0.definition].compactMap { $0 }.joined(separator: ": ") }
+                        .map { [$0.partOfSpeech, $0.gloss, $0.definition ?? $0.shortDefinition].compactMap { $0 }.joined(separator: ": ") }
                         .joined(separator: " • ")
                     return LampModuleSearchResult(
                         id: "dictionary:\(match.moduleID):\(match.entryID)",

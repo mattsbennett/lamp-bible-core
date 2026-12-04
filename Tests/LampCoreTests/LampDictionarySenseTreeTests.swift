@@ -152,6 +152,30 @@ struct LampDictionarySenseTreeTests {
         #expect(filtered.map(\.entryKey) == ["G25"])
     }
 
+    /// A quoted phrase is found within one sense's text, not across two:
+    /// "scarlet" ending one sense and "thread" starting the next are not the
+    /// phrase, though both words still find the entry. Found by Codex, as is
+    /// a sense whose only text is its short definition.
+    @Test func aPhraseIsFoundWithinASenseAndAShortDefinitionIsRead() async throws {
+        let (library, root) = try await install(entry: """
+        {"key": "G26", "lemma": "cord", "senses": [
+          {"id": "1", "definition": "dyed scarlet", "senses": [
+            {"id": "1.a", "definition": "thread of flax"},
+            {"id": "1.b", "shortDefinition": "twine"}]}
+        ]}
+        """)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        #expect(try await library.searchDictionaries(query: "\"scarlet thread\"").isEmpty)
+        #expect(try await library.searchDictionaries(query: "scarlet thread").map(\.key) == ["G26"])
+        #expect(try await library.searchModules(query: "\"scarlet thread\"", kinds: [.dictionary], strongsKey: "G26").isEmpty)
+        #expect(try await library.searchModules(query: "\"thread of\"", kinds: [.dictionary], strongsKey: "G26").map(\.entryKey) == ["G26"])
+
+        let twine = try await library.searchModules(query: "twine", kinds: [.dictionary], strongsKey: "G26")
+        #expect(twine.map(\.entryKey) == ["G26"])
+        #expect(twine.first?.snippet.contains("twine") == true)
+    }
+
     @Test func theSeptuagintsHebrewIsReadUnderASenseToo() {
         let child = LampDictionarySense(septuagintHebrew: [LampSeptuagintHebrew(text: "רנן", strongs: "H7442")])
         let senses = [

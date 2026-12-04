@@ -82,7 +82,12 @@ Strong's lookup.
   gathered from every level; and the agent's sense carries its `label` and
   the `senses` under it. The compiler makes a child sense as it makes a
   top-level one, its other spellings folded and its nulls dropped, so
-  search finds one spelling at every depth.
+  search finds one spelling at every depth. The texts in an entry's search
+  text, and in the Strong's filter's, are parted by " • " rather than a
+  space, so a quoted phrase is found within one text and not across two (a
+  sense ending "scarlet" and the next beginning "thread"), and the filter
+  and snippet read a sense's short definition, which may be its only text.
+  Both found by Codex on the second round, which closed the loop.
 
 The rest of the decision lands with the plan's last items: the 3.0 schema
 with its gate, and the record accepted.
