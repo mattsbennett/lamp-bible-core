@@ -39,9 +39,9 @@ Follow-ups:
 - Untested, needing a second volume or a full disk: `Modules`, `Databases`
   or a media folder on another volume than the library's root, the 6 GiB
   cap on a real module, and the free-space refusal.
-- The microseconds between a picture's placement and the record of its
-  identity, and an export's read of a file by a path whose parent could be
-  swapped for a link meanwhile (0149).
+- An export's read of a file by a path whose parent could be swapped for a
+  link meanwhile (0149). The window between a picture's placement and the
+  record of its identity is closed (0152).
 
 ---
 
