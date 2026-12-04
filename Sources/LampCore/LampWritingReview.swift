@@ -477,6 +477,20 @@ public struct LampWritingReview: Codable, Equatable, Sendable {
     /// many UTF-16 units each look at `text` covers, so a test can hold the
     /// work to the text's length by count, not by a clock.
     static func passages(_ ranges: [NSRange], in text: NSString, reading: (Int) -> Void = { _ in }) -> [NSRange] {
+        // Every look at the text goes through one of these, which count the
+        // range they are handed, so what is counted is what is read.
+        func read(_ range: NSRange) -> String {
+            reading(range.length)
+            return text.substring(with: range)
+        }
+        func blankLines(in range: NSRange) -> [NSRange] {
+            reading(range.length)
+            return blankLine.matches(in: text as String, range: range).map(\.range)
+        }
+        func hasBlankLine(in range: NSRange) -> Bool {
+            reading(range.length)
+            return blankLine.firstMatch(in: text as String, range: range) != nil
+        }
         var parted: [NSRange] = []
         for range in ranges.sorted(by: { ($0.location, $0.length) < ($1.location, $1.length) }) {
             guard range.length > 0 else {
@@ -484,12 +498,10 @@ public struct LampWritingReview: Codable, Equatable, Sendable {
                 continue
             }
             var start = range.location
-            reading(range.length)
-            let breaks = blankLine.matches(in: text as String, range: range).map(\.range)
+            let breaks = blankLines(in: range)
             for gap in breaks + [NSRange(location: NSMaxRange(range), length: 0)] {
                 let piece = NSRange(location: start, length: gap.location - start)
-                reading(max(0, piece.length))
-                if piece.length > 0, text.substring(with: piece).contains(where: { !$0.isWhitespace }) {
+                if piece.length > 0, read(piece).contains(where: { !$0.isWhitespace }) {
                     parted.append(piece)
                 }
                 start = NSMaxRange(gap)
@@ -500,8 +512,7 @@ public struct LampWritingReview: Codable, Equatable, Sendable {
             if let last = joined.last {
                 let gapStart = NSMaxRange(last)
                 let gap = range.location > gapStart
-                    ? text.substring(with: NSRange(location: gapStart, length: range.location - gapStart)) : ""
-                reading(max(0, range.location - gapStart))
+                    ? read(NSRange(location: gapStart, length: range.location - gapStart)) : ""
                 let end = max(gapStart, NSMaxRange(range))
                 let span = NSRange(location: last.location, length: end - last.location)
                 // The whole of what joining would make, not only the gap:
@@ -515,8 +526,7 @@ public struct LampWritingReview: Codable, Equatable, Sendable {
                 while from > last.location, Self.spaceOrLineEnd(text.character(at: from - 1)) { from -= 1 }
                 reading(gapStart - from)
                 if !gap.contains(where: { $0.isLetter || $0.isNumber }) {
-                    reading(end - from)
-                    if blankLine.firstMatch(in: text as String, range: NSRange(location: from, length: end - from)) == nil {
+                    if !hasBlankLine(in: NSRange(location: from, length: end - from)) {
                         joined[joined.count - 1] = span
                         continue
                     }

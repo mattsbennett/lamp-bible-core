@@ -22,13 +22,17 @@ held timers) or counts the work instead of timing it.
 
 **Flake triage.** A test that fails in a full run is run alone five times
 before it is treated as caused by the change, and the result is noted in
-the commit or the report.
+the commit or the report. Passing alone doesn't clear the change: a race it
+brought may show only in a full run, so the base is run the same way
+before the failure is called a flake (Codex, round 1).
 
 What each one was, and what was done (none was dropped):
 
 - Core `aLongChangedListIsFoundInTimeThatGrowsWithIt` compared two elapsed
   times, so a full run's load could fail it. `LampWritingReview.passages`
-  now tells a caller how many UTF-16 units each look reads, and the test,
+  now counts the UTF-16 units of every range it hands a search or a read
+  (Codex, round 1: a count kept beside the search missed the old one put
+  back), and the test,
   renamed `aLongChangedListIsFoundReadingItAFewTimesOver`, holds that to
   four times the text. With the quadratic search back, 1,000 items read
   12.8M units of a 12,890-unit text.

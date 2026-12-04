@@ -300,6 +300,7 @@ the bundle and the compiler streamed, measured before and after; and a
 table of a module's own files, imported where sync would put them and never
 over anything, and exported from the Mac and `lamp-module embed-media`,
 amending 0029 and 0095.
+
 0150 (a flaky test is made deterministic or dropped) is process win 2 of
 the owner's process-wins plan: six tests that failed only in full runs made
 deterministic, one of them a real race in Studio's still write, and the
