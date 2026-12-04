@@ -320,10 +320,13 @@ public actor LampLibrary {
         if let strippedDatabaseURL = prepared.strippedDatabaseURL {
             let strippedModuleURL = staging.appendingPathComponent("stripped.lamp")
             try LampZlib.compress(fileAt: strippedDatabaseURL, to: strippedModuleURL)
+            // `prepare` has just run `quick_check` on this same file. Found
+            // by Codex.
             installed = try Self.inspectDatabase(
                 at: strippedDatabaseURL,
                 fallbackID: sourceURL.deletingPathExtension().lastPathComponent,
-                compressedByteCount: try Self.byteCount(of: strippedModuleURL, fileManager)
+                compressedByteCount: try Self.byteCount(of: strippedModuleURL, fileManager),
+                verifyIntegrity: false
             )
             guard installed.id == module.id, installed.kind == module.kind else {
                 throw LampLibraryError.invalidModuleMedia("the module reads differently without its media")

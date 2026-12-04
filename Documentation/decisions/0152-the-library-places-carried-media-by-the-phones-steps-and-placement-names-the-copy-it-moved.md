@@ -48,9 +48,27 @@ The library now also asks for space for a kind whose table is dropped
 unplaced, the rest of the module twice over, as `prepare` asks. It did not
 before, and wrote that much anyway.
 
+`prepare` runs `quick_check` on the stripped module, so the library's own
+inspection of it, which it still needs for the module it stores, no longer
+runs another. Found by Codex.
+
 ## Left
 
 - The window between `isStillHere` and the removal stays, as it was.
+- **An SMB share without server file IDs.** There the client computes an
+  inode from the name, so a rename gives the placed file a new one, and the
+  identity read before the move no longer matches it. An install there that
+  fails after placing its pictures and before its database goes in leaves
+  those pictures behind, where it used to remove them. Left: it needs both
+  such a share and a failure at that step, and the failure is the safe one,
+  the module's own pictures kept, never another process's file removed. The
+  library's old rule, the identity read after the move, worked there only by
+  taking a file put in the place in the instant after for its own. Found by
+  Codex.
+- `prepare`'s folder of its own inside the install's adds 37 bytes to the
+  scratch paths, so a library whose root is within 37 bytes of the system's
+  1024 refuses an install it once took. Its media paths would rarely fit
+  there either. Found by Codex.
 - The re-read of the identity after a copy to another volume is not tested:
   a test volume's move keeps the inode, so the copy is never a file of its
   own there. The test holds the identity to the copy moved rather than what
