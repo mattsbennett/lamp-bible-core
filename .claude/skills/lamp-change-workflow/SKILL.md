@@ -89,6 +89,11 @@ One item at a time, each landing green. Per item:
   Release benchmark in core is a different thing from a universal app build.
 - A new test must **bite**: break the fix, watch the test fail, restore. A
   test that passes either way reads as cover and is worse than none.
+- **A test that fails in a full run is run alone five times** before anyone
+  treats it as caused by the change, and the result goes in the commit
+  message or the report. Failing alone, it is the change's. Passing alone,
+  it is a flake, and a flake is made deterministic or dropped (record 0150),
+  never re-run until green.
 - **Measure again after**, on this Mac as before. This is where a performance change's real defects
   appear, and where a benchmark that measures the wrong thing gets caught.
 

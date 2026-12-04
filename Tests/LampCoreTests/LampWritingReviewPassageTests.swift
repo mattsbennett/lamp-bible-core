@@ -210,10 +210,12 @@ struct LampWritingReviewPassageCostTests {
         #expect(joins > 2000, "joins: \(joins)")
     }
 
-    /// A long list whose every item was changed is one passage, found in
-    /// time that grows with the list: searched whole at every join it grew
-    /// with the square of the list (2,500 items, 1.1 s).
-    @Test func aLongChangedListIsFoundInTimeThatGrowsWithIt() {
+    /// A long list whose every item was changed is one passage, found by
+    /// reading the text a bounded number of times over: searched whole at
+    /// every join, the reading grew with the square of the list (2,500
+    /// items, 1.1 s). Counted, not timed: a clock read in a full run
+    /// measured the run's load as well (it failed once so, 2026-12-03).
+    @Test func aLongChangedListIsFoundReadingItAFewTimesOver() {
         func list(_ items: Int) -> (NSString, [NSRange]) {
             var text = ""
             var ranges: [NSRange] = []
@@ -225,23 +227,15 @@ struct LampWritingReviewPassageCostTests {
             }
             return (text as NSString, ranges)
         }
-        func seconds(_ list: (NSString, [NSRange])) -> Double {
-            let start = DispatchTime.now().uptimeNanoseconds
-            let found = LampWritingReview.passages(list.1, in: list.0)
-            let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9
+        for items in [1_000, 8_000] {
+            let (text, ranges) = list(items)
+            var read = 0
+            let found = LampWritingReview.passages(ranges, in: text, reading: { read += $0 })
             #expect(found.count == 1)
-            return elapsed
+            // Each item is read as a range, as a piece of it, and with the
+            // gap before it where it joins: under three times the text, held
+            // to four, where searched whole it would be hundreds of times.
+            #expect(read <= 4 * text.length, "\(items) items: \(read) units read of \(text.length)")
         }
-        // Taken in turn, so load that comes and goes falls on both sizes,
-        // and the fastest of each kept.
-        let (shorter, longer) = (list(1000), list(8000))
-        var (small, large) = (Double.infinity, Double.infinity)
-        for _ in 0..<5 {
-            small = min(small, seconds(shorter))
-            large = min(large, seconds(longer))
-        }
-        // Eight times the list: about eight times the work, where the
-        // square would be sixty-four.
-        #expect(large / small < 20, "1,000 items \(small) s, 8,000 items \(large) s")
     }
 }
