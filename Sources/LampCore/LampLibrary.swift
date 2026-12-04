@@ -7733,18 +7733,18 @@ public actor LampLibrary {
             for annotationValue in annotations {
                 guard let annotation = annotationValue as? [String: Any] else { continue }
                 let annotationData = annotation["data"] as? [String: Any]
-                // `lexiconId` is how the lexicon schema names another entry
-                // of the same lexicon, which no link opened; read last, so an
+                // The first key the annotation gives that is one, past a
+                // blank or a null. `lexiconId`, how the lexicon schema names
+                // another entry of the same lexicon, is read last, so an
                 // annotation's other key is still the one it opens. Found by
                 // Codex.
-                guard let key = LampModuleText.stringValue(
-                    annotationData?["strongs"]
-                        ?? annotationData?["key"]
-                        ?? annotation["strongs"]
-                        ?? annotation["key"]
-                        ?? annotationData?["lexiconId"]
-                )?.trimmingCharacters(in: .whitespacesAndNewlines),
-                      !key.isEmpty else { continue }
+                let candidates: [Any?] = [
+                    annotationData?["strongs"], annotationData?["key"],
+                    annotation["strongs"], annotation["key"], annotationData?["lexiconId"],
+                ]
+                guard let key = candidates.lazy
+                    .compactMap({ LampModuleText.stringValue($0)?.trimmingCharacters(in: .whitespacesAndNewlines) })
+                    .first(where: { !$0.isEmpty }) else { continue }
                 var text = LampModuleText.stringValue(annotation["text"])
                 if text == nil,
                    let parentText,

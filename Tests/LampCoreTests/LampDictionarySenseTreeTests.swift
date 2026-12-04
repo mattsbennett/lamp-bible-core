@@ -224,6 +224,7 @@ struct LampDictionarySenseTreeTests {
           {"id": "1", "definition": {"text": "see G26 and K1; 7:21, 28", "annotations": [
             {"type": "strongs", "start": 4, "end": 7, "text": "G26", "strongs": "G26", "data": {"lexiconId": "BDB9"}},
             {"type": "lexicon-ref", "start": 12, "end": 14, "text": "K1", "key": "K1", "data": {"lexiconId": ""}},
+            {"type": "lexicon-ref", "start": 4, "end": 7, "text": "G26", "data": {"strongs": " ", "lexiconId": "BDB7"}},
             {"type": "scripture", "start": 16, "end": 24, "text": "7:21, 28", "data": {"refs": [
               {"sv": 1007021}, {"sv": 1007028}, {"sv": 1007021}]}}]}}
         ]}
@@ -231,7 +232,8 @@ struct LampDictionarySenseTreeTests {
         defer { try? FileManager.default.removeItem(at: root) }
 
         let sense = try #require(try await library.dictionaryEntries(keys: ["BDB6"]).first?.senses.first)
-        #expect(sense.dictionaryLinks.map(\.key) == ["G26", "K1"])
+        // A blank key gives way to the next one given. Found by Codex.
+        #expect(sense.dictionaryLinks.map(\.key) == ["G26", "K1", "BDB7"])
         #expect(sense.scriptureLinks.map(\.startReference) == [1007021, 1007028])
         #expect(sense.scriptureLinks.map(\.text) == ["7:21, 28", "7:21, 28"])
     }

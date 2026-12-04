@@ -3,7 +3,7 @@ import GRDB
 import Testing
 @testable import LampModuleKit
 
-/// The lexicon schema's 3.0 branch (record 0144): read whole by the strict
+/// The lexicon schema's 3.0 branch: read whole by the strict
 /// evaluator and held equal to the inspector's copy; a 3.0 lexicon read
 /// whole or refused, and any later version refused; what the schema cannot
 /// say told by the inspector; and a 2.x lexicon read as it was.
@@ -260,5 +260,33 @@ struct LexiconSchemaTests {
             ["type": "emphasis", "start": 0, "end": 3, "text": "see", "data": ["style": "underline"]],
         ]]]])
         #expect(!Self.errors(try Self.inspect(root)).isEmpty)
+    }
+
+    /// Found by Codex on the third round. A passage a 3.0 `scripture`
+    /// annotation names must be one; one naming none, and a link to an entry
+    /// this lexicon lacks, are dead links, warned of as a commentary's are.
+    @Test func a3_0LinksTargetsAreCheckedAndADeadLinkIsWarnedOf() throws {
+        func with(_ type: String, _ data: [String: Any]?) -> ModuleInspection? {
+            var annotation: [String: Any] = ["type": type, "start": 0, "end": 3, "text": "EX1"]
+            annotation["data"] = data
+            var root = Self.lexicon(key: "EX1", senses: [["id": "1", "definition": ["text": "EX1 again", "annotations": [annotation]]]])
+            var entries = root["entries"] as! [[String: Any]]
+            entries.append(["key": "EX2", "senses": [["id": "1", "gloss": "g"]]])
+            root["entries"] = entries
+            return try? Self.inspect(root)
+        }
+        func warnings(_ inspection: ModuleInspection?) -> [String] {
+            inspection?.issues.filter { $0.severity == .warning }.map(\.path) ?? ["none"]
+        }
+        let at = "/entries/0/senses/0/definition/annotations/0"
+        #expect(Self.errors(with("scripture", ["sv": 0])!) == ["\(at)/data/sv"])
+        #expect(Self.errors(with("scripture", ["refs": [["sv": 1001001], ["sv": 1001003, "ev": 1001002]]])!) == ["\(at)/data/refs/1/ev"])
+        #expect(warnings(with("scripture", nil)) == [at])
+        #expect(warnings(with("scripture", ["refs": [Any]()])) == [at])
+        #expect(warnings(with("scripture", ["sv": 1001001])).isEmpty)
+
+        #expect(warnings(with("lexicon-ref", ["lexiconId": "EX3"])) == ["\(at)/data/lexiconId"])
+        #expect(warnings(with("lexicon-ref", ["lexiconId": "ex2"])).isEmpty)
+        #expect(warnings(with("strongs", ["strongs": "G26", "lexiconId": "EX3"])).isEmpty)
     }
 }

@@ -61,9 +61,9 @@ public struct ModuleJSONInspector: Sendable {
         return (try? evaluator.audit(schema)) == nil ? nil : evaluator
     }()
 
-    /// The lexicon version read whole, against its closed schema (record
-    /// 0144). Any other version 3 or above is refused; anything below is
-    /// read as it always was.
+    /// The lexicon version read whole, against its closed schema. Any other
+    /// version 3 or above is refused, so what it adds is never lost;
+    /// anything below is read as it always was.
     static let lexiconVersion3 = "3.0"
 
     /// Whether a lexicon's version is one past what this build reads: a
@@ -151,7 +151,7 @@ public struct ModuleJSONInspector: Sendable {
             requireStrings(meta, keys: ["schemaVersion", "id", "type", "name"], issues: &issues)
             requireArray(root, key: "entries", issues: &issues)
             // Refused, not read as 3.0: what a later version adds would be
-            // lost, as a commentary's is (record 0144).
+            // lost, as a commentary's is.
             if let version = string(meta["schemaVersion"]), Self.isLexiconVersionPastThisBuild(version) {
                 issues.append(.init(
                     severity: .error,
@@ -1369,7 +1369,7 @@ public struct ModuleJSONInspector: Sendable {
     /// A lexicon: a 3.0 one held to its closed schema first and then to what
     /// a schema cannot say, its key faults errors; one before 3.0 read as it
     /// always was, its key faults warnings, and told that a nested sense it
-    /// carries is 3.0's (record 0144).
+    /// carries is 3.0's.
     private func validateLexicon(root: [String: Any], issues: inout [ModuleValidationIssue]) {
         let version = object(root["meta"]).flatMap { string($0["schemaVersion"]) }
         guard version == Self.lexiconVersion3 else {
@@ -1413,6 +1413,9 @@ public struct ModuleJSONInspector: Sendable {
     /// some text or a sense under it, and each annotation's `text` the slice
     /// its offsets mark, counted in code points.
     private func validateLexiconOutline(root: [String: Any], issues: inout [ModuleValidationIssue]) {
+        // The lexicon's keys as a lookup matches them, folding ASCII case,
+        // for the entries its links name.
+        let keys = Set((array(root["entries"]) ?? []).compactMap { object($0).flatMap { string($0["key"]) } }.map(Self.foldedKey))
         for (index, value) in (array(root["entries"]) ?? []).enumerated() {
             guard let entry = object(value), let senses = array(entry["senses"]) else { continue }
             // Byte for byte, as an id is stored (`LampExactID`): a composed
@@ -1453,7 +1456,7 @@ public struct ModuleJSONInspector: Sendable {
                         ))
                     }
                     for field in ["shortDefinition", "definition", "derivation"] {
-                        validateAnnotationSlices(sense[field], at: "\(sensePath)/\(field)", issues: &issues)
+                        validateAnnotations(sense[field], at: "\(sensePath)/\(field)", keys: keys, issues: &issues)
                     }
                     read(children, at: "\(sensePath)/senses", level: level + 1)
                 }
@@ -1462,10 +1465,21 @@ public struct ModuleJSONInspector: Sendable {
         }
     }
 
+    /// A key as SQLite's NOCASE matches it: ASCII letters folded, bytes
+    /// compared.
+    static func foldedKey(_ key: String) -> [UInt8] {
+        Array(String(key.prefix { $0 != "\0" }).utf8).map { (0x41...0x5A).contains($0) ? $0 + 32 : $0 }
+    }
+
     /// Each annotation's offsets within its text, counted in code points, and
-    /// its `text` the slice they mark, scalar for scalar: a reader places it
-    /// by either, so the two must agree (record 0144).
-    private func validateAnnotationSlices(_ value: Any?, at path: String, issues: inout [ModuleValidationIssue]) {
+    /// its `text` the slice they mark, scalar for scalar, since a reader
+    /// places it by either. A passage a `scripture` annotation names must
+    /// be one, as a 3.0 commentary's must; a link that opens nothing, a
+    /// passage or an entry of this lexicon it names that is not there, is
+    /// warned of, as a commentary's dead link is. Found by Codex.
+    private func validateAnnotations(
+        _ value: Any?, at path: String, keys: Set<[UInt8]>, issues: inout [ModuleValidationIssue]
+    ) {
         guard let text = object(value), let raw = string(text["text"]),
               let annotations = array(text["annotations"]) else { return }
         let scalars = Array(raw.unicodeScalars)
@@ -1491,6 +1505,38 @@ public struct ModuleJSONInspector: Sendable {
                     path: "\(annotationPath)/text",
                     message: "Annotation text ‘\(given)’ is not the stretch its offsets mark, ‘\(String(String.UnicodeScalarView(slice)))’; offsets count code points."
                 ))
+            }
+            let data = object(annotation["data"])
+            switch string(annotation["type"]) {
+            case "scripture":
+                let list = array(data?["refs"]) ?? []
+                if data?["sv"] != nil {
+                    validateCrossReferenceTarget(data!, path: "\(annotationPath)/data", issues: &issues)
+                }
+                for (referenceIndex, reference) in list.enumerated() {
+                    validateCrossReferenceTarget(reference, path: "\(annotationPath)/data/refs/\(referenceIndex)", issues: &issues)
+                }
+                if data?["sv"] == nil, list.isEmpty {
+                    issues.append(.init(
+                        severity: .warning,
+                        path: annotationPath,
+                        message: "This scripture annotation names no passage (data.sv, or a list in data.refs), so it opens nothing."
+                    ))
+                }
+            default:
+                // An entry of this lexicon named by `lexiconId`, where no
+                // other key is given, as the reader takes it.
+                let otherKey = [data?["strongs"], data?["key"]].contains {
+                    !(string($0)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                }
+                if !otherKey, let named = string(data?["lexiconId"])?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !named.isEmpty, !keys.contains(Self.foldedKey(named)) {
+                    issues.append(.init(
+                        severity: .warning,
+                        path: "\(annotationPath)/data/lexiconId",
+                        message: "No entry of this lexicon is keyed ‘\(named)’, so this link opens nothing here."
+                    ))
+                }
             }
         }
     }
@@ -1524,7 +1570,7 @@ public struct ModuleJSONInspector: Sendable {
             // letters only and comparing bytes, so two keys equal so are one
             // key to a reader. Bytes, not Swift's equality, which takes a
             // composed and a decomposed accent for one (Codex).
-            let folded = Array(storedKey.utf8).map { (0x41...0x5A).contains($0) ? $0 + 32 : $0 }
+            let folded = Self.foldedKey(storedKey)
             if let firstIndex = firstIndexByFoldedKey[folded] {
                 issues.append(.init(
                     severity: faultSeverity,
@@ -1535,8 +1581,9 @@ public struct ModuleJSONInspector: Sendable {
             } else {
                 firstIndexByFoldedKey[folded] = index
             }
-            // A Strong's key never opens a headword dictionary's entry
-            // (record 0144), so an entry keyed like one is never found by it.
+            // A Strong's key never opens a headword dictionary's entry (a
+            // Bible dictionary's article is not a Strong's number's), so an
+            // entry keyed like one is never found by it.
             if headword, LampStrongsKeyShape.typedKey(storedKey) != nil {
                 issues.append(.init(
                     severity: faultSeverity,
