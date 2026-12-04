@@ -284,3 +284,5 @@ layer plan's item 1b, amending 0100's budget: each public plan getter is a
 wrapper over an internal variant handed what it needs, and the validator
 asks each plan once, so `validate` reaches 234,288 bytes of stack in Debug
 rather than 348,952, held to 286 KB.
+0146 (the Mac says what became of a module's media files, and publishes it
+stripped) is the Mac's M1 of the media-carrying lamp plan, on core's C4a.
