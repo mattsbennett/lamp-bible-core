@@ -270,6 +270,26 @@ struct LampModuleMediaImportTests {
         }
     }
 
+    /// A path that fits a `.lamp` but not this library's folder is not
+    /// placed, and the rest still goes in. Found by Codex.
+    @Test func aPathTooLongForThisLibraryIsNotPlacedAndTheRestGoesIn() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let folder = String(repeating: "a", count: 190)
+        let long = Array(repeating: folder, count: 5).joined(separator: "/") + "/one.png"
+        #expect(long.utf8.count <= LampModuleMedia.longestPath)
+        let book = Self.book.replacingOccurrences(of: #""filename":"figures/one.png""#, with: #""filename":"\#(long)""#)
+        let plain = try fixture.compiled(Data(book.utf8), id: "B", in: "plain")
+        let source = try fixture.carrying(plain, files: [(long, Self.one), ("two.png", Self.two)])
+
+        let installation = try await fixture.library.installReporting(from: source)
+
+        #expect(installation.media.files.map(\.outcome) == [.leftAlone(.noPlaceHere), .placed])
+        #expect(try await fixture.library.installedModules().map(\.id).contains("B"))
+        let staging = fixture.libraryRoot.appendingPathComponent(LampLibrary.importStagingFolderName)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: staging.path).isEmpty)
+    }
+
     /// A book whose ID is an installed book's in another case takes no
     /// pictures in: on a volume that ignores case the two share a folder.
     /// Found by Codex.

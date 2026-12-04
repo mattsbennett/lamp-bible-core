@@ -292,3 +292,11 @@ of the media-carrying lamp plan, on the phone: core's checks, staging and
 placement made public for a caller with its own library
 (`LampModuleMedia.prepare` and `place`), each file placed where the phone's
 pass would put it, and a hand import published without its table.
+
+0148 (a module is unpacked a chunk at a time, file to file) and 0149 (a
+shared `.lamp` may carry its pictures, in `module_media`) are core's part of
+the media-carrying lamp plan (`../MediaCarryingLampPlan.md`): every install,
+the bundle and the compiler streamed, measured before and after; and a
+table of a module's own files, imported where sync would put them and never
+over anything, and exported from the Mac and `lamp-module embed-media`,
+amending 0029 and 0095.

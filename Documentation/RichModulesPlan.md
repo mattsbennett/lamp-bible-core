@@ -162,6 +162,9 @@ target inside a book module with only `section` is a book section.
 ## Media
 
 - Metadata only in the module (`media_json`); files never inside the `.lamp`.
+  Amended by 0149: a `.lamp` being shared may carry them in `module_media`,
+  which an import places and drops; one in a library or on the server never
+  does.
 - Server: `CommentaryMedia/<module>/<path>`, a new media kind beside
   `BookMedia`; uploaded only where absent, never listed. Book media cannot be
   reused as it stands: it refuses any ID another kind of module holds.

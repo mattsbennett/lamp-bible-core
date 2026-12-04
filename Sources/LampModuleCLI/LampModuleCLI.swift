@@ -25,6 +25,8 @@ enum LampModuleCLI {
             )
         case "verify" where arguments.count == 2:
             succeeded = await verify(path: arguments[1])
+        case "embed-media" where arguments.count == 4:
+            succeeded = embedMedia(modulePath: arguments[1], folderPath: arguments[2], outputPath: arguments[3])
         case "search-words" where arguments.count == 2:
             succeeded = searchWords(path: arguments[1])
         case "import" where arguments.count >= 3:
@@ -202,12 +204,20 @@ enum LampModuleCLI {
 
         do {
             let library = LampLibrary(rootURL: temporaryLibraryURL)
-            let module = try await library.install(from: sourceURL)
+            let installation = try await library.installReporting(from: sourceURL)
+            let module = installation.module
             print("Verified \(sourceURL.path)")
             print("  type: \(module.kind.rawValue)")
             print("  module: \(module.id)")
             print("  name: \(module.name)")
             print("  size: \(module.compressedByteCount) bytes")
+            if !installation.media.files.isEmpty {
+                let placed = installation.media.files.filter { $0.outcome == .placed }.count
+                print("  media: \(placed) of \(installation.media.files.count) carried files placed")
+            }
+            if installation.media.skippedForKind > 0 {
+                print("  media: \(installation.media.skippedForKind) carried files skipped: Lamp places none for a \(module.kind.rawValue)")
+            }
             // Unlisted words still search, `*word` reading the text, so this
             // only warns.
             let databases = (try? FileManager.default.contentsOfDirectory(
@@ -340,6 +350,40 @@ enum LampModuleCLI {
         }
     }
 
+    /// Writes a book or commentary `.lamp` carrying the pictures and
+    /// recordings it names from `folderPath`, its media folder, as the Mac's
+    /// export writes one from a library: for a module to share with its
+    /// pictures, and for fixtures.
+    private static func embedMedia(modulePath: String, folderPath: String, outputPath: String) -> Bool {
+        let source = URL(fileURLWithPath: modulePath)
+        let folder = URL(fileURLWithPath: folderPath, isDirectory: true).standardizedFileURL
+        let output = URL(fileURLWithPath: outputPath)
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isFolder), isFolder.boolValue else {
+            writeError("\(folder.path): not a folder")
+            return false
+        }
+        do {
+            let count = try LampModuleMedia.writeCarryingMedia(moduleAt: source, to: output) { _, kind in
+                LampBookMediaFiles.Folders(
+                    read: [folder], install: folder, anchor: folder, kindOnly: [folder],
+                    kind: kind == .commentary ? .commentary : .book
+                )
+            }
+            print("Embedded media in \(output.path)")
+            print("  files: \(count.files), bytes: \(count.bytes)")
+            if count.missing > 0 { print("  missing: \(count.missing) named but not in \(folder.path)") }
+            if count.webAddresses > 0 { print("  web addresses: \(count.webAddresses), not carried") }
+            if count.notCarried > 0 {
+                print("  not carried: \(count.notCarried) empty, too large, or a name that clashes with another")
+            }
+            return true
+        } catch {
+            writeError("\(source.lastPathComponent): \(error.localizedDescription)")
+            return false
+        }
+    }
+
     /// Lists the words of every full-text index of an SQLite database put
     /// together outside `build`, as the bundle is, for a search for part of a
     /// word, as `build` lists a module's.
@@ -368,6 +412,7 @@ enum LampModuleCLI {
               lamp-module build <module.json> [output.lamp]
               lamp-module build-series <series.json> <volumes folder> [output.lamp]
               lamp-module verify <module.lamp>
+              lamp-module embed-media <module.lamp> <media folder> <output.lamp>
               lamp-module search-words <database.sqlite>
               lamp-module import <bible file, folder or zip> <output folder> [--name NAME] [--abbreviation ABBR] [--language CODE] [--key UNLOCK-KEY] [--septuagint]
               lamp-module convert <bible file, folder or zip> <output.json> --id ID [--name NAME] [--abbreviation ABBR] [--language CODE] [--license TEXT] [--key UNLOCK-KEY] [--septuagint]

@@ -342,6 +342,29 @@ public enum LampBookMediaFiles {
         in folders: Folders,
         fileManager: FileManager = .default
     ) -> URL? {
+        url(for: filename, in: folders, roots: spelledRoots(folders, fileManager: fileManager), fileManager: fileManager)
+    }
+
+    /// `url(for:in:)` for many names in one module's folders: a
+    /// commentary's are asked their spelling once (`isNamedAsItself`), not
+    /// once for each name, which cost the Mac 2.7 s over a thousand
+    /// pictures. For one scan; a folder renamed after it is not seen.
+    public static func lookUp(in folders: Folders, fileManager: FileManager = .default) -> (String) -> URL? {
+        let roots = spelledRoots(folders, fileManager: fileManager)
+        return { url(for: $0, in: folders, roots: roots, fileManager: fileManager) }
+    }
+
+    /// The folders a lookup reads: a commentary's only under its own
+    /// spelling, so a removed `Study`'s is never shown as a later `study`'s
+    /// (`isNamedAsItself`). Found by Codex.
+    private static func spelledRoots(_ folders: Folders, fileManager: FileManager) -> [URL] {
+        folders.kind == .commentary
+            ? folders.read.filter { isNamedAsItself($0, fileManager: fileManager) } : folders.read
+    }
+
+    private static func url(
+        for filename: String, in folders: Folders, roots: [URL], fileManager: FileManager
+    ) -> URL? {
         if folders.kind == .book, let remote = URL(string: filename),
            let scheme = remote.scheme?.lowercased(),
            scheme == "https" || scheme == "http" {
@@ -350,11 +373,6 @@ public enum LampBookMediaFiles {
         guard let decoded = relativePath(forFilename: filename, kind: folders.kind) else { return nil }
         var names = [decoded]
         if let literal = literalRelativePath(filename), literal != decoded { names.append(literal) }
-        // A commentary's folder is read only under its own spelling, so a
-        // removed `Study`'s is never shown as a later `study`'s
-        // (`isNamedAsItself`). Found by Codex.
-        let roots = folders.kind == .commentary
-            ? folders.read.filter { isNamedAsItself($0, fileManager: fileManager) } : folders.read
         for name in names {
             for root in roots {
                 let url = root.appendingPathComponent(name)

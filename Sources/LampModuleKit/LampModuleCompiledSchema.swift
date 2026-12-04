@@ -73,6 +73,9 @@ public struct LampModuleTableShape: Sendable, Equatable {
 ///   itself from the text it holds; copying a source's would describe
 ///   another database's indexes.
 /// - `module_format`, written by `createFormatMetadata` for every kind.
+/// - `module_media`, a shared `.lamp`'s own pictures, which no compiler
+///   writes and no library keeps: an import places the files and drops the
+///   table (`LampModuleMedia`, decisions/0149).
 public enum LampModuleCompiledSchema {
     public static func tables(for kind: LampModuleKind) -> [LampModuleTableShape] {
         switch kind {

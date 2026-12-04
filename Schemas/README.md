@@ -1533,7 +1533,7 @@ The schemas that support media (notes, devotionals, books, and commentaries from
 ### Media in compiled modules
 
 A `.lamp` is a single compressed SQLite database (raw DEFLATE, written by `lamp-module build`),
-so it carries a module's media references but never the images or audio themselves. The files
+so it carries a module's media references but not the images or audio themselves. The files
 travel by their own sync path:
 
 - **Books**: `BookMedia/<module>/<path>`, landing in the app's `Media/Books/<module>/`.
@@ -1545,3 +1545,11 @@ In the compiled database, devotional content and notes link a file as `![caption
 and the matching entries are in `devotional_entries.media_json` and `note_entries.media_json`.
 Those folders carry what the reader writes in Lamp. Nothing yet places a published notes
 module's files there, so its references reach the app without their images.
+
+**A `.lamp` being shared may carry its files.** A book's or commentary's `.lamp` exported with
+its media (the Mac's export, or `lamp-module embed-media <module.lamp> <media folder> <output.lamp>`)
+holds a `module_media` table: one row per file, `path` (as sync names it, under the module's
+folder), `size`, `sha256` and `bytes`. An import checks the table whole, places each file where
+sync would and never over one already there, and stores the module without it. A `.lamp` in a
+library or on the server never holds the table, and no compiler writes it. On any other kind the
+table is dropped and its files skipped. See `Documentation/decisions/0149-*`.

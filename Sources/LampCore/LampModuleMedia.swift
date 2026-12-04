@@ -70,7 +70,7 @@ public enum LampModuleMedia {
             guard objects.count == 1, type == "table", name == tableName else {
                 throw refusal("\(tableName) is not a table of that name")
             }
-            guard try String.fetchOne(db, sql: "PRAGMA encoding") == "UTF-8" else {
+            guard try textIsUTF8(db) else {
                 throw refusal("the module's text is not UTF-8")
             }
             let columns = try Row.fetchAll(db, sql: "PRAGMA table_xinfo(\(tableName))")
@@ -90,6 +90,12 @@ public enum LampModuleMedia {
             try checkBelonging(files, to: media, kind: kind)
             return .files(files, media: media)
         }
+    }
+
+    /// Whether the module's text is UTF-8, which a module carrying a table
+    /// must be: its paths are compared as UTF-8 bytes.
+    static func textIsUTF8(_ db: Database) throws -> Bool {
+        try String.fetchOne(db, sql: "PRAGMA encoding") == "UTF-8"
     }
 
     /// Every row, each column of the type it must be, each size its bytes'
@@ -151,7 +157,7 @@ public enum LampModuleMedia {
     /// The media the module itself names: a book's in `book_modules`, a
     /// commentary's in each volume's `media_json`, decoded as a reader
     /// decodes them.
-    private static func namedMedia(in db: Database, moduleID: String, kind: LampModuleKind) throws -> [LampBookMedia] {
+    static func namedMedia(in db: Database, moduleID: String, kind: LampModuleKind) throws -> [LampBookMedia] {
         switch kind {
         case .commentary:
             return try LampCommentaryReader.media(in: db, module: .init(id: moduleID, name: moduleID))
@@ -164,22 +170,32 @@ public enum LampModuleMedia {
         }
     }
 
-    /// Every row is a file the module names, an image or a recording, by
-    /// the path the passes keep it under, compared as bytes. No two are one
-    /// name on a volume that ignores case, and none lies in another's place.
-    /// A book's web address is not a file it can carry: the reader fetches
-    /// it, and never looks on disk (`LampBookMediaFiles.url`). Found by Codex.
+    /// The folder rules a kind's media follows.
+    static func folderKind(_ kind: LampModuleKind) -> LampBookMediaFiles.Kind {
+        kind == .commentary ? .commentary : .book
+    }
+
+    /// Whether `entry` is a book's web address, which the reader fetches and
+    /// never looks for on disk (`LampBookMediaFiles.url`). Found by Codex.
+    static func isWebAddress(_ entry: LampBookMedia, kind: LampModuleKind) -> Bool {
+        guard folderKind(kind) == .book, let scheme = URL(string: entry.filename)?.scheme?.lowercased()
+        else { return false }
+        return scheme == "https" || scheme == "http"
+    }
+
+    /// The path a module may carry `entry` under: the path the passes keep
+    /// it under, for an image or a recording that is not a web address. The
+    /// importer allows only these, and the exporter writes only these.
+    static func carriablePath(of entry: LampBookMedia, kind: LampModuleKind) -> String? {
+        guard entry.type == "image" || entry.type == "audio", !isWebAddress(entry, kind: kind) else { return nil }
+        return LampBookMediaFiles.relativePath(forFilename: entry.filename, kind: folderKind(kind))
+    }
+
+    /// Every row is a file the module names (`carriablePath`), compared as
+    /// bytes. No two are one name on a volume that ignores case, and none
+    /// lies in another's place.
     private static func checkBelonging(_ files: [CarriedFile], to media: [LampBookMedia], kind: LampModuleKind) throws {
-        let folderKind: LampBookMediaFiles.Kind = kind == .commentary ? .commentary : .book
-        func isWebAddress(_ filename: String) -> Bool {
-            guard folderKind == .book, let scheme = URL(string: filename)?.scheme?.lowercased() else { return false }
-            return scheme == "https" || scheme == "http"
-        }
-        let allowed = Set(media.filter {
-            ($0.type == "image" || $0.type == "audio") && !isWebAddress($0.filename)
-        }.compactMap {
-            LampBookMediaFiles.relativePath(forFilename: $0.filename, kind: folderKind).map { Array($0.utf8) }
-        })
+        let allowed = Set(media.compactMap { carriablePath(of: $0, kind: kind).map { Array($0.utf8) } })
         var keys = Set<String>()
         var folders = Set<String>()
         for file in files {

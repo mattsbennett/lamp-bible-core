@@ -240,7 +240,7 @@ public actor LampLibrary {
                     module = cached.module
                 } else {
                     installedModuleInspections += 1
-                    guard let inspected = try? inspectDatabase(
+                    guard let inspected = try? Self.inspectDatabase(
                         at: databaseURL, fallbackID: nil,
                         compressedByteCount: byteCount ?? 0, verifyIntegrity: false
                     ) else { return nil }
@@ -297,18 +297,14 @@ public actor LampLibrary {
             == .typeRegular else { throw LampLibraryError.decompressionFailed }
         try Self.unpack(stagedModuleURL, to: stagedDatabaseURL)
 
-        let module = try inspectDatabase(
-            at: stagedDatabaseURL,
+        // What it reads as, its ID, its rows its own, and its media table,
+        // checked as an export checks what it writes (`importable`).
+        let importable = try Self.importable(
+            databaseAt: stagedDatabaseURL,
             fallbackID: sourceURL.deletingPathExtension().lastPathComponent,
             compressedByteCount: try fileManager.attributesOfItem(atPath: stagedModuleURL.path)[.size] as? Int ?? 0
         )
-        try validateIdentifier(module.id)
-        try LampPortableModuleInspector.validateOwnership(
-            databaseURL: stagedDatabaseURL,
-            expectedID: module.id,
-            kind: module.kind,
-            verifyIntegrity: false // inspectDatabase just completed quick_check.
-        )
+        let module = importable.module
 
         // A module carrying media: each file is staged and checked, and the
         // module stripped of the table, before anything is written here.
@@ -319,7 +315,7 @@ public actor LampLibrary {
         var report = LampModuleMediaReport()
         var carried: [(file: LampModuleMedia.CarriedFile, staged: URL)] = []
         var namedMedia: [LampBookMedia] = []
-        let found = try LampModuleMedia.inspect(databaseAt: stagedDatabaseURL, moduleID: module.id, kind: module.kind)
+        let found = importable.media
         if found != .none {
             if case .files(let files, let media) = found {
                 // The files staged, then the module without them twice over:
@@ -338,7 +334,7 @@ public actor LampLibrary {
             let strippedModuleURL = staging.appendingPathComponent("stripped.lamp")
             try LampModuleMedia.strip(stagedDatabaseURL, to: strippedDatabaseURL)
             try LampZlib.compress(fileAt: strippedDatabaseURL, to: strippedModuleURL)
-            installed = try inspectDatabase(
+            installed = try Self.inspectDatabase(
                 at: strippedDatabaseURL,
                 fallbackID: sourceURL.deletingPathExtension().lastPathComponent,
                 compressedByteCount: try Self.byteCount(of: strippedModuleURL, fileManager)
@@ -450,7 +446,7 @@ public actor LampLibrary {
             stagingFolder: rootURL.appendingPathComponent(Self.importStagingFolderName, isDirectory: true)
         )
         return try carried.map { file, staged in
-            guard let url = destination(file.path) else {
+            guard let url = destination(file.path), Self.fitsHere(url) else {
                 return .init(path: file.path, outcome: .leftAlone(.noPlaceHere))
             }
             switch try placement.place(staged: staged, at: url) {
@@ -488,10 +484,17 @@ public actor LampLibrary {
     }
 
     /// Refuses an install this device has not `bytes` free for, where the
-    /// volume says how much it has.
+    /// volume says how much it has. The larger of what it has for important
+    /// use and what it has at all: a volume that answers the first with 0,
+    /// as some runners' do, is not full. Asked by the Mac's M1.
     private func requireSpace(_ bytes: Int64) throws {
-        let values = try? rootURL.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-        if let available = values?.volumeAvailableCapacityForImportantUsage, available < bytes + (64 << 20) {
+        let values = try? rootURL.resourceValues(
+            forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey]
+        )
+        let important = values?.volumeAvailableCapacityForImportantUsage
+        let plain = values?.volumeAvailableCapacity.map(Int64.init)
+        guard important != nil || plain != nil else { return }
+        if max(important ?? 0, plain ?? 0) < bytes + (64 << 20) {
             throw LampLibraryError.insufficientSpace
         }
     }
@@ -504,6 +507,18 @@ public actor LampLibrary {
     /// being installed is unpacked and checked before it goes in. It is
     /// made once and kept, so installing never moves the root's date again.
     static let importStagingFolderName = ".lamp-import-staging"
+
+    /// Whether a file can go in at `url`: its path, and the staged copy's
+    /// beside it on another volume, within what the system takes. A path
+    /// that fits under the folder it came from may not fit under this
+    /// library's, and is then not placed, rather than failing the whole
+    /// install. Found by Codex.
+    static func fitsHere(_ url: URL) -> Bool {
+        let folder = url.deletingLastPathComponent().path.utf8.count
+        let beside = folder + 1 + importStagingFolderName.utf8.count + 1 + UUID().uuidString.utf8.count
+        return max(url.path.utf8.count, beside) < Int(PATH_MAX)
+            && url.pathComponents.allSatisfy { $0.utf8.count <= Int(NAME_MAX) }
+    }
 
     /// A folder of its own for one install, in `importStagingFolderName`.
     /// Any left by an install that died more than a day ago go first; a
@@ -604,6 +619,107 @@ public actor LampLibrary {
 
     /// Exports a user-installed module. Lamp exports copy the exact portable
     /// archive that was installed, preserving all module-specific structure.
+    /// What `exportModuleCarryingMedia` would carry for `moduleID`, writing
+    /// nothing: for an export to say how many pictures, and how large,
+    /// before it is asked for. Read from the installed database, which is
+    /// the module's portable file unpacked.
+    public func mediaToCarry(moduleID: String) throws -> LampModuleMediaExport {
+        let module = try installedModuleForExport(moduleID: moduleID)
+        // What the export would fail on first, it fails on here. Found by
+        // Codex.
+        _ = try portableFile(of: module)
+        let databaseURL = databasesURL
+            .appendingPathComponent(storageKey(for: module.id))
+            .appendingPathExtension("sqlite")
+        return try LampModuleMedia.countCarried(
+            databaseAt: databaseURL, moduleID: module.id, kind: module.kind,
+            folders: try mediaFolders(for: module), fileManager: fileManager
+        )
+    }
+
+    /// Exports `moduleID`, a book or a commentary, as a `.lamp` carrying the
+    /// pictures and recordings it names that are here, for another library
+    /// or a phone to import with them (`installReporting`). Those not here
+    /// and a book's web addresses are left out and counted. A new method
+    /// rather than an export format: the formats are offered for every
+    /// kind.
+    ///
+    /// Only the module's file and folders are asked of the library; the
+    /// unpacking, filling and packing run off it, so reads go on meanwhile.
+    /// An install replacing the module meanwhile is read as it was when
+    /// opened. Found by Codex.
+    public nonisolated func exportModuleCarryingMedia(
+        moduleID: String, to destinationURL: URL
+    ) async throws -> LampModuleMediaExport {
+        let (module, sourceURL, folders) = try await mediaExportSource(
+            moduleID: moduleID, destinationURL: destinationURL
+        )
+        let hasSecurityScope = destinationURL.startAccessingSecurityScopedResource()
+        defer {
+            if hasSecurityScope { destinationURL.stopAccessingSecurityScopedResource() }
+        }
+        // The file is opened after the library let go: an install of
+        // another kind under the ID meanwhile would be read with this one's
+        // folders, so it must be the module the folders are for. Found by
+        // Codex.
+        return try LampModuleMedia.writeCarryingMedia(moduleAt: sourceURL, to: destinationURL) { id, kind in
+            guard id == module.id, kind == module.kind else {
+                throw LampLibraryError.invalidPersonalContent(
+                    "\(module.name) changed while it was being exported. Try the export again."
+                )
+            }
+            return folders
+        }
+    }
+
+    /// The portable file and media folders an export with media reads.
+    /// Refuses a destination inside the library, or inside its `Modules`
+    /// or `Databases` wherever a link puts them, where an export with its
+    /// table would take the place of a stored module, which never holds one
+    /// (decisions/0149). Found by Codex.
+    private func mediaExportSource(
+        moduleID: String, destinationURL: URL
+    ) throws -> (LampInstalledModule, URL, LampBookMediaFiles.Folders) {
+        let module = try installedModuleForExport(moduleID: moduleID)
+        let destination = destinationURL.deletingLastPathComponent()
+            .resolvingSymlinksInPath().standardizedFileURL.path
+        for folder in [rootURL, modulesURL, databasesURL] {
+            let resolved = folder.resolvingSymlinksInPath().standardizedFileURL.path
+            guard destination != resolved, !destination.hasPrefix(resolved + "/") else {
+                throw LampLibraryError.invalidPersonalContent(
+                    "Choose a place outside Lamp's library for the exported module."
+                )
+            }
+        }
+        return (module, try portableFile(of: module), try mediaFolders(for: module))
+    }
+
+    /// The module's stored `.lamp`, which an export with media is read
+    /// from.
+    private func portableFile(of module: LampInstalledModule) throws -> URL {
+        let sourceURL = modulesURL
+            .appendingPathComponent(storageKey(for: module.id))
+            .appendingPathExtension("lamp")
+        guard fileManager.fileExists(atPath: sourceURL.path) else {
+            throw LampLibraryError.invalidPersonalContent(
+                "The portable copy of \(module.name) is unavailable. Reinstall the module and try again."
+            )
+        }
+        return sourceURL
+    }
+
+    /// The folders a module's pictures are read from here, told apart from
+    /// every other module of its kind installed: a book whose ID is
+    /// another's in another case has none, as for an import, since on a
+    /// volume that ignores case the two share one. Found by Codex.
+    private func mediaFolders(for module: LampInstalledModule) throws -> LampBookMediaFiles.Folders {
+        let kind: LampBookMediaFiles.Kind = module.kind == .commentary ? .commentary : .book
+        let others = try installedDatabases().map(\.module).filter { $0.kind == module.kind }.map(\.id)
+        return LampBookMediaFiles.libraryFolders(
+            libraryRootURL: rootURL, moduleID: module.id, kind: kind, otherModulesOfKind: others
+        )
+    }
+
     public func exportModule(
         moduleID: String,
         format: LampModuleExportFormat,
@@ -6604,7 +6720,7 @@ public actor LampLibrary {
     ///   reads every page of the database. Worth it for a file arriving from
     ///   outside the library; ruinous for merely listing what is already
     ///   installed, where it costs seconds per gigabyte on every launch.
-    private func inspectDatabase(
+    nonisolated static func inspectDatabase(
         at url: URL,
         fallbackID: String?,
         compressedByteCount: Int,
@@ -6621,7 +6737,7 @@ public actor LampLibrary {
                 }
             }
 
-            let tables = try tableNames(in: db)
+            let tables = try LampModuleText.tableNames(in: db)
             let formatRow = tables.contains("module_format")
                 ? try Row.fetchOne(db, sql: "SELECT module_id, module_type FROM module_format LIMIT 1")
                 : nil
