@@ -281,6 +281,25 @@ a stamped file, rests on SQLite reading only bytes 18–19 for compatibility,
 and on Astra's reopen with 3.48.0; it was not run against a shipped
 iPhone build.
 
+Codex took four rounds. The first three were each fixed:
+
+- Database-sized copies and second in-memory unpacks, on the format-four
+  move, on stamping a mapped copy, and on the WebDAV rewrite. Both packers
+  now stamp the closed file where it lies, a file already stamped is not
+  copied, and file-to-file packing checks a streamed unpack itself.
+- An import's stripped module, which was installed unchecked.
+- A full disk during the move, which read as a damaged collection.
+- A destination that is the source by another name.
+
+The fourth left one finding, kept as it is. The identity check runs on
+paths before `LampZlib.compress(fileAt:to:)` opens them, so a process that
+swapped the destination for a link to the source in between could have the
+source overwritten. Every caller packs to a fresh UUID-named file in its
+own scratch folder, so only a process already writing into that folder
+could do it. The same race was in `compress(fileAt:to:)` for every caller
+before this change, and closing it means rewriting that Apple body to
+compare open descriptors.
+
 ## SQLite and GRDB
 
 - **Linux now:** GRDB 6.29.3 unchanged, linking a SQLite that the image
