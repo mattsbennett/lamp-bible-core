@@ -1,5 +1,5 @@
 import Foundation
-import LampCore
+@testable import LampCore
 import LampModuleKit
 import Testing
 
@@ -270,5 +270,38 @@ struct LampDictionarySenseTreeTests {
         // The same numbers at every reading.
         let again = try #require(try await library.dictionaryEntries(keys: ["BDB8"]).first?.senses.first)
         #expect(again.scriptureLinks == sense.scriptureLinks)
+    }
+
+    /// Found by Codex on the annotation numbers: each link says the field
+    /// its annotation is in, since the same words in two fields can cite two
+    /// passages; an explicit reference to a verse an annotation already
+    /// cites is not added again however its end is written; an annotated
+    /// link's id is never an unannotated one's; and a commentary's links
+    /// carry no number, its unit joining several texts' links.
+    @Test func eachLinkSaysItsFieldAndAReferenceIsNotACopy() async throws {
+        let (library, root) = try await install(entry: """
+        {"key": "BDB9", "lemma": "fields", "senses": [{"id": "1",
+          "definition": {"text": "cf. 7:21", "annotations": [
+            {"type": "scripture", "start": 4, "end": 8, "text": "7:21", "data": {"sv": 27007021}}]},
+          "shortDefinition": {"text": "7:21 and 7:21", "annotations": [
+            {"type": "scripture", "start": 0, "end": 4, "text": "7:21", "data": {"sv": 27007021}},
+            {"type": "scripture", "start": 9, "end": 13, "text": "7:21", "data": {"sv": 40007021}}]},
+          "references": [{"sv": 27007021, "ev": 27007021}, {"sv": 1001001}]}]}
+        """)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let links = try #require(try await library.dictionaryEntries(keys: ["BDB9"]).first?.senses.first).scriptureLinks
+        #expect(links.map(\.field) == [.definition, .shortDefinition, .shortDefinition, nil])
+        #expect(links.map(\.startReference) == [27007021, 27007021, 40007021, 1001001])
+
+        let annotated = LampScriptureLink(text: "Gen 1:1", startReference: 1001001, annotation: 0)
+        let written = LampScriptureLink(text: "Gen 1:1#0", startReference: 1001001)
+        #expect(annotated.id != written.id)
+
+        let commentary = LampLibrary.annotatedScriptureLinks(fromJSONString: """
+        {"text": "Gen 1:1", "annotations": [{"type": "scripture", "start": 0, "end": 7, "text": "Gen 1:1", "data": {"sv": 1001001}}]}
+        """)
+        #expect(commentary.map(\.annotation) == [nil])
+        #expect(commentary.map(\.field) == [nil])
     }
 }

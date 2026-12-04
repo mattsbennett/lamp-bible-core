@@ -1085,9 +1085,14 @@ final class KeptValue<Value: Sendable>: @unchecked Sendable, Equatable {
 }
 
 public struct LampScriptureLink: Identifiable, Equatable, Sendable {
-    /// The passage, its words and the annotation it came from: two
-    /// annotations printing the same citation are two links.
-    public var id: String { annotation.map { "\(passageID)#\($0)" } ?? passageID }
+    /// The passage, the annotation it came from and its words: two
+    /// annotations printing the same citation are two links. The number
+    /// comes before the words, which are free text, so an annotated link's
+    /// id is never an unannotated one's. Found by Codex.
+    public var id: String {
+        guard let annotation else { return passageID }
+        return "\(startReference):\(endReference ?? startReference)#\(annotation):\(text ?? "")"
+    }
 
     /// The passage and its words alone, the same for every annotation that
     /// prints them: what a list of passages shows each of once.
@@ -1101,14 +1106,23 @@ public struct LampScriptureLink: Identifiable, Equatable, Sendable {
     /// lexicon's "7:21, 28"), and different for each annotation, so a
     /// reader places each annotation once even where two print the same
     /// words. Nil for a passage no annotation gives, such as a sense's
-    /// `references`.
+    /// `references`, and for a commentary's links.
     public let annotation: Int?
+    /// The field of a lexicon's sense whose text holds the annotation, so a
+    /// reader drawing one field places only that field's links: the same
+    /// words in two fields can cite two passages. Found by Codex. Nil where
+    /// no field's text holds it.
+    public let field: LampDictionaryStyle.Field?
 
-    public init(text: String? = nil, startReference: Int, endReference: Int? = nil, annotation: Int? = nil) {
+    public init(
+        text: String? = nil, startReference: Int, endReference: Int? = nil,
+        annotation: Int? = nil, field: LampDictionaryStyle.Field? = nil
+    ) {
         self.text = text
         self.startReference = startReference
         self.endReference = endReference
         self.annotation = annotation
+        self.field = field
     }
 
     public var displayDescription: String {

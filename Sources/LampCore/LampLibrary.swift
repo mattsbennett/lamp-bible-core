@@ -7683,15 +7683,18 @@ public actor LampLibrary {
     /// not occur verbatim in the prose.
     private static func dictionaryScriptureLinks(from sense: [String: Any]) -> [LampScriptureLink] {
         var links: [LampScriptureLink] = []
-        Self.collectScriptureLinks(from: sense, readingLists: true, into: &links)
+        Self.collectScriptureLinks(from: sense, lexicon: true, into: &links)
 
         if let references = sense["references"] as? [Any] {
             for value in references {
                 guard let reference = value as? [String: Any],
                       let startReference = LampModuleText.integerValue(reference["sv"]) else { continue }
                 let endReference = LampModuleText.integerValue(reference["ev"])
+                // The same passage however its end is written: a verse's own
+                // end given, or none. Found by Codex.
                 guard !links.contains(where: {
-                    $0.startReference == startReference && $0.endReference == endReference
+                    $0.startReference == startReference
+                        && ($0.endReference ?? $0.startReference) == (endReference ?? startReference)
                 }) else { continue }
                 links.append(LampScriptureLink(
                     text: LampModuleText.stringValue(reference["label"] ?? reference["text"]),
@@ -7952,14 +7955,19 @@ public actor LampLibrary {
         return links.filter { seen.insert($0.passageID).inserted }
     }
 
-    /// `readingLists`: a lexicon's annotations, whose schema gives a list of
-    /// passages as `data.refs`, read with it; a commentary's as before.
+    /// `lexicon`: a lexicon sense's annotations, whose schema gives a list of
+    /// passages as `data.refs`, read with it, each link told its annotation
+    /// and the sense's field it is in (`field`, given as the walk enters
+    /// one). A commentary's are read as before, with neither: its units
+    /// join several texts' links, so a number would mean nothing across
+    /// them. Found by Codex.
     private static func collectScriptureLinks(
-        from value: Any, readingLists: Bool = false, into links: inout [LampScriptureLink]
+        from value: Any, lexicon: Bool = false, field: LampDictionaryStyle.Field? = nil,
+        into links: inout [LampScriptureLink]
     ) {
         if let values = value as? [Any] {
             for value in values {
-                Self.collectScriptureLinks(from: value, readingLists: readingLists, into: &links)
+                Self.collectScriptureLinks(from: value, lexicon: lexicon, field: field, into: &links)
             }
             return
         }
@@ -7982,7 +7990,7 @@ public actor LampLibrary {
                 if let start = LampModuleText.integerValue(annotationData?["sv"] ?? annotation["sv"]) {
                     passages.append((start, LampModuleText.integerValue(annotationData?["ev"] ?? annotation["ev"])))
                 }
-                for value in readingLists ? annotationData?["refs"] as? [Any] ?? [] : [] {
+                for value in lexicon ? annotationData?["refs"] as? [Any] ?? [] : [] {
                     guard let reference = value as? [String: Any],
                           let start = LampModuleText.integerValue(reference["sv"]) else { continue }
                     let end = LampModuleText.integerValue(reference["ev"])
@@ -8003,10 +8011,11 @@ public actor LampLibrary {
                 }
                 // One number for the annotation, the next after the last
                 // one given, shared by each passage of its list.
-                let annotationIndex = (links.last { $0.annotation != nil }?.annotation ?? -1) + 1
+                let annotationIndex = lexicon ? (links.last { $0.annotation != nil }?.annotation ?? -1) + 1 : nil
                 for passage in passages {
                     links.append(LampScriptureLink(
-                        text: text, startReference: passage.start, endReference: passage.end, annotation: annotationIndex
+                        text: text, startReference: passage.start, endReference: passage.end,
+                        annotation: annotationIndex, field: lexicon ? field : nil
                     ))
                 }
             }
@@ -8016,7 +8025,10 @@ public actor LampLibrary {
         // are given, are the same at every reading: a dictionary's own
         // order changes from one run to the next.
         for key in object.keys.sorted() where key != "annotations" {
-            Self.collectScriptureLinks(from: object[key]!, readingLists: readingLists, into: &links)
+            Self.collectScriptureLinks(
+                from: object[key]!, lexicon: lexicon, field: field ?? LampDictionaryStyles.field(named: key),
+                into: &links
+            )
         }
     }
 

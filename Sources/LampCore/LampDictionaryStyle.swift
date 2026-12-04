@@ -39,6 +39,12 @@ enum LampDictionaryStyles {
         (.usage, ["usage"]),
     ]
 
+    /// The field a sense's key spells, any of its spellings, or nil for a
+    /// key that is no text field.
+    static func field(named key: String) -> LampDictionaryStyle.Field? {
+        fieldKeys.first { $0.1.contains(key) }?.0
+    }
+
     /// A sense's field under the first of its spellings it is written with,
     /// a null passing to the next, as the compiler reads a top-level sense:
     /// how both the text and its styles are read, at every depth.
