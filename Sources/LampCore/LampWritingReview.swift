@@ -480,70 +480,98 @@ public struct LampWritingReview: Codable, Equatable, Sendable {
         Self.passages(highlightedRanges(in: text), inMarkdown: text).count
     }
 
-    /// `passages(_:in:blockEnds:reading:)` parted at the blocks of `text`
-    /// read as Markdown, which is read only when there is something to part.
+    /// `passages(_:in:blocks:reading:)` parted at the blocks of `text` read
+    /// as Markdown, which is read only when there is something to part.
     static func passages(_ ranges: [NSRange], inMarkdown text: String) -> [NSRange] {
         guard !ranges.isEmpty else { return [] }
-        return passages(ranges, in: text as NSString, blockEnds: blockEnds(of: text))
+        return passages(ranges, in: text as NSString, blocks: passageBlocks(of: text))
     }
 
-    /// Where each block of `text` read as Markdown gives way to the next,
-    /// in order: the blocks a page draws as one run of text each, or as one
-    /// thing with no text (a rule). What stands between two blocks is the
-    /// earlier one's to the end of its line, a table's closing bar, and the
-    /// next one's from there, a list's marker: so a block's share of the
-    /// text ends at the line end after its words, or where the next block
-    /// begins if that is sooner, as a table's next cell does.
-    static func blockEnds(of text: String) -> [Int] {
+    /// A block a page draws as one run of text, or as one thing with no
+    /// text (a rule): where its words stand, and where its share of the
+    /// text ends.
+    struct PassageBlock: Equatable {
+        let words: NSRange
+        let share: Int
+    }
+
+    /// The blocks of `text` read as Markdown, in order, each with its share
+    /// of the text. What stands between two blocks is the earlier one's to
+    /// the end of its line, a table's closing bar, and the next one's from
+    /// there, a list's marker: so a share ends at the line end after the
+    /// block's words, or where the next block begins if that is sooner, as
+    /// a table's next cell does.
+    ///
+    /// Two blocks a page draws are not here, and a change over either counts
+    /// one passage fewer than the ✓s beside it: the empty cell a page adds
+    /// to a table row written short, which has no text to stand in, and a
+    /// paragraph inside an HTML block, which the model does not read. Both
+    /// are rare in a writing, and a count one short there costs little.
+    static func passageBlocks(of text: String) -> [PassageBlock] {
         let source = text as NSString
-        let blocks = LampMarkdownModel(parsing: text).blocks.filter {
+        let model = LampMarkdownModel(parsing: text)
+        var words = model.blocks.filter {
             switch $0.kind {
             case .paragraph, .heading, .tableCell, .codeBlock, .thematicBreak: true
             case .listItem, .blockQuote, .table: false
             }
         }
         .map(\.range)
-        .sorted { ($0.location, $0.length) < ($1.location, $1.length) }
-        var ends: [Int] = []
-        for (index, block) in blocks.enumerated() {
-            let next = index + 1 < blocks.count ? blocks[index + 1].location : source.length
+        // A table straight under a paragraph line: cmark gives its head
+        // cells that line's place, and the model leaves them out, so the
+        // head row would be one block. Read alone, the table's own text
+        // gives them their places.
+        for table in model.blocks where table.kind == .table {
+            var lineEnd = table.range.location
+            while lineEnd < NSMaxRange(table.range), !Self.lineEnd(source.character(at: lineEnd)) { lineEnd += 1 }
+            let head = NSRange(location: table.range.location, length: lineEnd - table.range.location)
+            guard !words.contains(where: { NSLocationInRange($0.location, head) }) else { continue }
+            let alone = LampMarkdownModel(parsing: source.substring(with: table.range))
+            words += alone.blocks.filter { $0.kind == .tableCell && NSMaxRange($0.range) <= head.length }
+                .map { NSRange(location: $0.range.location + table.range.location, length: $0.range.length) }
+        }
+        words.sort { ($0.location, $0.length) < ($1.location, $1.length) }
+        var blocks: [PassageBlock] = []
+        for (index, block) in words.enumerated() {
+            let next = index + 1 < words.count ? words[index + 1].location : source.length
             var end = min(NSMaxRange(block), next)
             while end < next, !Self.lineEnd(source.character(at: end)) { end += 1 }
-            ends.append(max(end, ends.last ?? 0))
+            blocks.append(PassageBlock(words: block, share: max(end, blocks.last?.share ?? 0)))
         }
-        return ends
+        return blocks
     }
 
     private static func lineEnd(_ unit: unichar) -> Bool {
         unit == 0x0A || unit == 0x0D
     }
 
-    /// `ranges` as passages: parted at blank lines and at `blockEnds`, then
-    /// joined across gaps with no letter, digit or blank line in them, in
-    /// one block. A character belongs to the first block that ends after
-    /// it; a place words were taken out, to the first that ends at or after
-    /// it, so one at the end of a block's words is that block's. `reading`
-    /// is told how many UTF-16 units each look at `text` covers, so a test
-    /// can hold the work to the text's length by count, not by a clock.
+    /// `ranges` as passages: parted at blank lines and where one of
+    /// `blocks` gives way to the next, then joined across gaps with no
+    /// letter, digit or blank line in them, in one block.
+    ///
+    /// A piece holding any of a block's words is that block's. One holding
+    /// none, a place words were taken out or a change only to syntax, is
+    /// where an editor's page shows it (its review-trace.js): before the
+    /// next words, unless a blank line comes first, and otherwise after the
+    /// last. So a place at the end of a list item's words is the next
+    /// item's, and the ✓ beside that item is the one it is counted with.
+    ///
+    /// `reading` is told how many UTF-16 units each look at `text` covers,
+    /// so a test can hold the work to the text's length by count, not by a
+    /// clock.
     static func passages(
-        _ ranges: [NSRange], in text: NSString, blockEnds: [Int] = [], reading: (Int) -> Void = { _ in }
+        _ ranges: [NSRange], in text: NSString, blocks: [PassageBlock] = [], reading: (Int) -> Void = { _ in }
     ) -> [NSRange] {
-        // The first of `blockEnds` past `location`, or at it too, by halving.
-        func firstEnd(after location: Int, orAt: Bool) -> Int {
+        // The first of `blocks` whose share, or words, end past `location`,
+        // by halving.
+        func first(after location: Int, by end: (PassageBlock) -> Int) -> Int {
             var low = 0
-            var high = blockEnds.count
+            var high = blocks.count
             while low < high {
                 let middle = (low + high) / 2
-                if blockEnds[middle] < location || (!orAt && blockEnds[middle] == location) {
-                    low = middle + 1
-                } else {
-                    high = middle
-                }
+                if end(blocks[middle]) <= location { low = middle + 1 } else { high = middle }
             }
             return low
-        }
-        func block(of range: NSRange) -> Int {
-            firstEnd(after: range.location, orAt: range.length == 0)
         }
         // Every look at the text goes through one of these, which count the
         // range they are handed, so what is counted is what is read.
@@ -559,6 +587,23 @@ public struct LampWritingReview: Codable, Equatable, Sendable {
             reading(range.length)
             return blankLine.firstMatch(in: text as String, range: range) != nil
         }
+        func block(of piece: NSRange) -> Int {
+            guard !blocks.isEmpty else { return 0 }
+            let owner = first(after: piece.location, by: \.share)
+            if piece.length > 0, owner < blocks.count, NSIntersectionRange(piece, blocks[owner].words).length > 0 {
+                return owner
+            }
+            // Before the next words, if no blank line stands between.
+            let next = first(after: piece.location, by: { NSMaxRange($0.words) })
+            if next < blocks.count {
+                let start = blocks[next].words.location
+                if start <= piece.location
+                    || !hasBlankLine(in: NSRange(location: piece.location, length: start - piece.location)) {
+                    return next
+                }
+            }
+            return max(next - 1, 0)
+        }
         var parted: [NSRange] = []
         for range in ranges.sorted(by: { ($0.location, $0.length) < ($1.location, $1.length) }) {
             guard range.length > 0 else {
@@ -569,9 +614,9 @@ public struct LampWritingReview: Codable, Equatable, Sendable {
             let breaks = blankLines(in: range)
             for gap in breaks + [NSRange(location: NSMaxRange(range), length: 0)] {
                 // Each block's share of what lies between two blank lines.
-                var cut = firstEnd(after: start, orAt: false)
+                var cut = first(after: start, by: \.share)
                 while start < gap.location {
-                    let end = cut < blockEnds.count ? min(blockEnds[cut], gap.location) : gap.location
+                    let end = cut < blocks.count ? min(blocks[cut].share, gap.location) : gap.location
                     let piece = NSRange(location: start, length: end - start)
                     if piece.length > 0, read(piece).contains(where: { !$0.isWhitespace }) {
                         parted.append(piece)
@@ -583,8 +628,10 @@ public struct LampWritingReview: Codable, Equatable, Sendable {
             }
         }
         var joined: [NSRange] = []
-        // The block each passage in `joined` is in: its first piece's, which
-        // a point at a block's end would not give once the passage grew.
+        // The block each passage in `joined` is in: its first piece's, kept
+        // rather than worked out again from the grown passage, where a place
+        // words were taken out that began it would be placed by the words
+        // after it instead.
         var joinedBlocks: [Int] = []
         for range in parted {
             let here = block(of: range)

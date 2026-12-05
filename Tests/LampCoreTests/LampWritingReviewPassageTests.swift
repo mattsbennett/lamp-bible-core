@@ -127,15 +127,45 @@ struct LampWritingReviewPassageTests {
         #expect(LampWritingReview.passages([NSRange(location: 0, length: (soft as NSString).length)], inMarkdown: soft).count == 1)
     }
 
-    @Test func aPlaceWordsWereTakenOutAtAnItemsEndIsThatItemsPassage() {
-        let text = "- First item.\n- Second item."
-        let source = text as NSString
-        let end = NSMaxRange(source.range(of: "First item."))
-        let point = NSRange(location: end, length: 0)
-        // Beside a change in the next item: one in each.
-        #expect(LampWritingReview.passages([point, source.range(of: "Second")], inMarkdown: text).count == 2)
-        // Beside a change in its own: one.
-        #expect(LampWritingReview.passages([source.range(of: "item."), point], inMarkdown: text).count == 1)
+    /// A place words were taken out is where the page shows it: before the
+    /// next words, so at the end of an item's words it is the next item's.
+    /// From Codex's review: counted with the item it was taken from, it
+    /// was a second passage beside the one ✓ the page drew.
+    @Test func aPlaceWordsWereTakenOutIsCountedWhereThePageShowsIt() {
+        let old = "- First item. DeleteMe\n- Original item."
+        let new = "- First item.\n- Replaced item."
+        #expect(empty.markingAssistantChange(from: old, to: new).passageCount(in: new) == 1)
+        let source = new as NSString
+        let point = NSRange(location: NSMaxRange(source.range(of: "First item.")), length: 0)
+        #expect(LampWritingReview.passages([point, source.range(of: "Replaced")], inMarkdown: new).count == 1)
+        // Beside a change in its own item's words: two, one each.
+        #expect(LampWritingReview.passages([source.range(of: "item."), point], inMarkdown: new).count == 2)
+        // Before a blank line it stays after the words it follows.
+        let paragraphs = "One two.\n\nThree." as NSString
+        let end = NSRange(location: NSMaxRange(paragraphs.range(of: "two.")), length: 0)
+        #expect(LampWritingReview.passages([paragraphs.range(of: "two"), end], inMarkdown: paragraphs as String).count == 1)
+        // And at the end of the writing.
+        let last = "- One.\n- Two." as NSString
+        let tail = NSRange(location: last.length, length: 0)
+        #expect(LampWritingReview.passages([last.range(of: "Two"), tail], inMarkdown: last as String).count == 1)
+    }
+
+    /// From Codex's review: a table straight under a paragraph line, whose
+    /// head cells cmark places on that line, and a table that is only a
+    /// head row.
+    @Test func aTableHeadIsOnePassageInEachCellWhereverTheTableStands() {
+        let old = "Introduction.\n| OldA | OldB |\n|---|---|\n| C | D |"
+        let new = "Introduction.\n| NewA | NewB |\n|---|---|\n| C | D |"
+        #expect(empty.markingAssistantChange(from: old, to: new).passageCount(in: new) == 2)
+        let head = "| A | B |\n| --- | --- |"
+        #expect(empty.markingAssistantChange(from: "", to: head).passageCount(in: head) == 2)
+        #expect(LampWritingReview.passages([NSRange(location: 0, length: (head as NSString).length)], inMarkdown: head).count == 2)
+        // A change to a row's closing bar alone is shown before the next
+        // words, as a place: with the next row's change, one passage.
+        let table = "| A | B |\n| --- | --- |\n| C | D |" as NSString
+        let bar = NSRange(location: 8, length: 1)
+        #expect(table.substring(with: bar) == "|")
+        #expect(LampWritingReview.passages([bar, table.range(of: "C")], inMarkdown: table as String).count == 1)
     }
 
     @Test func nothingMarkedIsNothingToRead() {
@@ -313,8 +343,8 @@ struct LampWritingReviewPassageCostTests {
             // to four, where searched whole it would be hundreds of times.
             #expect(read <= 4 * text.length, "\(items) items: \(read) units read of \(text.length)")
             read = 0
-            let blockEnds = LampWritingReview.blockEnds(of: text as String)
-            let perItem = LampWritingReview.passages(ranges, in: text, blockEnds: blockEnds, reading: { read += $0 })
+            let blocks = LampWritingReview.passageBlocks(of: text as String)
+            let perItem = LampWritingReview.passages(ranges, in: text, blocks: blocks, reading: { read += $0 })
             #expect(perItem.count == ranges.count)
             #expect(read <= 4 * text.length, "\(items) items in blocks: \(read) units read of \(text.length)")
         }
