@@ -443,8 +443,14 @@ public enum LampWritingReviewMarkdown {
     /// cell. A caret is left as it is: on an empty block it clears the
     /// whole mark it stands in.
     ///
-    /// From a line's start it also takes the line end before it, for a
-    /// place words were taken out that the page draws at the block's start.
+    /// From a line's start it also takes the line end before it and the
+    /// closing marks the line above ends with, for a place words were taken
+    /// out that the page draws at the block's start. Still apart: a place
+    /// the page draws at the next block's start from the end of this one's
+    /// last line is taken by this ✓ too, and in a writing saved with
+    /// `\r\n` endings the page does not see a blank line as one, so a place
+    /// at a paragraph's end is drawn on the next paragraph, whose ✓ does not
+    /// reach it.
     ///
     /// For a block's ✓ only. A selection never reaches: see the Mac's
     /// `WritingReviewSession.restoring(_:in:)`.
@@ -457,18 +463,22 @@ public enum LampWritingReviewMarkdown {
         while lineEnd > last.location, [0x0A, 0x0D].contains(source.character(at: lineEnd - 1)) { lineEnd -= 1 }
         let before = source.substring(with: NSRange(location: first.location, length: range.location - first.location))
         var start = isOnlyOpeningSyntax(before) ? first.location : range.location
-        // From a line's start, back over the line end before it: a place
-        // words were taken out at the end of the line above is drawn by the
-        // page before the next words, at this block's start (its
-        // review-trace.js), so this ✓ is the one beside it. Left behind, it
-        // was drawn there again after every press (found reviewing the count,
-        // 2026-12-04).
-        // After a blank line that line end is the blank line's own, and a
-        // place at the end of the paragraph above, drawn there, is not
-        // reached.
-        if start == first.location, start > 0 {
+        // From a line's start, back over the line end before it and the
+        // closing syntax the line above ends with: a place words were taken
+        // out at the end of that line's words is drawn by the page before
+        // the next words, at this block's start (its review-trace.js), so
+        // this ✓ is the one beside it. Left behind, it was drawn there again
+        // after every press (found reviewing the count, 2026-12-04). After a
+        // blank line that line end is the blank line's own, and a place at
+        // the end of the paragraph above, drawn there, is not reached. Not
+        // from a blank line: a range a page sent for a loose list's item can
+        // be found starting on the blank line the page does not write, and
+        // the line end before that is the item above's.
+        let startsBlank = source.substring(with: first).allSatisfy(\.isWhitespace)
+        if start == first.location, start > 0, !startsBlank {
             let crlf = start >= 2 && source.character(at: start - 2) == 0x0D && source.character(at: start - 1) == 0x0A
             start -= crlf ? 2 : 1
+            start = Self.beforeClosingSyntax(start, of: source)
         }
         let tail = NSMaxRange(range) < lineEnd
             ? source.substring(with: NSRange(location: NSMaxRange(range), length: lineEnd - NSMaxRange(range)))
@@ -504,6 +514,33 @@ public enum LampWritingReviewMarkdown {
         rest = rest.replacing(#/\[\^[^\]\s]+\]:/#, with: "")
         rest = rest.replacing(#/\d{1,9}[.)]/#, with: "")
         return rest.allSatisfy { " \t>#-+*_~`[!\\".contains($0) }
+    }
+
+    /// Where the closing syntax a line ends with at `end` begins: the
+    /// marks that close emphasis or code, and a link's `](destination)`,
+    /// which the page draws nothing of. A destination is looked for only so
+    /// far back, so a long line is never read whole.
+    private static func beforeClosingSyntax(_ end: Int, of source: NSString) -> Int {
+        let lineStart = source.lineRange(for: NSRange(location: end, length: 0)).location
+        var at = end
+        while at > lineStart {
+            let unit = source.character(at: at - 1)
+            if [0x2A, 0x5F, 0x7E, 0x60, 0x5D, 0x20, 0x09].contains(unit) {
+                at -= 1
+                continue
+            }
+            if unit == 0x29 {
+                let from = max(lineStart, at - 2_048)
+                let open = source.range(of: "](", options: .backwards, range: NSRange(location: from, length: at - from))
+                if open.location != NSNotFound,
+                   isOnlyClosingSyntax(source.substring(with: NSRange(location: open.location, length: end - open.location)), heading: false) {
+                    at = open.location
+                    continue
+                }
+            }
+            break
+        }
+        return at
     }
 
     private static func isOnlyClosingSyntax(_ suffix: String, heading: Bool) -> Bool {

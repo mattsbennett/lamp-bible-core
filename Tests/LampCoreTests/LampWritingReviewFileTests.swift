@@ -972,6 +972,29 @@ struct LampWritingReviewCheckTakesItsPlaceTests {
         let third = (paragraphs as NSString).range(of: "Three four.")
         #expect(marked.clearing(LampWritingReviewMarkdown.wholeBlock(third, of: paragraphs), in: paragraphs).passageCount(in: paragraphs) == 1)
     }
+
+    /// From Codex's review of the fix: a place inside a bold run's closing
+    /// marks, which the page passes over to the next item; and a loose
+    /// list, whose item a page's ✓ can be found asking for from the blank
+    /// line it does not write, where the place above is drawn on the item
+    /// above and is not this ✓'s.
+    @Test func aChecksReachKnowsClosingMarksAndBlankLines() {
+        func secondItemsCheck(from old: String, to new: String, startingAt start: (NSString) -> Int) -> Int {
+            let review = LampWritingReview(writingID: "w").markingAssistantChange(from: old, to: new)
+            let source = new as NSString
+            let from = start(source)
+            let asked = LampWritingReviewMarkdown.wholeBlock(NSRange(location: from, length: source.length - from), of: new)
+            return review.clearing(asked, in: new).passageCount(in: new)
+        }
+        let bold = "- **First.**\n- Second."
+        #expect(LampWritingReview(writingID: "w").markingAssistantChange(from: "- **First. DeleteMe**\n- Second.", to: bold).passageCount(in: bold) == 1)
+        #expect(secondItemsCheck(from: "- **First. DeleteMe**\n- Second.", to: bold) { $0.range(of: "- Second").location } == 0)
+        let loose = "- First item.\n\n- Replaced item."
+        let looseOld = "- First item. DeleteMe\n\n- Original item."
+        #expect(LampWritingReview(writingID: "w").markingAssistantChange(from: looseOld, to: loose).passageCount(in: loose) == 2)
+        #expect(secondItemsCheck(from: looseOld, to: loose) { $0.range(of: "- Replaced").location } == 1)
+        #expect(secondItemsCheck(from: looseOld, to: loose) { $0.range(of: "- Replaced").location - 1 } == 1)
+    }
 }
 
 /// A bare URL stops at a table's pipe.
