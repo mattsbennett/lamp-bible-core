@@ -246,11 +246,16 @@ public enum LampProse {
         return out
     }
 
-    /// `.disableSmartOpts`: cmark otherwise curls the writer's quotes and
-    /// turns `--` into a dash, where the editor runs with its typographer
-    /// off. No `.parseBlockDirectives`: `@someone **word**` is a DocC
-    /// directive to swift-markdown and loses its inline content, where the
-    /// editor gives a plain paragraph.
+    /// A footnote's text as the editor reads it: each line inline, joined
+    /// by breaks, so a note that begins `1. ` or `- ` is words, not a list.
+    /// For a surface that has a note's text alone.
+    public static func footnoteText(_ source: String, options: LampProseOptions = .writing) -> LampProseText {
+        guard case .paragraph(let text)? = footnoteBlocks(source, options: options).first else {
+            return LampProseText(AttributedString())
+        }
+        return text
+    }
+
     /// A footnote's words as the editor draws them (its `definitionHTML`):
     /// each line read alone as inline text, the lines joined by breaks, so
     /// nothing in a note spans a line and nothing in it opens a block — a
@@ -290,6 +295,11 @@ public enum LampProse {
         return text
     }
 
+    /// `.disableSmartOpts`: cmark otherwise curls the writer's quotes and
+    /// turns `--` into a dash, where the editor runs with its typographer
+    /// off. No `.parseBlockDirectives`: `@someone **word**` is a DocC
+    /// directive to swift-markdown and loses its inline content, where the
+    /// editor gives a plain paragraph.
     private static func document(_ source: String) -> Document {
         Document(parsing: source, options: [.disableSmartOpts])
     }
@@ -545,18 +555,43 @@ public enum LampProse {
         return LampProseText(out.text)
     }
 
-    /// The inline content as it is read, and how many `<u>` tags stand open
-    /// at the end of it.
+    /// The inline content as it is read, and how many style tags of each
+    /// kind stand open at the end of it.
     ///
     /// Underline is not Markdown: a writing stores it as inline HTML,
-    /// `<u>words</u>`, and cmark gives each tag as a node of its own, a
-    /// sibling of the words between, so what is underlined is known only by
-    /// counting through the block in reading order. The count is the
-    /// block's, as a browser's is a paragraph's: a tag left open runs to the
-    /// end of the block, and a closing tag with nothing open is dropped.
+    /// `<u>words</u>`, and the editor writes bold, italic or strikethrough
+    /// as `<strong>`, `<em>` or `<s>` where Markdown's marks would not read
+    /// back as written (LampProseTagStyle). cmark gives each tag as a node of
+    /// its own, a sibling of the words between, so what a tag styles is
+    /// known only by counting through the block in reading order. The count
+    /// is the block's, as a browser's is a paragraph's: a tag left open runs
+    /// to the end of the block, and a closing tag with nothing open is
+    /// dropped.
     private struct Inline {
         var text = AttributedString()
         var underline = 0
+        var strikethrough = 0
+        var bold = 0
+        var italic = 0
+
+        mutating func count(_ style: LampProseTagStyle, opens: Bool) {
+            func step(_ value: inout Int) { value = opens ? value + 1 : max(0, value - 1) }
+            switch style {
+            case .underline: step(&underline)
+            case .strikethrough: step(&strikethrough)
+            case .bold: step(&bold)
+            case .italic: step(&italic)
+            }
+        }
+
+        /// What the open tags add to the words' own emphasis.
+        var tagIntent: InlinePresentationIntent {
+            var intent: InlinePresentationIntent = []
+            if strikethrough > 0 { intent.insert(.strikethrough) }
+            if bold > 0 { intent.insert(.stronglyEmphasized) }
+            if italic > 0 { intent.insert(.emphasized) }
+            return intent
+        }
     }
 
     private static func walk(
@@ -609,10 +644,10 @@ public enum LampProse {
                         "\n", to: &out, intent: intent.union(.lineBreak),
                         link: link, image: image
                     )
-                } else if let opens = underlineTag(html.rawHTML) {
-                    // Underline, as the editor stores it: the tag is not
-                    // drawn, and what it holds is underlined.
-                    out.underline = opens ? out.underline + 1 : max(0, out.underline - 1)
+                } else if let tag = styleTag(html.rawHTML) {
+                    // A style the editor writes as a tag: the tag is not
+                    // drawn, and what it holds has the style.
+                    out.count(tag.style, opens: tag.opens)
                 } else {
                     append(restored(html.rawHTML), to: &out, intent: intent, link: link, image: image)
                 }
@@ -673,7 +708,7 @@ public enum LampProse {
         footnote: String? = nil
     ) {
         append(
-            string, to: &out.text, intent: intent, link: link, image: image,
+            string, to: &out.text, intent: intent.union(out.tagIntent), link: link, image: image,
             footnote: footnote, underlined: out.underline > 0
         )
     }
@@ -728,29 +763,42 @@ public enum LampProse {
         return out.isEmpty ? [(text, nil)] : out
     }
 
+    /// The style an inline tag opens or closes, or nil for any other tag.
+    ///
+    /// The editor writes `<u>`, and `<strong>`, `<em>` or `<s>` where
+    /// Markdown's own marks would not read back; it reads every name its
+    /// marks take (`<b>`, `<i>`, `<del>`, `<strike>`) in any spelling a
+    /// browser takes for the element, so these are read too: `<U>`,
+    /// `<u class="x">`, `</u >`, `<u/>`. Not `<ul>`, `<sup>` or any other
+    /// name that begins the same way.
+    public static func styleTag(_ raw: String) -> (style: LampProseTagStyle, opens: Bool)? {
+        let tag = raw.trimmingCharacters(in: .whitespaces).lowercased()
+        guard tag.count >= 3, tag.hasPrefix("<"), tag.hasSuffix(">") else { return nil }
+        var body = tag.dropFirst().dropLast()
+        let closes = body.hasPrefix("/")
+        if closes { body = body.dropFirst() }
+        let name = body.prefix { ("a"..."z").contains($0) }
+        let rest = body.dropFirst(name.count)
+        if closes {
+            guard rest.allSatisfy(\.isWhitespace) else { return nil }
+        } else if let first = rest.first, first != "/", !first.isWhitespace {
+            return nil
+        }
+        let style: LampProseTagStyle
+        switch name {
+        case "u": style = .underline
+        case "s", "del", "strike": style = .strikethrough
+        case "strong", "b": style = .bold
+        case "em", "i": style = .italic
+        default: return nil
+        }
+        return (style, !closes)
+    }
+
     /// Whether a piece of inline HTML is a line break.
     ///
     /// Any spelling of it: `<br   />` and `<br class="x">` are breaks to the
     /// editor too, and matching three exact spellings drew the tag.
-    /// Whether an inline tag opens an underline (`true`), closes one
-    /// (`false`), or is some other tag (`nil`). The editor writes `<u>` and
-    /// `</u>`; it reads any spelling a browser takes for the same element,
-    /// so these are read too: `<U>`, `<u class="x">`, `</u >`.
-    public static func underlineTag(_ raw: String) -> Bool? {
-        let tag = raw.trimmingCharacters(in: .whitespaces).lowercased()
-        guard tag.hasSuffix(">") else { return nil }
-        if tag.hasPrefix("</u") {
-            let rest = tag.dropFirst(3).dropLast()
-            return rest.allSatisfy(\.isWhitespace) ? false : nil
-        }
-        guard tag.hasPrefix("<u") else { return nil }
-        // `<u>`, `<u/>`, or the tag with attributes after a space; not
-        // `<ul>`, `<us>` or any other name that begins with a u.
-        let rest = tag.dropFirst(2).dropLast()
-        guard let first = rest.first else { return true }
-        return first == "/" || first.isWhitespace ? true : nil
-    }
-
     private static func isBreakTag(_ raw: String) -> Bool {
         var rest = Substring(raw.trimmingCharacters(in: .whitespaces).lowercased())
         guard rest.hasPrefix("<br") else { return false }

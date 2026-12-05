@@ -264,7 +264,7 @@ struct LampWritingImportTests {
             A point.[^1] Another.[^missing]
             </details>
 
-            Some words <u>underlined</u> and ~~struck~~, as Lamp stores them.
+            Some words <u>underlined</u> and ~~struck~~, as Lamp stores them, and <em><s>both</s></em>ed.
 
             ```
             <div>an example, not the writing's own HTML</div>
@@ -296,8 +296,9 @@ struct LampWritingImportTests {
         #expect(warned.errors.isEmpty)
         #expect(warned.warnings.contains { $0.contains("../audits/2PE.md") })
         #expect(warned.warnings.contains { $0.contains("<details>, <summary>") && !$0.contains("<div>") })
-        // Underline is stored as `<u>`, so it is no warning.
-        #expect(!warned.warnings.contains { $0.contains("<u>") })
+        // Underline is stored as `<u>`, and the editor's fallback tags are
+        // its own, so neither is a warning.
+        #expect(!warned.warnings.contains { $0.contains("<u>") || $0.contains("<em>") || $0.contains("<s>") })
         #expect(warned.warnings.contains { $0.contains("[^missing]") && !$0.contains("[^1]") })
 
         let result = try await library.applyWritingImport(plan, selecting: Set(plan.items.map(\.id)))

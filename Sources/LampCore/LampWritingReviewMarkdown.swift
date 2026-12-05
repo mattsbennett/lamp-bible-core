@@ -534,17 +534,19 @@ public enum LampWritingReviewMarkdown {
     private static func isOnlyOpeningSyntax(_ prefix: String) -> Bool {
         var rest = prefix
         rest = rest.replacing(#/\[\^[^\]\s]+\]:/#, with: "")
-        // Underline's opening tag, drawn as nothing.
-        rest = rest.replacing(#/(?i)<u(?:[ \t][^<>]*)?>/#, with: "")
+        // A style's opening tag (`<u>`, `<strong>`), drawn as nothing; an
+        // escaped one, `\<u>`, is its characters.
+        rest = rest.replacingOccurrences(of: "\\<", with: "x")
+        rest = rest.replacing(#/(?i)<(?:u|s|del|strike|strong|b|em|i)(?:[ \t][^<>]*)?>/#, with: "")
         rest = rest.replacing(#/\d{1,9}[.)]/#, with: "")
         return rest.allSatisfy { " \t>#-+*_~`[!\\".contains($0) }
     }
 
     /// Where the closing syntax a line ends with at `end` begins: the
-    /// marks that close emphasis or code, underline's `</u>`, and a link's
-    /// `](destination)`, which the page draws nothing of. A destination or
-    /// a tag is looked for only so far back, so a long line is never read
-    /// whole.
+    /// marks that close emphasis or code, a style's closing tag (`</u>`,
+    /// `</strong>`) unless it is escaped, and a link's `](destination)`,
+    /// which the page draws nothing of. A destination or a tag is looked
+    /// for only so far back, so a long line is never read whole.
     private static func beforeClosingSyntax(_ end: Int, of source: NSString) -> Int {
         let lineStart = source.lineRange(for: NSRange(location: end, length: 0)).location
         var at = end
@@ -558,7 +560,8 @@ public enum LampWritingReviewMarkdown {
                 let from = max(lineStart, at - 16)
                 let open = source.range(of: "<", options: .backwards, range: NSRange(location: from, length: at - from))
                 if open.location != NSNotFound,
-                   LampProse.underlineTag(source.substring(with: NSRange(location: open.location, length: at - open.location))) == false {
+                   LampProse.styleTag(source.substring(with: NSRange(location: open.location, length: at - open.location)))?.opens == false,
+                   !isEscaped(open.location, in: source) {
                     at = open.location
                     continue
                 }
@@ -577,9 +580,20 @@ public enum LampWritingReviewMarkdown {
         return at
     }
 
+    /// Whether the character at `index` follows an odd run of backslashes.
+    private static func isEscaped(_ index: Int, in source: NSString) -> Bool {
+        var backslashes = 0
+        var at = index
+        while at > 0, source.character(at: at - 1) == 0x5C {
+            backslashes += 1
+            at -= 1
+        }
+        return backslashes % 2 == 1
+    }
+
     private static func isOnlyClosingSyntax(_ suffix: String, heading: Bool) -> Bool {
         let rest = suffix.replacing(#/\]\([^()\s]*(?:\s+"[^"]*")?\)/#, with: "")
-            .replacing(#/(?i)<\/u[ \t]*>/#, with: "")
+            .replacing(#/(?i)<\/(?:u|s|del|strike|strong|b|em|i)[ \t]*>/#, with: "")
         return rest.allSatisfy { " \t*_~`]".contains($0) || (heading && $0 == "#") }
     }
 

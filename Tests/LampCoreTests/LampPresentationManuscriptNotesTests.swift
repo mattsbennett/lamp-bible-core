@@ -70,6 +70,12 @@ struct LampPresentationManuscriptNotesTests {
             fromMarkdown: "One ~~two~~ <u>three</u> and <U>four</U>."
         )
         #expect(body == "One two three and four.")
+        // And the tags the editor writes where Markdown's marks would not
+        // read back.
+        #expect(
+            LampPresentationManuscriptNotes.plainText(fromMarkdown: "A <em><s>word</s></em>s and <strong>(x)</strong>y.")
+                == "A words and (x)y."
+        )
     }
 
     @Test func readsATableAsItsCells() {

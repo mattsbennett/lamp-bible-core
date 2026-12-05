@@ -995,6 +995,31 @@ struct LampWritingReviewCheckTakesItsPlaceTests {
         let opening = "- <u>First</u> item.\n- Second."
         let words = (opening as NSString).range(of: "First")
         #expect(LampWritingReviewMarkdown.wholeBlock(words, of: opening).location == 0)
+        // The editor's fallback tags are reached over as `</u>` is.
+        let struck = "- <s>First.</s>\n- Second."
+        let struckReview = LampWritingReview(writingID: "w")
+            .markingAssistantChange(from: "- <s>First. DeleteMe</s>\n- Second.", to: struck)
+        let struckFrom = (struck as NSString).range(of: "- Second").location
+        let struckAsked = LampWritingReviewMarkdown.wholeBlock(
+            NSRange(location: struckFrom, length: (struck as NSString).length - struckFrom), of: struck
+        )
+        #expect(struckReview.clearing(struckAsked, in: struck).passageCount(in: struck) == 0)
+        let emphasised = "- <em>First</em> item."
+        #expect(LampWritingReviewMarkdown.wholeBlock((emphasised as NSString).range(of: "First"), of: emphasised).location == 0)
+    }
+
+    /// An escaped tag is its characters, which the writer sees: a check
+    /// does not reach back over one into the item above, nor take an
+    /// escaped opening tag as the start of its words.
+    @Test func aChecksReachStopsAtAnEscapedTag() {
+        let text = "- First \\</u>\n- Second."
+        let source = text as NSString
+        let from = source.range(of: "- Second").location
+        let asked = LampWritingReviewMarkdown.wholeBlock(NSRange(location: from, length: source.length - from), of: text)
+        #expect(asked.location == from - 1, "reached to \(asked.location), the escaped tag ends at \(from - 1)")
+        let opening = "- \\<u>First item."
+        let words = (opening as NSString).range(of: "First")
+        #expect(LampWritingReviewMarkdown.wholeBlock(words, of: opening).location == words.location)
     }
 
     @Test func aChecksReachKnowsClosingMarksAndBlankLines() {

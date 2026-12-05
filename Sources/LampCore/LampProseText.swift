@@ -88,6 +88,14 @@ public enum LampFootnoteReferenceAttribute: AttributedStringKey {
     public static let name = "lampFootnoteReference"
 }
 
+/// A style an inline HTML tag gives the words it holds, as a writing
+/// stores it: underline always (`<u>`), and bold, italic or strikethrough
+/// (`<strong>`, `<em>`, `<s>`) where the editor found Markdown's own marks
+/// would not read back as written.
+public enum LampProseTagStyle: Sendable, Hashable {
+    case underline, strikethrough, bold, italic
+}
+
 /// Underlined words: what a writing stores as `<u>words</u>`.
 ///
 /// Markdown has no underline, so a writing keeps it as inline HTML, which

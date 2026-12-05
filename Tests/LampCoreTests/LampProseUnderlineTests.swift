@@ -70,16 +70,54 @@ struct LampProseUnderlineTests {
 
     /// Any spelling a browser takes for the element, and nothing else.
     @Test func theTagIsReadAsABrowserReadsIt() {
-        #expect(LampProse.underlineTag("<u>") == true)
-        #expect(LampProse.underlineTag("<U>") == true)
-        #expect(LampProse.underlineTag("<u class=\"x\">") == true)
-        #expect(LampProse.underlineTag("<u/>") == true)
-        #expect(LampProse.underlineTag("</u>") == false)
-        #expect(LampProse.underlineTag("</U >") == false)
-        #expect(LampProse.underlineTag("<ul>") == nil)
-        #expect(LampProse.underlineTag("<us>") == nil)
-        #expect(LampProse.underlineTag("</ul>") == nil)
-        #expect(LampProse.underlineTag("<b>") == nil)
+        func read(_ raw: String) -> String? {
+            LampProse.styleTag(raw).map { "\($0.style) \($0.opens ? "opens" : "closes")" }
+        }
+        #expect(read("<u>") == "underline opens")
+        #expect(read("<U>") == "underline opens")
+        #expect(read("<u class=\"x\">") == "underline opens")
+        #expect(read("<u/>") == "underline opens")
+        #expect(read("</u>") == "underline closes")
+        #expect(read("</U >") == "underline closes")
+        #expect(read("<ul>") == nil)
+        #expect(read("<us>") == nil)
+        #expect(read("</ul>") == nil)
+        #expect(read("<sup>") == nil)
+        #expect(read("<span>") == nil)
+        #expect(read("</u x>") == nil)
+        // The editor's other marks, as it writes them and as it reads them.
+        #expect(read("<strong>") == "bold opens")
+        #expect(read("<b>") == "bold opens")
+        #expect(read("</em>") == "italic closes")
+        #expect(read("<i>") == "italic opens")
+        #expect(read("<s>") == "strikethrough opens")
+        #expect(read("<del>") == "strikethrough opens")
+        #expect(read("</strike>") == "strikethrough closes")
+    }
+
+    /// Where Markdown's marks would not read back, the editor writes bold,
+    /// italic and strikethrough as tags. They are drawn as those styles.
+    @Test func theEditorsFallbackTagsAreTheirStyles() throws {
+        let text = try paragraph("See <u>note<s>(old)</s></u><s>copy</s>, <em><s>word</s></em>s and <strong>(x)</strong>y.")
+        #expect(text.plain == "See note(old)copy, words and (x)y.")
+        #expect(struck(text).joined() == "(old)copyword")
+        #expect(underlined(text).joined() == "note(old)")
+        let italic = text.text.runs.filter { $0.inlinePresentationIntent?.contains(.emphasized) == true }
+            .map { String(text.text[$0.range].characters) }
+        #expect(italic == ["word"])
+        let bold = text.text.runs.filter { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true }
+            .map { String(text.text[$0.range].characters) }
+        #expect(bold == ["(x)"])
+    }
+
+    /// A footnote's text alone, as a surface listing notes has it: read as
+    /// the editor reads a note, a line at a time, so one that begins like a
+    /// list is words, and its underline is drawn.
+    @Test func aFootnotesTextIsReadAsTheEditorReadsANote() {
+        let note = LampProse.footnoteText("1. A <u>note</u> here.")
+        #expect(note.plain == "1. A note here.")
+        #expect(underlined(note) == ["note"])
+        #expect(LampProse.footnoteText("").plain == "")
     }
 
     /// Where the editor shows the characters, so does this: in code, and

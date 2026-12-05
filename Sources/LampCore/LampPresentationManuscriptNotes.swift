@@ -169,10 +169,11 @@ public enum LampPresentationManuscriptNotes {
             (#"\*([^*]+)\*"#, "$1"),
             (#"__([^_]+)__"#, "$1"),
             (#"`([^`]+)`"#, "$1"),
-            // Strikethrough, and underline, which a writing stores as the
-            // tags `<u>` and `</u>`.
+            // Strikethrough, and the style tags a writing stores: `<u>`
+            // always, and `<strong>`, `<em>` or `<s>` where Markdown's marks
+            // would not read back (LampProse.styleTag).
             (#"~~([^~]+)~~"#, "$1"),
-            (#"(?i)</?u(\s[^<>]*)?/?>"#, ""),
+            (#"(?i)</?(?:u|s|del|strike|strong|b|em|i)(\s[^<>]*)?/?>"#, ""),
         ] {
             result = result.replacingOccurrences(
                 of: pattern,
