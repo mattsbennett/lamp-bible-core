@@ -502,11 +502,20 @@ public struct LampWritingReview: Codable, Equatable, Sendable {
     /// block's words, or where the next block begins if that is sooner, as
     /// a table's next cell does.
     ///
-    /// Two blocks a page draws are not here, and a change over either counts
-    /// one passage fewer than the ✓s beside it: the empty cell a page adds
-    /// to a table row written short, which has no text to stand in, and a
-    /// paragraph inside an HTML block, which the model does not read. Both
-    /// are rare in a writing, and a count one short there costs little.
+    /// Core reads the Markdown and the page reads its own document, and on
+    /// these rare shapes the two disagree, so the count is one passage off
+    /// the ✓s beside a change:
+    /// - the empty cell a page adds to a table row written short, which has
+    ///   no text to stand in;
+    /// - a paragraph inside an HTML block, which the model does not read;
+    /// - a paragraph straight above a table, to which cmark gives no place;
+    /// - a table's body row written indented, whose cells cmark places by
+    ///   the head row's columns;
+    /// - a table inside a list item straight under its paragraph, whose
+    ///   text read alone is indented code;
+    /// - a code block's closing fence, counted as the code's;
+    /// - a link to a recording alone on a line under a paragraph, which the
+    ///   page makes an audio block and cmark leaves in the paragraph.
     static func passageBlocks(of text: String) -> [PassageBlock] {
         let source = text as NSString
         let model = LampMarkdownModel(parsing: text)
