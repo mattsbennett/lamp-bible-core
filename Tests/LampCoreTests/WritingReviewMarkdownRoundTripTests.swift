@@ -94,6 +94,9 @@ struct WritingReviewMarkdownRoundTripTests {
         // Not a tag, so left alone: the line already reads the same.
         let notATag = "x <\(s)1\(e)> y"
         #expect(Markdown.drawable(notATag, numbering: false) == notATag)
+        // An escaped tag is drawn as its characters, so a mark on them stays.
+        let escaped = "Write \\<\(s)u\(e)> here."
+        #expect(Markdown.drawable(escaped, numbering: false) == escaped)
     }
 
     /// A marker beside a straight quote keeps its place. The judge read

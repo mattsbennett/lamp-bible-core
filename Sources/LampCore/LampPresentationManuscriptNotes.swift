@@ -172,7 +172,7 @@ public enum LampPresentationManuscriptNotes {
             // Strikethrough, and underline, which a writing stores as the
             // tags `<u>` and `</u>`.
             (#"~~([^~]+)~~"#, "$1"),
-            (#"(?i)</?u(\s[^>]*)?/?>"#, ""),
+            (#"(?i)</?u(\s[^<>]*)?/?>"#, ""),
         ] {
             result = result.replacingOccurrences(
                 of: pattern,

@@ -978,6 +978,25 @@ struct LampWritingReviewCheckTakesItsPlaceTests {
     /// list, whose item a page's ✓ can be found asking for from the blank
     /// line it does not write, where the place above is drawn on the item
     /// above and is not this ✓'s.
+    /// The same with underline's tags, which the page draws nothing of: a
+    /// word taken from the end of an underlined item leaves its place
+    /// beside the next item, whose check reaches back over `</u>` to it.
+    @Test func aChecksReachKnowsUnderlineTags() {
+        let new = "- <u>First.</u>\n- Second."
+        let old = "- <u>First. DeleteMe</u>\n- Second."
+        let review = LampWritingReview(writingID: "w").markingAssistantChange(from: old, to: new)
+        #expect(review.passageCount(in: new) == 1)
+        let source = new as NSString
+        let from = source.range(of: "- Second").location
+        let asked = LampWritingReviewMarkdown.wholeBlock(NSRange(location: from, length: source.length - from), of: new)
+        #expect(review.clearing(asked, in: new).passageCount(in: new) == 0)
+        // And the words of an item that opens with the tag reach back over
+        // it to the item's start.
+        let opening = "- <u>First</u> item.\n- Second."
+        let words = (opening as NSString).range(of: "First")
+        #expect(LampWritingReviewMarkdown.wholeBlock(words, of: opening).location == 0)
+    }
+
     @Test func aChecksReachKnowsClosingMarksAndBlankLines() {
         func secondItemsCheck(from old: String, to new: String, startingAt start: (NSString) -> Int) -> Int {
             let review = LampWritingReview(writingID: "w").markingAssistantChange(from: old, to: new)

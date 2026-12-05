@@ -279,11 +279,19 @@ public enum LampWritingReviewMarkdown {
             // leaves it showing as its characters: `<u>` is how a writing
             // stores underline, and a change of the tag alone (`<u>` to
             // `<ins>`) marks its name. Every marker in it goes after the
-            // `>`, a point where the words it opens or closes stand.
+            // `>`, a point where the words it opens or closes stand. An
+            // escaped `\<u>` is its characters, drawn, and left alone.
+            let tagged = kept
             kept = kept.replacing(#/<([\/A-Za-z0-9\-\x{E000}-\x{E01A}]+)>/#) { match in
                 let inside = String(match.output.1)
                 let name = unmarked(inside)
-                guard inside != name,
+                var escapes = 0
+                var at = match.range.lowerBound
+                while at > tagged.startIndex, tagged[tagged.index(before: at)] == "\\" {
+                    escapes += 1
+                    at = tagged.index(before: at)
+                }
+                guard escapes % 2 == 0, inside != name,
                       name.wholeMatch(of: #/\/?[A-Za-z][A-Za-z0-9\-]*/#) != nil
                 else { return String(match.output.0) }
                 return "<\(name)>\(markers(in: inside))"
@@ -448,9 +456,10 @@ public enum LampWritingReviewMarkdown {
     /// Judged by the characters standing there, not by the parser, which
     /// reads `[^1]: **Note**` as a link's definition and starts indented
     /// code after its indent. Before the words: indentation, `>`, `#`, a
-    /// list's marker or number, footnote labels, and the `*` `_` `~` `` ` ``
-    /// `[` `!` that open emphasis, code or a link. After them: the same
-    /// closing marks, `]`, and a link's `(destination)`. Anything else,
+    /// list's marker or number, footnote labels, the `*` `_` `~` `` ` ``
+    /// `[` `!` that open emphasis, code or a link, and underline's `<u>`.
+    /// After them: the same closing marks, `</u>`, `]`, and a link's
+    /// `(destination)`. Anything else,
     /// a word or another table cell's `|`, stops the reach at that end,
     /// so it never takes in words the writer did not see or a neighbour's
     /// cell. A caret is left as it is: on an empty block it clears the
@@ -525,14 +534,17 @@ public enum LampWritingReviewMarkdown {
     private static func isOnlyOpeningSyntax(_ prefix: String) -> Bool {
         var rest = prefix
         rest = rest.replacing(#/\[\^[^\]\s]+\]:/#, with: "")
+        // Underline's opening tag, drawn as nothing.
+        rest = rest.replacing(#/(?i)<u(?:[ \t][^<>]*)?>/#, with: "")
         rest = rest.replacing(#/\d{1,9}[.)]/#, with: "")
         return rest.allSatisfy { " \t>#-+*_~`[!\\".contains($0) }
     }
 
     /// Where the closing syntax a line ends with at `end` begins: the
-    /// marks that close emphasis or code, and a link's `](destination)`,
-    /// which the page draws nothing of. A destination is looked for only so
-    /// far back, so a long line is never read whole.
+    /// marks that close emphasis or code, underline's `</u>`, and a link's
+    /// `](destination)`, which the page draws nothing of. A destination or
+    /// a tag is looked for only so far back, so a long line is never read
+    /// whole.
     private static func beforeClosingSyntax(_ end: Int, of source: NSString) -> Int {
         let lineStart = source.lineRange(for: NSRange(location: end, length: 0)).location
         var at = end
@@ -541,6 +553,15 @@ public enum LampWritingReviewMarkdown {
             if [0x2A, 0x5F, 0x7E, 0x60, 0x5D, 0x20, 0x09].contains(unit) {
                 at -= 1
                 continue
+            }
+            if unit == 0x3E {
+                let from = max(lineStart, at - 16)
+                let open = source.range(of: "<", options: .backwards, range: NSRange(location: from, length: at - from))
+                if open.location != NSNotFound,
+                   LampProse.underlineTag(source.substring(with: NSRange(location: open.location, length: at - open.location))) == false {
+                    at = open.location
+                    continue
+                }
             }
             if unit == 0x29 {
                 let from = max(lineStart, at - 2_048)
@@ -558,6 +579,7 @@ public enum LampWritingReviewMarkdown {
 
     private static func isOnlyClosingSyntax(_ suffix: String, heading: Bool) -> Bool {
         let rest = suffix.replacing(#/\]\([^()\s]*(?:\s+"[^"]*")?\)/#, with: "")
+            .replacing(#/(?i)<\/u[ \t]*>/#, with: "")
         return rest.allSatisfy { " \t*_~`]".contains($0) || (heading && $0 == "#") }
     }
 
