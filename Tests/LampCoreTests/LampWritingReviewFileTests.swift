@@ -899,16 +899,16 @@ struct WritingReviewMarkdownCodeFencesTests {
             let range = NSRange(location: start, length: stop - start)
             return source.substring(with: Markdown.wholeBlock(range, of: text))
         }
-        #expect(reach("Body.\n\n[^1]: On the release.", from: "On") == "[^1]: On the release.")
+        #expect(reach("Body.\n\n[^1]: On the release.", from: "On") == "\n[^1]: On the release.")
         // Taken by the parser for a link's definition, drawn by the page
         // as a footnote: the line decides, not the parse.
-        #expect(reach("Body.\n\n[^1]: **Note**", from: "Note", to: "Note") == "[^1]: **Note**")
+        #expect(reach("Body.\n\n[^1]: **Note**", from: "Note", to: "Note") == "\n[^1]: **Note**")
         #expect(reach("[^1]: ***Note*** on it.", from: "Note") == "[^1]: ***Note*** on it.")
         #expect(reach("[^1]: [Source](https://x.com/a) says so.", from: "Source") == "[^1]: [Source](https://x.com/a) says so.")
-        #expect(reach("Intro.\n\n[^2]: Ends [here](https://x.com/b)", from: "Ends", to: "here") == "[^2]: Ends [here](https://x.com/b)")
+        #expect(reach("Intro.\n\n[^2]: Ends [here](https://x.com/b)", from: "Ends", to: "here") == "\n[^2]: Ends [here](https://x.com/b)")
         #expect(reach("**Whole line bold**", from: "Whole", to: "bold") == "**Whole line bold**")
         #expect(reach("# Title\n\nBody.", from: "Title", to: "Title") == "# Title")
-        #expect(reach("Intro.\n\n12. Item here", from: "Item") == "12. Item here")
+        #expect(reach("Intro.\n\n12. Item here", from: "Item") == "\n12. Item here")
         #expect(reach("> Quoted\n> words", from: "Quoted", to: "words") == "> Quoted\n> words")
         // A pipe inside the words is no table: the label is still taken.
         #expect(reach("[^1]: **A | B**", from: "A", to: "B") == "[^1]: **A | B**")
@@ -934,9 +934,43 @@ struct WritingReviewMarkdownCodeFencesTests {
         // (Codex).
         #expect(reach("#hashtag\n---", from: "hashtag", to: "hashtag") == "#hashtag\n---")
         #expect(reach("- Title\n  ---", from: "Title", to: "Title") == "- Title\n  ---")
+        // From a line's start it takes the line end before it, both kinds.
+        #expect(reach("- One.\n- Two.", from: "Two") == "\n- Two.")
+        #expect(reach("- One.\r\n- Two.", from: "Two") == "\r\n- Two.")
         // A caret is left where it is.
         let caret = NSRange(location: 3, length: 0)
         #expect(Markdown.wholeBlock(caret, of: "```\n```") == caret)
+    }
+}
+
+/// A block's ✓ takes the place words were taken out that the page draws
+/// beside it. A word taken out at the end of a list item is drawn before
+/// the next item's words; the ✓ there cleared the item's lines alone, the
+/// place stayed at the end of the line above, and the ✓ was drawn again
+/// after every press, with the count unchanged.
+struct LampWritingReviewCheckTakesItsPlaceTests {
+    @Test func aBlocksCheckClearsAPlaceDrawnAtItsStart() {
+        let old = "- First item. DeleteMe\n- Original item."
+        let new = "- First item.\n- Replaced item."
+        let review = LampWritingReview(writingID: "w").markingAssistantChange(from: old, to: new)
+        #expect(review.passageCount(in: new) == 1)
+        let source = new as NSString
+        // What the page's ✓ on the second item asks for: its whole line.
+        let line = source.lineRange(for: source.range(of: "Replaced"))
+        let asked = LampWritingReviewMarkdown.wholeBlock(NSRange(location: line.location, length: source.length - line.location), of: new)
+        let cleared = review.clearing(asked, in: new)
+        #expect(cleared.highlightedRanges(in: new).isEmpty)
+        #expect(cleared.passageCount(in: new) == 0)
+        // The first item's ✓ is not beside it, and leaves it.
+        let firstLine = NSRange(location: 0, length: source.range(of: "\n").location)
+        let other = review.clearing(LampWritingReviewMarkdown.wholeBlock(firstLine, of: new), in: new)
+        #expect(other.passageCount(in: new) == 1)
+        // After a blank line, a place at the end of the paragraph above is
+        // drawn there, and the next paragraph's ✓ does not reach it.
+        let paragraphs = "One two.\n\nThree four."
+        let marked = LampWritingReview(writingID: "w").markingAssistantChange(from: "One two. Gone.\n\nThree four.", to: paragraphs)
+        let third = (paragraphs as NSString).range(of: "Three four.")
+        #expect(marked.clearing(LampWritingReviewMarkdown.wholeBlock(third, of: paragraphs), in: paragraphs).passageCount(in: paragraphs) == 1)
     }
 }
 

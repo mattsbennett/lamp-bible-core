@@ -443,6 +443,9 @@ public enum LampWritingReviewMarkdown {
     /// cell. A caret is left as it is: on an empty block it clears the
     /// whole mark it stands in.
     ///
+    /// From a line's start it also takes the line end before it, for a
+    /// place words were taken out that the page draws at the block's start.
+    ///
     /// For a block's ✓ only. A selection never reaches: see the Mac's
     /// `WritingReviewSession.restoring(_:in:)`.
     public static func wholeBlock(_ range: NSRange, of text: String) -> NSRange {
@@ -453,7 +456,20 @@ public enum LampWritingReviewMarkdown {
         var lineEnd = NSMaxRange(last)
         while lineEnd > last.location, [0x0A, 0x0D].contains(source.character(at: lineEnd - 1)) { lineEnd -= 1 }
         let before = source.substring(with: NSRange(location: first.location, length: range.location - first.location))
-        let start = isOnlyOpeningSyntax(before) ? first.location : range.location
+        var start = isOnlyOpeningSyntax(before) ? first.location : range.location
+        // From a line's start, back over the line end before it: a place
+        // words were taken out at the end of the line above is drawn by the
+        // page before the next words, at this block's start (its
+        // review-trace.js), so this ✓ is the one beside it. Left behind, it
+        // was drawn there again after every press (found reviewing the count,
+        // 2026-12-04).
+        // After a blank line that line end is the blank line's own, and a
+        // place at the end of the paragraph above, drawn there, is not
+        // reached.
+        if start == first.location, start > 0 {
+            let crlf = start >= 2 && source.character(at: start - 2) == 0x0D && source.character(at: start - 1) == 0x0A
+            start -= crlf ? 2 : 1
+        }
         let tail = NSMaxRange(range) < lineEnd
             ? source.substring(with: NSRange(location: NSMaxRange(range), length: lineEnd - NSMaxRange(range)))
             : ""
