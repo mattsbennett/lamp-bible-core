@@ -63,6 +63,81 @@ struct LampWritingReviewPassageTests {
         #expect(LampWritingReview.passages([NSRange(location: 0, length: 14)], in: "First.\r\nSecond" as NSString).count == 1)
     }
 
+    /// The owner's screenshot (2026-12-04): a turn that wrote a tight list
+    /// of four paragraph-long bullets, marked whole, with a ✓ beside every
+    /// bullet on the page and "1 to Review" in the toolbar.
+    @Test func aChangedListIsOnePassageInEachItem() {
+        let old = "Let us pray.\n\nAmen."
+        let bullets = [
+            "- For those who mourn today, that they may know comfort and the nearness of the Lord who wept.",
+            "- For the family gathered here, that grief may not cut them off from one another or from hope.",
+            "- For all of us, that we may number our days and gain a heart of wisdom while we have them.",
+            "- For the church, that she may hold the living and the dead in one communion of love.",
+        ]
+        let added = "Let us pray.\n\n" + bullets.joined(separator: "\n") + "\n\nAmen."
+        #expect(empty.markingAssistantChange(from: old, to: added).passageCount(in: added) == 4)
+        // The list there already, every bullet rewritten.
+        let before = "Let us pray.\n\n" + [
+            "- For the bereaved.", "- For the family.", "- For ourselves.", "- For the church.",
+        ].joined(separator: "\n") + "\n\nAmen."
+        let review = empty.markingAssistantChange(from: before, to: added)
+        #expect(review.passageCount(in: added) == 4)
+        #expect(review.drawing(in: added).passageCount == 4)
+        // The same with `*` and `+` markers, and a numbered list.
+        for marker in ["* ", "+ ", "1. "] {
+            let other = added.replacingOccurrences(of: "\n- ", with: "\n" + marker)
+            #expect(empty.markingAssistantChange(from: old, to: other).passageCount(in: other) == 4, "\(marker)")
+        }
+        // One range over the whole list, as a draw of marks joined would
+        // hand it over.
+        let whole = (added as NSString).range(of: bullets.joined(separator: "\n"))
+        #expect(LampWritingReview.passages([whole], inMarkdown: added).count == 4)
+    }
+
+    @Test func aHeadingAndTheParagraphUnderItAreTwoPassages() {
+        let text = "## A new heading\nAnd a new paragraph under it.\n\nKept."
+        let review = empty.markingAssistantChange(from: "Kept.", to: text)
+        #expect(review.passageCount(in: text) == 2)
+    }
+
+    @Test func aChangedTableIsOnePassageInEachCell() {
+        let text = "Before.\n\n| Name | Role |\n|---|---|\n| Ruth | Gleaner |\n| Boaz | Kinsman |\n\nAfter."
+        let table = (text as NSString).range(of: "| Name | Role |\n|---|---|\n| Ruth | Gleaner |\n| Boaz | Kinsman |")
+        #expect(LampWritingReview.passages([table], inMarkdown: text).count == 6)
+        // One row's two cells.
+        let row = (text as NSString).range(of: "| Ruth | Gleaner |")
+        #expect(LampWritingReview.passages([row], inMarkdown: text).count == 2)
+        // A cell's words alone.
+        let cell = (text as NSString).range(of: "Gleaner")
+        #expect(LampWritingReview.passages([cell], inMarkdown: text).count == 1)
+    }
+
+    @Test func blocksPartPassagesButAnItemStillJoinsAcrossPunctuation() {
+        let text = "- One TWO, THREE four.\n- Five SIX seven EIGHT."
+        let source = text as NSString
+        let ranges = ["TWO", "THREE", "SIX", "EIGHT"].map { source.range(of: $0) }
+        // "TWO, THREE" is one; "SIX seven EIGHT" is two, with a word between.
+        #expect(LampWritingReview.passages(ranges, inMarkdown: text).count == 3)
+        // Paragraphs a blank line parts are still two.
+        let paragraphs = "First paragraph here.\n\nSecond paragraph here."
+        let all = NSRange(location: 0, length: (paragraphs as NSString).length)
+        #expect(LampWritingReview.passages([all], inMarkdown: paragraphs).count == 2)
+        // A soft line break inside one paragraph is not a block's end.
+        let soft = "One line\nand the next."
+        #expect(LampWritingReview.passages([NSRange(location: 0, length: (soft as NSString).length)], inMarkdown: soft).count == 1)
+    }
+
+    @Test func aPlaceWordsWereTakenOutAtAnItemsEndIsThatItemsPassage() {
+        let text = "- First item.\n- Second item."
+        let source = text as NSString
+        let end = NSMaxRange(source.range(of: "First item."))
+        let point = NSRange(location: end, length: 0)
+        // Beside a change in the next item: one in each.
+        #expect(LampWritingReview.passages([point, source.range(of: "Second")], inMarkdown: text).count == 2)
+        // Beside a change in its own: one.
+        #expect(LampWritingReview.passages([source.range(of: "item."), point], inMarkdown: text).count == 1)
+    }
+
     @Test func nothingMarkedIsNothingToRead() {
         #expect(empty.passageCount(in: "Anything at all.") == 0)
     }
@@ -210,11 +285,12 @@ struct LampWritingReviewPassageCostTests {
         #expect(joins > 2000, "joins: \(joins)")
     }
 
-    /// A long list whose every item was changed is one passage, found by
-    /// reading the text a bounded number of times over: searched whole at
-    /// every join, the reading grew with the square of the list (2,500
-    /// items, 1.1 s). Counted, not timed: a clock read in a full run
-    /// measured the run's load as well (it failed once so, 2026-12-03).
+    /// A long list whose every item was changed is found by reading the
+    /// text a bounded number of times over: searched whole at every join,
+    /// the reading grew with the square of the list (2,500 items, 1.1 s).
+    /// Counted, not timed: a clock read in a full run measured the run's
+    /// load as well (it failed once so, 2026-12-03). Without blocks it is
+    /// one long run of joins; with them, a passage in each item.
     @Test func aLongChangedListIsFoundReadingItAFewTimesOver() {
         func list(_ items: Int) -> (NSString, [NSRange]) {
             var text = ""
@@ -236,6 +312,11 @@ struct LampWritingReviewPassageCostTests {
             // gap before it where it joins: under three times the text, held
             // to four, where searched whole it would be hundreds of times.
             #expect(read <= 4 * text.length, "\(items) items: \(read) units read of \(text.length)")
+            read = 0
+            let blockEnds = LampWritingReview.blockEnds(of: text as String)
+            let perItem = LampWritingReview.passages(ranges, in: text, blockEnds: blockEnds, reading: { read += $0 })
+            #expect(perItem.count == ranges.count)
+            #expect(read <= 4 * text.length, "\(items) items in blocks: \(read) units read of \(text.length)")
         }
     }
 }

@@ -406,7 +406,7 @@ public struct LampWritingReview: Codable, Equatable, Sendable {
         let restorable = review.restorable(in: text, located: found, source: search.text)
         return Drawing(
             ranges: ranges,
-            passageCount: Self.passages(ranges, in: text as NSString).count,
+            passageCount: Self.passages(ranges, inMarkdown: text).count,
             markedMarkdown: forPlacing ? Self.markedMarkdown(text, ranges: ranges) : nil,
             restorable: restorable,
             changes: forPlacing
@@ -460,8 +460,16 @@ public struct LampWritingReview: Codable, Equatable, Sendable {
 
     /// How many passages are left to read, as the writer sees them: what is
     /// drawn, joined where nothing but spaces and punctuation part it, and
-    /// parted at every blank line, so a paragraph's marks are one passage
-    /// unless unmarked words stand between them.
+    /// parted wherever one block of the writing ends and the next begins,
+    /// so a paragraph's marks are one passage unless unmarked words stand
+    /// between them, and a list whose every item changed is one passage in
+    /// each item.
+    ///
+    /// A block is what an editor's page offers a ✓ beside: a paragraph, a
+    /// heading, a list item's paragraph, a table cell, a code block or a
+    /// rule. Parted only at blank lines, a tight list or a heading with its
+    /// paragraph on the next line was one passage beside a ✓ on every line,
+    /// and the count said 1 over four marked bullets.
     ///
     /// Not the number of marks. A writer who lets the assistant work over
     /// text still marked gets a new mark for every word it changes there,
@@ -469,14 +477,74 @@ public struct LampWritingReview: Codable, Equatable, Sendable {
     /// anything new, and a count that rose with each was a count of nothing
     /// the writer could see.
     public func passageCount(in text: String) -> Int {
-        Self.passages(highlightedRanges(in: text), in: text as NSString).count
+        Self.passages(highlightedRanges(in: text), inMarkdown: text).count
     }
 
-    /// `ranges` as passages: parted at blank lines, then joined across gaps
-    /// with no letter, digit or blank line in them. `reading` is told how
-    /// many UTF-16 units each look at `text` covers, so a test can hold the
-    /// work to the text's length by count, not by a clock.
-    static func passages(_ ranges: [NSRange], in text: NSString, reading: (Int) -> Void = { _ in }) -> [NSRange] {
+    /// `passages(_:in:blockEnds:reading:)` parted at the blocks of `text`
+    /// read as Markdown, which is read only when there is something to part.
+    static func passages(_ ranges: [NSRange], inMarkdown text: String) -> [NSRange] {
+        guard !ranges.isEmpty else { return [] }
+        return passages(ranges, in: text as NSString, blockEnds: blockEnds(of: text))
+    }
+
+    /// Where each block of `text` read as Markdown gives way to the next,
+    /// in order: the blocks a page draws as one run of text each, or as one
+    /// thing with no text (a rule). What stands between two blocks is the
+    /// earlier one's to the end of its line, a table's closing bar, and the
+    /// next one's from there, a list's marker: so a block's share of the
+    /// text ends at the line end after its words, or where the next block
+    /// begins if that is sooner, as a table's next cell does.
+    static func blockEnds(of text: String) -> [Int] {
+        let source = text as NSString
+        let blocks = LampMarkdownModel(parsing: text).blocks.filter {
+            switch $0.kind {
+            case .paragraph, .heading, .tableCell, .codeBlock, .thematicBreak: true
+            case .listItem, .blockQuote, .table: false
+            }
+        }
+        .map(\.range)
+        .sorted { ($0.location, $0.length) < ($1.location, $1.length) }
+        var ends: [Int] = []
+        for (index, block) in blocks.enumerated() {
+            let next = index + 1 < blocks.count ? blocks[index + 1].location : source.length
+            var end = min(NSMaxRange(block), next)
+            while end < next, !Self.lineEnd(source.character(at: end)) { end += 1 }
+            ends.append(max(end, ends.last ?? 0))
+        }
+        return ends
+    }
+
+    private static func lineEnd(_ unit: unichar) -> Bool {
+        unit == 0x0A || unit == 0x0D
+    }
+
+    /// `ranges` as passages: parted at blank lines and at `blockEnds`, then
+    /// joined across gaps with no letter, digit or blank line in them, in
+    /// one block. A character belongs to the first block that ends after
+    /// it; a place words were taken out, to the first that ends at or after
+    /// it, so one at the end of a block's words is that block's. `reading`
+    /// is told how many UTF-16 units each look at `text` covers, so a test
+    /// can hold the work to the text's length by count, not by a clock.
+    static func passages(
+        _ ranges: [NSRange], in text: NSString, blockEnds: [Int] = [], reading: (Int) -> Void = { _ in }
+    ) -> [NSRange] {
+        // The first of `blockEnds` past `location`, or at it too, by halving.
+        func firstEnd(after location: Int, orAt: Bool) -> Int {
+            var low = 0
+            var high = blockEnds.count
+            while low < high {
+                let middle = (low + high) / 2
+                if blockEnds[middle] < location || (!orAt && blockEnds[middle] == location) {
+                    low = middle + 1
+                } else {
+                    high = middle
+                }
+            }
+            return low
+        }
+        func block(of range: NSRange) -> Int {
+            firstEnd(after: range.location, orAt: range.length == 0)
+        }
         // Every look at the text goes through one of these, which count the
         // range they are handed, so what is counted is what is read.
         func read(_ range: NSRange) -> String {
@@ -500,16 +568,27 @@ public struct LampWritingReview: Codable, Equatable, Sendable {
             var start = range.location
             let breaks = blankLines(in: range)
             for gap in breaks + [NSRange(location: NSMaxRange(range), length: 0)] {
-                let piece = NSRange(location: start, length: gap.location - start)
-                if piece.length > 0, read(piece).contains(where: { !$0.isWhitespace }) {
-                    parted.append(piece)
+                // Each block's share of what lies between two blank lines.
+                var cut = firstEnd(after: start, orAt: false)
+                while start < gap.location {
+                    let end = cut < blockEnds.count ? min(blockEnds[cut], gap.location) : gap.location
+                    let piece = NSRange(location: start, length: end - start)
+                    if piece.length > 0, read(piece).contains(where: { !$0.isWhitespace }) {
+                        parted.append(piece)
+                    }
+                    start = end
+                    cut += 1
                 }
                 start = NSMaxRange(gap)
             }
         }
         var joined: [NSRange] = []
+        // The block each passage in `joined` is in: its first piece's, which
+        // a point at a block's end would not give once the passage grew.
+        var joinedBlocks: [Int] = []
         for range in parted {
-            if let last = joined.last {
+            let here = block(of: range)
+            if let last = joined.last, joinedBlocks[joinedBlocks.count - 1] == here {
                 let gapStart = NSMaxRange(last)
                 let gap = range.location > gapStart
                     ? read(NSRange(location: gapStart, length: range.location - gapStart)) : ""
@@ -533,6 +612,7 @@ public struct LampWritingReview: Codable, Equatable, Sendable {
                 }
             }
             joined.append(range)
+            joinedBlocks.append(here)
         }
         return joined
     }
