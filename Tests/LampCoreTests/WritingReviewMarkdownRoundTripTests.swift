@@ -40,6 +40,9 @@ struct WritingReviewMarkdownRoundTripTests {
         ("a table row with a bare URL", "|https://example.com|\(s)new\(e)|"),
         ("a table of three cells", "| a | \(s)b\(e) | c |\n|---|---|---|\n| 1 | 2 | 3 |"),
         ("a table cell holding code", "| `x | y` | \(s)marked\(e) |"),
+        ("struck and underlined words", "One ~~\(s)two\(e)~~ <u>\(s)three\(e)</u> four."),
+        ("struck and underlined, the styling marked", "One \(s)~~\(e)two\(s)~~\(e) \(s)<u>\(e)three\(s)</u>\(e) four."),
+        ("a marker inside a tag", "One <\(s)ins\(e)>two</\(s)ins\(e)> three."),
     ]
 
     @Test("the document is unchanged", arguments: documents)
@@ -71,6 +74,26 @@ struct WritingReviewMarkdownRoundTripTests {
             after >= before - 1,
             "\(document.name): \(before) markers became \(after) — passages went unread"
         )
+    }
+
+    /// Struck and underlined words keep their marks where they are, and a
+    /// marker that fell inside a tag goes after it rather than every mark
+    /// on the line becoming a point at its start. Underline is stored as
+    /// `<u>`, which the page does not draw; a marker inside the tag left
+    /// it showing as its characters.
+    @Test func markersBesideAndInsideTagsKeepTheirPlace() {
+        let s = LampWritingReview.markStart, e = LampWritingReview.markEnd
+        for line in [
+            "One ~~\(s)two\(e)~~ <u>\(s)three\(e)</u> four.",
+            "One \(s)~~\(e)two\(s)~~\(e) \(s)<u>\(e)three\(s)</u>\(e) four.",
+        ] {
+            #expect(Markdown.drawable(line, numbering: false) == line)
+        }
+        let inside = "One <\(s)ins\(e)>two</\(s)ins\(e)> three."
+        #expect(Markdown.drawable(inside, numbering: false) == "One <ins>\(s)\(e)two</ins>\(s)\(e) three.")
+        // Not a tag, so left alone: the line already reads the same.
+        let notATag = "x <\(s)1\(e)> y"
+        #expect(Markdown.drawable(notATag, numbering: false) == notATag)
     }
 
     /// A marker beside a straight quote keeps its place. The judge read

@@ -714,7 +714,9 @@ public enum LampWritingImport {
             candidate.errors.append("These name media inside another Lamp library, not files here: \(libraryMedia.joined(separator: ", ")).")
         }
         var tags: [String] = []
-        for tag in captures(htmlTag).map({ $0.lowercased() }) where !tags.contains(tag) {
+        // `<u>` is Lamp's own: underline, which Markdown has no syntax for,
+        // is stored as the tag, and every reader draws it.
+        for tag in captures(htmlTag).map({ $0.lowercased() }) where tag != "u" && !tags.contains(tag) {
             tags.append(tag)
         }
         if !tags.isEmpty {

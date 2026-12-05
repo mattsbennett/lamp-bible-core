@@ -540,13 +540,27 @@ public enum LampProse {
 
     /// The inline content of a block, with Foundation's own attributes on it.
     private static func text(of markup: Markup, options: LampProseOptions) -> LampProseText {
-        var out = AttributedString()
+        var out = Inline()
         walk(markup, into: &out, intent: [], link: nil, image: nil, options: options)
-        return LampProseText(out)
+        return LampProseText(out.text)
+    }
+
+    /// The inline content as it is read, and how many `<u>` tags stand open
+    /// at the end of it.
+    ///
+    /// Underline is not Markdown: a writing stores it as inline HTML,
+    /// `<u>words</u>`, and cmark gives each tag as a node of its own, a
+    /// sibling of the words between, so what is underlined is known only by
+    /// counting through the block in reading order. The count is the
+    /// block's, as a browser's is a paragraph's: a tag left open runs to the
+    /// end of the block, and a closing tag with nothing open is dropped.
+    private struct Inline {
+        var text = AttributedString()
+        var underline = 0
     }
 
     private static func walk(
-        _ markup: Markup, into out: inout AttributedString,
+        _ markup: Markup, into out: inout Inline,
         intent: InlinePresentationIntent, link: String?, image: String?,
         options: LampProseOptions
     ) {
@@ -595,6 +609,10 @@ public enum LampProse {
                         "\n", to: &out, intent: intent.union(.lineBreak),
                         link: link, image: image
                     )
+                } else if let opens = underlineTag(html.rawHTML) {
+                    // Underline, as the editor stores it: the tag is not
+                    // drawn, and what it holds is underlined.
+                    out.underline = opens ? out.underline + 1 : max(0, out.underline - 1)
                 } else {
                     append(restored(html.rawHTML), to: &out, intent: intent, link: link, image: image)
                 }
@@ -650,9 +668,20 @@ public enum LampProse {
     }
 
     private static func append(
-        _ string: String, to out: inout AttributedString,
+        _ string: String, to out: inout Inline,
         intent: InlinePresentationIntent, link: String?, image: String?,
         footnote: String? = nil
+    ) {
+        append(
+            string, to: &out.text, intent: intent, link: link, image: image,
+            footnote: footnote, underlined: out.underline > 0
+        )
+    }
+
+    private static func append(
+        _ string: String, to out: inout AttributedString,
+        intent: InlinePresentationIntent, link: String?, image: String?,
+        footnote: String? = nil, underlined: Bool = false
     ) {
         guard !string.isEmpty else { return }
         var piece = AttributedString(string)
@@ -660,6 +689,7 @@ public enum LampProse {
         if let link, let url = URL(string: link) { piece.link = url }
         if let image, let url = URL(string: image) { piece.imageURL = url }
         if let footnote { piece.lampFootnoteReference = footnote }
+        if underlined { piece.lampUnderline = true }
         out.append(piece)
     }
 
@@ -702,6 +732,25 @@ public enum LampProse {
     ///
     /// Any spelling of it: `<br   />` and `<br class="x">` are breaks to the
     /// editor too, and matching three exact spellings drew the tag.
+    /// Whether an inline tag opens an underline (`true`), closes one
+    /// (`false`), or is some other tag (`nil`). The editor writes `<u>` and
+    /// `</u>`; it reads any spelling a browser takes for the same element,
+    /// so these are read too: `<U>`, `<u class="x">`, `</u >`.
+    public static func underlineTag(_ raw: String) -> Bool? {
+        let tag = raw.trimmingCharacters(in: .whitespaces).lowercased()
+        guard tag.hasSuffix(">") else { return nil }
+        if tag.hasPrefix("</u") {
+            let rest = tag.dropFirst(3).dropLast()
+            return rest.allSatisfy(\.isWhitespace) ? false : nil
+        }
+        guard tag.hasPrefix("<u") else { return nil }
+        // `<u>`, `<u/>`, or the tag with attributes after a space; not
+        // `<ul>`, `<us>` or any other name that begins with a u.
+        let rest = tag.dropFirst(2).dropLast()
+        guard let first = rest.first else { return true }
+        return first == "/" || first.isWhitespace ? true : nil
+    }
+
     private static func isBreakTag(_ raw: String) -> Bool {
         var rest = Substring(raw.trimmingCharacters(in: .whitespaces).lowercased())
         guard rest.hasPrefix("<br") else { return false }

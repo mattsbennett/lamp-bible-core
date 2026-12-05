@@ -63,6 +63,15 @@ struct LampPresentationManuscriptNotesTests {
         #expect(body.contains("The second dial is attention."))
     }
 
+    /// A struck or underlined word is spoken, its marks are not: underline
+    /// is stored as `<u>`, and the tags read out in the presenter's notes.
+    @Test func dropsStrikethroughAndUnderlineMarks() {
+        let body = LampPresentationManuscriptNotes.plainText(
+            fromMarkdown: "One ~~two~~ <u>three</u> and <U>four</U>."
+        )
+        #expect(body == "One two three and four.")
+    }
+
     @Test func readsATableAsItsCells() {
         let body = LampPresentationManuscriptNotes.plainText(fromMarkdown: """
         # Title

@@ -169,6 +169,10 @@ public enum LampPresentationManuscriptNotes {
             (#"\*([^*]+)\*"#, "$1"),
             (#"__([^_]+)__"#, "$1"),
             (#"`([^`]+)`"#, "$1"),
+            // Strikethrough, and underline, which a writing stores as the
+            // tags `<u>` and `</u>`.
+            (#"~~([^~]+)~~"#, "$1"),
+            (#"(?i)</?u(\s[^>]*)?/?>"#, ""),
         ] {
             result = result.replacingOccurrences(
                 of: pattern,

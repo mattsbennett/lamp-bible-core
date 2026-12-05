@@ -275,6 +275,19 @@ public enum LampWritingReviewMarkdown {
                 else { return String(match.output.0) }
                 return "&\(name);\(markers(in: inside))"
             }
+            // An inline tag is not drawn either, and a marker inside one
+            // leaves it showing as its characters: `<u>` is how a writing
+            // stores underline, and a change of the tag alone (`<u>` to
+            // `<ins>`) marks its name. Every marker in it goes after the
+            // `>`, a point where the words it opens or closes stand.
+            kept = kept.replacing(#/<([\/A-Za-z0-9\-\x{E000}-\x{E01A}]+)>/#) { match in
+                let inside = String(match.output.1)
+                let name = unmarked(inside)
+                guard inside != name,
+                      name.wholeMatch(of: #/\/?[A-Za-z][A-Za-z0-9\-]*/#) != nil
+                else { return String(match.output.0) }
+                return "<\(name)>\(markers(in: inside))"
+            }
             if kept == before { break }
         }
         return kept

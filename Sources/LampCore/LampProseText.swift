@@ -88,9 +88,21 @@ public enum LampFootnoteReferenceAttribute: AttributedStringKey {
     public static let name = "lampFootnoteReference"
 }
 
+/// Underlined words: what a writing stores as `<u>words</u>`.
+///
+/// Markdown has no underline, so a writing keeps it as inline HTML, which
+/// the editor reads and draws. Foundation's inline intents have no underline
+/// either, so it is marked here, and each app draws it in its own way, as it
+/// does a footnote's marker. The tags themselves are not in the text.
+public enum LampUnderlineAttribute: AttributedStringKey {
+    public typealias Value = Bool
+    public static let name = "lampUnderline"
+}
+
 public extension AttributeScopes {
     struct LampProseAttributes: AttributeScope {
         public let lampFootnoteReference: LampFootnoteReferenceAttribute
+        public let lampUnderline: LampUnderlineAttribute
     }
 
     var lampProse: LampProseAttributes.Type { LampProseAttributes.self }
