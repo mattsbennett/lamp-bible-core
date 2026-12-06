@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import LampCore
 import SwiftUI
 
@@ -535,3 +536,5 @@ struct LampPresentationChartView: View {
             }
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -721,3 +722,5 @@ struct LampSlideHeldChartRenderTests {
         #expect(full.quiet(0.7) == Color.white && full.quiet(LampPresentationChartView.quietest) == Color.white)
     }
 }
+
+#endif

@@ -1,4 +1,6 @@
+#if canImport(CoreFoundation)
 import CoreFoundation
+#endif
 import Foundation
 
 /// A versioned record of preferences that have the same meaning on both apps.

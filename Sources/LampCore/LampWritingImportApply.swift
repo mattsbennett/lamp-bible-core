@@ -1,8 +1,16 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
 import Foundation
+#if canImport(ImageIO)
 import ImageIO
+#endif
 import LampModuleKit
+#if canImport(UniformTypeIdentifiers)
 import UniformTypeIdentifiers
+#endif
 
 /// Where a writing import finds what is already there, and writes what is
 /// chosen: the Mac's library, or the phone's own database, which has no

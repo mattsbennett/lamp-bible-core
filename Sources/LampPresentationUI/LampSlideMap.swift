@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import Foundation
 import ImageIO
 import LampCore
@@ -423,3 +424,5 @@ struct LampSlideMap: View {
         }
     }
 }
+
+#endif

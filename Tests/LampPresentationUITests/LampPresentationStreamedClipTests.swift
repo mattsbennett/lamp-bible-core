@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import Foundation
 import Testing
 @testable import LampPresentationUI
@@ -22,3 +23,5 @@ struct LampPresentationStreamedClipTests {
         #expect(!Rule.allows(nil, inMainFrame: true))
     }
 }
+
+#endif

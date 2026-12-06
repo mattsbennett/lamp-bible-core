@@ -1,7 +1,6 @@
 import Foundation
 import GRDB
 import LampModuleKit
-import SQLite3
 import Testing
 @testable import LampCore
 

@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -229,3 +230,5 @@ struct LampFrameVerdictsTests {
         #expect(report.verdicts.contains(.replacedShort(drawn: treatment.text, contrast: treatment.drawnContrast)), "\(report.verdicts)")
     }
 }
+
+#endif

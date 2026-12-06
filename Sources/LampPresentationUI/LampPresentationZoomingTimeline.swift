@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import LampCore
 import SwiftUI
 
@@ -248,3 +249,5 @@ struct LampZoomingTimeline: View, Animatable {
         .accessibilityHidden(true)
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import CoreGraphics
 import Foundation
 import LampCore
@@ -126,3 +127,5 @@ public struct LampPresentationToneMeter: Sendable {
         return .measured(darkest: darkest, lightest: lightest, bytes: bytes)
     }
 }
+
+#endif

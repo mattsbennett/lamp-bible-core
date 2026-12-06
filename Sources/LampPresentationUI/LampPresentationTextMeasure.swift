@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import CoreGraphics
 import CoreText
 import Foundation
@@ -221,3 +222,5 @@ enum LampPresentationTextMeasure {
             || (0xFF00...0xFFEF).contains(scalar.value)  // Full-width forms
     }
 }
+
+#endif

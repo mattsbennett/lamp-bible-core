@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import Testing
 @testable import LampCore
 @testable import LampPresentationUI
@@ -25,3 +26,5 @@ struct LampPresentationTextMeasureTests {
         #expect(serif.width != plain.width)
     }
 }
+
+#endif

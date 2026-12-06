@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import CoreGraphics
 import CoreImage
 import LampCore
@@ -82,3 +83,5 @@ enum LampPresentationTint {
         }
     }
 }
+
+#endif

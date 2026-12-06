@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import Testing
 @testable import LampCore
 @testable import LampPresentationUI
@@ -32,3 +33,5 @@ struct LampZoomingTimelineCameraTests {
         #expect(LampZoomingTimeline.camera(views: views, position: 2, count: 40).band == 1)
     }
 }
+
+#endif

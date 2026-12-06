@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import AVFoundation
 import CoreImage
 import LampCore
@@ -260,3 +261,5 @@ struct LampPresentationVideoFrame<Content: View>: View {
         }
     }
 }
+
+#endif

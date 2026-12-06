@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import Foundation
 import LampCore
 import SwiftUI
@@ -118,3 +119,5 @@ public struct LampFrameTreatmentsPreference: PreferenceKey {
         value.slides.merge(nextValue().slides) { first, _ in first }
     }
 }
+
+#endif

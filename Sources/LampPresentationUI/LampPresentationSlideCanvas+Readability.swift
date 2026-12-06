@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import Foundation
 import LampCore
 import SwiftUI
@@ -969,3 +970,5 @@ public struct LampPresentationFrameTreatment: Equatable, Sendable {
     /// backing's colour, or both.
     public var wasOverruled: Bool { inkOverruled || colorOverruled }
 }
+
+#endif

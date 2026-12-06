@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -408,3 +409,5 @@ struct LampSlideBackdropRenderTests {
         #expect(drawn.count(near: "#FDE68A", x: whole.x, y: whole.y, tolerance: 30) == 0)
     }
 }
+
+#endif

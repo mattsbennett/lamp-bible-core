@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import Testing
 @testable import LampCore
 @testable import LampPresentationUI
@@ -23,3 +24,5 @@ struct LampBackdropCacheCostTests {
         #expect(LampPresentationAssetImageCache.backdropBytes / cost >= 16, "\(cost) bytes a reading")
     }
 }
+
+#endif

@@ -1,5 +1,5 @@
 import Foundation
-import SQLite3
+import GRDB
 
 public enum LampWebDAVPersonalArchiveKind: Sendable {
     case notes

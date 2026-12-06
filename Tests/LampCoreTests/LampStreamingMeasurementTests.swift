@@ -1,5 +1,11 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
+#if canImport(Darwin)
 import Darwin
+#endif
 import Foundation
 import GRDB
 import Testing

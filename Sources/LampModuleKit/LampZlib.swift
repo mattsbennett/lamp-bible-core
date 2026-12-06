@@ -3,7 +3,11 @@ import Compression
 #else
 import LampDeflate
 #endif
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
 import Foundation
 
 /// Unpacks zlib data — the raw DEFLATE that `NSData.compressed(using: .zlib)`

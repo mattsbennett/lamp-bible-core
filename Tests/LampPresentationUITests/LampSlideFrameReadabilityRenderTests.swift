@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -539,3 +540,5 @@ struct LampSlideFrameReadabilityRenderTests {
         #expect(report.askedInk == "silver" && report.inheritedInk == "#7A7A7A" && report.inkOverruled)
     }
 }
+
+#endif

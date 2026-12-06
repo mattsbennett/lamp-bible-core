@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import LampCore
 import SwiftUI
 
@@ -2389,3 +2390,5 @@ struct LampTypeSetting: Equatable {
         }
     }
 }
+
+#endif

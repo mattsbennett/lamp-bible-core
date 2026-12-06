@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import AVFoundation
 import CoreGraphics
 import CoreImage
@@ -120,3 +121,5 @@ struct LampPresentationVideoPlaybackTests {
         #expect(frame.height > frame.width)
     }
 }
+
+#endif

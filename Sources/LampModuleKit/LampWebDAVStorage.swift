@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Shared WebDAV operations. App adapters translate these results into their
 /// own storage errors and map files into their respective local formats.

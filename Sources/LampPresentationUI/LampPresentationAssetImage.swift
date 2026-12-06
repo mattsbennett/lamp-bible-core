@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import Foundation
 import LampCore
 import SwiftUI
@@ -479,3 +480,5 @@ enum LampPresentationAssetImageCache {
         #endif
     }
 }
+
+#endif

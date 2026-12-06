@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import Foundation
 import LampCore
 import SwiftUI
@@ -163,3 +164,5 @@ struct LampHiddenWhenProbing: ViewModifier {
         if hidden { content.hidden() } else { content }
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import CoreGraphics
 import Foundation
 import SwiftUI
@@ -220,3 +221,5 @@ struct LampSlideSizeGroupRenderTests {
     }
 }
 
+
+#endif

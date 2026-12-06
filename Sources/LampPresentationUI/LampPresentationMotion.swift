@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import LampCore
 import SwiftUI
 
@@ -71,3 +72,5 @@ struct LampPresentationDrift: ViewModifier {
         }
     }
 }
+
+#endif

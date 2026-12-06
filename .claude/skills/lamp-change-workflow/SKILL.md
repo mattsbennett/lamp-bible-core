@@ -53,6 +53,13 @@ Ask for an order and a first item, not a survey. Write the plan down where
 the next session can find it — for a pass of any size, a document beside the
 decision records.
 
+**A plan is not a work log.** It holds what is left to do, in order, and the
+facts and decisions that shape that work. Review rounds, findings, fixes and
+how something was debugged go in the commit message; a decision that meets
+the bar goes in a record. When an item lands, cut its entry to a line or two:
+that it is done, and any fact a later item rests on. A section that only says
+what used to be believed is deleted once its content is folded into the items.
+
 Then **verify every load-bearing claim against the code before acting.**
 Fable has been right about a shape and wrong about a detail in the same
 report. A claim that fails verification stops that item: go to step 5 rather
@@ -207,8 +214,10 @@ the suite.
   That is when the round found no unresolved P0 or P1, and what it found is
   only rare, low-impact edge cases: input or state that real use seldom
   reaches, where the failure costs little. Fix the cheap ones. For each one
-  left, write down its trigger, its impact and why it stays, in the plan or
-  the record, so leaving it is a decision, not an oversight. Don't start
+  left, write down its trigger, its impact and why it stays, in the commit
+  message, or in the record or the file's header where the next reader of
+  that code will look, so leaving it is a decision, not an oversight. Not in
+  the plan (step 1). Don't start
   another round because the fixes changed the diff: it only finds the next
   edge case, at half an hour a round.
 
@@ -263,6 +272,9 @@ one with the full brief. Then verify the revised plan's claims as in step 1,
 update the plan document and the records, and resume.
 
 ## 6. Record it
+
+When an item lands, its entry in the plan shrinks to a line (step 1); the
+commit message carries the review rounds and what was kept.
 
 Write a decision record only when the change meets the bar in the
 `domain-modeling` skill (core's `.claude/skills/domain-modeling/`): hard to

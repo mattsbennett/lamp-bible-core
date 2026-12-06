@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -258,3 +259,5 @@ struct LampSlideHeldPictureRenderTests {
         #expect(counted.outside == 0, "\(motion) \(presenting): \(counted)")
     }
 }
+
+#endif

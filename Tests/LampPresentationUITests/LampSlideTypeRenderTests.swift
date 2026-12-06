@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -656,3 +657,5 @@ struct LampSlideTypeRenderTests {
         }.count > 500)
     }
 }
+
+#endif

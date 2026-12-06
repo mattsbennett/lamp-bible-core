@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import CoreGraphics
 import Foundation
 import Testing
@@ -156,3 +157,5 @@ struct LampBackdropCornerTests {
         }
     }
 }
+
+#endif

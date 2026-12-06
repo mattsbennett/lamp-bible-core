@@ -1,0 +1,56 @@
+# The image core is built and tested in on Linux: Swift, a SQLite GRDB can
+# link, and the Lean that checks the sync model.
+#
+# Built by check.sh, which tags it by this file and lean-toolchain, so a
+# change to either builds a new one.
+
+FROM docker.io/library/swift:6.4.3-noble@sha256:2bc2056cd84d930f86b8a292858f7696b0e469e95d06cd74f4a542666dd32222
+
+# GRDB 6 compiles its WAL-snapshot code against any SQLite that is not a
+# custom build, and Ubuntu's leaves the snapshot API out. So SQLite is built
+# here, with the snapshot API, FTS5 and column metadata, and installed over
+# Ubuntu's own copy, where the loader looks first. A program built against
+# it then proves that one is what links and loads.
+ARG SQLITE_TARBALL=https://www.sqlite.org/2025/sqlite-autoconf-3500400.tar.gz
+ARG SQLITE_SHA256=a3db587a1b92ee5ddac2f66b3edb41b26f9c867275782d46c3a088977d6a5b18
+RUN apt-get update -qq \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl make rsync \
+ && ln -sf "$(command -v clang)" /usr/local/bin/cc \
+ && curl -fsSL "$SQLITE_TARBALL" -o /tmp/sqlite.tar.gz \
+ && echo "$SQLITE_SHA256  /tmp/sqlite.tar.gz" | sha256sum -c - \
+ && mkdir /tmp/sqlite && tar -xzf /tmp/sqlite.tar.gz -C /tmp/sqlite --strip-components=1 \
+ && cd /tmp/sqlite \
+ && libdir="$(dirname "$(ldconfig -p | awk '/libsqlite3\.so\.0 /{print $NF; exit}')")" \
+ && test -d "$libdir" \
+ && CFLAGS="-O2 -DSQLITE_ENABLE_SNAPSHOT=1 -DSQLITE_ENABLE_FTS5=1 -DSQLITE_ENABLE_COLUMN_METADATA=1" \
+    ./configure --prefix=/usr --libdir="$libdir" \
+ && make -j16 && make install && ldconfig \
+ && printf '%s\n' '#include <sqlite3.h>' '#include <stdio.h>' \
+    'int main(void) { sqlite3_snapshot *s = 0; sqlite3_snapshot_free(s);' \
+    '  printf("%d %d\n", sqlite3_libversion_number(), sqlite3_compileoption_used("ENABLE_SNAPSHOT")); }' \
+    > /tmp/sqlite-check.c \
+ && cc /tmp/sqlite-check.c -lsqlite3 -o /tmp/sqlite-check \
+ && test "$(/tmp/sqlite-check)" = "3050004 1" \
+ && cd / && rm -rf /tmp/sqlite /tmp/sqlite.tar.gz /tmp/sqlite-check* \
+ && rm -rf /var/lib/apt/lists/*
+
+# Lean, at the version core's lean-toolchain names, installed by a pinned
+# elan whose download is checked. It lives outside any home, open to every
+# user, as the tests run as the host's user; the model tests find elan
+# through LAMP_ELAN.
+ARG LEAN_TOOLCHAIN
+ARG ELAN_VERSION=v4.5.0
+ARG ELAN_SHA256_X86_64=797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4
+ARG ELAN_SHA256_AARCH64=bcbd317af7c5b6a14c55cbaa601045f4bd2513ec36ae38cc0764bd894e270695
+ENV ELAN_HOME=/opt/elan LAMP_ELAN=/opt/elan/bin/elan
+RUN test -n "$LEAN_TOOLCHAIN" \
+ && arch="$(uname -m)" \
+ && case "$arch" in x86_64) sum="$ELAN_SHA256_X86_64" ;; aarch64) sum="$ELAN_SHA256_AARCH64" ;; *) exit 1 ;; esac \
+ && curl -fsSL "https://github.com/leanprover/elan/releases/download/$ELAN_VERSION/elan-$arch-unknown-linux-gnu.tar.gz" \
+    -o /tmp/elan.tar.gz \
+ && echo "$sum  /tmp/elan.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/elan.tar.gz -C /tmp \
+ && /tmp/elan-init -y --no-modify-path --default-toolchain "$LEAN_TOOLCHAIN" \
+ && rm -f /tmp/elan.tar.gz /tmp/elan-init \
+ && chmod -R a+rwX /opt/elan \
+ && /opt/elan/bin/elan run "$LEAN_TOOLCHAIN" lean --version

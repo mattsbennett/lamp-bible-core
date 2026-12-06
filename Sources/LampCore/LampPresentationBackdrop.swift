@@ -1,4 +1,6 @@
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 import Foundation
 
 /// An sRGB colour as a deck stores it and a screen blends it: each channel

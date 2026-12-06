@@ -2,6 +2,12 @@
 
 import PackageDescription
 
+/// The platforms without Apple's frameworks, where core brings its own.
+let offApple: [Platform] = [.linux, .android, .windows]
+
+/// CryptoKit's API, from swift-crypto, where there is no CryptoKit.
+let crypto: Target.Dependency = .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: offApple))
+
 let package = Package(
     name: "lamp-bible-core",
     platforms: [
@@ -30,16 +36,21 @@ let package = Package(
         // rule behind all of them is CommonMark's, so core reads
         // Markdown with a CommonMark parser.
         .package(url: "https://github.com/swiftlang/swift-markdown", exact: "0.9.0"),
+        // CryptoKit's API where there is no CryptoKit. Linked only off Apple,
+        // and pinned exactly: a published digest or a paired device's keys
+        // must come out the same on every platform.
+        .package(url: "https://github.com/apple/swift-crypto", exact: "5.2.0"),
     ],
     targets: [
         .target(
             name: "LampModuleKit",
             dependencies: [
                 .product(name: "GRDB", package: "GRDB.swift"),
+                crypto,
                 // Apple platforms deflate through Compression; everywhere
                 // else through core's own zlib, at the same settings, so a
                 // published file has the same bytes on every device.
-                .target(name: "LampDeflate", condition: .when(platforms: [.linux, .android, .windows])),
+                .target(name: "LampDeflate", condition: .when(platforms: offApple)),
             ]
         ),
         // zlib 1.3.1 with its symbols prefixed, so it never collides with
@@ -61,6 +72,7 @@ let package = Package(
                 "LampModuleKit",
                 .product(name: "GRDB", package: "GRDB.swift"),
                 .product(name: "Markdown", package: "swift-markdown"),
+                crypto,
             ],
             // The places a map can name (`LampMapPlaces`).
             resources: [.copy("Resources/Maps")]
@@ -92,6 +104,7 @@ let package = Package(
                 "LampDeflate",
                 "LampModuleKit",
                 .product(name: "GRDB", package: "GRDB.swift"),
+                crypto,
             ]
         ),
         .testTarget(
@@ -111,6 +124,7 @@ let package = Package(
                 "LampCore",
                 "LampModuleKit",
                 .product(name: "GRDB", package: "GRDB.swift"),
+                crypto,
             ]
         ),
     ],

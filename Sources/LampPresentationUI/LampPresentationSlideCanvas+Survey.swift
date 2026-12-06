@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import CoreGraphics
 import Foundation
 import LampCore
@@ -60,3 +61,5 @@ extension LampPresentationSlideCanvas {
         )
     }
 }
+
+#endif

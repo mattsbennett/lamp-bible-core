@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -2066,3 +2067,5 @@ struct LampSlideSurfaceAgreementTests {
     }
 }
 
+
+#endif

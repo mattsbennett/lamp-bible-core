@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
 
 /// Reads OSIS, Zefania and plain book/chapter/verse XML Bibles.
 enum XMLTranslationReader {

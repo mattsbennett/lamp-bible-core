@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
 
 /// A tag on a verse's words. Inside `TranslationCollector` its offsets count
 /// the text builder's Characters; in an `ImportedVerse`, and so in the module

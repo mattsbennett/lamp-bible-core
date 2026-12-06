@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import CoreGraphics
 import Foundation
 import Testing
@@ -133,3 +134,5 @@ struct LampPresentationToneMeterTests {
         }
     }
 }
+
+#endif

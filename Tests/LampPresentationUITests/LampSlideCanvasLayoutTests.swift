@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import CoreGraphics
 import Foundation
 import SwiftUI
@@ -607,3 +608,5 @@ struct LampSlideCanvasLayoutTests {
         #expect(with > without)
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import Foundation
 import LampCore
 import SwiftUI
@@ -946,3 +947,5 @@ enum LampFrameWordWidths {
         return pieces
     }
 }
+
+#endif

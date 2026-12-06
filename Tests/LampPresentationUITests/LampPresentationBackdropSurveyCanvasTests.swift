@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -112,3 +113,5 @@ struct LampPresentationBackdropSurveyCanvasTests {
         #expect(surveyed.survey.inks.allSatisfy { $0.clear.isEmpty && $0.cover.allSatisfy { $0 > 0 } })
     }
 }
+
+#endif

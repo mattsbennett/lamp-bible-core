@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -430,3 +431,5 @@ struct LampSlideCompositionRenderTests {
         #expect(ink(original, inside: both).outside == 0 && ink(copied, inside: both).outside == 0)
     }
 }
+
+#endif

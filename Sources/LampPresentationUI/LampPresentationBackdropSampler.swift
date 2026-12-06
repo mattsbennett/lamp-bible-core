@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import CoreGraphics
 import CoreImage
 import Foundation
@@ -310,3 +311,5 @@ enum LampPresentationBackdropSampler {
         return max(width, height, 1)
     }
 }
+
+#endif

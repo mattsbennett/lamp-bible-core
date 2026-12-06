@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import Foundation
 import LampCore
 import Network
@@ -346,3 +347,5 @@ struct LampPresentationEmbeddedPlayer: LampPlatformViewRepresentable {
     func updateUIView(_ view: WKWebView, context: Context) { update(view, context.coordinator) }
     #endif
 }
+
+#endif

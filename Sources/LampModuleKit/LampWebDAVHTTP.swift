@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Shared HTTP transport for the iOS module and macOS archive WebDAV clients.
 /// Callers decide which status codes are valid for each WebDAV operation.
