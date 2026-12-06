@@ -230,4 +230,84 @@ struct LampApplicationLinkTests {
             suffix: nil, unit: nil, anchor: nil
         ).placeURL == nil)
     }
+
+    /// A dictionary's entry, as an article's cross-reference names one
+    /// (`Documentation/LexiconArticlesPlan.md`, C1): in a dictionary only,
+    /// alone of every other address, and the same read from JSON and from a
+    /// URL.
+    @Test func aTargetInADictionaryNamesAnEntry() throws {
+        func opened(_ json: String, in kind: String = "dictionary", module: String = "DNTB") throws -> LampApplicationLink? {
+            guard let target = try? JSONDecoder().decode(LampLinkTarget.self, from: Data(json.utf8)) else { return nil }
+            return LampApplicationLink(target: target, containingKind: kind, containingModuleID: module)
+        }
+        #expect(try opened(#"{"entry": "temple"}"#) == .dictionaryEntry(moduleID: "DNTB", key: "temple", anchor: nil))
+        #expect(try opened(#"{"kind": "dictionary", "entry": "temple", "anchor": "h2"}"#)
+            == .dictionaryEntry(moduleID: "DNTB", key: "temple", anchor: "h2"))
+        #expect(try opened(#"{"kind": "dictionary", "module": "ISBE", "entry": "temple"}"#)
+            == .dictionaryEntry(moduleID: "ISBE", key: "temple", anchor: nil))
+        // A module named needs its kind, as every place's does.
+        #expect(try opened(#"{"module": "ISBE", "entry": "temple"}"#) == nil)
+        // An entry beside any other route's address names nothing.
+        for extra in [#""sv": 43003016"#, #""ev": 43003017"#, #""suffix": "a""#, #""unit": "u""#, #""book": 43"#, #""section": "s""#] {
+            #expect(try opened(#"{"entry": "temple", "# + extra + "}") == nil, "\(extra)")
+        }
+        // Given empty, or holding a NUL, which ends a key where SQLite binds
+        // it; an anchor is never bound, so it may hold one.
+        #expect(try opened(#"{"entry": ""}"#) == nil)
+        #expect(try opened(#"{"entry": "tem\u0000ple"}"#) == nil)
+        #expect(try opened(#"{"entry": "temple", "anchor": "h\u0000"}"#)
+            == .dictionaryEntry(moduleID: "DNTB", key: "temple", anchor: "h\u{0}"))
+        // A book's and a commentary's places still open from a dictionary.
+        #expect(try opened(#"{"kind": "book", "module": "LIB", "section": "s"}"#)
+            == .book(moduleID: "LIB", sectionID: "s", anchor: nil))
+        #expect(try opened(#"{"kind": "commentary", "module": "ESVSB", "sv": 43003016}"#)
+            == .commentaryPassage(moduleID: "ESVSB", reference: 43_003_016, endReference: nil, suffix: nil, unit: nil, anchor: nil))
+        // But no book, commentary or translation names an entry yet (C7).
+        for kind in ["book", "commentary", LampTranslationNoteText.containingKind] {
+            #expect(try opened(#"{"kind": "dictionary", "module": "DNTB", "entry": "temple"}"#, in: kind) == nil, "\(kind)")
+            #expect(try opened(#"{"entry": "temple"}"#, in: kind) == nil, "\(kind)")
+            #expect(try opened(#"{"section": "s", "entry": "temple"}"#, in: kind) == nil, "\(kind)")
+        }
+    }
+
+    @Test func aDictionaryEntryLinkReadsBackAsItsURL() throws {
+        // A key may hold what a query separates, and is read back as written.
+        for key in ["temple", "Temple, Jewish", "a&b=c+d%e", "Caesar\u{2019}s", " spaced "] {
+            for anchor in [nil, "h2", "a&b"] {
+                let place = LampApplicationLink.dictionaryEntry(moduleID: "M&N", key: key, anchor: anchor)
+                let url = try #require(place.placeURL, "\(key) \(anchor ?? "-")")
+                #expect(url.absoluteString.hasPrefix("lampbible://dictionary?"))
+                #expect(LampApplicationLink(url: url) == place, "\(url)")
+            }
+        }
+        #expect(try link("lampbible://dictionary?module=DNTB&entry=temple&anchor=h2")
+            == .dictionaryEntry(moduleID: "DNTB", key: "temple", anchor: "h2"))
+        // Without a module or an entry, or with an entry twice differently,
+        // empty, or beside another route's address, it opens nothing.
+        #expect(try link("lampbible://dictionary?entry=temple") == nil)
+        #expect(try link("lampbible://dictionary?module=DNTB") == nil)
+        #expect(try link("lampbible://dictionary?module=DNTB&entry=temple&entry=altar") == nil)
+        #expect(try link("lampbible://dictionary?module=DNTB&entry=") == nil)
+        #expect(try link("lampbible://dictionary?module=DNTB&entry=tem%00ple") == nil)
+        #expect(try link("lampbible://dictionary?module=DNTB&entry=temple&section=s") == nil)
+        #expect(try link("lampbible://dictionary?module=DNTB&entry=temple&sv=43003016") == nil)
+        // An entry in a book's or a commentary's link names nothing.
+        #expect(try link("lampbible://book?module=LIB&section=s&anchor=a&entry=temple") == nil)
+        #expect(try link("lampbible://book?module=LIB&section=s&entry=temple") == nil)
+        #expect(try link("lampbible://commentary?module=ESVSB&sv=43003016&entry=temple") == nil)
+    }
+
+    /// Two targets whose keys differ only in their form are two places, as
+    /// SQLite has them: equal by `String`, links side by side to the two
+    /// merged into one run.
+    @Test func targetsAreEqualOnlyByTheirBytes() {
+        let composed = LampLinkTarget(kind: "dictionary", entry: "caf\u{E9}")
+        let decomposed = LampLinkTarget(kind: "dictionary", entry: "cafe\u{301}")
+        #expect(composed != decomposed)
+        #expect(Set([composed, decomposed]).count == 2)
+        #expect(composed == LampLinkTarget(kind: "dictionary", entry: "caf\u{E9}"))
+        #expect(LampLinkTarget(section: "caf\u{E9}") != LampLinkTarget(section: "cafe\u{301}"))
+        #expect(LampLinkTarget(startReference: 43_003_016) != LampLinkTarget(startReference: 43_003_017))
+    }
 }
+

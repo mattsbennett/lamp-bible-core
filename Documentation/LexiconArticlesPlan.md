@@ -2,7 +2,7 @@
 
 Status: **planned and approved** (owner, 2026-12-06). Planned by Fable; its
 load-bearing claims were checked against the code before this was written.
-Nothing is implemented; C1 is next.
+C1 is done; C2 is next.
 
 A lexicon gains article entries: a headword entry whose body is a run of
 blocks (headings, paragraphs, lists, tables, figures, cross-references, a
@@ -85,19 +85,12 @@ shape is not DNTB's alone.
 
 Core first; each lands green.
 
-- **C1. A link names a lexicon entry.** `LampLinkTarget` gains `entry` and
-  `Destination.dictionaryEntry(entry:anchor:)`, opened only in a dictionary
-  (`containingKind == "dictionary"`), so no existing module reads
-  differently; `entry` joins the empty and NUL checks (`LampLinkTarget.swift:103, 108`)
-  and the commentary and book branches require it absent.
-  `LampApplicationLink` gains `.dictionaryEntry(moduleID:key:anchor:)` and the
-  `lampbible://dictionary?module=&entry=[&anchor=]` route. The open book and
-  translation schemas' `linkTarget` refuse `entry`. Tests: the new case in
-  `LinkTargetSchemaTests`' matrix, and a `LampApplicationLinkTests` table
-  (entry with and without anchor and module; entry beside any other address
-  opens nothing; empty or NUL entry opens nothing; URL and target agree,
-  including keys holding `&`, `=`, `+`, `%`). `LampWritingImport.linkProblem`
-  stops calling such a link unopenable. An older reader leaves the link inert.
+- **C1. Done.** A link target names a dictionary's entry (`entry`, opened
+  only in a dictionary until C7), and `lampbible://dictionary?module=&entry=`
+  reads as `LampApplicationLink.dictionaryEntry`; both apps read it as a link
+  they cannot open yet (M1, P1 done with it). Link targets compare their ids by
+  bytes; the link enum's own equality is a recorded limit
+  (`LampApplicationLink`'s header).
 - **C2.** The block-model additions decisions 2–3 settle (`superscript`, a
   list item `label`): model, book schema and resolver.
 - **C3.** The 3.1 format: schema branch, gate, compiler, compiled-schema
@@ -112,11 +105,10 @@ Core first; each lands green.
 - **C7.** Links into a lexicon from a book or commentary.
 - **C8.** The agent reads an article, sectioned under
   `maximumItemCharacters`.
-- **Phone.** P1: the new link case (`ModuleTextLink.swift:61-76` is
-  exhaustive). P2: landing, copy, delete and FTS for `dictionary_articles`,
+- **Phone.** P1: done with C1. P2: landing, copy, delete and FTS for `dictionary_articles`,
   with C3, before any 3.1 file syncs. P3: the article reader, reusing
   `BookContentBlockView`.
-- **Mac.** M1: the new link case (`ReaderSupport.swift:1065-1091`). M2: the
+- **Mac.** M1: done with C1. M2: the
   article view from the book block views, browse, links, and headword
   dictionaries in the pane's typed search, which today asks only the default
   Greek and Hebrew lexicons.

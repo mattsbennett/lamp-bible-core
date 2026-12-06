@@ -381,7 +381,10 @@ struct LampBookTextGraphemeTests {
         }
         let digest = SHA256.hash(data: Data(drawn.utf8)).map { String(format: "%02x", $0) }.joined()
         #expect(texts == 10)
-        #expect(digest == "d3433d27ef4968502d1e2aa175fb3a827d7839fae87c3fe55d1e4aff147eeb3f", "digest \(digest)")
+        // Re-pinned when a link target gained `entry` (lexicon 3.1, C1): its
+        // description gained ", entry: nil", and with that taken out the
+        // drawing is the old pin's byte for byte.
+        #expect(digest == "cc71a30d2f68c77d0488d7bdd80b623447d1bc3bed1eaf21f337d127cce226c0", "digest \(digest)")
     }
 
     private static func annotatedTexts(in value: Any) -> [LampBookAnnotatedText] {

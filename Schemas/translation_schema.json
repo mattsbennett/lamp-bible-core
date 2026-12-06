@@ -268,6 +268,10 @@
         "anchor": { "type": "string", "minLength": 1, "description": "A block id inside the unit or section the rest of the target finds." }
       },
       "required": ["kind", "module"],
+      "not": {
+        "required": ["entry"],
+        "description": "A dictionary entry, which a link in this kind of module does not yet name."
+      },
       "oneOf": [
         {
           "required": ["sv"],

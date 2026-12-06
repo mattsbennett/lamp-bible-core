@@ -7,6 +7,14 @@ public enum LampApplicationSection: String, Codable, Equatable, Sendable {
 
 /// The shared meaning of Lamp Bible links. Apps decide how to present a link;
 /// parsing and reference encoding remain the same on iOS and macOS.
+///
+/// Left: a link's equality is Swift's, which takes canonically equivalent
+/// ids (`café` composed and decomposed) for one, as `LampLinkTarget.Destination`'s
+/// does; the ids themselves are kept byte for byte, and a target compares by
+/// its bytes (`LampLinkTarget.==`), which is where links side by side meet.
+/// Nothing deduplicates or keys links or destinations, so two such places are
+/// never merged; a caller that starts to should compare ids by
+/// `LampExactID`. Found by Codex (lexicon 3.1, C1).
 public enum LampApplicationLink: Equatable, Sendable {
     case verse(reference: Int, endReference: Int?, translationID: String?)
     case reading(reference: Int, endReference: Int?, openExternal: Bool)
@@ -23,6 +31,9 @@ public enum LampApplicationLink: Equatable, Sendable {
     /// A section of a commentary volume's front matter, the volume found by
     /// its Bible book.
     case commentaryFrontMatter(moduleID: String, book: Int, sectionID: String, anchor: String?)
+    /// A dictionary's entry, by its key, at a block of its article by
+    /// `anchor`: an article's cross-reference to another.
+    case dictionaryEntry(moduleID: String, key: String, anchor: String?)
     /// One of the person's writings, by id: what a link between imported
     /// writings becomes.
     case writing(id: String)
@@ -86,6 +97,9 @@ public enum LampApplicationLink: Equatable, Sendable {
             self = link
         case "commentary":
             guard let link = Self.place(components.percentEncodedQueryItems ?? [], kind: "commentary") else { return nil }
+            self = link
+        case "dictionary":
+            guard let link = Self.place(components.percentEncodedQueryItems ?? [], kind: "dictionary") else { return nil }
             self = link
         default:
             if let section = LampApplicationSection(rawValue: route) {
@@ -163,18 +177,21 @@ public enum LampApplicationLink: Equatable, Sendable {
             self = .commentaryFrontMatter(moduleID: moduleID, book: book, sectionID: section, anchor: anchor)
         case .bookSection(let section, let anchor):
             self = .book(moduleID: moduleID, sectionID: section, anchor: anchor)
+        case .dictionaryEntry(let entry, let anchor):
+            self = .dictionaryEntry(moduleID: moduleID, key: entry, anchor: anchor)
         }
     }
 
     /// The fields of a place that are looked up in SQL, so may hold no NUL.
-    static let keyFields: Set<String> = ["module", "unit", "section", "suffix"]
+    static let keyFields: Set<String> = ["module", "unit", "section", "suffix", "entry"]
 
     /// Whether an id holds a NUL, which ends it where SQLite binds it.
     static func holdsNUL(_ id: String?) -> Bool {
         id?.utf8.contains(0) == true
     }
 
-    /// `lampbible://commentary?…` and `lampbible://book?…`, which open a
+    /// `lampbible://commentary?…`, `lampbible://book?…` and
+    /// `lampbible://dictionary?…`, which open a
     /// place in a module: what `init?(url:)` reads back as this link. Nil for
     /// any other link, and for a place no URL reads back as.
     public var placeURL: URL? {
@@ -193,6 +210,9 @@ public enum LampApplicationLink: Equatable, Sendable {
         case .commentaryFrontMatter(let moduleID, let book, let sectionID, let anchor):
             route = "commentary"
             items = [("module", moduleID), ("book", String(book)), ("section", sectionID), ("anchor", anchor)]
+        case .dictionaryEntry(let moduleID, let key, let anchor):
+            route = "dictionary"
+            items = [("module", moduleID), ("entry", key), ("anchor", anchor)]
         default:
             return nil
         }
@@ -257,13 +277,14 @@ public enum LampApplicationLink: Equatable, Sendable {
             kind: kind, module: moduleID,
             startReference: start, endReference: end,
             suffix: parameters["suffix"], unit: parameters["unit"],
-            book: book, section: parameters["section"], anchor: parameters["anchor"]
+            book: book, section: parameters["section"], anchor: parameters["anchor"],
+            entry: parameters["entry"]
         )
         return LampApplicationLink(target: target, containingKind: kind, containingModuleID: moduleID)
     }
 
     /// Every field a link target has, by its name in JSON and in a URL.
-    private static let targetFields = ["module", "sv", "ev", "suffix", "unit", "book", "section", "anchor"]
+    private static let targetFields = ["module", "sv", "ev", "suffix", "unit", "book", "section", "anchor", "entry"]
 
     /// A place link's parameters, read as a link target's fields are read
     /// from JSON (`LampLinkTarget.init(from:)`): each exactly as written,

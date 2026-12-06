@@ -53,7 +53,7 @@ struct LinkTargetSchemaTests {
         try evaluator.audit(linkTarget)
 
         let pools: [(String, [Any?])] = [
-            ("kind", [nil, "commentary", "book", ""]),
+            ("kind", [nil, "commentary", "book", "dictionary", ""]),
             ("module", [nil, "M", ""]),
             ("sv", [nil, 43_003_016, 2_000_001, 67_001_001, 19_003_000, "43003016"]),
             // A chapter-0 end after a valid start, and an empty suffix, which
@@ -64,6 +64,10 @@ struct LinkTargetSchemaTests {
             ("book", [nil, 43, 67, 0]),
             ("section", [nil, "s", ""]),
             ("anchor", [nil, "b", ""]),
+            // A dictionary's entry, which no container here may name yet
+            // (`Documentation/LexiconArticlesPlan.md`, C7): refused beside
+            // any route, as the reader refuses it.
+            ("entry", [nil, "e", ""]),
         ]
         var targets: [[String: Any]] = [[:]]
         for (key, values) in pools {
@@ -85,6 +89,7 @@ struct LinkTargetSchemaTests {
             case .commentaryPassage: routes.insert("passage")
             case .commentaryFrontMatter: routes.insert("front matter")
             case .bookSection: routes.insert("book section")
+            case .dictionaryEntry: routes.insert("dictionary entry")
             case nil: break
             }
             if admitted != (destination != nil), try !(admitted && Self.onlyTheReaderCanRefuse(target, in: container.kind)) {
@@ -158,6 +163,16 @@ struct LinkTargetSchemaTests {
                     let opened = (try? JSONDecoder().decode(LampLinkTarget.self, from: data))?.destination(in: container.kind) != nil
                     if admitted != opened { mismatches.append("\(String(decoding: data, as: UTF8.self)): schema \(admitted), reader \(opened)") }
                 }
+            }
+            // An entry beside each route, of every kind of value: refused by
+            // both, as no container here names a dictionary's entry.
+            for value in kinds + ["e"] {
+                var target = route
+                target["entry"] = value
+                let admitted = try evaluator.validates(target, against: linkTarget)
+                let data = try JSONSerialization.data(withJSONObject: target, options: [.sortedKeys])
+                let opened = (try? JSONDecoder().decode(LampLinkTarget.self, from: data))?.destination(in: container.kind) != nil
+                if admitted || opened { mismatches.append("\(String(decoding: data, as: UTF8.self)): schema \(admitted), reader \(opened)") }
             }
         }
         #expect(mismatches.isEmpty, "\(mismatches.prefix(20).joined(separator: "\n"))")
