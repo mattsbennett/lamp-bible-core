@@ -14,15 +14,11 @@ enum JSONSupport {
     }
 
     static func integer(_ value: Any?) -> Int? {
-        guard let number = value as? NSNumber,
-              CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
-        return number.intValue
+        LampJSONNumber.number(value)?.intValue
     }
 
     static func bool(_ value: Any?) -> Bool? {
-        guard let number = value as? NSNumber,
-              CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
-        return number.boolValue
+        LampJSONNumber.isBoolean(value) ? (value as? NSNumber)?.boolValue : nil
     }
 
     static func requiredObject(_ value: Any?, path: String) throws -> [String: Any] {

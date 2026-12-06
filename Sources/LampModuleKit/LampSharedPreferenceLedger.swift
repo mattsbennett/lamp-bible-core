@@ -139,7 +139,7 @@ public struct LampSharedPreferenceLedger: Codable, Equatable, Sendable {
                 }
                 throw LedgerError.invalidValue(key)
             }
-            let isBoolean = CFGetTypeID(number) == CFBooleanGetTypeID()
+            let isBoolean = LampJSONNumber.isBoolean(number)
             switch kind {
             case .string:
                 guard let string = raw as? String else { throw LedgerError.invalidValue(key) }

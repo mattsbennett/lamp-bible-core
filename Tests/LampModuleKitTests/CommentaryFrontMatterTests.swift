@@ -135,7 +135,11 @@ struct CommentaryFrontMatterTests {
         #expect(try paths(entry(#", "mimeType": "image/png""#, "")) == ["/media/0/mimeType"])
         for (key, value) in [("size", "-1"), ("size", "1.5"), ("size", "true"), ("width", "0"), ("height", "\"2\""),
                              ("duration", "-1"), ("duration", "\"1\""), ("waveform", "[2]"), ("waveform", "[true]"),
-                             ("waveform", "\"x\""), ("alt", "3"), ("transcription", "[]"), ("created", "1.5")] {
+                             ("waveform", "\"x\""), ("alt", "3"), ("transcription", "[]"), ("created", "1.5"),
+                             // Just out of range, where a Double would round
+                             // them in. Found by Codex.
+                             ("waveform", "[1.00000000000000011101]"), ("waveform", "[-0.000000000000000000001]"),
+                             ("duration", "-0.000000000000000000001")] {
             #expect(try paths(entry(#""mimeType": "image/png""#, #""mimeType": "image/png", "\#(key)": \#(value)"#)) == ["/media/0/\(key)"], "\(key) \(value)")
         }
         #expect(try paths(entry(#""mimeType": "image/png""#, #""mimeType": "image/png", "url": "https://x.org/a.png""#)) == ["/media/0/url"])

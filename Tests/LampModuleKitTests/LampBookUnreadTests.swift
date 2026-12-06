@@ -256,7 +256,7 @@ struct LampBookUnreadTests {
         }
         // A number JSON cannot write, where a block belongs, is named, not a
         // crash. Found by Codex.
-        let infinite = try #require(try JSONSerialization.jsonObject(with: Data("-1e500".utf8), options: .fragmentsAllowed))
+        let infinite = try jsonWithNegativeInfinity("-1e500")
         #expect(LampBookUnread.paths(inBlock: infinite, at: "/blocks/0") == ["/blocks/0"])
         // A key holding nothing loses nothing.
         #expect(unread(["type": "paragraph", "content": ["text": "a"], "notes": [], "legend": NSNull()]) == [])

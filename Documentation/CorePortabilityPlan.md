@@ -20,7 +20,7 @@ branch against Apple's wherever bytes or stored values are involved.
 | Kind | Items |
 |---|---|
 | Conditional import only | done (item 2) |
-| One core function, two bodies | JSON Boolean and float kinds; security scope; `autoreleasepool`; inline presentation intent; picture size and MIME type; the libc file layer |
+| One core function, two bodies | security scope; `autoreleasepool`; inline presentation intent; picture size and MIME type; the libc file layer |
 | Injected value | the folder store's file coordination: `LampSyncDirectoryStore` already injects `conflictVersions` and `startDownloading` (`:76-94`), and the coordinator becomes the third. Not a fake `NSFileCoordinator`, and no production folder store off Apple until something serializes writers there (item 5). |
 | Separate targets | `CLampZlib` and `LampDeflate` (done); later, a SQLite core builds (item 12) |
 
@@ -42,6 +42,10 @@ a Windows body can be written against the same interface.
   - `LampRemoteCryptoVectorTests` holds swift-crypto to CryptoKit's bytes.
   - swift-crypto 5.2.0 needs Swift tools 6.2, though core's manifest says
     6.0.
+- **3. JSON kinds in `LampJSONNumber`.** Linux's Foundation keeps more
+  numbers as exact decimals than Apple's does, and converts them to Double
+  with error. So bounds compare decimals exactly, and a phone integer asks
+  `JSONDecoder`.
 - **9. Published SQLite files say 3054000** (record 0156). This Mac's SQLite
   already writes that, so the stamp is a no-op here. The Linux digest pins
   are its proof at each site.
@@ -54,7 +58,6 @@ before the change and passes after it.
 
 | # | Item | Size | Test that fails without it | Apple change |
 |---|---|---|---|---|
-| 3 | JSON kinds in one helper (`isBoolean`, `isFloatingPoint`), replacing the 12 `CFBooleanGetTypeID` sites | S | A table through `JSONSerialization` on every platform (`true`, `1`, `1.0`, `1e0`, 2^63, `1.000000000000000001`); parse rejection of `-1e500`, which Linux refuses, tested apart from a non-finite number handed to the validator | none |
 | 4 | File layer: off Apple, attributes unknown (nil) and no filesystem trusted; "not a regular file" classified at `LampSyncOpenFile`'s boundary, with `LampFileIdentity(regularFileAt:)` still throwing `NSPOSIXErrorDomain`/`EFTYPE` on Apple; exclusive placement through `renameat2(RENAME_NOREPLACE)` off Apple; security scope (12 start/stop pairs in 5 files) and `autoreleasepool` (with `CommentarySeriesCompiler`'s) as explicit two-body functions | M | Linux: attributes reported as not kept; `whyItWouldNotOpen` over a directory, fifo, socket and missing path | none |
 | 5 | Folder store: coordination injected, and **no production folder store off Apple** unless writers are serialized there; Apple's date rules kept (an ordinary read and `readWithVersions` copy the current file, `copyOut` re-dates a detached conflict copy for sweeping) | M | `aReadKeepsTheFilesModificationDate`, `aCopyReadThroughWithIsNotSwept`; if a store is offered off Apple, two competing conditional writers, one of which must fail | none |
 | 6 | Inline intent under Foundation's names and raw values, off Apple only | S–M | `LampBookTextGraphemeTests` and `LampProseTests` pass on Linux | none |

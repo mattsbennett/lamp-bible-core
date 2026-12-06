@@ -2057,9 +2057,7 @@ public struct ModuleJSONInspector: Sendable {
     }
 
     private func integer(_ value: Any?) -> Int? {
-        guard let number = value as? NSNumber,
-              CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
-        return number.intValue
+        LampJSONNumber.number(value)?.intValue
     }
 
     private func issueSort(_ lhs: ModuleValidationIssue, _ rhs: ModuleValidationIssue) -> Bool {

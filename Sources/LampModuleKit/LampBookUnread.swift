@@ -43,7 +43,7 @@ public enum LampBookUnread {
     }
 
     /// A value JSON can write on its own: a number only if finite, since
-    /// Foundation parses `-1e500` as an infinity, which its writer meets
+    /// Apple's Foundation parses `-1e500` as an infinity, which its writer meets
     /// with an exception no `try?` catches. Found by Codex. (Inside an
     /// array or object, `isValidJSONObject` refuses one.)
     private static func isScalar(_ value: Any) -> Bool {

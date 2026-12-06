@@ -357,7 +357,7 @@ struct CommentaryRichUnitTests {
         listed.hasTopLevelFootnoteIDs = true
         try listed.append(chapters: [])
         #expect(listed.issues.map(\.path) == ["/footnoteIds"])
-        let infinite = try #require(try JSONSerialization.jsonObject(with: Data(#"[{"chapter": 1, "verses": [{"sv": 43001001, "commentary": {"text": "x", "annotations": [{"type": "bold", "start": 0, "end": 1, "data": {"sv": -1e500}}]}}]}]"#.utf8)) as? [Any])
+        let infinite = try #require(try jsonWithNegativeInfinity(#"[{"chapter": 1, "verses": [{"sv": 43001001, "commentary": {"text": "x", "annotations": [{"type": "bold", "start": 0, "end": 1, "data": {"sv": -1e500}}]}}]}]"#) as? [Any])
         var unstorable = CommentaryUnitBuilder(moduleID: "M", bookNumber: 43, rich: true)
         try unstorable.append(chapters: infinite)
         #expect(unstorable.issues.map(\.path) == ["/chapters/0/verses/0"], "\(unstorable.issues)")
@@ -411,7 +411,7 @@ struct CommentaryRichUnitTests {
         // definition. Found by Codex.
         let boundary = try build(#"[{"chapter": 1, "pericopae": [{"id": "p", "sv": 43001001, "content": [{"type": "commentary", "sv": 43001001, "displayPrefixLength": 2, "source": {}, "content": {"text": "1 Text", "annotations": [{"type": "page", "start": 2, "end": 2, "data": {"pageNum": "4"}}]}}]}]}]"#, rich: true, sourceOrdered: true)
         #expect(boundary.units.last?.commentaryJSON?.contains("page") == true, "\(boundary.units.map(\.commentaryJSON))")
-        let infiniteNote = try #require(try JSONSerialization.jsonObject(with: Data(#"[{"id": "n", "content": {"text": "x", "annotations": [{"type": "bold", "start": 0, "end": 1, "data": {"x": -1e500}}]}}]"#.utf8)) as? [Any])
+        let infiniteNote = try #require(try jsonWithNegativeInfinity(#"[{"id": "n", "content": {"text": "x", "annotations": [{"type": "bold", "start": 0, "end": 1, "data": {"x": -1e500}}]}}]"#) as? [Any])
         var unstorableNote = CommentaryUnitBuilder(moduleID: "M", bookNumber: 43, footnotes: infiniteNote, rich: true)
         try unstorableNote.append(chapters: try json(#"[{"chapter": 1, "verses": [{"sv": 43001001, "commentary": \#(cite)}]}]"#))
         #expect(unstorableNote.issues.contains { $0.path == "/footnotes/0" }, "\(unstorableNote.issues)")

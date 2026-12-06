@@ -107,7 +107,8 @@ struct DraftSevenEvaluator {
         case decimal(Decimal)
         case bool(Bool)
         case null
-        /// A number Foundation read that no JSON can hold, such as `-1e500`.
+        /// A number Foundation read that no JSON can hold, such as `-1e500`
+        /// on Apple.
         case unwritable
         /// Anything else, which no JSON is.
         case other
@@ -600,9 +601,9 @@ struct DraftSevenEvaluator {
         }
     }
 
-    /// Where `value` holds a number no JSON can: Foundation reads `-1e500`
-    /// as infinity, which no draft-07 keyword refuses and no writer can
-    /// write back. Found by Codex.
+    /// Where `value` holds a number no JSON can: Apple's Foundation reads
+    /// `-1e500` as infinity, which no draft-07 keyword refuses and no writer
+    /// can write back. Found by Codex.
     static func unwritableNumbers(in value: Any, at path: String = "") -> [Failure] {
         if let object = value as? [String: Any] {
             return object.keys.sorted().flatMap { unwritableNumbers(in: object[$0]!, at: path + "/" + escaped($0)) }
@@ -619,13 +620,15 @@ struct DraftSevenEvaluator {
     private static func scalar(_ value: Any) -> Bool { value is String || number(value) != nil || isBool(value) }
 
     static func isBool(_ value: Any) -> Bool {
-        (value as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() } ?? false
+        LampJSONNumber.isBoolean(value)
     }
 
-    /// A number JSON can hold: a non-finite one, which Foundation reads
-    /// `-1e500` as, is of no JSON type at all. Found by Codex.
+    /// A number JSON can hold: a non-finite one, which Apple's Foundation
+    /// reads `-1e500` as (Linux's refuses the text), is of no JSON type at
+    /// all. Found by Codex.
     static func number(_ value: Any) -> Double? {
-        guard let number = value as? NSNumber, !isBool(value), number.doubleValue.isFinite else { return nil }
-        return number.doubleValue
+        guard let number = value as? NSNumber, !isBool(value) else { return nil }
+        let double = LampJSONNumber.double(number)
+        return double.isFinite ? double : nil
     }
 }

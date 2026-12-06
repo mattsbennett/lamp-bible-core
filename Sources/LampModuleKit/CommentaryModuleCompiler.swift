@@ -728,8 +728,7 @@ struct CommentaryUnitBuilder {
             return
         }
         readWhole(extraction, as: "volume's extraction", allowed: ["sourceTracked"], path: "/extraction")
-        if let tracked = extraction["sourceTracked"], !(tracked is NSNull),
-           (tracked as? NSNumber).map({ CFGetTypeID($0) != CFBooleanGetTypeID() }) ?? true {
+        if let tracked = extraction["sourceTracked"], !(tracked is NSNull), !LampJSONNumber.isBoolean(tracked) {
             issues.append(.init(severity: .error, path: "/extraction/sourceTracked", message: "Whether a volume is source-tracked is true or false."))
         }
     }
@@ -1030,22 +1029,21 @@ struct CommentaryUnitBuilder {
                 refuse("filename", "A media file is one name of ASCII letters, digits, `.`, `_` and `-`, not starting with `.`, 255 bytes at most, in no folder.")
             }
             if (entry["mimeType"] as? String)?.isEmpty != false { refuse("mimeType", "A media entry gives its MIME type.") }
-            let number = { (key: String) -> Double? in
-                guard let given = entry[key] as? NSNumber, CFGetTypeID(given) != CFBooleanGetTypeID() else { return nil }
-                return given.doubleValue.isFinite ? given.doubleValue : nil
-            }
             for (key, least) in [("size", 0), ("width", 1), ("height", 1), ("created", Int.min)] where entry[key] != nil {
                 guard let whole = LampJSONNumber.wholeNumber(entry[key]), whole >= least else {
                     refuse(key, "A media entry's \(key) is a whole number\(least == Int.min ? "" : " of at least \(least)").")
                     continue
                 }
             }
-            if entry["duration"] != nil, (number("duration") ?? -1) < 0 { refuse("duration", "A duration is a number of seconds.") }
+            if entry["duration"] != nil,
+               !(LampJSONNumber.number(entry["duration"]).map { LampJSONNumber.number($0, isIn: 0...Double.infinity) } ?? false) {
+                refuse("duration", "A duration is a number of seconds.")
+            }
             if let waveform = entry["waveform"] {
                 let samples = waveform as? [Any]
                 let readable = samples?.allSatisfy { sample in
-                    guard let value = sample as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID() else { return false }
-                    return (0...1).contains(value.doubleValue)
+                    guard let value = LampJSONNumber.number(sample) else { return false }
+                    return LampJSONNumber.number(value, isIn: 0...1)
                 } ?? false
                 if !readable { refuse("waveform", "A waveform is a list of numbers from 0 to 1.") }
             }

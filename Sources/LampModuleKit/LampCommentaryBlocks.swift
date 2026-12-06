@@ -37,7 +37,7 @@ enum LampCommentaryBlocks {
               absentOr(annotation["id"], String.self), absentOr(annotation["text"], String.self),
               // A JSON boolean only: "false" is words. Found by Codex.
               annotation["implicit"] == nil || annotation["implicit"] is NSNull
-                || (annotation["implicit"] as? NSNumber).map({ CFGetTypeID($0) == CFBooleanGetTypeID() }) == true
+                || LampJSONNumber.isBoolean(annotation["implicit"])
         else { return false }
         guard let data = annotation["data"], !(data is NSNull) else { return true }
         guard let fields = data as? [String: Any] else { return false }

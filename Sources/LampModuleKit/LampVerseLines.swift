@@ -72,7 +72,7 @@ public enum LampVerseLines {
             switch object["stanzaBreak"] {
             case nil, is NSNull:
                 stanzaBreak = false
-            case let number as NSNumber where CFGetTypeID(number) == CFBooleanGetTypeID():
+            case let number as NSNumber where LampJSONNumber.isBoolean(number):
                 stanzaBreak = number.boolValue
             default:
                 return nil

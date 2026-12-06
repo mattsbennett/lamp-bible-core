@@ -25,7 +25,7 @@ struct CommentaryOlderPhoneTests {
     /// `LampJSONNumber.phoneInteger` reads it for the compiler's older-reader
     /// checks), kept here as the test's own model of the phone.
     private static func phoneInteger(_ value: Any?) -> Int? {
-        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        guard let number = LampJSONNumber.number(value) else { return nil }
         if let whole = LampJSONNumber.wholeNumber(number) { return whole }
         let double = number.doubleValue
         return double.isFinite && double.rounded() == double ? Int(exactly: double) : nil
