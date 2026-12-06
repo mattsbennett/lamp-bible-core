@@ -144,7 +144,7 @@ A verse's `poetry` says how it is set: `indent` for its first line, and `stanzaB
 
 | Type | Description | Data Fields |
 |------|-------------|-------------|
-| `strongs` | Strong's number link | `strongs`, `morphology`, `lemma` |
+| `strongs` | Strong's number link | `strongs`, `morphology`, `lemma`, `gloss`, `subKey` |
 | `footnote` | Footnote marker | `id` |
 | `red-letter` | Words of Jesus | - |
 | `added` | Added/implied words (italics) | - |

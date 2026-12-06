@@ -50,6 +50,19 @@ A psalm's superscription, kept as its verse 0 where the **Translation** numbers
 it as a verse.
 _Avoid_: superscription (for this case), heading
 
+**Word gloss**:
+A word's English in its verse, given beside the Hebrew or Greek word by an
+original-language **Translation**.
+_Avoid_: translation (for one word), lexical gloss
+_In code_: `gloss`
+
+**Sub-meaning key**:
+The lettered Strong's number that says which sub-meaning, or which person of a
+name, a word means (`H1254A`, `G2424I`), kept beside the plain number every
+**Lexicon** is looked up by.
+_Avoid_: dStrong, disambiguated Strong's (in anything a reader sees)
+_In code_: `subKey`
+
 ## Commentary
 
 **Commentary**:

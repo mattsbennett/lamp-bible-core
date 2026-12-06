@@ -458,6 +458,13 @@ public struct LampVerseAnnotation: Identifiable, Equatable, Sendable {
     public let strongs: String?
     public let morphology: String?
     public let lemma: String?
+    /// The word's English in its verse, where the text gives one (TAHOT, TAGNT).
+    public let gloss: String?
+    /// STEPBible's lettered number beside `strongs` (`H1254A`, `G2424I`), comma-aligned
+    /// with it, where the text letters it: which sub-meaning, or which person of a name.
+    /// `strongs` stays the plain number every lexicon is looked up by; this only says
+    /// which of the entries or senses it finds is meant.
+    public let subKey: String?
     public let startReference: Int?
     public let endReference: Int?
     /// Whether `text` is the tag's own, as stored, rather than cut from the
@@ -476,6 +483,8 @@ public struct LampVerseAnnotation: Identifiable, Equatable, Sendable {
         strongs: String? = nil,
         morphology: String? = nil,
         lemma: String? = nil,
+        gloss: String? = nil,
+        subKey: String? = nil,
         startReference: Int? = nil,
         endReference: Int? = nil,
         textIsStored: Bool? = nil
@@ -487,6 +496,8 @@ public struct LampVerseAnnotation: Identifiable, Equatable, Sendable {
         self.strongs = strongs
         self.morphology = morphology
         self.lemma = lemma
+        self.gloss = gloss
+        self.subKey = subKey
         self.startReference = startReference
         self.endReference = endReference
         self.textIsStored = textIsStored ?? (text != nil)
@@ -746,6 +757,10 @@ public struct LampDictionarySense: Equatable, Sendable {
     /// The Hebrew this sense renders in the Septuagint, where the lexicon says
     /// so. Empty for every dictionary that does not carry the note.
     public let septuagintHebrew: [LampSeptuagintHebrew]
+    /// The lettered Strong's numbers this sense stands for (`G2424I`), where
+    /// the lexicon says so, as a word's `subKey` names them: what
+    /// `LampSubMeaning.pick` matches. Empty for most senses.
+    public let subMeanings: [String]
     /// The senses printed under this one, in print order (a 3.0 lexicon's
     /// outline, record 0144). Each sense's text, links and styles are its own
     /// level's: a parent holds nothing of its children's.
@@ -764,6 +779,7 @@ public struct LampDictionarySense: Equatable, Sendable {
         dictionaryLinks: [LampDictionaryLink] = [],
         styles: [LampDictionaryStyle] = [],
         septuagintHebrew: [LampSeptuagintHebrew] = [],
+        subMeanings: [String] = [],
         children: [LampDictionarySense] = []
     ) {
         self.id = id
@@ -778,6 +794,7 @@ public struct LampDictionarySense: Equatable, Sendable {
         self.dictionaryLinks = dictionaryLinks
         self.styles = styles
         self.septuagintHebrew = septuagintHebrew
+        self.subMeanings = subMeanings
         self.children = children
     }
 }

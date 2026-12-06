@@ -870,7 +870,8 @@ struct LampLibraryTests {
                         "text": "In the beginning",
                         "annotations": [{
                           "type": "strongs", "start": 0, "end": 2,
-                          "data": {"strongs": "H7225", "lemma": "רֵאשִׁית", "morphology": "N-fs"}
+                          "data": {"strongs": "H7225", "lemma": "רֵאשִׁית", "morphology": "N-fs",
+                                   "gloss": "in beginning", "subKey": "H7225G"}
                         }],
                         "footnote_refs": [{"id": "a", "offset": 2}]
                       },
@@ -921,6 +922,12 @@ struct LampLibraryTests {
         #expect(chapter.verses.count == 2)
         #expect(chapter.verses.first?.beginsParagraph == true)
         #expect(chapter.verses.first?.annotations.first?.strongs == "H7225")
+        // The word's gloss and lettered number are read beside the plain key, which
+        // stays what lexicons are looked up by; a tag without them has neither.
+        #expect(chapter.verses.first?.annotations.first?.gloss == "in beginning")
+        #expect(chapter.verses.first?.annotations.first?.subKey == "H7225G")
+        #expect(chapter.verses.last?.annotations.first?.gloss == nil)
+        #expect(chapter.verses.last?.annotations.first?.subKey == nil)
         #expect(chapter.verses.first?.hasFootnotes == true)
         #expect(chapter.verses.first?.poetry == LampVersePoetry(indent: 1, stanzaBreak: true))
         #expect(chapter.verses.last?.annotations.first?.kind == "added")

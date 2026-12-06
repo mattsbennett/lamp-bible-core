@@ -31,7 +31,9 @@
           "properties": {
             "strongs": { "type": "string", "description": "Strong's number (e.g., G1080, H1234)" },
             "morphology": { "type": "string", "description": "Morphology code (e.g., V-PAI-3S)" },
-            "lemma": { "type": "string", "description": "Original language lemma" }
+            "lemma": { "type": "string", "description": "Original language lemma" },
+            "gloss": { "type": "string", "description": "The word's English in this verse (e.g., of the genealogy)" },
+            "subKey": { "type": "string", "description": "The lettered Strong's number that says which sub-meaning or person is meant (e.g., H1254A, G2424I), comma-aligned with strongs, which stays the plain number lexicons are looked up by" }
           }
         }
       },

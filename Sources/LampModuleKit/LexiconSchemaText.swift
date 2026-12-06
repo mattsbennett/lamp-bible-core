@@ -112,6 +112,11 @@ enum LexiconSchemaText {
             "required": ["sv"]
           }
         },
+        "subMeanings": {
+          "type": "array",
+          "description": "The lettered Strong's numbers this sense stands for (e.g., G2424I), as a translation word's subKey names them, so a word opens its own sense",
+          "items": { "type": "string" }
+        },
         "septuagintHebrew": {
           "type": "array",
           "description": "Hebrew words the Septuagint renders with this Greek word, as the lexicon says; strongs only where exactly one Hebrew word fits",
@@ -283,6 +288,11 @@ enum LexiconSchemaText {
             "required": ["sv"],
             "additionalProperties": false
           }
+        },
+        "subMeanings": {
+          "type": "array",
+          "description": "The lettered Strong's numbers this sense stands for (e.g., G2424I), as a translation word's subKey names them, so a word opens its own sense",
+          "items": { "type": "string" }
         },
         "septuagintHebrew": {
           "type": "array",

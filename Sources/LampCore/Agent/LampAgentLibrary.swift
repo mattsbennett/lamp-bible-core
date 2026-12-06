@@ -842,7 +842,9 @@ public actor LampAgentLibrary {
             parsing: annotation.morphology.flatMap {
                 LampMorphology.describe($0, strongsKey: annotation.strongs)
             },
-            scriptureReference: annotation.scriptureDescription
+            scriptureReference: annotation.scriptureDescription,
+            gloss: annotation.gloss,
+            subKey: annotation.subKey
         )
     }
 

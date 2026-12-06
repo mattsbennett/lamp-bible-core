@@ -104,6 +104,10 @@ public struct LampAgentAnnotation: Codable, Equatable, Sendable {
     /// Here so that reading a passage needs no further call per word.
     public let parsing: String?
     public let scriptureReference: String?
+    /// The word's English in its verse, and STEPBible's lettered number beside
+    /// `strongs`, where the text gives them (`LampVerseAnnotation`).
+    public let gloss: String?
+    public let subKey: String?
 
     public init(
         kind: String,
@@ -114,7 +118,9 @@ public struct LampAgentAnnotation: Codable, Equatable, Sendable {
         lemma: String?,
         morphology: String?,
         parsing: String? = nil,
-        scriptureReference: String?
+        scriptureReference: String?,
+        gloss: String? = nil,
+        subKey: String? = nil
     ) {
         self.kind = kind
         self.text = text
@@ -125,6 +131,8 @@ public struct LampAgentAnnotation: Codable, Equatable, Sendable {
         self.morphology = morphology
         self.parsing = parsing
         self.scriptureReference = scriptureReference
+        self.gloss = gloss
+        self.subKey = subKey
     }
 }
 

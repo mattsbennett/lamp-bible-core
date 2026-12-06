@@ -7679,6 +7679,9 @@ public actor LampLibrary {
                 dictionaryLinks: Self.dictionaryEntryLinks(from: object),
                 styles: LampDictionaryStyles.styles(in: object),
                 septuagintHebrew: LampSeptuagintHebrew.list(from: field("septuagintHebrew", "septuagint_hebrew")),
+                subMeanings: (object["subMeanings"] as? [Any])?.compactMap {
+                    ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                }.filter { !$0.isEmpty } ?? [],
                 children: children
             )
         }
@@ -7839,6 +7842,13 @@ public actor LampLibrary {
         }
     }
 
+    /// A word's gloss or lettered number that is only space says nothing,
+    /// and is not passed on as an empty key.
+    private func nonBlank(_ value: String?) -> String? {
+        guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+        return value
+    }
+
     private func verseAnnotations(from json: String?, verseText: String) -> [LampVerseAnnotation] {
         guard let values = jsonArray(from: json) else { return [] }
         var offsets: ScalarOffsets?
@@ -7865,6 +7875,8 @@ public actor LampLibrary {
                 strongs: stringValue(data?["strongs"] ?? object["strongs"]),
                 morphology: stringValue(data?["morphology"] ?? object["morphology"]),
                 lemma: stringValue(data?["lemma"] ?? object["lemma"]),
+                gloss: nonBlank(stringValue(data?["gloss"])),
+                subKey: nonBlank(stringValue(data?["subKey"])),
                 startReference: integerValue(data?["sv"] ?? object["sv"]),
                 endReference: integerValue(data?["ev"] ?? object["ev"]),
                 textIsStored: stored != nil

@@ -23,6 +23,56 @@ struct LampAgentLibraryTests {
         }
     }
 
+    /// An agent reading a passage sees a word's gloss and lettered number where the
+    /// text gives them, beside the plain key, and no empty keys where it doesn't.
+    @Test func aWordsGlossAndSubKeyReachTheAgentOnlyWhenGiven() async throws {
+        let fixture = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lamp-agent-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: fixture, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: fixture) }
+        let moduleURL = fixture.appendingPathComponent("GLOSS_TEST.lamp")
+        _ = try LampModuleCompiler().compile(
+            data: Data(#"""
+            {
+              "meta": {
+                "schemaVersion": "1.0", "id": "GLOSS_TEST", "type": "translation",
+                "name": "Gloss Test", "abbreviation": "GT", "language": "he",
+                "features": {"strongs": true, "morphology": true}
+              },
+              "books": [{
+                "id": "Gen", "name": "Genesis", "number": 1, "testament": "OT",
+                "chapters": [{"chapter": 1, "verses": [
+                  {"v": 1, "ref": 1001001, "content": {"text": "בָּרָא אֵת", "annotations": [
+                    {"type": "strongs", "start": 0, "end": 6, "text": "בָּרָא",
+                     "data": {"strongs": "H1254", "morphology": "HVqp3ms", "gloss": "he created", "subKey": "H1254A"}},
+                    {"type": "strongs", "start": 7, "end": 10, "text": "אֵת",
+                     "data": {"strongs": "H853", "gloss": "", "subKey": "  "}}
+                  ]}}
+                ]}]
+              }]
+            }
+            """#.utf8),
+            sourceFilename: "GLOSS_TEST.json",
+            destinationURL: moduleURL
+        )
+        let library = LampLibrary(rootURL: fixture.appendingPathComponent("Library"))
+        _ = try await library.install(from: moduleURL)
+        let passage = try #require(try await LampAgentLibrary(library: library).readPassage(
+            reference: "Genesis 1:1", translationIDs: ["GLOSS_TEST"], includeAnnotations: true
+        ).first)
+        let words = try #require(passage.verses.first?.annotations)
+        #expect(words.map(\.strongs) == ["H1254", "H853"])
+        #expect(words.map(\.gloss) == ["he created", nil])
+        #expect(words.map(\.subKey) == ["H1254A", nil])
+        let encoded = { (annotation: LampAgentAnnotation) throws -> [String: Any] in
+            try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(annotation)) as? [String: Any])
+        }
+        #expect(try encoded(words[0])["subKey"] as? String == "H1254A")
+        #expect(try encoded(words[0])["gloss"] as? String == "he created")
+        #expect(try encoded(words[1]).keys.contains("gloss") == false)
+        #expect(try encoded(words[1]).keys.contains("subKey") == false)
+    }
+
     @Test func readsCleanCrossChapterPassagesAndEnforcesPolicy() async throws {
         let fixture = FileManager.default.temporaryDirectory
             .appendingPathComponent("lamp-agent-tests-\(UUID().uuidString)", isDirectory: true)
