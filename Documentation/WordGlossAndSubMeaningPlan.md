@@ -81,8 +81,8 @@ Measured by the planner and spot-checked.
    is rerun after the peer's BDB rebuild.
 6. **Done (modules):** CONTENT_RIGHTS.json/.md (record
    `stepbible_dstrong_hebrew_to_bdb`, cleared), the README, and the TBESG and TAHOT/TAGNT notes.
-7. **Done (Mac 0c65867e).**
-8. **Done (iOS 6c360ec, branch `word-gloss-ios` on `origin/main`).**
+7. **Done (Mac 06a98085).**
+8. **Done (iOS 5575545).**
 9. **The held bundle rebuild, with the BDB peer.** Add the lettered mapping after the plain one
    (the row-id order above), then check Gen 1:1 (H1254A opens "create"), Luke 3:29 (G2424K
    opens the second Joshua sense), and an older app build against the new bundle.
