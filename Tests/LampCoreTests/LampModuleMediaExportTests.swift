@@ -98,6 +98,53 @@ struct LampModuleMediaExportTests {
         #expect(try Self.contents(ofDatabaseIn: other) == Self.contents(ofDatabaseIn: library))
     }
 
+    /// The files an export looks for are named for a caller that fetches
+    /// them first, as the export looks: each image or recording once, a
+    /// name decoded and then as written, never a video or a web address,
+    /// and nothing for a kind that carries no media.
+    @Test func theFilesAnExportLooksForAreNamedForAFetch() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let book = fixture.root.appendingPathComponent("book.sqlite")
+        try LampZlib.decompress(
+            fileAt: fixture.compiled(Data(LampModuleMediaImportTests.book.utf8), id: "B", in: "plain"), to: book
+        )
+        let commentary = fixture.root.appendingPathComponent("commentary.sqlite")
+        try LampZlib.decompress(fileAt: fixture.compiled(Self.commentary, id: "EXR_John", in: "plain"), to: commentary)
+
+        #expect(try LampModuleMedia.carriablePaths(databaseAt: book, moduleID: "B", kind: .book)
+            == ["figures/one.png", "two.png", "One.png", "one.png", "figures"])
+        let escaped = LampModuleMediaImportTests.book.replacingOccurrences(
+            of: #"{"id":"one","type":"image""#,
+            with: #"{"id":"escaped","type":"image","filename":"Figure%20A.png","mimeType":"image/png"},"#
+                + #"{"id":"one","type":"image""#
+        )
+        let literal = fixture.root.appendingPathComponent("literal.sqlite")
+        try LampZlib.decompress(fileAt: fixture.compiled(Data(escaped.utf8), id: "B", in: "literal"), to: literal)
+        #expect(try LampModuleMedia.carriablePaths(databaseAt: literal, moduleID: "B", kind: .book)
+            == ["Figure A.png", "Figure%20A.png", "figures/one.png", "two.png", "One.png", "one.png", "figures"])
+        // A name opening with a combining mark keeps it.
+        let marked = LampModuleMediaImportTests.book.replacingOccurrences(
+            of: #"{"id":"one","type":"image""#,
+            with: #"{"id":"marked","type":"image","filename":"%CC%81plates/map.png","mimeType":"image/png"},"#
+                + #"{"id":"one","type":"image""#
+        )
+        let combining = fixture.root.appendingPathComponent("combining.sqlite")
+        try LampZlib.decompress(fileAt: fixture.compiled(Data(marked.utf8), id: "B", in: "marked"), to: combining)
+        #expect(try LampModuleMedia.carriablePaths(databaseAt: combining, moduleID: "B", kind: .book).prefix(2)
+            .map { Array($0.utf8) } == [Array("\u{301}plates/map.png".utf8), Array("%CC%81plates/map.png".utf8)])
+        // Nothing is named for a module the export refuses.
+        let utf16 = fixture.root.appendingPathComponent("utf16.sqlite")
+        try Self.copy(book, to: utf16, encoding: "UTF-16le")
+        #expect(throws: LampModuleMedia.ExportError.notUTF8) {
+            try LampModuleMedia.carriablePaths(databaseAt: utf16, moduleID: "B", kind: .book)
+        }
+        let named = try LampModuleMedia.carriablePaths(databaseAt: commentary, moduleID: "EXR_John", kind: .commentary)
+        #expect(named.contains("prologue-map.png") && named.contains("talk.m4a"), "\(named)")
+        #expect(Set(named).count == named.count)
+        #expect(try LampModuleMedia.carriablePaths(databaseAt: book, moduleID: "B", kind: .dictionary) == [])
+    }
+
     // MARK: Never what the importer refuses
 
     /// What a reader shows but an import would refuse is left out: an empty

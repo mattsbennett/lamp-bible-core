@@ -348,6 +348,55 @@ extension LampModuleMedia {
         return embeddable(media, moduleID: moduleID, kind: kind, folders: folders, fileManager: fileManager).count
     }
 
+    /// The names, relative to a module's media folder, that
+    /// `writeCarryingMedia` looks for the unpacked module's media under, each
+    /// once, in the order it looks: a book's name decoded and then as
+    /// written, never a path an export leaves out (a web address, a video,
+    /// one too long or placed nowhere, a commentary's second spelling). For
+    /// a caller that fetches them first from where the passes keep them
+    /// (`LampSyncFolderLayout.bookMediaPath`), as the phone does from its
+    /// library to send a module to someone. Asked of the export itself, by
+    /// a lookup in a folder that holds nothing, so the two never differ;
+    /// throws where the export would, as `countCarried` does.
+    public static func carriablePaths(
+        databaseAt databaseURL: URL, moduleID: String, kind: LampModuleKind
+    ) throws -> [String] {
+        guard placesMedia(kind) else { return [] }
+        // Throws where the export would, before it looks for any file, so
+        // nothing is fetched for a module it refuses.
+        let module = try exportable(databaseAt: databaseURL, verifyIntegrity: false)
+        guard module.id == moduleID, module.kind == kind else { throw ExportError.notVerified }
+        let media = try named(in: databaseURL, moduleID: moduleID, kind: kind)
+        let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("lamp-carriable-\(UUID().uuidString)", isDirectory: true)
+        let folder = root.appendingPathComponent("media", isDirectory: true)
+        let asked = AskedFiles()
+        _ = embeddable(
+            media, moduleID: moduleID, kind: kind,
+            folders: .init(read: [folder], install: folder, anchor: root, kindOnly: [folder], kind: folderKind(kind)),
+            fileManager: asked
+        )
+        // By bytes: a name opening with a combining mark would join the `/`
+        // before it as one character, and a prefix by characters miss it.
+        let prefix = Array((folder.path + "/").utf8)
+        var seen = Set<[UInt8]>()
+        return asked.paths.compactMap { path -> String? in
+            let bytes = Array(path.utf8)
+            guard bytes.starts(with: prefix), seen.insert(Array(bytes.dropFirst(prefix.count))).inserted else { return nil }
+            return String(decoding: bytes.dropFirst(prefix.count), as: UTF8.self)
+        }
+    }
+
+    /// A file manager that finds nothing and remembers each file it was
+    /// asked about.
+    private final class AskedFiles: FileManager, @unchecked Sendable {
+        private(set) var paths: [String] = []
+        override func attributesOfItem(atPath path: String) throws -> [FileAttributeKey: Any] {
+            paths.append(path)
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+    }
+
     /// The module at `databaseURL` as an import reads it, if an export can
     /// carry its media: one an import takes (`LampLibrary.importable`, with
     /// no name but its own), of a kind that places media, and in UTF-8,
