@@ -310,10 +310,10 @@ public enum LampSyncFormatFourMove {
 
     /// Rewrites the collection at `url` in place to say it is
     /// `LampSyncLocalDeletion.writingCollectionID`, wherever a writing
-    /// collection names its module: `module_format`, `module_meta` and each
-    /// entry. Nothing else in it changes. A client checks that a module's
-    /// file name and the ID inside agree, so the copy must say what its new
-    /// name says.
+    /// collection names its module: `module_format` where it has one,
+    /// `module_meta` and each entry. Nothing else in it changes. A client
+    /// checks that a module's file name and the ID inside agree, so the copy
+    /// must say what its new name says.
     static func renameCollection(at url: URL, path: String) throws {
         guard let compressed = try? Data(contentsOf: url),
               let database = try? LampZlib.decompress(compressed)
@@ -331,12 +331,27 @@ public enum LampSyncFormatFourMove {
             throw MoveError.unreadableCollection(path)
         }
         let id = LampSyncLocalDeletion.writingCollectionID
-        let statements = [
-            "UPDATE module_format SET module_id = ?1",
-            "UPDATE module_meta SET id = ?1",
-            "UPDATE devotional_entries SET module_id = ?1",
-        ]
         var ok = sqlite3_exec(handle, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK
+        // The phone wrote its collection without `module_format` up to
+        // 1.1.9, as every reader allows, and the move refused each such
+        // library as unreadable. Its metadata and entries are still required,
+        // so a damaged collection is refused as before.
+        var statements = ["UPDATE module_meta SET id = ?1", "UPDATE devotional_entries SET module_id = ?1"]
+        var hasFormat = false
+        if ok {
+            var query: OpaquePointer?
+            ok = sqlite3_prepare_v2(
+                handle, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'module_format' COLLATE NOCASE",
+                -1, &query, nil
+            ) == SQLITE_OK
+            if ok {
+                let step = sqlite3_step(query)
+                hasFormat = step == SQLITE_ROW
+                ok = step == SQLITE_ROW || step == SQLITE_DONE
+            }
+            sqlite3_finalize(query)
+        }
+        if hasFormat { statements.insert("UPDATE module_format SET module_id = ?1", at: 0) }
         for sql in statements where ok {
             var statement: OpaquePointer?
             ok = sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK

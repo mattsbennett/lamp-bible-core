@@ -439,6 +439,31 @@ struct LampSyncFormatFourMoveTests {
         #expect(try moduleIDs(inCollection: try #require(store.data("Writing/writing.lamp")))["module_format"] == ["writing"])
     }
 
+    /// The phone wrote its collection without `module_format` up to 1.1.9.
+    /// Every such library's move failed as unreadable; it moves now, its
+    /// entries with it. A collection without its entries is still refused.
+    @Test func aCollectionWithoutModuleFormatMovesAndADamagedOneDoesNot() async throws {
+        let store = MoveStore()
+        store.put("Devotionals/devotionals.lamp", try writingCollection(id: "devotionals", format: false), "\"a\"")
+
+        _ = try await LampSyncFormatFourMove.copy(members: [], in: store, patience: .immediate)
+
+        let moved = try #require(store.data("Writing/writing.lamp"))
+        #expect(try opened(moved) { db in try db.tableExists("module_format") } == false)
+        #expect(try opened(moved) { db in try String.fetchAll(db, sql: "SELECT id FROM module_meta") } == ["writing"])
+        #expect(try opened(moved) { db in
+            try String.fetchAll(db, sql: "SELECT module_id FROM devotional_entries ORDER BY id")
+        } == ["writing", "writing"])
+        #expect(try writingTitles(inCollection: moved) == ["Morning", "Evening"])
+
+        let damaged = MoveStore()
+        damaged.put("Devotionals/devotionals.lamp", try writingCollection(id: "devotionals", entries: false), "\"a\"")
+        await #expect(throws: LampSyncFormatFourMove.MoveError.unreadableCollection("Devotionals/devotionals.lamp")) {
+            _ = try await LampSyncFormatFourMove.copy(members: [], in: damaged, patience: .immediate)
+        }
+        #expect(damaged.data("Writing/writing.lamp") == nil)
+    }
+
     /// A format-3 bundle beside a format-3 iCloud version: no write lands
     /// while the version stands, so the move copies both copies' files and
     /// leaves the bundle to `update`, which merges the version, moved too,
@@ -573,20 +598,24 @@ struct LampSyncFormatFourMoveTests {
     }
 
     /// A writing collection as the apps publish one: zlib SQLite naming its
-    /// module in `module_format`, `module_meta` and each entry.
-    private func writingCollection(id: String) throws -> Data {
+    /// module in `module_format`, `module_meta` and each entry. The phone
+    /// up to 1.1.9 wrote it without `module_format`; `entries: false` is a
+    /// damaged one.
+    private func writingCollection(id: String, format: Bool = true, entries: Bool = true) throws -> Data {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("collection-\(UUID().uuidString).sqlite")
         defer { try? FileManager.default.removeItem(at: url) }
         let queue = try DatabaseQueue(path: url.path)
         try queue.write { db in
-            try db.execute(sql: """
-                CREATE TABLE module_format (format_version TEXT NOT NULL, module_type TEXT NOT NULL, module_id TEXT NOT NULL);
-                CREATE TABLE module_meta (id TEXT PRIMARY KEY, name TEXT NOT NULL);
-                CREATE TABLE devotional_entries (id TEXT PRIMARY KEY, module_id TEXT NOT NULL, title TEXT NOT NULL);
-                """)
-            try db.execute(sql: "INSERT INTO module_format VALUES ('1.0', 'devotional', ?)", arguments: [id])
+            if format {
+                try db.execute(sql: "CREATE TABLE module_format (format_version TEXT NOT NULL, module_type TEXT NOT NULL, module_id TEXT NOT NULL)")
+                try db.execute(sql: "INSERT INTO module_format VALUES ('1.0', 'devotional', ?)", arguments: [id])
+            }
+            try db.execute(sql: "CREATE TABLE module_meta (id TEXT PRIMARY KEY, name TEXT NOT NULL)")
             try db.execute(sql: "INSERT INTO module_meta VALUES (?, 'My Writing')", arguments: [id])
-            try db.execute(sql: "INSERT INTO devotional_entries VALUES ('w1', ?, 'Morning'), ('w2', ?, 'Evening')", arguments: [id, id])
+            if entries {
+                try db.execute(sql: "CREATE TABLE devotional_entries (id TEXT PRIMARY KEY, module_id TEXT NOT NULL, title TEXT NOT NULL)")
+                try db.execute(sql: "INSERT INTO devotional_entries VALUES ('w1', ?, 'Morning'), ('w2', ?, 'Evening')", arguments: [id, id])
+            }
         }
         try queue.close()
         return try (Data(contentsOf: url) as NSData).compressed(using: .zlib) as Data

@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Testing
 @testable import LampModuleKit
 
@@ -388,6 +389,61 @@ struct LampSyncDirectoryStoreTests {
         )
         #expect(plan.adopt == ["Notes/notes.lamp": revision(of: "notes")])
         #expect(plan.downloads == ["Notes/notes.lamp"])
+    }
+
+    /// A TestFlight tester's library, kept by the phone alone, whose writing
+    /// the phone wrote before 1.2.0: `module_meta` and its entries, with no
+    /// `module_format`. Its move failed as unreadable every time; it moves,
+    /// the writing renamed and every entry kept.
+    @Test func aPhoneLibraryWhoseWritingHasNoModuleFormatIsMoved() async throws {
+        let packed = try oldPhoneWriting()
+        let collection = root.appendingPathComponent("Devotionals/devotionals.lamp")
+        try FileManager.default.createDirectory(at: collection.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try packed.write(to: collection)
+        try put("settings", at: LampSyncLayout.userSettingsPath)
+
+        _ = try await LampSyncSettingsStore.migratePhoneLibrary(in: store(), patience: .immediate)
+
+        let moved = try movedWriting()
+        #expect(moved.ids == ["writing"])
+        #expect(moved.entries == ["writing:Morning", "writing:Evening"])
+        // The old file stays where it was.
+        #expect(try Data(contentsOf: collection) == packed)
+    }
+
+    /// A writing collection as the phone packed one before 1.2.0.
+    private func oldPhoneWriting() throws -> Data {
+        let sqlite = root.appendingPathComponent("old-writing.sqlite")
+        defer { try? FileManager.default.removeItem(at: sqlite) }
+        let queue = try DatabaseQueue(path: sqlite.path)
+        try queue.write { db in
+            try db.execute(sql: """
+                CREATE TABLE module_meta (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+                CREATE TABLE devotional_entries (id TEXT PRIMARY KEY, module_id TEXT NOT NULL, title TEXT NOT NULL);
+                INSERT INTO module_meta VALUES ('devotionals', 'My Writing');
+                INSERT INTO devotional_entries VALUES ('w1', 'devotionals', 'Morning'), ('w2', 'devotionals', 'Evening');
+                """)
+        }
+        try queue.close()
+        return try (Data(contentsOf: sqlite) as NSData).compressed(using: .zlib) as Data
+    }
+
+    /// The moved collection's module ID and its entries, each `id:title`.
+    private func movedWriting() throws -> (ids: [String], entries: [String]) {
+        let moved = try (Data(contentsOf: root.appendingPathComponent("Writing/writing.lamp")) as NSData)
+            .decompressed(using: .zlib) as Data
+        let url = root.appendingPathComponent("moved.sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try moved.write(to: url)
+        let queue = try DatabaseQueue(path: url.path)
+        defer { try? queue.close() }
+        return try queue.read { db in
+            (
+                try String.fetchAll(db, sql: "SELECT id FROM module_meta"),
+                try Row.fetchAll(db, sql: "SELECT module_id, title FROM devotional_entries ORDER BY id")
+                    .map { "\($0["module_id"] as String):\($0["title"] as String)" }
+            )
+        }
     }
 
     /// The Mac's folder is the Mac's to migrate, whatever else is in it.
