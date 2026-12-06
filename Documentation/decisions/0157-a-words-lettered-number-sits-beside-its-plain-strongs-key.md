@@ -18,5 +18,11 @@ times, including Luke 22:38, where the disciples address Jesus.
 - **Carry the labels**: about 830 distinct labels to review, for words whose
   `gloss` already says how the verse reads them.
 - **Bundle TBESH for the Hebrew sub-meanings**: its definitions are Online
-  Bible's abridged BDB and need its permission. The lettered numbers reach the
-  bundled BDB through Open Scriptures' index instead.
+  Bible's abridged BDB and need its permission. The file is labelled CC BY 4.0,
+  but its own header says so: "Permission should be gained from Online Bible
+  before these definitions are applied in any project." Its number columns and
+  glosses are STEPBible's own and are not restricted in this way. The lettered
+  numbers reach the bundled BDB through Open Scriptures' index instead.
+  STEPBible's formatted full BDB (TFBDB), edited by Tyndale House and not
+  Online Bible's, would avoid this permission, but TBESH lists it as "not yet
+  available".
