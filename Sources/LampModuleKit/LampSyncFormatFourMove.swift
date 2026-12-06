@@ -335,13 +335,15 @@ public enum LampSyncFormatFourMove {
         // The phone wrote its collection without `module_format` up to
         // 1.1.9, as every reader allows, and the move refused each such
         // library as unreadable. Its metadata and entries are still required,
-        // so a damaged collection is refused as before.
+        // so a damaged collection is refused as before. A view counts as
+        // the table, as the readers count it: one that cannot be rewritten
+        // is refused, not left naming the old ID. Found by Codex.
         var statements = ["UPDATE module_meta SET id = ?1", "UPDATE devotional_entries SET module_id = ?1"]
         var hasFormat = false
         if ok {
             var query: OpaquePointer?
             ok = sqlite3_prepare_v2(
-                handle, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'module_format' COLLATE NOCASE",
+                handle, "SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name = 'module_format' COLLATE NOCASE",
                 -1, &query, nil
             ) == SQLITE_OK
             if ok {

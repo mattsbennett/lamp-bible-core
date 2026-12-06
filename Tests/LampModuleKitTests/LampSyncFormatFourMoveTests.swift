@@ -462,6 +462,14 @@ struct LampSyncFormatFourMoveTests {
             _ = try await LampSyncFormatFourMove.copy(members: [], in: damaged, patience: .immediate)
         }
         #expect(damaged.data("Writing/writing.lamp") == nil)
+
+        // A view in its place, which the readers read, is not skipped: it
+        // cannot be rewritten, so the collection is refused. Found by Codex.
+        let viewed = MoveStore()
+        viewed.put("Devotionals/devotionals.lamp", try writingCollection(id: "devotionals", format: false, view: true), "\"a\"")
+        await #expect(throws: LampSyncFormatFourMove.MoveError.unreadableCollection("Devotionals/devotionals.lamp")) {
+            _ = try await LampSyncFormatFourMove.copy(members: [], in: viewed, patience: .immediate)
+        }
     }
 
     /// A format-3 bundle beside a format-3 iCloud version: no write lands
@@ -601,7 +609,9 @@ struct LampSyncFormatFourMoveTests {
     /// module in `module_format`, `module_meta` and each entry. The phone
     /// up to 1.1.9 wrote it without `module_format`; `entries: false` is a
     /// damaged one.
-    private func writingCollection(id: String, format: Bool = true, entries: Bool = true) throws -> Data {
+    private func writingCollection(
+        id: String, format: Bool = true, entries: Bool = true, view: Bool = false
+    ) throws -> Data {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("collection-\(UUID().uuidString).sqlite")
         defer { try? FileManager.default.removeItem(at: url) }
         let queue = try DatabaseQueue(path: url.path)
@@ -609,6 +619,9 @@ struct LampSyncFormatFourMoveTests {
             if format {
                 try db.execute(sql: "CREATE TABLE module_format (format_version TEXT NOT NULL, module_type TEXT NOT NULL, module_id TEXT NOT NULL)")
                 try db.execute(sql: "INSERT INTO module_format VALUES ('1.0', 'devotional', ?)", arguments: [id])
+            }
+            if view {
+                try db.execute(sql: "CREATE VIEW module_format AS SELECT '1.0' AS format_version, 'devotional' AS module_type, '\(id)' AS module_id")
             }
             try db.execute(sql: "CREATE TABLE module_meta (id TEXT PRIMARY KEY, name TEXT NOT NULL)")
             try db.execute(sql: "INSERT INTO module_meta VALUES (?, 'My Writing')", arguments: [id])
