@@ -9,6 +9,11 @@ extension LampModuleCompiler {
     ) throws -> [String: Int] {
         let meta = try JSONSupport.requiredObject(root["meta"], path: "/meta")
         let entries = try JSONSupport.requiredArray(root["entries"], path: "/entries")
+        // Only 3.1 reads an entry's `blocks` and `division` as its article;
+        // before it, they are kept with the entry's other fields, as any
+        // field it does not name was.
+        let readsArticles = JSONSupport.string(meta["schemaVersion"]) == ModuleJSONInspector.lexiconVersionArticles
+        var articleCount = 0
         let queue = try makeDatabaseQueue(at: databaseURL)
 
         try queue.write { db in
@@ -46,7 +51,7 @@ extension LampModuleCompiler {
                 let entry = try JSONSupport.requiredObject(entryValue, path: path)
                 let key = try JSONSupport.requiredString(entry["key"], path: "\(path)/key")
                 let senses = normalizedSenses(for: entry)
-                let metadata = dictionaryMetadata(for: entry)
+                let metadata = dictionaryMetadata(for: entry, readsArticles: readsArticles)
                 let searchText = Self.searchParts(of: senses)
                     .filter { !$0.isEmpty }
                     .joined(separator: Self.searchTextBoundary)
@@ -70,11 +75,60 @@ extension LampModuleCompiler {
                         searchText,
                     ]
                 )
+                if readsArticles, let blocks = entry["blocks"], !(blocks is NSNull) {
+                    try insertArticle(
+                        blocks, entry: entry, key: key, orderIndex: index, moduleID: moduleID, path: "\(path)/blocks", in: db
+                    )
+                    articleCount += 1
+                }
             }
+            try db.execute(sql: "INSERT INTO dictionary_articles_fts(dictionary_articles_fts) VALUES('rebuild')")
         }
 
         try optimize(queue)
-        return ["module_metadata": 1, "dictionary_entries": entries.count]
+        return ["module_metadata": 1, "dictionary_entries": entries.count, "dictionary_articles": articleCount]
+    }
+
+    /// An entry's article, in its own row beside the entry's:
+    /// its blocks as written, keys sorted, and its headword and words for
+    /// search, which the entry's own search text leaves out, so a lookup by
+    /// Strong's number or a search of senses never scans an article, and an
+    /// older reader finds no entry by words it cannot show.
+    private func insertArticle(
+        _ blocks: Any, entry: [String: Any], key: String, orderIndex: Int, moduleID: String, path: String, in db: Database
+    ) throws {
+        // Read as the inspector read it, which refused anything this would
+        // lose.
+        var blockIDs = Set<String>()
+        var issues: [ModuleValidationIssue] = []
+        guard let body = LampCommentaryBlocks.body(
+            blocks, path: path, blockIDs: &blockIDs, issues: &issues, olderReaders: false, containingKind: "dictionary"
+        ) else {
+            throw ModuleCompilationError.invalidValue(path: path, expected: "an article's blocks")
+        }
+        // Shown in a list and stored whole, a NUL as a space, as a front
+        // matter section's title is.
+        let title = (JSONSupport.string(entry["lemma"]) ?? key).replacingOccurrences(of: "\0", with: " ")
+        try db.execute(
+            sql: """
+                INSERT INTO dictionary_articles (
+                    id, module_id, key, title, division, order_index, blocks_json, search_text
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+            arguments: [
+                "\(moduleID):\(key)",
+                moduleID,
+                key,
+                title,
+                // Bound, a NUL would end it there, and two divisions differing
+                // after one be stored as one. Found by Codex.
+                JSONSupport.string(entry["division"])?.replacingOccurrences(of: "\0", with: " "),
+                orderIndex,
+                body.blocksJSON,
+                [title, body.searchText].filter { !$0.isEmpty }.joined(separator: Self.searchTextBoundary)
+                    .replacingOccurrences(of: "\0", with: " "),
+            ]
+        )
     }
 
     private func createDictionarySchema(in db: Database) throws {
@@ -113,6 +167,28 @@ extension LampModuleCompiler {
         try db.execute(sql: "CREATE INDEX idx_dict_module ON dictionary_entries(module_id)")
         try db.execute(sql: "CREATE INDEX idx_dict_key ON dictionary_entries(key)")
         try db.execute(sql: "CREATE INDEX idx_dict_lemma ON dictionary_entries(lemma)")
+        // Every dictionary's, empty where it has no article (3.1), as a
+        // commentary's front matter is; one built before 3.1 has none.
+        try db.execute(sql: """
+            CREATE TABLE dictionary_articles (
+                id TEXT PRIMARY KEY,
+                module_id TEXT NOT NULL,
+                key TEXT NOT NULL,
+                title TEXT NOT NULL,
+                division TEXT,
+                order_index INTEGER NOT NULL,
+                blocks_json TEXT NOT NULL,
+                search_text TEXT NOT NULL DEFAULT ''
+            )
+            """)
+        try db.execute(sql: "CREATE INDEX idx_dict_article_key ON dictionary_articles(module_id, key)")
+        try db.execute(sql: "CREATE INDEX idx_dict_article_order ON dictionary_articles(module_id, division, order_index)")
+        try db.execute(sql: """
+            CREATE VIRTUAL TABLE dictionary_articles_fts USING fts5(
+                title, search_text,
+                content='dictionary_articles', content_rowid='rowid'
+            )
+            """)
     }
 
     /// Between two texts in an entry's search text: not white space, so a
@@ -227,13 +303,15 @@ extension LampModuleCompiler {
         }
     }
 
-    private func dictionaryMetadata(for entry: [String: Any]) -> [String: Any] {
-        let standardFields: Set<String> = [
+    private func dictionaryMetadata(for entry: [String: Any], readsArticles: Bool) -> [String: Any] {
+        var standardFields: Set<String> = [
             "key", "lemma", "transliteration", "pronunciation", "senses",
             "definition", "def", "shortDefinition", "short_definition",
             "partOfSpeech", "part_of_speech", "usage", "derivation", "gloss",
             "references", "translationUsages", "translation_usages",
         ]
+        // An article is its own row's, not copied into the entry's.
+        if readsArticles { standardFields.formUnion(["blocks", "division"]) }
         return entry.filter { !standardFields.contains($0.key) }
     }
 }

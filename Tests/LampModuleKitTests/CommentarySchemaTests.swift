@@ -129,34 +129,9 @@ struct CommentarySchemaTests {
             "legendEntry": "blockLegendEntry", "figureChild": "blockFigureChild", "contentBlock": "block",
             "linkVerse": "linkVerse", "linkTarget": "linkTarget", "mediaReference": "mediaReference",
         ]
-        func copied(_ value: Any) -> Any {
-            if var object = value as? [String: Any] {
-                object.removeValue(forKey: "description")
-                for (key, item) in object { object[key] = copied(item) }
-                if let reference = object["$ref"] as? String, reference.hasPrefix("#/definitions/") {
-                    let name = String(reference.dropFirst("#/definitions/".count))
-                    object["$ref"] = "#/definitions/" + (renamed[name] ?? name)
-                }
-                if object["type"] as? String == "object", object["properties"] != nil, object["additionalProperties"] == nil {
-                    object["additionalProperties"] = false
-                }
-                return object
-            }
-            if let list = value as? [Any] { return list.map(copied) }
-            return value
-        }
-        func stripped(_ value: Any) -> Any {
-            if var object = value as? [String: Any] {
-                object.removeValue(forKey: "description")
-                for (key, item) in object { object[key] = stripped(item) }
-                return object
-            }
-            if let list = value as? [Any] { return list.map(stripped) }
-            return value
-        }
-        func json(_ value: Any) throws -> String {
-            String(decoding: try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]), as: UTF8.self)
-        }
+        func copied(_ value: Any) -> Any { SchemaBlockCopy.copied(value, renamed: renamed) }
+        func stripped(_ value: Any) -> Any { SchemaBlockCopy.stripped(value) }
+        func json(_ value: Any) throws -> String { try SchemaBlockCopy.json(value) }
         for (name, copy) in renamed where !["linkTarget", "mediaReference"].contains(name) {
             var expected = try #require(copied(book[name] as Any) as? [String: Any], "\(name)")
             if name == "annotation" {

@@ -84,7 +84,7 @@ _Avoid_: article, introduction (for the whole set)
 
 **Block**:
 A figure, table, picture or recording inside a **Commentary note**, a book
-section or **Front matter**, drawn as one piece in the text.
+section, **Front matter** or an **Article**, drawn as one piece in the text.
 _Avoid_: attachment, embed
 
 **Study pane**:
@@ -138,6 +138,17 @@ and the **Senses** printed under it, marked by a label such as `1.` or `a.`.
 An **Entry**'s **Senses** at every level, in print order; a summary or a popover
 reads only its top level.
 _Avoid_: tree (in anything a reader sees)
+
+**Article**:
+An **Entry**'s body as a Bible dictionary prints it: headings, paragraphs,
+lists, tables and figures, as a book's section is, rather than **Senses**. A
+word's **Entry** may hold both.
+_Avoid_: page, essay
+
+**Division**:
+The printed part of a **Lexicon** an **Article** is listed under, such as a
+letter's page.
+_Avoid_: section, chapter
 
 **Headword dictionary**:
 A **Lexicon** keyed by its words rather than by numbers, such as a Bible
