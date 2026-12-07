@@ -34,13 +34,34 @@ struct LampSlideMovingCanvasTests {
         }
     }
 
-    /// Lets SwiftUI run until `done`, giving up after two seconds.
+    /// Lets SwiftUI run until `done`, giving up after ten seconds: as
+    /// long as a machine busy with every other suite may take.
     private func settle(_ view: NSView, until done: () -> Bool) {
-        let deadline = Date().addingTimeInterval(2)
+        let deadline = Date().addingTimeInterval(10)
         repeat {
             view.layoutSubtreeIfNeeded()
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         } while !done() && Date() < deadline
+    }
+
+    /// Lets SwiftUI run until `count` stays as it is for `turns` turns of
+    /// the run loop in a row: until whatever it had still to do is done.
+    ///
+    /// A slide's words are judged twice as it first appears, the second a
+    /// run loop turn after the first. Counted from the first alone, as a
+    /// busy machine can leave it, the second fell among the moves and was
+    /// taken for a judgement the move made.
+    private func settleQuietly(_ view: NSView, turns: Int = 10, counting count: () -> Int) {
+        let deadline = Date().addingTimeInterval(10)
+        var last = count()
+        var quiet = 0
+        repeat {
+            view.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            let now = count()
+            quiet = now == last ? quiet + 1 : 0
+            last = now
+        } while quiet < turns && Date() < deadline
     }
 
     private func scrollView(in view: NSView) -> NSScrollView? {
@@ -93,6 +114,7 @@ struct LampSlideMovingCanvasTests {
         let view = NSHostingView(rootView: Scrolled(canvas: canvas, seen: seen))
         window.contentView = view
         settle(view) { judged > 0 && seen.top != nil }
+        settleQuietly(view) { judged }
         let scroll = try #require(scrollView(in: view), "no scroll view to scroll")
         let first = judged
         #expect(first > 0, "the words were never judged")
@@ -108,6 +130,8 @@ struct LampSlideMovingCanvasTests {
             #expect(seen.top != before, "step \(step) never reached the slide")
         }
         #expect(scroll.contentView.bounds.minY > 100, "the list never scrolled")
+        // And whatever the last move had still to do.
+        settleQuietly(view) { judged }
         #expect(judged == first, "judged again \(judged - first) times as it moved")
     }
 }
