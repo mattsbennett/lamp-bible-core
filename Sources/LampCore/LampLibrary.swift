@@ -274,12 +274,8 @@ public actor LampLibrary {
             throw LampLibraryError.invalidFileExtension
         }
 
-        let hasSecurityScope = sourceURL.startAccessingSecurityScopedResource()
-        defer {
-            if hasSecurityScope {
-                sourceURL.stopAccessingSecurityScopedResource()
-            }
-        }
+        let scope = LampSecurityScope(sourceURL)
+        defer { scope.end() }
 
         // Staged at the library's root, never in `Databases` or `Modules`,
         // whose dates sync reads as work here: a module that keeps failing
@@ -612,10 +608,8 @@ public actor LampLibrary {
         let (module, sourceURL, folders) = try await mediaExportSource(
             moduleID: moduleID, destinationURL: destinationURL
         )
-        let hasSecurityScope = destinationURL.startAccessingSecurityScopedResource()
-        defer {
-            if hasSecurityScope { destinationURL.stopAccessingSecurityScopedResource() }
-        }
+        let scope = LampSecurityScope(destinationURL)
+        defer { scope.end() }
         // The file is opened after the library let go: an install of
         // another kind under the ID meanwhile would be read with this one's
         // folders, so it must be the module the folders are for. Found by
@@ -684,10 +678,8 @@ public actor LampLibrary {
         to destinationURL: URL
     ) throws {
         let module = try installedModuleForExport(moduleID: moduleID)
-        let hasSecurityScope = destinationURL.startAccessingSecurityScopedResource()
-        defer {
-            if hasSecurityScope { destinationURL.stopAccessingSecurityScopedResource() }
-        }
+        let scope = LampSecurityScope(destinationURL)
+        defer { scope.end() }
 
         switch format {
         case .lamp:
@@ -726,10 +718,8 @@ public actor LampLibrary {
                 "\(personalModule.name) cannot be represented as Markdown. Export it as a Lamp module instead."
             )
         }
-        let hasSecurityScope = destinationURL.startAccessingSecurityScopedResource()
-        defer {
-            if hasSecurityScope { destinationURL.stopAccessingSecurityScopedResource() }
-        }
+        let scope = LampSecurityScope(destinationURL)
+        defer { scope.end() }
 
         switch format {
         case .lamp:
@@ -2829,10 +2819,8 @@ public actor LampLibrary {
         guard ["json", "lamp"].contains(fileExtension) else {
             throw LampLibraryError.invalidStudyDataExtension
         }
-        let hasSecurityScope = sourceURL.startAccessingSecurityScopedResource()
-        defer {
-            if hasSecurityScope { sourceURL.stopAccessingSecurityScopedResource() }
-        }
+        let scope = LampSecurityScope(sourceURL)
+        defer { scope.end() }
         let devotionals: [LampDevotional]
         if fileExtension == "json" {
             let sourceData = try Data(contentsOf: sourceURL, options: [.mappedIfSafe])
@@ -3245,10 +3233,8 @@ public actor LampLibrary {
         ownerID: String
     ) throws -> URL {
         try validateIdentifier(ownerID)
-        let hasSecurityScope = sourceURL.startAccessingSecurityScopedResource()
-        defer {
-            if hasSecurityScope { sourceURL.stopAccessingSecurityScopedResource() }
-        }
+        let access = LampSecurityScope(sourceURL)
+        defer { access.end() }
         guard let destinationDirectory = LampPortableDevotionalMedia.folderURL(
             rootURL: rootURL, scope: scope, ownerID: ownerID
         ) else {
@@ -4863,10 +4849,8 @@ public actor LampLibrary {
         guard fileExtension == "json" || fileExtension == "lamp" else {
             throw LampLibraryError.invalidStudyDataExtension
         }
-        let hasSecurityScope = sourceURL.startAccessingSecurityScopedResource()
-        defer {
-            if hasSecurityScope { sourceURL.stopAccessingSecurityScopedResource() }
-        }
+        let scope = LampSecurityScope(sourceURL)
+        defer { scope.end() }
 
         if fileExtension == "lamp" {
             return try importPersonalStudyArchive(
@@ -5825,10 +5809,8 @@ public actor LampLibrary {
             try? fileManager.removeItem(at: bundledDatabasesURL.appendingPathComponent(leftover))
         }
 
-        let hasSecurityScope = archiveURL.startAccessingSecurityScopedResource()
-        defer {
-            if hasSecurityScope { archiveURL.stopAccessingSecurityScopedResource() }
-        }
+        let scope = LampSecurityScope(archiveURL)
+        defer { scope.end() }
         // Extracted and checked under a name of its own, and only then put in
         // place, so no reader meets a file half written or not yet checked, and
         // a bad extraction never takes the place of a good one. Verified here,

@@ -8,6 +8,10 @@ import Foundation
 import Darwin
 #elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
+#elseif canImport(Android)
+import Android
 #endif
 
 /// A file a pass is holding open, so that everything it needs to know comes
@@ -95,19 +99,22 @@ struct LampSyncOpenFile {
         return LampFileIdentity(info)
     }
 
-    /// Whether this file carries a resource fork with anything in it.
+    /// Whether this file carries a resource fork with anything in it, or nil
+    /// where that could not be asked.
     ///
     /// The digest is of the data fork, and the stores write the data fork:
     /// a resource fork is neither hashed nor uploaded. A caller deleting the
     /// file on the strength of the digest would delete the fork with it, and
-    /// a download could never put it back.
+    /// a download could never put it back. Off Apple it is not asked, and
+    /// so is unknown: a share can still carry a Mac's fork there.
     func hasResourceFork() -> Bool? {
-        hasAttribute(XATTR_RESOURCEFORK_NAME)
+        guard let name = LampPlatformFile.resourceForkAttribute else { return nil }
+        return LampPlatformFile.hasAttribute(descriptor: descriptor, name: name)
     }
 
     /// Whether this file carries an extended attribute that is not on the
     /// list of ones the system writes for itself — or nil where they could
-    /// not be listed.
+    /// not be listed, which off Apple is always.
     ///
     /// No store carries extended attributes, so a download brings back the
     /// bytes and nothing else. Finder tags, Finder comments, and whatever an
@@ -116,26 +123,13 @@ struct LampSyncOpenFile {
     /// of what is known to be safe to lose, never a list of what is known not
     /// to be — `LampSyncIdentityTrust`'s rule for filesystems, for the same
     /// reason: an attribute nobody here has thought about keeps the file.
+    /// The list is Apple's, measured on a Mac; another platform's own
+    /// attributes (`security.selinux` on every Android file) are on no list.
     func hasAttributesNoStoreKeeps() -> Bool? {
-        #if canImport(Darwin)
-        let size = flistxattr(descriptor, nil, 0, 0)
-        guard size >= 0 else { return nil }
-        guard size > 0 else { return false }
-        var buffer = [CChar](repeating: 0, count: size)
-        guard flistxattr(descriptor, &buffer, size, 0) == size else { return nil }
-        // By bit pattern, said so. Darwin hands the names back as signed
-        // `CChar`, and the plain value conversion traps on any byte above 0x7F
-        // — a name with one non-ASCII letter would crash the app rather than
-        // keep the file. The `map(UInt8.init)` this replaced did not trap,
-        // but only because of the overload the compiler picked in that exact
-        // expression; the same conversion typed as a function does trap.
-        // Which one is chosen is not something to leave to inference.
-        let names = buffer.split(separator: 0).map {
-            String(decoding: $0.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-        }
+        guard let names = LampPlatformFile.attributeNames(descriptor: descriptor) else { return nil }
         for name in names {
             if name == LampVerifiedFileRead.finderInfoName {
-                guard let value = attributeValue(name),
+                guard let value = LampPlatformFile.attributeValue(descriptor: descriptor, name: name),
                       LampVerifiedFileRead.finderInfoIsSafeToLose(value)
                 else { return true }
                 continue
@@ -143,37 +137,6 @@ struct LampSyncOpenFile {
             if !LampVerifiedFileRead.isSafeToLose(attributeNamed: name) { return true }
         }
         return false
-        #else
-        return false
-        #endif
-    }
-
-    /// The bytes of the extended attribute `name`, or nil where they could
-    /// not be read.
-    private func attributeValue(_ name: String) -> [UInt8]? {
-        #if canImport(Darwin)
-        let size = fgetxattr(descriptor, name, nil, 0, 0, 0)
-        guard size >= 0 else { return nil }
-        var value = [UInt8](repeating: 0, count: size)
-        guard size == 0 || fgetxattr(descriptor, name, &value, size, 0, 0) == size else { return nil }
-        return value
-        #else
-        return nil
-        #endif
-    }
-
-    /// Whether the extended attribute `name` is here with anything in it —
-    /// or nil where that could not be asked. `fgetxattr` answers -1 both for
-    /// "not there" and for "not allowed to look", and only the first means
-    /// there is nothing to lose.
-    private func hasAttribute(_ name: String) -> Bool? {
-        #if canImport(Darwin)
-        let size = fgetxattr(descriptor, name, nil, 0, 0, 0)
-        if size >= 0 { return size > 0 }
-        return errno == ENOATTR ? false : nil
-        #else
-        return false
-        #endif
     }
 
     /// The file's type from the descriptor, or nil where `fstat` itself
@@ -189,15 +152,7 @@ struct LampSyncOpenFile {
     /// descriptor, so it is the volume the bytes were read from, not whatever
     /// is mounted at the path by the time anyone asks.
     func filesystemName() -> String? {
-        #if canImport(Darwin)
-        var info = statfs()
-        guard fstatfs(descriptor, &info) == 0 else { return nil }
-        return withUnsafeBytes(of: &info.f_fstypename) { bytes in
-            String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self).lowercased()
-        }
-        #else
-        return nil
-        #endif
+        LampPlatformFile.filesystemName(descriptor: descriptor)
     }
 
     /// Whether this is an ordinary file — not a directory, a socket or a
@@ -272,15 +227,10 @@ struct LampSyncOpenFile {
     /// point: a path that changed under the copy cannot make the copy
     /// something other than this file.
     func copy(into destination: URL) throws {
-        let cloned = destination.withUnsafeFileSystemRepresentation { path -> Int32 in
-            guard let path else { return -1 }
-            #if canImport(Darwin)
-            return fclonefileat(descriptor, AT_FDCWD, path, 0)
-            #else
-            return -1
-            #endif
+        let cloned = destination.withUnsafeFileSystemRepresentation { path in
+            path.map { LampPlatformFile.clone(descriptor: descriptor, to: $0) } ?? false
         }
-        if cloned == 0 { return }
+        if cloned { return }
 
         // No clone: another volume, or a filesystem without them.
         let out = try destination.withUnsafeFileSystemRepresentation { path -> Int32 in
@@ -438,19 +388,19 @@ public struct LampVerifiedFileRead: Equatable, Sendable {
     /// or one whose type cannot be learned because a folder on the way denies
     /// it: unreadable — the path may well hold a source the process is not
     /// allowed to see, and calling that "not a file" would let a caller treat
-    /// it as gone.
+    /// it as gone. The type is asked here rather than read from the code
+    /// `LampFileIdentity(regularFileAt:)` throws, which is Apple's alone.
     static func whyItWouldNotOpen(_ url: URL) -> Failure {
-        do {
-            _ = try LampFileIdentity(regularFileAt: url)
-            return .unreadable
-        } catch let error as NSError where error.domain == NSPOSIXErrorDomain {
-            switch Int32(error.code) {
-            case ENOENT, ENOTDIR, EFTYPE: return .notAnOrdinaryFile
-            default: return .unreadable
-            }
-        } catch {
-            return .unreadable
+        var info = stat()
+        let (result, code) = url.withUnsafeFileSystemRepresentation { path -> (Int32, Int32) in
+            guard let path else { return (-1, EINVAL) }
+            let result = fstatat(AT_FDCWD, path, &info, AT_SYMLINK_NOFOLLOW)
+            return (result, errno)
         }
+        guard result == 0 else {
+            return code == ENOENT || code == ENOTDIR ? .notAnOrdinaryFile : .unreadable
+        }
+        return (info.st_mode & S_IFMT) == S_IFREG ? .unreadable : .notAnOrdinaryFile
     }
 
     /// Opens `url` once, without following a link, and reads its identity

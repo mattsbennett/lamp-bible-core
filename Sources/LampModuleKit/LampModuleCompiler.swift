@@ -26,12 +26,8 @@ public struct LampModuleCompiler: Sendable {
         sourceURL: URL,
         destinationURL: URL? = nil
     ) throws -> ModuleCompilationResult {
-        let hasSecurityScope = sourceURL.startAccessingSecurityScopedResource()
-        defer {
-            if hasSecurityScope {
-                sourceURL.stopAccessingSecurityScopedResource()
-            }
-        }
+        let scope = LampSecurityScope(sourceURL)
+        defer { scope.end() }
 
         let data = try Data(contentsOf: sourceURL, options: [.mappedIfSafe])
         let root = try Self.root(of: data)
@@ -192,12 +188,8 @@ public struct LampModuleCompiler: Sendable {
             throw ModuleCompilationError.moduleTooLarge(byteCount: uncompressedByteCount)
         }
 
-        let hasDestinationScope = destinationURL.startAccessingSecurityScopedResource()
-        defer {
-            if hasDestinationScope {
-                destinationURL.stopAccessingSecurityScopedResource()
-            }
-        }
+        let destinationScope = LampSecurityScope(destinationURL)
+        defer { destinationScope.end() }
         // Packed from file to file beside the destination, on its volume, and
         // checked by the digest of a streamed unpack, so neither the database
         // nor the module is ever in memory. Then put in place in one rename,

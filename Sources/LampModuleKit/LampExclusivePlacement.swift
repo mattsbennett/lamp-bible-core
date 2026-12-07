@@ -1,7 +1,13 @@
+import Foundation
 #if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#elseif canImport(Musl)
+import Musl
+#elseif canImport(Android)
+import Android
 #endif
-import Foundation
 
 /// Puts a file where nothing is, and never over anything.
 ///
@@ -20,12 +26,13 @@ import Foundation
 /// beside its place after all, and the folder's date is put back if it does
 /// not go in.
 ///
-/// A volume without an exclusive rename, as SMB's is, gets a second name for
-/// the staged copy, which `link` gives only where nothing is. Without links
-/// either, the place is looked at and, if still empty, the staged copy is
-/// renamed in. A file put there in the instant between the look and the
-/// rename would be replaced. That is the one window left, on such a volume
-/// alone, and the bytes at the final path are still never partial.
+/// A volume without an exclusive rename, as SMB's is, or a C library without
+/// one, gets a second name for the staged copy, which `link` gives only
+/// where nothing is. Without links either, the place is looked at and, if
+/// still empty, the staged copy is renamed in. A file put there in the
+/// instant between the look and the rename would be replaced. That is the
+/// one window left, where neither move is had, and the bytes at the final
+/// path are still never partial.
 ///
 /// Ported from the Mac pass's placement of a commentary's pictures, which
 /// can adopt this in its place.
@@ -34,7 +41,8 @@ public struct LampExclusivePlacement: Sendable {
     /// answering 0 or the `errno` it failed with. The system's by default; a
     /// test hands in ones that fail as a volume without them does.
     public struct Moves: Sendable {
-        /// Moves a file to where nothing is (`renamex_np` with `RENAME_EXCL`).
+        /// Moves a file to where nothing is (`renamex_np` with `RENAME_EXCL` on
+        /// Apple, `renameat2` with `RENAME_NOREPLACE` elsewhere).
         public var rename: @Sendable (_ from: String, _ to: String) -> Int32
         /// Gives a file a second name where nothing is (`link(2)`).
         public var link: @Sendable (_ from: String, _ to: String) -> Int32
@@ -46,7 +54,7 @@ public struct LampExclusivePlacement: Sendable {
         public init(
             rename: @escaping @Sendable (String, String) -> Int32,
             link: @escaping @Sendable (String, String) -> Int32,
-            plainRename: @escaping @Sendable (String, String) -> Int32 = { Darwin.rename($0, $1) == 0 ? 0 : errno }
+            plainRename: @escaping @Sendable (String, String) -> Int32 = LampPlatformFile.rename
         ) {
             self.rename = rename
             self.link = link
@@ -54,8 +62,8 @@ public struct LampExclusivePlacement: Sendable {
         }
 
         public static let system = Moves(
-            rename: { renamex_np($0, $1, UInt32(RENAME_EXCL)) == 0 ? 0 : errno },
-            link: { Darwin.link($0, $1) == 0 ? 0 : errno }
+            rename: LampPlatformFile.renameExclusive,
+            link: LampPlatformFile.link
         )
     }
 
@@ -153,7 +161,14 @@ public struct LampExclusivePlacement: Sendable {
         try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
         beforeMoving?(destination)
         var moved = FileIdentity(of: incoming)
-        var failure = moves.rename(incoming.path, destination.path)
+        // An exclusive rename, or a link where there is none. Either may be
+        // the one to say the staging folder is on another volume: the link
+        // does where the C library has no exclusive rename.
+        func moveExclusively(_ from: URL) -> Int32 {
+            let failure = moves.rename(from.path, destination.path)
+            return Self.isUnsupported(failure) ? moves.link(from.path, destination.path) : failure
+        }
+        var failure = moveExclusively(incoming)
         if failure == EXDEV {
             folderDate = (try? fileManager.attributesOfItem(atPath: folder.path))?[.modificationDate] as? Date
             let beside = folder.appendingPathComponent("\(stagingFolder.lastPathComponent)-\(UUID().uuidString)")
@@ -161,10 +176,7 @@ public struct LampExclusivePlacement: Sendable {
             incoming = beside
             // A copy on the destination's volume: a file of its own.
             moved = FileIdentity(of: incoming)
-            failure = moves.rename(incoming.path, destination.path)
-        }
-        if Self.isUnsupported(failure) {
-            failure = moves.link(incoming.path, destination.path)
+            failure = moveExclusively(incoming)
         }
         if Self.isUnsupported(failure) {
             if let held = try held(incoming, at: destination) { return (held, nil) }
@@ -181,8 +193,9 @@ public struct LampExclusivePlacement: Sendable {
     }
 
     /// The `errno` a volume answers for a call it does not support.
+    /// `ENOSYS` is a C library without `renameat2`.
     private static func isUnsupported(_ failure: Int32) -> Bool {
-        failure == ENOTSUP || failure == EINVAL || failure == EPERM || failure == EOPNOTSUPP
+        failure == ENOTSUP || failure == EINVAL || failure == EPERM || failure == EOPNOTSUPP || failure == ENOSYS
     }
 
     /// What is at `destination`, if anything: nil only for nothing there,

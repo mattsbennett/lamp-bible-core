@@ -3,6 +3,10 @@ import Foundation
 import Darwin
 #elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
+#elseif canImport(Android)
+import Android
 #endif
 
 /// Which file is at a path and what state it is in: device, inode, size, and
@@ -56,7 +60,7 @@ public struct LampFileIdentity: Codable, Equatable, Sendable {
         }
         guard (info.st_mode & S_IFMT) == S_IFREG else {
             throw NSError(
-                domain: NSPOSIXErrorDomain, code: Int(EFTYPE),
+                domain: NSPOSIXErrorDomain, code: Int(LampPlatformFile.notARegularFile),
                 userInfo: [NSFilePathErrorKey: url.path]
             )
         }

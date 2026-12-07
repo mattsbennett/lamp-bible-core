@@ -20,15 +20,14 @@ branch against Apple's wherever bytes or stored values are involved.
 | Kind | Items |
 |---|---|
 | Conditional import only | done (item 2) |
-| One core function, two bodies | security scope; `autoreleasepool`; inline presentation intent; picture size and MIME type; the libc file layer |
+| One core function, two bodies | inline presentation intent; picture size and MIME type |
 | Injected value | the folder store's file coordination: `LampSyncDirectoryStore` already injects `conflictVersions` and `startDownloading` (`:76-94`), and the coordinator becomes the third. Not a fake `NSFileCoordinator`, and no production folder store off Apple until something serializes writers there (item 5). |
 | Separate targets | `CLampZlib` and `LampDeflate` (done); later, a SQLite core builds (item 12) |
 
-**The libc file layer is one platform file** in LampModuleKit:
-`LampSyncOpenFile`, `LampFileIdentity`, `LampSyncIdentityTrust`,
-`LampFileLock` and `LampExclusivePlacement`. It imports Darwin, Glibc, Musl,
-Android or WinSDK as found, and keeps raw C types out of its signatures, so
-a Windows body can be written against the same interface.
+**The file layer's platform calls are in one file**, `LampPlatformFile`,
+behind signatures with no C types, so a Windows body (item 13) is written
+against the same interface. The POSIX calls around them (`open`, `fstat`,
+`flock`) stay where they are, as Darwin, Glibc, Musl and Android share them.
 
 ## Done
 
@@ -36,7 +35,6 @@ a Windows body can be written against the same interface.
   level 5, not zlib's default 6. zlib's bytes depend on how its input
   arrives, so `LampDeflate` takes input whole.
 - **2. The Linux check, import guards and swift-crypto.**
-  - The Linux build now stops at items 3 and 4, not at a missing module.
   - Until it compiles past LampModuleKit, `PlatformImportTests` checks
     imports on the Mac.
   - `LampRemoteCryptoVectorTests` holds swift-crypto to CryptoKit's bytes.
@@ -46,6 +44,13 @@ a Windows body can be written against the same interface.
   numbers as exact decimals than Apple's does, and converts them to Double
   with error. So bounds compare decimals exactly, and a phone integer asks
   `JSONDecoder`.
+- **4. The file layer** (record 0159). Off Apple, attributes are unknown and
+  no filesystem is trusted; placement never replaces, through `renameat2`
+  found at run time, since Glibc's module doesn't declare it. Security scope
+  and the autorelease pool are `LampSecurityScope` and `withAutoreleasePool`.
+  A media import is undone only over the bytes it placed, since Linux
+  reuses inodes. The Linux build now stops at items 5 and 6, so
+  `LampPlatformFileTests` has run only on the Mac.
 - **9. Published SQLite files say 3054000** (record 0156). This Mac's SQLite
   already writes that, so the stamp is a no-op here. The Linux digest pins
   are its proof at each site.
@@ -58,9 +63,8 @@ before the change and passes after it.
 
 | # | Item | Size | Test that fails without it | Apple change |
 |---|---|---|---|---|
-| 4 | File layer: off Apple, attributes unknown (nil) and no filesystem trusted; "not a regular file" classified at `LampSyncOpenFile`'s boundary, with `LampFileIdentity(regularFileAt:)` still throwing `NSPOSIXErrorDomain`/`EFTYPE` on Apple; exclusive placement through `renameat2(RENAME_NOREPLACE)` off Apple; security scope (12 start/stop pairs in 5 files) and `autoreleasepool` (with `CommentarySeriesCompiler`'s) as explicit two-body functions | M | Linux: attributes reported as not kept; `whyItWouldNotOpen` over a directory, fifo, socket and missing path | none |
 | 5 | Folder store: coordination injected, and **no production folder store off Apple** unless writers are serialized there; Apple's date rules kept (an ordinary read and `readWithVersions` copy the current file, `copyOut` re-dates a detached conflict copy for sweeping) | M | `aReadKeepsTheFilesModificationDate`, `aCopyReadThroughWithIsNotSwept`; if a store is offered off Apple, two competing conditional writers, one of which must fail | none |
-| 6 | Inline intent under Foundation's names and raw values, off Apple only | S–M | `LampBookTextGraphemeTests` and `LampProseTests` pass on Linux | none |
+| 6 | Inline intent under Foundation's names and raw values, off Apple only | S–M | `LampBookTextGraphemeTests`, `LampProseTests` and item 4's `LampPlatformFileTests` pass on Linux | none |
 | 7 | Picture size and MIME type: a Swift header reader and an extension table | M | `picturesComeInWithTheirWriting…` on Linux, with height and MIME type asserted beside width; Mac parity against ImageIO and `UTType` | none |
 | 8 | The 18 set-aside files brought back, `LampSyncBundlePassTests` first; Darwin-only cases guarded one by one, with a reason; a ratchet of totals **and named tests** in `check.sh` | M | The check fails if fewer tests run than the recorded floor, a named test disappears, or an unlisted whole-file guard appears | none |
 | 10 | Last reds: each platform's trust answer stated in its tests; the deck cache takes the trust as a parameter; the 1-second time budget a Debug build misses | S | each named test | none |
@@ -69,13 +73,10 @@ before the change and passes after it.
 | 13 | Windows file layer, then Android specifics | L each | separate plans | none |
 
 Facts the items rest on:
-- **The off-Darwin stubs fail open** (item 4). `LampSyncOpenFile.swift:143`
-  and `:171` return `false` ("no attributes", "no fork"); the file's own
-  rule at `:478-482` is that unknown counts as present.
-- **The probe's Linux failures** (items 4, 5 and 10): copies don't keep
-  their modification date; `LampSyncIdentityTrust` answers nil off Darwin
-  (`:55-57`, `:101-103`), so three deck listing cache tests and one trust
-  test reread every file.
+- **The probe's Linux failures** (items 5 and 10): copies don't keep
+  their modification date; no filesystem is trusted off Apple (record
+  0159), so three deck listing cache tests and one trust test reread every
+  file.
 - **The pass-library check** (item 11) must not fail a correct iPhone: both
   apps record the digest of their own re-export after an install (Mac
   `LampSyncMacPassLibrary.swift:115-160`, iPhone
@@ -163,13 +164,9 @@ folder provider off Apple until that's decided.
 
 ## Decision records still to write
 
-Under record 0153's bar, two more, each a paragraph, numbered from origin as
-it lands:
+Under record 0153's bar, one more, a paragraph, numbered from origin as it
+lands:
 
-- **Off Apple, a file's attributes are unknown and no filesystem's identity
-  is trusted** (item 4). Sync then rereads and keeps files it could
-  otherwise skip or delete. It replaces the parts of records 0007 and 0012
-  that assume Darwin.
 - **Off Apple, core links a SQLite it builds, under GRDB 7, forking GRDB only
   if the build setup proves fragile** (item 12).
 

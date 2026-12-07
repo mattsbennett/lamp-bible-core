@@ -1,6 +1,12 @@
 import Foundation
 #if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#elseif canImport(Musl)
+import Musl
+#elseif canImport(Android)
+import Android
 #endif
 
 /// Whether a file's identity can be trusted to say that its bytes have not
@@ -41,20 +47,11 @@ public enum LampSyncIdentityTrust {
 
     /// What `statfs` calls the filesystem holding `url`, or nil where it
     /// cannot be asked.
+    /// Off Apple, never: no filesystem there is trusted, so none is named.
     public static func filesystemName(ofVolumeAt url: URL) -> String? {
-        #if canImport(Darwin)
-        var info = statfs()
-        let result = url.withUnsafeFileSystemRepresentation { path in
-            path.map { statfs($0, &info) } ?? -1
+        url.withUnsafeFileSystemRepresentation { path in
+            path.flatMap { LampPlatformFile.filesystemName(path: $0) }
         }
-        guard result == 0 else { return nil }
-        return withUnsafeBytes(of: &info.f_fstypename) { bytes in
-            let name = bytes.prefix { $0 != 0 }
-            return String(decoding: name, as: UTF8.self).lowercased()
-        }
-        #else
-        return nil
-        #endif
     }
 
     /// Whether a digest may be kept against a file's identity under `url`.
@@ -83,23 +80,15 @@ public enum LampSyncIdentityTrust {
     /// the session. Caught by a Codex review of `0011`, which is what gave
     /// the device number a job.
     public static func trustedDevice(ofVolumeAt url: URL) -> Int64? {
-        #if canImport(Darwin)
         let descriptor = url.withUnsafeFileSystemRepresentation { path in
-            path.map { open($0, O_RDONLY | O_DIRECTORY) } ?? -1
+            path.map { open($0, O_RDONLY | O_DIRECTORY | O_CLOEXEC) } ?? -1
         }
         guard descriptor >= 0 else { return nil }
         defer { close(descriptor) }
-        var volume = statfs()
-        guard fstatfs(descriptor, &volume) == 0 else { return nil }
-        let name = withUnsafeBytes(of: &volume.f_fstypename) { bytes in
-            String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self).lowercased()
-        }
+        let name = LampPlatformFile.filesystemName(descriptor: descriptor)
         guard trustsIdentity(filesystemNamed: name) else { return nil }
         var info = stat()
         guard fstat(descriptor, &info) == 0 else { return nil }
         return Int64(info.st_dev)
-        #else
-        return nil
-        #endif
     }
 }

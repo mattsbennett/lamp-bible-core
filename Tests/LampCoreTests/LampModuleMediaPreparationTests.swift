@@ -279,6 +279,34 @@ struct LampModuleMediaPreparationTests {
         #expect(try Data(contentsOf: target) == Data("theirs".utf8))
     }
 
+    /// Undoing an import removes a file only while its bytes are still the
+    /// ones placed, as well as its identity: a volume that reuses inodes can
+    /// give a file another process writes there the same one. Found by
+    /// Codex.
+    @Test func undoingAnImportRemovesAFileOnlyWhileItHoldsTheBytesPlaced() throws {
+        let scratch = try Scratch()
+        defer { scratch.remove() }
+        let database = try scratch.database(Imports.book, id: "B", files: [("two.png", Imports.two)])
+        let prepared = try LampModuleMedia.prepare(
+            databaseAt: database, moduleID: "B", kind: .book, stagingFolder: scratch.staging
+        )
+        var placed: [LampModuleMedia.Placed] = []
+        _ = try LampModuleMedia.place(prepared, destination: scratch.at, placement: scratch.placement, placed: &placed)
+        let file = try #require(placed.first)
+        #expect(file.digest == LampSyncContentRevision.digest(for: Imports.two))
+
+        // The same file by its identity, as a volume that reuses inodes could
+        // have it: kept unless its bytes are the ones placed.
+        let mine = LampModuleMedia.Placed(file.url, identity: file.identity, digest: LampSyncContentRevision.digest(for: Imports.two))
+        let theirs = LampModuleMedia.Placed(file.url, identity: file.identity, digest: LampSyncContentRevision.digest(for: Data("theirs".utf8)))
+        #expect(mine.isStillHere)
+        #expect(!theirs.isStillHere)
+        theirs.removeIfStillHere()
+        #expect(FileManager.default.fileExists(atPath: file.url.path))
+        mine.removeIfStillHere()
+        #expect(!FileManager.default.fileExists(atPath: file.url.path))
+    }
+
     /// A kind that drops its table is asked only the space the rest of the
     /// module takes, twice: the dropped rows are never written.
     @Test func aSkippedKindAsksNoSpaceForTheRowsItDrops() throws {

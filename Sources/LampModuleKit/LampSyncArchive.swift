@@ -142,7 +142,7 @@ public struct LampSyncArchive: Codable, Equatable, Sendable {
         // at a time: `{"formatVersion":…,"entries":[…]}`.
         try handle.write(contentsOf: Data(#"{"formatVersion":\#(formatVersion),"entries":["#.utf8))
         for (index, entry) in entries.enumerated() {
-            try autoreleasepool {
+            try withAutoreleasePool {
                 if index > 0 { try handle.write(contentsOf: Data(",".utf8)) }
                 try handle.write(contentsOf: encoder.encode(entry))
             }

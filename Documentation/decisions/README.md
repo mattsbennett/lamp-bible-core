@@ -329,3 +329,6 @@ wrote it) come out of the core portability plan of 2026-12-03
 0157 (a word's lettered number sits beside its plain Strong's key) is item 2
 of the word gloss and sub-meaning plan of 2026-12-05
 (`../WordGlossAndSubMeaningPlan.md`).
+
+0159 (off Apple, a file's attributes are unknown and no filesystem's
+identity is trusted) is item 4 of the core portability plan.

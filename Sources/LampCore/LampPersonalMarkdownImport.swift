@@ -1,4 +1,5 @@
 import Foundation
+import LampModuleKit
 
 public enum LampPersonalMarkdownKind: Sendable {
     case notes
@@ -27,10 +28,8 @@ public extension LampLibrary {
             throw LampLibraryError.invalidStudyDataExtension
         }
 
-        let hasSecurityScope = sourceURL.startAccessingSecurityScopedResource()
-        defer {
-            if hasSecurityScope { sourceURL.stopAccessingSecurityScopedResource() }
-        }
+        let scope = LampSecurityScope(sourceURL)
+        defer { scope.end() }
         let markdown = try String(contentsOf: sourceURL, encoding: .utf8)
         let filename = sourceURL.deletingPathExtension().lastPathComponent
 

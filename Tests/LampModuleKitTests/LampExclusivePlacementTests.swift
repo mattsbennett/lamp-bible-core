@@ -1,5 +1,7 @@
 #if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
 #endif
 import Foundation
 import Testing
@@ -198,7 +200,7 @@ struct LampExclusivePlacementTests {
             rename: { from, to in
                 if from.contains("/\(staging)/") { return EXDEV }
                 guard goesIn else { return EIO }
-                return renamex_np(from, to, UInt32(RENAME_EXCL)) == 0 ? 0 : errno
+                return LampExclusivePlacement.Moves.system.rename(from, to)
             },
             link: { _, _ in EIO }
         )
@@ -215,6 +217,29 @@ struct LampExclusivePlacementTests {
             let date = try FileManager.default.attributesOfItem(atPath: place.folder.path)[.modificationDate] as? Date
             #expect(date == old)
         }
+        #expect(place.nothingStaged)
+    }
+
+    /// Where the C library has no exclusive rename, the link is what says
+    /// the staging folder is on another volume, and the file is staged
+    /// beside its place and goes in from there all the same. Found by Codex.
+    @Test func aLinkThatSaysAnotherVolumeIsStagedBesideItsPlace() throws {
+        let place = try Place()
+        defer { place.remove() }
+        let staging = place.staging.lastPathComponent
+        let moves = LampExclusivePlacement.Moves(
+            rename: { _, _ in ENOSYS },
+            link: { from, to in
+                if from.contains("/\(staging)/") { return EXDEV }
+                return LampExclusivePlacement.Moves.system.link(from, to)
+            },
+            plainRename: { _, _ in EIO }
+        )
+        let placement = LampExclusivePlacement(stagingFolder: place.staging, moves: moves)
+
+        #expect(try placement.place(copyOf: place.source, at: place.folder.appendingPathComponent("one.png")) == .placed)
+        #expect(try place.contents(place.folder) == ["one.png"])
+        #expect(try Data(contentsOf: place.folder.appendingPathComponent("one.png")) == Data("theirs".utf8))
         #expect(place.nothingStaged)
     }
 
@@ -237,10 +262,14 @@ struct LampExclusivePlacementTests {
             rename: { from, to in
                 if fromBeside, from.contains("/\(staging)/") { return EXDEV }
                 seen.moved = LampExclusivePlacement.FileIdentity(of: URL(fileURLWithPath: from))
-                guard renamex_np(from, to, UInt32(RENAME_EXCL)) == 0 else { return errno }
-                // Another process's file, in the instant after.
-                unlink(to)
-                FileManager.default.createFile(atPath: to, contents: Data("another's".utf8))
+                let failure = LampExclusivePlacement.Moves.system.rename(from, to)
+                guard failure == 0 else { return failure }
+                // Another process's file, in the instant after: made before
+                // this one goes, so a volume that reuses inodes cannot give
+                // it this one's.
+                let theirs = to + ".theirs"
+                FileManager.default.createFile(atPath: theirs, contents: Data("another's".utf8))
+                _ = LampExclusivePlacement.Moves.system.plainRename(theirs, to)
                 seen.after = LampExclusivePlacement.FileIdentity(of: URL(fileURLWithPath: to))
                 return 0
             },

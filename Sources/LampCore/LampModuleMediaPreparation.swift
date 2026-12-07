@@ -31,6 +31,8 @@ extension LampModuleMedia {
             /// Its bytes, staged whole and checked against the row's size
             /// and sha256.
             public let staged: URL
+            /// That sha256, which the staged bytes have.
+            let digest: String
         }
 
         /// Each file to place, in the table's order. None for a kind that
@@ -135,7 +137,7 @@ extension LampModuleMedia {
             throw error
         }
         return Prepared(
-            files: zip(carried, staged).map { Prepared.File(path: $0.path, staged: $1) },
+            files: zip(carried, staged).map { Prepared.File(path: $0.path, staged: $1, digest: $0.sha256) },
             media: media,
             skippedForKind: skipped,
             strippedDatabaseURL: strippedURL
@@ -173,21 +175,30 @@ extension LampModuleMedia {
     /// move (`LampExclusivePlacement.placeIdentifying`): a rename or a link
     /// keeps it, so a file put in its place in the instant after is never
     /// taken for it, even where the staged file was first copied to the
-    /// destination's volume. One window stays, between the look and the
-    /// removal.
+    /// destination's volume.
+    ///
+    /// Its bytes must still be the ones placed, too, on every volume. Where
+    /// a volume reuses inodes, as exFAT and Linux's do, a file another
+    /// process writes in its place the moment after this one is unlinked
+    /// can take its number. The identity and the digest come from one open
+    /// of the file, read rather than mapped, so a file truncated under the
+    /// read is a short read and not a crash. Found by Codex. One window
+    /// stays, between that read and the removal.
     public struct Placed: Sendable {
         public let url: URL
         let identity: LampExclusivePlacement.FileIdentity
+        /// The digest of the bytes placed, as staging checked them.
+        let digest: String
 
-        init(_ url: URL, identity: LampExclusivePlacement.FileIdentity) {
-            (self.url, self.identity) = (url, identity)
+        init(_ url: URL, identity: LampExclusivePlacement.FileIdentity, digest: String) {
+            (self.url, self.identity, self.digest) = (url, identity, digest)
         }
 
         /// Whether the file at `url` is still the one placed.
         public var isStillHere: Bool {
-            var info = stat()
-            return lstat(url.path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
-                && info.st_dev == identity.device && info.st_ino == identity.inode
+            guard let read = try? LampVerifiedFileRead.read(url) else { return false }
+            return read.identity.place == (Int64(identity.device), UInt64(identity.inode))
+                && read.digest == digest
         }
 
         /// Removes the file, only while it is still the one placed.
@@ -231,7 +242,7 @@ extension LampModuleMedia {
             let result = try placement.placeIdentifying(staged: file.staged, at: url)
             switch result.outcome {
             case .placed:
-                if let moved = result.moved { placed.append(Placed(url, identity: moved)) }
+                if let moved = result.moved { placed.append(Placed(url, identity: moved, digest: file.digest)) }
                 outcome = .placed
             case .alreadyHere:
                 outcome = .alreadyHere

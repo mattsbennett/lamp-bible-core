@@ -330,12 +330,8 @@ public struct LampTranslationImporter: Sendable {
     /// `unlockKey` opens a locked SWORD module; reading one without it throws
     /// `.needsUnlockKey`, and an app asks for the key and reads again.
     public func read(_ url: URL, unlockKey: String? = nil) throws -> LampImportedTranslation {
-        let hasSecurityScope = url.startAccessingSecurityScopedResource()
-        defer {
-            if hasSecurityScope {
-                url.stopAccessingSecurityScopedResource()
-            }
-        }
+        let scope = LampSecurityScope(url)
+        defer { scope.end() }
 
         var isDirectory: ObjCBool = false
         if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue {

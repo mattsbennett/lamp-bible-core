@@ -57,8 +57,8 @@ extension LampModuleCompiler {
     ) throws -> ModuleCompilationResult {
         // Inputs a sandboxed app was handed by a picker, as `compile` takes
         // them. Found by Codex.
-        let scopes = [seriesURL, volumesDirectory].filter { $0.startAccessingSecurityScopedResource() }
-        defer { scopes.forEach { $0.stopAccessingSecurityScopedResource() } }
+        let scopes = [seriesURL, volumesDirectory].map(LampSecurityScope.init)
+        defer { scopes.forEach { $0.end() } }
 
         let series = try Self.object(at: seriesURL)
         // The manifest is checked in one pass, every problem reported with
@@ -412,7 +412,7 @@ extension LampModuleCompiler {
 
     private static func volume(at url: URL, in directory: URL, required: Bool) throws -> Volume? {
         try requireInside(url, directory)
-        return try autoreleasepool {
+        return try withAutoreleasePool {
             let data = try Data(contentsOf: url, options: [.mappedIfSafe])
             let value: Any
             do {
@@ -482,7 +482,7 @@ extension LampModuleCompiler {
             )
 
             for volume in volumes {
-                let written = try autoreleasepool {
+                let written = try withAutoreleasePool {
                     try writeVolume(volume, seriesID: seriesID, in: db, media: &media, warnings: &warnings)
                 }
                 unitCount += written.units
