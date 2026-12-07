@@ -471,7 +471,10 @@ public enum LampPortableModuleInspector {
                         ("translation_verses", "translation_id"),
                         ("translation_headings", "translation_id")]
             case .dictionary:
-                return [("module_metadata", "id"), ("dictionary_entries", "module_id")]
+                // A 3.1 lexicon's articles too: a file claiming another
+                // module's would plant them under it. Found by Codex.
+                return [("module_metadata", "id"), ("dictionary_entries", "module_id"),
+                        ("dictionary_articles", "module_id")]
             case .commentary:
                 // A 2.3 volume's front matter too, where the file names its
                 // module. Found by Codex.
@@ -500,9 +503,13 @@ public enum LampPortableModuleInspector {
                 && LampSyncModuleFiles.canonicalIdentity(expectedID, isNotes: true) == "notes"
                 ? ["notes", "bible-notes"] : [expectedID]
             let placeholders = aliases.map { _ in "?" }.joined(separator: ", ")
+            // An owner is text, matched by its bytes: compared by the file's
+            // own column, `01` declared INTEGER matched `1`, and `ARTS`
+            // declared NOCASE matched `arts`, and each was then stored here
+            // under that other module. Found by Codex.
             let foreign = try Row.fetchOne(db, sql: """
                 SELECT 1 FROM \(table)
-                WHERE \(column) IS NULL OR \(column) NOT IN (\(placeholders)) LIMIT 1
+                WHERE typeof(\(column)) <> 'text' OR \(column) COLLATE BINARY NOT IN (\(placeholders)) LIMIT 1
                 """, arguments: StatementArguments(aliases))
             if foreign != nil { throw InspectionError.foreignRows(table) }
         }

@@ -247,4 +247,31 @@ struct LexiconArticleTests {
             #expect(metadata.contains("Words.") && metadata.contains("division"))
         }
     }
+
+    /// An article row claiming another module is refused when a compiled
+    /// file is inspected, as an entry's is: copied, it would sit under that
+    /// module. So is an owner the file's own column compares loosely: a
+    /// number for a numeric id, a word in another case. Found by Codex.
+    @Test func anArticleClaimingAnotherModuleIsRefused() throws {
+        let (queue, folder) = try Self.compiled(Self.lexicon([Self.article("abba", [Self.paragraph("father")])]))
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("arts.sqlite")
+        try LampPortableModuleInspector.validateOwnership(databaseURL: url, expectedID: "arts", kind: .dictionary, verifyIntegrity: false)
+        try queue.write { db in try db.execute(sql: "UPDATE dictionary_articles SET module_id = 'other'") }
+        #expect(throws: LampPortableModuleInspector.InspectionError.foreignRows("dictionary_articles")) {
+            try LampPortableModuleInspector.validateOwnership(databaseURL: url, expectedID: "arts", kind: .dictionary, verifyIntegrity: false)
+        }
+        for (declared, stored, expected) in [("INTEGER", "1", "01"), ("TEXT COLLATE NOCASE", "ARTS", "arts")] {
+            let loose = folder.appendingPathComponent("loose-\(expected).sqlite")
+            let file = try DatabaseQueue(path: loose.path)
+            try file.write { db in
+                try db.execute(sql: "CREATE TABLE dictionary_articles (module_id \(declared)); INSERT INTO dictionary_articles VALUES (?)", arguments: [stored])
+            }
+            try file.close()
+            #expect(throws: LampPortableModuleInspector.InspectionError.foreignRows("dictionary_articles"), "\(declared)") {
+                try LampPortableModuleInspector.validateOwnership(databaseURL: loose, expectedID: expected, kind: .dictionary, verifyIntegrity: false)
+            }
+        }
+    }
+
 }

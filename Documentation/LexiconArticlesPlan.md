@@ -2,7 +2,7 @@
 
 Status: **planned and approved** (owner, 2026-12-06). Planned by Fable; its
 load-bearing claims were checked against the code before this was written.
-C1 to C3 are done; C4 is next, and P2 before any 3.1 file syncs.
+C1 to C3 and P2 are done; C4 is next.
 
 A lexicon gains article entries: a headword entry whose body is a run of
 blocks (headings, paragraphs, lists, tables, figures, cross-references, a
@@ -110,8 +110,9 @@ Core first; each lands green.
 - **C7.** Links into a lexicon from a book or commentary.
 - **C8.** The agent reads an article, sectioned under
   `maximumItemCharacters`.
-- **Phone.** P1: done with C1. P2: landing, copy, delete and FTS for `dictionary_articles`,
-  with C3, before any 3.1 file syncs. P3: the article reader, reusing
+- **Phone.** P1: done with C1. P2: done; the phone lands, copies, deletes
+  and searches `dictionary_articles`, and the inspector refuses an article
+  owned by another module. P3: the article reader, reusing
   `BookContentBlockView`.
 - **Mac.** M1: done with C1. M2: the
   article view from the book block views, browse, links, and headword
