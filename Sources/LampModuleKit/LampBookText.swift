@@ -124,6 +124,14 @@ public enum LampBookTextAttributes {
         public static let name = "LampBookSmallCaps"
     }
 
+    /// Characters the source prints raised, as its `sup`: a type of its own,
+    /// as small capitals are, so a reader that does not know it draws the
+    /// words plainly rather than in some other style.
+    public enum Superscript: CodableAttributedStringKey {
+        public typealias Value = Bool
+        public static let name = "LampBookSuperscript"
+    }
+
     /// A place in an installed module a `link` goes to. Set and cleared with
     /// the link's address (`link`), as one: the words' link is the pair.
     public enum LinkTarget: CodableAttributedStringKey {
@@ -153,6 +161,7 @@ extension AttributeScopes {
         public let bookUnderline: LampBookTextAttributes.Underline
         public let bookPage: LampBookTextAttributes.Page
         public let bookSmallCaps: LampBookTextAttributes.SmallCaps
+        public let bookSuperscript: LampBookTextAttributes.Superscript
         public let bookLinkTarget: LampBookTextAttributes.LinkTarget
         public let bookScriptureTarget: LampBookTextAttributes.ScriptureTarget
         public let foundation: AttributeScopes.FoundationAttributes
@@ -301,6 +310,8 @@ public enum LampBookTextResolver {
                 addIntent(.emphasized, to: range, in: &value)
             case "smallcaps":
                 value[range].bookSmallCaps = true
+            case "superscript":
+                value[range].bookSuperscript = true
             default:
                 break
             }

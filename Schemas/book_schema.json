@@ -124,8 +124,8 @@
       "properties": {
         "type": {
           "type": "string",
-          "enum": ["scripture", "strongs", "greek", "hebrew", "link", "emphasis", "quote", "footnote", "page", "media", "smallcaps"],
-          "description": "smallcaps covers the capitals as written, \"ORD\" in \"LORD\"; a reader that does not know it draws the words plainly."
+          "enum": ["scripture", "strongs", "greek", "hebrew", "link", "emphasis", "quote", "footnote", "page", "media", "smallcaps", "superscript"],
+          "description": "smallcaps covers the capitals as written, \"ORD\" in \"LORD\"; superscript the characters printed raised, as a source's sup. A reader that does not know either draws the words plainly."
         },
         "start": { "type": "integer", "minimum": 0 },
         "end": { "type": "integer", "minimum": 0 },
@@ -256,6 +256,11 @@
       "type": "object",
       "properties": {
         "content": { "$ref": "#/definitions/annotatedText" },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The mark the source prints for this item (\"1.2.\", \"(a)\"), not repeated in its content. A reader that does not know it numbers or bullets the list itself."
+        },
         "children": {
           "type": "array",
           "items": { "$ref": "#/definitions/listItem" }

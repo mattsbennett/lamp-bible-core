@@ -28,7 +28,7 @@ struct LampBookUnreadTests {
       }},
       {"type": "heading", "level": 2, "content": {"text": "A heading"}},
       {"type": "list", "listType": "bullet", "items": [
-        {"content": {"text": "One"}, "children": [{"content": {"text": "Nested"}}]}
+        {"content": {"text": "One"}, "label": "1.2.", "children": [{"content": {"text": "Nested"}}]}
       ]},
       {"type": "table", "columnCount": 2, "rows": [
         {"label": "good", "cells": [

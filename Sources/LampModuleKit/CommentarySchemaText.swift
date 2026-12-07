@@ -738,6 +738,7 @@ enum CommentarySchemaText {
             "page",
             "media",
             "smallcaps",
+            "superscript",
             "bold",
             "italic"
           ],
@@ -1036,6 +1037,11 @@ enum CommentarySchemaText {
       "properties": {
         "content": {
           "$ref": "#/definitions/blockText"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The mark the source prints for this item (\"1.2.\", \"(a)\"), not repeated in its content. A reader that does not know it numbers or bullets the list itself."
         },
         "children": {
           "type": "array",
@@ -1964,7 +1970,8 @@ enum CommentarySchemaText {
             "quote",
             "scripture",
             "smallcaps",
-            "strongs"
+            "strongs",
+            "superscript"
           ],
           "description": "bold and italic mark the printed emphasis of the text they span"
         },

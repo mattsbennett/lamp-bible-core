@@ -2,7 +2,7 @@
 
 Status: **planned and approved** (owner, 2026-12-06). Planned by Fable; its
 load-bearing claims were checked against the code before this was written.
-C1 is done; C2 is next.
+C1 and C2 are done; C3 is next.
 
 A lexicon gains article entries: a headword entry whose body is a run of
 blocks (headings, paragraphs, lists, tables, figures, cross-references, a
@@ -91,8 +91,9 @@ Core first; each lands green.
   they cannot open yet (M1, P1 done with it). Link targets compare their ids by
   bytes; the link enum's own equality is a recorded limit
   (`LampApplicationLink`'s header).
-- **C2.** The block-model additions decisions 2–3 settle (`superscript`, a
-  list item `label`): model, book schema and resolver.
+- **C2. Done.** A block text may hold `superscript` (`bookSuperscript` when
+  resolved; a plain type too, as every block type is), and a list item a
+  printed `label`, which neither app draws yet (M2, P3).
 - **C3.** The 3.1 format: schema branch, gate, compiler, compiled-schema
   entries, example file, `Schemas/README.md`; `LexiconSchemaTests` refuses
   3.2 where it refused 3.1; the decision record and GLOSSARY.

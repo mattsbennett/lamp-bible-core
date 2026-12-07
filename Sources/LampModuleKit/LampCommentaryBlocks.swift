@@ -267,10 +267,13 @@ enum LampCommentaryBlocks {
     /// The schema's kinds of block and of a block text's annotation (the
     /// book's, and a commentary's `bold` and `italic`).
     static let blockTypes: Set<String> = ["paragraph", "list", "blockquote", "heading", "table", "image", "audio", "thematic-break", "figure"]
-    static let blockAnnotationTypes: Set<String> = ["scripture", "strongs", "greek", "hebrew", "link", "emphasis", "quote", "footnote", "page", "media", "smallcaps", "bold", "italic"]
+    static let blockAnnotationTypes: Set<String> = ["scripture", "strongs", "greek", "hebrew", "link", "emphasis", "quote", "footnote", "page", "media", "smallcaps", "superscript", "bold", "italic"]
     /// The types a 2.3 plain text's annotations may be: 2.2's and the
-    /// book's, each one the phone or the resolver draws.
-    static let plainAnnotationTypes: Set<String> = ["abbrev", "bold", "crossref", "emphasis", "footnote", "greek", "hebrew", "italic", "lexicon-ref", "link", "media", "page", "quote", "scripture", "smallcaps", "strongs"]
+    /// book's, each one the phone or the resolver draws. Every block type is
+    /// one, since a unit's block texts are held to these as written, before
+    /// an older reader's copy leaves out what it cannot draw: a superscript
+    /// left out here refused a unit the schema admits. Found by Codex.
+    static let plainAnnotationTypes: Set<String> = ["abbrev", "bold", "crossref", "emphasis", "footnote", "greek", "hebrew", "italic", "lexicon-ref", "link", "media", "page", "quote", "scripture", "smallcaps", "strongs", "superscript"]
     static let annotationDataKeys: Set<String> = [
         "sv", "ev", "refs", "strongs", "lexiconId", "transliteration", "expansion", "pageNum", "footnoteId",
         "mediaId", "mediaType", "caption", "alignment", "unicode", "sourceEncoding", "style", "url", "source", "target",

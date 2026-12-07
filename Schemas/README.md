@@ -1107,6 +1107,17 @@ string such as `"xiv"` for front matter. An unnumbered page between numbered
 ones takes its place in their sequence. A page outside any printed sequence,
 as in a source without printed page numbers, has no `page` annotation.
 
+A `smallcaps` annotation covers the capitals as written ("ORD" in "LORD"); a
+`superscript` covers what the source prints raised, as its `sup`. A reader that
+does not know either draws the words plainly, and an older reader's copy of a
+commentary's blocks leaves both out.
+
+A list item may give the mark its source prints for it as `label` (`"1.2."`,
+`"(a)"`), taken out of its `content`; a reader numbers or bullets an item
+without one itself, as a reader from before labels does every item. Search and
+an older reader's copy of a commentary's blocks read neither the label nor the
+marks a reader adds.
+
 Tables use a semantic grid rather than flattened display text. A table block
 contains `columnCount` and ordered `rows`; each row contains cells with
 annotated `content`, a zero-based `column`, optional `header`, and optional

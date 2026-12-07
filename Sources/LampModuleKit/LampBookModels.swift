@@ -241,19 +241,31 @@ public enum LampBookTextValue: Codable, Equatable, Sendable {
 public struct LampBookListItem: Codable, Equatable, Sendable {
     public let content: LampBookAnnotatedText
     public let children: [LampBookListItem]
+    /// The mark the source prints for the item ("1.2.", "(a)"), not repeated
+    /// in `content`: a reader's own numbering cannot print "1.2.". Nil where
+    /// the source prints none, and the reader numbers or bullets the list as
+    /// it always has; a reader that predates it does so too.
+    public let label: String?
 
-    public init(content: LampBookAnnotatedText, children: [LampBookListItem] = []) {
+    public init(content: LampBookAnnotatedText, children: [LampBookListItem] = [], label: String? = nil) {
         self.content = content
         self.children = children
+        self.label = label.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         content = try container.decode(LampBookAnnotatedText.self, forKey: .content)
         children = try container.decodeIfPresent([LampBookListItem].self, forKey: .children) ?? []
+        // Given empty, none: the schema refuses an empty one, and drawn it
+        // would put a blank where the reader's own number goes. Given as
+        // anything but words, none too, as before labels: a book's list
+        // item was open to any key, and refused, the whole list was lost.
+        // Found by Codex. (The unread check still names it.)
+        label = (try? container.decodeIfPresent(String.self, forKey: .label)).flatMap { $0 }.flatMap { $0.isEmpty ? nil : $0 }
     }
 
-    private enum CodingKeys: String, CodingKey { case content, children }
+    private enum CodingKeys: String, CodingKey { case content, children, label }
 }
 
 public struct LampBookTableCell: Codable, Equatable, Sendable {
