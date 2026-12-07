@@ -34,6 +34,41 @@ enum LampSlidePictureReads {
     }
 }
 
+extension LampSlidePictureReads {
+    /// Runs `read` once no other slide is reading the file at `url`: slides
+    /// sharing a photo, coming on screen together, read it once between
+    /// them, and the others find it read, rather than taking every worker
+    /// to read it again (Codex, rounds 1 and 2).
+    static func inTurn(at url: URL?, _ read: () -> Void) {
+        guard let url else { return read() }
+        let path = url.standardizedFileURL.path
+        turnsLock.lock()
+        let turn = turns[path] ?? Turn()
+        turn.waiting += 1
+        turns[path] = turn
+        turnsLock.unlock()
+
+        turn.lock.lock()
+        read()
+        turn.lock.unlock()
+
+        turnsLock.lock()
+        turn.waiting -= 1
+        if turn.waiting == 0 { turns[path] = nil }
+        turnsLock.unlock()
+    }
+
+    /// A file's turn, and how many slides wait for it or hold it: let go
+    /// when none do, so the table keeps no file no slide is reading.
+    private final class Turn {
+        let lock = NSLock()
+        var waiting = 0
+    }
+
+    private static let turnsLock = NSLock()
+    nonisolated(unsafe) private static var turns: [String: Turn] = [:]
+}
+
 /// One slide's read, told as it goes whether it has been cancelled.
 private final class Read: Operation, @unchecked Sendable {
     private let read: @Sendable (_ cancelled: @escaping @Sendable () -> Bool) -> Void

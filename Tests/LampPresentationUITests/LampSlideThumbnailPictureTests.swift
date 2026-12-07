@@ -14,12 +14,16 @@ import UniformTypeIdentifiers
 /// thumbnail.
 @MainActor
 @Suite(.serialized)
-struct LampSlideThumbnailPictureTests {
-    /// Counting reads, the suite holds what is read: a cache lets pictures
+final class LampSlideThumbnailPictureTests {
+    /// Counting reads, each test holds what is read: a cache lets pictures
     /// go when the machine is short of memory, as it is when every suite
-    /// runs at once.
+    /// runs at once. Let go when the test ends.
     init() {
         LampPresentationAssetImageCache.holdsPictures = true
+    }
+
+    deinit {
+        LampPresentationAssetImageCache.holdsPictures = false
     }
 
     /// A JPEG photo's shape: 1600 by 2400, a pattern so it compresses as
@@ -45,14 +49,14 @@ struct LampSlideThumbnailPictureTests {
     /// `size` read: counted for that file alone, as other suites draw
     /// slides at the same time.
     private func reducedReads(of url: URL, drawing canvas: LampPresentationSlideCanvas, at size: CGSize) -> Int {
-        let before = LampPresentationAssetImageCache.reducedReads(of: url)
+        let before = LampPresentationAssetImageCache.reducedReads(of: url).all
         // At a scale of one.
         let view = NSHostingView(rootView: canvas.frame(width: size.width, height: size.height).environment(\.displayScale, 1))
         view.frame = NSRect(origin: .zero, size: size)
         view.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         view.layoutSubtreeIfNeeded()
-        return LampPresentationAssetImageCache.reducedReads(of: url) - before
+        return LampPresentationAssetImageCache.reducedReads(of: url).all - before
     }
 
     private func slide(over assetPath: String) -> LampPresentationSlide {
@@ -111,7 +115,7 @@ struct LampSlideThumbnailPictureTests {
         ])
         let deck = LampPresentationDeck(title: "Off main", slides: [slide])
         let canvas = LampPresentationSlideCanvas(slide: slide, style: .init(deck: deck), compact: true, assetURL: { _ in url })
-        let reads = { LampPresentationAssetImageCache.reducedReads(of: url) }
+        let reads = { LampPresentationAssetImageCache.reducedReads(of: url).all }
 
         let view = NSHostingView(rootView: canvas.frame(width: size.width, height: size.height)
             .environment(\.displayScale, 1)
@@ -136,6 +140,7 @@ struct LampSlideThumbnailPictureTests {
         }
         // Read once, off the main thread, and not again as it drew.
         #expect(reads() == 1)
+        #expect(LampPresentationAssetImageCache.reducedReads(of: url).onMain == 0)
         // As the same slide drawn the usual way draws it.
         let reference = NSHostingView(rootView: canvas.frame(width: size.width, height: size.height).environment(\.displayScale, 1))
         reference.frame = NSRect(origin: .zero, size: size)
@@ -157,6 +162,48 @@ struct LampSlideThumbnailPictureTests {
         try await readsOffMainThenDraws(size: CGSize(width: 400, height: 108))
     }
 
+    @Test("Slides sharing a photo, read at once, read it once between them")
+    func sharedPhotoIsReadOnce() async throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lamp-shared-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("photo.jpg")
+        try photo(at: url)
+        let slide = slide(over: "Assets/photo.jpg")
+        let deck = LampPresentationDeck(title: "Shared", slides: [slide])
+        let canvas = LampPresentationSlideCanvas(slide: slide, style: .init(deck: deck), compact: true, assetURL: { _ in url })
+        let pictures = canvas.picturesToRead(size: CGSize(width: 192, height: 108), scale: 1)
+        // Three slides over it come on screen together, one for each worker.
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<3 {
+                group.addTask {
+                    await LampSlidePictureReads.read { cancelled in LampPresentationSlideCanvas.read(pictures, cancelled: cancelled) }
+                }
+            }
+        }
+        #expect(LampPresentationAssetImageCache.reducedReads(of: url).all == 1)
+    }
+
+    @Test("A slide asks for its pictures again when a file is replaced at its place")
+    func replacedFileIsAskedAgain() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lamp-replaced-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("photo.jpg")
+        try photo(at: url)
+        let slide = slide(over: "Assets/photo.jpg")
+        let deck = LampPresentationDeck(title: "Replaced", slides: [slide])
+        let canvas = LampPresentationSlideCanvas(slide: slide, style: .init(deck: deck), compact: true, assetURL: { _ in url })
+        let size = CGSize(width: 192, height: 108)
+        let before = canvas.picturesToRead(size: size, scale: 1).key
+        #expect(canvas.picturesToRead(size: size, scale: 1).key == before)
+        // Synced over it: another file at the same place.
+        try Data(repeating: 0, count: 10).write(to: url)
+        #expect(canvas.picturesToRead(size: size, scale: 1).key != before)
+    }
+
     @Test("A tinted photo is drawn from its tinted copy, not read again for its base")
     func tintedCopyNeedsNoBase() throws {
         let folder = FileManager.default.temporaryDirectory
@@ -169,12 +216,12 @@ struct LampSlideThumbnailPictureTests {
         let box = CGSize(width: 384, height: 216)
         let tinted = LampPresentationAssetImageCache.image(at: url, tint: .duotone, theme: theme, covering: box)
         #expect(tinted != nil)
-        #expect(LampPresentationAssetImageCache.reducedReads(of: url) == 1)
+        #expect(LampPresentationAssetImageCache.reducedReads(of: url).all == 1)
         // The base let go, as a cache short of memory lets it go.
         LampPresentationAssetImageCache.forgetReducedPictures()
         let again = LampPresentationAssetImageCache.image(at: url, tint: .duotone, theme: theme, covering: box)
         #expect(again === tinted)
-        #expect(LampPresentationAssetImageCache.reducedReads(of: url) == 1)
+        #expect(LampPresentationAssetImageCache.reducedReads(of: url).all == 1)
     }
 
     @Test("A map's relief is held decoded, so drawing a map decodes nothing")

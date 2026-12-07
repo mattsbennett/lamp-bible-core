@@ -1584,8 +1584,9 @@ public struct LampPresentationSlideCanvas: View {
         var theme: LampPresentationTheme
         /// The pixels the pictures are read to cover.
         var box: CGSize?
-        /// What they are read for: the slide's size and scale, the files
-        /// and how each is drawn. Asked again when it changes.
+        /// What they are read for: the slide's size and scale, the files as
+        /// they stand and how each is drawn. Asked again when it changes, so
+        /// a file replaced at its place is read again off the main thread.
         var key: String
     }
 
@@ -1606,8 +1607,10 @@ public struct LampPresentationSlideCanvas: View {
             held: held, heldTint: imageBlock?.tint, theme: style.theme,
             box: pictureBox(unit: unit, scale: scale),
             key: [
-                "\(size.width)x\(size.height)@\(scale)", still?.path ?? "-", tint(background?.tint),
-                held?.path ?? "-", tint(imageBlock?.tint), look.washKey, look.softened ? "soft" : "sharp",
+                "\(size.width)x\(size.height)@\(scale)",
+                still.map(LampPresentationAssetImageCache.revisionKey) ?? "-", tint(background?.tint),
+                held.map(LampPresentationAssetImageCache.revisionKey) ?? "-", tint(imageBlock?.tint),
+                look.washKey, look.softened ? "soft" : "sharp",
                 look.focus.map { "\($0.x),\($0.y)" } ?? "-",
             ].joined(separator: "|")
         )
@@ -1625,15 +1628,18 @@ public struct LampPresentationSlideCanvas: View {
     /// only the words' places decide, the judgement, is still made as the
     /// slide is drawn.
     nonisolated static func read(_ pictures: PicturesToRead, cancelled: () -> Bool) {
-        if let source = backdropSource(still: pictures.still, movie: pictures.movie, ground: pictures.ground) {
-            _ = LampPresentationAssetImageCache.backdrop(at: source, aspectRatio: pictures.aspectRatio, look: pictures.look)
+        LampSlidePictureReads.inTurn(at: pictures.still) {
+            if let source = backdropSource(still: pictures.still, movie: pictures.movie, ground: pictures.ground) {
+                _ = LampPresentationAssetImageCache.backdrop(at: source, aspectRatio: pictures.aspectRatio, look: pictures.look)
+            }
+            if let still = pictures.still, !cancelled() {
+                _ = LampPresentationAssetImageCache.image(
+                    at: still, tint: pictures.stillTint, theme: pictures.theme, covering: pictures.box
+                )
+            }
         }
-        if let still = pictures.still, !cancelled() {
-            _ = LampPresentationAssetImageCache.image(
-                at: still, tint: pictures.stillTint, theme: pictures.theme, covering: pictures.box
-            )
-        }
-        if let held = pictures.held, !cancelled() {
+        guard let held = pictures.held, !cancelled() else { return }
+        LampSlidePictureReads.inTurn(at: held) {
             _ = LampPresentationAssetImageCache.image(at: held, tint: pictures.heldTint, theme: pictures.theme, covering: pictures.box)
         }
     }

@@ -105,13 +105,19 @@ enum LampPresentationAssetImageCache {
         return cache
     }()
 
-    /// How many reduced pictures have been read from the file at `url`,
-    /// for tests: counted under a lock, as a list's slides read them off the
-    /// main thread.
-    static func reducedReads(of url: URL) -> Int {
+    /// How many reduced pictures have been read from the file at `url`
+    /// while `holdsPictures`, for tests, and how many of those on the main
+    /// thread: counted under a lock, as a list's slides read them off it.
+    static func reducedReads(of url: URL) -> (all: Int, onMain: Int) {
         readsLock.lock()
         defer { readsLock.unlock() }
-        return readsCounted[url.path] ?? 0
+        return readsCounted[url.path] ?? (0, 0)
+    }
+
+    /// The file at `url` as it stands, as the caches key what they keep
+    /// of it: a slide asks for its pictures again when it changes.
+    static func revisionKey(of url: URL) -> String {
+        revision(of: url)
     }
 
     /// Lets every reduced picture go, for tests, as a cache short of memory
@@ -123,13 +129,19 @@ enum LampPresentationAssetImageCache {
         readsLock.unlock()
     }
 
-    /// Whether every picture read is also held until the process ends, for
-    /// tests that count reads: a cache lets pictures go when the machine is
-    /// short of memory, and a test run beside many others found its own
-    /// picture read three times. Never set by an app.
+    /// Whether reduced pictures read are counted, and every picture read
+    /// is held until this is unset, for tests that count reads: a cache
+    /// lets pictures go when the machine is short of memory, and a test run
+    /// beside many others found its own picture read three times. Never
+    /// set by an app.
     static var holdsPictures: Bool {
         get { readsLock.lock(); defer { readsLock.unlock() }; return holding }
-        set { readsLock.lock(); holding = newValue; readsLock.unlock() }
+        set {
+            readsLock.lock()
+            holding = newValue
+            if !newValue { held = [:] }
+            readsLock.unlock()
+        }
     }
 
     nonisolated(unsafe) private static var holding = false
@@ -153,7 +165,16 @@ enum LampPresentationAssetImageCache {
     }
 
     private static let readsLock = NSLock()
-    nonisolated(unsafe) private static var readsCounted: [String: Int] = [:]
+    nonisolated(unsafe) private static var readsCounted: [String: (all: Int, onMain: Int)] = [:]
+
+    /// Revisions whose headers couldn't be read, so a file not there yet
+    /// isn't opened again at every draw; one that arrives has another
+    /// revision, and is read.
+    private static let headerless: NSCache<NSString, NSNull> = {
+        let cache = NSCache<NSString, NSNull>()
+        cache.countLimit = 1_024
+        return cache
+    }()
 
     /// The picture's size as drawn, its orientation applied, from the file's
     /// header alone: no pixels are read.
@@ -166,11 +187,15 @@ enum LampPresentationAssetImageCache {
             return known.sizeValue
             #endif
         }
+        if headerless.object(forKey: key) != nil || missing.object(forKey: key) != nil { return nil }
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
               let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
-              width > 0, height > 0 else { return nil }
+              width > 0, height > 0 else {
+            headerless.setObject(NSNull(), forKey: key)
+            return nil
+        }
         // Orientations 5 to 8 turn the picture on its side.
         let orientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
         let size = orientation >= 5 && orientation <= 8 ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
@@ -218,7 +243,10 @@ enum LampPresentationAssetImageCache {
         #endif
         keep(image, in: reduced, key, cost: read.bytesPerRow * read.height)
         readsLock.lock()
-        readsCounted[url.path, default: 0] += 1
+        if holding {
+            readsCounted[url.path, default: (0, 0)].all += 1
+            if Thread.isMainThread { readsCounted[url.path, default: (0, 0)].onMain += 1 }
+        }
         readsLock.unlock()
         return image
     }
@@ -290,11 +318,18 @@ enum LampPresentationAssetImageCache {
         return picture(reduced, "\(read)~\(side)" as NSString) != nil
     }
 
-    /// The picture's size as drawn, from its header where that can be read,
-    /// so asking a picture's shape doesn't hold the picture.
+    /// The picture's size as drawn: on a phone from its header where that
+    /// can be read, so asking a picture's shape doesn't hold the picture.
+    /// The Mac draws a picture at the size AppKit gives it, which a file's
+    /// resolution can make another shape than its pixels (Codex, round 2 on
+    /// c7793059), so it asks AppKit, as it did.
     static func size(at url: URL) -> CGSize? {
         let read = revision(of: url)
+        #if canImport(UIKit)
         return pictureSize(at: url, revision: read) ?? image(at: url, revision: read)?.size
+        #else
+        return image(at: url, revision: read)?.size ?? pictureSize(at: url, revision: read)
+        #endif
     }
 
     private final class BackdropBox {
