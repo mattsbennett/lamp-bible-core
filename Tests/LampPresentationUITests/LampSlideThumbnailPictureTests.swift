@@ -62,7 +62,7 @@ final class LampSlideThumbnailPictureTests {
     private func slide(over assetPath: String) -> LampPresentationSlide {
         LampPresentationSlide(layout: .title, blocks: [
             .init(kind: .image, assetPath: assetPath, altText: "A photo", placement: .background),
-            .init(kind: .title, text: "Why so many?"),
+            .init(kind: .title, text: "A slide over a photo"),
             .init(kind: .subtitle, text: "Versions of the Bible"),
         ])
     }
