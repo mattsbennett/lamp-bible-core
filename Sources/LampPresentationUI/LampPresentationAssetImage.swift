@@ -304,7 +304,7 @@ enum LampPresentationAssetImageCache {
     ) -> Bool {
         let read = revision(of: url)
         let key = read as NSString
-        guard let size = sizes.object(forKey: key) else { return false }
+        guard let size = sizes.object(forKey: key) else { return isKnownUnreadable(revision: read) }
         #if canImport(UIKit)
         let side = box.flatMap { reducedSide(of: size.cgSizeValue, covering: $0) }
         #else
@@ -573,6 +573,14 @@ enum LampPresentationAssetImageCache {
         return judgement
     }
 
+    /// Whether the file at a revision is known not to be there, or not to
+    /// be a picture: read as far as it can be. Drawn as missing, it reads
+    /// nothing, and one that arrives has another revision.
+    private static func isKnownUnreadable(revision: String) -> Bool {
+        let key = revision as NSString
+        return headerless.object(forKey: key) != nil && missing.object(forKey: key) != nil
+    }
+
     /// Whether `backdrop(at:aspectRatio:look:)` would answer from what is
     /// already read, washed as `look` washes it: nothing is read to answer.
     static func isRead(
@@ -580,7 +588,8 @@ enum LampPresentationAssetImageCache {
         aspectRatio: LampPresentationAspectRatio,
         look: BackdropLook
     ) -> Bool {
-        guard case .still = source else { return true }
+        guard case .still(let url) = source else { return true }
+        if isKnownUnreadable(revision: revision(of: url)) { return true }
         let key = backdropKey(source, aspectRatio, look)
         guard look.wash != nil else { return backdrops.object(forKey: key as NSString) != nil }
         return washedBackdrops.object(forKey: "\(key)|\(look.washKey)" as NSString) != nil

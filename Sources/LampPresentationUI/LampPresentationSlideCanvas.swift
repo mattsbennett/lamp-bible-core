@@ -188,10 +188,19 @@ public struct LampPresentationSlideCanvas: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.lampSlidePicturesOffMain) private var picturesOffMain
     /// What this slide last read its pictures for off the main thread,
-    /// where it reads them there (`PicturesToRead.key`): drawn whole for it
-    /// even where the caches have since let them go, or they can't be
-    /// read, so it asks once.
-    @State private var picturesAsked: String?
+    /// where it reads them there (`PicturesToRead.key`), and how many times:
+    /// asked again where the caches have since let them go, as they do when
+    /// memory runs short, and drawn whole, reading on the main thread, after
+    /// `picturesAskedAtMost`, so pictures that can't be read or kept don't
+    /// keep a slide asking.
+    @State private var picturesAsked: PicturesAsked?
+
+    struct PicturesAsked: Equatable {
+        var key: String
+        var times: Int
+    }
+
+    static let picturesAskedAtMost = 3
     /// The reading direction around the slide, kept inside a composed
     /// slide's frames though they are placed from its left.
     @Environment(\.layoutDirection) var layoutDirection
@@ -354,7 +363,8 @@ public struct LampPresentationSlideCanvas: View {
             // A small slide in a list draws its ground alone until its
             // pictures are read, off the main thread (`lampSlidePicturesOffMain`).
             let ask = picturesOffMain && compact ? picturesToRead(size: geometry.size, scale: displayScale) : nil
-            let waits = ask.map { $0.key != picturesAsked && !picturesRead(unit: unit) } ?? false
+            let times = ask.flatMap { ask in picturesAsked.flatMap { $0.key == ask.key ? $0.times : nil } } ?? 0
+            let waits = ask != nil && times < Self.picturesAskedAtMost && !picturesRead(unit: unit)
             ZStack {
                 background
                 if waits {
@@ -388,13 +398,13 @@ public struct LampPresentationSlideCanvas: View {
                 }
             }
             .clipped()
-            .task(id: waits ? ask?.key : nil) {
+            .task(id: waits ? ask.map { "\($0.key)#\(times)" } : nil) {
                 guard waits, let ask else { return }
                 await LampSlidePictureReads.read { cancelled in Self.read(ask, cancelled: cancelled) }
                 // Scrolled past before it was read: asked again if it
                 // comes back.
                 guard !Task.isCancelled else { return }
-                picturesAsked = ask.key
+                picturesAsked = PicturesAsked(key: ask.key, times: times + 1)
             }
         }
         .background(background)
@@ -1629,6 +1639,8 @@ public struct LampPresentationSlideCanvas: View {
     /// slide is drawn.
     nonisolated static func read(_ pictures: PicturesToRead, cancelled: () -> Bool) {
         LampSlidePictureReads.inTurn(at: pictures.still) {
+            // Scrolled away while another slide read the file.
+            guard !cancelled() else { return }
             if let source = backdropSource(still: pictures.still, movie: pictures.movie, ground: pictures.ground) {
                 _ = LampPresentationAssetImageCache.backdrop(at: source, aspectRatio: pictures.aspectRatio, look: pictures.look)
             }
@@ -1636,10 +1648,13 @@ public struct LampPresentationSlideCanvas: View {
                 _ = LampPresentationAssetImageCache.image(
                     at: still, tint: pictures.stillTint, theme: pictures.theme, covering: pictures.box
                 )
+                // Its shape, which the Mac asks AppKit for, from the file.
+                _ = LampPresentationAssetImageCache.size(at: still)
             }
         }
         guard let held = pictures.held, !cancelled() else { return }
         LampSlidePictureReads.inTurn(at: held) {
+            guard !cancelled() else { return }
             _ = LampPresentationAssetImageCache.image(at: held, tint: pictures.heldTint, theme: pictures.theme, covering: pictures.box)
         }
     }

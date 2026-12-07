@@ -162,6 +162,68 @@ final class LampSlideThumbnailPictureTests {
         try await readsOffMainThenDraws(size: CGSize(width: 400, height: 108))
     }
 
+    @Test("A slide in a list whose photo a cache let go reads it again off the main thread")
+    func listSlideRereadsOffMain() async throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lamp-reread-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("photo.jpg")
+        try photo(at: url)
+        let slide = LampPresentationSlide(layout: .title, blocks: [
+            .init(kind: .image, assetPath: "Assets/photo.jpg", altText: "A photo", placement: .background),
+        ])
+        let deck = LampPresentationDeck(title: "Reread", slides: [slide])
+        let size = CGSize(width: 192, height: 108)
+        // Notes changed, so the slide is drawn again, for the same pictures.
+        func listed(notes: String = "") -> AnyView {
+            var slide = slide
+            slide.speakerNotes = notes
+            return AnyView(LampPresentationSlideCanvas(slide: slide, style: .init(deck: deck), compact: true, assetURL: { _ in url })
+                .frame(width: size.width, height: size.height)
+                .environment(\.displayScale, 1)
+                .environment(\.lampSlidePicturesOffMain, true))
+        }
+        let reads = { LampPresentationAssetImageCache.reducedReads(of: url) }
+        let view = NSHostingView(rootView: listed())
+        view.frame = NSRect(origin: .zero, size: size)
+        view.layoutSubtreeIfNeeded()
+        for _ in 0..<500 where reads().all == 0 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(reads().all == 1)
+
+        // Let go, as a cache short of memory lets it go, and drawn again.
+        LampPresentationAssetImageCache.forgetReducedPictures()
+        view.rootView = listed(notes: "Again")
+        view.layoutSubtreeIfNeeded()
+        for _ in 0..<500 where reads().all < 2 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        // Read again, off the main thread.
+        #expect(reads().all == 2)
+        #expect(reads().onMain == 0)
+    }
+
+    @Test("A slide in a list whose photo isn't there yet is drawn once a read finds it missing")
+    func missingPhotoIsReadOnce() async throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lamp-missing-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // Named by the deck, not synced yet.
+        let url = folder.appendingPathComponent("absent.jpg")
+        let slide = slide(over: "Assets/absent.jpg")
+        let deck = LampPresentationDeck(title: "Missing", slides: [slide])
+        let canvas = LampPresentationSlideCanvas(slide: slide, style: .init(deck: deck), compact: true, assetURL: { _ in url })
+        let size = CGSize(width: 192, height: 108)
+        #expect(!canvas.picturesRead(unit: size.width / 1_600))
+        let pictures = canvas.picturesToRead(size: size, scale: 1)
+        await LampSlidePictureReads.read { cancelled in LampPresentationSlideCanvas.read(pictures, cancelled: cancelled) }
+        // Drawn now, as missing, with its words, not asked for again.
+        #expect(canvas.picturesRead(unit: size.width / 1_600))
+    }
+
     @Test("Slides sharing a photo, read at once, read it once between them")
     func sharedPhotoIsReadOnce() async throws {
         let folder = FileManager.default.temporaryDirectory
