@@ -15,6 +15,13 @@ import UniformTypeIdentifiers
 @MainActor
 @Suite(.serialized)
 struct LampSlideThumbnailPictureTests {
+    /// Counting reads, the suite holds what is read: a cache lets pictures
+    /// go when the machine is short of memory, as it is when every suite
+    /// runs at once.
+    init() {
+        LampPresentationAssetImageCache.holdsPictures = true
+    }
+
     /// A JPEG photo's shape: 1600 by 2400, a pattern so it compresses as
     /// one does.
     private func photo(at url: URL) throws {
@@ -34,16 +41,18 @@ struct LampSlideThumbnailPictureTests {
         #expect(CGImageDestinationFinalize(destination))
     }
 
-    /// How many reduced pictures drawing `canvas` at `size` read.
-    private func reducedReads(drawing canvas: LampPresentationSlideCanvas, at size: CGSize) -> Int {
-        let before = LampPresentationAssetImageCache.reducedReads
-        // At a scale of one, as the list's reading ahead is asked for here.
+    /// How many reduced pictures of the file at `url` drawing `canvas` at
+    /// `size` read: counted for that file alone, as other suites draw
+    /// slides at the same time.
+    private func reducedReads(of url: URL, drawing canvas: LampPresentationSlideCanvas, at size: CGSize) -> Int {
+        let before = LampPresentationAssetImageCache.reducedReads(of: url)
+        // At a scale of one.
         let view = NSHostingView(rootView: canvas.frame(width: size.width, height: size.height).environment(\.displayScale, 1))
         view.frame = NSRect(origin: .zero, size: size)
         view.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         view.layoutSubtreeIfNeeded()
-        return LampPresentationAssetImageCache.reducedReads - before
+        return LampPresentationAssetImageCache.reducedReads(of: url) - before
     }
 
     private func slide(over assetPath: String) -> LampPresentationSlide {
@@ -68,14 +77,14 @@ struct LampSlideThumbnailPictureTests {
         let thumbnail = LampPresentationSlideCanvas(
             slide: slide, style: .init(deck: deck), compact: true, assetURL: { _ in url }
         )
-        #expect(reducedReads(drawing: thumbnail, at: CGSize(width: 192, height: 108)) == 1)
+        #expect(reducedReads(of: url, drawing: thumbnail, at: CGSize(width: 192, height: 108)) == 1)
         // Drawn again, it is the one already read.
-        #expect(reducedReads(drawing: thumbnail, at: CGSize(width: 192, height: 108)) == 0)
+        #expect(reducedReads(of: url, drawing: thumbnail, at: CGSize(width: 192, height: 108)) == 0)
 
         let full = LampPresentationSlideCanvas(
             slide: slide, style: .init(deck: deck), compact: false, assetURL: { _ in url }
         )
-        #expect(reducedReads(drawing: full, at: CGSize(width: 1_600, height: 900)) == 0)
+        #expect(reducedReads(of: url, drawing: full, at: CGSize(width: 1_600, height: 900)) == 0)
     }
 
     /// The colour at the middle of `view` as drawn.
@@ -86,8 +95,10 @@ struct LampSlideThumbnailPictureTests {
         return try #require(rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2)?.usingColorSpace(.sRGB))
     }
 
-    @Test("A slide in a list reads its photo off the main thread, then draws it")
-    func listSlideReadsOffMain() async throws {
+    /// Draws a slide over a photo of its own `size` large in a list, and
+    /// checks it reads the photo off the main thread, then draws it, and
+    /// reads it no more.
+    private func readsOffMainThenDraws(size: CGSize) async throws {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("lamp-offmain-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -100,40 +111,70 @@ struct LampSlideThumbnailPictureTests {
         ])
         let deck = LampPresentationDeck(title: "Off main", slides: [slide])
         let canvas = LampPresentationSlideCanvas(slide: slide, style: .init(deck: deck), compact: true, assetURL: { _ in url })
+        let reads = { LampPresentationAssetImageCache.reducedReads(of: url) }
 
-        let before = LampPresentationAssetImageCache.reducedReads
-        let size = CGSize(width: 192, height: 108)
         let view = NSHostingView(rootView: canvas.frame(width: size.width, height: size.height)
             .environment(\.displayScale, 1)
             .environment(\.lampSlidePicturesOffMain, true))
         view.frame = NSRect(origin: .zero, size: size)
         view.layoutSubtreeIfNeeded()
         // Drawn without its photo: nothing was read as it was drawn.
-        #expect(LampPresentationAssetImageCache.reducedReads - before == 0)
+        #expect(reads() == 0)
         let ground = try middle(of: view)
 
-        // Read off the main thread, and once read, drawn with its photo.
-        // Awaited, not run in place: the slide's task goes on on the main
-        // actor, which a loop run inside this test would hold.
-        let deadline = Date().addingTimeInterval(10)
-        while LampPresentationAssetImageCache.reducedReads - before == 0, Date() < deadline {
-            try await Task.sleep(for: .milliseconds(20))
+        // Read off the main thread, then drawn with its photo. Awaited, not
+        // run in place: the slide's task goes on on the main actor, which a
+        // loop run inside this test would hold. Bounded, so a slide that
+        // never draws fails rather than hangs.
+        func distance(_ a: NSColor, _ b: NSColor) -> CGFloat {
+            abs(a.redComponent - b.redComponent) + abs(a.greenComponent - b.greenComponent) + abs(a.blueComponent - b.blueComponent)
         }
-        #expect(LampPresentationAssetImageCache.reducedReads - before == 1)
-        try await Task.sleep(for: .milliseconds(300))
-        let drawn = try middle(of: view)
-        // As the same slide drawn the usual way draws it, from the photo
-        // already read.
+        var drawn = ground
+        for _ in 0..<500 where distance(drawn, ground) <= 0.1 {
+            try await Task.sleep(for: .milliseconds(20))
+            drawn = try middle(of: view)
+        }
+        // Read once, off the main thread, and not again as it drew.
+        #expect(reads() == 1)
+        // As the same slide drawn the usual way draws it.
         let reference = NSHostingView(rootView: canvas.frame(width: size.width, height: size.height).environment(\.displayScale, 1))
         reference.frame = NSRect(origin: .zero, size: size)
         reference.layoutSubtreeIfNeeded()
         let photo = try middle(of: reference)
-        func distance(_ a: NSColor, _ b: NSColor) -> CGFloat {
-            abs(a.redComponent - b.redComponent) + abs(a.greenComponent - b.greenComponent) + abs(a.blueComponent - b.blueComponent)
-        }
         #expect(distance(photo, ground) > 0.1)
         #expect(distance(drawn, photo) <= 0.02)
-        #expect(LampPresentationAssetImageCache.reducedReads - before == 1)
+    }
+
+    @Test("A slide in a list reads its photo off the main thread, then draws it")
+    func listSlideReadsOffMain() async throws {
+        try await readsOffMainThenDraws(size: CGSize(width: 192, height: 108))
+    }
+
+    @Test("A slide in a list held short of its width reads off the main thread at the size it draws")
+    func shortListSlideReadsAtItsSize() async throws {
+        // Drawn 108 points high, the slide is 192 wide within 400: read
+        // for 400 across, the photo was read again at 192 as it drew.
+        try await readsOffMainThenDraws(size: CGSize(width: 400, height: 108))
+    }
+
+    @Test("A tinted photo is drawn from its tinted copy, not read again for its base")
+    func tintedCopyNeedsNoBase() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lamp-tinted-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("photo.jpg")
+        try photo(at: url)
+        let theme = LampPresentationDeck(title: "Tinted", slides: []).theme
+        let box = CGSize(width: 384, height: 216)
+        let tinted = LampPresentationAssetImageCache.image(at: url, tint: .duotone, theme: theme, covering: box)
+        #expect(tinted != nil)
+        #expect(LampPresentationAssetImageCache.reducedReads(of: url) == 1)
+        // The base let go, as a cache short of memory lets it go.
+        LampPresentationAssetImageCache.forgetReducedPictures()
+        let again = LampPresentationAssetImageCache.image(at: url, tint: .duotone, theme: theme, covering: box)
+        #expect(again === tinted)
+        #expect(LampPresentationAssetImageCache.reducedReads(of: url) == 1)
     }
 
     @Test("A map's relief is held decoded, so drawing a map decodes nothing")

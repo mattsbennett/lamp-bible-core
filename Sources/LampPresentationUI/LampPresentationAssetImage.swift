@@ -71,7 +71,7 @@ enum LampPresentationAssetImageCache {
     private static func image(at url: URL, revision: String) -> LampPlatformImage? {
         let key = revision as NSString
 
-        if let cached = cache.object(forKey: key) { return cached }
+        if let cached = picture(cache, key) { return cached }
         // A deck can outlive its images — a sync that has not yet carried them,
         // or a file the author moved. Remember the miss so a slide showing a
         // placeholder does not retry the disk on every redraw.
@@ -82,7 +82,7 @@ enum LampPresentationAssetImageCache {
             missing.setObject(NSNull(), forKey: key)
             return nil
         }
-        cache.setObject(image, forKey: key)
+        keep(image, in: cache, key)
         return image
     }
 
@@ -105,17 +105,55 @@ enum LampPresentationAssetImageCache {
         return cache
     }()
 
-    /// How many reduced pictures have been read from their files, for
-    /// tests: counted under a lock, as a list's slides read them off the
+    /// How many reduced pictures have been read from the file at `url`,
+    /// for tests: counted under a lock, as a list's slides read them off the
     /// main thread.
-    static var reducedReads: Int {
+    static func reducedReads(of url: URL) -> Int {
         readsLock.lock()
         defer { readsLock.unlock() }
-        return readsCounted
+        return readsCounted[url.path] ?? 0
+    }
+
+    /// Lets every reduced picture go, for tests, as a cache short of memory
+    /// lets them go.
+    static func forgetReducedPictures() {
+        reduced.removeAllObjects()
+        readsLock.lock()
+        held[ObjectIdentifier(reduced)] = nil
+        readsLock.unlock()
+    }
+
+    /// Whether every picture read is also held until the process ends, for
+    /// tests that count reads: a cache lets pictures go when the machine is
+    /// short of memory, and a test run beside many others found its own
+    /// picture read three times. Never set by an app.
+    static var holdsPictures: Bool {
+        get { readsLock.lock(); defer { readsLock.unlock() }; return holding }
+        set { readsLock.lock(); holding = newValue; readsLock.unlock() }
+    }
+
+    nonisolated(unsafe) private static var holding = false
+    /// Pictures held for a test, by the cache they were kept in.
+    nonisolated(unsafe) private static var held: [ObjectIdentifier: [String: LampPlatformImage]] = [:]
+
+    /// The picture `cache` keeps by `key`, or holds for a test.
+    private static func picture(_ cache: NSCache<NSString, LampPlatformImage>, _ key: NSString) -> LampPlatformImage? {
+        if let kept = cache.object(forKey: key) { return kept }
+        readsLock.lock()
+        defer { readsLock.unlock() }
+        return holding ? held[ObjectIdentifier(cache)]?[key as String] : nil
+    }
+
+    /// Keeps `image` in `cache` by `key`, and holds it for a test.
+    private static func keep(_ image: LampPlatformImage, in cache: NSCache<NSString, LampPlatformImage>, _ key: NSString, cost: Int = 0) {
+        cache.setObject(image, forKey: key, cost: cost)
+        readsLock.lock()
+        if holding { held[ObjectIdentifier(cache), default: [:]][key as String] = image }
+        readsLock.unlock()
     }
 
     private static let readsLock = NSLock()
-    nonisolated(unsafe) private static var readsCounted = 0
+    nonisolated(unsafe) private static var readsCounted: [String: Int] = [:]
 
     /// The picture's size as drawn, its orientation applied, from the file's
     /// header alone: no pixels are read.
@@ -163,7 +201,7 @@ enum LampPresentationAssetImageCache {
             return image(at: url, revision: revision)
         }
         let key = "\(revision)~\(side)" as NSString
-        if let cached = reduced.object(forKey: key) { return cached }
+        if let cached = picture(reduced, key) { return cached }
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               let read = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                   kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -178,9 +216,9 @@ enum LampPresentationAssetImageCache {
         #else
         let image = NSImage(cgImage: read, size: CGSize(width: read.width, height: read.height))
         #endif
-        reduced.setObject(image, forKey: key, cost: read.bytesPerRow * read.height)
+        keep(image, in: reduced, key, cost: read.bytesPerRow * read.height)
         readsLock.lock()
-        readsCounted += 1
+        readsCounted[url.path, default: 0] += 1
         readsLock.unlock()
         return image
     }
@@ -197,11 +235,13 @@ enum LampPresentationAssetImageCache {
         // file replaced between the reads would keep the old picture's tint
         // under the new file's revision (Codex, round 1 on 74bf387).
         let read = revision(of: url)
-        guard let base = image(at: url, revision: read, covering: box) else { return nil }
-        guard let tint, tint != .none else { return base }
+        guard let tint, tint != .none else { return image(at: url, revision: read, covering: box) }
+        // The tinted copy before its base: kept apart, the base may have
+        // gone while the copy stayed, and is not read again to find it.
         let side = box.flatMap { box in pictureSize(at: url, revision: read).flatMap { reducedSide(of: $0, covering: box) } }
         let key = "\(read)#\(LampPresentationTint.key(tint, theme: theme))\(side.map { "~\($0)" } ?? "")" as NSString
-        if let cached = cache.object(forKey: key) { return cached }
+        if let cached = picture(cache, key) { return cached }
+        guard let base = image(at: url, revision: read, covering: box) else { return nil }
         #if canImport(UIKit)
         guard let cgImage = base.cgImage,
               let tinted = LampPresentationTint.tinted(cgImage, tint, theme: theme) else { return base }
@@ -212,7 +252,7 @@ enum LampPresentationAssetImageCache {
               let tinted = LampPresentationTint.tinted(cgImage, tint, theme: theme) else { return base }
         let image = NSImage(cgImage: tinted, size: base.size)
         #endif
-        cache.setObject(image, forKey: key)
+        keep(image, in: cache, key)
         return image
     }
 
@@ -244,10 +284,10 @@ enum LampPresentationAssetImageCache {
         #endif
         if let tint, tint != .none {
             let tinted = "\(read)#\(LampPresentationTint.key(tint, theme: theme))\(side.map { "~\($0)" } ?? "")" as NSString
-            return cache.object(forKey: tinted) != nil
+            return picture(cache, tinted) != nil
         }
-        guard let side else { return cache.object(forKey: key) != nil }
-        return reduced.object(forKey: "\(read)~\(side)" as NSString) != nil
+        guard let side else { return picture(cache, key) != nil }
+        return picture(reduced, "\(read)~\(side)" as NSString) != nil
     }
 
     /// The picture's size as drawn, from its header where that can be read,
