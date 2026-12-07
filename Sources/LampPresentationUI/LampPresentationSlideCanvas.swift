@@ -404,7 +404,10 @@ public struct LampPresentationSlideCanvas: View {
                 // Scrolled past before it was read: asked again if it
                 // comes back.
                 guard !Task.isCancelled else { return }
-                picturesAsked = PicturesAsked(key: ask.key, times: times + 1)
+                // Counted toward the limit only while a read leaves the
+                // slide short: one a cache let go again after a read that
+                // served is asked for afresh (Codex, round 4).
+                picturesAsked = PicturesAsked(key: ask.key, times: picturesRead(unit: unit) ? 0 : times + 1)
             }
         }
         .background(background)
@@ -1795,7 +1798,9 @@ public struct LampPresentationSlideCanvas: View {
     /// naming what is missing when it cannot; or the chart in its place.
     @ViewBuilder
     private func imageArea(unit: CGFloat) -> some View {
-        let resolved = imageBlock.flatMap(assetURL).flatMap { url in
+        // A chart draws no picture, whatever file its block names (Codex,
+        // round 4).
+        let resolved = imageBlock.flatMap { $0.kind == .chart ? nil : assetURL($0) }.flatMap { url in
             LampPresentationAssetImageCache.swiftUIImage(
                 at: url, tint: imageBlock?.tint, theme: style.theme, covering: pictureBox(unit: unit)
             )

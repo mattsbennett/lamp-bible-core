@@ -75,11 +75,11 @@ enum LampPresentationAssetImageCache {
         // A deck can outlive its images — a sync that has not yet carried them,
         // or a file the author moved. Remember the miss so a slide showing a
         // placeholder does not retry the disk on every redraw.
-        if missing.object(forKey: key) != nil { return nil }
+        if isMarked(missing, key) { return nil }
 
         guard let data = try? Data(contentsOf: url),
               let image = LampPlatformImage(data: data) else {
-            missing.setObject(NSNull(), forKey: key)
+            mark(missing, key)
             return nil
         }
         keep(image, in: cache, key)
@@ -139,7 +139,10 @@ enum LampPresentationAssetImageCache {
         set {
             readsLock.lock()
             holding = newValue
-            if !newValue { held = [:] }
+            if !newValue {
+                held = [:]
+                heldMarks = [:]
+            }
             readsLock.unlock()
         }
     }
@@ -154,6 +157,26 @@ enum LampPresentationAssetImageCache {
         readsLock.lock()
         defer { readsLock.unlock() }
         return holding ? held[ObjectIdentifier(cache)]?[key as String] : nil
+    }
+
+    /// Files marked in `cache` by `key`, as missing or headerless, held for
+    /// a test as pictures are.
+    nonisolated(unsafe) private static var heldMarks: [ObjectIdentifier: Set<String>] = [:]
+
+    /// Whether `cache` marks the file at `key`, or holds its mark for a test.
+    private static func isMarked(_ cache: NSCache<NSString, NSNull>, _ key: NSString) -> Bool {
+        if cache.object(forKey: key) != nil { return true }
+        readsLock.lock()
+        defer { readsLock.unlock() }
+        return holding && heldMarks[ObjectIdentifier(cache)]?.contains(key as String) == true
+    }
+
+    /// Marks the file at `key` in `cache`, and holds the mark for a test.
+    private static func mark(_ cache: NSCache<NSString, NSNull>, _ key: NSString) {
+        cache.setObject(NSNull(), forKey: key)
+        readsLock.lock()
+        if holding { heldMarks[ObjectIdentifier(cache), default: []].insert(key as String) }
+        readsLock.unlock()
     }
 
     /// Keeps `image` in `cache` by `key`, and holds it for a test.
@@ -187,13 +210,13 @@ enum LampPresentationAssetImageCache {
             return known.sizeValue
             #endif
         }
-        if headerless.object(forKey: key) != nil || missing.object(forKey: key) != nil { return nil }
+        if isMarked(headerless, key) || isMarked(missing, key) { return nil }
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
               let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
               width > 0, height > 0 else {
-            headerless.setObject(NSNull(), forKey: key)
+            mark(headerless, key)
             return nil
         }
         // Orientations 5 to 8 turn the picture on its side.
@@ -304,7 +327,12 @@ enum LampPresentationAssetImageCache {
     ) -> Bool {
         let read = revision(of: url)
         let key = read as NSString
-        guard let size = sizes.object(forKey: key) else { return isKnownUnreadable(revision: read) }
+        // With no header read, as far as the drawing can go: a picture
+        // AppKit read whole where ImageIO reads no size, as a PDF, or a
+        // file known missing (Codex, round 4).
+        guard let size = sizes.object(forKey: key) else {
+            return picture(cache, key) != nil || isKnownUnreadable(revision: read)
+        }
         #if canImport(UIKit)
         let side = box.flatMap { reducedSide(of: size.cgSizeValue, covering: $0) }
         #else
@@ -575,10 +603,10 @@ enum LampPresentationAssetImageCache {
 
     /// Whether the file at a revision is known not to be there, or not to
     /// be a picture: read as far as it can be. Drawn as missing, it reads
-    /// nothing, and one that arrives has another revision.
+    /// nothing, and one that arrives has another revision. Marked missing
+    /// by any draw, a full slide's included (Codex, round 4).
     private static func isKnownUnreadable(revision: String) -> Bool {
-        let key = revision as NSString
-        return headerless.object(forKey: key) != nil && missing.object(forKey: key) != nil
+        isMarked(missing, revision as NSString)
     }
 
     /// Whether `backdrop(at:aspectRatio:look:)` would answer from what is

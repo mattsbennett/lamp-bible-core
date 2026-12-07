@@ -88,7 +88,7 @@ final class LampSlideThumbnailPictureTests {
         let full = LampPresentationSlideCanvas(
             slide: slide, style: .init(deck: deck), compact: false, assetURL: { _ in url }
         )
-        #expect(reducedReads(of: url, drawing: full, at: CGSize(width: 1_600, height: 900)) == 0)
+        #expect(reducedReads(of: url, drawing: full, at: CGSize(width: 800, height: 450)) == 0)
     }
 
     /// The colour at the middle of `view` as drawn.
@@ -222,6 +222,22 @@ final class LampSlideThumbnailPictureTests {
         await LampSlidePictureReads.read { cancelled in LampPresentationSlideCanvas.read(pictures, cancelled: cancelled) }
         // Drawn now, as missing, with its words, not asked for again.
         #expect(canvas.picturesRead(unit: size.width / 1_600))
+    }
+
+    @Test("A list slide over a photo a full slide found missing is drawn without asking")
+    func photoMissingFromAFullSlideNeedsNoAsk() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lamp-missing-full-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("absent.jpg")
+        let slide = slide(over: "Assets/absent.jpg")
+        let deck = LampPresentationDeck(title: "Missing", slides: [slide])
+        // A full slide, opened first, reads the file whole and finds it
+        // missing; it reads no header.
+        #expect(LampPresentationAssetImageCache.image(at: url) == nil)
+        let small = LampPresentationSlideCanvas(slide: slide, style: .init(deck: deck), compact: true, assetURL: { _ in url })
+        #expect(small.picturesRead(unit: 192.0 / 1_600))
     }
 
     @Test("Slides sharing a photo, read at once, read it once between them")
