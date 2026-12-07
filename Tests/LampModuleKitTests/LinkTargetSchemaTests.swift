@@ -23,6 +23,9 @@ struct LinkTargetSchemaTests {
         Container(schema: "book_schema.json", kind: "book"),
         Container(schema: "commentary_schema.json", kind: "commentary"),
         Container(schema: "translation_schema.json", kind: LampTranslationNoteText.containingKind),
+        // A 3.1 lexicon's articles: an entry of this lexicon or another, and
+        // another module's commentary or book place (lexicon 3.1, C3).
+        Container(schema: "lexicon_schema.json", kind: "dictionary"),
     ]
 
     /// The one difference draft-07 cannot state: a schema compares no field
@@ -64,9 +67,9 @@ struct LinkTargetSchemaTests {
             ("book", [nil, 43, 67, 0]),
             ("section", [nil, "s", ""]),
             ("anchor", [nil, "b", ""]),
-            // A dictionary's entry, which no container here may name yet
-            // (`Documentation/LexiconArticlesPlan.md`, C7): refused beside
-            // any route, as the reader refuses it.
+            // A dictionary's entry, which only a lexicon's articles name
+            // until a book or commentary may (`Documentation/LexiconArticlesPlan.md`,
+            // C7): refused beside any other route, as the reader refuses it.
             ("entry", [nil, "e", ""]),
         ]
         var targets: [[String: Any]] = [[:]]
@@ -97,7 +100,10 @@ struct LinkTargetSchemaTests {
             }
         }
         // Each route opened somewhere, or the matrix says nothing of it.
-        #expect(routes == ["passage", "front matter", "book section"], "\(routes)")
+        let expected: Set<String> = container.kind == "dictionary"
+            ? ["passage", "front matter", "book section", "dictionary entry"]
+            : ["passage", "front matter", "book section"]
+        #expect(routes == expected, "\(routes)")
         #expect(mismatches.isEmpty, "\(mismatches.count) of \(targets.count):\n\(mismatches.prefix(20).joined(separator: "\n"))")
     }
 
@@ -147,7 +153,7 @@ struct LinkTargetSchemaTests {
             ["kind": "commentary", "module": "M", "sv": 43_003_016, "ev": 43_003_017, "suffix": "a", "unit": "u", "anchor": "b"],
             ["kind": "commentary", "module": "M", "book": 43, "section": "s", "anchor": "b"],
             ["kind": "book", "module": "B", "section": "s", "anchor": "b"],
-        ]
+        ] + (container.kind == "dictionary" ? [["kind": "dictionary", "module": "D", "entry": "e", "anchor": "b"]] : [])
         let kinds: [Any] = ["x", 7, 7.5, true, NSNull(), [1], ["a": 1]]
         var mismatches: [String] = []
         for route in routes {
@@ -164,9 +170,9 @@ struct LinkTargetSchemaTests {
                     if admitted != opened { mismatches.append("\(String(decoding: data, as: UTF8.self)): schema \(admitted), reader \(opened)") }
                 }
             }
-            // An entry beside each route, of every kind of value: refused by
-            // both, as no container here names a dictionary's entry.
-            for value in kinds + ["e"] {
+            // An entry beside each other route, of every kind of value:
+            // refused by both, as no place but an entry is named by one.
+            for value in kinds + ["e"] where route["entry"] == nil {
                 var target = route
                 target["entry"] = value
                 let admitted = try evaluator.validates(target, against: linkTarget)

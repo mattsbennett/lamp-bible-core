@@ -403,7 +403,7 @@ Text fields can be plain strings or `annotatedText` objects with inline annotati
 
 ### Version 3.0
 
-A 3.0 lexicon (`meta.schemaVersion: "3.0"`) carries its senses as its source prints them: numbered points, lettered points under them, and so on. It is read whole: `lamp-module inspect` and `build` hold it to `lexicon_schema.json` itself and tell each place it fails at its JSON pointer, and a field the schema does not name is refused where it is written. Only a lexicon that keeps to the schema is built, and its builder then checks what the schema cannot say (below). Any other version 3 or above is refused, so what a later version adds is never lost. `lexicon_example.json` shows each form.
+A 3.0 lexicon (`meta.schemaVersion: "3.0"`) carries its senses as its source prints them: numbered points, lettered points under them, and so on. It is read whole: `lamp-module inspect` and `build` hold it to `lexicon_schema.json` itself and tell each place it fails at its JSON pointer, and a field the schema does not name is refused where it is written. Only a lexicon that keeps to the schema is built, and its builder then checks what the schema cannot say (below). Any version 3 or above but 3.0 and 3.1 is refused, so what a later version adds is never lost. `lexicon_example.json` shows each form.
 
 **What it adds:**
 - `senses` on a sense: the senses printed under it, in print order, at most eight levels deep.
@@ -421,6 +421,23 @@ A 3.0 lexicon (`meta.schemaVersion: "3.0"`) carries its senses as its source pri
 **Before 3.0.** A 2.x lexicon's nested senses and labels are read the same way, but not checked: `lamp-module inspect` warns once, where the first is written, that they are 3.0's.
 
 **How it is read.** Core reads each sense with the senses under it, each holding only its own level's text, links and styles, to the same eight levels. Search finds an entry by words at any level, a quoted phrase within one text and not across two. The compiled file is unchanged: the outline lives in `senses_json`.
+
+### Version 3.1
+
+A 3.1 lexicon (`meta.schemaVersion: "3.1"`) is a 3.0 one whose entries may also hold an **article**: a headword's body as blocks, as a Bible dictionary prints it, with headings, paragraphs, lists, tables, figures and links. It is read whole, as 3.0 is. `lexicon_article_example.json` shows an article dictionary (`keyType: "headword"`).
+
+**What it adds, on an entry:**
+- `blocks`: the article, as the book schema's blocks, in print order (at least one), each object closed. Its annotations count code points, as a book's do.
+- `division`: the printed division the article is listed under, such as a letter's page; only with `blocks`.
+- An entry holds `senses`, `blocks`, or both. An article needs a headword: `lemma`, not empty. A word entry keeps its senses for a summary and a popover, its article beside them.
+
+**Links.** A link in an article may name an entry by its key, `{ "kind": "dictionary", "entry": "temple", "anchor": "temple-courts" }`, in this lexicon (kind may then be left out) or, with `module`, another. Its `anchor` is a block id in that entry's article. A commentary's passage or front matter and a book's section are another module's places, named with `kind` and `module`.
+
+**What the schema cannot say, and the builder checks.** An article is read as a commentary's front matter is: every block and field one the block model reads, each block id once in its entry. It cites no note, as an article has nowhere to keep one, and names no picture or recording yet, as a lexicon carries no media until a later step. A link to an entry of this lexicon that names no key it holds (keys matched without ASCII case, as a lookup matches them), or an anchor that is no block id of that entry's article (matched by its bytes), is warned of as a link that opens nothing.
+
+**Before 3.1.** A 2.x lexicon's `blocks` and `division` are kept with the entry's other fields, as any field 2.x does not name is, and `lamp-module inspect` warns once that articles are 3.1's. A 3.0 lexicon refuses them, as it refuses any field it does not name.
+
+**How it is stored.** Each article is a row of its own in `dictionary_articles` (key, title, division, print order, its blocks as written and its words for search), with its own search index, `dictionary_articles_fts`. Its entry's row keeps its headword and senses, if any; its `search_text` leaves out the article's words, so a Strong's lookup or a search of senses never scans an article. An older reader shows the headword with no body.
 
 ---
 

@@ -330,5 +330,8 @@ wrote it) come out of the core portability plan of 2026-12-03
 of the word gloss and sub-meaning plan of 2026-12-05
 (`../WordGlossAndSubMeaningPlan.md`).
 
+0158 (a lexicon's article lives in a table beside its entry) is item C3 of the
+lexicon 3.1 plan of 2026-12-06 (`../LexiconArticlesPlan.md`).
+
 0159 (off Apple, a file's attributes are unknown and no filesystem's
 identity is trusted) is item 4 of the core portability plan.

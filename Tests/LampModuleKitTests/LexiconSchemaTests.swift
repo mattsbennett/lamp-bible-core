@@ -87,7 +87,7 @@ struct LexiconSchemaTests {
         #expect(try Self.inspect(old).canCompile)
     }
 
-    @Test(arguments: ["3.1", "3", "4.0", "10.2"])
+    @Test(arguments: ["3.2", "3", "4.0", "10.2"])
     func aLaterVersionIsRefused(_ version: String) throws {
         let inspection = try Self.inspect(Self.lexicon(version: version, senses: [["id": "1", "gloss": "g"]]))
         #expect(Self.errors(inspection) == ["/meta/schemaVersion"])

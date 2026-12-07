@@ -880,8 +880,8 @@ struct CommentaryUnitBuilder {
     }
 
     /// Whether blocks cite a note anywhere: a footnote span in some text's
-    /// annotations, or a marker.
-    private static func citesNotes(_ value: Any) -> Bool {
+    /// annotations, or a marker. A lexicon's articles are held to it too.
+    static func citesNotes(_ value: Any) -> Bool {
         if let list = value as? [Any] { return list.contains(where: citesNotes) }
         guard let object = value as? [String: Any] else { return false }
         if let markers = object["footnote_refs"] as? [Any], !markers.isEmpty { return true }

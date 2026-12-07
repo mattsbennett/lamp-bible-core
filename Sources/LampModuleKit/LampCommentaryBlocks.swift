@@ -84,8 +84,11 @@ enum LampCommentaryBlocks {
     /// `olderReaders`: whether an older reader reads the blocks' copy, as a
     /// unit's; front matter's blocks are read by the newer reader alone, so
     /// are not held to the older one's rule (B1). Found by Codex.
+    /// `containingKind`: the kind of module the blocks are in, which a
+    /// link's omitted kind names: a lexicon's articles are a dictionary's.
     static func body(
-        _ value: Any, path: String, blockIDs: inout Set<String>, issues: inout [ModuleValidationIssue], olderReaders: Bool = true
+        _ value: Any, path: String, blockIDs: inout Set<String>, issues: inout [ModuleValidationIssue], olderReaders: Bool = true,
+        containingKind: String = "commentary"
     ) -> Body? {
         guard let rawBlocks = value as? [Any] else {
             issues.append(.init(severity: .error, path: path, message: "Expected an array of blocks."))
@@ -178,7 +181,7 @@ enum LampCommentaryBlocks {
                     }
                 }
             }
-            ModuleJSONInspector.warnAboutDeadLinks(object, path: blockPath, containingKind: "commentary", issues: &issues)
+            ModuleJSONInspector.warnAboutDeadLinks(object, path: blockPath, containingKind: containingKind, issues: &issues)
             ModuleJSONInspector.warnAboutTableLayout(object, path: blockPath, issues: &issues)
             for (childIndex, child) in ((object["children"] as? [Any]) ?? []).enumerated() where block.type == "figure" {
                 ModuleJSONInspector.warnAboutTableLayout(

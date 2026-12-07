@@ -1,0 +1,192 @@
+{
+  "meta": {
+    "schemaVersion": "3.1",
+    "id": "example-articles",
+    "type": "dictionary",
+    "name": "Example Bible Dictionary",
+    "description": "An example of a lexicon of articles: each entry a headword's body as blocks, listed under its printed division.",
+    "keyType": "headword",
+    "language": "english"
+  },
+  "entries": [
+    {
+      "key": "sanctuary",
+      "lemma": "Sanctuary",
+      "division": "S",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "content": {
+            "text": "See Temple.",
+            "annotations": [
+              {
+                "type": "link",
+                "start": 4,
+                "end": 10,
+                "data": {
+                  "target": {
+                    "kind": "dictionary",
+                    "entry": "temple"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "key": "synagogue",
+      "lemma": "Synagogue",
+      "division": "S",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "content": {
+            "text": "A place where a community gathered to read and teach the Scriptures (Luke 4:16).",
+            "annotations": [
+              {
+                "type": "scripture",
+                "start": 69,
+                "end": 78,
+                "data": {
+                  "sv": 42004016
+                }
+              }
+            ]
+          }
+        },
+        {
+          "type": "heading",
+          "level": 1,
+          "id": "synagogue-1",
+          "content": {
+            "text": "Reading and Teaching"
+          }
+        },
+        {
+          "type": "list",
+          "listType": "numbered",
+          "items": [
+            {
+              "label": "1.1.",
+              "content": {
+                "text": "The reading of the Law."
+              }
+            },
+            {
+              "label": "1.2.",
+              "content": {
+                "text": "The reading of the Prophets, as at Nazareth."
+              }
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": {
+            "text": "Compare the worship of the Temple, and its courts.",
+            "annotations": [
+              {
+                "type": "link",
+                "start": 27,
+                "end": 33,
+                "data": {
+                  "target": {
+                    "kind": "dictionary",
+                    "entry": "temple"
+                  }
+                }
+              },
+              {
+                "type": "link",
+                "start": 39,
+                "end": 49,
+                "data": {
+                  "target": {
+                    "kind": "dictionary",
+                    "entry": "temple",
+                    "anchor": "temple-courts"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "type": "paragraph",
+          "role": "bibliography",
+          "content": {
+            "text": "Bibliography. A. Writer, Synagogues of the 1st Century (2nd ed.).",
+            "annotations": [
+              {
+                "type": "emphasis",
+                "start": 25,
+                "end": 54
+              },
+              {
+                "type": "superscript",
+                "start": 44,
+                "end": 46
+              }
+            ]
+          }
+        },
+        {
+          "type": "paragraph",
+          "role": "byline",
+          "content": {
+            "text": "A. Writer"
+          }
+        }
+      ]
+    },
+    {
+      "key": "temple",
+      "lemma": "Temple",
+      "division": "T",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "content": {
+            "text": "The house of worship at Jerusalem (1 Kings 6:1).",
+            "annotations": [
+              {
+                "type": "scripture",
+                "start": 35,
+                "end": 46,
+                "data": {
+                  "sv": 11006001
+                }
+              }
+            ]
+          }
+        },
+        {
+          "type": "heading",
+          "level": 1,
+          "id": "temple-courts",
+          "content": {
+            "text": "The Courts"
+          }
+        },
+        {
+          "type": "paragraph",
+          "content": {
+            "text": "Its courts were open to the people (Ps 84:2).",
+            "annotations": [
+              {
+                "type": "scripture",
+                "start": 36,
+                "end": 43,
+                "data": {
+                  "sv": 19084002
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -61,15 +61,18 @@ public struct ModuleJSONInspector: Sendable {
         return (try? evaluator.audit(schema)) == nil ? nil : evaluator
     }()
 
-    /// The lexicon version read whole, against its closed schema. Any other
-    /// version 3 or above is refused, so what it adds is never lost;
-    /// anything below is read as it always was.
+    /// The lexicon versions read whole, against their closed schema: 3.0's
+    /// nested senses, and 3.1's articles beside them. Any other version 3
+    /// or above is refused, so what it adds is never lost; anything below
+    /// is read as it always was.
     static let lexiconVersion3 = "3.0"
+    static let lexiconVersionArticles = "3.1"
+    static let lexiconVersions: Set<String> = [lexiconVersion3, lexiconVersionArticles]
 
     /// Whether a lexicon's version is one past what this build reads: a
-    /// major version of 3 or more, other than 3.0.
+    /// major version of 3 or more, other than 3.0 and 3.1.
     static func isLexiconVersionPastThisBuild(_ version: String) -> Bool {
-        guard version != lexiconVersion3 else { return false }
+        guard !lexiconVersions.contains(version) else { return false }
         // Compared as digits, so a major past an Int is past this build
         // too, not read as 2.x; and past any space or newline around it, so
         // "\n3.1" or "\n3.0" is not read as 2.x either. Found by Codex.
@@ -156,7 +159,7 @@ public struct ModuleJSONInspector: Sendable {
                 issues.append(.init(
                     severity: .error,
                     path: "/meta/schemaVersion",
-                    message: "Lexicon version \(version) is not one this build reads (2.1 and earlier, and 3.0); building it would lose what it adds."
+                    message: "Lexicon version \(version) is not one this build reads (2.1 and earlier, 3.0 and 3.1); building it would lose what it adds."
                 ))
             }
         case .commentary:
@@ -1366,13 +1369,13 @@ public struct ModuleJSONInspector: Sendable {
         ))
     }
 
-    /// A lexicon: a 3.0 one held to its closed schema first and then to what
-    /// a schema cannot say, its key faults errors; one before 3.0 read as it
-    /// always was, its key faults warnings, and told that a nested sense it
-    /// carries is 3.0's.
+    /// A lexicon: a 3.0 or 3.1 one held to its closed schema first and then
+    /// to what a schema cannot say, its key faults errors; one before 3.0
+    /// read as it always was, its key faults warnings, and told that a
+    /// nested sense or an article it carries is a later version's.
     private func validateLexicon(root: [String: Any], issues: inout [ModuleValidationIssue]) {
         let version = object(root["meta"]).flatMap { string($0["schemaVersion"]) }
-        guard version == Self.lexiconVersion3 else {
+        guard let version, Self.lexiconVersions.contains(version) else {
             if let version, Self.isLexiconVersionPastThisBuild(version) { return }
             validateDictionaryKeys(root: root, faultSeverity: .warning, issues: &issues)
             warnOfAnOutlineBefore3(root: root, issues: &issues)
@@ -1390,11 +1393,108 @@ public struct ModuleJSONInspector: Sendable {
         }
         validateDictionaryKeys(root: root, faultSeverity: .error, issues: &issues)
         validateLexiconOutline(root: root, issues: &issues)
+        if version == Self.lexiconVersionArticles {
+            validateLexiconArticles(root: root, issues: &issues)
+        }
+    }
+
+    /// What a 3.1 lexicon's schema cannot say of its articles: each read
+    /// whole by the block model, as a commentary's front matter is
+    /// (`LampCommentaryBlocks.body`, which also warns of a link that opens
+    /// nothing), its block ids unique in the entry; no note cited, as an
+    /// article has nowhere to keep one, nor media, which a lexicon carries
+    /// from C6 (`Documentation/LexiconArticlesPlan.md`); and a link to an
+    /// entry of this lexicon naming one it holds, and a block id of that
+    /// entry's article as its anchor, else warned of as a dead link.
+    private func validateLexiconArticles(root: [String: Any], issues: inout [ModuleValidationIssue]) {
+        let entries = (array(root["entries"]) ?? []).map(object)
+        // As a lookup matches a key, folding ASCII case, and an anchor as
+        // the walk finds a block, by its bytes.
+        var anchorsByKey: [[UInt8]: Set<LampExactID>] = [:]
+        for entry in entries {
+            guard let entry, let key = string(entry["key"]) else { continue }
+            let blocks = LampPortableBookJSON.decodeArray(entry["blocks"].flatMap { try? JSONSupport.jsonString($0) } ?? "[]", as: LampBookContentBlock.self).items
+            anchorsByKey[Self.foldedKey(key), default: []].formUnion(LampBlockAnchor.ids(in: blocks).map { LampExactID($0.0) })
+        }
+        for (index, entry) in entries.enumerated() {
+            guard let entry, let blocks = entry["blocks"], !(blocks is NSNull) else { continue }
+            let path = "/entries/\(index)/blocks"
+            if CommentaryUnitBuilder.citesNotes(blocks) {
+                issues.append(.init(severity: .error, path: path, message: "An article carries no notes, so a note cited here would open nothing."))
+            }
+            // Wherever it is written, read from the JSON itself: found by the
+            // walk a reader draws, a media annotation in a cell the table's
+            // layout does not place passed, and was stored. Found by Codex.
+            if let named = Self.firstMedia(in: blocks, at: path) {
+                issues.append(.init(severity: .error, path: named, message: "A lexicon carries no media yet, so this picture or recording would show nothing."))
+            }
+            var blockIDs = Set<String>()
+            _ = LampCommentaryBlocks.body(blocks, path: path, blockIDs: &blockIDs, issues: &issues, olderReaders: false, containingKind: "dictionary")
+            for (linkPath, target) in Self.dictionaryTargets(in: blocks, at: path, moduleID: string(object(root["meta"])?["id"])) {
+                guard let anchors = anchorsByKey[Self.foldedKey(target.entry)] else {
+                    issues.append(.init(severity: .warning, path: linkPath, message: "No entry of this lexicon is keyed \u{2018}\(target.entry)\u{2019}, so this link opens nothing here."))
+                    continue
+                }
+                if let anchor = target.anchor, !anchors.contains(LampExactID(anchor)) {
+                    issues.append(.init(severity: .warning, path: linkPath, message: "Entry \u{2018}\(target.entry)\u{2019} has no block with the id \u{2018}\(anchor)\u{2019}, so this link opens the entry at its top."))
+                }
+            }
+        }
+    }
+
+    /// The path of the first image or audio block, or media annotation, in
+    /// `value`: in an article, the only objects whose `type` is one of these.
+    private static func firstMedia(in value: Any, at path: String) -> String? {
+        if let list = value as? [Any] {
+            for (index, item) in list.enumerated() {
+                if let found = firstMedia(in: item, at: "\(path)/\(index)") { return found }
+            }
+            return nil
+        }
+        guard let object = value as? [String: Any] else { return nil }
+        if ["image", "audio", "media"].contains(object["type"] as? String ?? "") { return path }
+        for key in object.keys.sorted() {
+            if let found = firstMedia(in: object[key]!, at: "\(path)/\(key)") { return found }
+        }
+        return nil
+    }
+
+    /// Each link in `blocks` to an entry of this lexicon, by the path of its
+    /// annotation's target: one a reader follows (`destination(in:)`), on a
+    /// link's words or a passage's, naming no module or this one, by its
+    /// bytes. Named only as another, it passed unchecked. Found by Codex.
+    private static func dictionaryTargets(in value: Any, at path: String, moduleID: String?) -> [(String, (entry: String, anchor: String?))] {
+        if let list = value as? [Any] {
+            return list.enumerated().flatMap { dictionaryTargets(in: $1, at: "\(path)/\($0)", moduleID: moduleID) }
+        }
+        guard let object = value as? [String: Any] else { return [] }
+        var found: [(String, (entry: String, anchor: String?))] = []
+        if let raw = object["target"], let data = try? JSONSerialization.data(withJSONObject: raw),
+           let target = try? JSONDecoder().decode(LampLinkTarget.self, from: data),
+           target.module.map({ module in moduleID.map { LampExactID.same(module, $0) } ?? false }) ?? true,
+           case .dictionaryEntry(let entry, let anchor) = target.destination(in: "dictionary") {
+            found.append(("\(path)/target", (entry, anchor)))
+        }
+        for (key, item) in object.sorted(by: { $0.key < $1.key }) where key != "target" {
+            found += dictionaryTargets(in: item, at: "\(path)/\(key)", moduleID: moduleID)
+        }
+        return found
     }
 
     /// A 2.x lexicon's nested senses and labels are read, but checked only
-    /// in 3.0, so its author is told once, where the first is written.
+    /// in 3.0, so its author is told once, where the first is written; and
+    /// an article given in one is kept only as the entry's other fields
+    /// are, so told once too, as 3.1's.
     private func warnOfAnOutlineBefore3(root: [String: Any], issues: inout [ModuleValidationIssue]) {
+        for (index, value) in (array(root["entries"]) ?? []).enumerated() {
+            guard let field = ["blocks", "division"].first(where: { object(value)?[$0] != nil }) else { continue }
+            issues.append(.init(
+                severity: .warning,
+                path: "/entries/\(index)/\(field)",
+                message: "Articles are lexicon 3.1's: this file's are kept with the entry's other fields, and read only when it declares schemaVersion 3.1."
+            ))
+            break
+        }
         for (index, value) in (array(root["entries"]) ?? []).enumerated() {
             for (senseIndex, sense) in (object(value).flatMap { array($0["senses"]) } ?? []).enumerated() {
                 guard let sense = object(sense), let field = ["senses", "label"].first(where: { sense[$0] != nil }) else { continue }

@@ -2,7 +2,7 @@
 
 Status: **planned and approved** (owner, 2026-12-06). Planned by Fable; its
 load-bearing claims were checked against the code before this was written.
-C1 and C2 are done; C3 is next.
+C1 to C3 are done; C4 is next, and P2 before any 3.1 file syncs.
 
 A lexicon gains article entries: a headword entry whose body is a run of
 blocks (headings, paragraphs, lists, tables, figures, cross-references, a
@@ -94,9 +94,13 @@ Core first; each lands green.
 - **C2. Done.** A block text may hold `superscript` (`bookSuperscript` when
   resolved; a plain type too, as every block type is), and a list item a
   printed `label`, which neither app draws yet (M2, P3).
-- **C3.** The 3.1 format: schema branch, gate, compiler, compiled-schema
-  entries, example file, `Schemas/README.md`; `LexiconSchemaTests` refuses
-  3.2 where it refused 3.1; the decision record and GLOSSARY.
+- **C3. Done** (record 0158). A 3.1 entry holds `senses`, `blocks` (the
+  book's, closed, as `article*` definitions) or both, an article a `lemma` and
+  optionally a `division`; its link target adds `{kind: "dictionary", entry}`.
+  Every compiled dictionary has `dictionary_articles` and its FTS, empty before
+  3.1. The inspector refuses notes and media in an article (C6 lifts the media
+  refusal and adds a `media` list to 3.1) and warns of links to a missing
+  entry or anchor; entry keys match without case, anchors by bytes.
 - **C4.** Reader: an article by (module, key) with its media; a browse list
   by division and print order without bodies; links to entry and anchor.
 - **C5.** Search: article hits in dictionary and unified search.

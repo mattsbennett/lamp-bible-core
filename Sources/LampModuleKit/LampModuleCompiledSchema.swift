@@ -176,6 +176,18 @@ public enum LampModuleCompiledSchema {
                     "transliteration", "pronunciation", "senses_json", "metadata_json",
                 ]
             ),
+            // A 3.1 lexicon's articles, one row an entry's, with its own
+            // search index (`dictionary_articles_fts`, over `title` and
+            // `search_text`). Created empty in every dictionary built since
+            // 3.1; absent from one built before.
+            LampModuleTableShape(
+                table: "dictionary_articles",
+                columns: [
+                    "id", "module_id", "key", "title", "division", "order_index", "blocks_json", "search_text",
+                ],
+                mayBeNull: ["division"],
+                tableMayBeAbsent: true
+            ),
         ]
 
         case .translation: [
