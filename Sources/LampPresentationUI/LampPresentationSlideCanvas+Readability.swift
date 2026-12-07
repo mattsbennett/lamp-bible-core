@@ -115,7 +115,7 @@ extension LampPresentationSlideCanvas {
                                 in: laidOut.size,
                                 unit: unit,
                                 softening: backdrop?.still.flatMap { url in
-                                    backgroundStreams || !backdropLook.softened ? nil : backdropPicture(at: url).map { ($0, url) }
+                                    backgroundStreams || !backdropLook.softened ? nil : backdropPicture(at: url, unit: unit).map { ($0, url) }
                                 }
                             )
                             // Probing, the words and the credit are hidden

@@ -33,13 +33,86 @@ enum LampMapShapes {
 
     /// Shaded relief over `LampMapFrame.whole`, light where the land is flat
     /// and darker on slopes facing away from the light.
+    ///
+    /// Decoded once, into memory of its own: read as the file, the relief's
+    /// twelve million pixels were decoded again each time a map was drawn,
+    /// on the main thread, and a slide list with a map in it scrolled at a
+    /// few frames a second.
     static let relief: CGImage? = {
         guard let url = LampResourceBundle.named("LampPresentationUI")?
                 .url(forResource: "relief", withExtension: "jpg", subdirectory: "Maps"),
-              let source = CGImageSourceCreateWithURL(url as CFURL, nil)
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let read = CGImageSourceCreateImageAtIndex(source, 0, nil)
         else { return nil }
-        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+        return decoded(read) ?? read
     }()
+
+    /// The relief laid over `reliefRect`, as much of it as shows on a map
+    /// `bounds` large, at the pixels it is drawn over at `scale`; and where
+    /// to draw it. Made once for each map's place and size: drawn whole, the
+    /// relief was scaled from its six thousand pixels across again each
+    /// time the map was drawn, as every slide list's scroll draws it.
+    static func relief(over reliefRect: CGRect, in bounds: CGSize, scale: CGFloat) -> (image: CGImage, rect: CGRect)? {
+        guard let relief, reliefRect.width > 0, reliefRect.height > 0, scale > 0 else { return nil }
+        let shown = reliefRect.intersection(CGRect(origin: .zero, size: bounds))
+        guard !shown.isNull, shown.width >= 1, shown.height >= 1 else { return nil }
+        let width = Int((shown.width * scale).rounded(.up)), height = Int((shown.height * scale).rounded(.up))
+        guard width <= 8_192, height <= 8_192 else { return (relief, reliefRect) }
+        let key = "\(reliefRect.debugDescription)|\(bounds.width)x\(bounds.height)@\(scale)" as NSString
+        if let made = shownReliefs.object(forKey: key) { return (made.image, shown) }
+        // The relief's pixels under `shown`, a little wider so the edges
+        // are scaled as the whole would be.
+        let across = CGFloat(relief.width) / reliefRect.width, down = CGFloat(relief.height) / reliefRect.height
+        let under = CGRect(
+            x: (shown.minX - reliefRect.minX) * across, y: (shown.minY - reliefRect.minY) * down,
+            width: shown.width * across, height: shown.height * down
+        )
+        let cut = under.insetBy(dx: -2, dy: -2).integral
+            .intersection(CGRect(x: 0, y: 0, width: relief.width, height: relief.height))
+        guard let space = CGColorSpace(name: CGColorSpace.genericGrayGamma2_2),
+              let piece = relief.cropping(to: cut),
+              let context = CGContext(
+                  data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                  space: space, bitmapInfo: CGImageAlphaInfo.none.rawValue
+              )
+        else { return (relief, reliefRect) }
+        context.interpolationQuality = .high
+        // `piece` laid so `under` fills the bitmap; a bitmap's rows run up
+        // from its foot, a picture's down from its head.
+        let x = CGFloat(width) / under.width, y = CGFloat(height) / under.height
+        context.draw(piece, in: CGRect(
+            x: (cut.minX - under.minX) * x,
+            y: CGFloat(height) - (cut.maxY - under.minY) * y,
+            width: cut.width * x, height: cut.height * y
+        ))
+        guard let image = context.makeImage() else { return (relief, reliefRect) }
+        shownReliefs.setObject(ShownRelief(image), forKey: key, cost: image.bytesPerRow * image.height)
+        return (image, shown)
+    }
+
+    private final class ShownRelief {
+        let image: CGImage
+        init(_ image: CGImage) { self.image = image }
+    }
+
+    private static let shownReliefs: NSCache<NSString, ShownRelief> = {
+        let cache = NSCache<NSString, ShownRelief>()
+        cache.countLimit = 32
+        cache.totalCostLimit = 32 << 20
+        return cache
+    }()
+
+    /// `image`, a grey picture, drawn into a grey bitmap.
+    static func decoded(_ image: CGImage) -> CGImage? {
+        guard let space = CGColorSpace(name: CGColorSpace.genericGrayGamma2_2),
+              let context = CGContext(
+                  data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                  space: space, bitmapInfo: CGImageAlphaInfo.none.rawValue
+              )
+        else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return context.makeImage()
+    }
 
     /// Reads the build script's encoding: a count of parts, then for each a
     /// count of points and each point as the change from the last, in
@@ -247,9 +320,10 @@ struct LampSlideMap: View {
         let ground = self.ground
         let line = max(1, size * 0.045)
         return Canvas { context, _ in
+            let scale = context.environment.displayScale
             context.fill(Path(CGRect(origin: .zero, size: bounds)), with: .color(ground))
             context.fill(land, with: .color(ink.opacity(dark ? 0.1 : 0.07)))
-            if let relief = LampMapShapes.relief, reliefStrength > 0 {
+            if reliefStrength > 0, let relief = LampMapShapes.relief(over: reliefRect, in: bounds, scale: scale) {
                 // Slopes shaded on the land alone: darkened on a light
                 // ground, lightened on a dark one, where darkening a dark
                 // land shows nothing.
@@ -263,7 +337,7 @@ struct LampSlideMap: View {
                     shaded.blendMode = .multiply
                     shaded.opacity = 0.55 * reliefStrength
                 }
-                shaded.draw(Image(decorative: relief, scale: 1).interpolation(.high), in: reliefRect)
+                shaded.draw(Image(decorative: relief.image, scale: 1).interpolation(.high), in: relief.rect)
             }
             context.fill(lakes, with: .color(ground))
             context.stroke(rivers, with: .color(ground), lineWidth: line)

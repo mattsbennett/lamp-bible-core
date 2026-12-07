@@ -1,5 +1,6 @@
 #if canImport(SwiftUI)
 import Foundation
+import ImageIO
 import LampCore
 import SwiftUI
 
@@ -85,19 +86,121 @@ enum LampPresentationAssetImageCache {
         return image
     }
 
-    /// The picture at `url` in `tint` for `theme`, made once and kept.
+    /// Pictures read no larger than a small slide needs, decoded as they
+    /// are read and kept by the bytes they take.
+    ///
+    /// A slide list drew each thumbnail from the whole picture, decoded on
+    /// the main thread as it first drew: a photo of 1600 by 2400 pixels,
+    /// to draw it about 180 points wide.
+    private static let reduced: NSCache<NSString, LampPlatformImage> = {
+        let cache = NSCache<NSString, LampPlatformImage>()
+        cache.totalCostLimit = 96 * 1_024 * 1_024
+        return cache
+    }()
+
+    /// Pictures' sizes as drawn, read from their headers.
+    private static let sizes: NSCache<NSString, NSValue> = {
+        let cache = NSCache<NSString, NSValue>()
+        cache.countLimit = 1_024
+        return cache
+    }()
+
+    /// How many reduced pictures have been read from their files, for
+    /// tests: counted under a lock, as a list's slides read them off the
+    /// main thread.
+    static var reducedReads: Int {
+        readsLock.lock()
+        defer { readsLock.unlock() }
+        return readsCounted
+    }
+
+    private static let readsLock = NSLock()
+    nonisolated(unsafe) private static var readsCounted = 0
+
+    /// The picture's size as drawn, its orientation applied, from the file's
+    /// header alone: no pixels are read.
+    private static func pictureSize(at url: URL, revision: String) -> CGSize? {
+        let key = revision as NSString
+        if let known = sizes.object(forKey: key) {
+            #if canImport(UIKit)
+            return known.cgSizeValue
+            #else
+            return known.sizeValue
+            #endif
+        }
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
+              let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
+              width > 0, height > 0 else { return nil }
+        // Orientations 5 to 8 turn the picture on its side.
+        let orientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+        let size = orientation >= 5 && orientation <= 8 ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
+        #if canImport(UIKit)
+        sizes.setObject(NSValue(cgSize: size), forKey: key)
+        #else
+        sizes.setObject(NSValue(size: size), forKey: key)
+        #endif
+        return size
+    }
+
+    /// The longest side, in pixels, a picture of `size` needs to cover
+    /// `box` pixels: nil where that is the whole picture. Rounded up to a
+    /// step of 256, so a slide resized by a point or two reads it once.
+    static func reducedSide(of size: CGSize, covering box: CGSize) -> Int? {
+        guard size.width > 0, size.height > 0, box.width > 0, box.height > 0 else { return nil }
+        let scale = max(box.width / size.width, box.height / size.height)
+        let side = max(size.width, size.height) * scale
+        let stepped = Int((side / 256).rounded(.up)) * 256
+        return Double(stepped) < Double(max(size.width, size.height)) ? stepped : nil
+    }
+
+    /// The picture at `url` as it stood at `revision`, read no larger than
+    /// covering `box` pixels needs, or whole where it needs the whole.
+    private static func image(at url: URL, revision: String, covering box: CGSize?) -> LampPlatformImage? {
+        guard let box, let size = pictureSize(at: url, revision: revision),
+              let side = reducedSide(of: size, covering: box) else {
+            return image(at: url, revision: revision)
+        }
+        let key = "\(revision)~\(side)" as NSString
+        if let cached = reduced.object(forKey: key) { return cached }
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let read = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceShouldCacheImmediately: true,
+                  kCGImageSourceThumbnailMaxPixelSize: side,
+              ] as CFDictionary) else {
+            return image(at: url, revision: revision)
+        }
+        #if canImport(UIKit)
+        let image = UIImage(cgImage: read)
+        #else
+        let image = NSImage(cgImage: read, size: CGSize(width: read.width, height: read.height))
+        #endif
+        reduced.setObject(image, forKey: key, cost: read.bytesPerRow * read.height)
+        readsLock.lock()
+        readsCounted += 1
+        readsLock.unlock()
+        return image
+    }
+
+    /// The picture at `url` in `tint` for `theme`, made once and kept: no
+    /// larger than covering `box` pixels needs, where a box is given.
     static func image(
         at url: URL,
         tint: LampPresentationImageTint?,
-        theme: LampPresentationTheme
+        theme: LampPresentationTheme,
+        covering box: CGSize? = nil
     ) -> LampPlatformImage? {
         // One revision for the picture and its tinted copy: read twice, a
         // file replaced between the reads would keep the old picture's tint
         // under the new file's revision (Codex, round 1 on 74bf387).
         let read = revision(of: url)
-        guard let base = image(at: url, revision: read) else { return nil }
+        guard let base = image(at: url, revision: read, covering: box) else { return nil }
         guard let tint, tint != .none else { return base }
-        let key = "\(read)#\(LampPresentationTint.key(tint, theme: theme))" as NSString
+        let side = box.flatMap { box in pictureSize(at: url, revision: read).flatMap { reducedSide(of: $0, covering: box) } }
+        let key = "\(read)#\(LampPresentationTint.key(tint, theme: theme))\(side.map { "~\($0)" } ?? "")" as NSString
         if let cached = cache.object(forKey: key) { return cached }
         #if canImport(UIKit)
         guard let cgImage = base.cgImage,
@@ -113,9 +216,45 @@ enum LampPresentationAssetImageCache {
         return image
     }
 
-    /// The picture's shape, width over height, as drawn.
+    /// Whether the picture at `url` can be drawn: its header read, where
+    /// it can be, else the file itself. Asked as a slide is drawn, so a
+    /// deck of more pictures than `cache` holds doesn't read each file
+    /// again whenever it is asked.
+    static func isReadable(at url: URL) -> Bool {
+        let read = revision(of: url)
+        return pictureSize(at: url, revision: read) != nil || image(at: url, revision: read) != nil
+    }
+
+    /// Whether `image(at:tint:theme:covering:)` would answer from what is
+    /// already read, its header included: nothing is read to answer, so a
+    /// slide may ask it on the main thread before it draws.
+    static func isRead(
+        at url: URL,
+        tint: LampPresentationImageTint?,
+        theme: LampPresentationTheme,
+        covering box: CGSize?
+    ) -> Bool {
+        let read = revision(of: url)
+        let key = read as NSString
+        guard let size = sizes.object(forKey: key) else { return false }
+        #if canImport(UIKit)
+        let side = box.flatMap { reducedSide(of: size.cgSizeValue, covering: $0) }
+        #else
+        let side = box.flatMap { reducedSide(of: size.sizeValue, covering: $0) }
+        #endif
+        if let tint, tint != .none {
+            let tinted = "\(read)#\(LampPresentationTint.key(tint, theme: theme))\(side.map { "~\($0)" } ?? "")" as NSString
+            return cache.object(forKey: tinted) != nil
+        }
+        guard let side else { return cache.object(forKey: key) != nil }
+        return reduced.object(forKey: "\(read)~\(side)" as NSString) != nil
+    }
+
+    /// The picture's size as drawn, from its header where that can be read,
+    /// so asking a picture's shape doesn't hold the picture.
     static func size(at url: URL) -> CGSize? {
-        image(at: url)?.size
+        let read = revision(of: url)
+        return pictureSize(at: url, revision: read) ?? image(at: url, revision: read)?.size
     }
 
     private final class BackdropBox {
@@ -359,6 +498,19 @@ enum LampPresentationAssetImageCache {
         return judgement
     }
 
+    /// Whether `backdrop(at:aspectRatio:look:)` would answer from what is
+    /// already read, washed as `look` washes it: nothing is read to answer.
+    static func isRead(
+        backdrop source: LampPresentationBackdropSource,
+        aspectRatio: LampPresentationAspectRatio,
+        look: BackdropLook
+    ) -> Bool {
+        guard case .still = source else { return true }
+        let key = backdropKey(source, aspectRatio, look)
+        guard look.wash != nil else { return backdrops.object(forKey: key as NSString) != nil }
+        return washedBackdrops.object(forKey: "\(key)|\(look.washKey)" as NSString) != nil
+    }
+
     /// The picture at `url` read for the words to be laid over it, kept with
     /// the same key as the image so a replaced file is read again, and
     /// washed as `look` washes it (record 0111). The reading is kept
@@ -464,12 +616,16 @@ enum LampPresentationAssetImageCache {
         return backdrop
     }
 
+    /// The picture to draw: no larger than covering `box` pixels needs,
+    /// where a box is given.
     static func swiftUIImage(
         at url: URL,
         tint: LampPresentationImageTint? = nil,
-        theme: LampPresentationTheme? = nil
+        theme: LampPresentationTheme? = nil,
+        covering box: CGSize? = nil
     ) -> Image? {
-        let platformImage = theme.map { image(at: url, tint: tint, theme: $0) } ?? image(at: url)
+        let platformImage = theme.map { image(at: url, tint: tint, theme: $0, covering: box) }
+            ?? image(at: url, revision: revision(of: url), covering: box)
         guard let platformImage else { return nil }
         #if canImport(UIKit)
         return Image(uiImage: platformImage)

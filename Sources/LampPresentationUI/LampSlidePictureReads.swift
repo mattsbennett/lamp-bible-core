@@ -1,0 +1,51 @@
+#if canImport(SwiftUI)
+import Foundation
+import SwiftUI
+
+/// Where small slides' pictures are read off the main thread
+/// (`lampSlidePicturesOffMain`): a few at a time, so a fast scroll doesn't
+/// start a read for every slide it passes, and a slide scrolled past before
+/// its turn is never read.
+enum LampSlidePictureReads {
+    /// At most three at once: enough for a list bringing a row of slides
+    /// on screen at a time, without a fast scroll taking every core.
+    private static let queue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "Lamp slide pictures"
+        queue.maxConcurrentOperationCount = 3
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
+
+    /// Runs `read` on the queue and waits for it, or for it to be dropped
+    /// unstarted when the task asking is cancelled, as a slide scrolled
+    /// past cancels its own.
+    static func read(_ read: @escaping @Sendable () -> Void) async {
+        let operation = BlockOperation(block: read)
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (finished: CheckedContinuation<Void, Never>) in
+                operation.completionBlock = { finished.resume() }
+                queue.addOperation(operation)
+            }
+        } onCancel: {
+            operation.cancel()
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// Whether a small slide reads its pictures off the main thread: where
+    /// they aren't read yet, it draws its ground alone and reads them, then
+    /// draws itself whole. For a list of slides, which brings many on
+    /// screen at once; a slide shown alone reads them as it draws, so it
+    /// is never drawn without them.
+    public var lampSlidePicturesOffMain: Bool {
+        get { self[LampSlidePicturesOffMainKey.self] }
+        set { self[LampSlidePicturesOffMainKey.self] = newValue }
+    }
+}
+
+private struct LampSlidePicturesOffMainKey: EnvironmentKey {
+    static let defaultValue = false
+}
+#endif

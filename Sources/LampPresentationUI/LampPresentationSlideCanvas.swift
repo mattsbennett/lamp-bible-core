@@ -185,6 +185,12 @@ public struct LampPresentationSlideCanvas: View {
     /// the presenter is then, not where they were when it began.
     @State private var clipRuns = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.lampSlidePicturesOffMain) private var picturesOffMain
+    /// The width this slide last read its pictures at off the main thread,
+    /// where it reads them there: drawn whole at it even where the caches
+    /// have since let them go, or they can't be read, so it asks once.
+    @State private var picturesAsked: CGFloat?
     /// The reading direction around the slide, kept inside a composed
     /// slide's frames though they are placed from its left.
     @Environment(\.layoutDirection) var layoutDirection
@@ -344,9 +350,14 @@ public struct LampPresentationSlideCanvas: View {
                 geometry.size.height / 900
             )
             let pictureURL = plan.background.flatMap(assetURL)
+            // A small slide in a list draws its ground alone until its
+            // pictures are read, off the main thread (`lampSlidePicturesOffMain`).
+            let waits = picturesOffMain && compact && picturesAsked != geometry.size.width && !picturesRead(unit: unit)
             ZStack {
                 background
-                if let pictureURL, let picture = backdropPicture(at: pictureURL) {
+                if waits {
+                    EmptyView()
+                } else if let pictureURL, let picture = backdropPicture(at: pictureURL, unit: unit) {
                     LampPresentationVideoFrame(playback: playback(of: plan.background)) { frame in
                         focusedFill(frame?.image ?? picture, at: pictureURL, size: geometry.size, pictureSize: frame?.size)
                     }
@@ -362,17 +373,28 @@ public struct LampPresentationSlideCanvas: View {
                         }
                     }
                 }
-                streamed(plan.background)
-                words(
-                    unit: unit,
-                    over: backdropSource.flatMap { source in
-                        LampPresentationAssetImageCache
-                            .backdrop(at: source, aspectRatio: style.aspectRatio, look: backdropLook)
-                            .map { _ in source }
-                    }
-                )
+                if !waits {
+                    streamed(plan.background)
+                    words(
+                        unit: unit,
+                        over: backdropSource.flatMap { source in
+                            LampPresentationAssetImageCache
+                                .backdrop(at: source, aspectRatio: style.aspectRatio, look: backdropLook)
+                                .map { _ in source }
+                        }
+                    )
+                }
             }
             .clipped()
+            .task(id: waits ? geometry.size.width : -1) {
+                guard waits else { return }
+                let (slide, width, scale) = (self, geometry.size.width, displayScale)
+                await LampSlidePictureReads.read { slide.preparePictures(width: width, displayScale: scale) }
+                // Scrolled past before it was read: asked again if it
+                // comes back.
+                guard !Task.isCancelled else { return }
+                picturesAsked = width
+            }
         }
         .background(background)
         .task(id: clipToPlay) {
@@ -518,7 +540,7 @@ public struct LampPresentationSlideCanvas: View {
                                     in: laidOut.size,
                                     unit: unit,
                                     softening: backgroundStreams || !backdropLook.softened
-                                        ? nil : backdrop.still.flatMap { url in backdropPicture(at: url).map { ($0, url) } }
+                                        ? nil : backdrop.still.flatMap { url in backdropPicture(at: url, unit: unit).map { ($0, url) } }
                                 )
                                 inked(treatment).page(unit: unit).modifier(LampHiddenWhenProbing(hidden: hidesWords))
                             }
@@ -1440,7 +1462,7 @@ public struct LampPresentationSlideCanvas: View {
     var backdropSource: LampPresentationBackdropSource? {
         guard var background = plan.background else { return nil }
         let still = assetURL(background)
-        if let still, LampPresentationAssetImageCache.image(at: still) != nil { return .still(still) }
+        if let still, LampPresentationAssetImageCache.isReadable(at: still) { return .still(still) }
         if let movie = background.movingFile {
             background.assetPath = movie
             if let url = assetURL(background), FileManager.default.fileExists(atPath: url.path),
@@ -1492,8 +1514,69 @@ public struct LampPresentationSlideCanvas: View {
     }
 
     /// The picture behind the slide, in its tint.
-    func backdropPicture(at url: URL) -> Image? {
-        LampPresentationAssetImageCache.swiftUIImage(at: url, tint: plan.background?.tint, theme: style.theme)
+    func backdropPicture(at url: URL, unit: CGFloat) -> Image? {
+        LampPresentationAssetImageCache.swiftUIImage(
+            at: url, tint: plan.background?.tint, theme: style.theme, covering: pictureBox(unit: unit)
+        )
+    }
+
+    /// The pixels a picture on a small slide is read to cover: the slide's,
+    /// at the screen's scale. A slide list's thumbnail read the whole
+    /// picture, decoded on the main thread as it first drew. Nil for a
+    /// full-size slide, which draws the whole.
+    func pictureBox(unit: CGFloat, scale: CGFloat? = nil) -> CGSize? {
+        guard compact, unit > 0 else { return nil }
+        let across: CGFloat = style.aspectRatio == .widescreen ? 1_600 : 1_200
+        let scale = max(scale ?? displayScale, 1)
+        return CGSize(width: across * unit * scale, height: 900 * unit * scale)
+    }
+
+    /// Whether what this small slide draws and judges its words from at
+    /// `unit` is read: its pictures at its size and the reading of the one
+    /// behind it. Nothing is read to answer.
+    func picturesRead(unit: CGFloat) -> Bool {
+        let box = pictureBox(unit: unit)
+        if let background = plan.background, let still = assetURL(background),
+           !LampPresentationAssetImageCache.isRead(at: still, tint: background.tint, theme: style.theme, covering: box) {
+            return false
+        }
+        if let source = backdropSource,
+           !LampPresentationAssetImageCache.isRead(backdrop: source, aspectRatio: style.aspectRatio, look: backdropLook) {
+            return false
+        }
+        if let block = imageBlock, block.kind != .chart, let url = assetURL(block),
+           !LampPresentationAssetImageCache.isRead(at: url, tint: block.tint, theme: style.theme, covering: box) {
+            return false
+        }
+        return true
+    }
+
+    /// Reads what this small slide draws and judges its words from, as it
+    /// is drawn `width` points across at `displayScale`: the reading of the
+    /// picture behind it and the pictures themselves, at its size, into the
+    /// caches its drawing looks in. Off the main thread, for a slide in a
+    /// list (`lampSlidePicturesOffMain`).
+    ///
+    /// Read as it was drawn, on the main thread, each new thumbnail of a
+    /// deck of 89 photos took about 45 ms there, most of it reading its
+    /// picture twice, once to judge the words and once to draw it. What
+    /// only the words' places decide, the judgement, is still made as the
+    /// slide is drawn.
+    nonisolated func preparePictures(width: CGFloat, displayScale: CGFloat) {
+        guard compact, width > 0 else { return }
+        let unit = width / (style.aspectRatio == .widescreen ? 1_600 : 1_200)
+        let box = pictureBox(unit: unit, scale: displayScale)
+        if let source = backdropSource {
+            _ = LampPresentationAssetImageCache.backdrop(at: source, aspectRatio: style.aspectRatio, look: backdropLook)
+            if let still = source.still {
+                _ = LampPresentationAssetImageCache.image(
+                    at: still, tint: plan.background?.tint, theme: style.theme, covering: box
+                )
+            }
+        }
+        if let block = imageBlock, block.kind != .chart, let url = assetURL(block) {
+            _ = LampPresentationAssetImageCache.image(at: url, tint: block.tint, theme: style.theme, covering: box)
+        }
     }
 
     /// `image` filling `size`, cropped around the picture's focus as the
@@ -1633,7 +1716,9 @@ public struct LampPresentationSlideCanvas: View {
     @ViewBuilder
     private func imageArea(unit: CGFloat) -> some View {
         let resolved = imageBlock.flatMap(assetURL).flatMap { url in
-            LampPresentationAssetImageCache.swiftUIImage(at: url, tint: imageBlock?.tint, theme: style.theme)
+            LampPresentationAssetImageCache.swiftUIImage(
+                at: url, tint: imageBlock?.tint, theme: style.theme, covering: pictureBox(unit: unit)
+            )
         }
 
         if let chart = imageBlock, chart.kind == .chart {
