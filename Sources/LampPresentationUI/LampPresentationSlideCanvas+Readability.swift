@@ -105,15 +105,14 @@ extension LampPresentationSlideCanvas {
         if measures {
             measuring().page(unit: unit)
                 .hidden()
-                .overlayPreferenceValue(LampSlideTextBounds.self) { bounds in
-                    GeometryReader { proxy in
-                        let looks = looks(of: composed, bounds: bounds, proxy: proxy, unit: unit, backdrop: backdrop)
+                .overlayLaidOutWords { laidOut in
+                        let looks = looks(of: composed, laidOut: laidOut, unit: unit, backdrop: backdrop)
                         let _ = report(looks, over: backdrop)
                         let _ = reportsMarks?(looks.flatMap(\.marks))
                         ZStack(alignment: .topLeading) {
                             covers(
                                 looks,
-                                in: proxy.size,
+                                in: laidOut.size,
                                 unit: unit,
                                 softening: backdrop?.still.flatMap { url in
                                     backgroundStreams || !backdropLook.softened ? nil : backdropPicture(at: url).map { ($0, url) }
@@ -125,7 +124,6 @@ extension LampPresentationSlideCanvas {
                             inked(looks).page(unit: unit)
                         }
                         .preference(key: LampFrameTreatmentsPreference.self, value: .init(slideID: slide.id, treatments: looks.compactMap(\.report)))
-                    }
                 }
         } else {
             // Nothing behind the words and nothing to draw beside them:
@@ -182,8 +180,7 @@ extension LampPresentationSlideCanvas {
     /// where they fell, cut to their frame, and how each is drawn.
     private func looks(
         of composed: LampPresentationComposedPlan,
-        bounds: [LampSlideTextBound],
-        proxy: GeometryProxy,
+        laidOut: LampSlideLaidOut,
         unit: CGFloat,
         backdrop: LampPresentationBackdropSource?
     ) -> [FrameLook] {
@@ -197,12 +194,13 @@ extension LampPresentationSlideCanvas {
             composed.frames.map { ($0.id, CGFloat($0.frame.wordsInset(onGrid: grid)) * unit) },
             uniquingKeysWith: { first, _ in first }
         )
-        for bound in bounds {
-            var rect = proxy[bound.anchor]
+        let size = laidOut.size
+        for bound in laidOut.bounds {
+            var rect = bound.rect
             if let clip = bound.clip {
                 // The words are cut where they stand in the frame; the frame
                 // is that place with the backing's padding around it.
-                let frameRect = proxy[clip]
+                let frameRect = clip
                 if let name = bound.frame {
                     let inset = insets[name] ?? 0
                     frameRects[name] = frameRect.insetBy(dx: -inset, dy: -inset)
@@ -218,7 +216,7 @@ extension LampPresentationSlideCanvas {
             }
         }
         // Which words were drawn in the accent, as the page drew them.
-        let accented = Set(bounds.filter(\.accented).compactMap(\.blockID))
+        let accented = Set(laidOut.bounds.filter(\.accented).compactMap(\.blockID))
         var looks = composed.frames.compactMap { placed -> FrameLook? in
             let mine = parts[placed.id] ?? []
             let chart = placed.picture?.kind == .chart ? placed.picture?.id : nil
@@ -230,7 +228,7 @@ extension LampPresentationSlideCanvas {
             guard !mine.isEmpty || standing && frameRects[placed.id] != nil else { return nil }
             var look = look(
                 name: placed.id, frame: placed.frame, parts: mine, frameRect: frameRects[placed.id],
-                in: proxy.size, unit: unit, backdrop: backdrop, accented: accented, chart: chart,
+                in: size, unit: unit, backdrop: backdrop, accented: accented, chart: chart,
                 standing: standing
             )
             look.isShown = standing || mine.contains(where: \.isShown)
@@ -238,10 +236,10 @@ extension LampPresentationSlideCanvas {
         }
         if !credit.isEmpty {
             var creditLook = look(
-                name: nil, frame: nil, parts: credit, frameRect: nil, in: proxy.size, unit: unit, backdrop: backdrop,
+                name: nil, frame: nil, parts: credit, frameRect: nil, in: size, unit: unit, backdrop: backdrop,
                 accented: accented
             )
-            creditLook = underFrames(creditLook, parts: credit, frames: looks, in: proxy.size, backdrop: backdrop)
+            creditLook = underFrames(creditLook, parts: credit, frames: looks, in: size, backdrop: backdrop)
             creditLook.isShown = credit.contains(where: \.isShown)
             looks.append(creditLook)
         }

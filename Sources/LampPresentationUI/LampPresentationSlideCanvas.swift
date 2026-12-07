@@ -469,22 +469,20 @@ public struct LampPresentationSlideCanvas: View {
         } else if let backdrop {
             measuring().page(unit: unit)
                 .hidden()
-                .overlayPreferenceValue(LampSlideTextBounds.self) { bounds in
-                    GeometryReader { proxy in
+                .overlayLaidOutWords { laidOut in
                         // Every part's place, shown or still to come, so the
                         // colours chosen hold for the whole reveal; but the
                         // picture is covered only behind words already there.
                         // Words a frame cuts off are not read under
                         // (record 0058).
-                        let kept = bounds.compactMap { bound -> (frame: CGRect, isShown: Bool, blockID: String?)? in
-                            let rect = proxy[bound.anchor]
-                            guard let clip = bound.clip else { return (rect, bound.isShown, bound.blockID) }
-                            let visible = rect.intersection(proxy[clip])
+                        let kept = laidOut.bounds.compactMap { bound -> (frame: CGRect, isShown: Bool, blockID: String?)? in
+                            guard let clip = bound.clip else { return (bound.rect, bound.isShown, bound.blockID) }
+                            let visible = bound.rect.intersection(clip)
                             return visible.isNull || visible.isEmpty ? nil : (visible, bound.isShown, bound.blockID)
                         }
                         let frames = kept.map(\.frame)
-                        let regions = frames.map { Self.fraction($0, of: proxy.size) }
-                        let sampled = sampled(regions, over: backdrop, in: proxy.size)
+                        let regions = frames.map { Self.fraction($0, of: laidOut.size) }
+                        let sampled = sampled(regions, over: backdrop, in: laidOut.size)
                         let ask = LampPresentationFrameAsk(
                             name: "-",
                             regions: sampled,
@@ -508,8 +506,8 @@ public struct LampPresentationSlideCanvas: View {
                             let _ = reportsAsks?(.judged([.init(name: "-", ask: ask, washable: true, uncovered: judged.uncovered)]))
                             let _ = reportsMarks.map { report in
                                 report(layoutMarks(
-                                    treatment, kept: kept, accented: Set(bounds.filter(\.accented).compactMap(\.blockID)),
-                                    sampled: sampled, size: proxy.size, backdrop: backdrop
+                                    treatment, kept: kept, accented: Set(laidOut.bounds.filter(\.accented).compactMap(\.blockID)),
+                                    sampled: sampled, size: laidOut.size, backdrop: backdrop
                                 ))
                             }
                             ZStack(alignment: .topLeading) {
@@ -517,7 +515,7 @@ public struct LampPresentationSlideCanvas: View {
                                     treatment,
                                     behind: frames,
                                     shown: kept.map(\.isShown),
-                                    in: proxy.size,
+                                    in: laidOut.size,
                                     unit: unit,
                                     softening: backgroundStreams || !backdropLook.softened
                                         ? nil : backdrop.still.flatMap { url in backdropPicture(at: url).map { ($0, url) } }
@@ -529,7 +527,6 @@ public struct LampPresentationSlideCanvas: View {
                             let _ = reportsAsks?(.unreadable)
                             page(unit: unit)
                         }
-                    }
                 }
         } else {
             // A picture behind that can't be read: its words weren't judged.
@@ -2259,6 +2256,114 @@ struct LampSlideTextBound {
     /// The name of that frame, whose ink and cover the words take (record
     /// 0071).
     var frame: String? = nil
+}
+
+/// Where one block's words landed, in the page's own space: a
+/// `LampSlideTextBound` with its anchors resolved.
+struct LampSlidePlacedBound: Equatable {
+    var rect: CGRect
+    var isShown: Bool
+    var blockID: String?
+    var accented: Bool
+    /// The frame the words are cut to, on a composed slide.
+    var clip: CGRect?
+    var frame: String?
+
+    /// The same words, in the same place to within `LampSlideLaidOut.slack`:
+    /// resolved through the window's coordinates, a place comes back a
+    /// rounding error apart as its view moves, and a change by that would
+    /// judge the words again on every frame. Rounding the places didn't do:
+    /// one lying on the rounding's edge still flipped.
+    ///
+    /// Not a merging of two layouts either side of a sampler cell's edge,
+    /// which record 0111 keys the judgement by exact bounds to keep apart
+    /// (Codex raised it): within the slack the two are one layout, resolved
+    /// twice, and which side of an edge it fell was already the rounding's
+    /// to decide. Held, it is decided once rather than again each frame.
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.isShown == rhs.isShown && lhs.blockID == rhs.blockID && lhs.accented == rhs.accented
+            && lhs.frame == rhs.frame
+            && LampSlideLaidOut.near(lhs.rect, rhs.rect)
+            && (lhs.clip == nil) == (rhs.clip == nil)
+            && LampSlideLaidOut.near(lhs.clip ?? .zero, rhs.clip ?? .zero)
+    }
+}
+
+/// The page's words as laid out, and the page's size: what a slide's words
+/// are judged and drawn from over a picture.
+struct LampSlideLaidOut: Equatable {
+    var bounds: [LampSlidePlacedBound]
+    var size: CGSize
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.bounds == rhs.bounds
+            && abs(lhs.size.width - rhs.size.width) <= slack && abs(lhs.size.height - rhs.size.height) <= slack
+    }
+
+    /// How far apart two places may lie and still be the same place: a
+    /// hundredth of a point, far under a pixel, far over a rounding error.
+    static let slack: CGFloat = 0.01
+
+    static func near(_ a: CGRect, _ b: CGRect) -> Bool {
+        if a.isNull || b.isNull { return a.isNull && b.isNull }
+        return abs(a.minX - b.minX) <= slack && abs(a.minY - b.minY) <= slack
+            && abs(a.width - b.width) <= slack && abs(a.height - b.height) <= slack
+    }
+}
+
+/// `LampSlideLaidOut`, handed from where the page's anchors are resolved
+/// to where the words are judged and drawn.
+struct LampSlideLaidOutKey: PreferenceKey {
+    static var defaultValue: LampSlideLaidOut? { nil }
+
+    static func reduce(value: inout LampSlideLaidOut?, nextValue: () -> LampSlideLaidOut?) {
+        value = nextValue() ?? value
+    }
+}
+
+extension View {
+    /// `content`, over this page, drawn from where the page's words landed.
+    ///
+    /// SwiftUI keeps an anchor in the coordinates of the window, so the
+    /// reader that resolves one runs again on every frame its view moves: a
+    /// slide in a list that scrolls. Judging the words over the picture and
+    /// drawing them again there, on every frame, for every slide on screen,
+    /// took most of the main thread scrolling the phone's slide list
+    /// (600 judgements a second). So only the cheap part runs there: the
+    /// anchors resolved in the page's own space, which a move doesn't
+    /// change, handed on as a value. What is drawn from them runs again
+    /// only when that value does.
+    func overlayLaidOutWords<Content: View>(@ViewBuilder _ content: @escaping (LampSlideLaidOut) -> Content) -> some View {
+        overlayPreferenceValue(LampSlideTextBounds.self) { bounds in
+            GeometryReader { proxy in
+                Color.clear.preference(
+                    key: LampSlideLaidOutKey.self,
+                    value: LampSlideLaidOut(
+                        bounds: bounds.map { bound in
+                            LampSlidePlacedBound(
+                                rect: proxy[bound.anchor],
+                                isShown: bound.isShown,
+                                blockID: bound.blockID,
+                                accented: bound.accented,
+                                clip: bound.clip.map { proxy[$0] },
+                                frame: bound.frame
+                            )
+                        },
+                        size: proxy.size
+                    )
+                )
+            }
+        }
+        .overlayPreferenceValue(LampSlideLaidOutKey.self) { laidOut in
+            if let laidOut {
+                // Placed as the reader placed it: from the page's corner.
+                content(laidOut)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+        }
+        // This page's words, for this page alone.
+        .transformPreference(LampSlideLaidOutKey.self) { $0 = nil }
+    }
 }
 
 extension Color {
