@@ -23,20 +23,63 @@ enum LampSlidePictureReads {
     /// been cancelled, to stop between one picture and the next.
     ///
     /// A slide not yet on screen, as a list lays out a little ahead, waits
-    /// behind those that are (`visible`).
+    /// behind those that are (`visible`); one whose row comes on screen or
+    /// goes off while it waits moves up or down the line (`following`;
+    /// Codex, round 4).
     static func read(
         visible: Bool = true,
+        following priority: Priority? = nil,
         _ read: @escaping @Sendable (_ cancelled: @escaping @Sendable () -> Bool) -> Void
     ) async {
         let operation = Read(read)
-        operation.queuePriority = visible ? .high : .normal
+        if let priority { priority.add(operation) } else { operation.queuePriority = visible ? .high : .normal }
         await withTaskCancellationHandler {
             await withCheckedContinuation { (finished: CheckedContinuation<Void, Never>) in
-                operation.completionBlock = { finished.resume() }
+                operation.completionBlock = {
+                    priority?.remove(operation)
+                    finished.resume()
+                }
                 queue.addOperation(operation)
             }
         } onCancel: {
             operation.cancel()
+        }
+    }
+
+    /// Whether the reads a row waits for are for a row on screen: changed
+    /// as it scrolls on or off, it moves those not yet begun up or down.
+    final class Priority: @unchecked Sendable {
+        private let lock = NSLock()
+        private var visible = false
+        private var reads: [ObjectIdentifier: Operation] = [:]
+
+        var isVisible: Bool {
+            get { lock.lock(); defer { lock.unlock() }; return visible }
+            set {
+                lock.lock()
+                visible = newValue
+                for read in reads.values { read.queuePriority = newValue ? .high : .normal }
+                lock.unlock()
+            }
+        }
+
+        /// Where each read waiting or under way stands in the line: for tests.
+        var queued: [Operation.QueuePriority] {
+            lock.lock(); defer { lock.unlock() }
+            return reads.values.map(\.queuePriority)
+        }
+
+        fileprivate func add(_ read: Operation) {
+            lock.lock()
+            read.queuePriority = visible ? .high : .normal
+            reads[ObjectIdentifier(read)] = read
+            lock.unlock()
+        }
+
+        fileprivate func remove(_ read: Operation) {
+            lock.lock()
+            reads[ObjectIdentifier(read)] = nil
+            lock.unlock()
         }
     }
 }

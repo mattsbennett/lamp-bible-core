@@ -76,6 +76,9 @@ public enum LampSlidePictures {
                 && lhs.style == rhs.style && lhs.slideBytes == rhs.slideBytes && lhs.slide == rhs.slide
         }
 
+        /// How many bytes the slide is encoded in.
+        var slideByteCount: Int { slideBytes?.count ?? 0 }
+
         private static func bytes(of slide: LampPresentationSlide) -> Data? {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
@@ -179,8 +182,15 @@ public enum LampSlidePictures {
             return all[key]
         }
 
+        /// What an entry holds: its picture's pixels, and its slide twice,
+        /// as a value and as the bytes it is compared by, so a slide with
+        /// long notes counts toward the bound (Codex, round 4).
+        static func cost(of entry: Entry) -> Int {
+            entry.image.bytesPerRow * entry.image.height + 2 * entry.request.slideByteCount
+        }
+
         func keep(_ entry: Entry, _ key: NSString) {
-            let cost = entry.image.bytesPerRow * entry.image.height
+            let cost = Self.cost(of: entry)
             if let cache { cache.setObject(entry, forKey: key, cost: cost) } else { all[key] = entry }
             LampSlidePictures.changed?()
         }
@@ -240,14 +250,15 @@ public enum LampSlidePictures {
     /// The files `request`'s slide draws from, as they are now: found and
     /// read off the main thread, which keeps each revision for the main
     /// thread's next look. Read in the slides' line for reading, a few at a
-    /// time, rows on screen first (`visible`); nil where the asking task is
+    /// time, rows on screen first (`priority`; without one, as a row on
+    /// screen); nil where the asking task is
     /// cancelled first, as a row scrolled past cancels its own, and it
     /// stops between one file and the next (Codex, round 2).
-    static func files(of request: Request, visible: Bool = true) async -> [File]? {
+    static func files(of request: Request, following priority: LampSlidePictureReads.Priority? = nil) async -> [File]? {
         let slide = request.slide
         let store = request.store
         let box = FilesRead()
-        await LampSlidePictureReads.read(visible: visible) { cancelled in
+        await LampSlidePictureReads.read(following: priority) { cancelled in
             box.files = readFiles(of: slide, in: store, cancelled: cancelled)
         }
         guard !Task.isCancelled else { return nil }

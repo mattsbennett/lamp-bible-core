@@ -354,6 +354,44 @@ final class LampSlidePicturesTests {
         #expect(shelf.entry(LampSlidePictures.key(request)) == nil)
     }
 
+    @Test("A read not yet begun moves up the line as its row comes on screen, and down as it goes")
+    func aWaitingReadFollowsItsRow() async throws {
+        let begun = DispatchSemaphore(value: 0)
+        let gate = DispatchSemaphore(value: 0)
+        // Every reader busy, so the row's read waits in the line.
+        let busy = (0..<3).map { _ in
+            Task.detached { await LampSlidePictureReads.read { _ in begun.signal(); gate.wait() } }
+        }
+        Self.wait(for: begun, times: 3)
+        let waiter = LampSlidePictures.Waiter()
+        let read = Task { await LampSlidePictureReads.read(following: waiter.reads) { _ in } }
+        while waiter.reads.queued.isEmpty { await Task.yield() }
+        #expect(waiter.reads.queued == [.normal])
+        waiter.visible = true
+        #expect(waiter.reads.queued == [.high], "left behind slides laid out ahead")
+        waiter.visible = false
+        #expect(waiter.reads.queued == [.normal])
+        for _ in 0..<3 { gate.signal() }
+        for task in busy { await task.value }
+        await read.value
+        #expect(waiter.reads.queued.isEmpty)
+    }
+
+    private nonisolated static func wait(for semaphore: DispatchSemaphore, times: Int) {
+        for _ in 0..<times { semaphore.wait() }
+    }
+
+    @Test("A kept picture counts its slide toward the shelf's bound")
+    func aKeptPictureCountsItsSlide() async throws {
+        var slide = slide(over: "none.png")
+        slide.speakerNotes = String(repeating: "A long note. ", count: 80_000)
+        let request = request(slide)
+        let picture = try #require(LampSlidePictures.render(request))
+        let entry = LampSlidePictures.Entry(request: request, image: picture.image, label: picture.label, files: [])
+        let pixels = picture.image.bytesPerRow * picture.image.height
+        #expect(LampSlidePictures.Shelf.cost(of: entry) >= pixels + 2 * 80_000 * 13, "a slide's notes held uncounted")
+    }
+
     @Test("A check whose row has gone reads nothing and lets nothing go")
     func aCancelledCheckLetsNothingGo() async throws {
         try photo("gone.png")

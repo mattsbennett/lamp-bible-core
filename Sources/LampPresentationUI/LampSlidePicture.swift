@@ -102,7 +102,7 @@ private struct LampSlidePictureShown: View {
                 // slide drawn live read them at each look: a file replaced,
                 // or a path that leads elsewhere now, while the row was away
                 // is drawn again now.
-                guard await !LampSlidePictures.isStillKept(request, on: shelf, visible: waiter.visible),
+                guard await !LampSlidePictures.isStillKept(request, on: shelf, following: waiter.reads),
                       !Task.isCancelled else { return }
             }
             guard let drawn = await LampSlidePictures.picture(request, on: shelf, for: waiter),
@@ -116,7 +116,11 @@ extension LampSlidePictures {
     /// A row waiting for its picture, and whether it is on screen.
     @MainActor
     final class Waiter {
-        var visible = false
+        var visible = false {
+            didSet { reads.isVisible = visible }
+        }
+        /// Where its reads stand in the line, moved as it comes on screen.
+        let reads = LampSlidePictureReads.Priority()
     }
 
     /// The most a slide is drawn for one asking, where its files keep
@@ -142,14 +146,14 @@ extension LampSlidePictures {
         let key = key(request)
         var unkept: Picture?
         for _ in 0..<drawsAtMost {
-            guard let before = await files(of: request, visible: waiter.visible) else { return nil }
+            guard let before = await files(of: request, following: waiter.reads) else { return nil }
             let found = shelf.entry(key)
             if let found, found.request == request, found.files == before { return found.picture }
             guard var drawn = await drawInTurn(request, on: shelf, for: waiter) else { return nil }
             drawn.watched = before.compactMap(\.url)
             // Nil where asked for afresh, as a slide edited in the meantime
             // is: the newer asking keeps what it draws, and this leaves it be.
-            guard let after = await files(of: request, visible: waiter.visible) else { return nil }
+            guard let after = await files(of: request, following: waiter.reads) else { return nil }
             if after == before {
                 shelf.keep(Entry(request: request, image: drawn.image, label: drawn.label, files: before), key)
                 return drawn
@@ -177,7 +181,7 @@ extension LampSlidePictures {
             request.size.height / 900
         )
         for attempt in 0..<2 {
-            await LampSlidePictureReads.read(visible: waiter.visible) { cancelled in
+            await LampSlidePictureReads.read(following: waiter.reads) { cancelled in
                 LampPresentationSlideCanvas.read(ask, cancelled: cancelled)
             }
             guard !Task.isCancelled else { return nil }
@@ -198,10 +202,12 @@ extension LampSlidePictures {
     /// ones that led nowhere included. Where they differ, the picture is let
     /// go and the slides drawing a replaced file are told.
     /// Cancelled first, it is taken as kept: the row asking has gone.
-    static func isStillKept(_ request: Request, on shelf: Shelf, visible: Bool = true) async -> Bool {
+    static func isStillKept(
+        _ request: Request, on shelf: Shelf, following priority: LampSlidePictureReads.Priority? = nil
+    ) async -> Bool {
         let key = key(request)
         guard let entry = shelf.entry(key), entry.request == request else { return false }
-        guard let now = await files(of: request, visible: visible) else { return true }
+        guard let now = await files(of: request, following: priority) else { return true }
         guard now != entry.files else { return true }
         if shelf.entry(key) === entry { shelf.drop(key) }
         return false
