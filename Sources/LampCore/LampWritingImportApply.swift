@@ -400,6 +400,9 @@ public extension LampWritingImport {
                         if let path = deck.slides[slide].blocks[block].video, let name = renamed[path] {
                             deck.slides[slide].blocks[block].video = name
                         }
+                        if let path = deck.slides[slide].blocks[block].clip?.assetPath, let name = renamed[path] {
+                            deck.slides[slide].blocks[block].clip?.source = name
+                        }
                     }
                     // A design's still, stored under its new name as a
                     // block's picture is (record 0125).
@@ -799,6 +802,16 @@ public extension LampWritingImport {
             try await store.importableWritings().map { ($0.id, $0) },
             uniquingKeysWith: { first, _ in first }
         )
+        let decks = !record.decks.isEmpty && store.supportsDecks ? Dictionary(
+            try await store.importableDecks().map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        ) : [:]
+        // A deck changed since the import is left, and so is the writing it
+        // belongs to, where the import made that writing: taking the writing
+        // away would have sync take the deck after it, edits and all.
+        let heldByDecks = Set(record.decks.compactMap { entry in
+            decks[entry.id].flatMap { $0 == entry.written ? nil : $0.writingID }
+        })
         var undone: [String] = []
         var kept: [String] = []
         var restoredIDs: [String] = []
@@ -807,7 +820,8 @@ public extension LampWritingImport {
         for entry in record.writings.reversed() {
             guard let writing = current[entry.id] else { continue }
             guard let written = LampSyncConflictPayload.devotional(from: entry.written),
-                  sameStoredCopy(writing, written) else {
+                  sameStoredCopy(writing, written),
+                  entry.previous != nil || !heldByDecks.contains(entry.id) else {
                 kept.append(entry.title)
                 continue
             }
@@ -841,10 +855,6 @@ public extension LampWritingImport {
         try await store.recordWritingsPresent(restoredIDs)
 
         if !record.decks.isEmpty, store.supportsDecks {
-            let decks = Dictionary(
-                try await store.importableDecks().map { ($0.id, $0) },
-                uniquingKeysWith: { first, _ in first }
-            )
             for entry in record.decks.reversed() {
                 guard let deck = decks[entry.id] else { continue }
                 guard deck == entry.written else {
@@ -954,12 +964,13 @@ extension LampLibrary: LampWritingImportStore {
     }
 
     /// Checked and saved within one call on the library's actor; decks are
-    /// files, which only the app's own windows write besides.
+    /// files, which only the app's own windows write besides. The pictures
+    /// go in first, so the check sits just before the write: a picture
+    /// copied for a deck then refused shows in no deck, and pruning takes it.
     public func saveImportedDeck(
         _ deck: LampPresentationDeck, assets: [String: URL], expecting current: LampPresentationDeck?
     ) throws -> Bool {
         let store = LampPresentationDeckStore(rootURL: rootURL)
-        guard try store.deck(id: deck.id) == current else { return false }
         for (path, source) in assets.sorted(by: { $0.key < $1.key }) {
             guard LampPresentationDeckValidator.isSafeAssetPath(path) else { continue }
             let destination = store.decksDirectoryURL.appendingPathComponent(path)
@@ -971,6 +982,7 @@ extension LampLibrary: LampWritingImportStore {
             )
             try FileManager.default.copyItem(at: source, to: destination)
         }
+        guard try store.deck(id: deck.id) == current else { return false }
         try store.save(deck)
         return true
     }

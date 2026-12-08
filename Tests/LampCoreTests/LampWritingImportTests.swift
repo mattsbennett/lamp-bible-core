@@ -776,6 +776,58 @@ struct LampWritingImportTests {
         #expect(block.assetPath?.hasSuffix("-sea.png") == true)
     }
 
+    @Test func aDecksClipPlaysTheFileCopiedIn() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("talks")
+        try write("# Sea\n\nWatch.", to: "sea.md", in: folder)
+        var deck = LampPresentationDeck(id: "talks/deck:clip", title: "Sea", slides: [
+            LampPresentationSlide(layout: .image, blocks: [
+                .init(kind: .image, assetPath: "Assets/sea.png", altText: "Sea"),
+            ]),
+        ])
+        deck.slides[0].blocks[0].clip = .init(source: "Assets/interview.mp4")
+        try write(String(decoding: try JSONEncoder().encode(deck), as: UTF8.self), to: "sea.lampdeck", in: folder)
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("Assets"), withIntermediateDirectories: true)
+        try onePixelPNG.write(to: folder.appendingPathComponent("Assets/sea.png"))
+        try Data("clip bytes".utf8).write(to: folder.appendingPathComponent("Assets/interview.mp4"))
+
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        let plan = try await library.planWritingImport(LampWritingImport.files(at: folder))
+        #expect(plan.items.map(\.action) == [.create, .create])
+        try await library.applyWritingImport(plan, selecting: Set(plan.items.map(\.id)))
+        let store = LampPresentationDeckStore(rootURL: library.rootURL)
+        let clip = try #require(try store.deck(id: "talks/deck:clip")?.slides.first?.blocks.first?.clip)
+        let source = try #require(clip.assetPath)
+        #expect(source.hasPrefix("Assets/") && source.hasSuffix("-interview.mp4"))
+        #expect(try Data(contentsOf: store.decksDirectoryURL.appendingPathComponent(source)) == Data("clip bytes".utf8))
+    }
+
+    /// Undo leaves a deck edited since the import, and the writing the
+    /// import made for it: with the writing gone, sync would take the deck.
+    @Test func undoKeepsTheWritingOfADeckEditedSince() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("talks")
+        try write("# Watch\n\nBe ready.", to: "watch.md", in: folder)
+        try write(try deckJSON(id: "talks/deck:watch", title: "Watch deck"), to: "watch.lampdeck", in: folder)
+        try write("# Other\n\nAnother.", to: "other.md", in: folder)
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        let plan = try await library.planWritingImport(LampWritingImport.files(at: folder))
+        let result = try await library.applyWritingImport(plan, selecting: Set(plan.items.map(\.id)))
+        #expect(result.imported.count == 3)
+
+        let decks = LampPresentationDeckStore(rootURL: library.rootURL)
+        var edited = try #require(try decks.deck(id: "talks/deck:watch"))
+        edited.title = "Watch deck, revised"
+        try decks.save(edited)
+        let undone = try await library.undoWritingImport(result.undo)
+        #expect(undone.undone == ["Other"])
+        #expect(Set(undone.kept) == ["Watch", "Watch deck"])
+        #expect(try await library.personalDevotionals().map(\.title) == ["Watch"])
+        #expect(try decks.deck(id: "talks/deck:watch")?.title == "Watch deck, revised")
+    }
+
     @Test func linksBetweenFilesOfOneImportOpenTheirWritings() async throws {
         let root = try scratch()
         defer { try? FileManager.default.removeItem(at: root) }
