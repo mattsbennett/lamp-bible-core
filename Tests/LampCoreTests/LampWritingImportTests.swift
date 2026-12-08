@@ -672,6 +672,83 @@ struct LampWritingImportTests {
         #expect(!third.items[1].importsByDefault)
     }
 
+    /// A deck that did not come in beside its writing, which did, comes in
+    /// on its own when the folder is imported again: the writing is
+    /// unchanged and left as it is, and the deck goes in beside it.
+    @Test func aDeckThatFailedComesInOnItsOwnBesideItsUnchangedWriting() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("talks")
+        try write("# Watch\n\nBe ready.", to: "watch.md", in: folder,
+                  modified: Date(timeIntervalSince1970: 1_700_000_000))
+        try write(try deckJSON(id: "talks/deck:watch", title: "Watch", asset: "Assets/cover.png"),
+                  to: "watch.lampdeck", in: folder)
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("Assets"), withIntermediateDirectories: true)
+        try onePixelPNG.write(to: folder.appendingPathComponent("Assets/cover.png"))
+
+        // The first import brings the writing; its deck fails at the save.
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        let first = try await library.planWritingImport(LampWritingImport.files(at: folder))
+        let failing = DeckFailingStore(library: library)
+        let failed = try await LampWritingImport.apply(first, selecting: Set(first.items.map(\.id)), to: failing)
+        #expect(failed.imported.map(\.kind) == [.writing])
+        #expect(failed.failed.map(\.item.kind) == [.deck])
+        let writing = try #require(try await library.personalDevotionals().first)
+        let decks = LampPresentationDeckStore(rootURL: library.rootURL)
+        #expect(try decks.deck(id: "talks/deck:watch") == nil)
+
+        let again = try await library.planWritingImport(LampWritingImport.files(at: folder))
+        #expect(again.items.map(\.action) == [.unchanged, .create])
+        let chosen = Set(again.items.filter(\.importsByDefault).map(\.id))
+        #expect(chosen == [again.items[1].id], "only the deck is ticked")
+        let retried = try await library.applyWritingImport(again, selecting: chosen)
+        #expect(retried.imported.map(\.kind) == [.deck])
+        #expect(retried.refused.isEmpty && retried.failed.isEmpty)
+        #expect(retried.undo.writings.isEmpty, "the writing is not written again")
+        let deck = try #require(try decks.deck(id: "talks/deck:watch"))
+        #expect(deck.source == LampPresentationSource(kind: .writing, id: writing.id))
+        let asset = try #require(deck.slides.flatMap(\.blocks).compactMap(\.assetPath).first)
+        #expect(try Data(contentsOf: decks.decksDirectoryURL.appendingPathComponent(asset)) == onePixelPNG)
+        #expect(try await library.personalDevotionals() == [writing])
+
+        let third = try await library.planWritingImport(LampWritingImport.files(at: folder))
+        #expect(third.items.map(\.action) == [.unchanged, .unchanged])
+    }
+
+    /// The library, but its deck saves fail, as the Mac's did when its store
+    /// reached a default that refused every deck.
+    private struct DeckFailingStore: LampWritingImportStore {
+        let library: LampLibrary
+        func importableWritings() async throws -> [LampDevotional] { try await library.importableWritings() }
+        func writingDeletion(id: String) async throws -> LampPersonalDeletionLedger.Entry? {
+            try await library.writingDeletion(id: id)
+        }
+        func writingRefusal(id: String) async -> String? { await library.writingRefusal(id: id) }
+        func saveImportedWriting(_ writing: LampDevotional, expecting current: LampDevotional?) async throws -> LampDevotional? {
+            try await library.saveImportedWriting(writing, expecting: current)
+        }
+        func recordWritingsPresent(_ ids: [String]) async throws { try await library.recordWritingsPresent(ids) }
+        func deleteImportedWriting(id: String, expecting current: LampDevotional) async throws -> Bool {
+            try await library.deleteImportedWriting(id: id, expecting: current)
+        }
+        func storeImportedMedia(from url: URL, writingID: String) async throws -> String {
+            try await library.storeImportedMedia(from: url, writingID: writingID)
+        }
+        func removeImportedMedia(writingID: String, filename: String) async throws {
+            try await library.removeImportedMedia(writingID: writingID, filename: filename)
+        }
+        var supportsDecks: Bool { true }
+        func importableDecks() async throws -> [LampPresentationDeck] { try await library.importableDecks() }
+        func saveImportedDeck(
+            _ deck: LampPresentationDeck, assets: [String: URL], expecting current: LampPresentationDeck?
+        ) async throws -> Bool {
+            throw LampLibraryError.invalidPersonalContent("The deck could not be saved.")
+        }
+        func deleteImportedDeck(id: String, expecting current: LampPresentationDeck) async throws -> Bool {
+            try await library.deleteImportedDeck(id: id, expecting: current)
+        }
+    }
+
     @Test func aDeckPicturesVideoComesInBesideItsStill() async throws {
         let root = try scratch()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -782,6 +859,13 @@ struct LampWritingImportTests {
         func storeImportedMedia(from url: URL, writingID: String) -> String { url.lastPathComponent }
         func removeImportedMedia(writingID: String, filename: String) {}
         nonisolated var supportsDecks: Bool { false }
+        func importableDecks() -> [LampPresentationDeck] { [] }
+        func saveImportedDeck(
+            _ deck: LampPresentationDeck, assets: [String: URL], expecting current: LampPresentationDeck?
+        ) throws -> Bool {
+            throw LampLibraryError.invalidPersonalContent("Decks are imported on the Mac.")
+        }
+        func deleteImportedDeck(id: String, expecting current: LampPresentationDeck) -> Bool { false }
     }
 
     @Test func aStoreOtherThanTheLibraryPlansAndAppliesAlikeAndRefusesDecks() async throws {
@@ -833,6 +917,7 @@ struct LampWritingImportTests {
             return writings
         }
         func writingDeletion(id: String) async -> LampPersonalDeletionLedger.Entry? { nil }
+        func writingRefusal(id: String) async -> String? { await inner.writingRefusal(id: id) }
         func saveImportedWriting(_ writing: LampDevotional, expecting current: LampDevotional?) async -> LampDevotional? {
             await inner.saveImportedWriting(writing, expecting: current)
         }
@@ -842,6 +927,16 @@ struct LampWritingImportTests {
         }
         func storeImportedMedia(from url: URL, writingID: String) -> String { url.lastPathComponent }
         func removeImportedMedia(writingID: String, filename: String) {}
+        var supportsDecks: Bool { inner.supportsDecks }
+        func importableDecks() async -> [LampPresentationDeck] { await inner.importableDecks() }
+        func saveImportedDeck(
+            _ deck: LampPresentationDeck, assets: [String: URL], expecting current: LampPresentationDeck?
+        ) async throws -> Bool {
+            try await inner.saveImportedDeck(deck, assets: assets, expecting: current)
+        }
+        func deleteImportedDeck(id: String, expecting current: LampPresentationDeck) async -> Bool {
+            await inner.deleteImportedDeck(id: id, expecting: current)
+        }
     }
 
     @Test func aRowOfTheSyncFileReadsBackAsTheWritingItCameFrom() throws {

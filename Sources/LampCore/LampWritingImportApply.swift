@@ -16,6 +16,12 @@ import UniformTypeIdentifiers
 /// chosen: the Mac's library, or the phone's own database, which has no
 /// `LampLibrary`. The plan, the apply and the undo are the same for both, so
 /// the two apps decide alike what an import does.
+///
+/// Every requirement is stated by each store; none has a default. A default
+/// is an `async` method, and a store's own method of the same name that is
+/// not `async`, an actor's above all, loses to it wherever it is called by
+/// name with `await`. The Mac's store, calling its library so, was refused
+/// every deck by a default meant for the phone.
 public protocol LampWritingImportStore {
     /// The person's own writings as they stand.
     func importableWritings() async throws -> [LampDevotional]
@@ -53,18 +59,6 @@ public protocol LampWritingImportStore {
     /// Deletes a deck an import made, as a deletion sync carries, if the
     /// store's copy is still `current`. Says whether it deleted.
     func deleteImportedDeck(id: String, expecting current: LampPresentationDeck) async throws -> Bool
-}
-
-public extension LampWritingImportStore {
-    func writingRefusal(id: String) async throws -> String? { nil }
-    var supportsDecks: Bool { false }
-    func importableDecks() async throws -> [LampPresentationDeck] { [] }
-    func saveImportedDeck(
-        _ deck: LampPresentationDeck, assets: [String: URL], expecting current: LampPresentationDeck?
-    ) async throws -> Bool {
-        throw LampLibraryError.invalidPersonalContent("Decks are imported on the Mac.")
-    }
-    func deleteImportedDeck(id: String, expecting current: LampPresentationDeck) async throws -> Bool { false }
 }
 
 /// What an import changed, kept so it can be undone: each writing and deck
@@ -760,7 +754,9 @@ public extension LampWritingImport {
             for item in deckItems {
                 guard let planned = plan.decks[item.id] else { continue }
                 // A deck goes in only beside its writing, and only over the
-                // copy the plan saw, with the pictures the plan saw.
+                // copy the plan saw, with the pictures the plan saw. A writing
+                // already in the library counts, chosen or not, so a deck
+                // that failed before comes in again on its own.
                 guard arrived.contains(item.writingID) else {
                     refused.append(item)
                     continue
@@ -918,6 +914,9 @@ extension LampLibrary: LampWritingImportStore {
     public func importableWritings() throws -> [LampDevotional] {
         try personalDevotionals()
     }
+
+    /// None: every writing the library holds is the person's own, and offered.
+    public func writingRefusal(id: String) -> String? { nil }
 
     public func saveImportedWriting(
         _ writing: LampDevotional, expecting current: LampDevotional?
