@@ -177,13 +177,15 @@ final class LampSlideJudgedOnceTests {
         #expect(try middle(of: view).redComponent < 0.5)
 
         let replacement = try photo(named: "found-replacement.png", red: 0.9)
+        // Counted before the replacement: a read the first look scheduled
+        // may find it first, and tells once, as the read below would.
+        let told = LampPresentationAssetRevisions.shared.timesTold(of: url)
         try FileManager.default.removeItem(at: url)
         try FileManager.default.moveItem(at: replacement, to: url)
         try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
         // A list's slide reading the same file off the main thread.
-        let told = LampPresentationAssetRevisions.shared.timesTold(of: url)
         _ = await Task.detached { LampPresentationAssetImageCache.revisionKey(of: url) }.value
-        #expect(LampPresentationAssetRevisions.shared.timesTold(of: url) == told + 1, "the slides were not told")
+        #expect(LampPresentationAssetRevisions.shared.timesTold(of: url) == told + 1, "the slides were not told once")
 
         var after = try middle(of: view)
         for _ in 0..<40 where after.redComponent <= 0.8 {
@@ -269,6 +271,25 @@ final class LampSlideJudgedOnceTests {
         #expect(LampPresentationAssetImageCache.size(at: kept) == nil)
         #expect(LampPresentationBackdropSampler.backdrop(at: kept, aspectRatio: .widescreen) == nil)
         #expect(LampPresentationVideoFacts.read(at: kept) == nil)
+    }
+
+    @Test("A picture gone at a read and put back as it was is drawn again, though the slide's revision was kept")
+    func aPictureGoneAMomentIsReadAgain() async throws {
+        let url = try photo(named: "gone.png")
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+        let bytes = try Data(contentsOf: url)
+        // A slide's first look keeps its revision; its picture is not read.
+        let kept = LampPresentationAssetImageCache.revisionKey(of: url)
+
+        try FileManager.default.removeItem(at: url)
+        #expect(LampPresentationAssetImageCache.image(at: url) == nil, "read while gone")
+
+        try bytes.write(to: url)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+        await LampPresentationAssetImageCache.rereadRevisions(of: [url])
+        #expect(LampPresentationAssetImageCache.revisionKey(of: url) == kept, "put back as it was")
+        #expect(LampPresentationAssetImageCache.image(at: url) != nil, "still drawn as missing")
     }
 }
 #endif

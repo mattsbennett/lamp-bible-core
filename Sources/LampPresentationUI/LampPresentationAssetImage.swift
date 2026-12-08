@@ -77,6 +77,15 @@ enum LampPresentationAssetImageCache {
         return "\(url.path)@\(modified)/\(values?.fileSize ?? -1)"
     }
 
+    /// The revision a failed read of the file at `url` is remembered
+    /// under: the file as the disk has it now, not as a slide last drew it.
+    /// Kept under the drawn one, a file gone a moment and put back as it
+    /// was, its size and date the same, would be drawn as missing for good
+    /// (Codex, round 3). Asked only as a read fails.
+    private static func missedRevision(of url: URL, kept: String) -> NSString {
+        (readRevision == nil ? freshRevision(of: url) : kept) as NSString
+    }
+
     /// The file at `url` as the disk has it now, whatever thread asks.
     private static func freshRevision(of url: URL) -> String {
         if let read = readRevision { return read(url) }
@@ -112,7 +121,7 @@ enum LampPresentationAssetImageCache {
         guard LampPresentationAssetOpening.mayOpen(url),
               let data = try? Data(contentsOf: url),
               let image = LampPlatformImage(data: data) else {
-            mark(missing, key)
+            mark(missing, missedRevision(of: url, kept: revision))
             return nil
         }
         keep(image, in: cache, key)
@@ -250,7 +259,7 @@ enum LampPresentationAssetImageCache {
               let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
               let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
               width > 0, height > 0 else {
-            mark(headerless, key)
+            mark(headerless, missedRevision(of: url, kept: revision))
             return nil
         }
         // Orientations 5 to 8 turn the picture on its side.
@@ -285,7 +294,7 @@ enum LampPresentationAssetImageCache {
         let key = "\(revision)~\(side)" as NSString
         if let cached = picture(reduced, key) { return cached }
         guard LampPresentationAssetOpening.mayOpen(url) else {
-            mark(missing, revision as NSString)
+            mark(missing, missedRevision(of: url, kept: revision))
             return nil
         }
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
