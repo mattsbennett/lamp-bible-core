@@ -244,5 +244,38 @@ final class LampSlideJudgedOnceTests {
             }
         }
     }
+
+    @Test("A file found replaced draws again only the slides that draw it")
+    func aReplacementRedrawsOnlyItsSlides() throws {
+        let url = try photo(named: "watched.png")
+        let other = folder.appendingPathComponent("other.png")
+        let slide = slide(over: url)
+        let deck = LampPresentationDeck(title: "Watched", slides: [slide])
+        var reported = 0
+        let canvas = LampPresentationSlideCanvas(
+            slide: slide, style: .init(deck: deck), compact: true, assetURL: { _ in url },
+            reportsBackdrop: { _ in reported += 1 }
+        )
+        let view = NSHostingView(rootView: canvas.frame(width: 192, height: 108))
+        view.frame = NSRect(x: 0, y: 0, width: 192, height: 108)
+        func settle() {
+            for _ in 0..<10 {
+                view.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+        }
+        settle()
+        let first = reported
+        #expect(first > 0, "never judged")
+
+        _ = LampPresentationAssetChanges.shared.change(of: other)
+        LampPresentationAssetChanges.shared.tell(Array(other.path.utf8))
+        settle()
+        #expect(reported == first, "drawn again for another slide's file")
+
+        LampPresentationAssetChanges.shared.tell(Array(url.path.utf8))
+        settle()
+        #expect(reported > first, "not drawn again for its own")
+    }
 }
 #endif

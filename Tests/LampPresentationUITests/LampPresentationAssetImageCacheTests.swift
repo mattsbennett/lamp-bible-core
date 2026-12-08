@@ -121,7 +121,7 @@ struct LampPresentationAssetImageCacheTests {
         try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
         // Seen as the main thread's kept revision is read again, a second
         // after the last look.
-        await LampPresentationAssetImageCache.rereadRevisions()
+        await LampPresentationAssetImageCache.rereadRevisions(of: [file])
         let after = try centre(of: slide, in: folder)
         #expect(after.b > 200 && after.r < 60, "drawn blue: \(after)")
 

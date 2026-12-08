@@ -107,7 +107,7 @@ final class LampPresentationAssetRevisions: @unchecked Sendable {
         lock.lock()
         told[path, default: 0] += 1
         lock.unlock()
-        DispatchQueue.main.async { LampPresentationAssetChanges.shared.generation += 1 }
+        DispatchQueue.main.async { LampPresentationAssetChanges.shared.tell(path) }
     }
 
     /// How many changes to the file at `url` the slides have been told
@@ -118,20 +118,18 @@ final class LampPresentationAssetRevisions: @unchecked Sendable {
         return told[Path(url.path.utf8)] ?? 0
     }
 
-    /// Reads every kept revision again now, off the main thread, and
-    /// returns once the slides have been told of any that changed: as a
-    /// second's wait would, for tests.
-    func rereadAll(read: @escaping @Sendable (URL) -> String) async {
-        lock.lock()
-        let paths = Array(kept.keys)
-        lock.unlock()
-        let changed = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+    /// Reads the revisions of the files at `urls` again now, off the main
+    /// thread, and returns once the slides have been told of any that
+    /// changed: as a second's wait would, for tests.
+    func reread(_ urls: [URL], read: @escaping @Sendable (URL) -> String) async {
+        let paths = urls.map { Path($0.path.utf8) }
+        let changed = await withCheckedContinuation { (done: CheckedContinuation<[Path], Never>) in
             queue.async {
-                var any = false
+                var any: [Path] = []
                 for path in paths {
                     let url = URL(fileURLWithPath: String(decoding: path, as: UTF8.self))
                     if self.keep(read(url), at: path) {
-                        any = true
+                        any.append(path)
                         self.lock.lock()
                         self.told[path, default: 0] += 1
                         self.lock.unlock()
@@ -140,17 +138,46 @@ final class LampPresentationAssetRevisions: @unchecked Sendable {
                 done.resume(returning: any)
             }
         }
-        if changed {
-            await MainActor.run { LampPresentationAssetChanges.shared.generation += 1 }
-        }
+        await MainActor.run { changed.forEach { LampPresentationAssetChanges.shared.tell($0) } }
     }
 }
 
-/// Bumped when a kept revision is found changed: a slide reads it as it
-/// draws, so it draws again when one of its files was replaced.
+/// What a slide watches to draw again when one of its files is found
+/// replaced: one for each file, so a file replaced redraws only the slides
+/// that draw it.
 @Observable
+final class LampPresentationAssetChange: @unchecked Sendable {
+    var generation = 0
+}
+
+/// Each file's `LampPresentationAssetChange`, made as a slide first
+/// watches it. Let go past `LampPresentationAssetRevisions.keptAtMost`, as
+/// a slide that held one let go watches the next it is given.
 final class LampPresentationAssetChanges: @unchecked Sendable {
     static let shared = LampPresentationAssetChanges()
-    var generation = 0
+
+    private let lock = NSLock()
+    private var changes: [[UInt8]: LampPresentationAssetChange] = [:]
+
+    /// What changes when the file at `url` is found replaced.
+    func change(of url: URL) -> LampPresentationAssetChange {
+        let path = Array(url.path.utf8)
+        lock.lock()
+        defer { lock.unlock() }
+        if let change = changes[path] { return change }
+        if changes.count >= LampPresentationAssetRevisions.keptAtMost { changes.removeAll() }
+        let change = LampPresentationAssetChange()
+        changes[path] = change
+        return change
+    }
+
+    /// Tells the slides watching the file at `path` that it changed. On
+    /// the main thread.
+    func tell(_ path: [UInt8]) {
+        lock.lock()
+        let change = changes[path]
+        lock.unlock()
+        change?.generation += 1
+    }
 }
 #endif

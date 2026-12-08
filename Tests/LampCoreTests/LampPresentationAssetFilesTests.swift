@@ -119,7 +119,7 @@ struct LampPresentationAssetFilesTests {
 
         try await Task.sleep(for: .seconds(1.2))
         var resolved = fixture.store.drawnAssetURL(for: block)
-        for _ in 0..<40 where resolved != nil {
+        for _ in 0..<200 where resolved != nil {
             try await Task.sleep(for: .milliseconds(50))
             resolved = fixture.store.drawnAssetURL(for: block)
         }

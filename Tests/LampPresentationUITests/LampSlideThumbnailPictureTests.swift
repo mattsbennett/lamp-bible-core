@@ -280,7 +280,7 @@ final class LampSlideThumbnailPictureTests {
         // Synced over it: another file at the same place, seen once the
         // main thread's kept revision is read again.
         try Data(repeating: 0, count: 10).write(to: url)
-        await LampPresentationAssetImageCache.rereadRevisions()
+        await LampPresentationAssetImageCache.rereadRevisions(of: [url])
         #expect(canvas.picturesToRead(size: size, scale: 1).key != before)
     }
 

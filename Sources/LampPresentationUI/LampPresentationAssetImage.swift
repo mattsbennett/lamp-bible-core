@@ -52,8 +52,15 @@ enum LampPresentationAssetImageCache {
     /// asks the disk nothing.
     private static func revision(of url: URL) -> String {
         if let read = readRevision { return read(url) }
+        if readsFresh { return freshRevision(of: url) }
         return LampPresentationAssetRevisions.shared.revision(of: url, read: diskRevision)
     }
+
+    /// Whether every revision is read from the disk as it is asked for,
+    /// not taken as a slide last drew it: for a check that must see a file
+    /// replaced a moment ago, from which picture is read to how, as a
+    /// wash's confirmation must (record 0111).
+    @TaskLocal static var readsFresh = false
 
     /// The file at `url` as the disk has it now. Read through a URL made
     /// afresh: one kept and passed again holds the values it first read,
@@ -78,8 +85,8 @@ enum LampPresentationAssetImageCache {
 
     /// Reads every file's kept revision again now, as a second's wait
     /// would, and tells the slides of any that changed: for tests.
-    static func rereadRevisions() async {
-        await LampPresentationAssetRevisions.shared.rereadAll(read: diskRevision)
+    static func rereadRevisions(of urls: [URL]) async {
+        await LampPresentationAssetRevisions.shared.reread(urls, read: diskRevision)
     }
 
     /// Reads a file's revision in place of the disk, where a test sets it,
@@ -640,18 +647,22 @@ enum LampPresentationAssetImageCache {
     /// and back, a third of its judgements were judged again, each a
     /// reading of its picture's cells costing milliseconds on the main
     /// thread. A judgement is a few hundred bytes, so a session's are kept.
+    ///
+    /// Kept by the key's bytes, as an `NSString` compared them: two paths a
+    /// `String` holds equal, composed and decomposed accents, can be two
+    /// pictures.
     private static let judgementsLock = NSLock()
-    nonisolated(unsafe) private static var judgementsKept: [String: LampPresentationFrameJudgement] = [:]
-    nonisolated(unsafe) private static var judgementsOrder: [String] = []
+    nonisolated(unsafe) private static var judgementsKept: [[UInt8]: LampPresentationFrameJudgement] = [:]
+    nonisolated(unsafe) private static var judgementsOrder: [[UInt8]] = []
     static let judgementsKeptAtMost = 4_096
 
-    private static func keptJudgement(_ key: String) -> LampPresentationFrameJudgement? {
+    private static func keptJudgement(_ key: [UInt8]) -> LampPresentationFrameJudgement? {
         judgementsLock.lock()
         defer { judgementsLock.unlock() }
         return judgementsKept[key]
     }
 
-    private static func keep(_ judgement: LampPresentationFrameJudgement, for key: String) {
+    private static func keep(_ judgement: LampPresentationFrameJudgement, for key: [UInt8]) {
         judgementsLock.lock()
         defer { judgementsLock.unlock() }
         if judgementsKept.updateValue(judgement, forKey: key) == nil {
@@ -709,7 +720,7 @@ enum LampPresentationAssetImageCache {
             preference(ask.own),
             "\(ask.laidOut)",
             look.washKey,
-        ].joined(separator: "|")
+        ].joined(separator: "|").utf8.map { $0 }
         countJudgement(over: source, judged: false)
         if let kept = keptJudgement(key) { return kept }
         guard let backdrop = backdrop(at: source, aspectRatio: aspectRatio, look: look) else { return nil }

@@ -354,9 +354,10 @@ public struct LampPresentationSlideCanvas: View {
     }
 
     public var body: some View {
-        // Drawn again when a file it may draw is found replaced: its
+        // Drawn again when a file it draws is found replaced: its
         // revisions are kept, not read at each look.
-        let _ = LampPresentationAssetChanges.shared.generation
+        let _ = [plan.background, imageBlock].compactMap { $0.flatMap(assetURL) }
+            .map { LampPresentationAssetChanges.shared.change(of: $0).generation }
         GeometryReader { geometry in
             let unit = min(
                 geometry.size.width / (style.aspectRatio == .widescreen ? 1_600 : 1_200),
@@ -1512,9 +1513,16 @@ public struct LampPresentationSlideCanvas: View {
     /// this canvas judges its words over at its own wash, for a tool to
     /// judge them at any other. Nil where there is no picture to read, and
     /// where the picture is drawn unsoftened, which is never washed.
+    ///
+    /// Read from the files as they are now, not as the slide last drew
+    /// them: a confirmation reads it twice to see the picture was not
+    /// replaced in between (record 0111), and a picture that arrived where
+    /// there was none changes which is read.
     public func washReading() -> LampPresentationWashReading? {
-        guard let source = backdropSource, let ground = LampPresentationColor(hex: readingTheme.backgroundColor) else { return nil }
-        return LampPresentationAssetImageCache.reading(at: source, aspectRatio: style.aspectRatio, look: backdropLook, ground: ground)
+        LampPresentationAssetImageCache.$readsFresh.withValue(true) {
+            guard let source = backdropSource, let ground = LampPresentationColor(hex: readingTheme.backgroundColor) else { return nil }
+            return LampPresentationAssetImageCache.reading(at: source, aspectRatio: style.aspectRatio, look: backdropLook, ground: ground)
+        }
     }
 
     /// The theme the words' colours are chosen from: the slide's accent and
