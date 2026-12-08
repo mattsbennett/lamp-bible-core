@@ -137,6 +137,42 @@ struct LampPlatformFileTests {
         #expect(try Data(contentsOf: taken) == Data("incoming".utf8))
     }
 
+    /// A file is given another's modification time to the nanosecond, as a
+    /// folder store's copy is off Apple, and a link at the destination is
+    /// re-dated itself, never the file it points to.
+    @Test func aFileIsGivenAnothersTimeExactly() throws {
+        let root = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("source")
+        let copy = root.appendingPathComponent("copy")
+        let elsewhere = root.appendingPathComponent("elsewhere")
+        let link = root.appendingPathComponent("link")
+        for file in [source, copy, elsewhere] { try Data(file.lastPathComponent.utf8).write(to: file) }
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: elsewhere)
+        var dated = [timespec(tv_sec: 1_234, tv_nsec: 567_891_234), timespec(tv_sec: 1_234, tv_nsec: 567_891_234)]
+        #expect(utimensat(AT_FDCWD, source.path, &dated, 0) == 0)
+        let untouched = try Self.modified(elsewhere)
+
+        #expect(LampPlatformFile.copyModificationTime(from: source.path, to: copy.path) == 0)
+        #expect(try Self.modified(copy) == Self.modified(source))
+        #expect(try Self.modified(copy) == (1_234, 567_891_234))
+        #expect(LampPlatformFile.copyModificationTime(from: source.path, to: link.path) == 0)
+        #expect(try Self.modified(link) == (1_234, 567_891_234))
+        #expect(try Self.modified(elsewhere) == untouched)
+        #expect(LampPlatformFile.copyModificationTime(from: root.appendingPathComponent("gone").path, to: copy.path) == ENOENT)
+    }
+
+    /// The modification time of what is at `url`, not followed if a link.
+    private static func modified(_ url: URL) throws -> (Int, Int) {
+        var info = stat()
+        try #require(lstat(url.path, &info) == 0)
+        #if canImport(Darwin)
+        return (Int(info.st_mtimespec.tv_sec), Int(info.st_mtimespec.tv_nsec))
+        #else
+        return (Int(info.st_mtim.tv_sec), Int(info.st_mtim.tv_nsec))
+        #endif
+    }
+
     @Test func anAutoreleasePoolHandsBackWhatItsBodyDoes() throws {
         struct Refused: Error {}
         #expect(withAutoreleasePool { 7 } == 7)

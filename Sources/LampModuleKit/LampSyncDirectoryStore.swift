@@ -22,6 +22,12 @@ import Foundation
 ///
 /// `root` must already be accessible. On the Mac the caller holds its
 /// security scope for the store's whole lifetime, which is now a whole pass.
+///
+/// Only Apple's platforms offer one. Off Apple there is no `NSFileCoordinator`,
+/// so nothing would keep another writer on the device out between a
+/// conditional write's comparison and its write, and the condition would not
+/// hold. Until something serializes writers there, only tests build a store
+/// off Apple, through the internal initialiser, with their own coordination.
 public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
     public enum StoreError: Error, LocalizedError, Equatable {
         /// Not a folder, or an evicted file that never arrived.
@@ -56,6 +62,7 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
             self.resolve = resolve
         }
 
+        #if canImport(Darwin)
         public static let iCloud = ConflictVersions(
             unresolved: { NSFileVersion.unresolvedConflictVersionsOfItem(at: $0)?.map(\.url) ?? [] },
             resolve: { file, urls in
@@ -69,13 +76,53 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
                 }
             }
         )
+        #endif
+    }
+
+    /// What keeps other writers out of a file while the store reads, replaces
+    /// or deletes it: `coordinate` runs the body with the URL to use, once,
+    /// or throws without running it.
+    struct Coordination: Sendable {
+        enum Access: Sendable { case reading, replacing, deleting }
+
+        let coordinate: @Sendable (URL, Access, (URL) throws -> Void) throws -> Void
+
+        #if canImport(Darwin)
+        /// `NSFileCoordinator`, which iCloud and every other coordinating
+        /// writer on the device wait for.
+        static let fileCoordinator = Coordination { url, access, body in
+            var coordinationError: NSError?
+            var failure: Error?
+            var ran = false
+            let coordinator = NSFileCoordinator()
+            switch access {
+            case .reading:
+                coordinator.coordinate(readingItemAt: url, options: [], error: &coordinationError) { coordinated in
+                    ran = true
+                    do { try body(coordinated) } catch { failure = error }
+                }
+            case .replacing, .deleting:
+                coordinator.coordinate(
+                    writingItemAt: url, options: access == .deleting ? .forDeleting : .forReplacing,
+                    error: &coordinationError
+                ) { coordinated in
+                    ran = true
+                    do { try body(coordinated) } catch { failure = error }
+                }
+            }
+            if let failure { throw failure }
+            guard ran else { throw (coordinationError as Error?) ?? StoreError.unreadable(url.path) }
+        }
+        #endif
     }
 
     public let root: URL
     private let downloadTimeout: Duration
     private let conflictVersions: ConflictVersions
+    private let coordination: Coordination
     private let startDownloading: @Sendable (URL) throws -> Void
 
+    #if canImport(Darwin)
     /// `startDownloading` asks iCloud for an evicted file. It must come before
     /// the wait: on iOS a coordinated read of an evicted file doesn't
     /// reliably start the download. Tests pass their own to make a file
@@ -88,9 +135,24 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
             try FileManager.default.startDownloadingUbiquitousItem(at: $0)
         }
     ) {
+        self.init(
+            root: root, downloadTimeout: downloadTimeout, conflictVersions: conflictVersions,
+            coordination: .fileCoordinator, startDownloading: startDownloading
+        )
+    }
+    #endif
+
+    init(
+        root: URL,
+        downloadTimeout: Duration,
+        conflictVersions: ConflictVersions,
+        coordination: Coordination,
+        startDownloading: @escaping @Sendable (URL) throws -> Void
+    ) {
         self.root = root
         self.downloadTimeout = downloadTimeout
         self.conflictVersions = conflictVersions
+        self.coordination = coordination
         self.startDownloading = startDownloading
     }
 
@@ -196,12 +258,12 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
     public func read(path: String, into destination: URL) async throws -> LampSyncDownloadedFile? {
         guard try await materialize(path) else { return nil }
         let source = try url(for: path)
-        let digest: String? = try coordinate(reading: source) { coordinated in
+        let digest: String? = try coordinate(.reading, source) { coordinated in
             try rejectSymbolicLinks(path)
             if hasUnresolvedVersions(coordinated) { throw StoreError.unresolvedVersions(path) }
             guard FileManager.default.fileExists(atPath: coordinated.path) else { return nil }
             try? FileManager.default.removeItem(at: destination)
-            try FileManager.default.copyItem(at: coordinated, to: destination)
+            try Self.copy(coordinated, to: destination)
             return try LampSyncContentRevision.digest(forFileAt: destination)
         }
         return digest.map { LampSyncDownloadedFile(url: destination, revision: Self.revision(forDigest: $0)) }
@@ -212,7 +274,7 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
     public func revision(path: String) async throws -> String? {
         guard try await materialize(path) else { return nil }
         let source = try url(for: path)
-        return try coordinate(reading: source) { coordinated in
+        return try coordinate(.reading, source) { coordinated in
             try rejectSymbolicLinks(path)
             if hasUnresolvedVersions(coordinated) { throw StoreError.unresolvedVersions(path) }
             guard FileManager.default.fileExists(atPath: coordinated.path) else { return nil }
@@ -237,7 +299,7 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
         // and the file itself, not its placeholder, is what goes.
         guard try await materialize(path) else { return }
         let target = try url(for: path)
-        try coordinate(writing: target, options: .forDeleting) { coordinated in
+        try coordinate(.deleting, target) { coordinated in
             try rejectSymbolicLinks(path)
             let outcome = try Self.deleteOutcome(
                 condition: condition,
@@ -262,11 +324,11 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
     ) async throws -> (current: LampSyncDownloadedFile?, versions: [LampSyncDownloadedFile]) {
         guard try await materialize(path) else { return (nil, []) }
         let source = try url(for: path)
-        return try coordinate(reading: source) { coordinated in
+        return try coordinate(.reading, source) { coordinated in
             try rejectSymbolicLinks(path)
             guard FileManager.default.fileExists(atPath: coordinated.path) else { return (nil, []) }
             try? FileManager.default.removeItem(at: destination)
-            try FileManager.default.copyItem(at: coordinated, to: destination)
+            try Self.copy(coordinated, to: destination)
             let current = LampSyncDownloadedFile(
                 url: destination,
                 revision: Self.revision(forDigest: try LampSyncContentRevision.digest(forFileAt: destination))
@@ -286,6 +348,17 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
             }
             return (current, versions)
         }
+    }
+
+    /// A copy of the current file, dated as the file is: a caller reads the
+    /// date of the bytes off the copy. Apple's copy keeps the date itself;
+    /// Linux's Foundation dates a copy when it was made.
+    private static func copy(_ file: URL, to destination: URL) throws {
+        try FileManager.default.copyItem(at: file, to: destination)
+        #if !canImport(Darwin)
+        let failure = LampPlatformFile.copyModificationTime(from: file.path, to: destination.path)
+        guard failure == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(failure)) }
+        #endif
     }
 
     /// A copy of a conflict version as a scratch file of its own, directly in
@@ -356,7 +429,7 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
             at: destination.deletingLastPathComponent(), withIntermediateDirectories: true
         )
         try rejectSymbolicLinks(path)
-        try coordinate(writing: destination, options: .forReplacing) { coordinated in
+        try coordinate(.replacing, destination) { coordinated in
             try rejectSymbolicLinks(path)
             let outcome = try Self.writeOutcome(
                 condition: condition,
@@ -437,25 +510,11 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
         !conflictVersions.unresolved(url).isEmpty
     }
 
-    private func coordinate<T>(reading url: URL, _ body: (URL) throws -> T) throws -> T {
-        var coordinationError: NSError?
-        var result: Result<T, Error>?
-        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { coordinated in
-            result = Result { try body(coordinated) }
-        }
-        if let result { return try result.get() }
-        throw (coordinationError as Error?) ?? StoreError.unreadable(url.path)
-    }
-
-    private func coordinate(
-        writing url: URL, options: NSFileCoordinator.WritingOptions, _ body: (URL) throws -> Void
-    ) throws {
-        var coordinationError: NSError?
-        var result: Result<Void, Error>?
-        NSFileCoordinator().coordinate(writingItemAt: url, options: options, error: &coordinationError) { coordinated in
-            result = Result { try body(coordinated) }
-        }
-        if let result { return try result.get() }
-        throw (coordinationError as Error?) ?? StoreError.unreadable(url.path)
+    /// The body's result, run under the store's coordination.
+    private func coordinate<T>(_ access: Coordination.Access, _ url: URL, _ body: (URL) throws -> T) throws -> T {
+        var result: T?
+        try coordination.coordinate(url, access) { result = try body($0) }
+        guard let result else { throw StoreError.unreadable(url.path) }
+        return result
     }
 }

@@ -40,7 +40,7 @@ struct LampSyncDirectoryStoreTests {
         timeout: Duration = .seconds(5), versions: StagedVersions? = nil
     ) -> LampSyncDirectoryStore {
         LampSyncDirectoryStore(
-            root: root, downloadTimeout: timeout, conflictVersions: versions?.seam ?? .iCloud
+            root: root, downloadTimeout: timeout, conflictVersions: versions?.seam ?? .empty
         ) { url in
             let placeholder = LampSyncDirectoryStore.placeholder(for: url)
             if FileManager.default.fileExists(atPath: placeholder.path) {

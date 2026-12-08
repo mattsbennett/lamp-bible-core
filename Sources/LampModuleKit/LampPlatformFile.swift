@@ -99,6 +99,21 @@ enum LampPlatformFile {
         #endif
     }()
 
+    /// Gives `to` the access and modification times of `from`, to the
+    /// nanosecond, following neither if it is a link: 0, or the `errno`.
+    /// Apple's `stat` names the times `st_atimespec` and `st_mtimespec`, and
+    /// Linux's `st_atim` and `st_mtim`.
+    static func copyModificationTime(from: String, to: String) -> Int32 {
+        var info = stat()
+        guard fstatat(AT_FDCWD, from, &info, AT_SYMLINK_NOFOLLOW) == 0 else { return errno }
+        #if canImport(Darwin)
+        var times = [info.st_atimespec, info.st_mtimespec]
+        #else
+        var times = [info.st_atim, info.st_mtim]
+        #endif
+        return utimensat(AT_FDCWD, to, &times, AT_SYMLINK_NOFOLLOW) == 0 ? 0 : errno
+    }
+
     // MARK: - Extended attributes
 
     /// The name of the extended attribute that holds a resource fork, where

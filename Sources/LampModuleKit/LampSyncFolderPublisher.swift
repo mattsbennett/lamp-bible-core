@@ -76,13 +76,33 @@ public enum LampSyncFolderPublisher {
         }
     }
 
+    #if canImport(Darwin)
+    /// Only on Apple's platforms, as `LampSyncDirectoryStore` is: what an
+    /// evicted file or a conflict version is, and how to fetch or find one,
+    /// is iCloud's. `downloadItem` asks iCloud for an evicted file unless a
+    /// test passes its own.
     public static func capture(
         from folder: URL,
         fileManager: FileManager = .default,
         downloadItem: ((URL) throws -> Void)? = nil
     ) async throws -> LampSyncArchive {
+        try await capture(
+            from: folder, fileManager: fileManager,
+            downloadItem: downloadItem ?? { try fileManager.startDownloadingUbiquitousItem(at: $0) },
+            conflictVersions: .iCloud
+        )
+    }
+    #endif
+
+    static func capture(
+        from folder: URL,
+        fileManager: FileManager,
+        downloadItem: (URL) throws -> Void,
+        conflictVersions: LampSyncDirectoryStore.ConflictVersions
+    ) async throws -> LampSyncArchive {
         let archive = try await captureContents(
-            from: folder, fileManager: fileManager, downloadItem: downloadItem
+            from: folder, fileManager: fileManager, downloadItem: downloadItem,
+            conflictVersions: conflictVersions
         )
         if let sealEntry = archive.entries.first(where: { $0.path == snapshotPath }) {
             guard let seal = try? JSONDecoder().decode(SnapshotSeal.self, from: sealEntry.data),
@@ -96,7 +116,8 @@ public enum LampSyncFolderPublisher {
     private static func captureContents(
         from folder: URL,
         fileManager: FileManager,
-        downloadItem: ((URL) throws -> Void)?
+        downloadItem: (URL) throws -> Void,
+        conflictVersions: LampSyncDirectoryStore.ConflictVersions
     ) async throws -> LampSyncArchive {
         var isDirectory: ObjCBool = false
         guard fileManager.fileExists(atPath: folder.path, isDirectory: &isDirectory),
@@ -124,9 +145,6 @@ public enum LampSyncFolderPublisher {
         }
         if let enumerationError { throw enumerationError }
 
-        let beginDownload = downloadItem ?? {
-            try fileManager.startDownloadingUbiquitousItem(at: $0)
-        }
         for placeholder in placeholders {
             let name = placeholder.lastPathComponent
             let original = placeholder.deletingLastPathComponent().appendingPathComponent(
@@ -135,7 +153,7 @@ public enum LampSyncFolderPublisher {
             if fileManager.fileExists(atPath: original.path) {
                 throw FolderError.unresolvedVersions(original.path)
             }
-            try beginDownload(original)
+            try downloadItem(original)
             var available = false
             for _ in 0..<60 {
                 if fileManager.fileExists(atPath: original.path) {
@@ -150,7 +168,7 @@ public enum LampSyncFolderPublisher {
         let archive = try LampSyncArchive.create(from: folder, fileManager: fileManager)
         for entry in archive.entries {
             let url = folder.appendingPathComponent(entry.path)
-            if NSFileVersion.unresolvedConflictVersionsOfItem(at: url)?.isEmpty == false {
+            if !conflictVersions.unresolved(url).isEmpty {
                 throw FolderError.unresolvedVersions(entry.path)
             }
         }

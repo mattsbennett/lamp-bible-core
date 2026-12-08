@@ -101,11 +101,11 @@ struct LampSyncScratchFileTests {
         }
         #expect(read == Data("written yesterday".utf8))
 
-        // The control: the same copy at a bare scratch name is what the
+        // The control: the same read to a bare scratch name is what the
         // sweep takes, so the sweep above was a real one.
         let bare = LampSyncScratchFile.url()
         defer { try? FileManager.default.removeItem(at: bare) }
-        try FileManager.default.copyItem(at: source, to: bare)
+        _ = try #require(try await store.read(path: "notes.lamp", into: bare))
         #expect(try LaunchSweep.takes(entryHolding: bare, launchedAt: launch))
         #expect(!FileManager.default.fileExists(atPath: bare.path))
     }

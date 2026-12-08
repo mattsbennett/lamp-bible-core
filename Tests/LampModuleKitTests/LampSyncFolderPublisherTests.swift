@@ -74,6 +74,30 @@ struct LampSyncFolderPublisherTests {
         #expect(archive.entries.first?.data == Data("cloud note".utf8))
     }
 
+    /// A file iCloud holds unresolved conflict versions of stops the capture,
+    /// which would otherwise take one side of it as the library.
+    @Test func aFileWithUnresolvedVersionsStopsTheCapture() async throws {
+        let root = try root()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("Remote", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("mine".utf8).write(to: folder.appendingPathComponent("notes.txt"))
+        let theirs = root.appendingPathComponent("theirs")
+        try Data("theirs".utf8).write(to: theirs)
+        let staged = StagedVersions()
+
+        let archive = try await LampSyncFolderPublisher.capture(
+            from: folder, fileManager: .default, downloadItem: { _ in }, conflictVersions: staged.seam
+        )
+        #expect(archive.entries.map(\.path) == ["notes.txt"])
+        staged.add(theirs, to: folder.appendingPathComponent("notes.txt"))
+        await #expect(throws: LampSyncFolderPublisher.FolderError.unresolvedVersions("notes.txt")) {
+            try await LampSyncFolderPublisher.capture(
+                from: folder, fileManager: .default, downloadItem: { _ in }, conflictVersions: staged.seam
+            )
+        }
+    }
+
     @Test func missingFolderDoesNotLookEmpty() async throws {
         let root = try root()
         defer { try? FileManager.default.removeItem(at: root) }
