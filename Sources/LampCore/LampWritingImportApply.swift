@@ -245,6 +245,13 @@ public extension LampWritingImport {
             ? Dictionary(try await store.importableDecks().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             : [:]
 
+        // How the library already spells each kind and series, so a file
+        // spelling one another way is told: both are kept as written, and a
+        // second spelling shows in some places and not others. Compared as
+        // text is shown, so two encodings of one spelling are no difference.
+        let kindsHeld = LampWritingCategory.spellingsHeld(existing.values.map(\.category))
+        let seriesHeld = LampWritingSeries.spellingsHeld(existing.values.map(\.seriesName))
+
         var items: [LampWritingImportItem] = []
         var writings: [String: LampDevotional] = [:]
         var locals: [String: LampDevotional] = [:]
@@ -294,6 +301,16 @@ public extension LampWritingImport {
                         restored.insert(candidate.key)
                         warnings.append("This writing was deleted from Lamp; importing it brings it back.")
                     }
+                }
+                if let kind = LampWritingCategory.canonical(writing.category),
+                   let held = LampWritingCategory.foldedKey(kind).flatMap({ kindsHeld[$0] }),
+                   held != kind {
+                    warnings.append("Lamp spells this kind \u{201C}\(held)\u{201D}; this file\u{2019}s \u{201C}\(kind)\u{201D} is kept as written.")
+                }
+                if let series = LampWritingSeries.name(writing.seriesName),
+                   let held = LampWritingSeries.foldedKey(series).flatMap({ seriesHeld[$0] }),
+                   held != series {
+                    warnings.append("Lamp spells this series \u{201C}\(held)\u{201D}; this file\u{2019}s \u{201C}\(series)\u{201D} is kept as written.")
                 }
                 writings[candidate.key] = writing
                 media[candidate.key] = candidate.media

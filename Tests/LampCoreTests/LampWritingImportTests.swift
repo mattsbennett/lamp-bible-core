@@ -1383,4 +1383,49 @@ struct LampWritingImportTests {
         #expect(second.importedCount == 0)
         #expect(try await library.personalDevotionals().count == 1)
     }
+
+    /// A file spelling a kind or a series another way than the library does
+    /// is told how the library spells it, and keeps its own: both are stored
+    /// as written, and nothing about what is imported changes.
+    @Test func afileSpellingAkindOrSeriesAnotherWayIsToldTheLibrarysSpelling() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        func file(_ name: String, category: String, series: String) -> LampWritingImportFile {
+            LampWritingImportFile(path: "talks/\(name).md", markdown: """
+                ---
+                title: "\(name)"
+                category: "\(category)"
+                series:
+                  name: "\(series)"
+                lastModified: "2026-01-18T11:30:00Z"
+                ---
+
+                Text.
+                """)
+        }
+        let first = try await library.planWritingImport([
+            file("one", category: "Bible class", series: "Parables"),
+            file("two", category: "Bible class", series: "Parables"),
+            file("three", category: "Bible Class", series: "parables"),
+        ])
+        #expect(first.items.allSatisfy { $0.warnings.isEmpty }, "nothing to compare with yet")
+        try await library.applyWritingImport(first, selecting: Set(first.items.map(\.id)))
+
+        let plan = try await library.planWritingImport([
+            file("four", category: "BIBLE  CLASS", series: "PARABLES"),
+            file("five", category: "Bible class", series: "Parables"),
+        ])
+        let four = try #require(plan.items.first { $0.path == "talks/four.md" })
+        #expect(four.action == .create)
+        #expect(four.warnings == [
+            "Lamp spells this kind \u{201C}Bible class\u{201D}; this file\u{2019}s \u{201C}BIBLE CLASS\u{201D} is kept as written.",
+            "Lamp spells this series \u{201C}Parables\u{201D}; this file\u{2019}s \u{201C}PARABLES\u{201D} is kept as written.",
+        ])
+        #expect(try #require(plan.items.first { $0.path == "talks/five.md" }).warnings.isEmpty)
+        try await library.applyWritingImport(plan, selecting: Set(plan.items.map(\.id)))
+        let stored = try #require(await library.personalDevotional(id: four.writingID))
+        #expect(stored.category == "BIBLE CLASS")
+        #expect(stored.seriesName == "PARABLES")
+    }
 }
