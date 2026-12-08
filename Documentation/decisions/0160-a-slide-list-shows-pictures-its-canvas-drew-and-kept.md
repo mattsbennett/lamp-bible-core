@@ -10,8 +10,9 @@ passes of blurred covers. So a list shows each slide as a picture,
 same canvas, small, through `ImageRenderer`. It is drawn in the list's size,
 scale, reading direction, legibility weight and Dynamic Type size, and with
 the same path resolution a drawn slide uses. It is kept in memory, by slide,
-pixels and direction, with the whole request. A picture is labelled, drawn
-and kept in one stretch of the main actor. Each file the slide draws from is
+pixels and direction, with the whole request but the slide's speaker notes,
+which are never drawn: a notes-only edit keeps the picture. A picture is
+labelled, drawn and kept in one stretch of the main actor. Each file the slide draws from is
 found, and the stamp of its revision taken from the table of revisions the
 main thread holds; the slide is drawn through a resolver that notes any file
 found elsewhere; the stamps are taken again. It is kept, labelled with them,

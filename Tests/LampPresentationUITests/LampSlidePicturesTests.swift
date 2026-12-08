@@ -301,6 +301,69 @@ final class LampSlidePicturesTests {
         #expect(shelf.entry(LampSlidePictures.key(request)) != nil)
     }
 
+    @Test("A slide drawn without a file it couldn't find is drawn again once the file is there")
+    func aFileFoundAfterItsSlideWasDrawnIsDrawn() async throws {
+        // Not there yet, as a photo still to sync.
+        let missing = request(slide(over: "later.png"))
+        let without = try #require(await LampSlidePictures.draw(missing, on: shelf))
+        let url = try photo("later.png", red: 0.8)
+        await LampPresentationAssetImageCache.rereadRevisions(of: [url])
+        let with = try #require(await LampSlidePictures.draw(missing, on: shelf))
+        #expect(shelf.drawn == 2)
+        #expect(Self.difference(with.image, without.image) > 0.05, "still shown without its photo")
+
+        // A path that led out of the library, so to no file, replaced by the
+        // photo itself.
+        let outside = FileManager.default.temporaryDirectory.appendingPathComponent("lamp-outside-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: outside) }
+        let placed = try photo("placed.png", red: 0.8)
+        try FileManager.default.moveItem(at: placed, to: outside)
+        let link = root.appendingPathComponent("Presentations/Assets/linked.png")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside)
+        let linked = request(slide(over: "linked.png"))
+        let nowhere = try #require(await LampSlidePictures.draw(linked, on: shelf))
+        try FileManager.default.removeItem(at: link)
+        try FileManager.default.copyItem(at: outside, to: link)
+        await LampPresentationAssetImageCache.rereadRevisions(of: [link])
+        let found = try #require(await LampSlidePictures.draw(linked, on: shelf))
+        #expect(shelf.drawn == 4, "kept the picture drawn while its path led nowhere")
+        #expect(Self.difference(found.image, nowhere.image) > 0.05, "still shown without its photo")
+    }
+
+    @Test("A watcher made after the table of them was let go begins where none began before")
+    func aNewWatcherBeginsAtANewEpoch() {
+        let changes = LampPresentationAssetChanges()
+        let folder = URL(fileURLWithPath: "/lamp-epochs-\(UUID().uuidString)")
+        let url = folder.appendingPathComponent("watched.png")
+        let first = changes.change(of: url)
+        let began = first.generation
+        for index in 0..<LampPresentationAssetRevisions.keptAtMost {
+            _ = changes.change(of: folder.appendingPathComponent("\(index).png"))
+        }
+        let second = changes.change(of: url)
+        #expect(second !== first)
+        #expect(second.generation != began, "a row taking the new watcher would keep its task and its stale picture")
+    }
+
+    @Test("A slide whose speaker notes alone changed keeps its picture")
+    func aNotesEditKeepsThePicture() async throws {
+        try photo("notes.png")
+        var slide = slide(over: "notes.png")
+        let drawn = try #require(await LampSlidePictures.draw(request(slide), on: shelf))
+        slide.speakerNotes = "Say this slowly."
+        #expect(LampSlidePictures.kept(request(slide), on: shelf)?.image === drawn.image, "drawn again for its notes")
+        #expect(shelf.drawn == 1)
+    }
+
+    @Test("The slides' encodings held stay within their bound in bytes")
+    func encodingsHeldAreBounded() {
+        let text = String(repeating: "A long title. ", count: 50_000)
+        for index in 0..<20 {
+            _ = request(LampPresentationSlide(layout: .title, blocks: [.init(kind: .title, text: text + "\(index)")]))
+        }
+        #expect(LampSlidePictures.SlideBytes.heldBytes <= LampSlidePictures.SlideBytes.bytesAtMost)
+    }
+
     @Test("A revision that changes, even back, is stamped anew, and a clear never stamps a file as before")
     func stampsAreNeverReused() throws {
         let table = LampPresentationAssetRevisions()
@@ -529,7 +592,7 @@ final class LampSlidePicturesTests {
         let picture = try #require(LampSlidePictures.render(request))
         let entry = LampSlidePictures.Entry(request: request, image: picture.image, label: picture.label, labels: [])
         let pixels = picture.image.bytesPerRow * picture.image.height
-        #expect(LampSlidePictures.Shelf.cost(of: entry) >= pixels + 2 * 80_000 * 13, "a slide's notes held uncounted")
+        #expect(LampSlidePictures.Shelf.cost(of: entry) >= pixels + 80_000 * 13, "a slide's notes held uncounted")
     }
 
     @Test("A check whose row has gone reads nothing and lets nothing go")

@@ -385,6 +385,21 @@ final class LampSlidePictureListTests {
         #expect(shelf.drawn == 1, "drawn again though a newer picture was kept")
     }
 
+    @Test("Two rows asking for one picture before it is kept draw it once")
+    func twoRowsDrawOnce() async throws {
+        try photo("twice.png")
+        let request = request(slide(over: "twice.png"))
+        turns.held = true
+        let first = ask(request)
+        let second = ask(request)
+        await until({ self.turns.waitingCount == 2 }, "both lined up")
+        turns.held = false
+        let one = try #require(await first.value)
+        let other = try #require(await second.value)
+        #expect(shelf.drawn == 1, "drawn \(shelf.drawn) times")
+        #expect(one.image === other.image)
+    }
+
     @Test("A slide's picture is kept in the same turn it is drawn")
     func aPictureIsKeptInItsTurn() async throws {
         try photo("turn.png")

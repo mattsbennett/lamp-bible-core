@@ -204,7 +204,20 @@ final class LampPresentationAssetRevisions: @unchecked Sendable {
 /// that draw it.
 @Observable
 final class LampPresentationAssetChange: @unchecked Sendable {
-    var generation = 0
+    /// Begun at an epoch no watcher began at before, so a row that takes a
+    /// new watcher, as after the table of them was let go, always asks
+    /// again (Codex, round 6).
+    var generation = LampPresentationAssetChange.nextEpoch()
+
+    private static let epochLock = NSLock()
+    nonisolated(unsafe) private static var epochs = 0
+
+    private static func nextEpoch() -> Int {
+        epochLock.lock()
+        defer { epochLock.unlock() }
+        epochs += 1
+        return epochs << 32
+    }
 }
 
 /// Each file's `LampPresentationAssetChange`, made as a slide first

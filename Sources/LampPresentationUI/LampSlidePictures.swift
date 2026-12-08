@@ -71,8 +71,9 @@ public enum LampSlidePictures {
             self.dynamicTypeSize = dynamicTypeSize
         }
 
-        /// The library by its path's bytes, and the whole slide by its
-        /// encoded bytes as well as by its value: two names a `String` holds
+        /// The library by its path's bytes, and the whole slide but its
+        /// speaker notes, which are never drawn, by its encoded bytes as well
+        /// as by its value: two names a `String` holds
         /// equal, as composed and decomposed accents, can be two files, or
         /// two frames' sizing groups, and draw two slides (Codex, rounds 1
         /// and 3).
@@ -80,7 +81,8 @@ public enum LampSlidePictures {
             lhs.size == rhs.size && lhs.scale == rhs.scale && lhs.direction == rhs.direction
                 && lhs.legibilityWeight == rhs.legibilityWeight && lhs.dynamicTypeSize == rhs.dynamicTypeSize
                 && Array(lhs.store.decksDirectoryURL.path.utf8) == Array(rhs.store.decksDirectoryURL.path.utf8)
-                && lhs.style == rhs.style && lhs.slideBytes == rhs.slideBytes && lhs.slide == rhs.slide
+                && lhs.style == rhs.style && lhs.slideBytes == rhs.slideBytes
+                && SlideBytes.drawn(lhs.slide) == SlideBytes.drawn(rhs.slide)
         }
 
         /// How many bytes the slide is encoded in.
@@ -172,8 +174,33 @@ public enum LampSlidePictures {
             #else
             cache.totalCostLimit = 160 * 1_024 * 1_024
             #endif
+            cache.delegate = emptying
             return Shelf(cache: cache)
         }()
+
+        /// Watches the shared shelf, and lets the slides' encodings go once
+        /// it holds no picture.
+        private static let emptying = Emptying()
+
+        private final class Emptying: NSObject, NSCacheDelegate, @unchecked Sendable {
+            private let lock = NSLock()
+            private var held: Set<ObjectIdentifier> = []
+
+            func kept(_ entry: Entry) {
+                lock.lock()
+                held.insert(ObjectIdentifier(entry))
+                lock.unlock()
+            }
+
+            func cache(_ cache: NSCache<AnyObject, AnyObject>, willEvictObject object: Any) {
+                guard let entry = object as? Entry else { return }
+                lock.lock()
+                let removed = held.remove(ObjectIdentifier(entry)) != nil
+                let empty = held.isEmpty
+                lock.unlock()
+                if removed, empty { SlideBytes.empty() }
+            }
+        }
 
         private let cache: NSCache<NSString, Entry>?
         private var all: [NSString: Entry] = [:]
@@ -198,15 +225,21 @@ public enum LampSlidePictures {
         }
 
         /// What an entry holds: its picture's pixels, and its slide twice,
-        /// as a value and as the bytes it is compared by, so a slide with
-        /// long notes counts toward the bound (Codex, round 4).
+        /// as a value, notes and all, and as the bytes it is compared by, so
+        /// a slide with long notes counts toward the bound (Codex, round 4).
         static func cost(of entry: Entry) -> Int {
             entry.image.bytesPerRow * entry.image.height + 2 * entry.request.slideByteCount
+                + entry.request.slide.speakerNotes.utf8.count
         }
 
         func keep(_ entry: Entry, _ key: NSString) {
             let cost = Self.cost(of: entry)
-            if let cache { cache.setObject(entry, forKey: key, cost: cost) } else { all[key] = entry }
+            if let cache {
+                cache.setObject(entry, forKey: key, cost: cost)
+                if self === Shelf.shared { Self.emptying.kept(entry) }
+            } else {
+                all[key] = entry
+            }
             LampSlidePictures.changed?()
         }
 
@@ -228,17 +261,49 @@ public enum LampSlidePictures {
     /// A slide `==` to the one held but stored apart, as one decoded or
     /// edited afresh, is encoded again, so two forms of an accent are never
     /// taken as one.
+    ///
+    /// Speaker notes are left out: they are never drawn, and a deck's can
+    /// be long. What is held is bounded by bytes, and let go whenever the
+    /// shared shelf has no picture left (Codex, round 6).
     enum SlideBytes {
         private static let lock = NSLock()
         nonisolated(unsafe) private static var made: [String: Made] = [:]
         nonisolated(unsafe) private static var encoded = 0
+        nonisolated(unsafe) private static var held = 0
         /// The most slides held: past it, all are let go and made again.
         static let heldAtMost = 1_024
+        /// The most bytes held, encodings and the notes of the slides they
+        /// were made from: past it, all are let go; a slide past it alone
+        /// is encoded at each asking and never held.
+        static let bytesAtMost = 8 * 1_024 * 1_024
+
+        /// `slide` as it is drawn: without its speaker notes.
+        static func drawn(_ slide: LampPresentationSlide) -> LampPresentationSlide {
+            guard !slide.speakerNotes.isEmpty else { return slide }
+            var drawn = slide
+            drawn.speakerNotes = ""
+            return drawn
+        }
+
+        /// How many bytes are held: for tests.
+        static var heldBytes: Int {
+            lock.lock(); defer { lock.unlock() }
+            return held
+        }
+
+        /// Lets every slide held go, as the shelf has let every picture go.
+        static func empty() {
+            lock.lock()
+            made.removeAll()
+            held = 0
+            lock.unlock()
+        }
 
         private struct Made {
             let slide: LampPresentationSlide
             let memory: [UInt8]
             let bytes: Data?
+            let size: Int
         }
 
         /// How many slides have been encoded: for tests.
@@ -257,11 +322,19 @@ public enum LampSlidePictures {
             lock.unlock()
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
-            let bytes = try? encoder.encode(slide)
+            let bytes = try? encoder.encode(drawn(slide))
+            let size = (bytes?.count ?? 0) + slide.speakerNotes.utf8.count
             lock.lock()
             encoded += 1
-            if made.count >= heldAtMost { made.removeAll() }
-            made[slide.id] = Made(slide: slide, memory: memory, bytes: bytes)
+            if let replaced = made.removeValue(forKey: slide.id) { held -= replaced.size }
+            if size <= bytesAtMost {
+                if made.count >= heldAtMost || held + size > bytesAtMost {
+                    made.removeAll()
+                    held = 0
+                }
+                made[slide.id] = Made(slide: slide, memory: memory, bytes: bytes, size: size)
+                held += size
+            }
             lock.unlock()
             return bytes
         }
@@ -275,7 +348,8 @@ public enum LampSlidePictures {
     }
 
     /// The picture kept for `request`, where it is kept and every file it
-    /// was drawn from still has the stamp it was labelled with. Nothing is
+    /// was drawn from is found where it was and still has the stamp it was
+    /// labelled with. Nothing is
     /// read from the disk: a file whose revision isn't held counts as
     /// changed, and is read off the main thread as the slide is drawn. A
     /// picture found stale is let go.
@@ -283,9 +357,18 @@ public enum LampSlidePictures {
         guard request.isDrawable else { return nil }
         let key = key(request)
         guard let entry = shelf.entry(key), entry.request == request else { return nil }
-        for label in entry.labels {
-            guard let url = label.url else { continue }
-            guard LampPresentationAssetRevisions.shared.stamp(of: url) == label.stamp else {
+        let paths = drawnPaths(of: request.slide)
+        guard paths.count == entry.labels.count else {
+            shelf.drop(key)
+            return nil
+        }
+        for (path, label) in zip(paths, entry.labels) {
+            // Found where it was drawn from, nowhere included: a path that
+            // led nowhere as the slide was drawn and leads to a file now is
+            // drawn again (Codex, round 6).
+            let url = request.store.drawnAssetURL(forAssetPath: path)
+            guard samePlace(url, label.url),
+                  url.map({ LampPresentationAssetRevisions.shared.stamp(of: $0) == label.stamp }) ?? true else {
                 shelf.drop(key)
                 return nil
             }
@@ -336,6 +419,9 @@ public enum LampSlidePictures {
     /// with what it read. Nil where its files aren't all read yet, or it
     /// can't be drawn.
     static func drawNow(_ request: Request, on shelf: Shelf) -> Picture? {
+        // Drawn and kept for another row asking for the same picture while
+        // this one waited its turn (Codex, round 6).
+        if let kept = kept(request, on: shelf) { return kept }
         guard request.isDrawable, let labels = labels(of: request) else { return nil }
         let store = request.store
         var places: [[UInt8]: URL?] = [:]

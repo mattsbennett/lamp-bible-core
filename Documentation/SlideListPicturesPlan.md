@@ -45,7 +45,7 @@ What remains is the cost of live canvases: Core Animation commit, AttributeGraph
 5. **Core: one revision sweep per shelf**, once a second, off the main thread, for files with a mounted picture. A still list then sees a replaced file within about a second.
 6. **Core and phone: draw the rest of the deck when idle**, held while scrolling. Decided by recording R2.
 7. **Phone: `DeckLibraryView`'s cover adopts.**
-8. **Mac adopts.** `SlideThumbnailPictures` is deleted and its tests move to core.
+8. **Mac adopts.** `SlideThumbnailPictures` is deleted and its tests move to core. Precondition: the readiness check before a draw must cover the AppKit picture's size. On the Mac, the reduced backdrop and its readability can be cached while the full-size `NSImage` was let go, and the render's `focusedFillContent` then reads the whole file on the main thread for its size (`size(at:)`). Keep the dimensions apart from the image, or make the check include them, so the off-main retry handles that eviction (Codex, round 6).
 9. **Disk tier,** only if R2 misses after item 6. It would use `Library/Caches/LampSlidePictures/` (unsynced), PNG files, a SHA-256 key over every drawing input, a 128 MB cap and least-recently-used eviction.
 10. **Cleanup.** The off-main flag's list path goes, and the reduced-picture cache's phone limit is lowered if measured.
 
