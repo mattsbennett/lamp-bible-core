@@ -1,0 +1,282 @@
+#if canImport(AppKit) && canImport(SwiftUI)
+import AppKit
+import CoreGraphics
+import Foundation
+import ImageIO
+import SwiftUI
+import Testing
+import UniformTypeIdentifiers
+@testable import LampCore
+@testable import LampPresentationUI
+
+/// A slide list shows each slide as a picture its canvas drew once and
+/// kept (`LampSlidePictures`), drawn again only where the slide, how it is
+/// shown or one of its files changed.
+///
+/// Each test keeps its pictures on a shelf of its own, which lets none go.
+@MainActor
+@Suite(.serialized)
+final class LampSlidePicturesTests {
+    private let shelf = LampSlidePictures.Shelf()
+    private let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("lamp-slide-pictures-\(UUID().uuidString)", isDirectory: true)
+    private var store: LampPresentationDeckStore { LampPresentationDeckStore(rootURL: root) }
+    private let style = LampPresentationSlideStyle(theme: LampPresentationTheme.builtIn[0], aspectRatio: .widescreen)
+
+    /// Counting reads, each test holds what is read, which a cache short of
+    /// memory would let go.
+    init() throws {
+        try FileManager.default.createDirectory(
+            at: root.appendingPathComponent("Presentations/Assets"), withIntermediateDirectories: true
+        )
+        LampPresentationAssetImageCache.holdsPictures = true
+        LampPresentationAssetImageCache.countsByFile(true)
+    }
+
+    deinit {
+        LampPresentationAssetImageCache.countsByFile(false)
+        LampPresentationAssetImageCache.holdsPictures = false
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    /// A photo of bands, `width` by `width * 9 / 16`, at `Assets/<name>`.
+    @discardableResult
+    private func photo(_ name: String, red: Double = 0.3, width: Int = 320) throws -> URL {
+        let url = root.appendingPathComponent("Presentations/Assets/\(name)")
+        let height = width * 9 / 16
+        let context = try #require(CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        let band = max(height / 18, 1)
+        for index in 0..<(height / band + 1) {
+            context.setFillColor(CGColor(srgbRed: red + Double(index % 5) * 0.1, green: 0.5, blue: 0.4, alpha: 1))
+            context.fill(CGRect(x: 0, y: index * band, width: width, height: band))
+        }
+        let image = try #require(context.makeImage())
+        let destination = try #require(
+            CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
+        )
+        CGImageDestinationAddImage(destination, image, nil)
+        #expect(CGImageDestinationFinalize(destination))
+        return url
+    }
+
+    private func slide(over name: String, title: String = "A slide over a photo") -> LampPresentationSlide {
+        LampPresentationSlide(layout: .title, blocks: [
+            .init(kind: .image, assetPath: "Assets/\(name)", altText: "A photo", placement: .background),
+            .init(kind: .title, text: title),
+            .init(kind: .subtitle, text: "Versions of the Bible"),
+        ])
+    }
+
+    private func request(
+        _ slide: LampPresentationSlide, width: CGFloat = 320, scale: CGFloat = 2
+    ) -> LampSlidePictures.Request {
+        .init(slide: slide, style: style, store: store, size: CGSize(width: width, height: width * 9 / 16), scale: scale)
+    }
+
+    /// `image`'s pixels, as 8-bit sRGB.
+    private func pixels(of image: CGImage) throws -> [UInt8] {
+        var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        let context = try #require(CGContext(
+            data: &bytes, width: image.width, height: image.height, bitsPerComponent: 8,
+            bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return bytes
+    }
+
+    /// The share of `a`'s channels more than a shade off `b`'s. Rasterised
+    /// twice, the edges of words may differ by a shade: `ImageRenderer`'s
+    /// text drew differently between a full run's early and late renders of
+    /// one slide on the second build machine (2026-11-28).
+    private func differing(_ a: CGImage, _ b: CGImage) throws -> Double {
+        let left = try pixels(of: a)
+        let right = try pixels(of: b)
+        guard a.width == b.width, a.height == b.height, left.count == right.count else { return 1 }
+        var off = 0
+        for index in left.indices where abs(Int(left[index]) - Int(right[index])) > 24 { off += 1 }
+        return Double(off) / Double(max(left.count, 1))
+    }
+
+    @Test("A slide's picture is its canvas's own drawing, small, over its picture")
+    func thePictureIsTheCanvasOwnDrawing() async throws {
+        try photo("behind.png")
+        let slide = slide(over: "behind.png")
+        let picture = try #require(await LampSlidePictures.draw(request(slide), on: shelf))
+        #expect(picture.image.width == 640 && picture.image.height == 360)
+
+        // The canvas a list drew live, drawn by hand.
+        let canvas = LampPresentationSlideCanvas(
+            slide: slide, deck: LampPresentationDeck(title: "Pictures", slides: [slide]), store: store, compact: true
+        )
+        .frame(width: 320, height: 180)
+        .environment(\.displayScale, 2)
+        let renderer = ImageRenderer(content: canvas)
+        renderer.scale = 2
+        let byHand = try #require(renderer.cgImage)
+        #expect(try differing(picture.image, byHand) < 0.005)
+        #expect(picture.label.contains("A slide over a photo"))
+    }
+
+    /// `view` drawn once two looks running agree: a slide's words are
+    /// judged as it first lays out, and coloured a turn of the run loop
+    /// after. Each turn runs what is waiting and doesn't wait.
+    private func settled(_ view: NSView) throws -> NSBitmapImageRep {
+        func look() throws -> NSBitmapImageRep {
+            view.layoutSubtreeIfNeeded()
+            let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: rep)
+            return rep
+        }
+        var live = try look()
+        for _ in 0..<50 {
+            RunLoop.main.run(mode: .default, before: .distantPast)
+            let next = try look()
+            if next.tiffRepresentation == live.tiffRepresentation { break }
+            live = next
+        }
+        return live
+    }
+
+    @Test("A slide's picture agrees with the slide drawn live in a window")
+    func itAgreesWithTheHostedLiveCanvas() async throws {
+        try photo("live.png")
+        let slide = slide(over: "live.png", title: "Drawn live")
+        let size = CGSize(width: 320, height: 180)
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        let view = NSHostingView(rootView: LampPresentationSlideCanvas(
+            slide: slide, deck: LampPresentationDeck(title: "Live", slides: [slide]), store: store, compact: true
+        ).frame(width: size.width, height: size.height))
+        window.contentView = view
+        view.frame = NSRect(origin: .zero, size: size)
+        let liveImage = try #require(try settled(view).cgImage)
+        let scale = CGFloat(liveImage.width) / size.width
+        let picture = try #require(await LampSlidePictures.draw(
+            .init(slide: slide, style: style, store: store, size: size, scale: scale), on: shelf
+        ))
+        #expect(picture.image.width == liveImage.width && picture.image.height == liveImage.height)
+        let off = try differing(picture.image, liveImage)
+        #expect(off < 0.005, "\(off * 100)% of channels differ")
+    }
+
+    @Test("A change to anything a slide's picture is drawn from draws it again")
+    func anyRequestFieldChangeRedraws() async throws {
+        try photo("fields.png")
+        let slide = slide(over: "fields.png")
+        let base = request(slide)
+        let first = try #require(await LampSlidePictures.draw(base, on: shelf))
+        #expect(shelf.drawn == 1)
+        // Asked again, as a row scrolled back into view asks: kept.
+        #expect(LampSlidePictures.kept(base, on: shelf)?.image === first.image)
+        #expect(await LampSlidePictures.draw(base, on: shelf)?.image === first.image)
+        #expect(shelf.drawn == 1)
+
+        var changed = slide
+        changed.blocks[1].text = "Changed"
+        let otherRoot = root.appendingPathComponent("Other", isDirectory: true)
+        var theme = style.theme
+        theme.backgroundColor = "#204060"
+        let variants: [(String, LampSlidePictures.Request)] = [
+            ("slide", { var r = base; r.slide = changed; return r }()),
+            ("style", { var r = base; r.style.theme = theme; return r }()),
+            ("library", { var r = base; r.store = LampPresentationDeckStore(rootURL: otherRoot); return r }()),
+            ("size", { var r = base; r.size = CGSize(width: 288, height: 162); return r }()),
+            ("scale", { var r = base; r.scale = 3; return r }()),
+            ("direction", { var r = base; r.direction = .rightToLeft; return r }()),
+            ("weight", { var r = base; r.legibilityWeight = .bold; return r }()),
+            ("type size", { var r = base; r.dynamicTypeSize = .xxxLarge; return r }()),
+        ]
+        // Each against the slide as first drawn, on a shelf of its own: on
+        // one, each variant drawn would take the place of the one before.
+        for (name, variant) in variants {
+            let shelf = LampSlidePictures.Shelf()
+            _ = await LampSlidePictures.draw(base, on: shelf)
+            #expect(LampSlidePictures.kept(variant, on: shelf) == nil, "\(name) changed, still kept")
+            _ = await LampSlidePictures.draw(variant, on: shelf)
+            #expect(shelf.drawn == 2, "\(name) changed, not drawn again")
+        }
+    }
+
+    @Test("A replaced file drops the picture of the slide drawn from it, and only that one")
+    func aReplacedFileDropsOnlyItsSlidesPicture() async throws {
+        let replaced = try photo("replaced.png")
+        try photo("left.png")
+        let first = request(slide(over: "replaced.png"))
+        let second = request(slide(over: "left.png", title: "Another slide"))
+        let drawnFirst = try #require(await LampSlidePictures.draw(first, on: shelf))
+        let drawnSecond = try #require(await LampSlidePictures.draw(second, on: shelf))
+        #expect(LampSlidePictures.kept(first, on: shelf)?.image === drawnFirst.image)
+
+        try photo("replaced.png", red: 0.6, width: 400)
+        await LampPresentationAssetImageCache.rereadRevisions(of: [replaced])
+        #expect(LampSlidePictures.kept(first, on: shelf) == nil, "the file it was drawn from was replaced")
+        #expect(LampSlidePictures.kept(second, on: shelf)?.image === drawnSecond.image)
+        let redrawn = try #require(await LampSlidePictures.draw(first, on: shelf))
+        #expect(redrawn.image !== drawnFirst.image)
+        #expect(shelf.drawn == 3)
+    }
+
+    @Test("Asking whether a picture is kept reads no revision from the disk on the main thread")
+    func keptReadsNoRevisionOnMain() async throws {
+        let url = try photo("asked.png")
+        let request = request(slide(over: "asked.png"))
+        let drawn = try #require(await LampSlidePictures.draw(request, on: shelf))
+        let before = LampPresentationAssetImageCache.revisionsReadOnMain(of: url)
+        for _ in 0..<20 {
+            #expect(LampSlidePictures.kept(request, on: shelf)?.image === drawn.image)
+        }
+        // Its revision let go, as one is past the most kept: not kept, as
+        // it can't be vouched for, and still not read here.
+        LampPresentationAssetRevisions.shared.forget([url])
+        #expect(LampSlidePictures.kept(request, on: shelf) == nil)
+        #expect(LampPresentationAssetImageCache.revisionsReadOnMain(of: url) == before)
+        // Drawn for again, the files are read off the main thread and found
+        // as they were: the picture kept is handed back, not drawn again.
+        #expect(await LampSlidePictures.draw(request, on: shelf)?.image === drawn.image)
+        #expect(shelf.drawn == 1)
+        #expect(LampPresentationAssetImageCache.revisionsReadOnMain(of: url) == before)
+    }
+
+    @Test("A file replaced while its slide is drawn leaves nothing kept")
+    func aFileReplacedMidDrawKeepsNothing() async throws {
+        try photo("midway.png")
+        let request = request(slide(over: "midway.png"))
+        var replacedOnce = false
+        shelf.betweenDrawAndCheck = { [self] in
+            guard !replacedOnce else { return }
+            replacedOnce = true
+            _ = try? photo("midway.png", red: 0.7, width: 480)
+        }
+        let shown = try #require(await LampSlidePictures.draw(request, on: shelf))
+        #expect(replacedOnce)
+        #expect(LampSlidePictures.kept(request, on: shelf) == nil, "kept though its file was replaced as it was drawn")
+        #expect(shelf.entry(LampSlidePictures.key(request)) == nil, "on the shelf though its file was replaced as it was drawn")
+        // Drawn again with the file still, it is kept.
+        let again = try #require(await LampSlidePictures.draw(request, on: shelf))
+        #expect(again.image !== shown.image && shelf.drawn == 2)
+        #expect(LampSlidePictures.kept(request, on: shelf)?.image === again.image)
+    }
+
+    @Test("A slide drawn at twice the scale reads its picture at twice the size")
+    func scaleDoublesTheReadSize() async throws {
+        let url = try photo("scaled.png", width: 1_600)
+        let slide = slide(over: "scaled.png")
+        let box = { (scale: CGFloat) in CGSize(width: 320 * scale, height: 180 * scale) }
+        func isRead(_ scale: CGFloat) -> Bool {
+            LampPresentationAssetImageCache.isRead(at: url, tint: nil, theme: style.theme, covering: box(scale))
+        }
+        #expect(!isRead(1) && !isRead(2))
+        let twice = try #require(await LampSlidePictures.draw(request(slide, scale: 2), on: shelf))
+        #expect(twice.image.width == 640)
+        #expect(isRead(2) && !isRead(1), "read for another scale than it was drawn at")
+        let once = try #require(await LampSlidePictures.draw(request(slide, scale: 1), on: shelf))
+        #expect(once.image.width == 320)
+        #expect(isRead(1))
+    }
+}
+#endif

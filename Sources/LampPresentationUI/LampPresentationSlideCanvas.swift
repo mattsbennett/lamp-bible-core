@@ -868,7 +868,7 @@ public struct LampPresentationSlideCanvas: View {
         } ?? slide.blocks
     }
 
-    private var accessibilityDescription: String {
+    var accessibilityDescription: String {
         let spoken = spokenOrder.compactMap { block -> String? in
             // What the room can see so far, and no more.
             guard isShown(.block(block.id)) else { return nil }

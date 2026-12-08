@@ -1,0 +1,251 @@
+#if canImport(SwiftUI)
+import CoreGraphics
+import Foundation
+import LampCore
+import SwiftUI
+
+/// Slides drawn once as pictures and kept, for a list of a deck's slides:
+/// a slide scrolled back into view shows its picture rather than being
+/// laid out, judged and composited again.
+///
+/// Drawn live, a phone's slide list over a deck of photos spent its main
+/// thread scrolling in Core Animation commits, AttributeGraph updates,
+/// text layout and the offscreen passes of blurred covers, and hitched for
+/// 5.6 s of 40. A picture is drawn by the same canvas the list showed
+/// (`LampPresentationSlideCanvas`, small), at the list's size and scale and
+/// in the reader's direction, weight and type size, so it is the slide as
+/// the list drew it.
+///
+/// A picture is kept with the revision of every file its slide draws from
+/// (`LampPresentationSlide.assetPaths`), read off the main thread before it
+/// is drawn and again after: where a file was replaced in between, the
+/// picture is shown but not kept. Asked whether it is kept, a picture is
+/// checked against the revisions last read (`LampPresentationAssetRevisions`)
+/// and the disk is not asked, so a list scrolled on the main thread reads
+/// nothing there.
+@MainActor
+public enum LampSlidePictures {
+    /// Everything a slide's picture is drawn from.
+    public struct Request: Equatable, Sendable {
+        public var slide: LampPresentationSlide
+        public var style: LampPresentationSlideStyle
+        /// The library the slide's files are read from.
+        public var store: LampPresentationDeckStore
+        /// The slide's size, in points.
+        public var size: CGSize
+        public var scale: CGFloat
+        public var direction: LayoutDirection
+        public var legibilityWeight: LegibilityWeight?
+        public var dynamicTypeSize: DynamicTypeSize
+
+        public init(
+            slide: LampPresentationSlide,
+            style: LampPresentationSlideStyle,
+            store: LampPresentationDeckStore,
+            size: CGSize,
+            scale: CGFloat,
+            direction: LayoutDirection = .leftToRight,
+            legibilityWeight: LegibilityWeight? = nil,
+            dynamicTypeSize: DynamicTypeSize = .large
+        ) {
+            self.slide = slide
+            self.style = style
+            self.store = store
+            self.size = size
+            self.scale = scale
+            self.direction = direction
+            self.legibilityWeight = legibilityWeight
+            self.dynamicTypeSize = dynamicTypeSize
+        }
+
+        /// The library by its decks folder's bytes: two names a `String`
+        /// holds equal can be two folders.
+        public static func == (lhs: Request, rhs: Request) -> Bool {
+            lhs.size == rhs.size && lhs.scale == rhs.scale && lhs.direction == rhs.direction
+                && lhs.legibilityWeight == rhs.legibilityWeight && lhs.dynamicTypeSize == rhs.dynamicTypeSize
+                && Array(lhs.store.decksDirectoryURL.path.utf8) == Array(rhs.store.decksDirectoryURL.path.utf8)
+                && lhs.style == rhs.style && lhs.slide == rhs.slide
+        }
+
+        /// The picture's size in pixels.
+        var pixels: (width: Int, height: Int) {
+            (Int((size.width * scale).rounded()), Int((size.height * scale).rounded()))
+        }
+    }
+
+    /// A file a slide draws from, where it was found and its revision then:
+    /// "-" where its path leads nowhere in the library.
+    struct File: Equatable, Sendable {
+        var url: URL?
+        var revision: String
+    }
+
+    final class Entry {
+        let request: Request
+        let image: CGImage
+        /// What a reader hears for the slide: the canvas's own label.
+        let label: String
+        /// The slide's files as they were read before it was drawn.
+        let files: [File]
+
+        init(request: Request, image: CGImage, label: String, files: [File]) {
+            self.request = request
+            self.image = image
+            self.label = label
+            self.files = files
+        }
+    }
+
+    /// A slide's picture as drawn, and what a reader hears for it.
+    public struct Picture {
+        public let image: CGImage
+        public let label: String
+    }
+
+    /// Where pictures are kept, and how many were drawn into it. A list's is
+    /// `shared`, an NSCache, which lets pictures go when the system wants
+    /// memory back. A test makes its own, which keeps every one, so what it
+    /// checks is the rule and not the machine's memory or another test's
+    /// drawing.
+    @MainActor
+    public final class Shelf {
+        /// About one deck of a hundred slides at a phone list's size, and
+        /// about five at the Mac strip's.
+        public static let shared: Shelf = {
+            let cache = NSCache<NSString, Entry>()
+            #if os(iOS)
+            cache.totalCostLimit = 64 * 1_024 * 1_024
+            #else
+            cache.totalCostLimit = 160 * 1_024 * 1_024
+            #endif
+            return Shelf(cache: cache)
+        }()
+
+        private let cache: NSCache<NSString, Entry>?
+        private var all: [NSString: Entry] = [:]
+        /// How many slides have been drawn here, for a test to tell a kept
+        /// picture from one drawn again.
+        public internal(set) var drawn = 0
+        /// Run between a draw and the read of its files after it: for a test
+        /// to replace a file while a slide is drawn.
+        var betweenDrawAndCheck: (() -> Void)?
+
+        /// A shelf that keeps every picture, for a test.
+        public init() { cache = nil }
+
+        private init(cache: NSCache<NSString, Entry>) { self.cache = cache }
+
+        func entry(_ key: NSString) -> Entry? {
+            if let cache { return cache.object(forKey: key) }
+            return all[key]
+        }
+
+        func keep(_ entry: Entry, _ key: NSString) {
+            let cost = entry.image.bytesPerRow * entry.image.height
+            if let cache { cache.setObject(entry, forKey: key, cost: cost) } else { all[key] = entry }
+        }
+
+        func drop(_ key: NSString) {
+            if let cache { cache.removeObject(forKey: key) } else { all[key] = nil }
+        }
+    }
+
+    /// Where a slide's picture is kept: by slide, pixels and direction. The
+    /// entry holds the whole request, which must match too.
+    static func key(_ request: Request) -> NSString {
+        let pixels = request.pixels
+        return "\(request.slide.id)|\(pixels.width)x\(pixels.height)|\(request.direction)" as NSString
+    }
+
+    /// The picture kept for `request`, where it is kept and its files are
+    /// as it was drawn from, by the revisions last read of them. Nothing is
+    /// read from the disk: a file whose revision isn't known counts as
+    /// changed, and is read off the main thread as the slide is drawn.
+    public static func kept(_ request: Request, on shelf: Shelf) -> Picture? {
+        guard let entry = shelf.entry(key(request)), entry.request == request else { return nil }
+        for file in entry.files {
+            guard let url = file.url else { continue }
+            guard LampPresentationAssetRevisions.shared.known(of: url) == file.revision else { return nil }
+        }
+        return Picture(image: entry.image, label: entry.label)
+    }
+
+    /// The files kept with `request`'s picture, where one is kept: what a
+    /// view showing it watches for a replacement.
+    static func keptFiles(_ request: Request, on shelf: Shelf) -> [URL] {
+        guard let entry = shelf.entry(key(request)), entry.request == request else { return [] }
+        return entry.files.compactMap(\.url)
+    }
+
+    /// The picture for `request`: the one kept where its files are as they
+    /// were, else drawn now and kept. The files' revisions are read off the
+    /// main thread before and after the draw, and the picture is kept only
+    /// where they agree; otherwise it is returned unkept, and the slides
+    /// showing the file have been told it changed.
+    public static func draw(_ request: Request, on shelf: Shelf) async -> Picture? {
+        guard request.size.width >= 1, request.size.height >= 1 else { return nil }
+        let before = await files(of: request)
+        let key = key(request)
+        if let entry = shelf.entry(key), entry.request == request, entry.files == before {
+            return Picture(image: entry.image, label: entry.label)
+        }
+        guard let drawn = render(request) else { return nil }
+        shelf.drawn += 1
+        shelf.betweenDrawAndCheck?()
+        let after = await files(of: request)
+        if after == before {
+            shelf.keep(Entry(request: request, image: drawn.image, label: drawn.label, files: before), key)
+        } else {
+            shelf.drop(key)
+        }
+        return drawn
+    }
+
+    /// The files `request`'s slide draws from, as they are now: found and
+    /// read off the main thread, which keeps each revision for the main
+    /// thread's next look.
+    static func files(of request: Request) async -> [File] {
+        let slide = request.slide
+        let store = request.store
+        return await Task.detached(priority: .userInitiated) {
+            readFiles(of: slide, in: store)
+        }.value
+    }
+
+    nonisolated static func readFiles(of slide: LampPresentationSlide, in store: LampPresentationDeckStore) -> [File] {
+        var seen = Set<String>()
+        return slide.assetPaths.compactMap { path in
+            guard seen.insert(path).inserted else { return nil }
+            let url = store.drawnAssetURL(forAssetPath: path)
+            return File(url: url, revision: url.map(LampPresentationAssetImageCache.freshRevision) ?? "-")
+        }
+    }
+
+    /// The canvas drawing `request`'s slide, as a list draws it, in the
+    /// request's environment rather than whatever the renderer's would be.
+    static func canvas(_ request: Request) -> LampPresentationSlideCanvas {
+        let store = request.store
+        return LampPresentationSlideCanvas(
+            slide: request.slide,
+            style: request.style,
+            compact: true,
+            assetURL: { store.drawnAssetURL(for: $0) }
+        )
+    }
+
+    /// `request`'s slide drawn by its canvas.
+    static func render(_ request: Request) -> Picture? {
+        let canvas = canvas(request)
+        let content = canvas
+            .frame(width: request.size.width, height: request.size.height)
+            .environment(\.displayScale, request.scale)
+            .environment(\.layoutDirection, request.direction)
+            .environment(\.legibilityWeight, request.legibilityWeight)
+            .environment(\.dynamicTypeSize, request.dynamicTypeSize)
+        let renderer = ImageRenderer(content: content)
+        renderer.scale = request.scale
+        guard let image = renderer.cgImage else { return nil }
+        return Picture(image: image, label: canvas.accessibilityDescription)
+    }
+}
+#endif

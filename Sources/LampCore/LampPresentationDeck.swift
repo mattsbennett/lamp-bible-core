@@ -625,7 +625,12 @@ public struct LampPresentationDeckStore: Sendable {
     /// the file is opened (`LampPresentationAssetOpening`), and here within
     /// about a second; nothing writes by this answer.
     public func drawnAssetURL(for block: LampPresentationBlock) -> URL? {
-        guard let assetPath = block.assetPath, LampPresentationDeckValidator.isSafeAssetPath(assetPath) else { return nil }
+        block.assetPath.flatMap(drawnAssetURL(forAssetPath:))
+    }
+
+    /// The file at `assetPath` as a slide draws it (`drawnAssetURL(for:)`).
+    public func drawnAssetURL(forAssetPath assetPath: String) -> URL? {
+        guard LampPresentationDeckValidator.isSafeAssetPath(assetPath) else { return nil }
         let decks = decksDirectoryURL
         LampPresentationAssetOpening.register(decks)
         return LampPresentationAssetPathResolutions.shared.url(

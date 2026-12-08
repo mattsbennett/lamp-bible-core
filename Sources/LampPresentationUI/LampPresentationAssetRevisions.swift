@@ -71,6 +71,24 @@ final class LampPresentationAssetRevisions: @unchecked Sendable {
         return held.revision
     }
 
+    /// The revision kept for the file at `url`, or nil where none is: read
+    /// neither from the disk nor again later. For a kept slide picture,
+    /// which asks it as a list scrolls and is drawn again where it differs
+    /// (`LampSlidePictures`).
+    func known(of url: URL) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return kept[Path(url.path.utf8)]?.revision
+    }
+
+    /// Lets the revisions of the files at `urls` go, as reaching
+    /// `keptAtMost` lets them go: for tests.
+    func forget(_ urls: [URL]) {
+        lock.lock()
+        defer { lock.unlock() }
+        for url in urls { kept[Path(url.path.utf8)] = nil }
+    }
+
     /// The revision of the file at `url` as the disk has it now, kept for
     /// the next look: for a check that must see a file replaced a moment
     /// ago, as a wash's confirmation must (record 0111).

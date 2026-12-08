@@ -87,7 +87,7 @@ enum LampPresentationAssetImageCache {
     }
 
     /// The file at `url` as the disk has it now, whatever thread asks.
-    private static func freshRevision(of url: URL) -> String {
+    static func freshRevision(of url: URL) -> String {
         if let read = readRevision { return read(url) }
         return LampPresentationAssetRevisions.shared.freshRevision(of: url, read: diskRevision)
     }
