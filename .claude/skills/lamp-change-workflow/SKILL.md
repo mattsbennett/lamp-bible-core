@@ -176,14 +176,17 @@ codex exec review --base <sha-before-the-change> \
 - A prompt cannot be combined with `--uncommitted`, `--commit` or `--base`.
   For a focused question (reviewing a document, say), pass the prompt as the
   sole argument to `codex exec` instead.
-- **Tell the reviewer what is already decided.** Where a review would meet
-  recorded limits, run `codex exec` from a checkout at the change's last
-  commit with a prompt instead of `--base`: what the change is, the limits
-  under "already decided, don't raise these", quoted from the records and
-  the files' headers, then the raw diff (`rtk proxy git diff`, as rtk
-  rewrites `git diff`). Tried on process win 1's first round, it found both
-  of `--base`'s findings and two more, and raised no listed limit; with no
-  limits to give, `--base` is simpler.
+- **Tell the reviewer what is already decided, and what the change
+  covers.** Before the first review, state which inputs, callers and
+  conditions the change covers. Where those limits, or recorded ones, would
+  matter to a review, run `codex exec` from a checkout at the change's last
+  commit with a prompt instead of `--base`: what the change is and covers,
+  the limits under "already decided, don't raise these", quoted from the
+  records and the files' headers, then the raw diff (`rtk proxy git diff`,
+  as rtk rewrites `git diff`). Carry them forward in later briefs. Tried on
+  process win 1's first round, it found both of `--base`'s findings and two
+  more, and raised no listed limit; with no limits to give, `--base` is
+  simpler.
 - If a `review_model` is set in `~/.codex/config.toml` it governs reviews,
   whatever `-m` says.
 - Codex reviews the diff, **not the plan**. Checking the change against the
@@ -198,10 +201,32 @@ opinions. For each, decide and say which:
 - **Real but misdiagnosed** — fix the actual cause, and say so.
 - **Not a defect** — say why, in the record if someone will raise it again.
 
-**Then decide whether the change needs another round.** Run the checks
-either way. A fix is not by itself a reason to review again: the round has
-already read the diff, and a cheap fix with a test that bites is checked by
-the suite.
+**After verifying each finding and before deciding on another round, write
+one line per finding:** `Codex P-level | my P-level | ordinary-use trigger,
+or "none: needs …"`. Codex tags P0 (drop everything) through P3 (nice to
+have); that is its opinion. Judge your P-level independently, from the
+trigger and the cost of the failure, never by copying the tag: a reviewer
+ranks what it can construct, not what use reaches. Use `—` for your P-level
+when verification shows no defect within what the change covers.
+
+**If two review rounds verify defects in the same class, stop and send the
+evidence to whoever wrote the plan (step 5) before running another round:**
+the lead decides for a plan the lead wrote, Fable for a plan Fable wrote.
+Another round won't fix it. A repeated report already dispositioned as
+outside what the change covers is not a verified defect and doesn't count.
+After that decision, a fix in that class is taken only if it removes a state
+or is one sound bound. Anything else becomes a recorded limit, with its
+trigger, its impact and why it stays, where the next reviewer will read it.
+
+The usual case is a test or a script that doesn't reach far enough, found
+again in the second round, and the usual decision is this: fix the class
+once, prove the fix bites, write what is still out of reach in the file's
+header, and push without a third round.
+
+**Then decide whether the change needs another round.** Use your P-levels
+and the recorded triggers for the criteria below. Run the checks either way.
+A fix is not by itself a reason to review again: the round has already read
+the diff, and a cheap fix with a test that bites is checked by the suite.
 
 - **Review again only** when this round's fixes resolved:
   - a P0 or P1 (one dispositioned as unreachable doesn't count);
@@ -210,39 +235,22 @@ the suite.
   - a change to a shape, or to code another caller relies on, such as a
     shared helper or a projection two kinds use. A fix there can break what
     the round never looked at.
-- **Otherwise the loop is closed** once the checks pass after the last fix.
-  That is when the round found no unresolved P0 or P1, and what it found is
-  only rare, low-impact edge cases: input or state that real use seldom
-  reaches, where the failure costs little. Fix the cheap ones. For each one
+- **Otherwise the loop is closed** once the review is complete, the required
+  fixes are in, and the checks pass. Fix the cheap findings. For each one
   left, write down its trigger, its impact and why it stays, in the commit
   message, or in the record or the file's header where the next reader of
   that code will look, so leaving it is a decision, not an oversight. Not in
-  the plan (step 1). Don't start
-  another round because the fixes changed the diff: it only finds the next
-  edge case, at half an hour a round.
+  the plan (step 1). Don't start another round because the fixes changed the
+  diff: it only finds the next edge case, at half an hour a round.
 
 When you do review again, review against the **pre-change base**. Re-running
 `--commit` on the original sha misses the fixes, and `--uncommitted` misses
 the original change. A review that failed or was cut short is an outstanding
 review, not a pass.
 
-The P-levels are Codex's: it tags each finding P0 (drop everything) through
-P3 (nice to have). Take the tag as its opinion, not the rule, and judge reach
-and impact yourself. A P1 that is truly unreachable is resolved by
-dispositioning it as not a defect, with the evidence. If a later round raises
-it again, point to that disposition. It does not reopen the loop.
-
-**When a class recurs twice, stop and report it to whoever wrote the
-plan** (step 5): the lead decides for a plan the lead wrote, Fable for a
-plan Fable wrote. Another round won't fix it. After that decision, a fix in
-that class is taken only if it removes a state or is one sound bound.
-Anything else becomes a recorded limit, with its trigger, its impact and
-why it stays, where the next reviewer will read it.
-
-The usual case is a test or a script that doesn't reach far enough, found
-again in the second round, and the usual decision is this: fix the class
-once, prove the fix bites, write what is still out of reach in the file's
-header, and push without a third round.
+A P1 that is truly unreachable is resolved by dispositioning it as not a
+defect, with the evidence. If a later round repeats a finding already shown
+to be unreachable, cite that disposition. It does not reopen the loop.
 
 ## 5. When the evidence contradicts the plan — back to Fable
 
