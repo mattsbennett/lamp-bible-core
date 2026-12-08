@@ -605,8 +605,20 @@ public struct LampPresentationDeckStore: Sendable {
     /// climbs out with `..`, resolves to nil rather than reading a file the
     /// deck has no business naming. `LampPresentationDeckValidator` rejects
     /// such paths too, but a reader should not depend on having validated.
+    ///
+    /// Resolving follows every link along the path, a look at each folder
+    /// in it, and a slide asks as it draws: on the main thread the answer
+    /// is kept, and worked out again off it a second after it was last
+    /// (`LampPresentationAssetPathResolutions`).
     public func assetURL(forAssetPath assetPath: String) -> URL? {
         guard LampPresentationDeckValidator.isSafeAssetPath(assetPath) else { return nil }
+        let decks = decksDirectoryURL
+        return LampPresentationAssetPathResolutions.shared.url(
+            of: assetPath, in: decks.path, resolve: { Self.resolve(assetPath, in: decks) }
+        )
+    }
+
+    private static func resolve(_ assetPath: String, in decksDirectoryURL: URL) -> URL? {
         let resolved = decksDirectoryURL
             .appendingPathComponent(assetPath)
             .standardizedFileURL
@@ -990,5 +1002,61 @@ final class LampPresentationDeckCache: @unchecked Sendable {
     private func touch(_ path: String) {
         if let index = used.firstIndex(of: path) { used.remove(at: index) }
         used.append(path)
+    }
+}
+
+/// Asset paths as last resolved against a library's decks folder, so a
+/// slide drawn on the main thread finds its files without following links
+/// on the disk each time: a slide list on a phone spent 4% of its main
+/// thread there as it scrolled. Kept from a path's first look on the main
+/// thread, and resolved again off it a second after it last was; off the
+/// main thread, resolved afresh each time.
+final class LampPresentationAssetPathResolutions: @unchecked Sendable {
+    static let shared = LampPresentationAssetPathResolutions()
+
+    private struct Kept {
+        var url: URL?
+        var resolved: TimeInterval
+    }
+
+    private let lock = NSLock()
+    private var kept: [String: Kept] = [:]
+    private var resolving: Set<String> = []
+    private let queue = DispatchQueue(label: "lamp.asset-paths", qos: .utility)
+
+    func url(of assetPath: String, in decks: String, resolve: @escaping @Sendable () -> URL?) -> URL? {
+        let key = decks + "\u{0}" + assetPath
+        let now = ProcessInfo.processInfo.systemUptime
+        guard Thread.isMainThread else {
+            let url = resolve()
+            keep(url, key, now)
+            return url
+        }
+        lock.lock()
+        let held = kept[key]
+        let stale = held.map { now - $0.resolved >= 1 && !resolving.contains(key) } ?? false
+        if stale { resolving.insert(key) }
+        lock.unlock()
+        guard let held else {
+            let url = resolve()
+            keep(url, key, now)
+            return url
+        }
+        if stale {
+            queue.async {
+                let url = resolve()
+                self.keep(url, key, ProcessInfo.processInfo.systemUptime)
+                self.lock.lock()
+                self.resolving.remove(key)
+                self.lock.unlock()
+            }
+        }
+        return held.url
+    }
+
+    private func keep(_ url: URL?, _ key: String, _ time: TimeInterval) {
+        lock.lock()
+        kept[key] = Kept(url: url, resolved: time)
+        lock.unlock()
     }
 }

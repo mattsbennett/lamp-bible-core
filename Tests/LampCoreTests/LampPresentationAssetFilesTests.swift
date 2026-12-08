@@ -96,6 +96,31 @@ struct LampPresentationAssetFilesTests {
         #expect(!FileManager.default.fileExists(atPath: fixture.assets.appendingPathComponent("photo.jpg").path))
     }
 
+    /// A path resolved on the main thread is kept, not resolved again at
+    /// each look; a link put in its way after it was resolved is still
+    /// refused, once it is resolved again off the main thread a second on.
+    @MainActor
+    @Test func aLinkPutInAResolvedPathsWayIsRefusedAMomentLater() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try Data("photo".utf8).write(to: fixture.assets.appendingPathComponent("photo.jpg"))
+        #expect(fixture.store.assetURL(forAssetPath: "Assets/photo.jpg") != nil)
+
+        let outside = fixture.root.appendingPathComponent("outside")
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try Data("private".utf8).write(to: outside.appendingPathComponent("photo.jpg"))
+        try FileManager.default.removeItem(at: fixture.assets)
+        try FileManager.default.createSymbolicLink(at: fixture.assets, withDestinationURL: outside)
+
+        try await Task.sleep(for: .seconds(1.2))
+        var resolved = fixture.store.assetURL(forAssetPath: "Assets/photo.jpg")
+        for _ in 0..<40 where resolved != nil {
+            try await Task.sleep(for: .milliseconds(50))
+            resolved = fixture.store.assetURL(forAssetPath: "Assets/photo.jpg")
+        }
+        #expect(resolved == nil, "still resolved through the link")
+    }
+
     @Test func anAssetDirectoryLinkCannotBeReadMergedOrPruned() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

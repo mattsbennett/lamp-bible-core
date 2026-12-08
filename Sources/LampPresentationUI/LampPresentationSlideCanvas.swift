@@ -354,6 +354,9 @@ public struct LampPresentationSlideCanvas: View {
     }
 
     public var body: some View {
+        // Drawn again when a file it may draw is found replaced: its
+        // revisions are kept, not read at each look.
+        let _ = LampPresentationAssetChanges.shared.generation
         GeometryReader { geometry in
             let unit = min(
                 geometry.size.width / (style.aspectRatio == .widescreen ? 1_600 : 1_200),
@@ -2465,6 +2468,19 @@ struct LampSlideLaidOut: Equatable {
     var bounds: [LampSlidePlacedBound]
     var size: CGSize
 
+    /// `rect` on a grid of a 1,024th of a point. Resolved through the
+    /// window's coordinates, a place comes back a rounding error apart
+    /// (about 1e-13 of a point) wherever its view lies, and a slide
+    /// scrolled away and back is a new view: unsettled, a list judged the
+    /// same words again each time a slide came back. A place lies on the
+    /// grid's edge, to flip with that error, only one time in billions;
+    /// the slack below holds even that one still while its view stays.
+    static func settled(_ rect: CGRect) -> CGRect {
+        guard !rect.isNull, !rect.isInfinite else { return rect }
+        func grid(_ value: CGFloat) -> CGFloat { (value * 1_024).rounded() / 1_024 }
+        return CGRect(x: grid(rect.minX), y: grid(rect.minY), width: grid(rect.width), height: grid(rect.height))
+    }
+
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.bounds == rhs.bounds
             && abs(lhs.size.width - rhs.size.width) <= slack && abs(lhs.size.height - rhs.size.height) <= slack
@@ -2511,11 +2527,11 @@ extension View {
                     value: LampSlideLaidOut(
                         bounds: bounds.map { bound in
                             LampSlidePlacedBound(
-                                rect: proxy[bound.anchor],
+                                rect: LampSlideLaidOut.settled(proxy[bound.anchor]),
                                 isShown: bound.isShown,
                                 blockID: bound.blockID,
                                 accented: bound.accented,
-                                clip: bound.clip.map { proxy[$0] },
+                                clip: bound.clip.map { LampSlideLaidOut.settled(proxy[$0]) },
                                 frame: bound.frame
                             )
                         },

@@ -47,14 +47,33 @@ enum LampPresentationAssetImageCache {
     /// and its size, so a file replaced by another of a different size keeps
     /// its date and is still read again, as a sync may replace one.
     ///
-    /// Read through a URL made afresh: one kept and passed again holds the
-    /// values it first read, and would give the old file's.
+    /// On the main thread, kept from the file's first look and read again
+    /// off it (`LampPresentationAssetRevisions`), so a slide drawn there
+    /// asks the disk nothing.
     private static func revision(of url: URL) -> String {
         if let read = readRevision { return read(url) }
+        return LampPresentationAssetRevisions.shared.revision(of: url, read: diskRevision)
+    }
+
+    /// The file at `url` as the disk has it now. Read through a URL made
+    /// afresh: one kept and passed again holds the values it first read,
+    /// and would give the old file's.
+    private static let diskRevision: @Sendable (URL) -> String = { url in
+        if Thread.isMainThread {
+            countsLock.lock()
+            revisionsReadOnMain[url.path, default: 0] += 1
+            countsLock.unlock()
+        }
         let values = try? URL(fileURLWithPath: url.path)
             .resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
         let modified = values?.contentModificationDate?.timeIntervalSince1970 ?? 0
         return "\(url.path)@\(modified)/\(values?.fileSize ?? -1)"
+    }
+
+    /// Reads every file's kept revision again now, as a second's wait
+    /// would, and tells the slides of any that changed: for tests.
+    static func rereadRevisions() async {
+        await LampPresentationAssetRevisions.shared.rereadAll(read: diskRevision)
     }
 
     /// Reads a file's revision in place of the disk, where a test sets it,
@@ -545,16 +564,95 @@ enum LampPresentationAssetImageCache {
         return treatment
     }
 
-    private final class JudgementBox {
-        let judgement: LampPresentationFrameJudgement
-        init(_ judgement: LampPresentationFrameJudgement) { self.judgement = judgement }
+    /// How many judgements this session has asked for, and how many of
+    /// them were judged afresh rather than found kept: each set of words
+    /// over a picture is judged once, so the second stays near the number
+    /// of frames seen however long a list is scrolled.
+    static var judgementCounts: (asked: Int, judged: Int) {
+        countsLock.lock()
+        defer { countsLock.unlock() }
+        return judgementsCounted
     }
 
-    private static let judgements: NSCache<NSString, JudgementBox> = {
-        let cache = NSCache<NSString, JudgementBox>()
-        cache.countLimit = 256
-        return cache
-    }()
+    /// The same, over the picture at `url` alone: for tests, as other
+    /// suites judge words at the same time.
+    static func judgementCounts(of url: URL) -> (asked: Int, judged: Int) {
+        countsLock.lock()
+        defer { countsLock.unlock() }
+        return judgementsCountedByPicture[url.path] ?? (0, 0)
+    }
+
+    /// How many times the main thread has read the revision of the file at
+    /// `url` from the disk: for tests.
+    static func revisionsReadOnMain(of url: URL) -> Int {
+        countsLock.lock()
+        defer { countsLock.unlock() }
+        return revisionsReadOnMain[url.path] ?? 0
+    }
+
+    private static let countsLock = NSLock()
+    nonisolated(unsafe) private static var judgementsCounted = (asked: 0, judged: 0)
+    nonisolated(unsafe) private static var judgementsCountedByPicture: [String: (asked: Int, judged: Int)] = [:]
+    nonisolated(unsafe) private static var revisionsReadOnMain: [String: Int] = [:]
+
+    private static func countJudgement(over source: LampPresentationBackdropSource, judged: Bool) {
+        let path = switch source {
+        case .still(let url): url.path
+        case .posterless(let movie, _): movie.path
+        }
+        countsLock.lock()
+        var counts = judgementsCountedByPicture[path] ?? (0, 0)
+        if judged {
+            judgementsCounted.judged += 1
+            counts.judged += 1
+        } else {
+            judgementsCounted.asked += 1
+            counts.asked += 1
+        }
+        judgementsCountedByPicture[path] = counts
+        countsLock.unlock()
+    }
+
+    /// Judgements kept for the session, the oldest let go past
+    /// `judgementsKeptAtMost`.
+    ///
+    /// An `NSCache` of 256 let them go: a deck of 89 slides laid out as
+    /// columns asks for 560 judgements, and a phone empties an `NSCache` as
+    /// the pictures it decodes press on memory. Scrolled down a slide list
+    /// and back, a third of its judgements were judged again, each a
+    /// reading of its picture's cells costing milliseconds on the main
+    /// thread. A judgement is a few hundred bytes, so a session's are kept.
+    private static let judgementsLock = NSLock()
+    nonisolated(unsafe) private static var judgementsKept: [String: LampPresentationFrameJudgement] = [:]
+    nonisolated(unsafe) private static var judgementsOrder: [String] = []
+    static let judgementsKeptAtMost = 4_096
+
+    private static func keptJudgement(_ key: String) -> LampPresentationFrameJudgement? {
+        judgementsLock.lock()
+        defer { judgementsLock.unlock() }
+        return judgementsKept[key]
+    }
+
+    private static func keep(_ judgement: LampPresentationFrameJudgement, for key: String) {
+        judgementsLock.lock()
+        defer { judgementsLock.unlock() }
+        if judgementsKept.updateValue(judgement, forKey: key) == nil {
+            judgementsOrder.append(key)
+        }
+        if judgementsOrder.count > judgementsKeptAtMost {
+            let gone = judgementsOrder.prefix(judgementsKeptAtMost / 4)
+            for key in gone { judgementsKept[key] = nil }
+            judgementsOrder.removeFirst(gone.count)
+        }
+    }
+
+    /// Lets every judgement go, for tests.
+    static func forgetJudgements() {
+        judgementsLock.lock()
+        judgementsKept = [:]
+        judgementsOrder = []
+        judgementsLock.unlock()
+    }
 
     /// How `ask`'s words are set over the picture at `url`, judged by core
     /// (`LampPresentationBackdrop.judge(_:theme:)`, record 0111) and
@@ -593,11 +691,13 @@ enum LampPresentationAssetImageCache {
             preference(ask.own),
             "\(ask.laidOut)",
             look.washKey,
-        ].joined(separator: "|") as NSString
-        if let cached = judgements.object(forKey: key) { return cached.judgement }
+        ].joined(separator: "|")
+        countJudgement(over: source, judged: false)
+        if let kept = keptJudgement(key) { return kept }
         guard let backdrop = backdrop(at: source, aspectRatio: aspectRatio, look: look) else { return nil }
+        countJudgement(over: source, judged: true)
         let judgement = backdrop.judge(ask, theme: theme)
-        judgements.setObject(JudgementBox(judgement), forKey: key)
+        keep(judgement, for: key)
         return judgement
     }
 

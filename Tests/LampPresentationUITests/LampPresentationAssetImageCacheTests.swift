@@ -95,7 +95,7 @@ struct LampPresentationAssetImageCacheTests {
         }
     }
 
-    @Test func aReplacementKeepingItsDateIsDrawnAsTheNewPicture() throws {
+    @Test func aReplacementKeepingItsDateIsDrawnAsTheNewPicture() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("lamp-image-cache-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -119,6 +119,9 @@ struct LampPresentationAssetImageCacheTests {
 
         try blue.write(to: file)
         try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+        // Seen as the main thread's kept revision is read again, a second
+        // after the last look.
+        await LampPresentationAssetImageCache.rereadRevisions()
         let after = try centre(of: slide, in: folder)
         #expect(after.b > 200 && after.r < 60, "drawn blue: \(after)")
 
