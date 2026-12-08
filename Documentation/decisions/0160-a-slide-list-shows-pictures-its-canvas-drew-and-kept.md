@@ -41,3 +41,12 @@ click.
   shown once the shelf's sweep lands (plan item 5).
 - Memory is bounded by the shelf's limit: 64 MB on iOS, about one deck of a
   hundred slides, and 160 MB on the Mac.
+- A known cost: a slide whose picture behind it is a video still has its
+  movie looked at on the main thread as it is drawn. The canvas asks whether
+  the movie is there and its size (`movingTones`), and, with no readable
+  poster, whether it is there (`backdropSource`). That is one or two file
+  system calls per video slide, once per session, when its picture is first
+  drawn; three slides in the deck this was measured on. It stays because it
+  is a cost, not a wrong picture, and moving it changes the canvas's shape.
+  The fix is to pass the movie facts the off-main pre-read finds into the
+  canvas, so its draw looks at no file.

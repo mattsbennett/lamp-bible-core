@@ -321,6 +321,46 @@ final class LampSlidePictureListTests {
         drawn().last.map { LampSlidePictures.kept($0, on: shelf) != nil } ?? false
     }
 
+    @Test("A row whose picture the shelf let go still sees its file replaced", .timeLimit(.minutes(1)))
+    func aRowWatchesItsFilesAfterItsPictureIsLetGo() async throws {
+        try photo("watched.png", red: 0.9)
+        let drawn = recordDrawn()
+        let view = host(LampSlidePicture(slide: slide(over: "watched.png"), style: style, store: store))
+        await until({ self.lastKept(drawn) }, "kept the picture")
+        let request = try #require(drawn().last)
+        // Let go, as a shelf short of memory lets it go, while the row shows it.
+        shelf.drop(LampSlidePictures.key(request))
+        _ = try settled(view)
+        #expect(shelf.drawn == 1)
+
+        try photo("watched.png", red: 0.2, width: 480)
+        // Its revision read again, as a sweep or another slide reads it.
+        _ = await LampSlidePictures.files(of: request)
+        await until({ self.shelf.drawn == 2 && self.lastKept(drawn) }, "drawn again for its replaced file")
+    }
+
+    @Test("An older draw whose file changed as it drew hands back the newer draw's picture")
+    func anOlderDrawHandsBackANewerPicture() async throws {
+        try photo("overlap.png")
+        let request = request(slide(over: "overlap.png"))
+        let key = LampSlidePictures.key(request)
+        var newer: LampSlidePictures.Entry?
+        shelf.betweenDrawAndCheck = { [self] in
+            guard newer == nil else { return }
+            _ = try? photo("overlap.png", red: 0.7, width: 480)
+            // A draw begun after the file was replaced keeps its picture.
+            guard let files = LampSlidePictures.readFiles(of: request.slide, in: store),
+                  let picture = LampSlidePictures.render(request) else { return }
+            newer = .init(request: request, image: picture.image, label: picture.label, files: files)
+            shelf.keep(newer!, key)
+        }
+        let picture = try #require(await ask(request).value)
+        #expect(newer != nil)
+        #expect(shelf.entry(key) === newer, "an older draw let a newer picture go")
+        #expect(picture.image === newer?.image)
+        #expect(shelf.drawn == 1, "drawn again though a newer picture was kept")
+    }
+
     @Test("A row is its slide's shape and ground until its picture arrives, drawn on the shelf it is given")
     func aRowShowsItsGroundUntilItsPictureArrives() async throws {
         try photo("row.png", red: 0.9)

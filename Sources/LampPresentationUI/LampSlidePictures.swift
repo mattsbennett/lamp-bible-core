@@ -27,7 +27,12 @@ import SwiftUI
 public enum LampSlidePictures {
     /// Everything a slide's picture is drawn from.
     public struct Request: Equatable, Sendable {
-        public var slide: LampPresentationSlide
+        public var slide: LampPresentationSlide {
+            didSet { slideBytes = Self.bytes(of: slide) }
+        }
+        /// The slide as its file would hold it, keys sorted: what it is
+        /// compared by, byte for byte.
+        private var slideBytes: Data?
         public var style: LampPresentationSlideStyle
         /// The library the slide's files are read from.
         public var store: LampPresentationDeckStore
@@ -49,6 +54,7 @@ public enum LampSlidePictures {
             dynamicTypeSize: DynamicTypeSize = .large
         ) {
             self.slide = slide
+            self.slideBytes = Self.bytes(of: slide)
             self.style = style
             self.store = store
             self.size = size
@@ -58,15 +64,22 @@ public enum LampSlidePictures {
             self.dynamicTypeSize = dynamicTypeSize
         }
 
-        /// The library, and the files the slide names, by their bytes: two
-        /// names a `String` holds equal, as composed and decomposed accents,
-        /// can be two files (Codex, round 1).
+        /// The library by its path's bytes, and the whole slide by its
+        /// encoded bytes as well as by its value: two names a `String` holds
+        /// equal, as composed and decomposed accents, can be two files, or
+        /// two frames' sizing groups, and draw two slides (Codex, rounds 1
+        /// and 3).
         public static func == (lhs: Request, rhs: Request) -> Bool {
             lhs.size == rhs.size && lhs.scale == rhs.scale && lhs.direction == rhs.direction
                 && lhs.legibilityWeight == rhs.legibilityWeight && lhs.dynamicTypeSize == rhs.dynamicTypeSize
                 && Array(lhs.store.decksDirectoryURL.path.utf8) == Array(rhs.store.decksDirectoryURL.path.utf8)
-                && lhs.style == rhs.style && lhs.slide == rhs.slide
-                && lhs.slide.assetPaths.map { Array($0.utf8) } == rhs.slide.assetPaths.map { Array($0.utf8) }
+                && lhs.style == rhs.style && lhs.slideBytes == rhs.slideBytes && lhs.slide == rhs.slide
+        }
+
+        private static func bytes(of slide: LampPresentationSlide) -> Data? {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            return try? encoder.encode(slide)
         }
 
         /// The most pixels a side of a picture may have: past it, a size
@@ -112,12 +125,20 @@ public enum LampSlidePictures {
             self.label = label
             self.files = files
         }
+
+        var picture: Picture {
+            Picture(image: image, label: label, watched: files.compactMap(\.url))
+        }
     }
 
     /// A slide's picture as drawn, and what a reader hears for it.
     public struct Picture {
         public let image: CGImage
         public let label: String
+        /// The files it was drawn from, as they were read before it was
+        /// drawn: what a row showing it watches for a replacement, kept or
+        /// let go by the shelf (Codex, round 3).
+        var watched: [URL] = []
     }
 
     /// Where pictures are kept, and how many were drawn into it. A list's is
@@ -187,34 +208,30 @@ public enum LampSlidePictures {
             guard let url = file.url else { continue }
             guard LampPresentationAssetRevisions.shared.known(of: url) == file.revision else { return nil }
         }
-        return Picture(image: entry.image, label: entry.label)
-    }
-
-    /// The files kept with `request`'s picture, where one is kept: what a
-    /// view showing it watches for a replacement.
-    static func keptFiles(_ request: Request, on shelf: Shelf) -> [URL] {
-        guard request.isDrawable, let entry = shelf.entry(key(request)), entry.request == request else { return [] }
-        return entry.files.compactMap(\.url)
+        return entry.picture
     }
 
     /// The picture for `request`: the one kept where its files are as they
     /// were, else drawn now and kept. The files' revisions are read off the
     /// main thread before and after the draw, and the picture is kept only
     /// where they agree; otherwise it is returned unkept, and the slides
-    /// showing the file have been told it changed.
+    /// showing the file have been told it changed. Unkept, it lets go only
+    /// the picture that was kept as it began, never one a newer draw kept
+    /// meanwhile; cancelled as its files are checked, it hands back nothing
+    /// (Codex, round 3).
     public static func draw(_ request: Request, on shelf: Shelf) async -> Picture? {
         guard request.isDrawable, let before = await files(of: request) else { return nil }
         let key = key(request)
-        if let entry = shelf.entry(key), entry.request == request, entry.files == before {
-            return Picture(image: entry.image, label: entry.label)
-        }
-        guard let drawn = render(request) else { return nil }
+        let found = shelf.entry(key)
+        if let found, found.request == request, found.files == before { return found.picture }
+        guard var drawn = render(request) else { return nil }
+        drawn.watched = before.compactMap(\.url)
         shelf.drawn += 1
         shelf.betweenDrawAndCheck?()
-        guard let after = await files(of: request) else { return drawn }
+        guard let after = await files(of: request) else { return nil }
         if after == before {
             shelf.keep(Entry(request: request, image: drawn.image, label: drawn.label, files: before), key)
-        } else {
+        } else if let found, shelf.entry(key) === found {
             shelf.drop(key)
         }
         return drawn

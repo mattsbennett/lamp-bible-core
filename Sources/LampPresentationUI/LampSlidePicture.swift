@@ -75,8 +75,10 @@ private struct LampSlidePictureShown: View {
     var body: some View {
         let kept = LampSlidePictures.kept(request, on: shelf)
         let picture = kept ?? shown
-        // Drawn again where a file it was drawn from is found replaced.
-        let changes = LampSlidePictures.keptFiles(request, on: shelf)
+        // Drawn again where a file it was drawn from is found replaced: the
+        // files of the picture on show, kept or since let go by the shelf
+        // (Codex, round 3).
+        let changes = (picture?.watched ?? [])
             .reduce(0) { $0 &+ LampPresentationAssetChanges.shared.change(of: $1).generation }
         ZStack {
             if let picture {
@@ -141,10 +143,10 @@ extension LampSlidePictures {
         var unkept: Picture?
         for _ in 0..<drawsAtMost {
             guard let before = await files(of: request, visible: waiter.visible) else { return nil }
-            if let entry = shelf.entry(key), entry.request == request, entry.files == before {
-                return Picture(image: entry.image, label: entry.label)
-            }
-            guard let drawn = await drawInTurn(request, on: shelf, for: waiter) else { return nil }
+            let found = shelf.entry(key)
+            if let found, found.request == request, found.files == before { return found.picture }
+            guard var drawn = await drawInTurn(request, on: shelf, for: waiter) else { return nil }
+            drawn.watched = before.compactMap(\.url)
             // Nil where asked for afresh, as a slide edited in the meantime
             // is: the newer asking keeps what it draws, and this leaves it be.
             guard let after = await files(of: request, visible: waiter.visible) else { return nil }
@@ -152,7 +154,9 @@ extension LampSlidePictures {
                 shelf.keep(Entry(request: request, image: drawn.image, label: drawn.label, files: before), key)
                 return drawn
             }
-            if shelf.entry(key)?.request == request { shelf.drop(key) }
+            // Only the picture kept as this draw began, never one a newer
+            // draw kept meanwhile (Codex, round 3).
+            if let found, shelf.entry(key) === found { shelf.drop(key) }
             unkept = drawn
         }
         return unkept

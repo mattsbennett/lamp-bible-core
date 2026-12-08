@@ -306,6 +306,54 @@ final class LampSlidePicturesTests {
         #expect(shelf.drawn == 0)
     }
 
+    @Test("Slides whose frames size with names that differ only in their bytes don't share a picture")
+    func sizingNamesAreComparedByTheirBytes() async throws {
+        func slide(sizingWith name: String) -> LampPresentationSlide {
+            LampPresentationSlide(
+                id: "sized", layout: .title, blocks: [.init(id: "title", kind: .title, text: "Sized", frame: "a")],
+                composition: .init(frames: [
+                    .init(name: "a", x: 0.1, y: 0.1, width: 0.5, height: 0.5, size: 44, sizeWith: name),
+                ])
+            )
+        }
+        let composed = request(slide(sizingWith: "caf\u{E9}"))
+        let decomposed = request(slide(sizingWith: "cafe\u{301}"))
+        #expect(composed.slide == decomposed.slide, "Swift takes the two as one")
+        #expect(composed != decomposed)
+        _ = try #require(await LampSlidePictures.draw(composed, on: shelf))
+        #expect(LampSlidePictures.kept(decomposed, on: shelf) == nil, "the other sizing group's picture shown")
+    }
+
+    @Test("An older draw whose file changed as it drew leaves a newer draw's picture kept")
+    func anOlderDrawLeavesANewerPictureKept() async throws {
+        try photo("overlap.png")
+        let request = request(slide(over: "overlap.png"))
+        let key = LampSlidePictures.key(request)
+        var newer: LampSlidePictures.Entry?
+        shelf.betweenDrawAndCheck = { [self] in
+            guard newer == nil else { return }
+            _ = try? photo("overlap.png", red: 0.7, width: 480)
+            // A draw begun after the file was replaced keeps its picture.
+            guard let files = LampSlidePictures.readFiles(of: request.slide, in: store),
+                  let picture = LampSlidePictures.render(request) else { return }
+            newer = .init(request: request, image: picture.image, label: picture.label, files: files)
+            shelf.keep(newer!, key)
+        }
+        _ = await LampSlidePictures.draw(request, on: shelf)
+        #expect(newer != nil)
+        #expect(shelf.entry(key) === newer, "an older draw let a newer picture go")
+    }
+
+    @Test("A draw cancelled as its files are checked after it hands back nothing")
+    func aDrawCancelledAtItsCheckGivesNothing() async throws {
+        try photo("cancelled.png")
+        let request = request(slide(over: "cancelled.png"))
+        shelf.betweenDrawAndCheck = { withUnsafeCurrentTask { $0?.cancel() } }
+        let drawn = await Task { @MainActor [shelf] in await LampSlidePictures.draw(request, on: shelf) }.value
+        #expect(drawn == nil, "a picture handed back to an asking that had gone")
+        #expect(shelf.entry(LampSlidePictures.key(request)) == nil)
+    }
+
     @Test("A check whose row has gone reads nothing and lets nothing go")
     func aCancelledCheckLetsNothingGo() async throws {
         try photo("gone.png")
