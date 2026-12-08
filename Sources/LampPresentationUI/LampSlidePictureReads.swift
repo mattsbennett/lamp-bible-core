@@ -21,8 +21,15 @@ enum LampSlidePictureReads {
     /// unstarted when the task asking is cancelled, as a slide scrolled
     /// past cancels its own. Begun, `read` is told whether it has since
     /// been cancelled, to stop between one picture and the next.
-    static func read(_ read: @escaping @Sendable (_ cancelled: @escaping @Sendable () -> Bool) -> Void) async {
+    ///
+    /// A slide not yet on screen, as a list lays out a little ahead, waits
+    /// behind those that are (`visible`).
+    static func read(
+        visible: Bool = true,
+        _ read: @escaping @Sendable (_ cancelled: @escaping @Sendable () -> Bool) -> Void
+    ) async {
         let operation = Read(read)
+        operation.queuePriority = visible ? .high : .normal
         await withTaskCancellationHandler {
             await withCheckedContinuation { (finished: CheckedContinuation<Void, Never>) in
                 operation.completionBlock = { finished.resume() }

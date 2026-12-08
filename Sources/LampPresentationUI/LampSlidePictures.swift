@@ -143,10 +143,12 @@ public enum LampSlidePictures {
         func keep(_ entry: Entry, _ key: NSString) {
             let cost = entry.image.bytesPerRow * entry.image.height
             if let cache { cache.setObject(entry, forKey: key, cost: cost) } else { all[key] = entry }
+            LampSlidePictures.changed?()
         }
 
         func drop(_ key: NSString) {
             if let cache { cache.removeObject(forKey: key) } else { all[key] = nil }
+            LampSlidePictures.changed?()
         }
     }
 
