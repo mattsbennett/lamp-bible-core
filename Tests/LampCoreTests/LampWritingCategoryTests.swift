@@ -94,6 +94,33 @@ struct LampWritingCategoryTests {
         #expect(LampWritingCategory.kindsHeld([nil, "", "  "]).isEmpty)
     }
 
+    /// Two spellings of one kind are shown in the one more writings use, so a
+    /// folder of talks imported as "Bible class" keeps that name beside the
+    /// one typed "Bible Class". A tie goes to the capital, whichever order the
+    /// writings came in.
+    @Test func akindIsShownInTheSpellingMostWritingsUse() {
+        let imported = Array(repeating: "Bible class", count: 15) + ["Bible Class"]
+        #expect(LampWritingCategory.kindsHeld(imported) == ["Bible class"])
+        #expect(LampWritingCategory.kindsHeld(imported.reversed()) == ["Bible class"])
+        #expect(LampWritingCategory.spellingsHeld(imported) == ["bible class": "Bible class"])
+        #expect(LampWritingCategory.kindsHeld(["handout", "Handout", "handout"]) == ["handout"])
+        #expect(LampWritingCategory.kindsHeld(["handout", "Handout"]) == ["Handout"])
+        #expect(LampWritingCategory.kindsHeld(["Handout", "handout"]) == ["Handout"])
+    }
+
+    /// A series is told apart as a kind is, case and runs of spaces aside,
+    /// and named in the spelling more writings use; a tie to the capital.
+    @Test func aseriesIsOneWhateverItsCaseAndNamedAsMostWritingsSpellIt() {
+        #expect(LampWritingSeries.foldedKey(" Parables of the  Kingdom ") == "parables of the kingdom")
+        #expect(LampWritingSeries.name("  ") == nil)
+        #expect(LampWritingSeries.foldedKey(nil) == nil)
+        let held = ["Parables of the Kingdom", "Parables of the Kingdom ", "parables of the  kingdom", nil, ""]
+        #expect(LampWritingSeries.spellingsHeld(held) == ["parables of the kingdom": "Parables of the Kingdom"])
+        #expect(LampWritingSeries.spellingsHeld(["romans", "Romans"]) == ["romans": "Romans"])
+        #expect(LampWritingSeries.spellingsHeld(["Romans", "romans"]) == ["romans": "Romans"])
+        #expect(LampWritingSeries.spellingsHeld(["romans", "romans", "Romans"]) == ["romans": "romans"])
+    }
+
     /// What the editor offers grows with the writing: the suggestions first,
     /// in their own order, then whatever else the writer has used.
     @Test func thekindsOfferedIncludeTheOnesAlreadyWritten() {

@@ -58,22 +58,43 @@ public enum LampWritingCategory {
     /// Every kind a library holds, each once, in order.
     ///
     /// This is what a filter lists, and no more: offering a filter for a kind
-    /// nobody has written is noise. Where a library holds two spellings of one
-    /// kind, the earlier in order wins, which is the one that kept its
-    /// capital — the deliberate spelling, and the one `displayName` would have
-    /// produced anyway.
+    /// nobody has written is noise. Each kind is in the spelling
+    /// `spellingsHeld` chooses for it.
     ///
     /// Ordered on the folded key, not the spelling: sorting the spellings puts
     /// every capital first, so a list of Handout, Exhortation, Lament, Study
     /// reads as though it were unsorted.
     public static func kindsHeld(_ stored: [String?]) -> [String] {
-        var byKey: [String: String] = [:]
-        for kind in stored.compactMap(canonical) {
-            guard let key = foldedKey(kind) else { continue }
-            if let held = byKey[key], held <= kind { continue }
-            byKey[key] = kind
+        spellingsHeld(stored).sorted { $0.key < $1.key }.map(\.value)
+    }
+
+    /// The spelling each kind a library holds is shown in, by its folded key.
+    ///
+    /// Where a library holds two spellings of one kind, the one more of its
+    /// writings use: an import of fifteen talks filed "Bible class" is not
+    /// retitled by one writing typed "Bible Class". A tie goes to the earlier
+    /// in order, which is the one that kept its capital, so the answer never
+    /// depends on the order the writings came out of the library. A filter's
+    /// chips and a list grouped by kind both name a kind this way, so the two
+    /// always agree.
+    public static func spellingsHeld(_ stored: [String?]) -> [String: String] {
+        mostUsedSpellings(stored.compactMap(canonical), key: foldedKey)
+    }
+
+    /// Each name in `names` that `key` folds together, by its key, in the
+    /// spelling used most; a tie to the earlier in order. Kinds and series
+    /// are both named this way.
+    static func mostUsedSpellings(_ names: [String], key: (String) -> String?) -> [String: String] {
+        var uses: [String: [String: Int]] = [:]
+        for name in names {
+            guard let folded = key(name) else { continue }
+            uses[folded, default: [:]][name, default: 0] += 1
         }
-        return byKey.sorted { $0.key < $1.key }.map(\.value)
+        return uses.compactMapValues { spellings in
+            spellings.min { lhs, rhs in
+                lhs.value != rhs.value ? lhs.value > rhs.value : lhs.key < rhs.key
+            }?.key
+        }
     }
 
     /// The kinds to offer a writer whose library already holds `stored`: every
