@@ -9,6 +9,17 @@ import UniformTypeIdentifiers
 @testable import LampCore
 @testable import LampPresentationUI
 
+/// The suites that count reads of pictures, through the one line slides
+/// read in and the one cache they keep them in: run one after another and
+/// never beside each other. Beside each other they shared that line and that
+/// cache, and a test that gives a read ten seconds found it not made, twice
+/// in the first four runs of the four suites on a loaded build machine
+/// (record 0150).
+@Suite(.serialized)
+enum LampSlidePictureReadSuites {}
+
+extension LampSlidePictureReadSuites {
+
 /// A slide list shows each slide as a picture its canvas drew once and
 /// kept (`LampSlidePictures`), drawn again only where the slide, how it is
 /// shown or one of its files changed.
@@ -365,5 +376,6 @@ final class LampSlidePicturesTests {
         #expect(once.image.width == 320)
         #expect(isRead(1))
     }
+}
 }
 #endif

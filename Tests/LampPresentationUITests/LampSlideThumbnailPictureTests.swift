@@ -9,6 +9,8 @@ import UniformTypeIdentifiers
 @testable import LampCore
 @testable import LampPresentationUI
 
+extension LampSlidePictureReadSuites {
+
 /// A small slide over a tall photo, as a slide list draws one: the photo is
 /// read no larger than the slide needs, not decoded whole to draw a
 /// thumbnail.
@@ -355,5 +357,6 @@ final class LampSlideThumbnailPictureTests {
         #expect(LampPresentationAssetImageCache.reducedSide(of: photo, covering: CGSize(width: 1_500, height: 844)) == 2_304)
         #expect(LampPresentationAssetImageCache.reducedSide(of: .zero, covering: CGSize(width: 600, height: 338)) == nil)
     }
+}
 }
 #endif

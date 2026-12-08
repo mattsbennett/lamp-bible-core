@@ -9,6 +9,8 @@ import UniformTypeIdentifiers
 @testable import LampCore
 @testable import LampPresentationUI
 
+extension LampSlidePictureReadSuites {
+
 /// A slide list asks for its slides' pictures as rows come on screen
 /// (`LampSlidePicture`): each slide's files and pictures are read off the
 /// main thread, then slides are drawn one a turn of the run loop, those
@@ -366,5 +368,6 @@ final class LampSlidePictureListTests {
         await until({ drawn().count == 2 && self.lastKept(drawn) }, "kept the changed slide's picture")
         #expect(drawn().last?.slide == changed)
     }
+}
 }
 #endif
