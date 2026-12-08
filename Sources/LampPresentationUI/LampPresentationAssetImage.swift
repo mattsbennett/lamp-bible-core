@@ -171,17 +171,37 @@ enum LampPresentationAssetImageCache {
         readsLock.unlock()
     }
 
+    /// Lets the reduced picture of the file at `url` read to cover `box`
+    /// go, for a test, as a cache short of memory may let it go: that one
+    /// alone, so suites running beside it keep theirs.
+    static func forgetReducedPicture(at url: URL, covering box: CGSize) {
+        let read = revision(of: url)
+        guard let value = sizes.object(forKey: read as NSString) else { return }
+        #if canImport(UIKit)
+        let size = value.cgSizeValue
+        #else
+        let size = value.sizeValue
+        #endif
+        guard let side = reducedSide(of: size, covering: box) else { return }
+        let key = "\(read)~\(side)"
+        reduced.removeObject(forKey: key as NSString)
+        readsLock.lock()
+        held[ObjectIdentifier(reduced)]?[key] = nil
+        readsLock.unlock()
+    }
+
     /// Whether reduced pictures read are counted, and every picture read
-    /// is held until this is unset, for tests that count reads: a cache
-    /// lets pictures go when the machine is short of memory, and a test run
-    /// beside many others found its own picture read three times. Never
-    /// set by an app.
+    /// is held, for tests that count reads: a cache lets pictures go when
+    /// the machine is short of memory, and a test run beside many others
+    /// found its own picture read three times. Counted: each suite that
+    /// sets it unsets it, and pictures are held until every one has, as
+    /// suites run side by side (Codex, round 1). Never set by an app.
     static var holdsPictures: Bool {
         get { readsLock.lock(); defer { readsLock.unlock() }; return holding }
         set {
             readsLock.lock()
-            holding = newValue
-            if !newValue {
+            holders = max(holders + (newValue ? 1 : -1), 0)
+            if holders == 0 {
                 held = [:]
                 heldMarks = [:]
             }
@@ -189,7 +209,8 @@ enum LampPresentationAssetImageCache {
         }
     }
 
-    nonisolated(unsafe) private static var holding = false
+    nonisolated(unsafe) private static var holders = 0
+    private static var holding: Bool { holders > 0 }
     /// Pictures held for a test, by the cache they were kept in.
     nonisolated(unsafe) private static var held: [ObjectIdentifier: [String: LampPlatformImage]] = [:]
 

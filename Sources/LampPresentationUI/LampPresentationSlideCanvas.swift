@@ -1612,8 +1612,8 @@ public struct LampPresentationSlideCanvas: View {
     /// Whether what this small slide draws and judges its words from at
     /// `unit` is read: its pictures at its size and the reading of the one
     /// behind it. Nothing is read to answer.
-    func picturesRead(unit: CGFloat) -> Bool {
-        let box = pictureBox(unit: unit)
+    func picturesRead(unit: CGFloat, scale: CGFloat? = nil) -> Bool {
+        let box = pictureBox(unit: unit, scale: scale)
         if let background = plan.background, let still = assetURL(background),
            !LampPresentationAssetImageCache.isRead(at: still, tint: background.tint, theme: style.theme, covering: box) {
             return false

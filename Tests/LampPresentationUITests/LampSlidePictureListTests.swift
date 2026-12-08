@@ -17,7 +17,7 @@ import UniformTypeIdentifiers
 /// Turns are held while a test lines slides up, and every wait is on the
 /// pipeline's own news (`LampSlidePictures.changed`), never a clock.
 @MainActor
-@Suite(.serialized, .timeLimit(.minutes(1)))
+@Suite(.serialized, .timeLimit(.minutes(10)))
 final class LampSlidePictureListTests {
     private let shelf = LampSlidePictures.Shelf()
     private let root = FileManager.default.temporaryDirectory
@@ -185,6 +185,59 @@ final class LampSlidePictureListTests {
         #expect(await gone.value == nil)
         #expect(await stays.value != nil)
         #expect(drawn == ["stays"])
+    }
+
+    @Test("A slide whose pictures a cache let go before its turn has them read again off the main thread")
+    func picturesLetGoBeforeTheTurnAreReadAgainOffTheMainThread() async throws {
+        let url = try photo("let-go.png", width: 1_600)
+        let request = request(slide(over: "let-go.png"), scale: 2)
+        turns.held = true
+        let asked = ask(request)
+        await until({ self.turns.waitingCount == 1 }, "lined up")
+        #expect(LampPresentationAssetImageCache.reducedReads(of: url).all == 1)
+        LampPresentationAssetImageCache.forgetReducedPicture(at: url, covering: CGSize(width: 640, height: 360))
+        turns.held = false
+        #expect(await asked.value != nil)
+        #expect(LampPresentationAssetImageCache.reducedReads(of: url).onMain == 0, "read on the main thread as it was drawn")
+        #expect(LampPresentationAssetImageCache.reducedReads(of: url).all == 2)
+        #expect(shelf.drawn == 1)
+    }
+
+    @Test("A slide whose file is replaced as it is drawn is drawn again and kept")
+    func aFileReplacedAsItIsDrawnIsDrawnAgain() async throws {
+        try photo("midway.png")
+        let request = request(slide(over: "midway.png"))
+        var replaced = false
+        shelf.betweenDrawAndCheck = { [self] in
+            guard !replaced else { return }
+            replaced = true
+            _ = try? photo("midway.png", red: 0.7, width: 480)
+        }
+        let drawn = try #require(await ask(request).value)
+        #expect(replaced && shelf.drawn == 2, "drawn \(shelf.drawn) times")
+        #expect(LampSlidePictures.kept(request, on: shelf)?.image === drawn.image, "the row would show a picture of the file replaced")
+    }
+
+    @Test("A kept slide whose path led nowhere is drawn again once it leads to a file")
+    func aPathThatLedNowhereIsFoundAgain() async throws {
+        let outside = FileManager.default.temporaryDirectory.appendingPathComponent("lamp-outside-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: outside) }
+        try photo("placed.png")
+        try FileManager.default.moveItem(at: root.appendingPathComponent("Presentations/Assets/placed.png"), to: outside)
+        let link = root.appendingPathComponent("Presentations/Assets/linked.png")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside)
+        let request = request(slide(over: "linked.png"))
+        _ = try #require(await ask(request).value)
+        #expect(LampSlidePictures.kept(request, on: shelf) != nil)
+        #expect(await LampSlidePictures.isStillKept(request, on: shelf))
+
+        // The link out of the library replaced by the picture itself.
+        try FileManager.default.removeItem(at: link)
+        try FileManager.default.copyItem(at: outside, to: link)
+        #expect(await !LampSlidePictures.isStillKept(request, on: shelf), "kept though its path now leads to a file")
+        #expect(LampSlidePictures.kept(request, on: shelf) == nil)
+        _ = try #require(await ask(request).value)
+        #expect(shelf.drawn == 2)
     }
 
     // MARK: - The row

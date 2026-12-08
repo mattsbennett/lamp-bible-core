@@ -262,6 +262,42 @@ final class LampSlidePicturesTests {
         #expect(LampSlidePictures.kept(request, on: shelf)?.image === again.image)
     }
 
+    @Test("Slides naming files whose names differ only in their bytes are different slides")
+    func filesAreNamedByTheirBytes() throws {
+        let composed = "Assets/caf\u{E9}.png"
+        let decomposed = "Assets/cafe\u{301}.png"
+        #expect(composed == decomposed, "Swift takes the two as one")
+        func slide(_ path: String) -> LampPresentationSlide {
+            LampPresentationSlide(id: "same", layout: .title, blocks: [
+                .init(id: "picture", kind: .image, assetPath: path, altText: "A", placement: .background),
+            ])
+        }
+        #expect(request(slide(composed)) != request(slide(decomposed)))
+        var both = slide(composed)
+        both.blocks.append(.init(id: "other", kind: .image, assetPath: decomposed, altText: "B"))
+        #expect(LampSlidePictures.readFiles(of: both, in: store).count == 2)
+    }
+
+    @Test("A size no list could give is neither kept nor drawn")
+    func undrawableSizesAreRefused() async throws {
+        let slide = LampPresentationSlide(layout: .title, blocks: [.init(kind: .title, text: "Sized")])
+        for size in [CGSize(width: CGFloat.infinity, height: 180), CGSize(width: CGFloat.nan, height: 180),
+                     CGSize(width: 0, height: 0), CGSize(width: 100_000, height: 56_250)] {
+            let request = LampSlidePictures.Request(slide: slide, style: style, store: store, size: size, scale: 2)
+            #expect(LampSlidePictures.kept(request, on: shelf) == nil)
+            #expect(await LampSlidePictures.draw(request, on: shelf) == nil, "drawn at \(size)")
+        }
+        #expect(shelf.drawn == 0)
+    }
+
+    @Test("Pictures stay held while any suite holds them")
+    func holdsAreCounted() {
+        // This suite holds them from its start.
+        LampPresentationAssetImageCache.holdsPictures = true
+        LampPresentationAssetImageCache.holdsPictures = false
+        #expect(LampPresentationAssetImageCache.holdsPictures, "another suite's letting go let this one's go")
+    }
+
     @Test("A slide drawn at twice the scale reads its picture at twice the size")
     func scaleDoublesTheReadSize() async throws {
         let url = try photo("scaled.png", width: 1_600)

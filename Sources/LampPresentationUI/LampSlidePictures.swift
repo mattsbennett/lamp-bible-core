@@ -58,16 +58,31 @@ public enum LampSlidePictures {
             self.dynamicTypeSize = dynamicTypeSize
         }
 
-        /// The library by its decks folder's bytes: two names a `String`
-        /// holds equal can be two folders.
+        /// The library, and the files the slide names, by their bytes: two
+        /// names a `String` holds equal, as composed and decomposed accents,
+        /// can be two files (Codex, round 1).
         public static func == (lhs: Request, rhs: Request) -> Bool {
             lhs.size == rhs.size && lhs.scale == rhs.scale && lhs.direction == rhs.direction
                 && lhs.legibilityWeight == rhs.legibilityWeight && lhs.dynamicTypeSize == rhs.dynamicTypeSize
                 && Array(lhs.store.decksDirectoryURL.path.utf8) == Array(rhs.store.decksDirectoryURL.path.utf8)
                 && lhs.style == rhs.style && lhs.slide == rhs.slide
+                && lhs.slide.assetPaths.map { Array($0.utf8) } == rhs.slide.assetPaths.map { Array($0.utf8) }
         }
 
-        /// The picture's size in pixels.
+        /// The most pixels a side of a picture may have: past it, a size
+        /// is no list's.
+        static let sideAtMost = 8_192
+
+        /// Whether the picture can be drawn: a size and scale a list could
+        /// give, of at least a pixel and at most `sideAtMost` a side.
+        var isDrawable: Bool {
+            let width = size.width * scale
+            let height = size.height * scale
+            return width.isFinite && height.isFinite && scale > 0 && width >= 1 && height >= 1
+                && width <= CGFloat(Self.sideAtMost) && height <= CGFloat(Self.sideAtMost)
+        }
+
+        /// The picture's size in pixels; only for one `isDrawable`.
         var pixels: (width: Int, height: Int) {
             (Int((size.width * scale).rounded()), Int((size.height * scale).rounded()))
         }
@@ -164,7 +179,7 @@ public enum LampSlidePictures {
     /// read from the disk: a file whose revision isn't known counts as
     /// changed, and is read off the main thread as the slide is drawn.
     public static func kept(_ request: Request, on shelf: Shelf) -> Picture? {
-        guard let entry = shelf.entry(key(request)), entry.request == request else { return nil }
+        guard request.isDrawable, let entry = shelf.entry(key(request)), entry.request == request else { return nil }
         for file in entry.files {
             guard let url = file.url else { continue }
             guard LampPresentationAssetRevisions.shared.known(of: url) == file.revision else { return nil }
@@ -175,7 +190,7 @@ public enum LampSlidePictures {
     /// The files kept with `request`'s picture, where one is kept: what a
     /// view showing it watches for a replacement.
     static func keptFiles(_ request: Request, on shelf: Shelf) -> [URL] {
-        guard let entry = shelf.entry(key(request)), entry.request == request else { return [] }
+        guard request.isDrawable, let entry = shelf.entry(key(request)), entry.request == request else { return [] }
         return entry.files.compactMap(\.url)
     }
 
@@ -185,7 +200,7 @@ public enum LampSlidePictures {
     /// where they agree; otherwise it is returned unkept, and the slides
     /// showing the file have been told it changed.
     public static func draw(_ request: Request, on shelf: Shelf) async -> Picture? {
-        guard request.size.width >= 1, request.size.height >= 1 else { return nil }
+        guard request.isDrawable else { return nil }
         let before = await files(of: request)
         let key = key(request)
         if let entry = shelf.entry(key), entry.request == request, entry.files == before {
@@ -215,9 +230,9 @@ public enum LampSlidePictures {
     }
 
     nonisolated static func readFiles(of slide: LampPresentationSlide, in store: LampPresentationDeckStore) -> [File] {
-        var seen = Set<String>()
+        var seen = Set<[UInt8]>()
         return slide.assetPaths.compactMap { path in
-            guard seen.insert(path).inserted else { return nil }
+            guard seen.insert(Array(path.utf8)).inserted else { return nil }
             let url = store.drawnAssetURL(forAssetPath: path)
             return File(url: url, revision: url.map(LampPresentationAssetImageCache.freshRevision) ?? "-")
         }
