@@ -19,7 +19,7 @@ What remains is the cost of live canvases: Core Animation commit, AttributeGraph
 
 - **One type in core.** `LampSlidePictures` lives in `LampPresentationUI`, shared by both apps. It needs core internals: `revisionKey(of:)`, `picturesToRead`, `LampSlidePictureReads`. The Mac's type isn't moved verbatim, because it stats every file and resolves paths fresh on the main thread at each look.
 - **Drawn by the same canvas.** Pictures are made with `ImageRenderer` (`compact: true`, `drawnAssetURL`), with the environment set explicitly: display scale, direction, legibility weight and Dynamic Type size. `lampSlidePicturesOffMain` is off inside the renderer, which runs no `.task`.
-- **Keyed and freshened.** The key is slide id, pixel size and direction. The entry holds the full request and the revision of every file the slide draws from. Revisions are read before and after a draw, and a picture is kept only if they agree.
+- **Keyed and freshened.** The key is slide id, pixel size and direction. The entry holds the full request and a label: each file the slide draws from, with the stamp its revision had in the main thread's table as the slide was drawn. A picture is labelled, drawn and kept in one stretch of the main actor, and only where nothing changed in it; it stands while every stamp does (see "Revision: label, draw and keep in one step").
 - **Memory.** NSCache with a 64 MB limit on iOS (about one 100-slide deck) and 160 MB on the Mac.
 - **Pace.** First draws are spread out: one per run-loop turn, visible rows first, cancelled waiters dropped. A row keeps its size, and shows its ground until its picture arrives.
 - **Video slides** are stills, as the list already draws them; the movie's revision is in the key.
@@ -62,3 +62,44 @@ Same deck, iPhone 16, Release build, Hitches and Time Profiler plus the draw sig
 | Memory | VM Tracker with the list fully drawn | No higher than today's list |
 
 Neither the Lean model in `Verification/` nor `coverage.json` is touched.
+
+## Revision: label, draw and keep in one step (after Codex rounds 1–5)
+
+Four review rounds kept finding new orderings of one race: a slide's draw against its files changing. The hole was "read the revisions before and after a draw, and keep if they agree". Two equal samples taken across awaits don't prove nothing changed in between; a file can be replaced and put back.
+
+**Mechanism.** There is no per-slide generation and no superseding of draws.
+
+1. **Change stamps.** `LampPresentationAssetRevisions` gets one `UInt64` counter under its lock, never reset.
+   - Each kept revision carries a `stamp`, taken from the counter whenever that path's revision changes, or is first held (including after a clear). Re-reading the same value keeps the stamp.
+   - `stamp(of:)` replaces `known(of:)`.
+2. **`drawNow`: one synchronous stretch on the main actor.** `Turns.draw` calls it in the same stretch as its cancellation check:
+   - resolve each `slide.assetPaths` file on main and read its stamp; a missing stamp means the slide isn't ready and waits for an off-main read and another turn;
+   - render with the resolver wrapped, noting any answer that differs;
+   - read the stamps again;
+   - keep only if nothing differed. The entry's label is `[(url, stamp)]`.
+
+   On main, `revision(of:)` returns the held revision without touching the disk, so "what the canvas read" is "what the table held during the render". The canvas itself is unchanged.
+3. **`kept()`** is valid only while every file's stamp equals the label, and drops a stale entry when it finds one. Draws never drop entries, so the round-3 rule goes.
+4. **`picture()`:**
+   1. read the files off main (this only brings the table up to date);
+   2. return `kept()` if there is one;
+   3. otherwise draw in turn;
+   4. read the files again;
+   5. return `kept()`, or loop.
+
+   The before and after reads no longer label anything.
+5. **Clears are announced.** When either bounded table clears (the revision table `kept`, or `LampPresentationAssetChanges.changes`), the generation of every affected change object is bumped on main, asynchronously. Mounted rows re-evaluate; stamps from before the clear never match again.
+
+**Tests (each must bite):**
+- a revision that changes and changes back gets a new stamp, and a clear never reuses one;
+- round 4 end to end: replace a file and then restore it during a draw, and the kept picture shows the restored file;
+- a table change during the draw keeps nothing, even when it changes back;
+- a picture is kept in the same turn it is drawn;
+- a resolver answering differently during a draw keeps nothing;
+- clearing the revision table tells every watcher;
+- change watchers dropped past the bound are told.
+
+**Still recorded, not fixed:**
+- **The movie check.** It goes to the disk directly, bypassing the table. Record 0160's "a cost, not a wrong picture" is amended: a movie that goes away and comes back during a draw can leave a picture inked as if there were no movie. The fix already named (pass the pre-read's movie facts into the canvas) closes both.
+- **The image cache's stat-then-read** can hold newer pixels under an older revision. Live canvases share this.
+- **Two rows of one slide id with different styles** displace each other on the shelf. This costs a redraw, never a wrong picture.

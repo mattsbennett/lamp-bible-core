@@ -16,13 +16,20 @@ import SwiftUI
 /// in the reader's direction, weight and type size, so it is the slide as
 /// the list drew it.
 ///
-/// A picture is kept with the revision of every file its slide draws from
-/// (`LampPresentationSlide.assetPaths`), read off the main thread before it
-/// is drawn and again after: where a file was replaced in between, the
-/// picture is shown but not kept. Asked whether it is kept, a picture is
-/// checked against the revisions last read (`LampPresentationAssetRevisions`)
-/// and the disk is not asked, so a list scrolled on the main thread reads
-/// nothing there.
+/// A picture is labelled, drawn and kept in one stretch of the main actor
+/// (`drawNow`): each file its slide draws from
+/// (`LampPresentationSlide.assetPaths`) is found and its revision's stamp
+/// taken (`LampPresentationAssetRevisions`), the slide is drawn through a
+/// resolver that notes any file found elsewhere, and the stamps are taken
+/// again. It is kept, labelled with them, only where nothing differed; on
+/// the main thread the canvas takes each revision from the same table, so
+/// the label is what the drawing read. A revision that changes, even back,
+/// is stamped anew, so a kept picture stands only while nothing it was
+/// drawn from changed. Asked whether it is kept, a picture is checked
+/// against the stamps held, and the disk is not asked, so a list scrolled
+/// on the main thread reads nothing there; one found stale is let go.
+/// Revisions are read off the main thread only to bring the table up to
+/// date, around each draw, and their reads label nothing.
 @MainActor
 public enum LampSlidePictures {
     /// Everything a slide's picture is drawn from.
@@ -106,10 +113,18 @@ public enum LampSlidePictures {
     }
 
     /// A file a slide draws from, where it was found and its revision then:
-    /// "-" where its path leads nowhere in the library.
+    /// "-" where its path leads nowhere in the library. Read off the main
+    /// thread.
     struct File: Equatable, Sendable {
         var url: URL?
         var revision: String
+    }
+
+    /// A file a picture was drawn from, where it was found and the stamp of
+    /// its revision as it was drawn: none where its path leads nowhere.
+    struct Label: Equatable, Sendable {
+        var url: URL?
+        var stamp: UInt64?
     }
 
     final class Entry {
@@ -117,18 +132,18 @@ public enum LampSlidePictures {
         let image: CGImage
         /// What a reader hears for the slide: the canvas's own label.
         let label: String
-        /// The slide's files as they were read before it was drawn.
-        let files: [File]
+        /// The slide's files as it was drawn from them.
+        let labels: [Label]
 
-        init(request: Request, image: CGImage, label: String, files: [File]) {
+        init(request: Request, image: CGImage, label: String, labels: [Label]) {
             self.request = request
             self.image = image
             self.label = label
-            self.files = files
+            self.labels = labels
         }
 
         var picture: Picture {
-            Picture(image: image, label: label, watched: files.compactMap(\.url))
+            Picture(image: image, label: label, watched: labels.compactMap(\.url))
         }
     }
 
@@ -136,9 +151,8 @@ public enum LampSlidePictures {
     public struct Picture {
         public let image: CGImage
         public let label: String
-        /// The files it was drawn from, as they were read before it was
-        /// drawn: what a row showing it watches for a replacement, kept or
-        /// let go by the shelf (Codex, round 3).
+        /// The files it was drawn from: what a row showing it watches for a
+        /// replacement, kept or let go by the shelf (Codex, round 3).
         var watched: [URL] = []
     }
 
@@ -166,9 +180,12 @@ public enum LampSlidePictures {
         /// How many slides have been drawn here, for a test to tell a kept
         /// picture from one drawn again.
         public internal(set) var drawn = 0
-        /// Run between a draw and the read of its files after it: for a test
+        /// Run between a draw and the second look at its stamps: for a test
         /// to replace a file while a slide is drawn.
         var betweenDrawAndCheck: (() -> Void)?
+        /// Gives the canvas another answer for a block's file than the
+        /// library's: for a test of a file found elsewhere as it is drawn.
+        var resolving: ((LampPresentationBlock, URL?) -> URL?)?
 
         /// A shelf that keeps every picture, for a test.
         public init() { cache = nil }
@@ -257,43 +274,115 @@ public enum LampSlidePictures {
         return "\(request.slide.id)|\(pixels.width)x\(pixels.height)|\(request.direction)" as NSString
     }
 
-    /// The picture kept for `request`, where it is kept and its files are
-    /// as it was drawn from, by the revisions last read of them. Nothing is
-    /// read from the disk: a file whose revision isn't known counts as
-    /// changed, and is read off the main thread as the slide is drawn.
+    /// The picture kept for `request`, where it is kept and every file it
+    /// was drawn from still has the stamp it was labelled with. Nothing is
+    /// read from the disk: a file whose revision isn't held counts as
+    /// changed, and is read off the main thread as the slide is drawn. A
+    /// picture found stale is let go.
     public static func kept(_ request: Request, on shelf: Shelf) -> Picture? {
-        guard request.isDrawable, let entry = shelf.entry(key(request)), entry.request == request else { return nil }
-        for file in entry.files {
-            guard let url = file.url else { continue }
-            guard LampPresentationAssetRevisions.shared.known(of: url) == file.revision else { return nil }
+        guard request.isDrawable else { return nil }
+        let key = key(request)
+        guard let entry = shelf.entry(key), entry.request == request else { return nil }
+        for label in entry.labels {
+            guard let url = label.url else { continue }
+            guard LampPresentationAssetRevisions.shared.stamp(of: url) == label.stamp else {
+                shelf.drop(key)
+                return nil
+            }
         }
         return entry.picture
     }
 
-    /// The picture for `request`: the one kept where its files are as they
-    /// were, else drawn now and kept. The files' revisions are read off the
-    /// main thread before and after the draw, and the picture is kept only
-    /// where they agree; otherwise it is returned unkept, and the slides
-    /// showing the file have been told it changed. Unkept, it lets go only
-    /// the picture that was kept as it began, never one a newer draw kept
-    /// meanwhile; cancelled as its files are checked, it hands back nothing
-    /// (Codex, round 3).
+    /// The picture for `request`: the one kept, else drawn now and kept
+    /// where nothing it was drawn from changed as it was drawn (`drawNow`).
+    /// Its files are read off the main thread around the draw, to bring
+    /// their revisions up to date; drawn again, up to `drawsAtMost` times,
+    /// where one changed, and the last drawn handed back unkept. Cancelled
+    /// as its files are read, it hands back nothing (Codex, round 3).
     public static func draw(_ request: Request, on shelf: Shelf) async -> Picture? {
-        guard request.isDrawable, let before = await files(of: request) else { return nil }
-        let key = key(request)
-        let found = shelf.entry(key)
-        if let found, found.request == request, found.files == before { return found.picture }
-        guard var drawn = render(request) else { return nil }
-        drawn.watched = before.compactMap(\.url)
+        guard request.isDrawable else { return nil }
+        var unkept: Picture?
+        for _ in 0..<drawsAtMost {
+            guard await files(of: request) != nil else { return nil }
+            if let kept = kept(request, on: shelf) { return kept }
+            if let drawn = drawNow(request, on: shelf) { unkept = drawn }
+            guard await files(of: request) != nil else { return nil }
+            if let kept = kept(request, on: shelf) { return kept }
+        }
+        return unkept
+    }
+
+    /// `request`'s files as the main thread holds them now: each found, and
+    /// the stamp of its revision. Nil where a file found has no revision
+    /// held, as one never read or let go: it is read off the main thread
+    /// first, and the slide drawn in another turn.
+    static func labels(of request: Request) -> [Label]? {
+        var labels: [Label] = []
+        for path in drawnPaths(of: request.slide) {
+            let url = request.store.drawnAssetURL(forAssetPath: path)
+            let stamp = url.flatMap { LampPresentationAssetRevisions.shared.stamp(of: $0) }
+            if url != nil, stamp == nil { return nil }
+            labels.append(Label(url: url, stamp: stamp))
+        }
+        return labels
+    }
+
+    /// Draws `request`'s slide, and keeps it where nothing it was drawn
+    /// from changed as it was drawn, in one stretch of the main actor: its
+    /// files' stamps are taken, it is drawn through a resolver that notes
+    /// any file found other than where they were, and the stamps are taken
+    /// again. On the main thread the canvas takes every revision from the
+    /// table the stamps are from, without the disk, so a picture is labelled
+    /// with what it read. Nil where its files aren't all read yet, or it
+    /// can't be drawn.
+    static func drawNow(_ request: Request, on shelf: Shelf) -> Picture? {
+        guard request.isDrawable, let labels = labels(of: request) else { return nil }
+        let store = request.store
+        var places: [[UInt8]: URL?] = [:]
+        for (path, label) in zip(drawnPaths(of: request.slide), labels) {
+            places.updateValue(label.url, forKey: Array(path.utf8))
+        }
+        let noted = Noted()
+        let resolving = shelf.resolving
+        let resolve: (LampPresentationBlock) -> URL? = { block in
+            var answer = store.drawnAssetURL(for: block)
+            if let resolving { answer = resolving(block, answer) }
+            guard let path = block.assetPath else { return answer }
+            guard let place = places[Array(path.utf8)], samePlace(place, answer) else {
+                noted.elsewhere = true
+                return answer
+            }
+            return answer
+        }
+        guard var drawn = render(request, assetURL: resolve) else { return nil }
+        drawn.watched = labels.compactMap(\.url)
         shelf.drawn += 1
         shelf.betweenDrawAndCheck?()
-        guard let after = await files(of: request) else { return nil }
-        if after == before {
-            shelf.keep(Entry(request: request, image: drawn.image, label: drawn.label, files: before), key)
-        } else if let found, shelf.entry(key) === found {
-            shelf.drop(key)
+        let after = labels.map { Label(url: $0.url, stamp: $0.url.flatMap { LampPresentationAssetRevisions.shared.stamp(of: $0) }) }
+        if !noted.elsewhere, after == labels {
+            shelf.keep(Entry(request: request, image: drawn.image, label: drawn.label, labels: labels), key(request))
         }
         return drawn
+    }
+
+    /// Whether a draw's resolver gave a file other than the one labelled.
+    private final class Noted {
+        var elsewhere = false
+    }
+
+    /// Whether two files found are one, by their paths' bytes.
+    nonisolated static func samePlace(_ one: URL?, _ other: URL?) -> Bool {
+        switch (one, other) {
+        case (nil, nil): true
+        case let (one?, other?): Array(one.path.utf8) == Array(other.path.utf8)
+        default: false
+        }
+    }
+
+    /// The paths `slide` draws from, each once, by its bytes.
+    nonisolated static func drawnPaths(of slide: LampPresentationSlide) -> [String] {
+        var seen = Set<[UInt8]>()
+        return slide.assetPaths.filter { seen.insert(Array($0.utf8)).inserted }
     }
 
     /// The files `request`'s slide draws from, as they are now: found and
@@ -325,9 +414,8 @@ public enum LampSlidePictures {
         in store: LampPresentationDeckStore,
         cancelled: () -> Bool = { false }
     ) -> [File]? {
-        var seen = Set<[UInt8]>()
         var files: [File] = []
-        for path in slide.assetPaths where seen.insert(Array(path.utf8)).inserted {
+        for path in drawnPaths(of: slide) {
             guard !cancelled() else { return nil }
             let url = store.drawnAssetURL(forAssetPath: path)
             files.append(File(url: url, revision: url.map(LampPresentationAssetImageCache.freshRevision) ?? "-"))
@@ -337,19 +425,22 @@ public enum LampSlidePictures {
 
     /// The canvas drawing `request`'s slide, as a list draws it, in the
     /// request's environment rather than whatever the renderer's would be.
-    static func canvas(_ request: Request) -> LampPresentationSlideCanvas {
+    static func canvas(
+        _ request: Request, assetURL: ((LampPresentationBlock) -> URL?)? = nil
+    ) -> LampPresentationSlideCanvas {
         let store = request.store
         return LampPresentationSlideCanvas(
             slide: request.slide,
             style: request.style,
             compact: true,
-            assetURL: { store.drawnAssetURL(for: $0) }
+            assetURL: assetURL ?? { store.drawnAssetURL(for: $0) }
         )
     }
 
-    /// `request`'s slide drawn by its canvas.
-    static func render(_ request: Request) -> Picture? {
-        let canvas = canvas(request)
+    /// `request`'s slide drawn by its canvas, its files found by `assetURL`
+    /// where one is given.
+    static func render(_ request: Request, assetURL: ((LampPresentationBlock) -> URL?)? = nil) -> Picture? {
+        let canvas = canvas(request, assetURL: assetURL)
         let content = canvas
             .frame(width: request.size.width, height: request.size.height)
             .environment(\.displayScale, request.scale)

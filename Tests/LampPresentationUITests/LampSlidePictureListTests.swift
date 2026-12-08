@@ -364,24 +364,66 @@ final class LampSlidePictureListTests {
 
     @Test("An older draw whose file changed as it drew hands back the newer draw's picture")
     func anOlderDrawHandsBackANewerPicture() async throws {
-        try photo("overlap.png")
+        let url = try photo("overlap.png")
         let request = request(slide(over: "overlap.png"))
         let key = LampSlidePictures.key(request)
         var newer: LampSlidePictures.Entry?
         shelf.betweenDrawAndCheck = { [self] in
             guard newer == nil else { return }
             _ = try? photo("overlap.png", red: 0.7, width: 480)
+            _ = LampPresentationAssetImageCache.freshRevision(of: url)
             // A draw begun after the file was replaced keeps its picture.
-            guard let files = LampSlidePictures.readFiles(of: request.slide, in: store),
+            guard let labels = LampSlidePictures.labels(of: request),
                   let picture = LampSlidePictures.render(request) else { return }
-            newer = .init(request: request, image: picture.image, label: picture.label, files: files)
+            newer = .init(request: request, image: picture.image, label: picture.label, labels: labels)
             shelf.keep(newer!, key)
         }
         let picture = try #require(await ask(request).value)
         #expect(newer != nil)
-        #expect(shelf.entry(key) === newer, "an older draw let a newer picture go")
+        #expect(shelf.entry(key) === newer, "an older draw took a newer picture's place")
         #expect(picture.image === newer?.image)
         #expect(shelf.drawn == 1, "drawn again though a newer picture was kept")
+    }
+
+    @Test("A slide's picture is kept in the same turn it is drawn")
+    func aPictureIsKeptInItsTurn() async throws {
+        try photo("turn.png")
+        let request = request(slide(over: "turn.png"))
+        var keptInTurn: [Bool] = []
+        turns.drawnInTurn = { [shelf] in keptInTurn.append(LampSlidePictures.kept($0, on: shelf) != nil) }
+        _ = try #require(await ask(request).value)
+        #expect(keptInTurn == [true], "kept after its turn, or not at all: \(keptInTurn)")
+    }
+
+    @Test("A file replaced and put back as it was while its slide waits is shown as it was put back")
+    func aFileReplacedAndPutBackIsShownAsPutBack() async throws {
+        let url = try photo("back.png", red: 0.3)
+        let original = try Data(contentsOf: url)
+        let date = try #require(try FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date)
+        let request = request(slide(over: "back.png"))
+        let truth = try #require(LampSlidePictures.render(request))
+        turns.held = true
+        let asked = ask(request)
+        await until({ self.turns.waitingCount == 1 }, "lined up")
+        // Replaced while it waits, and read as a list reads it.
+        try photo("back.png", red: 0.9)
+        _ = try #require(await LampSlidePictures.files(of: request))
+        let replacement = try #require(LampSlidePictures.render(request))
+        #expect(LampSlidePicturesTests.difference(replacement.image, truth.image) > 0.05)
+        // Put back as it was, its date too, as soon as it has been drawn.
+        var putBack = false
+        shelf.betweenDrawAndCheck = {
+            guard !putBack else { return }
+            putBack = true
+            try? original.write(to: url)
+            try? FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+        }
+        turns.held = false
+        let shown = try #require(await asked.value)
+        #expect(putBack)
+        let kept = try #require(LampSlidePictures.kept(request, on: shelf))
+        #expect(LampSlidePicturesTests.difference(shown.image, truth.image) < 0.01, "shown as it was replaced")
+        #expect(LampSlidePicturesTests.difference(kept.image, truth.image) < 0.01, "kept as it was replaced")
     }
 
     @Test("A row is its slide's shape and ground until its picture arrives, drawn on the shelf it is given")

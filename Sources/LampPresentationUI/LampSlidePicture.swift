@@ -105,8 +105,9 @@ private struct LampSlidePictureShown: View {
                 guard await !LampSlidePictures.isStillKept(request, on: shelf, following: waiter.reads),
                       !Task.isCancelled else { return }
             }
-            guard let drawn = await LampSlidePictures.picture(request, on: shelf, for: waiter),
-                  !Task.isCancelled else { return }
+            guard let drawn = await LampSlidePictures.picture(request, on: shelf, for: waiter, drawn: { drawn in
+                if !Task.isCancelled { shown = drawn }
+            }), !Task.isCancelled else { return }
             shown = drawn
         }
     }
@@ -131,37 +132,31 @@ extension LampSlidePictures {
     /// else drawn in its turn. Off the main thread first, the files the
     /// slide draws from are found and their revisions read, and the
     /// pictures it draws are read at its size, so the draw on the main
-    /// thread reads nothing; then it is drawn when its turn comes, one
-    /// slide a turn of the run loop, slides on screen before those ahead.
-    /// Nil where the asking task is cancelled first, as a row scrolled
-    /// past cancels its own.
-    ///
-    /// Where a file is replaced while the slide is drawn, it is drawn
-    /// again, up to `drawsAtMost` times, and the last drawn is handed back
-    /// unkept: the row showing it watches only what is kept (Codex,
-    /// round 1).
-    static func picture(_ request: Request, on shelf: Shelf, for waiter: Waiter) async -> Picture? {
+    /// thread reads nothing; then it is drawn, and kept where nothing it
+    /// drew from changed as it was drawn (`drawNow`), when its turn comes,
+    /// one slide a turn of the run loop, slides on screen before those
+    /// ahead. Its files are read again after, to bring their revisions up
+    /// to date: where one changed, the picture kept no longer stands, and
+    /// it is drawn again, up to `drawsAtMost` times, the last drawn handed
+    /// back unkept. Nil where the asking task is cancelled first, as a row
+    /// scrolled past cancels its own. Each picture drawn is handed to
+    /// `drawn` as it is drawn, for the row to show while its files are read
+    /// again.
+    static func picture(
+        _ request: Request, on shelf: Shelf, for waiter: Waiter, drawn shows: (Picture) -> Void = { _ in }
+    ) async -> Picture? {
         guard request.isDrawable else { return nil }
         if let kept = kept(request, on: shelf) { return kept }
-        let key = key(request)
         var unkept: Picture?
         for _ in 0..<drawsAtMost {
-            guard let before = await files(of: request, following: waiter.reads) else { return nil }
-            let found = shelf.entry(key)
-            if let found, found.request == request, found.files == before { return found.picture }
-            guard var drawn = await drawInTurn(request, on: shelf, for: waiter) else { return nil }
-            drawn.watched = before.compactMap(\.url)
-            // Nil where asked for afresh, as a slide edited in the meantime
-            // is: the newer asking keeps what it draws, and this leaves it be.
-            guard let after = await files(of: request, following: waiter.reads) else { return nil }
-            if after == before {
-                shelf.keep(Entry(request: request, image: drawn.image, label: drawn.label, files: before), key)
-                return drawn
+            guard await files(of: request, following: waiter.reads) != nil else { return nil }
+            if let kept = kept(request, on: shelf) { return kept }
+            if let drawn = await drawInTurn(request, on: shelf, for: waiter) {
+                unkept = drawn
+                shows(drawn)
             }
-            // Only the picture kept as this draw began, never one a newer
-            // draw kept meanwhile (Codex, round 3).
-            if let found, shelf.entry(key) === found { shelf.drop(key) }
-            unkept = drawn
+            guard !Task.isCancelled, await files(of: request, following: waiter.reads) != nil else { return nil }
+            if let kept = kept(request, on: shelf) { return kept }
         }
         return unkept
     }
@@ -199,8 +194,8 @@ extension LampSlidePictures {
 
     /// Whether `request`'s kept picture is still what its slide draws: its
     /// files found and their revisions read again off the main thread, the
-    /// ones that led nowhere included. Where they differ, the picture is let
-    /// go and the slides drawing a replaced file are told.
+    /// ones that led nowhere included. Where one is found elsewhere now, or
+    /// its stamp no longer stands, the picture is let go.
     /// Cancelled first, it is taken as kept: the row asking has gone.
     static func isStillKept(
         _ request: Request, on shelf: Shelf, following priority: LampSlidePictureReads.Priority? = nil
@@ -208,9 +203,13 @@ extension LampSlidePictures {
         let key = key(request)
         guard let entry = shelf.entry(key), entry.request == request else { return false }
         guard let now = await files(of: request, following: priority) else { return true }
-        guard now != entry.files else { return true }
-        if shelf.entry(key) === entry { shelf.drop(key) }
-        return false
+        let samePlaces = now.count == entry.labels.count
+            && zip(now, entry.labels).allSatisfy { samePlace($0.url, $1.url) }
+        guard samePlaces else {
+            if shelf.entry(key) === entry { shelf.drop(key) }
+            return false
+        }
+        return kept(request, on: shelf) != nil
     }
 
     static let turns = Turns()
@@ -284,10 +283,10 @@ extension LampSlidePictures {
             guard !Task.isCancelled else { return .cancelled }
             guard ready() else { return .notReady }
             let state = signposter.beginInterval("Draw", id: signposter.makeSignpostID())
-            let drawn = render(request)
+            // Labelled, drawn and kept in this one stretch.
+            let drawn = drawNow(request, on: shelf)
             signposter.endInterval("Draw", state)
-            shelf.drawn += 1
-            shelf.betweenDrawAndCheck?()
+            guard let drawn else { return .notReady }
             drawnInTurn?(request)
             return .drawn(drawn)
         }

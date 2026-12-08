@@ -10,11 +10,20 @@ passes of blurred covers. So a list shows each slide as a picture,
 same canvas, small, through `ImageRenderer`. It is drawn in the list's size,
 scale, reading direction, legibility weight and Dynamic Type size, and with
 the same path resolution a drawn slide uses. It is kept in memory, by slide,
-pixels and direction. Each picture is held with the whole request and the
-revision of every file the slide draws from. Revisions are read off the main
-thread before and after the draw, and the picture is kept only where they
-agree. Asked whether it is kept, a picture is checked against the revisions
-last read, and the disk is not asked. A video slide is a still, as the list
+pixels and direction, with the whole request. A picture is labelled, drawn
+and kept in one stretch of the main actor. Each file the slide draws from is
+found, and the stamp of its revision taken from the table of revisions the
+main thread holds; the slide is drawn through a resolver that notes any file
+found elsewhere; the stamps are taken again. It is kept, labelled with them,
+only where nothing differed. On the main thread the canvas takes every
+revision from that same table, so the label is what the drawing read. A
+revision that changes, even back to what it was, is stamped anew, so a kept
+picture stands only while nothing it was drawn from changed. Asked whether
+it is kept, a picture is checked against the stamps held, and the disk is
+not asked; one found stale is let go. Revisions are read off the main thread
+only to bring that table up to date. A clear of the table, or of the
+watchers a row holds, is told to the rows showing pictures, so none keeps
+one no stamp can vouch for. A video slide is a still, as the list
 already drew it. The presenter remote's next-slide preview stays live: it is
 one canvas and isn't scrolled, and a kept picture there would flash at every
 click.
@@ -46,7 +55,15 @@ click.
   the movie is there and its size (`movingTones`), and, with no readable
   poster, whether it is there (`backdropSource`). That is one or two file
   system calls per video slide, once per session, when its picture is first
-  drawn; three slides in the deck this was measured on. It stays because it
-  is a cost, not a wrong picture, and moving it changes the canvas's shape.
-  The fix is to pass the movie facts the off-main pre-read finds into the
-  canvas, so its draw looks at no file.
+  drawn; three slides in the deck this was measured on. Those calls go to
+  the disk, not the table of revisions, so the label doesn't cover them: a
+  movie that goes away and comes back while its slide is drawn can leave a
+  picture drawn as if it had no movie, kept until the slide's files next
+  change. It stays because moving it changes the canvas's shape. The fix,
+  which closes both, is to pass the movie facts the off-main pre-read finds
+  into the canvas, so its draw looks at no file.
+- The picture cache reads a file's revision and then the file, so a file
+  replaced between the two can be held as newer pixels under the older
+  revision. Live canvases share this; it is not the list's own.
+- Two rows of one slide at one size and direction but different styles take
+  each other's place on the shelf: a redraw, never a wrong picture.

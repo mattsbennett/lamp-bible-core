@@ -246,17 +246,19 @@ final class LampSlidePicturesTests {
         LampPresentationAssetRevisions.shared.forget([url])
         #expect(LampSlidePictures.kept(request, on: shelf) == nil)
         #expect(LampPresentationAssetImageCache.revisionsReadOnMain(of: url) == before)
-        // Drawn for again, the files are read off the main thread and found
-        // as they were: the picture kept is handed back, not drawn again.
-        #expect(await LampSlidePictures.draw(request, on: shelf)?.image === drawn.image)
-        #expect(shelf.drawn == 1)
+        // Drawn for again, the files are read off the main thread and
+        // stamped anew, as after any letting go: drawn again, and nothing
+        // read here.
+        #expect(await LampSlidePictures.draw(request, on: shelf) != nil)
+        #expect(shelf.drawn == 2)
         #expect(LampPresentationAssetImageCache.revisionsReadOnMain(of: url) == before)
     }
 
-    @Test("A file replaced while its slide is drawn leaves nothing kept")
+    @Test("A file replaced while its slide is drawn leaves only a picture of the file as it is now kept")
     func aFileReplacedMidDrawKeepsNothing() async throws {
         try photo("midway.png")
         let request = request(slide(over: "midway.png"))
+        let old = try #require(await LampSlidePictures.draw(request, on: LampSlidePictures.Shelf()))
         var replacedOnce = false
         shelf.betweenDrawAndCheck = { [self] in
             guard !replacedOnce else { return }
@@ -265,12 +267,118 @@ final class LampSlidePicturesTests {
         }
         let shown = try #require(await LampSlidePictures.draw(request, on: shelf))
         #expect(replacedOnce)
-        #expect(LampSlidePictures.kept(request, on: shelf) == nil, "kept though its file was replaced as it was drawn")
-        #expect(shelf.entry(LampSlidePictures.key(request)) == nil, "on the shelf though its file was replaced as it was drawn")
-        // Drawn again with the file still, it is kept.
-        let again = try #require(await LampSlidePictures.draw(request, on: shelf))
-        #expect(again.image !== shown.image && shelf.drawn == 2)
-        #expect(LampSlidePictures.kept(request, on: shelf)?.image === again.image)
+        #expect(shelf.drawn == 2, "drawn \(shelf.drawn) times")
+        #expect(LampSlidePictures.kept(request, on: shelf)?.image === shown.image)
+        #expect(Self.difference(shown.image, old.image) > 0.05, "kept a picture of the file replaced")
+    }
+
+    @Test("A file changed and changed back as its slide is drawn leaves nothing kept")
+    func aTableChangeDuringTheDrawKeepsNothing() async throws {
+        let url = try photo("flicker.png")
+        let request = request(slide(over: "flicker.png"))
+        _ = try #require(await LampSlidePictures.files(of: request))
+        let revision = LampPresentationAssetImageCache.freshRevision(of: url)
+        shelf.betweenDrawAndCheck = {
+            // Read as another revision, then as the one it had.
+            _ = LampPresentationAssetRevisions.shared.freshRevision(of: url, read: { _ in "\(revision)-other" })
+            _ = LampPresentationAssetRevisions.shared.freshRevision(of: url, read: { _ in revision })
+        }
+        _ = try #require(LampSlidePictures.drawNow(request, on: shelf))
+        #expect(shelf.entry(LampSlidePictures.key(request)) == nil, "kept though its file changed as it was drawn")
+    }
+
+    @Test("A slide whose file is found elsewhere as it is drawn keeps nothing")
+    func aFileFoundElsewhereKeepsNothing() async throws {
+        try photo("here.png")
+        let elsewhere = try photo("elsewhere.png", red: 0.7)
+        let request = request(slide(over: "here.png"))
+        _ = try #require(await LampSlidePictures.files(of: request))
+        shelf.resolving = { block, found in block.assetPath == "Assets/here.png" ? elsewhere : found }
+        _ = try #require(LampSlidePictures.drawNow(request, on: shelf))
+        #expect(shelf.entry(LampSlidePictures.key(request)) == nil, "kept though drawn from a file it wasn't labelled with")
+        shelf.resolving = nil
+        _ = try #require(LampSlidePictures.drawNow(request, on: shelf))
+        #expect(shelf.entry(LampSlidePictures.key(request)) != nil)
+    }
+
+    @Test("A revision that changes, even back, is stamped anew, and a clear never stamps a file as before")
+    func stampsAreNeverReused() throws {
+        let table = LampPresentationAssetRevisions()
+        let url = URL(fileURLWithPath: "/lamp-stamps-\(UUID().uuidString)/one.png")
+        func stamp(reading revision: String, at url: URL) -> UInt64? {
+            _ = table.freshRevision(of: url, read: { _ in revision })
+            return table.stamp(of: url)
+        }
+        let first = try #require(stamp(reading: "a", at: url))
+        #expect(stamp(reading: "a", at: url) == first, "read again as it was, stamped anew")
+        let changed = try #require(stamp(reading: "b", at: url))
+        let back = try #require(stamp(reading: "a", at: url))
+        #expect(changed != first)
+        #expect(back != first && back != changed, "changed back, stamped as before")
+        var given: Set<UInt64> = [first, changed, back]
+        for index in 0..<LampPresentationAssetRevisions.keptAtMost {
+            let other = url.deletingLastPathComponent().appendingPathComponent("\(index).png")
+            if let stamped = stamp(reading: "a", at: other) { given.insert(stamped) }
+        }
+        #expect(table.stamp(of: url) == nil, "not let go past the most kept")
+        let afterClear = try #require(stamp(reading: "a", at: url))
+        #expect(!given.contains(afterClear), "a clear stamped a file as before")
+    }
+
+    @Test("Letting the revisions go tells every slide watching one")
+    func aClearTellsEveryWatcher() async {
+        let table = LampPresentationAssetRevisions()
+        let folder = URL(fileURLWithPath: "/lamp-clear-\(UUID().uuidString)")
+        let url = folder.appendingPathComponent("watched.png")
+        _ = table.freshRevision(of: url, read: { _ in "a" })
+        let change = LampPresentationAssetChanges.shared.change(of: url)
+        let generation = change.generation
+        for index in 0..<LampPresentationAssetRevisions.keptAtMost {
+            _ = table.freshRevision(of: folder.appendingPathComponent("\(index).png"), read: { _ in "a" })
+        }
+        await Self.mainQueueTurn()
+        #expect(change.generation > generation, "a row showing a picture of a file let go wasn't told")
+    }
+
+    @Test("Watchers let go past the most kept are told")
+    func droppedWatchersAreTold() async {
+        let changes = LampPresentationAssetChanges()
+        let folder = URL(fileURLWithPath: "/lamp-watchers-\(UUID().uuidString)")
+        let watched = changes.change(of: folder.appendingPathComponent("watched.png"))
+        let generation = watched.generation
+        for index in 0..<LampPresentationAssetRevisions.keptAtMost {
+            _ = changes.change(of: folder.appendingPathComponent("\(index).png"))
+        }
+        await Self.mainQueueTurn()
+        #expect(watched.generation > generation, "a row holding a watcher let go is never told again")
+        #expect(changes.change(of: folder.appendingPathComponent("watched.png")) !== watched)
+    }
+
+    /// Returns once the main queue has run what was put on it before.
+    private static func mainQueueTurn() async {
+        await withCheckedContinuation { (turned: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { turned.resume() }
+        }
+    }
+
+    /// The share of channels in which two pictures differ by more than a
+    /// tenth, drawn at the first's size.
+    static func difference(_ one: CGImage, _ other: CGImage) -> Double {
+        func bytes(_ image: CGImage) -> [UInt8] {
+            var data = [UInt8](repeating: 0, count: one.width * one.height * 4)
+            data.withUnsafeMutableBytes { buffer in
+                let context = CGContext(
+                    data: buffer.baseAddress, width: one.width, height: one.height, bitsPerComponent: 8,
+                    bytesPerRow: one.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                )
+                context?.draw(image, in: CGRect(x: 0, y: 0, width: one.width, height: one.height))
+            }
+            return data
+        }
+        let a = bytes(one), b = bytes(other)
+        let differing = zip(a, b).filter { abs(Int($0) - Int($1)) > 25 }.count
+        return Double(differing) / Double(max(a.count, 1))
     }
 
     @Test("Slides naming files whose names differ only in their bytes are different slides")
@@ -326,22 +434,25 @@ final class LampSlidePicturesTests {
 
     @Test("An older draw whose file changed as it drew leaves a newer draw's picture kept")
     func anOlderDrawLeavesANewerPictureKept() async throws {
-        try photo("overlap.png")
+        let url = try photo("overlap.png")
         let request = request(slide(over: "overlap.png"))
         let key = LampSlidePictures.key(request)
         var newer: LampSlidePictures.Entry?
         shelf.betweenDrawAndCheck = { [self] in
             guard newer == nil else { return }
             _ = try? photo("overlap.png", red: 0.7, width: 480)
+            _ = LampPresentationAssetImageCache.freshRevision(of: url)
             // A draw begun after the file was replaced keeps its picture.
-            guard let files = LampSlidePictures.readFiles(of: request.slide, in: store),
+            guard let labels = LampSlidePictures.labels(of: request),
                   let picture = LampSlidePictures.render(request) else { return }
-            newer = .init(request: request, image: picture.image, label: picture.label, files: files)
+            newer = .init(request: request, image: picture.image, label: picture.label, labels: labels)
             shelf.keep(newer!, key)
         }
-        _ = await LampSlidePictures.draw(request, on: shelf)
+        let shown = await LampSlidePictures.draw(request, on: shelf)
         #expect(newer != nil)
-        #expect(shelf.entry(key) === newer, "an older draw let a newer picture go")
+        #expect(shelf.entry(key) === newer, "an older draw took a newer picture's place")
+        #expect(shown?.image === newer?.image)
+        #expect(shelf.drawn == 1)
     }
 
     @Test("A draw cancelled as its files are checked after it hands back nothing")
@@ -351,7 +462,8 @@ final class LampSlidePicturesTests {
         shelf.betweenDrawAndCheck = { withUnsafeCurrentTask { $0?.cancel() } }
         let drawn = await Task { @MainActor [shelf] in await LampSlidePictures.draw(request, on: shelf) }.value
         #expect(drawn == nil, "a picture handed back to an asking that had gone")
-        #expect(shelf.entry(LampSlidePictures.key(request)) == nil)
+        // Drawn with nothing changed as it was, it is kept for the next asking.
+        #expect(LampSlidePictures.kept(request, on: shelf) != nil)
     }
 
     @Test("A read not yet begun moves up the line as its row comes on screen, and down as it goes", .timeLimit(.minutes(1)))
@@ -415,7 +527,7 @@ final class LampSlidePicturesTests {
         slide.speakerNotes = String(repeating: "A long note. ", count: 80_000)
         let request = request(slide)
         let picture = try #require(LampSlidePictures.render(request))
-        let entry = LampSlidePictures.Entry(request: request, image: picture.image, label: picture.label, files: [])
+        let entry = LampSlidePictures.Entry(request: request, image: picture.image, label: picture.label, labels: [])
         let pixels = picture.image.bytesPerRow * picture.image.height
         #expect(LampSlidePictures.Shelf.cost(of: entry) >= pixels + 2 * 80_000 * 13, "a slide's notes held uncounted")
     }
