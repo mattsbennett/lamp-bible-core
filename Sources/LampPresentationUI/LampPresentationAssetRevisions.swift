@@ -11,74 +11,111 @@ import Observation
 /// each look, a slide list on a phone spent 7% of its main thread in
 /// `lstat` and `getattrlist` while it scrolled. So the main thread reads a
 /// file's revision once, at its first look, and from then on takes the
-/// one kept here, which is read again off the main thread a second after
-/// it was last read. A file replaced in place is so seen within about a
-/// second of a look at it, and `changes` tells the slides that drew it to
-/// draw again, under its new revision: a replaced file is still read
-/// again, a moment later rather than at once.
+/// one kept here. Each look has it read again off the main thread, no
+/// later than a second after it was last read, and `changes` tells the
+/// slides to draw again where it changed: a file replaced in place is
+/// still read again, within about a second of a look at it rather than
+/// at the look itself.
 ///
 /// Off the main thread, a revision is read from the disk each time, as a
-/// read that is about to open the file can afford it.
+/// read that is about to open the file can afford it, and a change found
+/// so is told to the slides too.
 final class LampPresentationAssetRevisions: @unchecked Sendable {
     static let shared = LampPresentationAssetRevisions()
 
     /// How long a revision is taken as it was read before it is read again.
     static let lifetime: TimeInterval = 1
 
+    /// The most files kept: past it, all are let go, to be read again at
+    /// their next look.
+    static let keptAtMost = 4_096
+
     private struct Kept {
         var revision: String
         var read: TimeInterval
     }
 
+    /// A path by its bytes: two names a `String` holds equal, as composed
+    /// and decomposed accents, can be two files.
+    private typealias Path = [UInt8]
+
     private let lock = NSLock()
-    private var kept: [String: Kept] = [:]
-    private var rereading: Set<String> = []
+    private var kept: [Path: Kept] = [:]
+    private var rereading: Set<Path> = []
+    /// How many changes to each kept file the slides were told of.
+    private var told: [Path: Int] = [:]
     private let queue = DispatchQueue(label: "lamp.asset-revisions", qos: .utility)
 
     /// The revision of the file at `url`, read by `read` from the disk
     /// where it must be.
     func revision(of url: URL, read: @escaping @Sendable (URL) -> String) -> String {
-        let path = url.path
+        let path = Path(url.path.utf8)
+        guard Thread.isMainThread else { return readNow(url, path, read: read) }
         let now = ProcessInfo.processInfo.systemUptime
-        guard Thread.isMainThread else {
-            let revision = read(url)
-            keep(revision, at: path, readAt: now)
-            return revision
-        }
         lock.lock()
         let held = kept[path]
-        let stale = held.map { now - $0.read >= Self.lifetime && !rereading.contains(path) } ?? false
-        if stale { rereading.insert(path) }
+        let asks = held != nil && rereading.insert(path).inserted
         lock.unlock()
-        guard let held else {
-            let revision = read(url)
-            keep(revision, at: path, readAt: now)
-            return revision
-        }
-        if stale {
-            queue.async { self.reread(url, read: read) }
+        guard let held else { return readNow(url, path, read: read) }
+        if asks {
+            // As soon as a second has passed since it was read: a file
+            // replaced just after that read is seen though this slide is
+            // looked at no more.
+            let wait = max(0, Self.lifetime - (now - held.read))
+            queue.asyncAfter(deadline: .now() + wait) { self.reread(url, path, read: read) }
         }
         return held.revision
     }
 
-    @discardableResult
-    private func keep(_ revision: String, at path: String, readAt time: TimeInterval) -> Bool {
+    /// The revision of the file at `url` as the disk has it now, kept for
+    /// the next look: for a check that must see a file replaced a moment
+    /// ago, as a wash's confirmation must (record 0111).
+    func freshRevision(of url: URL, read: @Sendable (URL) -> String) -> String {
+        readNow(url, Path(url.path.utf8), read: read)
+    }
+
+    private func readNow(_ url: URL, _ path: Path, read: (URL) -> String) -> String {
+        let revision = read(url)
+        if keep(revision, at: path) { tell(path) }
+        return revision
+    }
+
+    /// Keeps `revision`, and says whether it differs from the one kept.
+    private func keep(_ revision: String, at path: Path) -> Bool {
         lock.lock()
         defer { lock.unlock() }
         let changed = kept[path].map { $0.revision != revision } ?? false
-        kept[path] = Kept(revision: revision, read: time)
+        if kept[path] == nil, kept.count >= Self.keptAtMost {
+            kept.removeAll()
+            told.removeAll()
+        }
+        kept[path] = Kept(revision: revision, read: ProcessInfo.processInfo.systemUptime)
         return changed
     }
 
-    private func reread(_ url: URL, read: @Sendable (URL) -> String) {
+    private func reread(_ url: URL, _ path: Path, read: (URL) -> String) {
         let revision = read(url)
-        let changed = keep(revision, at: url.path, readAt: ProcessInfo.processInfo.systemUptime)
+        let changed = keep(revision, at: path)
         lock.lock()
-        rereading.remove(url.path)
+        rereading.remove(path)
         lock.unlock()
-        if changed {
-            DispatchQueue.main.async { LampPresentationAssetChanges.shared.generation += 1 }
-        }
+        if changed { tell(path) }
+    }
+
+    /// Tells the slides the file at `path` changed.
+    private func tell(_ path: Path) {
+        lock.lock()
+        told[path, default: 0] += 1
+        lock.unlock()
+        DispatchQueue.main.async { LampPresentationAssetChanges.shared.generation += 1 }
+    }
+
+    /// How many changes to the file at `url` the slides have been told
+    /// of: for tests.
+    func timesTold(of url: URL) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return told[Path(url.path.utf8)] ?? 0
     }
 
     /// Reads every kept revision again now, off the main thread, and
@@ -92,8 +129,13 @@ final class LampPresentationAssetRevisions: @unchecked Sendable {
             queue.async {
                 var any = false
                 for path in paths {
-                    let url = URL(fileURLWithPath: path)
-                    if self.keep(read(url), at: path, readAt: ProcessInfo.processInfo.systemUptime) { any = true }
+                    let url = URL(fileURLWithPath: String(decoding: path, as: UTF8.self))
+                    if self.keep(read(url), at: path) {
+                        any = true
+                        self.lock.lock()
+                        self.told[path, default: 0] += 1
+                        self.lock.unlock()
+                    }
                 }
                 done.resume(returning: any)
             }

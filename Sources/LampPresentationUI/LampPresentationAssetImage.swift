@@ -61,13 +61,19 @@ enum LampPresentationAssetImageCache {
     private static let diskRevision: @Sendable (URL) -> String = { url in
         if Thread.isMainThread {
             countsLock.lock()
-            revisionsReadOnMain[url.path, default: 0] += 1
+            if countingByFile > 0 { revisionsReadOnMain[url.path, default: 0] += 1 }
             countsLock.unlock()
         }
         let values = try? URL(fileURLWithPath: url.path)
             .resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
         let modified = values?.contentModificationDate?.timeIntervalSince1970 ?? 0
         return "\(url.path)@\(modified)/\(values?.fileSize ?? -1)"
+    }
+
+    /// The file at `url` as the disk has it now, whatever thread asks.
+    private static func freshRevision(of url: URL) -> String {
+        if let read = readRevision { return read(url) }
+        return LampPresentationAssetRevisions.shared.freshRevision(of: url, read: diskRevision)
     }
 
     /// Reads every file's kept revision again now, as a second's wait
@@ -423,7 +429,8 @@ enum LampPresentationAssetImageCache {
     private static func backdropKey(
         _ source: LampPresentationBackdropSource,
         _ aspectRatio: LampPresentationAspectRatio,
-        _ look: BackdropLook
+        _ look: BackdropLook,
+        fresh: Bool = false
     ) -> String {
         // Only a focus the crop would use: an out-of-range one is drawn as
         // the centre, and the preview reads decks it has not validated, so a
@@ -431,7 +438,7 @@ enum LampPresentationAssetImageCache {
         let focus = look.focus.flatMap { $0.isValid ? $0 : nil }
             .map { "\(Int(($0.x * 1_000).rounded())),\(Int(($0.y * 1_000).rounded()))" } ?? "-"
         let picture = switch source {
-        case .still(let url): revision(of: url)
+        case .still(let url): fresh ? freshRevision(of: url) : revision(of: url)
         case let .posterless(movie, ground): "posterless:\(movie.path)#\(ground.hex)"
         }
         return "\(picture)#\(aspectRatio.rawValue)#\(focus)#\(LampPresentationTint.key(look.tint, theme: look.theme))"
@@ -574,8 +581,8 @@ enum LampPresentationAssetImageCache {
         return judgementsCounted
     }
 
-    /// The same, over the picture at `url` alone: for tests, as other
-    /// suites judge words at the same time.
+    /// The same, over the picture at `url` alone, while `countsByFile`:
+    /// for tests, as other suites judge words at the same time.
     static func judgementCounts(of url: URL) -> (asked: Int, judged: Int) {
         countsLock.lock()
         defer { countsLock.unlock() }
@@ -583,13 +590,27 @@ enum LampPresentationAssetImageCache {
     }
 
     /// How many times the main thread has read the revision of the file at
-    /// `url` from the disk: for tests.
+    /// `url` from the disk while `countsByFile`: for tests.
     static func revisionsReadOnMain(of url: URL) -> Int {
         countsLock.lock()
         defer { countsLock.unlock() }
         return revisionsReadOnMain[url.path] ?? 0
     }
 
+    /// Whether judgements and revisions read are counted by file: for
+    /// tests, each suite that counts asking while it runs, so a session
+    /// keeps no count for every file it has seen.
+    static func countsByFile(_ counts: Bool) {
+        countsLock.lock()
+        countingByFile += counts ? 1 : -1
+        if countingByFile == 0 {
+            judgementsCountedByPicture = [:]
+            revisionsReadOnMain = [:]
+        }
+        countsLock.unlock()
+    }
+
+    nonisolated(unsafe) private static var countingByFile = 0
     private static let countsLock = NSLock()
     nonisolated(unsafe) private static var judgementsCounted = (asked: 0, judged: 0)
     nonisolated(unsafe) private static var judgementsCountedByPicture: [String: (asked: Int, judged: Int)] = [:]
@@ -601,15 +622,12 @@ enum LampPresentationAssetImageCache {
         case .posterless(let movie, _): movie.path
         }
         countsLock.lock()
-        var counts = judgementsCountedByPicture[path] ?? (0, 0)
-        if judged {
-            judgementsCounted.judged += 1
-            counts.judged += 1
-        } else {
-            judgementsCounted.asked += 1
-            counts.asked += 1
+        if judged { judgementsCounted.judged += 1 } else { judgementsCounted.asked += 1 }
+        if countingByFile > 0 {
+            var counts = judgementsCountedByPicture[path] ?? (0, 0)
+            if judged { counts.judged += 1 } else { counts.asked += 1 }
+            judgementsCountedByPicture[path] = counts
         }
-        judgementsCountedByPicture[path] = counts
         countsLock.unlock()
     }
 
@@ -763,7 +781,11 @@ enum LampPresentationAssetImageCache {
         ground: LampPresentationColor?
     ) -> LampPresentationWashReading? {
         guard look.softened else { return nil }
-        return reading(at: source, key: backdropKey(source, aspectRatio, look), aspectRatio: aspectRatio, look: look, ground: ground)
+        // The file as it is now, not as a slide last drew it: a check that
+        // reads the picture twice to see it was not replaced in between
+        // must see a replacement made a moment ago (record 0111).
+        let key = backdropKey(source, aspectRatio, look, fresh: true)
+        return reading(at: source, key: key, aspectRatio: aspectRatio, look: look, ground: ground)
     }
 
     private static func reading(

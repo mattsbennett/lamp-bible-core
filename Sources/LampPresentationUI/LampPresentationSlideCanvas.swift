@@ -269,7 +269,7 @@ public struct LampPresentationSlideCanvas: View {
             slide: slide,
             style: .init(deck: deck),
             compact: compact,
-            assetURL: { store.assetURL(for: $0) }
+            assetURL: { store.drawnAssetURL(for: $0) }
         )
     }
 
@@ -2468,17 +2468,28 @@ struct LampSlideLaidOut: Equatable {
     var bounds: [LampSlidePlacedBound]
     var size: CGSize
 
-    /// `rect` on a grid of a 1,024th of a point. Resolved through the
-    /// window's coordinates, a place comes back a rounding error apart
-    /// (about 1e-13 of a point) wherever its view lies, and a slide
-    /// scrolled away and back is a new view: unsettled, a list judged the
-    /// same words again each time a slide came back. A place lies on the
-    /// grid's edge, to flip with that error, only one time in billions;
-    /// the slack below holds even that one still while its view stays.
+    /// `rect` grown out to a grid of a 1,024th of a point. Resolved
+    /// through the window's coordinates, a place comes back a rounding
+    /// error apart (about 1e-13 of a point) wherever its view lies, and a
+    /// slide scrolled away and back is a new view: unsettled, a list judged
+    /// the same words again each time a slide came back.
+    ///
+    /// Grown, so what is judged holds every part of the picture the words
+    /// cover (record 0111): an edge just inside a sampler cell stays inside
+    /// it (Codex, round 1). An edge already on the grid to within a
+    /// millionth of a step, a billionth of a point, is taken as on it: laid
+    /// out on whole and half points, most are, and grown from there by the
+    /// error they come back with, they would flip a step out and back.
     static func settled(_ rect: CGRect) -> CGRect {
         guard !rect.isNull, !rect.isInfinite else { return rect }
-        func grid(_ value: CGFloat) -> CGFloat { (value * 1_024).rounded() / 1_024 }
-        return CGRect(x: grid(rect.minX), y: grid(rect.minY), width: grid(rect.width), height: grid(rect.height))
+        func grid(_ value: CGFloat, outward: (CGFloat) -> CGFloat) -> CGFloat {
+            let steps = value * 1_024
+            let near = steps.rounded()
+            return (abs(steps - near) <= 1e-6 ? near : outward(steps)) / 1_024
+        }
+        let minX = grid(rect.minX) { $0.rounded(.down) }, minY = grid(rect.minY) { $0.rounded(.down) }
+        let maxX = grid(rect.maxX) { $0.rounded(.up) }, maxY = grid(rect.maxY) { $0.rounded(.up) }
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool {

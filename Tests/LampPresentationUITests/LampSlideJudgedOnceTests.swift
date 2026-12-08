@@ -21,9 +21,11 @@ final class LampSlideJudgedOnceTests {
 
     init() throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        LampPresentationAssetImageCache.countsByFile(true)
     }
 
     deinit {
+        LampPresentationAssetImageCache.countsByFile(false)
         try? FileManager.default.removeItem(at: folder)
     }
 
@@ -131,28 +133,33 @@ final class LampSlideJudgedOnceTests {
         #expect(LampPresentationAssetImageCache.revisionsReadOnMain(of: url) == before)
     }
 
-    /// The colour at the middle of a slide over the picture at `url`, its
-    /// picture alone.
-    private func middle(over url: URL) throws -> NSColor {
-        let slide = LampPresentationSlide(layout: .blank, blocks: [
+    /// A slide over the picture at `url` alone, its notes `notes`: a
+    /// slide given other notes is the same slide drawn again.
+    private func pictureSlide(over url: URL, notes: String) -> LampPresentationSlideCanvas {
+        var slide = LampPresentationSlide(layout: .blank, blocks: [
             .init(kind: .image, assetPath: url.lastPathComponent, altText: "P", placement: .background),
         ])
+        slide.speakerNotes = notes
         let deck = LampPresentationDeck(title: "Middle", slides: [slide])
-        let canvas = LampPresentationSlideCanvas(slide: slide, style: .init(deck: deck), assetURL: { _ in url })
-        let view = NSHostingView(rootView: canvas.frame(width: 160, height: 90))
-        view.frame = NSRect(x: 0, y: 0, width: 160, height: 90)
+        return LampPresentationSlideCanvas(slide: slide, style: .init(deck: deck), assetURL: { _ in url })
+    }
+
+    /// The colour at the middle of `view` as it draws now.
+    private func middle(of view: NSView) throws -> NSColor {
         view.layoutSubtreeIfNeeded()
         let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: rep)
         return try #require(rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2)?.usingColorSpace(.sRGB))
     }
 
-    @Test("A picture replaced in place is drawn as the new one a moment after a look at it")
+    @Test("A slide whose picture is replaced in place draws the new one a moment after a look at it")
     func aReplacedPictureIsSeenAMomentLater() async throws {
         let url = try photo(named: "replaced.png", red: 0.0)
         let date = Date(timeIntervalSince1970: 1_700_000_000)
         try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
-        let before = try middle(over: url)
+        let view = NSHostingView(rootView: pictureSlide(over: url, notes: "1").frame(width: 160, height: 90))
+        view.frame = NSRect(x: 0, y: 0, width: 160, height: 90)
+        let before = try middle(of: view)
         #expect(before.redComponent < 0.5, "drawn as the first: \(before)")
 
         // Another picture, a different size, its date kept.
@@ -163,15 +170,79 @@ final class LampSlideJudgedOnceTests {
         try FileManager.default.moveItem(at: replacement, to: url)
         try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
 
-        let generation = LampPresentationAssetChanges.shared.generation
-        try await Task.sleep(for: .seconds(LampPresentationAssetRevisions.lifetime + 0.2))
-        _ = try middle(over: url)
-        for _ in 0..<40 where LampPresentationAssetChanges.shared.generation == generation {
+        // Looked at again, by the same slide where it stands; then left
+        // alone, it draws the new picture by itself once the file is read
+        // again.
+        view.rootView = pictureSlide(over: url, notes: "2").frame(width: 160, height: 90)
+        var after = try middle(of: view)
+        for _ in 0..<60 where after.redComponent <= 0.8 {
             try await Task.sleep(for: .milliseconds(50))
+            after = try middle(of: view)
         }
-        #expect(LampPresentationAssetChanges.shared.generation != generation, "the slides were never told")
-        let after = try middle(over: url)
         #expect(after.redComponent > 0.8, "drawn as the new one: \(after)")
+    }
+
+    @Test("A slide drawing a picture another read finds replaced draws the new one, though no one looks at it again")
+    func aReplacementFoundOffTheMainThreadIsTold() async throws {
+        let url = try photo(named: "found.png", red: 0.0)
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+        let view = NSHostingView(rootView: pictureSlide(over: url, notes: "1").frame(width: 160, height: 90))
+        view.frame = NSRect(x: 0, y: 0, width: 160, height: 90)
+        #expect(try middle(of: view).redComponent < 0.5)
+
+        let replacement = try photo(named: "found-replacement.png", red: 0.9)
+        try FileManager.default.removeItem(at: url)
+        try FileManager.default.moveItem(at: replacement, to: url)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+        // A list's slide reading the same file off the main thread.
+        let told = LampPresentationAssetRevisions.shared.timesTold(of: url)
+        _ = await Task.detached { LampPresentationAssetImageCache.revisionKey(of: url) }.value
+        #expect(LampPresentationAssetRevisions.shared.timesTold(of: url) == told + 1, "the slides were not told")
+
+        var after = try middle(of: view)
+        for _ in 0..<40 where after.redComponent <= 0.8 {
+            try await Task.sleep(for: .milliseconds(50))
+            after = try middle(of: view)
+        }
+        #expect(after.redComponent > 0.8, "drawn as the new one: \(after)")
+    }
+
+    @Test("A wash's reading names the picture as the disk has it, though a slide drew it a moment ago")
+    func aWashReadingSeesAReplacementAtOnce() throws {
+        let url = try photo(named: "washed.png", red: 0.0)
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+        let canvas = pictureSlide(over: url, notes: "1")
+        let view = NSHostingView(rootView: canvas.frame(width: 160, height: 90))
+        view.frame = NSRect(x: 0, y: 0, width: 160, height: 90)
+        _ = try middle(of: view)
+        let before = try #require(canvas.washReading()?.identity)
+
+        let replacement = try photo(named: "washed-replacement.png", red: 0.9)
+        try FileManager.default.removeItem(at: url)
+        try FileManager.default.moveItem(at: replacement, to: url)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+        _ = try middle(of: view)
+        #expect(try #require(canvas.washReading()?.identity) != before)
+    }
+
+    @Test("A laid-out place is settled outward, holding all it covered, and a rounding error apart is the same place")
+    func aPlaceIsSettledOutward() {
+        let places = [
+            CGRect(x: 0.1, y: 10.000_01, width: 33.333_3, height: 12.7),
+            CGRect(x: 15.5, y: 7.25, width: 100, height: 20.5),
+            CGRect(x: 1.000_9, y: 2.999_9, width: 0.000_3, height: 4),
+        ]
+        for place in places {
+            let settled = LampSlideLaidOut.settled(place)
+            #expect(settled.insetBy(dx: -1e-9, dy: -1e-9).contains(place), "\(settled) holds \(place)")
+            #expect(settled.width - place.width < 2.0 / 1_024)
+            for error in [1e-13, -1e-13, 3e-12, -3e-12] {
+                let moved = place.offsetBy(dx: error, dy: -error)
+                #expect(LampSlideLaidOut.settled(moved) == settled, "\(place) moved by \(error)")
+            }
+        }
     }
 }
 #endif

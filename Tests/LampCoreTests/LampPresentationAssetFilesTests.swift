@@ -96,15 +96,17 @@ struct LampPresentationAssetFilesTests {
         #expect(!FileManager.default.fileExists(atPath: fixture.assets.appendingPathComponent("photo.jpg").path))
     }
 
-    /// A path resolved on the main thread is kept, not resolved again at
-    /// each look; a link put in its way after it was resolved is still
-    /// refused, once it is resolved again off the main thread a second on.
+    /// A path a slide draws by is kept on the main thread, not resolved
+    /// again at each look; a link put in its way after it was resolved is
+    /// still refused, once it is resolved again off the main thread a
+    /// second on. What writes or checks a file resolves it afresh.
     @MainActor
     @Test func aLinkPutInAResolvedPathsWayIsRefusedAMomentLater() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
         try Data("photo".utf8).write(to: fixture.assets.appendingPathComponent("photo.jpg"))
-        #expect(fixture.store.assetURL(forAssetPath: "Assets/photo.jpg") != nil)
+        let block = LampPresentationBlock(kind: .image, assetPath: "Assets/photo.jpg", altText: "P", placement: .background)
+        #expect(fixture.store.drawnAssetURL(for: block) != nil)
 
         let outside = fixture.root.appendingPathComponent("outside")
         try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
@@ -112,13 +114,30 @@ struct LampPresentationAssetFilesTests {
         try FileManager.default.removeItem(at: fixture.assets)
         try FileManager.default.createSymbolicLink(at: fixture.assets, withDestinationURL: outside)
 
+        // What decides a file is there, or writes one, resolves afresh.
+        #expect(fixture.store.assetURL(forAssetPath: "Assets/photo.jpg") == nil)
+
         try await Task.sleep(for: .seconds(1.2))
-        var resolved = fixture.store.assetURL(forAssetPath: "Assets/photo.jpg")
+        var resolved = fixture.store.drawnAssetURL(for: block)
         for _ in 0..<40 where resolved != nil {
             try await Task.sleep(for: .milliseconds(50))
-            resolved = fixture.store.assetURL(forAssetPath: "Assets/photo.jpg")
+            resolved = fixture.store.drawnAssetURL(for: block)
         }
         #expect(resolved == nil, "still resolved through the link")
+    }
+
+    /// Two paths a `String` holds equal, a composed accent and a
+    /// decomposed one, are kept apart: on a disk that keeps them apart
+    /// they are two files.
+    @MainActor
+    @Test func pathsAreKeptByTheirBytes() {
+        let resolutions = LampPresentationAssetPathResolutions()
+        let composed = "Assets/caf\u{E9}.jpg", decomposed = "Assets/cafe\u{301}.jpg"
+        #expect(composed == decomposed)
+        let first = resolutions.url(of: composed, in: "/decks") { URL(fileURLWithPath: "/decks/composed.jpg") }
+        let second = resolutions.url(of: decomposed, in: "/decks") { URL(fileURLWithPath: "/decks/decomposed.jpg") }
+        #expect(first?.lastPathComponent == "composed.jpg")
+        #expect(second?.lastPathComponent == "decomposed.jpg")
     }
 
     @Test func anAssetDirectoryLinkCannotBeReadMergedOrPruned() throws {

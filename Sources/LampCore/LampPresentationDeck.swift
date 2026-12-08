@@ -606,12 +606,25 @@ public struct LampPresentationDeckStore: Sendable {
     /// deck has no business naming. `LampPresentationDeckValidator` rejects
     /// such paths too, but a reader should not depend on having validated.
     ///
-    /// Resolving follows every link along the path, a look at each folder
-    /// in it, and a slide asks as it draws: on the main thread the answer
-    /// is kept, and worked out again off it a second after it was last
-    /// (`LampPresentationAssetPathResolutions`).
+    /// Resolved afresh at each call, a look at each folder along the path:
+    /// what to open a file for writing by, or to decide it is there. A
+    /// slide drawing a picture asks `drawnAssetURL(for:)`.
     public func assetURL(forAssetPath assetPath: String) -> URL? {
         guard LampPresentationDeckValidator.isSafeAssetPath(assetPath) else { return nil }
+        return Self.resolve(assetPath, in: decksDirectoryURL)
+    }
+
+    /// A block's picture as a slide draws it: `assetURL(for:)`, kept on the
+    /// main thread from its first look and resolved again off it no later
+    /// than a second after each look (`LampPresentationAssetPathResolutions`).
+    ///
+    /// A slide asks as it draws, and resolving follows every link along the
+    /// path: a slide list on a phone spent 4% of its main thread there as
+    /// it scrolled. A link put in a resolved path's way is refused here
+    /// within about a second, as a read already queued with the path could
+    /// follow it before; nothing writes by this answer.
+    public func drawnAssetURL(for block: LampPresentationBlock) -> URL? {
+        guard let assetPath = block.assetPath, LampPresentationDeckValidator.isSafeAssetPath(assetPath) else { return nil }
         let decks = decksDirectoryURL
         return LampPresentationAssetPathResolutions.shared.url(
             of: assetPath, in: decks.path, resolve: { Self.resolve(assetPath, in: decks) }
@@ -1007,45 +1020,58 @@ final class LampPresentationDeckCache: @unchecked Sendable {
 
 /// Asset paths as last resolved against a library's decks folder, so a
 /// slide drawn on the main thread finds its files without following links
-/// on the disk each time: a slide list on a phone spent 4% of its main
-/// thread there as it scrolled. Kept from a path's first look on the main
-/// thread, and resolved again off it a second after it last was; off the
-/// main thread, resolved afresh each time.
+/// on the disk each time. Kept from a path's first look on the main
+/// thread, and resolved again off it no later than a second after each
+/// look; off the main thread, resolved afresh each time.
 final class LampPresentationAssetPathResolutions: @unchecked Sendable {
     static let shared = LampPresentationAssetPathResolutions()
+
+    /// The most paths kept: past it, all are let go, to be resolved again
+    /// at their next look.
+    static let keptAtMost = 4_096
 
     private struct Kept {
         var url: URL?
         var resolved: TimeInterval
     }
 
+    /// The decks folder and the path in it by their bytes: two names a
+    /// `String` holds equal, as composed and decomposed accents, can be
+    /// two files.
+    private struct Key: Hashable {
+        var decks: [UInt8]
+        var path: [UInt8]
+    }
+
     private let lock = NSLock()
-    private var kept: [String: Kept] = [:]
-    private var resolving: Set<String> = []
+    private var kept: [Key: Kept] = [:]
+    private var resolving: Set<Key> = []
     private let queue = DispatchQueue(label: "lamp.asset-paths", qos: .utility)
 
+    init() {}
+
     func url(of assetPath: String, in decks: String, resolve: @escaping @Sendable () -> URL?) -> URL? {
-        let key = decks + "\u{0}" + assetPath
-        let now = ProcessInfo.processInfo.systemUptime
+        let key = Key(decks: Array(decks.utf8), path: Array(assetPath.utf8))
         guard Thread.isMainThread else {
             let url = resolve()
-            keep(url, key, now)
+            keep(url, key)
             return url
         }
+        let now = ProcessInfo.processInfo.systemUptime
         lock.lock()
         let held = kept[key]
-        let stale = held.map { now - $0.resolved >= 1 && !resolving.contains(key) } ?? false
-        if stale { resolving.insert(key) }
+        let asks = held != nil && resolving.insert(key).inserted
         lock.unlock()
         guard let held else {
             let url = resolve()
-            keep(url, key, now)
+            keep(url, key)
             return url
         }
-        if stale {
-            queue.async {
+        if asks {
+            let wait = max(0, 1 - (now - held.resolved))
+            queue.asyncAfter(deadline: .now() + wait) {
                 let url = resolve()
-                self.keep(url, key, ProcessInfo.processInfo.systemUptime)
+                self.keep(url, key)
                 self.lock.lock()
                 self.resolving.remove(key)
                 self.lock.unlock()
@@ -1054,9 +1080,10 @@ final class LampPresentationAssetPathResolutions: @unchecked Sendable {
         return held.url
     }
 
-    private func keep(_ url: URL?, _ key: String, _ time: TimeInterval) {
+    private func keep(_ url: URL?, _ key: Key) {
         lock.lock()
-        kept[key] = Kept(url: url, resolved: time)
+        if kept[key] == nil, kept.count >= Self.keptAtMost { kept.removeAll() }
+        kept[key] = Kept(url: url, resolved: ProcessInfo.processInfo.systemUptime)
         lock.unlock()
     }
 }
