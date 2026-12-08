@@ -111,6 +111,31 @@ public struct LampWritingImportItem: Codable, Equatable, Identifiable, Sendable 
     public var importsByDefault: Bool { action == .create || action == .update }
 
     public var canImport: Bool { [.create, .update, .conflict].contains(action) }
+
+    /// A writing's conflict in which Lamp's copy has the file's text and
+    /// footnotes, and differs only in its details: its title, date, category,
+    /// series and the like.
+    ///
+    /// A conflict is still a conflict, and waits to be chosen: this says what
+    /// choosing it would change. Ticked, it takes the file's details and keeps
+    /// Lamp's text, blocks and all, since the text is the same. Its usual case
+    /// is a folder imported again to correct dates or categories, where every
+    /// row would otherwise read as possibly holding edits made in Lamp.
+    public var differsInDetailsOnly: Bool {
+        kind == .writing && action == .conflict && !changes.isEmpty
+            && !changes.contains(where: LampDevotional.bodyFields.contains)
+    }
+
+    /// What a review says of a writing's conflict, for the person choosing,
+    /// or nil for anything else. A deck's is the app's to say, since only
+    /// the Mac imports decks.
+    public var conflictNote: String? {
+        guard kind == .writing, action == .conflict else { return nil }
+        let when = libraryModified.map { " on \($0.formatted(date: .abbreviated, time: .shortened))" } ?? ""
+        return differsInDetailsOnly
+            ? "Lamp\u{2019}s copy, last changed\(when), has the same text as the file, and only its details differ. Tick it to take the file\u{2019}s details."
+            : "Lamp\u{2019}s copy, last changed\(when), may hold edits made in Lamp. Tick it to replace Lamp\u{2019}s copy with the file."
+    }
 }
 
 /// The dry run: what importing a set of files would do. Nothing is written
@@ -146,6 +171,30 @@ public struct LampWritingImportPlan: Sendable {
 
     public func count(_ action: LampWritingImportItem.Action) -> Int {
         items.filter { $0.action == action }.count
+    }
+
+    /// The rows a review's "Tick Details-Only Changes" ticks: every
+    /// writing's conflict that differs in its details only.
+    public var detailsOnlyItemIDs: Set<String> {
+        Set(items.filter(\.differsInDetailsOnly).map(\.id))
+    }
+
+    /// The review in a line, as both apps head their sheet: how many rows of
+    /// each kind. A details-only conflict is counted apart from the others,
+    /// since it holds no edit to the text.
+    public var reviewSummary: String {
+        let detailsOnly = items.filter(\.differsInDetailsOnly).count
+        let parts: [(Int, String)] = [
+            (count(.create), "new"),
+            (count(.update), "updated"),
+            (count(.conflict) - detailsOnly, "changed in Lamp"),
+            (detailsOnly, "differing only in details"),
+            (count(.unchanged), "unchanged"),
+            (count(.rejected), "can\u{2019}t be imported"),
+        ]
+        return parts.compactMap { count, label in
+            count == 0 ? nil : "\(count) \(label)"
+        }.joined(separator: " \u{00B7} ")
     }
 
     /// The plan as an agent reads it.
@@ -941,10 +990,15 @@ extension LampDevotional {
         if seriesOrder != other.seriesOrder { fields.append("series order") }
         if keyScriptures != other.keyScriptures { fields.append("key scriptures") }
         if !same(summary, other.summary) { fields.append("summary") }
-        if content != other.content { fields.append("text") }
-        if !LampSyncJSONComparison.sameValue(footnotes, other.footnotes) { fields.append("footnotes") }
+        if content != other.content { fields.append(Self.textField) }
+        if !LampSyncJSONComparison.sameValue(footnotes, other.footnotes) { fields.append(Self.footnotesField) }
         return fields
     }
+
+    static let textField = "text"
+    static let footnotesField = "footnotes"
+    /// The fields that are the writing itself rather than its details.
+    static let bodyFields: Set<String> = [textField, footnotesField]
 }
 
 extension LampDevotional {
