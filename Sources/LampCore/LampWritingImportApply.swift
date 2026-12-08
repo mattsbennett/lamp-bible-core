@@ -794,6 +794,11 @@ public extension LampWritingImport {
     /// Puts back what an import changed: a writing or deck it made goes, and
     /// one it changed is restored. Anything changed since the import, in any
     /// way, is left as it is, and said.
+    ///
+    /// Limit: a writing the import made is kept for a deck this record lists
+    /// and leaves, but not for a deck another import brought. Import a
+    /// writing, then its deck on its own, edit the deck, and undo both: the
+    /// second undo takes the writing, and sync then takes the edited deck.
     static func undo(
         _ record: LampWritingImportUndo,
         in store: some LampWritingImportStore
@@ -967,6 +972,11 @@ extension LampLibrary: LampWritingImportStore {
     /// files, which only the app's own windows write besides. The pictures
     /// go in first, so the check sits just before the write: a picture
     /// copied for a deck then refused shows in no deck, and pruning takes it.
+    ///
+    /// Limits: deck files have no lock between writers, so a Slide Studio
+    /// autosave of this deck between the check and the write is overwritten;
+    /// and a prune on the Mac that reads the decks between a picture's copy
+    /// and the deck's write can take that picture, which nothing holds.
     public func saveImportedDeck(
         _ deck: LampPresentationDeck, assets: [String: URL], expecting current: LampPresentationDeck?
     ) throws -> Bool {
