@@ -74,12 +74,15 @@ public enum LampSlidePictures {
         static let sideAtMost = 8_192
 
         /// Whether the picture can be drawn: a size and scale a list could
-        /// give, of at least a pixel and at most `sideAtMost` a side.
+        /// give, of at least a pixel and at most `sideAtMost` a side, both as
+        /// drawn and as its photos are read, at a scale of at least 1
+        /// (`pictureBox`; Codex, round 2).
         var isDrawable: Bool {
             let width = size.width * scale
             let height = size.height * scale
+            let read = max(scale, 1)
             return width.isFinite && height.isFinite && scale > 0 && width >= 1 && height >= 1
-                && width <= CGFloat(Self.sideAtMost) && height <= CGFloat(Self.sideAtMost)
+                && size.width * read <= CGFloat(Self.sideAtMost) && size.height * read <= CGFloat(Self.sideAtMost)
         }
 
         /// The picture's size in pixels; only for one `isDrawable`.
@@ -200,8 +203,7 @@ public enum LampSlidePictures {
     /// where they agree; otherwise it is returned unkept, and the slides
     /// showing the file have been told it changed.
     public static func draw(_ request: Request, on shelf: Shelf) async -> Picture? {
-        guard request.isDrawable else { return nil }
-        let before = await files(of: request)
+        guard request.isDrawable, let before = await files(of: request) else { return nil }
         let key = key(request)
         if let entry = shelf.entry(key), entry.request == request, entry.files == before {
             return Picture(image: entry.image, label: entry.label)
@@ -209,7 +211,7 @@ public enum LampSlidePictures {
         guard let drawn = render(request) else { return nil }
         shelf.drawn += 1
         shelf.betweenDrawAndCheck?()
-        let after = await files(of: request)
+        guard let after = await files(of: request) else { return drawn }
         if after == before {
             shelf.keep(Entry(request: request, image: drawn.image, label: drawn.label, files: before), key)
         } else {
@@ -220,22 +222,40 @@ public enum LampSlidePictures {
 
     /// The files `request`'s slide draws from, as they are now: found and
     /// read off the main thread, which keeps each revision for the main
-    /// thread's next look.
-    static func files(of request: Request) async -> [File] {
+    /// thread's next look. Read in the slides' line for reading, a few at a
+    /// time, rows on screen first (`visible`); nil where the asking task is
+    /// cancelled first, as a row scrolled past cancels its own, and it
+    /// stops between one file and the next (Codex, round 2).
+    static func files(of request: Request, visible: Bool = true) async -> [File]? {
         let slide = request.slide
         let store = request.store
-        return await Task.detached(priority: .userInitiated) {
-            readFiles(of: slide, in: store)
-        }.value
+        let box = FilesRead()
+        await LampSlidePictureReads.read(visible: visible) { cancelled in
+            box.files = readFiles(of: slide, in: store, cancelled: cancelled)
+        }
+        guard !Task.isCancelled else { return nil }
+        return box.files
     }
 
-    nonisolated static func readFiles(of slide: LampPresentationSlide, in store: LampPresentationDeckStore) -> [File] {
+    private final class FilesRead: @unchecked Sendable {
+        var files: [File]?
+    }
+
+    /// The files `slide` draws from, found in `store` and their revisions
+    /// read; nil where `cancelled` says so before the last is read.
+    nonisolated static func readFiles(
+        of slide: LampPresentationSlide,
+        in store: LampPresentationDeckStore,
+        cancelled: () -> Bool = { false }
+    ) -> [File]? {
         var seen = Set<[UInt8]>()
-        return slide.assetPaths.compactMap { path in
-            guard seen.insert(Array(path.utf8)).inserted else { return nil }
+        var files: [File] = []
+        for path in slide.assetPaths where seen.insert(Array(path.utf8)).inserted {
+            guard !cancelled() else { return nil }
             let url = store.drawnAssetURL(forAssetPath: path)
-            return File(url: url, revision: url.map(LampPresentationAssetImageCache.freshRevision) ?? "-")
+            files.append(File(url: url, revision: url.map(LampPresentationAssetImageCache.freshRevision) ?? "-"))
         }
+        return cancelled() ? nil : files
     }
 
     /// The canvas drawing `request`'s slide, as a list draws it, in the

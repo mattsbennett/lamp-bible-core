@@ -162,32 +162,18 @@ enum LampPresentationAssetImageCache {
         revision(of: url)
     }
 
-    /// Lets every reduced picture go, for tests, as a cache short of memory
-    /// lets them go.
-    static func forgetReducedPictures() {
-        reduced.removeAllObjects()
+    /// Lets the reduced pictures of the file at `url` go, for a test, as a
+    /// cache short of memory may let them go: that file's alone, so suites
+    /// running beside it keep theirs and count their own reads (Codex,
+    /// rounds 1 and 2). Found by the pictures held while `holdsPictures`,
+    /// as every test counting reads holds them.
+    static func forgetReducedPictures(of url: URL) {
+        let prefix = "\(revision(of: url))~"
         readsLock.lock()
-        held[ObjectIdentifier(reduced)] = nil
+        let keys = held[ObjectIdentifier(reduced)]?.keys.filter { $0.hasPrefix(prefix) } ?? []
+        for key in keys { held[ObjectIdentifier(reduced)]?[key] = nil }
         readsLock.unlock()
-    }
-
-    /// Lets the reduced picture of the file at `url` read to cover `box`
-    /// go, for a test, as a cache short of memory may let it go: that one
-    /// alone, so suites running beside it keep theirs.
-    static func forgetReducedPicture(at url: URL, covering box: CGSize) {
-        let read = revision(of: url)
-        guard let value = sizes.object(forKey: read as NSString) else { return }
-        #if canImport(UIKit)
-        let size = value.cgSizeValue
-        #else
-        let size = value.sizeValue
-        #endif
-        guard let side = reducedSide(of: size, covering: box) else { return }
-        let key = "\(read)~\(side)"
-        reduced.removeObject(forKey: key as NSString)
-        readsLock.lock()
-        held[ObjectIdentifier(reduced)]?[key] = nil
-        readsLock.unlock()
+        for key in keys { reduced.removeObject(forKey: key as NSString) }
     }
 
     /// Whether reduced pictures read are counted, and every picture read

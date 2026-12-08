@@ -194,7 +194,7 @@ final class LampSlideThumbnailPictureTests {
         #expect(reads().all == 1)
 
         // Let go, as a cache short of memory lets it go, and drawn again.
-        LampPresentationAssetImageCache.forgetReducedPictures()
+        LampPresentationAssetImageCache.forgetReducedPictures(of: url)
         view.rootView = listed(notes: "Again")
         view.layoutSubtreeIfNeeded()
         for _ in 0..<500 where reads().all < 2 {
@@ -298,7 +298,7 @@ final class LampSlideThumbnailPictureTests {
         #expect(tinted != nil)
         #expect(LampPresentationAssetImageCache.reducedReads(of: url).all == 1)
         // The base let go, as a cache short of memory lets it go.
-        LampPresentationAssetImageCache.forgetReducedPictures()
+        LampPresentationAssetImageCache.forgetReducedPictures(of: url)
         let again = LampPresentationAssetImageCache.image(at: url, tint: .duotone, theme: theme, covering: box)
         #expect(again === tinted)
         #expect(LampPresentationAssetImageCache.reducedReads(of: url).all == 1)

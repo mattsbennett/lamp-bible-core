@@ -100,7 +100,8 @@ private struct LampSlidePictureShown: View {
                 // slide drawn live read them at each look: a file replaced,
                 // or a path that leads elsewhere now, while the row was away
                 // is drawn again now.
-                guard await !LampSlidePictures.isStillKept(request, on: shelf), !Task.isCancelled else { return }
+                guard await !LampSlidePictures.isStillKept(request, on: shelf, visible: waiter.visible),
+                      !Task.isCancelled else { return }
             }
             guard let drawn = await LampSlidePictures.picture(request, on: shelf, for: waiter),
                   !Task.isCancelled else { return }
@@ -139,15 +140,14 @@ extension LampSlidePictures {
         let key = key(request)
         var unkept: Picture?
         for _ in 0..<drawsAtMost {
-            guard let before = await readFiles(of: request, for: waiter) else { return nil }
+            guard let before = await files(of: request, visible: waiter.visible) else { return nil }
             if let entry = shelf.entry(key), entry.request == request, entry.files == before {
                 return Picture(image: entry.image, label: entry.label)
             }
             guard let drawn = await drawInTurn(request, on: shelf, for: waiter) else { return nil }
-            let after = await files(of: request)
-            // Asked for afresh, as a slide edited in the meantime is: the
-            // newer asking keeps what it draws, and this leaves it be.
-            guard !Task.isCancelled else { return nil }
+            // Nil where asked for afresh, as a slide edited in the meantime
+            // is: the newer asking keeps what it draws, and this leaves it be.
+            guard let after = await files(of: request, visible: waiter.visible) else { return nil }
             if after == before {
                 shelf.keep(Entry(request: request, image: drawn.image, label: drawn.label, files: before), key)
                 return drawn
@@ -156,21 +156,6 @@ extension LampSlidePictures {
             unkept = drawn
         }
         return unkept
-    }
-
-    /// The files `request`'s slide draws from, found and read off the main
-    /// thread in the slides' line for reading; nil where the asking task is
-    /// cancelled first.
-    private static func readFiles(of request: Request, for waiter: Waiter) async -> [File]? {
-        let slide = request.slide
-        let store = request.store
-        let box = FilesRead()
-        await LampSlidePictureReads.read(visible: waiter.visible) { cancelled in
-            guard !cancelled() else { return }
-            box.files = readFiles(of: slide, in: store)
-        }
-        guard !Task.isCancelled else { return nil }
-        return box.files
     }
 
     /// `request`'s slide drawn in its turn, its pictures read off the main
@@ -208,17 +193,14 @@ extension LampSlidePictures {
     /// files found and their revisions read again off the main thread, the
     /// ones that led nowhere included. Where they differ, the picture is let
     /// go and the slides drawing a replaced file are told.
-    static func isStillKept(_ request: Request, on shelf: Shelf) async -> Bool {
+    /// Cancelled first, it is taken as kept: the row asking has gone.
+    static func isStillKept(_ request: Request, on shelf: Shelf, visible: Bool = true) async -> Bool {
         let key = key(request)
         guard let entry = shelf.entry(key), entry.request == request else { return false }
-        let now = await files(of: request)
+        guard let now = await files(of: request, visible: visible) else { return true }
         guard now != entry.files else { return true }
         if shelf.entry(key) === entry { shelf.drop(key) }
         return false
-    }
-
-    private final class FilesRead: @unchecked Sendable {
-        var files: [File]?
     }
 
     static let turns = Turns()

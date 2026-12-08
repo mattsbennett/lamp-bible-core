@@ -275,19 +275,70 @@ final class LampSlidePicturesTests {
         #expect(request(slide(composed)) != request(slide(decomposed)))
         var both = slide(composed)
         both.blocks.append(.init(id: "other", kind: .image, assetPath: decomposed, altText: "B"))
-        #expect(LampSlidePictures.readFiles(of: both, in: store).count == 2)
+        #expect(LampSlidePictures.readFiles(of: both, in: store)?.count == 2)
     }
 
     @Test("A size no list could give is neither kept nor drawn")
     func undrawableSizesAreRefused() async throws {
         let slide = LampPresentationSlide(layout: .title, blocks: [.init(kind: .title, text: "Sized")])
-        for size in [CGSize(width: CGFloat.infinity, height: 180), CGSize(width: CGFloat.nan, height: 180),
-                     CGSize(width: 0, height: 0), CGSize(width: 100_000, height: 56_250)] {
-            let request = LampSlidePictures.Request(slide: slide, style: style, store: store, size: size, scale: 2)
+        let sized: [(CGSize, CGFloat)] = [
+            (CGSize(width: CGFloat.infinity, height: 180), 2), (CGSize(width: CGFloat.nan, height: 180), 2),
+            (CGSize(width: 0, height: 0), 2), (CGSize(width: 100_000, height: 56_250), 2),
+            // Small as drawn, but its photos are read at a scale of 1.
+            (CGSize(width: 100_000, height: 56_250), 0.01),
+        ]
+        for (size, scale) in sized {
+            let request = LampSlidePictures.Request(slide: slide, style: style, store: store, size: size, scale: scale)
             #expect(LampSlidePictures.kept(request, on: shelf) == nil)
             #expect(await LampSlidePictures.draw(request, on: shelf) == nil, "drawn at \(size)")
         }
         #expect(shelf.drawn == 0)
+    }
+
+    @Test("A check whose row has gone reads nothing and lets nothing go")
+    func aCancelledCheckLetsNothingGo() async throws {
+        try photo("gone.png")
+        let request = request(slide(over: "gone.png"))
+        _ = try #require(await LampSlidePictures.draw(request, on: shelf))
+        try photo("gone.png", red: 0.7, width: 480)
+        let check = Task { @MainActor in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await LampSlidePictures.isStillKept(request, on: shelf)
+        }
+        #expect(await check.value, "taken as changed by a row that had gone")
+        #expect(shelf.entry(LampSlidePictures.key(request)) != nil, "let go by a check whose row had gone")
+        #expect(await !LampSlidePictures.isStillKept(request, on: shelf))
+    }
+
+    @Test("A read of a slide's files stops between one file and the next once cancelled")
+    func aReadOfFilesStopsBetweenFiles() throws {
+        try photo("one.png")
+        try photo("two.png")
+        try photo("three.png")
+        var slide = slide(over: "one.png")
+        slide.blocks.append(.init(kind: .image, assetPath: "Assets/two.png", altText: "B"))
+        slide.blocks.append(.init(kind: .image, assetPath: "Assets/three.png", altText: "C"))
+        var asked = 0
+        let read = LampSlidePictures.readFiles(of: slide, in: store, cancelled: { asked += 1; return asked > 1 })
+        #expect(read == nil)
+        #expect(asked == 2, "asked \(asked) times")
+    }
+
+    @Test("Letting one file's pictures go keeps another's")
+    func forgettingOneFileKeepsAnother() throws {
+        let one = try photo("kept-one.png", width: 1_600)
+        let two = try photo("kept-two.png", width: 1_600)
+        let theme = LampPresentationDeck(title: "Two", slides: []).theme
+        let box = CGSize(width: 320, height: 180)
+        for url in [one, two] {
+            #expect(LampPresentationAssetImageCache.image(at: url, tint: nil, theme: theme, covering: box) != nil)
+        }
+        LampPresentationAssetImageCache.forgetReducedPictures(of: one)
+        for url in [one, two] {
+            _ = LampPresentationAssetImageCache.image(at: url, tint: nil, theme: theme, covering: box)
+        }
+        #expect(LampPresentationAssetImageCache.reducedReads(of: one).all == 2)
+        #expect(LampPresentationAssetImageCache.reducedReads(of: two).all == 1, "another file's picture let go")
     }
 
     @Test("Pictures stay held while any suite holds them")

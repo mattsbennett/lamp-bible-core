@@ -195,7 +195,7 @@ final class LampSlidePictureListTests {
         let asked = ask(request)
         await until({ self.turns.waitingCount == 1 }, "lined up")
         #expect(LampPresentationAssetImageCache.reducedReads(of: url).all == 1)
-        LampPresentationAssetImageCache.forgetReducedPicture(at: url, covering: CGSize(width: 640, height: 360))
+        LampPresentationAssetImageCache.forgetReducedPictures(of: url)
         turns.held = false
         #expect(await asked.value != nil)
         #expect(LampPresentationAssetImageCache.reducedReads(of: url).onMain == 0, "read on the main thread as it was drawn")
