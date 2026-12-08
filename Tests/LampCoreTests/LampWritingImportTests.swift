@@ -828,6 +828,39 @@ struct LampWritingImportTests {
         #expect(try decks.deck(id: "talks/deck:watch")?.title == "Watch deck, revised")
     }
 
+    /// The same, where the deck came in on its own, after its writing: the
+    /// undo of the writing's import keeps the writing, which another
+    /// import's deck still names.
+    @Test func undoKeepsAWritingThatADeckFromALaterImportNames() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("talks")
+        try write("# Watch\n\nBe ready.", to: "watch.md", in: folder,
+                  modified: Date(timeIntervalSince1970: 1_700_000_000))
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        let first = try await library.planWritingImport(LampWritingImport.files(at: folder))
+        let writingImport = try await library.applyWritingImport(first, selecting: Set(first.items.map(\.id)))
+
+        try write(try deckJSON(id: "talks/deck:watch", title: "Watch deck"), to: "watch.lampdeck", in: folder)
+        let second = try await library.planWritingImport(LampWritingImport.files(at: folder))
+        #expect(second.items.map(\.action) == [.unchanged, .create])
+        let deckImport = try await library.applyWritingImport(second, selecting: Set(second.items.map(\.id)))
+        #expect(deckImport.imported.map(\.kind) == [.deck])
+
+        let decks = LampPresentationDeckStore(rootURL: library.rootURL)
+        var edited = try #require(try decks.deck(id: "talks/deck:watch"))
+        edited.title = "Watch deck, revised"
+        try decks.save(edited)
+
+        let deckUndone = try await library.undoWritingImport(deckImport.undo)
+        #expect(deckUndone.kept == ["Watch deck"])
+        let writingUndone = try await library.undoWritingImport(writingImport.undo)
+        #expect(writingUndone.undone.isEmpty)
+        #expect(writingUndone.kept == ["Watch"])
+        #expect(try await library.personalDevotionals().map(\.title) == ["Watch"])
+        #expect(try decks.deck(id: "talks/deck:watch")?.title == "Watch deck, revised")
+    }
+
     @Test func linksBetweenFilesOfOneImportOpenTheirWritings() async throws {
         let root = try scratch()
         defer { try? FileManager.default.removeItem(at: root) }

@@ -795,10 +795,15 @@ public extension LampWritingImport {
     /// one it changed is restored. Anything changed since the import, in any
     /// way, is left as it is, and said.
     ///
-    /// Limit: a writing the import made is kept for a deck this record lists
-    /// and leaves, but not for a deck another import brought. Import a
-    /// writing, then its deck on its own, edit the deck, and undo both: the
-    /// second undo takes the writing, and sync then takes the edited deck.
+    /// A writing the import made is never taken while a deck in the library
+    /// names it, other than a deck this undo takes away: sync would take the
+    /// deck after its writing, edits and all. Such a writing is kept, and
+    /// said, wherever its deck came from.
+    ///
+    /// Limits: a deck this undo means to take away but then finds changed
+    /// in the moment between the two is left after its writing has gone;
+    /// and the phone's store lists no decks, so an undo there cannot see a
+    /// deck that sync brought.
     static func undo(
         _ record: LampWritingImportUndo,
         in store: some LampWritingImportStore
@@ -807,16 +812,18 @@ public extension LampWritingImport {
             try await store.importableWritings().map { ($0.id, $0) },
             uniquingKeysWith: { first, _ in first }
         )
-        let decks = !record.decks.isEmpty && store.supportsDecks ? Dictionary(
+        let decks = store.supportsDecks ? Dictionary(
             try await store.importableDecks().map { ($0.id, $0) },
             uniquingKeysWith: { first, _ in first }
         ) : [:]
-        // A deck changed since the import is left, and so is the writing it
-        // belongs to, where the import made that writing: taking the writing
-        // away would have sync take the deck after it, edits and all.
-        let heldByDecks = Set(record.decks.compactMap { entry in
-            decks[entry.id].flatMap { $0 == entry.written ? nil : $0.writingID }
-        })
+        // The decks this undo takes away: ones it made, still as it made
+        // them. Every other deck holds the writing it names. Matched without
+        // case, as the sync that would take the deck matches.
+        let takenAway = Set(record.decks.filter { entry in
+            entry.previous == nil && decks[entry.id] == entry.written
+        }.map(\.id))
+        let heldByDecks = Set(decks.values.filter { !takenAway.contains($0.id) }
+            .compactMap { $0.writingID?.lowercased() })
         var undone: [String] = []
         var kept: [String] = []
         var restoredIDs: [String] = []
@@ -826,7 +833,7 @@ public extension LampWritingImport {
             guard let writing = current[entry.id] else { continue }
             guard let written = LampSyncConflictPayload.devotional(from: entry.written),
                   sameStoredCopy(writing, written),
-                  entry.previous != nil || !heldByDecks.contains(entry.id) else {
+                  entry.previous != nil || !heldByDecks.contains(entry.id.lowercased()) else {
                 kept.append(entry.title)
                 continue
             }
