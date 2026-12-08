@@ -283,7 +283,8 @@ enum LampPresentationBackdropSampler {
         softened: Bool = true,
         ground: LampPresentationColor? = nil
     ) -> LampPresentationBackdrop? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+        guard LampPresentationAssetOpening.mayOpen(url),
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(
                   source,
                   0,

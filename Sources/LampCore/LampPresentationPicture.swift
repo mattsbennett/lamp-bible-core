@@ -263,7 +263,7 @@ public struct LampPresentationVideoFacts: Equatable, Sendable {
 
     /// The facts of the file at `url`, or nil where it can't be read.
     public static func read(at url: URL) -> LampPresentationVideoFacts? {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        guard LampPresentationAssetOpening.mayOpen(url), let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
         return read(from: handle)
     }

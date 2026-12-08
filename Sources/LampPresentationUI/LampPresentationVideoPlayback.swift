@@ -47,6 +47,7 @@ final class LampPresentationVideoPlayback {
         tint: LampPresentationImageTint?,
         theme: LampPresentationTheme
     ) async -> LampPresentationVideoPlayback? {
+        guard LampPresentationAssetOpening.mayOpen(url) else { return nil }
         let asset = AVURLAsset(url: url)
         // The picture track the file shows and Lamp can play: a file may
         // carry another, hidden or in a form this device cannot decode.
@@ -85,6 +86,7 @@ final class LampPresentationVideoPlayback {
         tint: LampPresentationImageTint?,
         theme: LampPresentationTheme
     ) async -> LampPresentationVideoPlayback? {
+        guard LampPresentationAssetOpening.mayOpen(url) else { return nil }
         let asset = AVURLAsset(url: url)
         var transform: CGAffineTransform?
         for candidate in (try? await asset.loadTracks(withMediaType: .video)) ?? [] {

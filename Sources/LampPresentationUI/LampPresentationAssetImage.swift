@@ -109,7 +109,8 @@ enum LampPresentationAssetImageCache {
         // placeholder does not retry the disk on every redraw.
         if isMarked(missing, key) { return nil }
 
-        guard let data = try? Data(contentsOf: url),
+        guard LampPresentationAssetOpening.mayOpen(url),
+              let data = try? Data(contentsOf: url),
               let image = LampPlatformImage(data: data) else {
             mark(missing, key)
             return nil
@@ -243,7 +244,8 @@ enum LampPresentationAssetImageCache {
             #endif
         }
         if isMarked(headerless, key) || isMarked(missing, key) { return nil }
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+        guard LampPresentationAssetOpening.mayOpen(url),
+              let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
               let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
@@ -282,6 +284,10 @@ enum LampPresentationAssetImageCache {
         }
         let key = "\(revision)~\(side)" as NSString
         if let cached = picture(reduced, key) { return cached }
+        guard LampPresentationAssetOpening.mayOpen(url) else {
+            mark(missing, revision as NSString)
+            return nil
+        }
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               let read = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                   kCGImageSourceCreateThumbnailFromImageAlways: true,

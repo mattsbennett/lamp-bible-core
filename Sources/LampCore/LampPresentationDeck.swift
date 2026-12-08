@@ -611,6 +611,7 @@ public struct LampPresentationDeckStore: Sendable {
     /// slide drawing a picture asks `drawnAssetURL(for:)`.
     public func assetURL(forAssetPath assetPath: String) -> URL? {
         guard LampPresentationDeckValidator.isSafeAssetPath(assetPath) else { return nil }
+        LampPresentationAssetOpening.register(decksDirectoryURL)
         return Self.resolve(assetPath, in: decksDirectoryURL)
     }
 
@@ -620,18 +621,19 @@ public struct LampPresentationDeckStore: Sendable {
     ///
     /// A slide asks as it draws, and resolving follows every link along the
     /// path: a slide list on a phone spent 4% of its main thread there as
-    /// it scrolled. A link put in a resolved path's way is refused here
-    /// within about a second, as a read already queued with the path could
-    /// follow it before; nothing writes by this answer.
+    /// it scrolled. A link put in a resolved path's way since is refused as
+    /// the file is opened (`LampPresentationAssetOpening`), and here within
+    /// about a second; nothing writes by this answer.
     public func drawnAssetURL(for block: LampPresentationBlock) -> URL? {
         guard let assetPath = block.assetPath, LampPresentationDeckValidator.isSafeAssetPath(assetPath) else { return nil }
         let decks = decksDirectoryURL
+        LampPresentationAssetOpening.register(decks)
         return LampPresentationAssetPathResolutions.shared.url(
             of: assetPath, in: decks.path, resolve: { Self.resolve(assetPath, in: decks) }
         )
     }
 
-    private static func resolve(_ assetPath: String, in decksDirectoryURL: URL) -> URL? {
+    static func resolve(_ assetPath: String, in decksDirectoryURL: URL) -> URL? {
         let resolved = decksDirectoryURL
             .appendingPathComponent(assetPath)
             .standardizedFileURL
@@ -1085,5 +1087,47 @@ final class LampPresentationAssetPathResolutions: @unchecked Sendable {
         if kept[key] == nil, kept.count >= Self.keptAtMost { kept.removeAll() }
         kept[key] = Kept(url: url, resolved: ProcessInfo.processInfo.systemUptime)
         lock.unlock()
+    }
+}
+
+/// Whether a deck's file may be opened, asked as it is: read, decoded or
+/// played.
+///
+/// A slide finds its files by paths kept from an earlier look
+/// (`LampPresentationDeckStore.drawnAssetURL(for:)`), and a link put in such
+/// a path's way since could lead out of the library. So a file under a
+/// library's decks folder this process has resolved paths in is resolved
+/// again as it is opened, links and all, and refused where it now lies
+/// outside the folder. Opening is rare beside looking (a picture is read
+/// once and kept), so the look at each folder along the path is paid
+/// there.
+public enum LampPresentationAssetOpening {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var decksFolders: Set<[UInt8]> = []
+
+    /// Notes `decks` as a folder paths are resolved in.
+    static func register(_ decks: URL) {
+        let path = Array(decks.standardizedFileURL.path.utf8)
+        lock.lock()
+        decksFolders.insert(path)
+        lock.unlock()
+    }
+
+    /// Whether the file at `url` may be opened: it lies inside the decks
+    /// folder its path names, followed through every link as it is now, or
+    /// it names no decks folder paths were resolved in.
+    public static func mayOpen(_ url: URL) -> Bool {
+        let path = Array(url.standardizedFileURL.path.utf8)
+        lock.lock()
+        let folders = decksFolders
+        lock.unlock()
+        for folder in folders where path.count > folder.count + 1
+            && path.starts(with: folder) && path[folder.count] == UInt8(ascii: "/") {
+            let relative = String(decoding: path[(folder.count + 1)...], as: UTF8.self)
+            let decks = URL(fileURLWithPath: String(decoding: folder, as: UTF8.self), isDirectory: true)
+            guard LampPresentationDeckValidator.isSafeAssetPath(relative),
+                  LampPresentationDeckStore.resolve(relative, in: decks) != nil else { return false }
+        }
+        return true
     }
 }

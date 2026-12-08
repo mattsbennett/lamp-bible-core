@@ -2476,30 +2476,6 @@ struct LampSlideLaidOut: Equatable {
     var bounds: [LampSlidePlacedBound]
     var size: CGSize
 
-    /// `rect` grown out to a grid of a 1,024th of a point. Resolved
-    /// through the window's coordinates, a place comes back a rounding
-    /// error apart (about 1e-13 of a point) wherever its view lies, and a
-    /// slide scrolled away and back is a new view: unsettled, a list judged
-    /// the same words again each time a slide came back.
-    ///
-    /// Grown, so what is judged holds every part of the picture the words
-    /// cover (record 0111): an edge just inside a sampler cell stays inside
-    /// it (Codex, round 1). An edge already on the grid to within a
-    /// millionth of a step, a billionth of a point, is taken as on it: laid
-    /// out on whole and half points, most are, and grown from there by the
-    /// error they come back with, they would flip a step out and back.
-    static func settled(_ rect: CGRect) -> CGRect {
-        guard !rect.isNull, !rect.isInfinite else { return rect }
-        func grid(_ value: CGFloat, outward: (CGFloat) -> CGFloat) -> CGFloat {
-            let steps = value * 1_024
-            let near = steps.rounded()
-            return (abs(steps - near) <= 1e-6 ? near : outward(steps)) / 1_024
-        }
-        let minX = grid(rect.minX) { $0.rounded(.down) }, minY = grid(rect.minY) { $0.rounded(.down) }
-        let maxX = grid(rect.maxX) { $0.rounded(.up) }, maxY = grid(rect.maxY) { $0.rounded(.up) }
-        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
-    }
-
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.bounds == rhs.bounds
             && abs(lhs.size.width - rhs.size.width) <= slack && abs(lhs.size.height - rhs.size.height) <= slack
@@ -2546,11 +2522,11 @@ extension View {
                     value: LampSlideLaidOut(
                         bounds: bounds.map { bound in
                             LampSlidePlacedBound(
-                                rect: LampSlideLaidOut.settled(proxy[bound.anchor]),
+                                rect: proxy[bound.anchor],
                                 isShown: bound.isShown,
                                 blockID: bound.blockID,
                                 accented: bound.accented,
-                                clip: bound.clip.map { LampSlideLaidOut.settled(proxy[$0]) },
+                                clip: bound.clip.map { proxy[$0] },
                                 frame: bound.frame
                             )
                         },

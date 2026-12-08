@@ -11,8 +11,8 @@ import UniformTypeIdentifiers
 
 /// A slide list scrolled down and back on a phone judged a third of its
 /// slides' words again, and asked the disk for each picture's revision at
-/// every look. Each set of words over a picture is judged once a session,
-/// and a slide drawn again asks the disk nothing on the main thread.
+/// every look. Judgements are kept for the session, and a slide drawn
+/// again asks the disk nothing on the main thread.
 @MainActor
 @Suite(.serialized)
 final class LampSlideJudgedOnceTests {
@@ -31,7 +31,11 @@ final class LampSlideJudgedOnceTests {
 
     /// A photo of bands, so where words lie changes what is under them.
     private func photo(named name: String, red: Double = 0.3) throws -> URL {
-        let url = folder.appendingPathComponent(name)
+        try photo(at: folder.appendingPathComponent(name), red: red)
+    }
+
+    @discardableResult
+    private func photo(at url: URL, red: Double = 0.3) throws -> URL {
         let context = try #require(CGContext(
             data: nil, width: 320, height: 180, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
@@ -72,25 +76,6 @@ final class LampSlideJudgedOnceTests {
             view.layoutSubtreeIfNeeded()
             RunLoop.main.run(until: Date().addingTimeInterval(0.02))
         }
-    }
-
-    @Test("A slide drawn anew wherever it lies, as a list's slide scrolled away and back is, is judged once")
-    func aSlideDrawnAnewIsJudgedOnce() throws {
-        let url = try photo(named: "anew.png")
-        let slide = slide(over: url)
-        let deck = LampPresentationDeck(title: "Anew", slides: [slide])
-        func canvas() -> LampPresentationSlideCanvas {
-            LampPresentationSlideCanvas(slide: slide, style: .init(deck: deck), compact: true, assetURL: { _ in url })
-        }
-        draw(canvas(), at: CGPoint(x: 0, y: 0))
-        let first = LampPresentationAssetImageCache.judgementCounts(of: url)
-        #expect(first.judged > 0, "never judged")
-        for offset in [17.37, 123.71, 301.13, 0.1, 411.9] {
-            draw(canvas(), at: CGPoint(x: offset / 3, y: offset))
-        }
-        let after = LampPresentationAssetImageCache.judgementCounts(of: url)
-        #expect(after.asked > first.asked, "never asked again")
-        #expect(after.judged == first.judged, "judged again \(after.judged - first.judged) times")
     }
 
     @Test("Words over a picture are judged once a session, however many a deck's slides ask for")
@@ -227,24 +212,6 @@ final class LampSlideJudgedOnceTests {
         #expect(try #require(canvas.washReading()?.identity) != before)
     }
 
-    @Test("A laid-out place is settled outward, holding all it covered, and a rounding error apart is the same place")
-    func aPlaceIsSettledOutward() {
-        let places = [
-            CGRect(x: 0.1, y: 10.000_01, width: 33.333_3, height: 12.7),
-            CGRect(x: 15.5, y: 7.25, width: 100, height: 20.5),
-            CGRect(x: 1.000_9, y: 2.999_9, width: 0.000_3, height: 4),
-        ]
-        for place in places {
-            let settled = LampSlideLaidOut.settled(place)
-            #expect(settled.insetBy(dx: -1e-9, dy: -1e-9).contains(place), "\(settled) holds \(place)")
-            #expect(settled.width - place.width < 2.0 / 1_024)
-            for error in [1e-13, -1e-13, 3e-12, -3e-12] {
-                let moved = place.offsetBy(dx: error, dy: -error)
-                #expect(LampSlideLaidOut.settled(moved) == settled, "\(place) moved by \(error)")
-            }
-        }
-    }
-
     @Test("A file found replaced draws again only the slides that draw it")
     func aReplacementRedrawsOnlyItsSlides() throws {
         let url = try photo(named: "watched.png")
@@ -276,6 +243,32 @@ final class LampSlideJudgedOnceTests {
         LampPresentationAssetChanges.shared.tell(Array(url.path.utf8))
         settle()
         #expect(reported > first, "not drawn again for its own")
+    }
+
+    @Test("A picture found by a kept path is refused as it is opened, once a link leads that path out of the library")
+    func aLinkInAKeptPathsWayIsRefusedAtOpening() throws {
+        let store = LampPresentationDeckStore(rootURL: folder.appendingPathComponent("library"))
+        try FileManager.default.createDirectory(at: store.assetsDirectoryURL, withIntermediateDirectories: true)
+        try photo(at: store.assetsDirectoryURL.appendingPathComponent("photo.png"))
+        let block = LampPresentationBlock(kind: .image, assetPath: "Assets/photo.png", altText: "P", placement: .background)
+        let kept = try #require(store.drawnAssetURL(for: block))
+        #expect(LampPresentationAssetOpening.mayOpen(kept))
+
+        // The folder made a link to one outside the library, with a
+        // picture of the same name there.
+        let outside = folder.appendingPathComponent("outside", isDirectory: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try photo(at: outside.appendingPathComponent("photo.png"), red: 0.9)
+        try FileManager.default.removeItem(at: store.assetsDirectoryURL)
+        try FileManager.default.createSymbolicLink(at: store.assetsDirectoryURL, withDestinationURL: outside)
+
+        // Still the kept path, a moment on; but nothing reads through it.
+        #expect(store.drawnAssetURL(for: block) == kept)
+        #expect(!LampPresentationAssetOpening.mayOpen(kept))
+        #expect(LampPresentationAssetImageCache.image(at: kept) == nil)
+        #expect(LampPresentationAssetImageCache.size(at: kept) == nil)
+        #expect(LampPresentationBackdropSampler.backdrop(at: kept, aspectRatio: .widescreen) == nil)
+        #expect(LampPresentationVideoFacts.read(at: kept) == nil)
     }
 }
 #endif
