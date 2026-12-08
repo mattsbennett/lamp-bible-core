@@ -103,3 +103,9 @@ Four review rounds kept finding new orderings of one race: a slide's draw agains
 - **The movie check.** It goes to the disk directly, bypassing the table. Record 0160's "a cost, not a wrong picture" is amended: a movie that goes away and comes back during a draw can leave a picture inked as if there were no movie. The fix already named (pass the pre-read's movie facts into the canvas) closes both.
 - **The image cache's stat-then-read** can hold newer pixels under an older revision. Live canvases share this.
 - **Two rows of one slide id with different styles** displace each other on the shelf. This costs a redraw, never a wrong picture.
+
+**Left after Codex round 7, loop closed (rare, low impact):**
+- **Path resolution on the main thread after a path-table clear (P2).** `kept()` finds each file through `drawnAssetURL`, which resolves symlinks on the main thread when its 4,096-path table has just been cleared. Trigger: more than 4,096 distinct paths looked at in a session. Cost: one resolution per file of each row shown, once, as the live canvas's own resolver already pays. Fix: a lookup that reads only the table and tells an unknown path from one that leads nowhere, leaving misses to the off-main read.
+- **An entry evicted as it is inserted (P3).** Where `NSCache.setObject` evicts the entry it is given, the shelf's watcher counts it after its eviction, and the slides' encodings aren't let go when the shelf empties; they stay bounded by bytes. Fix: count the entry before inserting it.
+- **Files the compact canvas doesn't draw (P3).** The label covers every `assetPaths` file, so replacing a file a layout ignores redraws the slide once. Fix: take the files from the canvas's drawing plan.
+- **The read-priority test's start (P3).** It waits for three readers synchronously; were the line cut to two readers, it would hang rather than fail. Fix: await the start signals.
