@@ -150,4 +150,59 @@ struct LampWritingImportDetailsOnlyTests {
         #expect(none.detailsOnlyItemIDs.isEmpty)
         #expect(none.reviewSummary == "1 changed in Lamp")
     }
+
+    /// A footnote corrected with its marker left where it was changes the
+    /// footnotes alone, and that is no details-only change either.
+    @Test func acorrectedFootnoteIsNotAdetailsOnlyConflict() async throws {
+        let noted = "The days of Noah.[^1]\n\n---\n\n[^1]: Luke 17."
+        let (library, root) = try await imported(talk(category: "Bible class", date: "2026-01-18", text: noted))
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let item = try await replan(library, talk(
+            category: "Bible class", date: "2026-01-18",
+            text: noted.replacingOccurrences(of: "Luke 17.", with: "Luke 17:26.")
+        ))
+        #expect(item.action == .conflict)
+        #expect(item.changes == ["footnotes"])
+        #expect(!item.differsInDetailsOnly)
+        #expect(try #require(item.conflictNote).contains("may hold edits made in Lamp"))
+    }
+
+    /// Ticked, a details-only conflict keeps Lamp's text even where a link
+    /// in it names a writing that is no longer in Lamp and is left unticked:
+    /// the link is Lamp's own, so it is not put back to the file's.
+    @Test func adetailsOnlyConflictKeepsAlinkToAwritingLeftOut() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lamp-details-only-link-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        func files(date: String) -> [LampWritingImportFile] {
+            [
+                LampWritingImportFile(path: "talks/a.md", markdown: """
+                    ---
+                    id: "a"
+                    title: "A"
+                    date: "\(date)"
+                    lastModified: "\(saved)"
+                    ---
+
+                    See [B](b.md).
+                    """),
+                LampWritingImportFile(path: "talks/b.md", markdown: "---\nid: \"b\"\ntitle: \"B\"\nlastModified: \"\(saved)\"\n---\n\nB."),
+            ]
+        }
+        let first = try await library.planWritingImport(files(date: "2026-01-18"))
+        try await library.applyWritingImport(first, selecting: Set(first.items.map(\.id)))
+        let linked = try #require(try await library.personalDevotional(id: "a")).content
+        #expect(linked.contains("lampbible://writing/b"))
+        try await library.deletePersonalDevotional(id: "b")
+
+        let again = try await library.planWritingImport(files(date: "2026-01-19"))
+        let a = try #require(again.items.first { $0.writingID == "a" })
+        #expect(a.differsInDetailsOnly)
+        try await library.applyWritingImport(again, selecting: [a.id])
+        let stored = try #require(try await library.personalDevotional(id: "a"))
+        #expect(stored.date == "2026-01-19")
+        #expect(stored.content == linked)
+    }
 }

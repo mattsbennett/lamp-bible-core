@@ -1419,8 +1419,8 @@ struct LampWritingImportTests {
         let four = try #require(plan.items.first { $0.path == "talks/four.md" })
         #expect(four.action == .create)
         #expect(four.warnings == [
-            "Lamp spells this kind \u{201C}Bible class\u{201D}; this file\u{2019}s \u{201C}BIBLE CLASS\u{201D} is kept as written.",
-            "Lamp spells this series \u{201C}Parables\u{201D}; this file\u{2019}s \u{201C}PARABLES\u{201D} is kept as written.",
+            "Your writing in Lamp spells this kind \u{201C}Bible class\u{201D}; this file\u{2019}s \u{201C}BIBLE CLASS\u{201D} is kept as written.",
+            "Your writing in Lamp spells this series \u{201C}Parables\u{201D}; this file\u{2019}s \u{201C}PARABLES\u{201D} is kept as written.",
         ])
         #expect(try #require(plan.items.first { $0.path == "talks/five.md" }).warnings.isEmpty)
         try await library.applyWritingImport(plan, selecting: Set(plan.items.map(\.id)))

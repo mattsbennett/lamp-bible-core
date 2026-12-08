@@ -388,7 +388,11 @@ public enum LampWritingImport {
         var deck: LampWritingImportDeckFile?
         if FileManager.default.fileExists(atPath: deckFile.path) {
             deck = LampWritingImportDeckFile(
-                path: (path as NSString).deletingLastPathComponent + "/" + deckFile.lastPathComponent,
+                // A deck the manifest names is reported where it is, so two
+                // of one name in different folders keep paths of their own.
+                path: deckURL == nil
+                    ? (path as NSString).deletingLastPathComponent + "/" + deckFile.lastPathComponent
+                    : root.lastPathComponent + "/" + relativePath(of: deckFile, in: root),
                 data: try Data(contentsOf: deckFile),
                 assetsDirectory: deckFile.deletingLastPathComponent()
             )

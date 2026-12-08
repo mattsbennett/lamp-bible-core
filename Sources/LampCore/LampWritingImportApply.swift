@@ -305,12 +305,12 @@ public extension LampWritingImport {
                 if let kind = LampWritingCategory.canonical(writing.category),
                    let held = LampWritingCategory.foldedKey(kind).flatMap({ kindsHeld[$0] }),
                    held != kind {
-                    warnings.append("Lamp spells this kind \u{201C}\(held)\u{201D}; this file\u{2019}s \u{201C}\(kind)\u{201D} is kept as written.")
+                    warnings.append("Your writing in Lamp spells this kind \u{201C}\(held)\u{201D}; this file\u{2019}s \u{201C}\(kind)\u{201D} is kept as written.")
                 }
                 if let series = LampWritingSeries.name(writing.seriesName),
                    let held = LampWritingSeries.foldedKey(series).flatMap({ seriesHeld[$0] }),
                    held != series {
-                    warnings.append("Lamp spells this series \u{201C}\(held)\u{201D}; this file\u{2019}s \u{201C}\(series)\u{201D} is kept as written.")
+                    warnings.append("Your writing in Lamp spells this series \u{201C}\(held)\u{201D}; this file\u{2019}s \u{201C}\(series)\u{201D} is kept as written.")
                 }
                 writings[candidate.key] = writing
                 media[candidate.key] = candidate.media
@@ -661,11 +661,15 @@ public extension LampWritingImport {
             var added: [String] = []
             do {
                 var writing = planned
+                // The same text as planned is Lamp's own, links and all: a
+                // link Lamp's copy already holds is not put back to the
+                // file's, even where its writing is not there.
+                let sameAsPlanned = local.map { asWritten($0).content == planned.content } ?? false
                 writing = writing.withContent(restoringLinks(
                     in: writing.content, made: plan.links[item.id] ?? [:], available: hoped
                 ))
                 // Blocks kept from the phone stay while the text is the same.
-                if let local, asWritten(local).content == writing.content {
+                if let local, sameAsPlanned || asWritten(local).content == writing.content {
                     writing = writing.withContent(local.content)
                     writing.contentJSON = local.contentJSON
                 }
