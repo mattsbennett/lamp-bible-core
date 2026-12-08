@@ -80,9 +80,7 @@ public enum LampSlidePictures {
         var slideByteCount: Int { slideBytes?.count ?? 0 }
 
         private static func bytes(of slide: LampPresentationSlide) -> Data? {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.sortedKeys]
-            return try? encoder.encode(slide)
+            SlideBytes.bytes(of: slide)
         }
 
         /// The most pixels a side of a picture may have: past it, a size
@@ -198,6 +196,57 @@ public enum LampSlidePictures {
         func drop(_ key: NSString) {
             if let cache { cache.removeObject(forKey: key) } else { all[key] = nil }
             LampSlidePictures.changed?()
+        }
+    }
+
+    /// A slide's encoded bytes, keys sorted, made once for each slide value
+    /// and found again for its copies: a row laid out again, or scrolled
+    /// back, asks for its slide's picture with a copy of the slide it had,
+    /// and encoding the whole slide, notes and all, on the main thread at
+    /// each layout cost what the picture saved (Codex, round 5).
+    ///
+    /// A copy is told by its memory, not its value: a copy holds the very
+    /// storage its original does, and storage held here is never reused or
+    /// changed in place while it is, so the same memory is the same bytes.
+    /// A slide `==` to the one held but stored apart, as one decoded or
+    /// edited afresh, is encoded again, so two forms of an accent are never
+    /// taken as one.
+    enum SlideBytes {
+        private static let lock = NSLock()
+        nonisolated(unsafe) private static var made: [String: Made] = [:]
+        nonisolated(unsafe) private static var encoded = 0
+        /// The most slides held: past it, all are let go and made again.
+        static let heldAtMost = 1_024
+
+        private struct Made {
+            let slide: LampPresentationSlide
+            let memory: [UInt8]
+            let bytes: Data?
+        }
+
+        /// How many slides have been encoded: for tests.
+        static var encodings: Int {
+            lock.lock(); defer { lock.unlock() }
+            return encoded
+        }
+
+        static func bytes(of slide: LampPresentationSlide) -> Data? {
+            let memory = withUnsafeBytes(of: slide) { Array($0) }
+            lock.lock()
+            if let held = made[slide.id], held.memory == memory {
+                lock.unlock()
+                return held.bytes
+            }
+            lock.unlock()
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            let bytes = try? encoder.encode(slide)
+            lock.lock()
+            encoded += 1
+            if made.count >= heldAtMost { made.removeAll() }
+            made[slide.id] = Made(slide: slide, memory: memory, bytes: bytes)
+            lock.unlock()
+            return bytes
         }
     }
 

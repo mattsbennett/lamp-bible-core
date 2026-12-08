@@ -339,6 +339,29 @@ final class LampSlidePictureListTests {
         await until({ self.shelf.drawn == 2 && self.lastKept(drawn) }, "drawn again for its replaced file")
     }
 
+    @Test("A row laid out again with its slide encodes nothing", .timeLimit(.minutes(1)))
+    func aRowLaidOutAgainEncodesNothing() async throws {
+        try photo("again.png", red: 0.9)
+        let slide = slide(over: "again.png")
+        let drawn = recordDrawn()
+        let view = host(LampSlidePicture(slide: slide, style: style, store: store))
+        await until({ self.lastKept(drawn) }, "kept the picture")
+        _ = try settled(view)
+        let encodings = LampSlidePictures.SlideBytes.encodings
+        // Laid out again at another width each time, so the row asks for
+        // its picture afresh, with the slide it was given.
+        for width in [300, 310, 320] {
+            view.rootView = AnyView(
+                LampSlidePicture(slide: slide, style: style, store: store)
+                    .environment(\.lampSlidePictureShelf, shelf)
+                    .frame(width: CGFloat(width)).fixedSize(horizontal: false, vertical: true)
+            )
+            _ = try settled(view)
+        }
+        await until({ self.lastKept(drawn) }, "kept at its width again")
+        #expect(LampSlidePictures.SlideBytes.encodings == encodings, "encoded as the row was laid out again")
+    }
+
     @Test("An older draw whose file changed as it drew hands back the newer draw's picture")
     func anOlderDrawHandsBackANewerPicture() async throws {
         try photo("overlap.png")

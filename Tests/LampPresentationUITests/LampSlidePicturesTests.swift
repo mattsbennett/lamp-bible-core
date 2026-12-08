@@ -354,27 +354,55 @@ final class LampSlidePicturesTests {
         #expect(shelf.entry(LampSlidePictures.key(request)) == nil)
     }
 
-    @Test("A read not yet begun moves up the line as its row comes on screen, and down as it goes")
+    @Test("A read not yet begun moves up the line as its row comes on screen, and down as it goes", .timeLimit(.minutes(1)))
     func aWaitingReadFollowsItsRow() async throws {
         let begun = DispatchSemaphore(value: 0)
         let gate = DispatchSemaphore(value: 0)
-        // Every reader busy, so the row's read waits in the line.
+        // Every reader busy, so the row's read waits in the line; let go
+        // however the test ends, so the line goes on for the next.
         let busy = (0..<3).map { _ in
             Task.detached { await LampSlidePictureReads.read { _ in begun.signal(); gate.wait() } }
         }
+        var released = false
+        defer { if !released { for _ in 0..<3 { gate.signal() } } }
         Self.wait(for: begun, times: 3)
         let waiter = LampSlidePictures.Waiter()
+        // Told as the read joins the line; ends, failing, if the test is
+        // cancelled first, as its time limit cancels it.
+        let (joined, joining) = AsyncStream<Void>.makeStream()
+        waiter.reads.added = { joining.yield() }
         let read = Task { await LampSlidePictureReads.read(following: waiter.reads) { _ in } }
-        while waiter.reads.queued.isEmpty { await Task.yield() }
+        var iterator = joined.makeAsyncIterator()
+        try #require(await iterator.next() != nil, "never joined the line")
         #expect(waiter.reads.queued == [.normal])
         waiter.visible = true
         #expect(waiter.reads.queued == [.high], "left behind slides laid out ahead")
         waiter.visible = false
         #expect(waiter.reads.queued == [.normal])
         for _ in 0..<3 { gate.signal() }
+        released = true
         for task in busy { await task.value }
         await read.value
         #expect(waiter.reads.queued.isEmpty)
+    }
+
+    @Test("A slide is encoded once, however many copies of it ask for its picture")
+    func aSlideIsEncodedOnce() {
+        let slide = slide(over: "once.png")
+        let before = LampSlidePictures.SlideBytes.encodings
+        let first = request(slide)
+        let copy = slide
+        let again = request(copy)
+        #expect(LampSlidePictures.SlideBytes.encodings - before == 1, "encoded for each copy")
+        #expect(first == again)
+
+        var reformed = slide
+        reformed.blocks[1].text = "A slide over a phot\u{F6}"
+        let composed = request(reformed)
+        reformed.blocks[1].text = "A slide over a photo\u{308}"
+        let decomposed = request(reformed)
+        #expect(LampSlidePictures.SlideBytes.encodings - before == 3)
+        #expect(composed != decomposed)
     }
 
     private nonisolated static func wait(for semaphore: DispatchSemaphore, times: Int) {

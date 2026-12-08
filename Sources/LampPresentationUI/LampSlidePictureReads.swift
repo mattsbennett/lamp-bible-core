@@ -52,6 +52,13 @@ enum LampSlidePictureReads {
         private let lock = NSLock()
         private var visible = false
         private var reads: [ObjectIdentifier: Operation] = [:]
+        private var addedHook: (@Sendable () -> Void)?
+
+        /// Run as a read joins the line: for a test to wait on.
+        var added: (@Sendable () -> Void)? {
+            get { lock.lock(); defer { lock.unlock() }; return addedHook }
+            set { lock.lock(); addedHook = newValue; lock.unlock() }
+        }
 
         var isVisible: Bool {
             get { lock.lock(); defer { lock.unlock() }; return visible }
@@ -73,7 +80,9 @@ enum LampSlidePictureReads {
             lock.lock()
             read.queuePriority = visible ? .high : .normal
             reads[ObjectIdentifier(read)] = read
+            let added = addedHook
             lock.unlock()
+            added?()
         }
 
         fileprivate func remove(_ read: Operation) {
