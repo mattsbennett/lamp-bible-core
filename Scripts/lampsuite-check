@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+"""Checks that Scripts/lampsuite leaves no process running, however it ends.
+
+    Scripts/lampsuite-check [--runner PATH]
+
+It runs lampsuite in a scratch package, with a stand-in `swift` on the PATH
+whose build and shards start processes the way tests do: one in a process
+group of its own, as Foundation's `Process` starts every child; one in a
+session of its own, while the process that started it waits on it; one
+that forks ten children; and one that forks and leaves, over and over, so
+that a single kill of its group can miss the child it is starting. Once
+all of them are up, it ends the run each way below, then looks for any of
+those processes still alive:
+
+- an error in lampsuite once the shards have started (a shard's log taken
+  away under it);
+- SIGTERM, as buildlock passes a cancel, during the tests and during the
+  build, and SIGHUP;
+- SIGKILL, which only lampsuite's watcher can answer;
+- a pass, where every shard leaves its processes running as it ends.
+
+It exits 1 and names each case that left a process alive. It needs no
+build and no lock, and takes about a minute. `--runner` checks another
+copy of lampsuite, such as one broken on purpose.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+STAND_IN = r'''#!PYTHON
+"""A stand-in for swift, for Scripts/lampsuite-check."""
+import os, subprocess, sys, time
+
+here = os.path.dirname(os.path.abspath(__file__))
+me = os.path.join(here, "swift")
+nap = [os.path.join(here, "nap"), "600"]
+role = sys.argv[1] if len(sys.argv) > 1 else ""
+
+
+def record(session):
+    """Tells the check a session its processes are in."""
+    with open(os.environ["LAMPSUITE_CHECK_SESSIONS"], "a") as handle:
+        handle.write(f"{session}\n")
+
+
+if role == "--escape":
+    # A session of its own, still a child of this process.
+    escaped = subprocess.Popen(nap, start_new_session=True)
+    record(escaped.pid)
+    print("up", flush=True)
+    escaped.wait()
+elif role == "--fork":
+    for _ in range(10):
+        if os.fork() == 0:
+            time.sleep(600)
+            os._exit(0)
+    print("up", flush=True)
+    time.sleep(600)
+elif role == "--hop":
+    # Its number changes every hop: a child carries on, the parent leaves.
+    print("up", flush=True)
+    while True:
+        if os.fork() != 0:
+            os._exit(0)
+        time.sleep(0.01)
+else:
+    mode = os.environ["LAMPSUITE_CHECK_MODE"]
+    if role == "build" and mode != "build":
+        sys.exit(0)
+    subprocess.Popen(nap, preexec_fn=os.setpgrp)  # a group of its own, as Process does
+    started = [subprocess.Popen([sys.executable, me, part], stdout=subprocess.PIPE)
+               for part in ("--escape", "--hop", "--fork")]
+    for part in started:
+        part.stdout.readline()
+    record(os.getsid(0))  # last, so the check knows all of this run is up
+    if mode == "pass":
+        print("Test run with 1 test passed after 0.001 seconds.", flush=True)
+        sys.exit(0)
+    time.sleep(600)
+'''
+
+def sessions(record: str) -> set[int]:
+    """The sessions the stand-ins said they are in: each shard's or the
+    build's, and each started apart from those."""
+    try:
+        with open(record) as handle:
+            return {int(line) for line in handle if line.strip().isdigit()}
+    except FileNotFoundError:
+        return set()
+
+
+def alive(record: str) -> list[int]:
+    """The live processes in a session the stand-ins recorded in `record`.
+    Each such session leads a group of its number, which the listing
+    names: a hopper is gone before its command line, or its session, can
+    be read."""
+    within = sessions(record)
+    listing = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "pgid=", "-o", "stat="],
+                             stdout=subprocess.PIPE, universal_newlines=True, check=True).stdout
+    found = []
+    for line in listing.splitlines():
+        fields = line.split()
+        if len(fields) != 3 or not fields[0].isdigit() or fields[2].startswith("Z"):
+            continue
+        pid = int(fields[0])
+        if int(fields[1]) in within:
+            found.append(pid)
+            continue
+        try:
+            if os.getsid(pid) in within:
+                found.append(pid)
+        except OSError:
+            continue
+    return found
+
+
+def clear(record: str) -> None:
+    """Kills whatever a case left, so the next starts clean."""
+    for _ in range(100):
+        left = alive(record)
+        if not left:
+            return
+        for group in sessions(record):
+            try:
+                os.killpg(group, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+        for pid in left:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        time.sleep(0.05)
+
+
+def wait_for(condition, seconds: float, step: float = 0.1) -> bool:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(step)
+    return condition()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--runner", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "lampsuite"))
+    args = parser.parse_args()
+    runner = os.path.abspath(args.runner)
+
+    root = tempfile.mkdtemp(prefix="lampsuite-check-")
+    bin_dir = os.path.join(root, "bin")
+    package = os.path.join(root, "package")
+    os.makedirs(bin_dir)
+    os.makedirs(package)
+    with open(os.path.join(package, "Package.swift"), "w") as handle:
+        handle.write('let package = Package(\n    name: "lamp-bible-core"\n)\n')
+    with open(os.path.join(bin_dir, "swift"), "w") as handle:
+        handle.write(STAND_IN.replace("PYTHON", sys.executable, 1))
+    os.chmod(os.path.join(bin_dir, "swift"), 0o755)
+    os.symlink(shutil.which("sleep") or "/bin/sleep", os.path.join(bin_dir, "nap"))
+    shards = int(subprocess.run([sys.executable, runner, "--plan"], cwd=package, stdout=subprocess.PIPE,
+                                universal_newlines=True, check=True).stdout.count("\n"))
+
+    failures = []
+
+    cases = []
+
+    def case(name: str, mode: str, end, expect, build: bool = False, settle: float = 0) -> None:
+        cases.append(name)
+        record = os.path.join(root, f"sessions-{len(cases)}")
+        logs = os.path.join(root, f"logs-{len(cases)}")
+        command = [sys.executable, runner, "--logs", logs, "--stall", "5"] + ([] if build else ["--skip-build"])
+        env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ.get("PATH", ""), LAMPSUITE_CHECK_MODE=mode,
+                   LAMPSUITE_CHECK_SESSIONS=record)
+        # Its output to a file, not a pipe: a process it left would hold a
+        # pipe open, and the check would wait on it.
+        printed = os.path.join(root, f"output-{len(cases)}")
+        with open(printed, "w") as handle:
+            run = subprocess.Popen(command, cwd=package, env=env, stdin=subprocess.DEVNULL,
+                                   stdout=handle, stderr=subprocess.STDOUT)
+        # Two sessions a run, each said once all its processes are up: its
+        # own, and the one started apart.
+        expected = 2 * (1 if build else shards)
+        up = mode == "pass" or wait_for(lambda: len(sessions(record)) >= expected, 60)
+        if up:
+            end(run, logs)
+        try:
+            run.wait(timeout=120)
+        except subprocess.TimeoutExpired:
+            run.kill()
+            run.wait()
+        with open(printed, errors="replace") as handle:
+            output = handle.read()
+        # Only the watcher answers SIGKILL, once the run is gone, so give it
+        # a moment; every other way out stops them before the run exits.
+        survivors = alive(record)
+        if survivors and settle:
+            wait_for(lambda: not alive(record), settle, 0.2)
+            survivors = alive(record)
+        problems = []
+        if not up:
+            problems.append(f"the stand-ins never all came up ({len(sessions(record))} of {expected} sessions)")
+        if survivors:
+            problems.append(f"{len(survivors)} processes outlived the run: {survivors[:12]}")
+        wrong = expect(run.returncode, output)
+        if wrong:
+            problems.append(wrong)
+        print(f"{'ok  ' if not problems else 'FAIL'} {name} (exit {run.returncode})", flush=True)
+        for problem in problems:
+            print(f"     {problem}")
+        if problems:
+            failures.append(name)
+            for line in output.splitlines()[-15:]:
+                print(f"     | {line}")
+        clear(record)
+
+    def signalled(number):
+        def end(run, _logs):
+            run.send_signal(number)
+        return end
+
+    def exits(code):
+        return lambda got, _out: None if got == code else f"exit {got}, not {code}"
+
+    def take_log(run, logs):
+        os.remove(os.path.join(logs, "rest.log"))
+
+    def failed(got, out):
+        return None if got not in (0, None) and "FileNotFoundError" in out else "did not fail on the missing log"
+
+    def passed(got, out):
+        if got != 0:
+            return f"exit {got}, not 0"
+        return None if "left" in out and "running when it ended; stopped" in out else "did not say what it stopped"
+
+    try:
+        case("an error once shards have started", "hold", take_log, failed)
+        case("SIGTERM during the tests", "hold", signalled(signal.SIGTERM), exits(128 + signal.SIGTERM))
+        case("SIGHUP during the tests", "hold", signalled(signal.SIGHUP), exits(128 + signal.SIGHUP))
+        case("SIGTERM during the build", "build", signalled(signal.SIGTERM), exits(128 + signal.SIGTERM), build=True)
+        case("SIGKILL during the tests", "hold", signalled(signal.SIGKILL), exits(-signal.SIGKILL), settle=30)
+        case("a pass that leaves processes running", "pass", lambda run, logs: None, passed)
+    finally:
+        for number in range(1, len(cases) + 1):
+            clear(os.path.join(root, f"sessions-{number}"))
+        shutil.rmtree(root, ignore_errors=True)
+    if failures:
+        print(f"\nlampsuite-check: FAILED: {'; '.join(failures)}")
+        return 1
+    print("\nlampsuite-check: no process outlived the run, however it ended")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
