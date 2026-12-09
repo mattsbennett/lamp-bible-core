@@ -388,7 +388,14 @@ public struct LampWritingImportWorkspaceFiles: Equatable, Sendable {
         guard let directory = opendir(folder.path) else { return nil }
         defer { closedir(directory) }
         var found: [String] = []
-        while found.count < limit, let item = readdir(directory) {
+        while found.count < limit {
+            // The end of a listing and a failure both answer nothing; only
+            // `errno` tells them apart, and a failure is not the end.
+            errno = 0
+            guard let item = readdir(directory) else {
+                if errno != 0 { return nil }
+                break
+            }
             let name = withUnsafePointer(to: item.pointee.d_name) {
                 $0.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: item.pointee.d_name)) {
                     String(cString: $0)

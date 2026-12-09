@@ -13,6 +13,14 @@ editing, a source they annotated), so an import must never be able to cost
 the writer an edit. The cost is that a corrected file under the same name
 does not come in by importing again; the writer renames or removes theirs.
 
+Lamp adds and takes back documents and sources only on a library whose
+disk ignores case in names, as default APFS does and the owner's library
+is. On a disk that tells `Research` from `research`, a name, the folders
+above it and the spelling undo looks for could each be two files, and four
+review rounds found a new way for that to take the wrong one; refusing
+there removes the case. The import's row says so, and an undo there keeps
+its record.
+
 ## Considered options
 
 - **Replacing when the file is newer**: a file's date says when it was last
@@ -56,3 +64,8 @@ does not come in by importing again; the writer renames or removes theirs.
 - The first look at a library's workspaces moves an earlier `Devotionals`
   folder to `Writing` by path, and follows a symlinked `AgentWorkspaces` to
   do it; that needs the person to have made the link.
+- A shared object that an ACL lets someone write to stays writable through
+  that grant after its permission bits are cleared, as with the pane's add;
+  nothing in Lamp sets ACLs on the shared objects folder.
+- Undo's check of a source reads to the end of a file that grows while it
+  is read; it costs time only, and the digest still guards the unlink.
