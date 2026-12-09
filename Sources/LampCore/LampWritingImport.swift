@@ -34,13 +34,19 @@ public struct LampWritingImportFile: Equatable, Sendable {
     /// Why the file could not be read, when it could not: it comes back as
     /// a rejected row, so one bad file does not hide the rest of a folder.
     public let readError: String?
+    /// The documents and sources a manifest names for this writing, found
+    /// in the folder. Nil where the manifest names none, and always without
+    /// a manifest: only a manifest makes a file a workspace file.
+    public let workspace: LampWritingImportWorkspaceFiles?
 
     public init(
         path: String, markdown: String, modified: Date? = nil, created: Date? = nil,
         ancestry: [String] = [], attachments: [String: URL] = [:],
-        deck: LampWritingImportDeckFile? = nil, readError: String? = nil
+        deck: LampWritingImportDeckFile? = nil, readError: String? = nil,
+        workspace: LampWritingImportWorkspaceFiles? = nil
     ) {
         self.readError = readError
+        self.workspace = workspace
         self.path = path
         self.markdown = markdown
         self.modified = modified
@@ -332,7 +338,16 @@ public enum LampWritingImport {
     /// working files beside the ones it means. Without one, every Markdown
     /// file in the folder and the folders inside it is offered, except hidden
     /// ones and tools' folders.
-    public static func files(at url: URL) throws -> [LampWritingImportFile] {
+    ///
+    /// A manifest's writing may also name its documents and sources
+    /// (`"documents": [{"file": …}]`, `"sources": [{"file": …}, {"folder": …}]`),
+    /// found here within `limits` and with no link followed
+    /// (`LampWritingImportWorkspaceFiles`). Named at the manifest's top level,
+    /// beside `writings`, they belong to no writing, and the manifest is
+    /// refused with the fix said.
+    public static func files(
+        at url: URL, limits: LampWritingImportWorkspaceLimits = .standard
+    ) throws -> [LampWritingImportFile] {
         let fileManager = FileManager.default
         var isDirectory: ObjCBool = false
         guard fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
@@ -354,7 +369,7 @@ public enum LampWritingImport {
         let above = ancestry(of: root.deletingLastPathComponent())
         let manifestURL = root.appendingPathComponent("lamp-import.json")
         if fileManager.fileExists(atPath: manifestURL.path) {
-            return try manifestFiles(manifestURL, root: root, rootName: rootName, ancestry: above)
+            return try manifestFiles(manifestURL, root: root, rootName: rootName, ancestry: above, limits: limits)
         }
 
         guard let enumerator = fileManager.enumerator(
@@ -387,20 +402,37 @@ public enum LampWritingImport {
             let file: String
             /// A deck for this writing, if not named after it.
             let deck: String?
+            /// The writing's documents and sources.
+            let documents: [LampWritingImportWorkspaceFiles.Entry]?
+            let sources: [LampWritingImportWorkspaceFiles.Entry]?
         }
         let writings: [Entry]
     }
 
     private static func manifestFiles(
-        _ manifestURL: URL, root: URL, rootName: String, ancestry: [String]
+        _ manifestURL: URL, root: URL, rootName: String, ancestry: [String],
+        limits: LampWritingImportWorkspaceLimits
     ) throws -> [LampWritingImportFile] {
         let manifest: Manifest
+        let data: Data
         do {
-            manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: manifestURL))
+            data = try Data(contentsOf: manifestURL)
+            manifest = try JSONDecoder().decode(Manifest.self, from: data)
         } catch {
             throw LampLibraryError.invalidPersonalContent(
-                "lamp-import.json must be {\"writings\": [{\"file\": \"name.md\"}, …]}."
+                "lamp-import.json must be {\"writings\": [{\"file\": \"name.md\"}, …]}, each writing's documents and sources under it as {\"documents\": [{\"file\": …}], \"sources\": [{\"file\": …}, {\"folder\": …}]}."
             )
+        }
+        // Documents and sources belong to a writing. Beside `writings` they
+        // belong to none, and leaving them out unsaid is how a writer lost
+        // them once.
+        if let top = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            let stray = ["documents", "sources"].filter { top[$0] != nil }
+            if !stray.isEmpty {
+                throw LampLibraryError.invalidPersonalContent(
+                    "lamp-import.json has \(stray.joined(separator: " and ")) at its top level, where they belong to no writing. Put them under the writing they belong to: {\"writings\": [{\"file\": \"talk.md\", \"documents\": [{\"file\": \"notes/outline.md\"}], \"sources\": [{\"folder\": \"research\"}]}]}."
+                )
+            }
         }
         return try manifest.writings.map { entry in
             let fileURL = root.appendingPathComponent(entry.file).resolvingSymlinksInPath().standardizedFileURL
@@ -421,9 +453,16 @@ public enum LampWritingImport {
                 }
                 deckURL = candidate
             }
+            var workspace: LampWritingImportWorkspaceFiles?
+            if entry.documents?.isEmpty == false || entry.sources?.isEmpty == false {
+                workspace = try LampWritingImportWorkspaceFiles.found(
+                    documents: entry.documents ?? [], sources: entry.sources ?? [],
+                    root: root, rootName: rootName, limits: limits
+                )
+            }
             return try file(
                 at: fileURL, path: rootName + "/" + relativePath(of: fileURL, in: root),
-                ancestry: ancestry, root: root, deckURL: deckURL
+                ancestry: ancestry, root: root, deckURL: deckURL, workspace: workspace
             )
         }
     }
@@ -439,13 +478,17 @@ public enum LampWritingImport {
     }
 
     private static func file(
-        at url: URL, path: String, ancestry: [String], root: URL, deckURL: URL? = nil
+        at url: URL, path: String, ancestry: [String], root: URL, deckURL: URL? = nil,
+        workspace: LampWritingImportWorkspaceFiles? = nil
     ) throws -> LampWritingImportFile {
         let markdown: String
         do {
             markdown = try String(contentsOf: url, encoding: .utf8)
         } catch {
-            return LampWritingImportFile(path: path, markdown: "", ancestry: ancestry, readError: "\(path) is not UTF-8 text.")
+            return LampWritingImportFile(
+                path: path, markdown: "", ancestry: ancestry, readError: "\(path) is not UTF-8 text.",
+                workspace: workspace
+            )
         }
         let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .creationDateKey])
         let text = markdown.replacingOccurrences(of: "\r\n", with: "\n")
@@ -489,7 +532,8 @@ public enum LampWritingImport {
             created: values?.creationDate,
             ancestry: ancestry,
             attachments: attachments,
-            deck: deck
+            deck: deck,
+            workspace: workspace
         )
     }
 

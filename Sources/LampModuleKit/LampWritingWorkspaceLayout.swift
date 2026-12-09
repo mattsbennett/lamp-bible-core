@@ -20,6 +20,26 @@ public enum LampWritingWorkspaceLayout {
     /// is the writing itself, which travels in its collection, and the rest
     /// are Lamp's to the agent. Compared without case.
     public static let generatedNames: Set<String> = ["agents.md", "claude.md", "devotional_context.md", "draft.md"]
+    /// The files an agent takes its instructions or its configuration from,
+    /// by name: what every provider reads (`AGENTS.md`, `CLAUDE.md`), what
+    /// Antigravity reads (`GEMINI.md`), and OpenCode's configuration. The
+    /// Mac's guard on an agent's edits refuses them at the top of a
+    /// workspace, and a writing import never places one anywhere in it, so
+    /// a folder handed in cannot set what an agent is told. Compared case
+    /// folded (`isInstructionName`).
+    public static let instructionNames: Set<String> = [
+        "agents.md", "claude.md", "gemini.md", "opencode.json", "opencode.jsonc",
+    ]
+
+    /// Whether a file of this name is one an agent takes its instructions
+    /// or configuration from, compared as the disk compares names: case
+    /// folded (so `ſ` is `s`) and decomposed, not merely lowercased.
+    public static func isInstructionName(_ name: String) -> Bool {
+        instructionNames.contains(
+            name.decomposedStringWithCanonicalMapping.folding(options: .caseInsensitive, locale: nil)
+        )
+    }
+
     /// The longest name a kept copy is given, in UTF-8 bytes: within what
     /// every file system and server Lamp syncs through takes for a name.
     public static let maximumKeptCopyBytes = 240
