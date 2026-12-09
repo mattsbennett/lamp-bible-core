@@ -32,8 +32,8 @@ public protocol LampWritingImportWorkspace: Sendable {
     func addImportedWorkspaceFile(
         _ file: LampWritingImportWorkspaceFile, writingID: String
     ) async throws -> LampWritingImportWorkspaceAddition
-    /// Takes back a file an import added, only if it still holds the bytes
-    /// added.
+    /// Takes back a file an import added, at exactly the name it was placed
+    /// under, only if it still holds the bytes added.
     func removeImportedWorkspaceFile(
         _ file: LampWritingImportUndo.WorkspaceFile
     ) async throws -> LampWritingImportWorkspaceRemoval
@@ -54,7 +54,9 @@ public enum LampWritingImportWorkspaceState: Equatable, Sendable {
 
 /// What adding a workspace file did.
 public enum LampWritingImportWorkspaceAddition: Equatable, Sendable {
-    case added
+    /// Placed, under the name as the disk spells it, each folder as found
+    /// or made: what undo looks up, exactly.
+    case added(placedAs: String)
     /// A file with the same bytes was there already.
     case alreadyThere
     /// Something else holds the name, and is left as it is.

@@ -104,7 +104,8 @@ public struct LampWritingImportUndo: Codable, Equatable, Identifiable, Sendable 
     public struct WorkspaceFile: Codable, Equatable, Sendable {
         public let writingID: String
         public let kind: LampWritingImportWorkspaceFile.Kind
-        /// A document's name, or a source's path under the context folder.
+        /// A document's name, or a source's path under the context folder,
+        /// as the disk spelled it when the file was placed.
         public let name: String
         /// The SHA-256 of the bytes added, as hex.
         public let digest: String
@@ -171,10 +172,13 @@ public struct LampWritingImportUndoResult: Equatable, Sendable {
     /// Workspace files whose taking back failed part way, each in a
     /// sentence: the record should be kept, so the undo can be asked again.
     public let failedFiles: [String]
+    /// Workspace files no longer where they were placed, so not taken back.
+    public let goneFiles: [String]
 
     public init(
         undone: [String], kept: [String], restored: [String: String],
-        removedFiles: [String] = [], keptFiles: [String] = [], failedFiles: [String] = []
+        removedFiles: [String] = [], keptFiles: [String] = [], failedFiles: [String] = [],
+        goneFiles: [String] = []
     ) {
         self.undone = undone
         self.kept = kept
@@ -182,6 +186,7 @@ public struct LampWritingImportUndoResult: Equatable, Sendable {
         self.removedFiles = removedFiles
         self.keptFiles = keptFiles
         self.failedFiles = failedFiles
+        self.goneFiles = goneFiles
     }
 }
 
@@ -526,7 +531,7 @@ public extension LampWritingImport {
             }
         }
         rows += found.skipped.map {
-            File(kind: $0.kind, path: $0.path, name: nil, bytes: nil, plan: .skipped, reason: $0.reason)
+            File(kind: $0.kind, path: $0.path, name: nil, bytes: nil, plan: $0.unreadable == true ? .unreadable : .skipped, reason: $0.reason)
         }
 
         let action: LampWritingImportItem.Action
@@ -1129,12 +1134,12 @@ public extension LampWritingImport {
                 }
                 do {
                     switch try await workspace.addImportedWorkspaceFile(file, writingID: item.writingID) {
-                    case .added:
+                    case .added(let placed):
                         outcome(.added, nil)
                         if file.kind == .document { added.documents += 1 } else { added.sources += 1 }
                         if let digest = file.digest {
                             undo.workspaceFiles = (undo.workspaceFiles ?? []) + [.init(
-                                writingID: item.writingID, kind: file.kind, name: file.name,
+                                writingID: item.writingID, kind: file.kind, name: placed,
                                 digest: digest, bytes: file.bytes
                             )]
                         }
@@ -1317,11 +1322,12 @@ public extension LampWritingImport {
         var removedFiles: [String] = []
         var keptFiles: [String] = []
         var failedFiles: [String] = []
+        var goneFiles: [String] = []
         for file in (record.workspaceFiles ?? []).reversed() {
             do {
                 switch try await workspace.removeImportedWorkspaceFile(file) {
                 case .removed: removedFiles.append(file.name)
-                case .gone: break
+                case .gone: goneFiles.append(file.name)
                 case .changed: keptFiles.append("\(file.name) changed since the import, so it was left as it is.")
                 case .notHere: keptFiles.append("\(file.name) was let go to the server since the import, so it was left there.")
                 }
@@ -1411,7 +1417,7 @@ public extension LampWritingImport {
         }
         return LampWritingImportUndoResult(
             undone: undone, kept: kept, restored: restored, removedFiles: removedFiles, keptFiles: keptFiles,
-            failedFiles: failedFiles
+            failedFiles: failedFiles, goneFiles: goneFiles
         )
     }
 }

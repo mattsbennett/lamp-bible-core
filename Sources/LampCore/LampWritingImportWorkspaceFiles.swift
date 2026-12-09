@@ -94,11 +94,16 @@ public struct LampWritingImportWorkspaceSkip: Codable, Equatable, Sendable {
     public let kind: LampWritingImportWorkspaceFile.Kind
     public let path: String
     public let reason: String
+    /// Not passed over by rule but unreadable, such as a folder that cannot
+    /// be listed: what it holds is not added, and counts against the
+    /// writing arriving whole.
+    public let unreadable: Bool?
 
-    public init(kind: LampWritingImportWorkspaceFile.Kind, path: String, reason: String) {
+    public init(kind: LampWritingImportWorkspaceFile.Kind, path: String, reason: String, unreadable: Bool? = nil) {
         self.kind = kind
         self.path = path
         self.reason = reason
+        self.unreadable = unreadable
     }
 }
 
@@ -331,7 +336,7 @@ public struct LampWritingImportWorkspaceFiles: Equatable, Sendable {
         // million entries is neither held nor sorted whole.
         let room = entryLimit(for: limits) - visited
         guard let names = names(in: url, atMost: room + 1) else {
-            skipped.append(.init(kind: .source, path: shown(relative), reason: "The folder could not be read."))
+            skipped.append(.init(kind: .source, path: shown(relative), reason: "The folder could not be read.", unreadable: true))
             return
         }
         if names.count > room {
@@ -350,7 +355,7 @@ public struct LampWritingImportWorkspaceFiles: Equatable, Sendable {
             }
             guard let attributes = try? fileManager.attributesOfItem(atPath: url.appendingPathComponent(child).path),
                   let type = attributes[.type] as? FileAttributeType else {
-                skipped.append(.init(kind: .source, path: shown(childRelative), reason: "It could not be read."))
+                skipped.append(.init(kind: .source, path: shown(childRelative), reason: "It could not be read.", unreadable: true))
                 continue
             }
             switch type {

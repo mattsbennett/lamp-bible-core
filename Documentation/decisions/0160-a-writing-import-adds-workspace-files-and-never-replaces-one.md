@@ -41,3 +41,18 @@ does not come in by importing again; the writer renames or removes theirs.
   Import stops one byte past a file's limit.
 - Undo compares data only: Finder tags or a resource fork added to a file
   since are lost when it is taken back.
+- Undo never records a source missing from this Mac as deleted everywhere.
+  If recording a removal fails after the source was unlinked, the undo is
+  kept and says so, and asked again finds the source gone and records
+  nothing: a published source then comes back from the server on the next
+  pass. It comes back; it is not lost.
+- Undo verifies a file's bytes before taking it back, so a file re-attached
+  with the same bytes after a partial undo is taken back by a retry too.
+- A source whose bytes match a shared object already in the library is
+  linked to that object, and its own quarantine mark is not kept, as the
+  pane's add does today.
+- An object published for a source whose placement then fails stays in the
+  shared objects folder; nothing prunes objects no workspace links to.
+- The first look at a library's workspaces moves an earlier `Devotionals`
+  folder to `Writing` by path, and follows a symlinked `AgentWorkspaces` to
+  do it; that needs the person to have made the link.

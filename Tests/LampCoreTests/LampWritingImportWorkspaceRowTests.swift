@@ -79,7 +79,7 @@ struct LampWritingImportWorkspaceRowTests {
                 throw LampLibraryError.invalidPersonalContent("\(file.name) changed after the plan.")
             }
             held[writingID, default: [:]][key] = Held(name: file.name, data: data)
-            return .added
+            return .added(placedAs: file.name)
         }
 
         func removeImportedWorkspaceFile(_ file: LampWritingImportUndo.WorkspaceFile) throws -> LampWritingImportWorkspaceRemoval {
@@ -452,6 +452,28 @@ struct LampWritingImportWorkspaceRowTests {
         #expect(undone.failedFiles.count == 3)
         #expect(undone.keptFiles.isEmpty)
         #expect(undone.failedFiles.first?.hasPrefix("research/flood.txt could not be taken back") == true)
+    }
+
+    @Test func anUnreadableFolderInsideASourceFolderKeepsTheWritingFromArrivingWhole() async throws {
+        let root = try scratch()
+        let locked = root.appendingPathComponent("talks/noah/research/locked", isDirectory: true)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let folder = try bundle(in: root)
+        try write("Hidden away.", to: "noah/research/locked/note.txt", in: folder)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: locked.path)
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        let workspace = Workspace()
+        let plan = try await LampWritingImport.plan(LampWritingImport.files(at: folder), in: library, workspace: workspace)
+        let row = try #require(plan.items.first { $0.kind == .workspace })
+        #expect(row.action == .create)
+        #expect(row.workspace?.files.last?.plan == .unreadable)
+        let result = try await LampWritingImport.apply(plan, selecting: everything(plan), to: library, workspace: workspace)
+        let outcome = try #require(result.outcomes.first { $0.item.kind == .workspace })
+        #expect(outcome.workspace?.last?.state == .failed)
+        #expect(outcome.workspace?.last?.countsAgainstComplete == true)
     }
 
     @Test func aDocumentThatIsNotTextCannotBeAdded() async throws {
