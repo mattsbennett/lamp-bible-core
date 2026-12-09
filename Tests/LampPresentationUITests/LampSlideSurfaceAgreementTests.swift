@@ -930,8 +930,35 @@ struct LampSlideSurfaceAgreementTests {
         "half titleAndBody unsoftened | words -/title",
     ]
 
-    @Test(arguments: cases)
-    func whatIsDrawnUnderEachMarkIsWhatWasJudged(_ c: Case) throws {
+    /// The cases in thirds, each third a test of its own, so the three run
+    /// in processes side by side (`Scripts/lampsuite`): every case draws on
+    /// the main thread, and a process has one.
+    nonisolated static func third(_ index: Int) -> [Case] {
+        cases.indices.filter { $0 % 3 == index }.map { cases[$0] }
+    }
+
+    @Test func theThirdsHoldEveryCaseOnce() {
+        let thirds = (0..<3).map { Self.third($0).map(\.description) }
+        #expect(thirds.allSatisfy { !$0.isEmpty })
+        #expect(thirds.joined().sorted() == Self.cases.map(\.description).sorted())
+    }
+
+    @Test(arguments: third(0))
+    func whatIsDrawnUnderEachMarkIsWhatWasJudgedInTheFirstThird(_ c: Case) throws {
+        try drawnUnderEachMarkIsWhatWasJudged(c)
+    }
+
+    @Test(arguments: third(1))
+    func whatIsDrawnUnderEachMarkIsWhatWasJudgedInTheSecondThird(_ c: Case) throws {
+        try drawnUnderEachMarkIsWhatWasJudged(c)
+    }
+
+    @Test(arguments: third(2))
+    func whatIsDrawnUnderEachMarkIsWhatWasJudgedInTheLastThird(_ c: Case) throws {
+        try drawnUnderEachMarkIsWhatWasJudged(c)
+    }
+
+    private func drawnUnderEachMarkIsWhatWasJudged(_ c: Case) throws {
         let slide = Self.slide(c)
         let url = c.picture == .none ? nil : try #require(Self.pictureURLs[c.picture])
         let theme = c.pale ? Self.paleTheme : Self.theme

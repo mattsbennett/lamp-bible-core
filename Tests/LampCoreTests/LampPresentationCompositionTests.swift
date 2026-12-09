@@ -166,21 +166,37 @@ struct LampPresentationCompositionTests {
 
     // MARK: - A remote
 
+    /// How many pieces the combinations below are cut into, a piece a test
+    /// case, so they spread over the cores: a piece takes every fifth
+    /// combination. Five, prime to every count the loops step through, so
+    /// each piece holds about a fifth of every kind of slide. A piece by
+    /// layout does not: the title and two-column pieces held fewer than a
+    /// sixth of the held pictures, charts and clips counted below.
+    static let remotePieces = 5
+
     /// Every combination of what an arranged slide carries, at every step:
     /// a remote that draws only layouts is sent a slide with no arrangement
     /// and nothing it leaves out, whose clip is the Mac's and plays when the
     /// Mac's does by the phone's own reckoning, and which draws nothing the
     /// arranged slide doesn't. A held picture's clip, played where it is
     /// drawn (0069, amended), is the projection's too.
-    @Test func aLayoutsRemoteIsSentWhatTheArrangedSlideDraws() throws {
+    ///
+    /// The whole matrix asked for more than 1,000 slides checked, 100 held
+    /// pictures, 50 held charts and 50 held clips; each piece asks for a
+    /// fifth of each, which together ask as much.
+    @Test(arguments: 0..<remotePieces)
+    func aLayoutsRemoteIsSentWhatTheArrangedSlideDraws(piece: Int) throws {
         let layouts: [LampPresentationSlideLayout] = [.titleAndBody, .title, .image, .scripture, .blank, .twoColumn]
         var checked = 0
         var held = 0
         var heldClips = 0
         var heldCharts = 0
+        var combination = -1
         for layout in layouts {
             for caption in 0..<3 { for side in 0..<6 { for behind in 0..<4 { for extras in 0..<4 {
                 for stepwise in [false, true] { for reversed in [false, true] {
+                    combination += 1
+                    guard combination % Self.remotePieces == piece else { continue }
                     var blocks: [LampPresentationBlock] = [
                         .init(id: "t", kind: .title, text: "Heading", frame: "a"),
                         .init(id: "p1", kind: .scripture, text: "First passage", frame: "a"),
@@ -256,10 +272,10 @@ struct LampPresentationCompositionTests {
                 }}
             }}}}
         }
-        #expect(checked > 1_000)
-        #expect(held > 100)
-        #expect(heldCharts > 50)
-        #expect(heldClips > 50)
+        #expect(checked > 1_000 / Self.remotePieces, "piece \(piece)")
+        #expect(held > 100 / Self.remotePieces, "piece \(piece)")
+        #expect(heldCharts > 50 / Self.remotePieces, "piece \(piece)")
+        #expect(heldClips > 50 / Self.remotePieces, "piece \(piece)")
     }
 
     /// The projection is the same slide to a phone: its id, so the phone's

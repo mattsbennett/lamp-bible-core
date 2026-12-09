@@ -353,36 +353,42 @@ struct LampVersificationTests {
             holds: { _ in false }) == .init(start: ref(1, 1, 1), end: ref(1, 1, 3)))
     }
 
+    /// The schemes a passage is named in. Each case is one of these and
+    /// one scheme it is opened in, so the pairs spread over the cores: the
+    /// cases are every pair the loop over both lists made, and each keeps
+    /// an end at least once.
+    static let sourceSchemes: [LampVersification.Scheme] = [.english, .original]
+
     /// Every pair of neighbouring verses, and every five, of an English and
     /// an original-numbered source, against every scheme: wherever an end
     /// is kept, each verse of the run it opens is one of the passage's, and
     /// each of the passage's is in it.
-    @Test(arguments: [LampVersification.Scheme.english, .original])
-    func keepsAnEndOnlyOverARunThatIsThePassage(from sourceScheme: LampVersification.Scheme) {
+    @Test(arguments: sourceSchemes, LampVersification.Scheme.allCases)
+    func keepsAnEndOnlyOverARunThatIsThePassage(
+        from sourceScheme: LampVersification.Scheme, in scheme: LampVersification.Scheme
+    ) {
         let source = LampVersification.standard(sourceScheme)
         let verses = source.verses(from: ref(1, 1, 0), through: ref(66, 999, 999))
         var wrong: [String] = []
         var kept = 0
-        for scheme in LampVersification.Scheme.allCases {
-            let target = LampVersification.standard(scheme)
-            for size in [2, 5] {
-                for index in 0...(verses.count - size) {
-                    let passage = verses[index..<(index + size)]
-                    guard let place = LampVersification.readerOpens(
-                        passage.first!, through: passage.last!, from: source, in: target, holds: { _ in true }
-                    ), let end = place.end else { continue }
-                    kept += 1
-                    let named = Set(passage)
-                    let run = target.verses(from: place.start, through: end)
-                    let drawn = Set(run)
-                    let strays = run.filter { named.isDisjoint(with: target.counterparts(of: $0, in: source)) }
-                    let missing = passage.filter { verse in
-                        let mapped = source.counterparts(of: verse, in: target)
-                        return mapped.isEmpty || !drawn.isSuperset(of: mapped)
-                    }
-                    if !strays.isEmpty || !missing.isEmpty {
-                        wrong.append("\(scheme) \(passage.first!)–\(passage.last!): \(strays) \(missing)")
-                    }
+        let target = LampVersification.standard(scheme)
+        for size in [2, 5] {
+            for index in 0...(verses.count - size) {
+                let passage = verses[index..<(index + size)]
+                guard let place = LampVersification.readerOpens(
+                    passage.first!, through: passage.last!, from: source, in: target, holds: { _ in true }
+                ), let end = place.end else { continue }
+                kept += 1
+                let named = Set(passage)
+                let run = target.verses(from: place.start, through: end)
+                let drawn = Set(run)
+                let strays = run.filter { named.isDisjoint(with: target.counterparts(of: $0, in: source)) }
+                let missing = passage.filter { verse in
+                    let mapped = source.counterparts(of: verse, in: target)
+                    return mapped.isEmpty || !drawn.isSuperset(of: mapped)
+                }
+                if !strays.isEmpty || !missing.isEmpty {
+                    wrong.append("\(scheme) \(passage.first!)–\(passage.last!): \(strays) \(missing)")
                 }
             }
         }

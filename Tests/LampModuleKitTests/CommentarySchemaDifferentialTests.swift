@@ -117,10 +117,17 @@ struct CommentarySchemaDifferentialTests {
         }
     }
 
+    /// How many pieces the mutants are cut into, a piece a test case, so
+    /// they spread over the cores: a piece takes every `pieces`th mutant of
+    /// each volume, from its own.
+    static let pieces = 4
+
     /// What the schema admits, the builder accepts, over generated volumes:
     /// an unknown key at every object, every value as each other kind of
-    /// JSON value, every key a 2.3 unit may give added at every unit.
-    @Test func whatTheSchemaAdmitsTheBuilderAccepts() throws {
+    /// JSON value, every key a 2.3 unit may give added at every unit. The
+    /// whole asked for more than 50 admitted; each piece asks for a quarter.
+    @Test(arguments: 0..<pieces)
+    func whatTheSchemaAdmitsTheBuilderAccepts(piece: Int) throws {
         let judges = try Self.judges()
         let example = try Self.load("commentary_rich_example.json")
         var failures: [String] = []
@@ -166,7 +173,7 @@ struct CommentarySchemaDifferentialTests {
                     mutants.append(("\(key) added at \(at)", Self.setting(volume, at: path + [.key(key)], to: value) as Any))
                 }
             }
-            for (name, mutant) in mutants {
+            for (index, (name, mutant)) in mutants.enumerated() where index % Self.pieces == piece {
                 tried += 1
                 // And the other way, which the inspector's schema pass makes
                 // so: what the schema refuses is refused, told at a place in
@@ -191,7 +198,7 @@ struct CommentarySchemaDifferentialTests {
                 }
             }
         }
-        #expect(admitted > 50, "too few mutants admitted to say anything: \(admitted) of \(tried)")
+        #expect(admitted > 50 / Self.pieces, "too few mutants admitted to say anything: \(admitted) of \(tried)")
         #expect(failures.isEmpty, "\(failures.count) of \(admitted) admitted:\n\(failures.prefix(25).joined(separator: "\n"))")
     }
 
