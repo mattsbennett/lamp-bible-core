@@ -28,6 +28,10 @@ it, while you work.
   wait and retry, and never build without the lock.
 - Take timings only on this Mac, with `--here`, and only while the machine is
   quiet (`uptime`, and no `swift-frontend` running).
+- Each commit runs the focused suites (`Scripts/lampcheck`). The full suites
+  run once per change, after the last review round and before the push,
+  never once per round. Batch mutation checks, and stop a run that stalls
+  for about 20 minutes. The `lamp-change-workflow` skill has the details.
 - `swift test` prints a `Test run with` summary for each test run. Check the
   exit status and every one of those lines in the full log, not a tail of it.
 - `swift test` also checks the Lean proofs in `Verification/`, which need elan

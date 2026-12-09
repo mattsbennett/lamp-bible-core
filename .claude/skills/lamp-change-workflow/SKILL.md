@@ -111,16 +111,29 @@ One item at a time, each landing green. Per item:
   `index.html` through `TipTapEditorPool`, say), so a suite can be missed;
   the full gate before each push catches it.
 - **Before each push, the full gate, once**, on the revision you will push,
-  after the last rebase:
+  after the last review round's fixes and the last rebase. Never before a
+  review round, and never between rounds: run the full suites once per
+  change, not once per round. Five days of logs in December 2026 held 57
+  hours of builds and tests, about half from agents running the full suites
+  before review and again after the fixes. The gate:
   - the full core and Mac `swift test`;
   - the Mac app's Debug `xcodebuild`;
+  - where the phone changed, its full suite on the simulator;
   - where `LampPresentationUI` changed, its iOS Release build, in core:
     `xcodebuild -scheme LampPresentationUI -configuration Release -destination generic/platform=iOS -derivedDataPath <dd>`.
     Debug never runs the optimizer that has crashed on it.
 - A new test must **bite**: break the fix, watch the test fail, restore. A
   test that passes either way reads as cover and is worse than none. Run the
   bite with `lampcheck` (or the filter its `--dry-run` prints), not the full
-  suite.
+  suite. **Batch the bites**: collect an item's mutations and run them
+  together, one batch per repo at the end of the item, rather than a rebuild
+  per test.
+- **Stop a run that stalls.** A run that goes about 20 minutes with no new
+  output is stopped and looked at, not waited on. A test's time limit
+  cannot interrupt a thread blocked in a system call: a mutant blocked
+  opening a FIFO held a minitail lock for 2 hours 17 minutes. A test whose
+  failure would be a hang must fail some other way instead, such as holding
+  the far end of the pipe itself.
 - **A test that fails in a full run is run alone five times** before anyone
   treats it as caused by the change, and the result goes in the commit
   message or the report. Failing alone, it is the change's. Passing alone,
@@ -242,6 +255,9 @@ the diff, and a cheap fix with a test that bites is checked by the suite.
   that code will look, so leaving it is a decision, not an oversight. Not in
   the plan (step 1). Don't start another round because the fixes changed the
   diff: it only finds the next edge case, at half an hour a round.
+
+Between rounds, check the fixes with `lampcheck`, never the full suites:
+the gate runs once, after the last round (step 2).
 
 When you do review again, review against the **pre-change base**. Re-running
 `--commit` on the original sha misses the fixes, and `--uncommitted` misses
