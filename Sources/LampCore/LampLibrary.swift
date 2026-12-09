@@ -7,6 +7,17 @@ import Foundation
 import GRDB
 import LampModuleKit
 
+/// What an edit of a writing the caller holds came to
+/// (`LampLibrary.savePersonalDevotional(_:overCopySavedAt:)`).
+public enum LampHeldWritingSave: Equatable, Sendable {
+    /// Written, as stored.
+    case saved(LampDevotional)
+    /// A newer copy is stored, and was left as it is.
+    case newer
+    /// No copy is stored: the writing was deleted while it was held.
+    case notStored
+}
+
 /// A persistent, module-native Lamp Bible library.
 ///
 /// Installable `.lamp` files remain the portable source of truth. A verified,
@@ -2563,9 +2574,10 @@ public actor LampLibrary {
         _ devotional: LampDevotional,
         preserveLastModified: Bool = false
     ) throws -> LampDevotional {
-        try writePersonalDevotional(
+        guard case .written(let saved, _) = try writePersonalDevotional(
             devotional, preserveLastModified: preserveLastModified, condition: nil
-        )!.saved
+        ) else { preconditionFailure("an unconditional save is never refused") }
+        return saved
     }
 
     /// Saves a writing as `savePersonalDevotional` does, unless the stored
@@ -2577,9 +2589,32 @@ public actor LampLibrary {
     public func savePersonalDevotional(
         _ devotional: LampDevotional, ifNotNewerThan revision: Date
     ) throws -> LampDevotional? {
-        try writePersonalDevotional(
+        guard case .written(let saved, _) = try writePersonalDevotional(
             devotional, preserveLastModified: false, condition: nil, notNewerThan: revision
-        )?.saved
+        ) else { return nil }
+        return saved
+    }
+
+    /// Saves an edit of a writing the caller holds, over the copy it holds:
+    /// the one stored at `revision`, or, given nil, whatever copy is stored.
+    /// Checked and written in one transaction. `.newer` when the stored copy
+    /// was saved in a later second than `revision` (another device's,
+    /// brought in by sync), and `.notStored` when there is no stored copy at
+    /// all: the writing was deleted, here or by sync, while the caller held
+    /// it, and writing it would bring it back on every device. Neither
+    /// writes anything or records anything in the deletion ledger. A writing
+    /// not stored yet is saved with `savePersonalDevotional(_:)`.
+    public func savePersonalDevotional(
+        _ devotional: LampDevotional, overCopySavedAt revision: Date?
+    ) throws -> LampHeldWritingSave {
+        switch try writePersonalDevotional(
+            devotional, preserveLastModified: false, condition: nil,
+            notNewerThan: revision, mustBeStored: true
+        ) {
+        case .written(let saved, _): .saved(saved)
+        case .refused: .newer
+        case .notStored: .notStored
+        }
     }
 
     /// Saves a writing only if the stored copy is still `current` (nil: there
@@ -2592,17 +2627,28 @@ public actor LampLibrary {
         preserveLastModified: Bool,
         onlyOver current: LampDevotional?
     ) throws -> LampDevotional? {
-        try writePersonalDevotional(
+        guard case .written(_, let stored) = try writePersonalDevotional(
             devotional, preserveLastModified: preserveLastModified, condition: .some(current)
-        )?.stored
+        ) else { return nil }
+        return stored
+    }
+
+    /// What a write of a writing came to.
+    private enum PersonalDevotionalWrite {
+        case written(saved: LampDevotional, stored: LampDevotional?)
+        /// The stored copy was not the one the condition named, or newer.
+        case refused
+        /// There was no stored copy, and the write needed one.
+        case notStored
     }
 
     private func writePersonalDevotional(
         _ devotional: LampDevotional,
         preserveLastModified: Bool,
         condition: LampDevotional??,
-        notNewerThan: Date? = nil
-    ) throws -> (saved: LampDevotional, stored: LampDevotional?)? {
+        notNewerThan: Date? = nil,
+        mustBeStored: Bool = false
+    ) throws -> PersonalDevotionalWrite {
         let title = devotional.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasAuthoredContent = [
             devotional.title,
@@ -2623,21 +2669,22 @@ public actor LampLibrary {
         let identifier = devotional.id.isEmpty ? UUID().uuidString : devotional.id
         try validateIdentifier(identifier)
         let queue = try openUserDatabase()
-        return try queue.write { db -> (saved: LampDevotional, stored: LampDevotional?)? in
+        return try queue.write { db -> PersonalDevotionalWrite in
             if let condition {
                 let stored = try Row.fetchOne(
                     db, sql: "SELECT * FROM personal_devotionals WHERE id = ?", arguments: [identifier]
                 ).map(makePersonalDevotional)
-                guard stored == condition else { return nil }
+                guard stored == condition else { return .refused }
             }
-            if let notNewerThan {
-                let storedModified = try Row.fetchOne(
+            if notNewerThan != nil || mustBeStored {
+                let stored = try Row.fetchOne(
                     db, sql: "SELECT * FROM personal_devotionals WHERE id = ?", arguments: [identifier]
-                ).flatMap { makePersonalDevotional($0).lastModified }
-                if let storedModified,
+                ).map(makePersonalDevotional)
+                if mustBeStored, stored == nil { return .notStored }
+                if let notNewerThan, let storedModified = stored?.lastModified,
                    Int(storedModified.timeIntervalSince1970.rounded(.down))
                     > Int(notNewerThan.timeIntervalSince1970.rounded(.down)) {
-                    return nil
+                    return .refused
                 }
             }
             let prior = try Row.fetchOne(
@@ -2734,7 +2781,7 @@ public actor LampLibrary {
             let stored = condition == nil ? nil : try Row.fetchOne(
                 db, sql: "SELECT * FROM personal_devotionals WHERE id = ?", arguments: [saved.id]
             ).map(makePersonalDevotional)
-            return (saved, stored)
+            return .written(saved: saved, stored: stored)
         }
     }
 

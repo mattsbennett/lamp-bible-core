@@ -94,6 +94,27 @@ struct LampPersonalDeletionSyncTests {
         #expect(try await devices.b.personalDevotionals().map(\.title) == ["Still wanted"])
     }
 
+    /// An editor open on a writing here while another device deletes it:
+    /// its save, after sync has taken the writing away, writes nothing, and
+    /// the writing stays gone on both.
+    @Test func anEditorsSaveAfterSyncDeletedItsWritingBringsNothingBack() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let opened = try await devices.a.savePersonalDevotional(writing("w", "Open here"))
+        try await devices.sync(from: devices.a, to: devices.b)
+
+        try await pause()
+        try await devices.b.deletePersonalDevotional(id: "w")
+        try await devices.sync(from: devices.b, to: devices.a)
+        let held = try #require(opened.lastModified)
+        #expect(try await devices.a.savePersonalDevotional(writing("w", "Edited"), overCopySavedAt: held) == .notStored)
+
+        try await devices.sync(from: devices.a, to: devices.b)
+        try await devices.sync(from: devices.b, to: devices.a)
+        #expect(try await devices.a.personalDevotionals().isEmpty)
+        #expect(try await devices.b.personalDevotionals().isEmpty)
+    }
+
     @Test func importingAFileBringsDeletedWritingBackForGood() async throws {
         let devices = try Devices()
         defer { devices.remove() }
