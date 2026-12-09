@@ -2510,6 +2510,12 @@ public actor LampLibrary {
     public static let personalDevotionalDatesStatement =
         "SELECT id, last_modified FROM personal_devotionals"
 
+    /// One writing's stored second, for a held save's check, from the
+    /// (id, last_modified) index: by the primary key SQLite reads the row,
+    /// and a long writing's body with it, inside the write.
+    public static let heldWritingRevisionStatement =
+        "SELECT last_modified FROM personal_devotionals INDEXED BY idx_personal_devotionals_modified WHERE id = ?"
+
     ///
     /// A list of pairs, not a dictionary keyed by id. Swift compares strings
     /// by canonical equivalence, so two ids SQLite holds as different bytes —
@@ -2677,12 +2683,10 @@ public actor LampLibrary {
                 guard stored == condition else { return .refused }
             }
             if notNewerThan != nil || mustBeStored {
-                // The stored copy's second alone, from the (id, last_modified)
-                // index: a row read whole here was a whole writing decoded
-                // inside the write, for a save that may be refused.
-                let row = try Row.fetchOne(
-                    db, sql: "SELECT last_modified FROM personal_devotionals WHERE id = ?", arguments: [identifier]
-                )
+                // The stored copy's second alone: a row read whole here was a
+                // whole writing decoded inside the write, for a save that may
+                // be refused.
+                let row = try Row.fetchOne(db, sql: Self.heldWritingRevisionStatement, arguments: [identifier])
                 if mustBeStored, row == nil { return .notStored }
                 let storedSecond: Int? = row?["last_modified"]
                 if let notNewerThan, let storedSecond,

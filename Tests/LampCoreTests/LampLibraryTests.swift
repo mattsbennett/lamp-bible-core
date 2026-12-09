@@ -115,6 +115,36 @@ struct LampLibraryTests {
     /// `personalDevotionalModificationDates()` exists to avoid, and it would
     /// pay it silently while holding this actor. Measured at 402 SQLite
     /// page-cache accesses against 2, for 100 writings of 15 KB each.
+    /// A held save's check reads one writing's date from the index, not its
+    /// row: by the primary key it walked a long writing's body pages inside
+    /// the write, 98 page-cache hits against 2 for a 300 KB writing.
+    @Test func aHeldSavesCheckNeverReadsTheWritingsBody() async throws {
+        let fixtureURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lamp-held-plan-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: fixtureURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: fixtureURL) }
+        let root = fixtureURL.appendingPathComponent("Library")
+        let library = LampLibrary(rootURL: root)
+        _ = try await library.savePersonalDevotional(
+            LampDevotional(
+                id: "W", moduleID: "personal-devotionals", moduleName: "My Writing",
+                title: "Something", content: String(repeating: "x", count: 15_000),
+                isEditable: true
+            )
+        )
+
+        let queue = try DatabaseQueue(path: root.appendingPathComponent("UserData.sqlite").path)
+        let plan = try await queue.read { db in
+            try String.fetchAll(
+                db,
+                sql: "EXPLAIN QUERY PLAN " + LampLibrary.heldWritingRevisionStatement,
+                arguments: ["W"],
+                adapter: ColumnMapping(["0": "detail"])
+            )
+        }.joined(separator: " / ")
+        #expect(plan.contains("COVERING INDEX idx_personal_devotionals_modified"), "The plan is “\(plan)”.")
+    }
+
     @Test func thewritingDateQueryNeverReadsAwritingsBody() async throws {
         let fixtureURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("lamp-date-plan-\(UUID().uuidString)", isDirectory: true)

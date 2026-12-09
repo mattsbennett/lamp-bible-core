@@ -68,11 +68,17 @@ struct LampWritingSaveOverNewerTests {
         #expect(refused == .newer)
         #expect(try await library.personalDevotional(id: "W1")?.content == "phone")
 
+        // Given another creation date, which the stored row does not take.
+        let edit = LampDevotional(
+            id: "W1", moduleID: "personal-devotionals", moduleName: "My Writing",
+            title: "Grace", content: "edited", created: Date(timeIntervalSince1970: 1_900_000_000)
+        )
         guard case .saved(let saved) = try await library.savePersonalDevotional(
-            writing("edited", modified: 0), overCopySavedAt: Date(timeIntervalSince1970: 1_800_000_200.4)
+            edit, overCopySavedAt: Date(timeIntervalSince1970: 1_800_000_200.4)
         ) else { Issue.record("not saved"); return }
         #expect(saved.content == "edited")
-        // The copy as stored: its creation kept, its time to the second.
+        // The copy as stored: its creation kept.
+        #expect(saved.created == Date(timeIntervalSince1970: 1_800_000_000))
         #expect(try await library.personalDevotional(id: "W1") == saved)
 
         guard case .saved = try await library.savePersonalDevotional(
