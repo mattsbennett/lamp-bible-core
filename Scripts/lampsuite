@@ -69,8 +69,8 @@ MAC = "LampBibleMacTests"
 
 # Balanced on this Mac, side by side, where every shard takes longer than
 # it would alone: on 2026-12-09 core's shards each took 116-126 s, and the
-# Mac's 68-120 s until the Vespers variants moved beside DeckToolTests'
-# rest. Rebalance from the times a run prints.
+# Mac's 68-120 s before the Vespers variants and the scan's halves were
+# moved apart. Rebalance from the times a run prints.
 PLANS: dict[str, list[Shard]] = {
     "lamp-bible-core": [
         # One main-actor test of 442 cases, about 110 s, in thirds.
@@ -86,13 +86,15 @@ PLANS: dict[str, list[Shard]] = {
     "lamp-bible-macos": [
         Shard("templates-1", tests(MAC, "DesignTemplateTests", "eachTemplateInTheFirstFourThemes")),
         Shard("templates-2", tests(MAC, "DesignTemplateTests", "eachTemplateInTheLastThreeThemes")),
-        Shard("scan", tests(MAC, "DeckToolTests", "theScanAgreesWithTheFirstSlidesDrawn", "theScanAgreesWithTheLastSlidesDrawn")),
+        # The wash scan's halves in two shards, each beside a shorter piece.
+        Shard("scan", tests(MAC, "DeckToolTests", "theScanAgreesWithTheFirstSlidesDrawn")
+              + tests(MAC, "DesignTemplateTests", "eachVariantInVespers")),
         Shard("surveys", tests(MAC, "DeckToolTests", "surveyBackdropReportsTheCanvassOwnSurvey",
                                "surveyBackdropReadsALoopsGreysInItsTint", "surveyBackdropEchoesTheFrameHoldingThePictureBeside",
                                "surveyBackdropSolvesTheLeastWash")),
-        # The rest of DeckToolTests, which skips what the two above run,
-        # and the template variants.
-        Shard("decktool", tests(MAC, "DesignTemplateTests", "eachVariantInVespers") + tests(MAC, "DeckToolTests")),
+        # The scan's other half, and the rest of DeckToolTests: it skips
+        # what the shards above run.
+        Shard("decktool", tests(MAC, "DeckToolTests", "theScanAgreesWithTheLastSlidesDrawn") + tests(MAC, "DeckToolTests")),
         Shard("designkit", tests(MAC, "DesignKitTests")),
         Shard("designgate", tests(MAC, "DesignGateTests")),
         Shard("rest"),
@@ -147,18 +149,37 @@ def arguments(shard: Shard, plan: list[Shard]) -> list[str]:
     return out + (["--skip", either(earlier)] if earlier else [])
 
 
+def group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
 def stop(process: subprocess.Popen) -> None:
-    """Stops a shard and everything it started: its own process group."""
+    """Stops a shard and everything it started: its own process group,
+    every member of it, not only the `swift test` that leads it, which can
+    leave before a stuck test does (Codex, round 1)."""
     for sig, wait in ((signal.SIGTERM, 10), (signal.SIGKILL, 5)):
         try:
             os.killpg(process.pid, sig)
         except ProcessLookupError:
-            return
-        try:
-            process.wait(timeout=wait)
-            return
-        except subprocess.TimeoutExpired:
-            continue
+            break
+        deadline = time.monotonic() + wait
+        while time.monotonic() < deadline:
+            process.poll()  # reaps the leader, so a finished group reads as gone
+            if not group_alive(process.pid):
+                break
+            time.sleep(0.2)
+        if not group_alive(process.pid):
+            break
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
 
 
 def summaries(text: str) -> list[str]:
@@ -206,26 +227,32 @@ def main() -> int:
 
     logs = os.path.abspath(args.logs or os.path.join(here, ".build", "lampsuite"))
     os.makedirs(logs, exist_ok=True)
-    started = time.monotonic()
-    if not args.skip_build:
-        build = ["swift", "build", "--build-tests"] + (["-j", args.jobs] if args.jobs else [])
-        print(f"lampsuite: {package}: {' '.join(build)}", flush=True)
-        code = subprocess.run(build, stdin=subprocess.DEVNULL).returncode
-        if code != 0:
-            print(f"lampsuite: the build failed ({code})", file=sys.stderr)
-            return code
-        print(f"lampsuite: built in {time.monotonic() - started:.0f}s", flush=True)
-
     running: dict[str, tuple[Shard, subprocess.Popen, str, float]] = {}
+    building: list[subprocess.Popen] = []
     handles = []
 
+    # Set before the build starts: buildlock passes a cancel to this
+    # process alone, and the lock is let go when it exits, so whatever it
+    # started is stopped first (Codex, round 1).
     def stop_all(number, _frame) -> None:
-        for _, process, _, _ in running.values():
+        for process in building + [p for _, p, _, _ in running.values()]:
             stop(process)
         sys.exit(128 + number)
 
     for caught in (signal.SIGINT, signal.SIGTERM):
         signal.signal(caught, stop_all)
+
+    started = time.monotonic()
+    if not args.skip_build:
+        build = ["swift", "build", "--build-tests"] + (["-j", args.jobs] if args.jobs else [])
+        print(f"lampsuite: {package}: {' '.join(build)}", flush=True)
+        building.append(subprocess.Popen(build, stdin=subprocess.DEVNULL, start_new_session=True))
+        code = building[0].wait()
+        building.clear()
+        if code != 0:
+            print(f"lampsuite: the build failed ({code})", file=sys.stderr)
+            return code
+        print(f"lampsuite: built in {time.monotonic() - started:.0f}s", flush=True)
 
     tests_started = time.monotonic()
     print(f"lampsuite: {len(plan)} shards side by side; logs in {logs}", flush=True)

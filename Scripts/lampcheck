@@ -21,10 +21,10 @@ It picks suites from the code's own structure, so there is no list to keep:
   calls it; a declaration rather than its whole file, so a large file that
   uses the change once does not bring in everything it declares. An
   extension of a hub, a type of ours that many test files name
-  (LampLibrary), is named by the members it adds whose text changed, each
-  in a test file that names the hub too, and one step out by the members
-  that use the change: a file extending LampLibrary does not run every test
-  that names LampLibrary, and what it runs is never more than that;
+  (LampLibrary), is named by the members it adds whose text changed, and
+  one step out by the members that use the change; a member many test
+  files name (`text`) counts only in a file naming the hub too. A file
+  extending LampLibrary does not run every test that names LampLibrary;
 - a test file named for a changed source file (`FooSupport.swift`,
   `Foo+Bar.swift` -> `FooTests.swift`, `FooSomethingTests.swift`) runs too;
 - any changed file runs the tests whose string literals name its path, its
@@ -104,8 +104,8 @@ MEMBER_INIT = re.compile(r"^    " + ATTRIBUTES + MODIFIERS + r"init[?!]?\s*[(<]"
 HUB_LEAST, HUB_SHARE = 20, 0.05
 # The scripts that run the suites, which name suites without testing them.
 RUNNERS = {(CORE, "Scripts/lampcheck"), (CORE, "Scripts/lampsuite")}
-# What a reference looks like: a name, or a member of a hub and the hub,
-# both of which a file must name.
+# What a reference looks like: a name, or a member of a hub that many test
+# files name and the hub, both of which a file must name.
 Name = str | tuple[str, str]
 # Names too common to say anything about who uses a file.
 COMMON = {"init", "body", "id", "value", "name", "text", "url", "data", "count"}
@@ -231,11 +231,14 @@ class Index:
         # one ran about a quarter of core's suites. One step out from what
         # such an extension adds still reaches the code that calls it.
         tests = [f for f in self.files.values() if f.is_test]
+        # How many test files name each name.
+        self.named_by: dict[str, int] = {}
+        for t in tests:
+            for token in t.tokens:
+                self.named_by[token] = self.named_by.get(token, 0) + 1
+        self.many = max(HUB_LEAST, HUB_SHARE * len(tests))
         extended = {i[4:] for f in self.files.values() for i in f.declared if i.startswith("ext:")}
-        self.hubs = {
-            name for name in extended & self.owned_types
-            if sum(1 for t in tests if name in t.tokens) >= max(HUB_LEAST, HUB_SHARE * len(tests))
-        }
+        self.hubs = {name for name in extended & self.owned_types if self.named_by.get(name, 0) >= self.many}
 
     def names_of(self, items: frozenset[str] | set[str]) -> set[Name]:
         """The identifiers that mean a reference to one declaration: its name,
@@ -253,12 +256,15 @@ class Index:
                 elif name not in self.hubs:
                     out.add(name)
                 else:
-                    # Each with the hub: a file that uses one of them and
-                    # never names the hub is reached one step out, through
-                    # the code that calls it. So what is reached is never
-                    # more than the hub's own name reached.
+                    # A name few test files use alone, as a test reaching a
+                    # member through a value it never names the type of
+                    # does (`slide.blocks[0].movingFile`; Codex, round 1).
+                    # One that many use (`text`, `plan`) only with the hub:
+                    # alone, it reached more than the hub's own name did.
                     added = members | {i[9:] for i in items if i.startswith("conforms:") and i[9:] in self.owned_types}
-                    out |= {(n, name) for n in added if n not in COMMON and len(n) > 2}
+                    for n in added:
+                        if n not in COMMON and len(n) > 2:
+                            out.add(n if self.named_by.get(n, 0) < self.many else (n, name))
                     if "init:" + name in items or not members:
                         out.add(name)
             elif ":" not in item:

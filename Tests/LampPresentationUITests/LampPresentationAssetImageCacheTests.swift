@@ -134,8 +134,14 @@ struct LampPresentationAssetImageCacheTests {
 
     /// A slide drawn into a picture to keep, right after its picture was
     /// replaced, is drawn with the new one: nothing would draw a picture
-    /// already taken again once the kept revision is read again.
+    /// already taken again once the kept revision is read again. The kept
+    /// revision lives an hour here, so a slide drawn as on screen still
+    /// shows the old picture, however long the test takes (Codex, round 1).
     @Test func aPictureDrawnToKeepReadsItsFilesAsTheyAreNow() throws {
+        try LampPresentationAssetRevisions.$lifetimeForTests.withValue(3_600) { try pictureDrawnToKeepReadsItsFilesAsTheyAreNow() }
+    }
+
+    private func pictureDrawnToKeepReadsItsFilesAsTheyAreNow() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("lamp-image-now-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -151,6 +157,8 @@ struct LampPresentationAssetImageCacheTests {
 
         try png(red: 0, blue: 1, side: 48).write(to: file)
         try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+        let kept = try centre(of: slide, in: folder)
+        #expect(kept.r > 200 && kept.b < 60, "drawn from the kept revision, red: \(kept)")
         let after = try LampPresentationSlideCanvas.drawingFilesAsTheyAreNow { try centre(of: slide, in: folder) }
         #expect(after.b > 200 && after.r < 60, "drawn blue: \(after)")
     }

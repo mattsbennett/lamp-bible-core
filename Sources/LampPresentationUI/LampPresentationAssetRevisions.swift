@@ -24,7 +24,11 @@ final class LampPresentationAssetRevisions: @unchecked Sendable {
     static let shared = LampPresentationAssetRevisions()
 
     /// How long a revision is taken as it was read before it is read again.
-    static let lifetime: TimeInterval = 1
+    static var lifetime: TimeInterval { lifetimeForTests ?? 1 }
+
+    /// A longer life, for a test that must see a kept revision stay as it
+    /// was read however slowly the machine runs it.
+    @TaskLocal static var lifetimeForTests: TimeInterval?
 
     /// The most files kept: past it, all are let go, to be read again at
     /// their next look.

@@ -117,6 +117,68 @@ struct CommentarySchemaDifferentialTests {
         }
     }
 
+    /// The mutants of `volume`: an unknown key at every object, every value
+    /// as each other kind of JSON value and at its kind's edges, each key
+    /// left out, and every key a 2.3 unit may give added at every unit.
+    /// Made in one order every time, which the pieces each take every
+    /// fourth of.
+    static func mutants(of volume: Any) -> [(String, Any)] {
+        let all = nodes(volume)
+        // Every key the volume gives anywhere, with a value it gives it.
+        var keys: [String: Any] = [:]
+        for (path, value) in all { if case .key(let key)? = path.last, keys[key] == nil { keys[key] = value } }
+        let units = all.filter { path, value in
+            guard value is [String: Any], case .index? = path.last else { return false }
+            return path.contains { if case .key(let key) = $0 { return ["chapters", "sections", "subsections", "pericopae", "verses", "content", "footnotes", "media"].contains(key) }; return false }
+        }
+        var mutants: [(String, Any)] = []
+        for (path, value) in all {
+            let at = path.map(\.description).joined()
+            if value is [String: Any] {
+                mutants.append(("unknown key at \(at)", setting(volume, at: path + [.key("unreadByAnyone")], to: 1) as Any))
+            }
+            for other: Any in ["x", 7, 7.5, true, NSNull(), [Any](), [String: Any]()] where type(of: other) != type(of: value) {
+                mutants.append(("\(at) as \(other)", setting(volume, at: path, to: other) as Any))
+            }
+            // And values of its own kind at their edges, and each key
+            // left out: a kind's edges and a missing field were where
+            // the schema and the builder parted. Found by Codex.
+            if value is String {
+                for other in ["", "   ", "a\u{0}b", "unlikely-value"] {
+                    mutants.append(("\(at) as \(other.debugDescription)", setting(volume, at: path, to: other) as Any))
+                }
+            } else if let number = DraftSevenEvaluator.number(value) {
+                for other: Any in [0, -1, 2_147_483_648, Int(number) + 1] {
+                    mutants.append(("\(at) as \(other)", setting(volume, at: path, to: other) as Any))
+                }
+            }
+            if case .key? = path.last {
+                mutants.append(("\(at) left out", setting(volume, at: path, to: nil) as Any))
+            }
+        }
+        for (path, unit) in units {
+            let at = path.map(\.description).joined()
+            // In the keys' order, not the dictionary's, which differs
+            // from one dictionary to the next: each piece makes the
+            // mutants afresh and takes every fourth (Codex, round 1).
+            for key in keys.keys.sorted() where (unit as? [String: Any])?[key] == nil {
+                mutants.append(("\(key) added at \(at)", setting(volume, at: path + [.key(key)], to: keys[key]!) as Any))
+            }
+        }
+        return mutants
+    }
+
+    /// Made twice, the mutants come in the same order: a piece that made
+    /// them in another would run some twice and others never.
+    @Test func theMutantsAreMadeInOneOrder() throws {
+        let example = try Self.load("commentary_rich_example.json")
+        for volume in [example, Self.sourceTracked(example)] {
+            let names = Self.mutants(of: volume).map(\.0)
+            #expect(names.count > 100)
+            #expect(Self.mutants(of: volume).map(\.0) == names)
+        }
+    }
+
     /// How many pieces the mutants are cut into, a piece a test case, so
     /// they spread over the cores: a piece takes every `pieces`th mutant of
     /// each volume, from its own.
@@ -134,45 +196,7 @@ struct CommentarySchemaDifferentialTests {
         var admitted = 0
         var tried = 0
         for volume in [example, Self.sourceTracked(example)] {
-            let all = Self.nodes(volume)
-            // Every key the volume gives anywhere, with a value it gives it.
-            var keys: [String: Any] = [:]
-            for (path, value) in all { if case .key(let key)? = path.last, keys[key] == nil { keys[key] = value } }
-            let units = all.filter { path, value in
-                guard value is [String: Any], case .index? = path.last else { return false }
-                return path.contains { if case .key(let key) = $0 { return ["chapters", "sections", "subsections", "pericopae", "verses", "content", "footnotes", "media"].contains(key) }; return false }
-            }
-            var mutants: [(String, Any)] = []
-            for (path, value) in all {
-                let at = path.map(\.description).joined()
-                if value is [String: Any] {
-                    mutants.append(("unknown key at \(at)", Self.setting(volume, at: path + [.key("unreadByAnyone")], to: 1) as Any))
-                }
-                for other: Any in ["x", 7, 7.5, true, NSNull(), [Any](), [String: Any]()] where type(of: other) != type(of: value) {
-                    mutants.append(("\(at) as \(other)", Self.setting(volume, at: path, to: other) as Any))
-                }
-                // And values of its own kind at their edges, and each key
-                // left out: a kind's edges and a missing field were where
-                // the schema and the builder parted. Found by Codex.
-                if value is String {
-                    for other in ["", "   ", "a\u{0}b", "unlikely-value"] {
-                        mutants.append(("\(at) as \(other.debugDescription)", Self.setting(volume, at: path, to: other) as Any))
-                    }
-                } else if let number = DraftSevenEvaluator.number(value) {
-                    for other: Any in [0, -1, 2_147_483_648, Int(number) + 1] {
-                        mutants.append(("\(at) as \(other)", Self.setting(volume, at: path, to: other) as Any))
-                    }
-                }
-                if case .key? = path.last {
-                    mutants.append(("\(at) left out", Self.setting(volume, at: path, to: nil) as Any))
-                }
-            }
-            for (path, unit) in units {
-                let at = path.map(\.description).joined()
-                for (key, value) in keys where (unit as? [String: Any])?[key] == nil {
-                    mutants.append(("\(key) added at \(at)", Self.setting(volume, at: path + [.key(key)], to: value) as Any))
-                }
-            }
+            let mutants = Self.mutants(of: volume)
             for (index, (name, mutant)) in mutants.enumerated() where index % Self.pieces == piece {
                 tried += 1
                 // And the other way, which the inspector's schema pass makes
