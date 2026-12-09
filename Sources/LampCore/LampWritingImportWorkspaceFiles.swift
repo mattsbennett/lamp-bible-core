@@ -33,8 +33,9 @@ public struct LampWritingImportWorkspaceFile: Equatable, Sendable {
     /// Where it lands: a document's name at the top of the workspace, or a
     /// source's path under its `context` folder. In NFC.
     public let name: String
-    /// Its size when it was found.
-    public let bytes: Int64
+    /// Its size when it was found, and once a plan has read it, its size
+    /// as read.
+    public internal(set) var bytes: Int64
     /// The folder it is read from, and its path inside that folder. Every
     /// read opens it from here one part at a time, following no link.
     public let root: URL
@@ -98,7 +99,7 @@ public struct LampWritingImportWorkspaceSkip: Codable, Equatable, Sendable {
 /// large. A file over its size is not added and is said; a count or a total
 /// over its limit refuses the writing's documents and sources whole, since
 /// Lamp never picks some of them for the writer.
-public struct LampWritingImportWorkspaceLimits: Equatable, Sendable {
+public struct LampWritingImportWorkspaceLimits: Codable, Equatable, Sendable {
     public var documents: Int
     public var documentBytes: Int64
     public var sources: Int
@@ -149,7 +150,9 @@ public struct LampWritingImportWorkspaceFiles: Equatable, Sendable {
         limits.sources * 10 + 100
     }
 
-    public var isEmpty: Bool { files.isEmpty && skipped.isEmpty }
+    /// Nothing named, found or passed over. A walk that stopped short is
+    /// not empty, whatever it found: it is refused, and said.
+    public var isEmpty: Bool { files.isEmpty && skipped.isEmpty && !walkStopped }
 
     public var documents: [LampWritingImportWorkspaceFile] { files.filter { $0.kind == .document } }
     public var sources: [LampWritingImportWorkspaceFile] { files.filter { $0.kind == .source } }
@@ -216,7 +219,7 @@ public struct LampWritingImportWorkspaceFiles: Equatable, Sendable {
                 throw manifestError("Each document is {\"file\": \"name.md\"}: a document is one file.")
             }
             let relative = try checkedPath(written)
-            let name = (relative as NSString).lastPathComponent.precomposedStringWithCanonicalMapping
+            let name = lastPart(relative)
             if name.unicodeScalars.first == "." {
                 skipped.append(.init(kind: .document, path: shown(relative), reason: Reason.hidden))
                 continue
@@ -247,7 +250,7 @@ public struct LampWritingImportWorkspaceFiles: Equatable, Sendable {
             switch (entry.file, entry.folder) {
             case (let written?, nil):
                 let relative = try checkedPath(written)
-                let name = (relative as NSString).lastPathComponent.precomposedStringWithCanonicalMapping
+                let name = lastPart(relative)
                 if let reason = nameReason(name) {
                     skipped.append(.init(kind: .source, path: shown(relative), reason: reason))
                     continue
@@ -266,7 +269,7 @@ public struct LampWritingImportWorkspaceFiles: Equatable, Sendable {
                 }
             case (nil, let written?):
                 let relative = try checkedPath(written)
-                let name = (relative as NSString).lastPathComponent.precomposedStringWithCanonicalMapping
+                let name = lastPart(relative)
                 if let reason = nameReason(name) ?? (LampWritingWorkspaceLayout.toolFolders.contains(name) ? Reason.toolFolder : nil) {
                     skipped.append(.init(kind: .source, path: shown(relative), reason: reason))
                     continue
@@ -309,8 +312,15 @@ public struct LampWritingImportWorkspaceFiles: Equatable, Sendable {
     ) {
         let fileManager = FileManager.default
         let url = root.appendingPathComponent(relative, isDirectory: true)
-        guard let names = try? fileManager.contentsOfDirectory(atPath: url.path) else {
+        // Read no more names than may still be seen, so a folder of a
+        // million entries is neither held nor sorted whole.
+        let room = entryLimit(for: limits) - visited
+        guard let names = names(in: url, atMost: room + 1) else {
             skipped.append(.init(kind: .source, path: shown(relative), reason: "The folder could not be read."))
+            return
+        }
+        if names.count > room {
+            visited = entryLimit(for: limits) + 1
             return
         }
         for child in names.sorted(by: { $0.localizedStandardCompare($1) == .orderedAscending }) {
@@ -353,10 +363,39 @@ public struct LampWritingImportWorkspaceFiles: Equatable, Sendable {
         }
     }
 
+    /// The names in a folder, at most `limit` of them, `.` and `..` left out.
+    private static func names(in folder: URL, atMost limit: Int) -> [String]? {
+        guard let directory = opendir(folder.path) else { return nil }
+        defer { closedir(directory) }
+        var found: [String] = []
+        while found.count < limit, let item = readdir(directory) {
+            let name = withUnsafePointer(to: item.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: item.pointee.d_name)) {
+                    String(cString: $0)
+                }
+            }
+            if name != ".", name != ".." { found.append(name) }
+        }
+        return found
+    }
+
+    /// A path's parts, split on the slash scalar, as the file system splits
+    /// it: split on `Character`s, a combining mark after a slash joins it
+    /// into one character, and a `..` behind it would go unseen.
+    public static func pathParts(_ path: String) -> [String] {
+        path.unicodeScalars.split(separator: "/", omittingEmptySubsequences: true)
+            .map { String(String.UnicodeScalarView($0)) }
+    }
+
+    /// A path's last part, in NFC.
+    private static func lastPart(_ path: String) -> String {
+        (pathParts(path).last ?? path).precomposedStringWithCanonicalMapping
+    }
+
     /// A manifest path made safe: relative, inside the folder, no `..` or
     /// `.`, no empty part. Normalised to single slashes.
     private static func checkedPath(_ written: String) throws -> String {
-        let parts = written.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        let parts = pathParts(written)
         guard !written.hasPrefix("/"), !written.hasPrefix("~"), !parts.isEmpty,
               !parts.contains(where: { $0 == ".." || $0 == "." || $0.contains("\u{0}") }) else {
             throw manifestError("lamp-import.json names \(written), which is not a path inside the folder. Give each path relative to the folder, with no .. in it.")
@@ -372,10 +411,15 @@ public struct LampWritingImportWorkspaceFiles: Equatable, Sendable {
 
     /// What is at a manifest path, asked without following a link: each
     /// folder on the way is asked too, so one that is a link passes the
-    /// entry over.
+    /// entry over, and so does one a folder's walk would pass over (hidden,
+    /// or a tool's).
     private static func look(at relative: String, in root: URL, written: String) throws -> Look {
         let fileManager = FileManager.default
-        let parts = relative.split(separator: "/").map(String.init)
+        let parts = pathParts(relative)
+        for part in parts.dropLast() {
+            if part.unicodeScalars.first == "." { return .skipped(Reason.hidden) }
+            if LampWritingWorkspaceLayout.toolFolders.contains(part) { return .skipped(Reason.toolFolder) }
+        }
         var current = root
         for (index, part) in parts.enumerated() {
             current = current.appendingPathComponent(part)
@@ -428,11 +472,13 @@ public struct LampWritingImportWorkspaceFiles: Equatable, Sendable {
     /// Opens `relative` from `root`, each folder with `O_NOFOLLOW` and the
     /// file too, and hands `body` the descriptor of a regular file.
     static func withOpenFile<T>(_ relative: String, in root: URL, _ body: (Int32) throws -> T) throws -> T {
-        var parts = relative.split(separator: "/").map(String.init)
-        guard let name = parts.popLast(), !parts.contains(".."), name != "..", name != "." else {
+        var parts = pathParts(relative)
+        guard let name = parts.popLast(), !parts.contains(".."), !parts.contains("."), name != "..", name != "." else {
             throw ReadError.notAPlainFile(relative)
         }
-        var folder = open(root.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        // The folder itself is not followed either, should it be swapped
+        // for a link after it was chosen.
+        var folder = open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard folder >= 0 else { throw ReadError.unreadable(relative) }
         for part in parts {
             let next = openat(folder, part, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)

@@ -469,8 +469,11 @@ public extension LampWritingImport {
                             continue
                         }
                         file.digest = fingerprint(data)
+                        file.bytes = Int64(data.count)
                     } else {
-                        file.digest = try file.readDigest().digest
+                        let read = try file.readDigest()
+                        file.digest = read.digest
+                        file.bytes = read.bytes
                     }
                 } catch LampWritingImportWorkspaceFiles.ReadError.tooLarge {
                     rows.append(row(.tooLarge, "Larger than \(LampWritingImportWorkspaceFiles.size(file.byteLimit)), so it is not added."))
@@ -493,6 +496,13 @@ public extension LampWritingImport {
                 case .taken(let reason):
                     rows.append(row(.nameTaken, reason))
                 }
+            }
+            // The total again, from the sizes as read: a file grown since
+            // it was found, within its own limit, could carry it past.
+            let total = rows.filter { $0.kind == .source && [.add, .alreadyThere].contains($0.plan) }
+                .reduce(Int64(0)) { $0 + ($1.bytes ?? 0) }
+            if total > found.limits.totalSourceBytes {
+                errors.append("The sources named for this writing come to \(LampWritingImportWorkspaceFiles.size(total)), more than \(LampWritingImportWorkspaceFiles.size(found.limits.totalSourceBytes)) in all. Lamp adds none of them rather than choose; name fewer.")
             }
             if !comparingWithLibrary, !toAdd.isEmpty {
                 warnings.append("Not compared with the writing\u{2019}s workspace: personal content is closed to agents. Lamp compares it when it shows the import for review.")
@@ -876,6 +886,11 @@ public extension LampWritingImport {
     /// only beside a writing the library holds, chosen or not, so no file
     /// lands in a folder no writing owns. Each is added only where nothing
     /// holds its name, and only with the bytes the plan read.
+    ///
+    /// Limit: "the library holds" is as this apply read it at its start and
+    /// wrote it since; a writing deleted by sync while it runs can still be
+    /// given its files, which then wait in a folder no writing owns until
+    /// the writing comes back.
     static func apply(
         _ plan: LampWritingImportPlan,
         selecting itemIDs: Set<String>,
@@ -1075,6 +1090,8 @@ public extension LampWritingImport {
         // Each writing's documents and sources, by file. Kept out of the
         // older lists of paths (`imported`, `refused`, `failed`): those name
         // writings and decks, and a workspace row shares its writing's path.
+        // By kind and path: one file may be named both a document and a
+        // source, and each has an outcome of its own.
         var fileOutcomes: [String: [String: LampWritingImportWorkspaceFileOutcome]] = [:]
         let workspaceItems = plan.items.filter { $0.kind == .workspace && itemIDs.contains($0.id) && $0.canImport }
         for item in workspaceItems {
@@ -1094,7 +1111,7 @@ public extension LampWritingImport {
             var added = (documents: 0, sources: 0)
             for file in files {
                 func outcome(_ state: LampWritingImportWorkspaceFileOutcome.State, _ reason: String?) {
-                    outcomes[file.path] = .init(
+                    outcomes[workspaceOutcomeKey(file.kind, file.path)] = .init(
                         kind: file.kind, path: file.path, name: file.name, bytes: file.bytes, state: state, reason: reason
                     )
                 }
@@ -1188,6 +1205,10 @@ public extension LampWritingImport {
         return row.id
     }
 
+    private static func workspaceOutcomeKey(_ kind: LampWritingImportWorkspaceFile.Kind, _ path: String) -> String {
+        kind.rawValue + "\u{0}" + path
+    }
+
     /// A workspace row's files as they ended: as applied where they were
     /// tried, else as the plan left them, a file it meant to add then not
     /// added, its row's reason saying why.
@@ -1196,7 +1217,7 @@ public extension LampWritingImport {
         applied: [String: LampWritingImportWorkspaceFileOutcome]?
     ) -> [LampWritingImportWorkspaceFileOutcome] {
         summary.files.map { file in
-            if let done = applied?[file.path], file.name != nil { return done }
+            if let done = applied?[workspaceOutcomeKey(file.kind, file.path)], file.name != nil { return done }
             let state: LampWritingImportWorkspaceFileOutcome.State = switch file.plan {
             case .add: .notAdded
             case .alreadyThere: .alreadyThere
@@ -1247,7 +1268,10 @@ public extension LampWritingImport {
     /// the phone's store lists no decks, so an undo there cannot see a
     /// deck that sync brought; and the phone has no workspace to ask, so
     /// it takes away a writing it made even where sync has since brought
-    /// that writing documents from the Mac.
+    /// that writing documents from the Mac; and the hold is
+    /// asked a moment before the writing goes, in another call, so a
+    /// document added to its workspace in that moment (a pane, a pass) goes
+    /// with it, as sync takes a deleted writing's documents.
     static func undo(
         _ record: LampWritingImportUndo,
         in store: some LampWritingImportStore,

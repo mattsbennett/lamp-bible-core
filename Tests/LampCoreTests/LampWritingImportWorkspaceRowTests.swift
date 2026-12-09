@@ -319,6 +319,42 @@ struct LampWritingImportWorkspaceRowTests {
         #expect(result.undo.workspaceFiles?.map(\.name) == ["outline.md"])
     }
 
+    @Test func sourcesGrownAfterTheyWereFoundAreTotalledAsRead() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = try bundle(in: root)
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        var limits = LampWritingImportWorkspaceLimits.standard
+        limits.totalSourceBytes = 50
+        let files = try LampWritingImport.files(at: folder, limits: limits)
+        #expect(files.first?.workspace?.overLimit == nil)
+        // Grown within its own limit, past the total, before the plan reads it.
+        try write(String(repeating: "x", count: 40), to: "noah/research/flood.txt", in: folder)
+        let plan = try await LampWritingImport.plan(files, in: library, workspace: Workspace())
+        let row = try #require(plan.items.first { $0.kind == .workspace })
+        #expect(row.action == .rejected)
+        #expect(row.errors.first?.contains("in all") == true)
+        #expect(row.workspace?.files.first { $0.name == "research/flood.txt" }?.bytes == 40)
+    }
+
+    @Test func oneFileNamedBothADocumentAndASourceHasTwoOutcomes() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = try bundle(in: root)
+        try write("""
+            {"writings": [{"file": "noah.md",
+              "documents": [{"file": "noah/outline.md"}],
+              "sources": [{"file": "noah/outline.md"}]}]}
+            """, to: "lamp-import.json", in: folder)
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        let workspace = Workspace()
+        let plan = try await LampWritingImport.plan(LampWritingImport.files(at: folder), in: library, workspace: workspace)
+        let result = try await LampWritingImport.apply(plan, selecting: everything(plan), to: library, workspace: workspace)
+        let outcome = try #require(result.outcomes.first { $0.item.kind == .workspace })
+        #expect(outcome.workspace?.map(\.kind) == [.document, .source])
+        #expect(outcome.workspace?.map(\.state) == [.added, .added])
+    }
+
     @Test func aDocumentThatIsNotTextCannotBeAdded() async throws {
         let root = try scratch()
         defer { try? FileManager.default.removeItem(at: root) }

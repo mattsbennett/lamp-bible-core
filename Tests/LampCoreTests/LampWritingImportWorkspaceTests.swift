@@ -101,6 +101,10 @@ struct LampWritingImportWorkspaceTests {
             #""sources": [{"file": "talks/noah/research"}]"#,
             #""sources": [{"folder": "library/genesis-commentary.pdf"}]"#,
             #""sources": [{"file": "a", "folder": "b"}]"#,
+            // A combining mark after a slash: split on characters, the `..`
+            // before it would hide in one part with the name after it.
+            #""documents": [{"file": "talks/../\u0301outline.md"}]"#,
+            #""sources": [{"file": "talks/noah/../\u0301../library/genesis-commentary.pdf"}]"#,
         ] {
             try manifest(#"{"writings": [{"file": "talks/noah.md", \#(entry)}]}"#, in: root)
             #expect(throws: LampLibraryError.self, "\(entry)") { try LampWritingImport.files(at: root) }
@@ -167,6 +171,39 @@ struct LampWritingImportWorkspaceTests {
         #expect(reasons["bundle/talks/noah/research/opencode.json"] == reason.instructions)
     }
 
+    @Test func aFileNamedInsideAHiddenOrToolFolderIsSkippedAsAWalkWouldSkipIt() throws {
+        let root = try bundle()
+        defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+        try write("x", to: "node_modules/pkg/index.js", in: root)
+        try write("# Notes", to: ".obsidian/notes.md", in: root)
+        try manifest("""
+            {"writings": [{"file": "talks/noah.md",
+              "documents": [{"file": ".obsidian/notes.md"}],
+              "sources": [{"file": "node_modules/pkg/index.js"}, {"folder": "node_modules/pkg"}]}]}
+            """, in: root)
+        let workspace = try #require(try LampWritingImport.files(at: root).first?.workspace)
+        #expect(workspace.files.isEmpty)
+        let reason = LampWritingImportWorkspaceFiles.Reason.self
+        #expect(workspace.skipped.map(\.reason) == [reason.hidden, reason.toolFolder, reason.toolFolder])
+    }
+
+    @Test func aWalkOfEmptyFoldersPastTheLimitIsStillSaid() throws {
+        let root = try bundle()
+        defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+        var limits = LampWritingImportWorkspaceLimits.standard
+        limits.sources = 1
+        for index in 1...111 {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent("empty/\(index)"), withIntermediateDirectories: true)
+        }
+        try manifest("""
+            {"writings": [{"file": "talks/noah.md", "sources": [{"folder": "empty"}]}]}
+            """, in: root)
+        let workspace = try #require(try LampWritingImport.files(at: root, limits: limits).first?.workspace)
+        #expect(workspace.files.isEmpty && workspace.skipped.isEmpty)
+        #expect(workspace.walkStopped)
+        #expect(!workspace.isEmpty)
+    }
+
     @Test func instructionNamesAreComparedAsTheDiskComparesThem() {
         for name in ["AGENTS.md", "claude.md", "Claude.MD", "GEMINI.md", "opencode.json", "OpenCode.jsonc", "CLAUDE.md"] {
             #expect(LampWritingWorkspaceLayout.isInstructionName(name), "\(name)")
@@ -217,7 +254,9 @@ struct LampWritingImportWorkspaceTests {
             """, in: root)
         let workspace = try #require(try LampWritingImport.files(at: root, limits: limits).first?.workspace)
         #expect(workspace.walkStopped)
-        #expect(workspace.skipped.count == 110)
+        #expect(!workspace.isEmpty)
+        // Not one of them listed: the folder held more than may be read.
+        #expect(workspace.skipped.isEmpty)
         #expect(workspace.overLimit?.contains("more than 110 entries") == true)
         try FileManager.default.removeItem(at: root.appendingPathComponent("hidden/.111"))
         let fits = try #require(try LampWritingImport.files(at: root, limits: limits).first?.workspace)
