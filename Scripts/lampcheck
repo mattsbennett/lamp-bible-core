@@ -41,7 +41,13 @@ test names (Documentation/, a README) runs nothing, and it says so.
 
 It follows code, not resources a test reaches only through the code that
 loads them (TipTap's index.html through TipTapEditorPool, say), so a suite
-can be missed; the full gate before each push catches it.
+can be missed; the full gate before each push catches it. So too a hub's
+member that many test files name (`plan`), which counts only where the
+hub is named as well: a caller that reaches it through a value whose type
+it never names, such as another member of the same extension
+(`pictureBehind` reading `plan`), is missed, and the tests behind it.
+Left for the owner to decide, after two review rounds found this kind of
+miss.
 
 A core change also builds the Mac whenever a Mac file names something the
 change declares, since the Mac resolves `../lamp-bible-core` and a core API
@@ -64,6 +70,7 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
+from typing import Union
 
 HOME = os.path.expanduser("~")
 ANYBUILD = os.path.join(HOME, ".claude/bin/anybuild")
@@ -106,7 +113,7 @@ HUB_LEAST, HUB_SHARE = 20, 0.05
 RUNNERS = {(CORE, "Scripts/lampcheck"), (CORE, "Scripts/lampsuite")}
 # What a reference looks like: a name, or a member of a hub that many test
 # files name and the hub, both of which a file must name.
-Name = str | tuple[str, str]
+Name = Union[str, tuple[str, str]]  # not `|`: the system's Python 3.9 can't run it (Codex, round 2)
 # Names too common to say anything about who uses a file.
 COMMON = {"init", "body", "id", "value", "name", "text", "url", "data", "count"}
 

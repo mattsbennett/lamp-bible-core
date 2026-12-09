@@ -35,6 +35,11 @@ or stalls; every shard's `Test run with` lines are printed, and a failed
 shard's issues, from its log. A shard whose log has not grown for
 `--stall` minutes (20) is stopped and fails the run: a time limit cannot
 interrupt a test blocked in a system call.
+
+Not handled: an error in this script itself once shards have started (a
+shard's log that can't be opened, say) ends it with those shards still
+running, past the build lock. A cancel and a stall stop them. Left for
+the owner to decide, after two review rounds found this kind of gap.
 """
 from __future__ import annotations
 
