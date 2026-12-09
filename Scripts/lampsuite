@@ -173,12 +173,14 @@ CANCELS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 @contextlib.contextmanager
 def cancels_held():
     """Holds a cancel back until the block is done: while a process is
-    started and recorded, and while the run's processes are stopped."""
-    signal.pthread_sigmask(signal.SIG_BLOCK, CANCELS)
+    started and recorded, and while the run's processes are stopped. Gives
+    the signals held before, which it holds again after, so one hold
+    inside another doesn't end it."""
+    before = signal.pthread_sigmask(signal.SIG_BLOCK, CANCELS)
     try:
-        yield
+        yield before
     finally:
-        signal.pthread_sigmask(signal.SIG_UNBLOCK, CANCELS)
+        signal.pthread_sigmask(signal.SIG_SETMASK, before)
 
 
 def processes() -> dict[int, tuple[int, int, bool]]:
@@ -197,20 +199,24 @@ def processes() -> dict[int, tuple[int, int, bool]]:
     return table
 
 
-def tree(sessions: set[int]) -> set[int]:
-    """The live processes in `sessions`, and every live descendant of one.
+def tree(sessions: set[int], groups: set[int] = frozenset()) -> set[int]:
+    """The live processes in `sessions` or `groups`, and every live
+    descendant of one.
 
-    A session's leader leads a group of the same number, so a process in
-    that group is in the session too: the listing says so, where asking
-    for a process's session afterwards misses one that has already
-    forked and left."""
+    A process's group is in the listing, where its session is asked for
+    afterwards, by which time a process that forks and leaves has gone and
+    its successor, unlisted, is missed. So a group is matched in the
+    listing: each session's leader leads a group of the same number, and a
+    group found once is matched from then on (`reap` keeps them), which
+    reaches such a process in a group of its own, and one left in a group
+    of its own when its parent goes."""
     table = processes()
     me = os.getpid()
     found = set()
     for pid, (_, group, zombie) in table.items():
         if zombie or pid == me:
             continue
-        if group in sessions:
+        if group in sessions or group in groups:
             found.add(pid)
             continue
         try:
@@ -231,6 +237,13 @@ def tree(sessions: set[int]) -> set[int]:
     return found
 
 
+def group_of(pid: int) -> int | None:
+    try:
+        return os.getpgid(pid)
+    except OSError:
+        return None
+
+
 def send(pid: int, sig: int) -> None:
     try:
         os.kill(pid, sig)
@@ -238,66 +251,80 @@ def send(pid: int, sig: int) -> None:
         pass
 
 
-def send_groups(sessions: set[int], sig: int) -> None:
-    """Signals each session's group, which reaches its members unlisted."""
-    for session in sessions:
+def send_groups(groups: set[int], sig: int) -> None:
+    """Signals each group, which reaches its members unlisted."""
+    for group in groups:
         try:
-            os.killpg(session, sig)
+            os.killpg(group, sig)
         except (ProcessLookupError, PermissionError):
             pass
 
 
-def reap(sessions: set[int], rounds: int = 100) -> tuple[int, list[int] | None]:
+def reap(sessions: set[int], rounds: int = 100, found_groups=None) -> tuple[int, list[int] | None]:
     """Kills every process in `sessions` and every descendant of one. Says
     how many it found, and which it could not kill (None if the processes
-    could not be listed to check).
+    could not be listed to check). Cancels are held back meanwhile, so a
+    second one can't stop it halfway, with some processes frozen.
 
     It freezes them first, listing them again until a listing finds none
     not yet frozen, so that none starts a process or leaves its parent
-    unseen. Then it kills every one it froze, together, so none is
-    orphaned out of reach first, and lists them again until a listing
-    finds none: on macOS a kill can miss a child its parent is starting at
-    that moment, so one pass is never trusted."""
+    unseen, and keeps every group they are in. Then, once
+    `found_groups` has been told those groups (the watcher, which reaps
+    them too if this process is killed outright), it kills every one it
+    froze, together, so none is orphaned out of reach first, and lists
+    them again until a listing finds none: on macOS a kill can miss a
+    child its parent is starting at that moment, so one pass is never
+    trusted."""
     if not sessions:
         return 0, []
-    frozen: set[int] = set()
-    for _ in range(rounds):
-        send_groups(sessions, signal.SIGSTOP)
-        try:
-            fresh = tree(sessions) - frozen
-        except OSError:
-            break
-        if not fresh:
-            break
-        for pid in fresh:
-            send(pid, signal.SIGSTOP)
-        frozen |= fresh
-    for pid in frozen:
-        send(pid, signal.SIGKILL)
-    seen = set(frozen)
-    left: list[int] | None = None
-    for _ in range(rounds):
-        send_groups(sessions, signal.SIGKILL)
-        try:
-            found = tree(sessions)
-        except OSError:
-            left = None
-            time.sleep(0.05)
-            continue
-        if not found:
-            return len(seen), []
-        for pid in found:
+    with cancels_held():
+        frozen: set[int] = set()
+        groups: set[int] = set()
+        listed = False
+        for _ in range(rounds):
+            send_groups(sessions | groups, signal.SIGSTOP)
+            try:
+                fresh = tree(sessions, groups) - frozen
+            except OSError:  # tried again: killing first could orphan what it would find
+                time.sleep(0.05)
+                continue
+            if not fresh:
+                listed = True
+                break
+            for pid in fresh:
+                send(pid, signal.SIGSTOP)
+            frozen |= fresh
+            groups |= {g for g in map(group_of, fresh) if g is not None} - sessions
+        if found_groups and groups:
+            found_groups(groups)
+        for pid in frozen:
             send(pid, signal.SIGKILL)
-        seen |= found
-        left = sorted(found)
-        time.sleep(0.05)
-    return len(seen), left
+        seen = set(frozen)
+        left: list[int] | None = None
+        for _ in range(rounds):
+            send_groups(sessions | groups, signal.SIGKILL)
+            try:
+                found = tree(sessions, groups)
+            except OSError:
+                left = None
+                time.sleep(0.05)
+                continue
+            if not found:
+                # Unverified where the freezing never got a whole listing:
+                # what it would have found may have been orphaned unseen.
+                return len(seen), ([] if listed else None)
+            for pid in found:
+                send(pid, signal.SIGKILL)
+            seen |= found
+            left = sorted(found)
+            time.sleep(0.05)
+        return len(seen), left
 
 
 def watch() -> int:
-    """The watcher: reads `+session` and `-session` lines until the run
-    closes its end of the pipe, however the run ended, then stops whatever
-    is left of the sessions it still holds."""
+    """The watcher: reads `+number` and `-number` lines, each a session or
+    a group, until the run closes its end of the pipe, however the run
+    ended, then stops whatever is left of those it still holds."""
     sessions: set[int] = set()
     for line in sys.stdin:
         line = line.strip()
@@ -338,37 +365,40 @@ class Processes:
             except OSError:
                 pass
             signal.signal(signal.SIGPIPE, signal.SIG_DFL)
-            signal.pthread_sigmask(signal.SIG_UNBLOCK, CANCELS)
+            signal.pthread_sigmask(signal.SIG_SETMASK, before)
 
-        with cancels_held():  # so the process is recorded before a cancel can end the run
+        with cancels_held() as before:  # so the process is recorded before a cancel can end the run
             process = subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=True,
                                        preexec_fn=announce, **options)
             self.sessions.add(process.pid)
         return process
 
-    def stop(self, process: subprocess.Popen, grace: float = 0) -> tuple[int, list[int] | None]:
-        """Stops `process` and everything its session holds. With a grace,
-        it asks first (SIGTERM to its group) and waits that long."""
-        if grace:
-            try:
-                os.killpg(process.pid, signal.SIGTERM)
-                process.wait(timeout=grace)
-            except (ProcessLookupError, PermissionError, subprocess.TimeoutExpired):
-                pass
-        result = reap({process.pid})
+    def stop(self, process: subprocess.Popen) -> tuple[int, list[int] | None]:
+        """Stops `process` and everything its session holds, with no
+        warning first: one asked to end could take its parent with it and
+        leave a child in a session of its own beyond reach (Codex, round 1)."""
+        told: list[int] = []
+        result = reap({process.pid}, found_groups=lambda groups: told.extend(self.found(groups)))
         try:
             process.wait(timeout=5)
         except subprocess.TimeoutExpired:
             pass
         if result[1] == []:
-            # Gone, so its number may now be given to another session.
+            # Gone, so their numbers may now be given to others.
             self.sessions.discard(process.pid)
-            self.tell(f"-{process.pid}")
+            for number in [process.pid] + told:
+                self.tell(f"-{number}")
         return result
+
+    def found(self, groups: set[int]) -> set[int]:
+        """Tells the watcher of groups a stop found, before it kills them."""
+        for group in groups:
+            self.tell(f"+{group}")
+        return groups
 
     def close(self) -> tuple[int, list[int] | None]:
         """Stops everything still running, then lets the watcher go."""
-        result = reap(self.sessions)
+        result = reap(self.sessions, found_groups=self.found)
         os.close(self.pipe)
         try:
             self.watcher.wait(timeout=30)
@@ -474,10 +504,15 @@ def run(args: argparse.Namespace, package: str, plan: list[Shard], commands: lis
         print(f"lampsuite: {package}: {' '.join(build)}", flush=True)
         builder = processes.start(build)
         code = builder.wait()
-        processes.stop(builder)
+        _, unstopped = processes.stop(builder)
         if code != 0:
             print(f"lampsuite: the build failed ({code})", file=sys.stderr)
             return code
+        if unstopped != []:
+            # Its work would run beside the tests (Codex, round 1).
+            print("lampsuite: the build left processes that could not be stopped, or not listed to check",
+                  file=sys.stderr)
+            return 1
         print(f"lampsuite: built in {time.monotonic() - started:.0f}s", flush=True)
 
     tests_started = time.monotonic()
@@ -513,7 +548,7 @@ def run(args: argparse.Namespace, package: str, plan: list[Shard], commands: lis
                 grown[name] = (size, now)
             elif now - grown[name][1] > args.stall * 60:
                 print(f"lampsuite: {name} wrote nothing for {args.stall:g} minutes; stopping it", flush=True)
-                processes.stop(process, grace=10)
+                processes.stop(process)
                 results[name] = (process.returncode if process.returncode is not None else -9, now - began, True)
         if now - said >= 60 and len(results) < len(running):
             said = now

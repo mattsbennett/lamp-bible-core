@@ -8,7 +8,8 @@ whose build and shards start processes the way tests do: one in a process
 group of its own, as Foundation's `Process` starts every child; one in a
 session of its own, while the process that started it waits on it; one
 that forks ten children; and one that forks and leaves, over and over, so
-that a single kill of its group can miss the child it is starting. Once
+that a single kill of its group can miss the child it is starting, and
+another such in a group of its own. Once
 all of them are up, it ends the run each way below, then looks for any of
 those processes still alive:
 
@@ -17,6 +18,7 @@ those processes still alive:
 - SIGTERM, as buildlock passes a cancel, during the tests and during the
   build, and SIGHUP;
 - SIGKILL, which only lampsuite's watcher can answer;
+- a stall, where every shard is stopped for writing nothing;
 - a pass, where every shard leaves its processes running as it ends.
 
 It exits 1 and names each case that left a process alive. It needs no
@@ -26,6 +28,8 @@ copy of lampsuite, such as one broken on purpose.
 from __future__ import annotations
 
 import argparse
+import importlib.machinery
+import importlib.util
 import os
 import shutil
 import signal
@@ -77,6 +81,8 @@ else:
     subprocess.Popen(nap, preexec_fn=os.setpgrp)  # a group of its own, as Process does
     started = [subprocess.Popen([sys.executable, me, part], stdout=subprocess.PIPE)
                for part in ("--escape", "--hop", "--fork")]
+    # A hopper in a group of its own, which a listing finds only by its group.
+    started.append(subprocess.Popen([sys.executable, me, "--hop"], stdout=subprocess.PIPE, preexec_fn=os.setpgrp))
     for part in started:
         part.stdout.readline()
     record(os.getsid(0))  # last, so the check knows all of this run is up
@@ -149,6 +155,35 @@ def wait_for(condition, seconds: float, step: float = 0.1) -> bool:
     return condition()
 
 
+def a_group_is_found_in_the_listing(runner: str) -> str | None:
+    """lampsuite's own tree read from a listing in which a process in a
+    group already found has gone by the time its session is asked for, as
+    one that forks and leaves can have: it is found by its group. A race
+    the stand-ins hit too rarely to show, so shown on a listing made up."""
+    spec = importlib.util.spec_from_loader("lampsuite", importlib.machinery.SourceFileLoader("lampsuite", runner))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["lampsuite"] = module  # its dataclasses look themselves up there
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        del sys.modules["lampsuite"]
+    me, session, group, hopper = os.getpid(), 900001, 900002, 900003
+    module.processes = lambda: {me: (1, me, False), hopper: (1, group, False)}
+    asked = module.os.getsid
+
+    def gone(pid: int) -> int:
+        if pid == hopper:
+            raise ProcessLookupError(pid)
+        return asked(pid)
+
+    module.os.getsid = gone
+    try:
+        found = module.tree({session}, {group})
+    finally:
+        module.os.getsid = asked
+    return None if found == {hopper} else f"found {sorted(found)}, not the process in the group"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--runner", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "lampsuite"))
@@ -173,11 +208,11 @@ def main() -> int:
 
     cases = []
 
-    def case(name: str, mode: str, end, expect, build: bool = False, settle: float = 0) -> None:
+    def case(name: str, mode: str, end, expect, build: bool = False, settle: float = 0, stall: str = "5") -> None:
         cases.append(name)
         record = os.path.join(root, f"sessions-{len(cases)}")
         logs = os.path.join(root, f"logs-{len(cases)}")
-        command = [sys.executable, runner, "--logs", logs, "--stall", "5"] + ([] if build else ["--skip-build"])
+        command = [sys.executable, runner, "--logs", logs, "--stall", stall] + ([] if build else ["--skip-build"])
         env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ.get("PATH", ""), LAMPSUITE_CHECK_MODE=mode,
                    LAMPSUITE_CHECK_SESSIONS=record)
         # Its output to a file, not a pipe: a process it left would hold a
@@ -221,6 +256,9 @@ def main() -> int:
             for line in output.splitlines()[-15:]:
                 print(f"     | {line}")
         clear(record)
+        if not alive(record):
+            # Done with: its numbers may be given to others now.
+            os.remove(record)
 
     def signalled(number):
         def end(run, _logs):
@@ -236,21 +274,35 @@ def main() -> int:
     def failed(got, out):
         return None if got not in (0, None) and "FileNotFoundError" in out else "did not fail on the missing log"
 
+    def stalled(got, out):
+        return None if got == 1 and "stalled" in out else "did not fail on the stall"
+
     def passed(got, out):
         if got != 0:
             return f"exit {got}, not 0"
         return None if "left" in out and "running when it ended; stopped" in out else "did not say what it stopped"
 
     try:
+        wrong = a_group_is_found_in_the_listing(runner)
+    except Exception as error:  # a runner without the tree it reads
+        wrong = f"could not be read: {error!r}"
+    print(f"{'ok  ' if not wrong else 'FAIL'} a group already found is matched in the listing", flush=True)
+    if wrong:
+        print(f"     {wrong}")
+        failures.append("a group already found")
+    try:
         case("an error once shards have started", "hold", take_log, failed)
         case("SIGTERM during the tests", "hold", signalled(signal.SIGTERM), exits(128 + signal.SIGTERM))
         case("SIGHUP during the tests", "hold", signalled(signal.SIGHUP), exits(128 + signal.SIGHUP))
         case("SIGTERM during the build", "build", signalled(signal.SIGTERM), exits(128 + signal.SIGTERM), build=True)
         case("SIGKILL during the tests", "hold", signalled(signal.SIGKILL), exits(-signal.SIGKILL), settle=30)
+        # Six seconds of silence, once every shard is up.
+        case("a stall", "hold", lambda run, logs: None, stalled, stall="0.1")
         case("a pass that leaves processes running", "pass", lambda run, logs: None, passed)
     finally:
         for number in range(1, len(cases) + 1):
-            clear(os.path.join(root, f"sessions-{number}"))
+            if os.path.exists(os.path.join(root, f"sessions-{number}")):
+                clear(os.path.join(root, f"sessions-{number}"))
         shutil.rmtree(root, ignore_errors=True)
     if failures:
         print(f"\nlampsuite-check: FAILED: {'; '.join(failures)}")
