@@ -106,6 +106,9 @@ public struct LampWritingImportItem: Codable, Equatable, Identifiable, Sendable 
     public let normalized: [String]
     /// When the library's copy last changed, for an update or a conflict.
     public let libraryModified: Date?
+    /// For a deck that could be read: its slides and the pictures they name,
+    /// as the review shows them beside the row.
+    public var deck: LampWritingImportDeckSummary? = nil
 
     /// Creates and updates are offered ticked; a conflict waits to be chosen.
     public var importsByDefault: Bool { action == .create || action == .update }
@@ -216,6 +219,86 @@ public struct LampWritingImportReport: Codable, Equatable, Sendable {
     public let items: [LampWritingImportItem]
 }
 
+/// A deck row's slides, counted from the deck as the import would store it.
+public struct LampWritingImportDeckSummary: Codable, Equatable, Sendable {
+    /// The deck's id, by which the library knows it.
+    public let id: String
+    public let slides: Int
+    /// Slides hidden when the deck is presented.
+    public let hiddenSlides: Int
+    /// The picture and video files the slides name, each once.
+    public let pictures: Int
+    /// The slides, numbered from 1, that show a picture and no words: the
+    /// shape of a deck made of pictures of its slides, whose words then
+    /// cannot be edited, re-themed or read aloud.
+    public let pictureOnlySlides: [Int]
+
+    public init(id: String, slides: Int, hiddenSlides: Int, pictures: Int, pictureOnlySlides: [Int]) {
+        self.id = id
+        self.slides = slides
+        self.hiddenSlides = hiddenSlides
+        self.pictures = pictures
+        self.pictureOnlySlides = pictureOnlySlides
+    }
+}
+
+/// What became of one row of a plan when it was applied.
+public struct LampWritingImportOutcome: Codable, Equatable, Sendable {
+    public enum State: String, Codable, Sendable {
+        /// Written to the library.
+        case imported
+        /// The library already had it as the file has it; nothing written.
+        case unchanged
+        /// It could have been imported, and was left unticked.
+        case notChosen
+        /// Chosen, and not written, because of something in the library: a
+        /// copy changed after the plan was made, or a deck's writing not
+        /// there. `reason` says which.
+        case refused
+        /// Chosen, and not written, because something went wrong.
+        case failed
+        /// The plan said it could not be imported.
+        case rejected
+    }
+
+    /// Pictures, recordings and slides, where the row has them.
+    public struct Counts: Codable, Equatable, Sendable {
+        /// The pictures and recordings a writing's text brings, beside it.
+        public var media: Int?
+        public var slides: Int?
+        public var hiddenSlides: Int?
+        /// The picture and video files a deck's slides name, each once.
+        public var pictures: Int?
+
+        public init(media: Int? = nil, slides: Int? = nil, hiddenSlides: Int? = nil, pictures: Int? = nil) {
+            self.media = media
+            self.slides = slides
+            self.hiddenSlides = hiddenSlides
+            self.pictures = pictures
+        }
+    }
+
+    public let item: LampWritingImportItem
+    /// The row of the writing this belongs to: its own for a writing, and
+    /// its writing's for a deck.
+    public let writingItemID: String
+    public let state: State
+    /// What happened, in a sentence the person or an agent can be shown.
+    public let reason: String
+    public let counts: Counts?
+
+    public init(item: LampWritingImportItem, writingItemID: String, state: State, reason: String, counts: Counts?) {
+        self.item = item
+        self.writingItemID = writingItemID
+        self.state = state
+        self.reason = reason
+        self.counts = counts
+    }
+
+    /// Whether the library holds it as the file has it now.
+    public var isInLibrary: Bool { state == .imported || state == .unchanged }
+}
+
 /// What applying a plan did.
 public struct LampWritingImportResult: Equatable, Sendable {
     public let imported: [LampWritingImportItem]
@@ -230,6 +313,8 @@ public struct LampWritingImportResult: Equatable, Sendable {
     public let problems: [String]
     /// What to keep to undo this import.
     public let undo: LampWritingImportUndo
+    /// Every row of the plan, in its order, with what became of it.
+    public let outcomes: [LampWritingImportOutcome]
 }
 
 public enum LampWritingImport {

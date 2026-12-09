@@ -372,6 +372,8 @@ public extension LampWritingImport {
         existing: [String: LampPresentationDeck]
     ) -> (item: LampWritingImportItem, deck: LampPresentationDeck?, assets: [String: URL], fingerprints: [String: String]) {
         var errors: [String] = []
+        var warnings: [String] = []
+        var summary: LampWritingImportDeckSummary?
         var title = (file.path as NSString).lastPathComponent
         var action = LampWritingImportItem.Action.rejected
         var planned: LampPresentationDeck?
@@ -379,6 +381,8 @@ public extension LampWritingImport {
         var assetFingerprints: [String: String] = [:]
         if !store.supportsDecks {
             errors.append("Decks are imported on the Mac.")
+            // Its slides still counted, for the row, from the file as given.
+            summary = (try? LampPresentationDeckStore.decodeUnvalidated(file.data)).map(deckSummary)
         } else if writingAction == .rejected {
             errors.append("Its writing cannot be imported, so neither can its deck.")
         } else {
@@ -427,7 +431,15 @@ public extension LampWritingImport {
                         deck.slides[slide].design?.still = name
                     }
                 }
-                errors += LampPresentationDeckValidator.errors(in: deck).map { "\($0.path): \($0.message)" }
+                // The validator's warnings as well as its errors: a deck
+                // that imports can still lose what the source showed.
+                for issue in LampPresentationDeckValidator.validate(deck) {
+                    let line = "\(issue.path): \(issue.message)"
+                    if issue.severity == .error { errors.append(line) } else { warnings.append(line) }
+                }
+                let counted = deckSummary(deck)
+                summary = counted
+                if let note = pictureOnlyWarning(counted) { warnings.append(note) }
                 if !missing.isEmpty {
                     errors.append("The deck's pictures are not beside it: \(missing.joined(separator: ", ")).")
                 }
@@ -446,7 +458,7 @@ public extension LampWritingImport {
             }
         }
         return (LampWritingImportItem(
-            id: candidate.key + "#deck",
+            id: candidate.key + deckRowSuffix,
             kind: .deck,
             path: file.path,
             writingID: candidate.writingID,
@@ -455,10 +467,56 @@ public extension LampWritingImport {
             action: action,
             changes: action == .conflict ? ["deck"] : [],
             errors: errors,
-            warnings: [],
+            warnings: warnings,
             normalized: [],
-            libraryModified: nil
+            libraryModified: nil,
+            deck: summary
         ), planned, planned == nil ? [:] : assets, assetFingerprints)
+    }
+
+    /// A deck's slides counted: how many, how many hidden, the files they
+    /// name, and which show a picture and no words.
+    static func deckSummary(_ deck: LampPresentationDeck) -> LampWritingImportDeckSummary {
+        LampWritingImportDeckSummary(
+            id: deck.id,
+            slides: deck.slides.count,
+            hiddenSlides: deck.slides.filter(\.isHidden).count,
+            pictures: Set(deck.slides.flatMap(\.assetPaths)).count,
+            pictureOnlySlides: deck.slides.indices.filter { showsPictureOnly(deck.slides[$0]) }.map { $0 + 1 }
+        )
+    }
+
+    /// A slide with a picture on it, its design's still among them, and no
+    /// words of its own: no block with text but a picture's, and no chart.
+    /// Asked of an imported deck only. A photograph on a slide of its own is
+    /// a fine slide in Slide Studio; a deck made all of them is likely
+    /// pictures of slides, which is what an import should catch.
+    static func showsPictureOnly(_ slide: LampPresentationSlide) -> Bool {
+        guard !slide.assetPaths.isEmpty else { return false }
+        return !slide.blocks.contains { block in
+            block.kind == .chart
+                || (block.kind != .image && !block.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
+
+    /// The deck row's warning when slides show a picture and no words, said
+    /// more strongly when they are most of the deck.
+    static func pictureOnlyWarning(_ summary: LampWritingImportDeckSummary) -> String? {
+        let numbers = summary.pictureOnlySlides
+        guard !numbers.isEmpty else { return nil }
+        if numbers.count * 2 > summary.slides {
+            let which = numbers.count == summary.slides
+                ? "Every slide shows" : "\(numbers.count) of \(summary.slides) slides show"
+            return "\(which) a picture and no words, so this deck may be pictures of its slides, whose words cannot be edited, re-themed or read aloud in Lamp."
+        }
+        if numbers.count == 1 {
+            return "Slide \(numbers[0]) shows a picture and no words. If the picture holds the slide\u{2019}s words, they cannot be edited, re-themed or read aloud in Lamp."
+        }
+        let shown = numbers.prefix(8).map(String.init)
+        let list = numbers.count > shown.count
+            ? shown.joined(separator: ", ") + " and \(numbers.count - shown.count) more"
+            : shown.dropLast().joined(separator: ", ") + " and " + shown[shown.count - 1]
+        return "Slides \(list) show a picture and no words. If the pictures hold the slides\u{2019} words, those words cannot be edited, re-themed or read aloud in Lamp."
     }
 
     /// The SHA-256 of some bytes, as hex: what names a picture by what it
@@ -641,6 +699,8 @@ public extension LampWritingImport {
         var refused: [LampWritingImportItem] = []
         var failed: [LampWritingImportFailure] = []
         var problems: [String] = []
+        // What became of each chosen row, and why, said as it happens.
+        var decided: [String: (state: LampWritingImportOutcome.State, reason: String)] = [:]
         var saved: [String: LampDevotional] = [:]
         var undo = LampWritingImportUndo(id: UUID().uuidString, importedAt: Date(), writings: [], decks: [])
         let now = Date()
@@ -656,6 +716,7 @@ public extension LampWritingImport {
             // the same second.
             guard local == plan.locals[item.id] else {
                 refused.append(item)
+                decided[item.id] = (.refused, "Changed in Lamp after this import was planned, so Lamp\u{2019}s copy was kept. Import again to compare it with the file.")
                 continue
             }
             var added: [String] = []
@@ -720,10 +781,12 @@ public extension LampWritingImport {
                         try? await store.removeImportedMedia(writingID: writing.id, filename: filename)
                     }
                     refused.append(item)
+                    decided[item.id] = (.refused, "Changed in Lamp while it was being imported, so Lamp\u{2019}s copy was kept. Import again to compare it with the file.")
                     continue
                 }
                 saved[writing.id] = stored
                 imported.append(item)
+                decided[item.id] = (.imported, importedReason(item, restored: plan.restored.contains(item.id)))
                 undo.writings.append(.init(
                     id: writing.id,
                     title: writing.title,
@@ -736,6 +799,7 @@ public extension LampWritingImport {
                     try? await store.removeImportedMedia(writingID: planned.id, filename: filename)
                 }
                 failed.append(.init(item: item, reason: error.localizedDescription))
+                decided[item.id] = (.failed, error.localizedDescription)
             }
         }
 
@@ -783,6 +847,12 @@ public extension LampWritingImport {
                 // that failed before comes in again on its own.
                 guard arrived.contains(item.writingID) else {
                     refused.append(item)
+                    // Said as it was: its writing left unticked, or chosen
+                    // and not written, not a change made in Lamp.
+                    let writingRow = Self.writingItemID(of: item)
+                    decided[item.id] = (.refused, itemIDs.contains(writingRow)
+                        ? "Its writing was not imported (see its row), so neither was its deck. Import again once the writing can be."
+                        : "Its writing was left unticked and is not in Lamp, so the deck could not go in without it. Import again with the writing ticked.")
                     continue
                 }
                 var staged: [String: URL] = [:]
@@ -795,21 +865,75 @@ public extension LampWritingImport {
                         planned.deck, assets: staged, expecting: planned.local
                     ) else {
                         refused.append(item)
+                        decided[item.id] = (.refused, "The deck in Lamp changed after this import was planned, in Slide Studio or by sync, so Lamp\u{2019}s copy was kept. Import again to compare it with the file.")
                         continue
                     }
                     imported.append(item)
+                    decided[item.id] = (.imported, importedReason(item, restored: false))
                     undo.decks.append(.init(
                         id: planned.deck.id, title: planned.deck.title,
                         written: planned.deck, previous: planned.local
                     ))
                 } catch {
                     failed.append(.init(item: item, reason: error.localizedDescription))
+                    decided[item.id] = (.failed, error.localizedDescription)
                 }
             }
         }
+        let outcomes = plan.items.map { item -> LampWritingImportOutcome in
+            let (state, reason): (LampWritingImportOutcome.State, String) = if let done = decided[item.id] {
+                done
+            } else if item.action == .rejected {
+                (.rejected, item.errors.joined(separator: " "))
+            } else if item.action == .unchanged {
+                (.unchanged, item.kind == .deck
+                    ? "Lamp already has this deck as the file has it."
+                    : "Lamp already has it as the file has it.")
+            } else if itemIDs.contains(item.id) {
+                // Chosen, and nothing above wrote it or said why.
+                (.failed, "It was chosen, and Lamp could not import it.")
+            } else {
+                (.notChosen, "Left unticked in the review.")
+            }
+            let media = plan.media[item.id]?.count ?? 0
+            let counts: LampWritingImportOutcome.Counts? = if let deck = item.deck {
+                .init(slides: deck.slides, hiddenSlides: deck.hiddenSlides, pictures: deck.pictures)
+            } else if item.kind == .writing, media > 0 {
+                .init(media: media)
+            } else {
+                nil
+            }
+            return LampWritingImportOutcome(
+                item: item, writingItemID: item.kind == .deck ? Self.writingItemID(of: item) : item.id,
+                state: state, reason: reason, counts: counts
+            )
+        }
         return LampWritingImportResult(
-            imported: imported, refused: refused, failed: failed, problems: problems, undo: undo
+            imported: imported, refused: refused, failed: failed, problems: problems, undo: undo,
+            outcomes: outcomes
         )
+    }
+
+    /// The row of the writing a deck row was delivered beside.
+    private static func writingItemID(of deck: LampWritingImportItem) -> String {
+        deck.id.hasSuffix(deckRowSuffix) ? String(deck.id.dropLast(deckRowSuffix.count)) : deck.id
+    }
+
+    /// What a deck row adds to its writing's row id.
+    static let deckRowSuffix = "#deck"
+
+    /// What importing a row did, said for the person.
+    private static func importedReason(_ item: LampWritingImportItem, restored: Bool) -> String {
+        switch (item.kind, item.action) {
+        case (.writing, .create): restored ? "Brought back: it had been deleted from Lamp." : "New in Lamp."
+        case (.writing, .update): "Lamp\u{2019}s copy was updated from the file."
+        case (.writing, .conflict):
+            item.differsInDetailsOnly
+                ? "Took the file\u{2019}s details and kept Lamp\u{2019}s text."
+                : "Lamp\u{2019}s copy was replaced with the file\u{2019}s."
+        case (.deck, .conflict): "The deck in Lamp was replaced with the file\u{2019}s."
+        default: "New in Lamp."
+        }
     }
 
     /// Puts back what an import changed: a writing or deck it made goes, and
@@ -914,7 +1038,7 @@ extension LampWritingImportItem {
         LampWritingImportItem(
             id: id, kind: kind, path: path, writingID: writingID, idDerived: idDerived,
             title: title, action: .rejected, changes: [], errors: errors + [reason],
-            warnings: warnings, normalized: normalized, libraryModified: libraryModified
+            warnings: warnings, normalized: normalized, libraryModified: libraryModified, deck: deck
         )
     }
 }

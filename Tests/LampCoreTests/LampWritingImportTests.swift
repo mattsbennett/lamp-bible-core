@@ -963,6 +963,8 @@ struct LampWritingImportTests {
         let plan = try await LampWritingImport.plan(LampWritingImport.files(at: folder), in: store)
         #expect(plan.items.map(\.action) == [.create, .rejected])
         #expect(plan.items[1].errors == ["Decks are imported on the Mac."])
+        // Its slides counted still, for the phone's row.
+        #expect(plan.items[1].deck?.slides == 1)
         let result = try await LampWritingImport.apply(plan, selecting: Set(plan.items.map(\.id)), to: store)
         #expect(result.imported.map(\.kind) == [.writing])
         #expect(await store.present == [plan.items[0].writingID])
