@@ -13,6 +13,13 @@ import Glibc
 import Musl
 #endif
 
+// Limit: a process of the same user can swap a folder for a link while an
+// import reads, between the walk's look at a folder and its listing, or a
+// folder above the one chosen, which the reopening of that folder follows.
+// Such a process already has the user's files, so this is a question of
+// correctness, not of security, and each read still stays sound: one
+// O_NOFOLLOW open of a regular file, its digest held to the plan's.
+
 /// One file of a writing's workspace that an import's manifest names: a
 /// **document** the writer goes on editing, or a **source** kept for
 /// reference.
@@ -270,7 +277,7 @@ public struct LampWritingImportWorkspaceFiles: Equatable, Sendable {
             case (nil, let written?):
                 let relative = try checkedPath(written)
                 let name = lastPart(relative)
-                if let reason = nameReason(name) ?? (LampWritingWorkspaceLayout.toolFolders.contains(name) ? Reason.toolFolder : nil) {
+                if let reason = nameReason(name) ?? (isToolFolder(name) ? Reason.toolFolder : nil) {
                     skipped.append(.init(kind: .source, path: shown(relative), reason: reason))
                     continue
                 }
@@ -292,6 +299,14 @@ public struct LampWritingImportWorkspaceFiles: Equatable, Sendable {
         return LampWritingImportWorkspaceFiles(
             files: files, skipped: skipped, limits: limits, walkStopped: visited > entryLimit(for: limits)
         )
+    }
+
+    /// Whether a folder of this name is a tool's, compared as the disk
+    /// compares names, so `Node_Modules` named in a manifest is the
+    /// `node_modules` it opens on a volume that folds case.
+    static func isToolFolder(_ name: String) -> Bool {
+        let folded = name.decomposedStringWithCanonicalMapping.folding(options: .caseInsensitive, locale: nil)
+        return LampWritingWorkspaceLayout.toolFolders.contains { folded == $0.folding(options: .caseInsensitive, locale: nil) }
     }
 
     /// Why a file or folder of this name is passed over wherever it is, if
@@ -342,7 +357,7 @@ public struct LampWritingImportWorkspaceFiles: Equatable, Sendable {
             case .typeSymbolicLink:
                 skipped.append(.init(kind: .source, path: shown(childRelative), reason: Reason.link))
             case .typeDirectory:
-                if LampWritingWorkspaceLayout.toolFolders.contains(child) {
+                if isToolFolder(child) {
                     skipped.append(.init(kind: .source, path: shown(childRelative), reason: Reason.toolFolder))
                 } else {
                     walk(
@@ -418,7 +433,7 @@ public struct LampWritingImportWorkspaceFiles: Equatable, Sendable {
         let parts = pathParts(relative)
         for part in parts.dropLast() {
             if part.unicodeScalars.first == "." { return .skipped(Reason.hidden) }
-            if LampWritingWorkspaceLayout.toolFolders.contains(part) { return .skipped(Reason.toolFolder) }
+            if isToolFolder(part) { return .skipped(Reason.toolFolder) }
         }
         var current = root
         for (index, part) in parts.enumerated() {

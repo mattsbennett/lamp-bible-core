@@ -39,6 +39,13 @@ struct LampWritingImportWorkspaceRowTests {
             held[writingID, default: [:]][Self.key(kind, name)] = Held(name: name, data: Data(text.utf8))
         }
 
+        var removalsFail = false
+        func failRemovals() { removalsFail = true }
+
+        func letGoDocument(_ name: String, writingID: String) {
+            held[writingID]?[Self.key(.document, name)] = nil
+        }
+
         func letGo(_ name: String, writingID: String) {
             held[writingID]?[Self.key(.source, name)] = nil
             offloaded[writingID, default: []].insert(Self.key(.source, name))
@@ -77,6 +84,7 @@ struct LampWritingImportWorkspaceRowTests {
 
         func removeImportedWorkspaceFile(_ file: LampWritingImportUndo.WorkspaceFile) throws -> LampWritingImportWorkspaceRemoval {
             calls.append("remove \(file.name)")
+            if removalsFail { throw LampLibraryError.invalidPersonalContent("The disk is full.") }
             let key = Self.key(file.kind, file.name)
             if offloaded[file.writingID]?.contains(key) == true { return .notHere }
             guard let there = held[file.writingID]?[key] else { return .gone }
@@ -353,6 +361,97 @@ struct LampWritingImportWorkspaceRowTests {
         let outcome = try #require(result.outcomes.first { $0.item.kind == .workspace })
         #expect(outcome.workspace?.map(\.kind) == [.document, .source])
         #expect(outcome.workspace?.map(\.state) == [.added, .added])
+    }
+
+    @Test func oneSourceReachedThroughTwoDestinationsHasTwoOutcomes() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = try bundle(in: root)
+        try write("""
+            {"writings": [{"file": "noah.md",
+              "sources": [{"file": "noah/research/flood.txt"}, {"folder": "noah/research"}]}]}
+            """, to: "lamp-import.json", in: folder)
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        let workspace = Workspace()
+        let plan = try await LampWritingImport.plan(LampWritingImport.files(at: folder), in: library, workspace: workspace)
+        // Its first landing taken after the plan; the second still free.
+        await workspace.put("Mine.", kind: .source, name: "flood.txt", writingID: "days-of-noah")
+        let result = try await LampWritingImport.apply(plan, selecting: everything(plan), to: library, workspace: workspace)
+        let outcome = try #require(result.outcomes.first { $0.item.kind == .workspace })
+        #expect(outcome.workspace?.map(\.name) == ["flood.txt", "research/ararat.pdf", "research/flood.txt"])
+        #expect(outcome.workspace?.map(\.state) == [.nameTaken, .added, .added])
+    }
+
+    @Test func aFileAlreadyThereWhenPlannedIsAskedAgainAtImport() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = try bundle(in: root)
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        let workspace = Workspace()
+        await workspace.put("# Outline\n\n1. The ark", kind: .document, name: "outline.md", writingID: "days-of-noah")
+        let plan = try await LampWritingImport.plan(LampWritingImport.files(at: folder), in: library, workspace: workspace)
+        #expect(plan.items[1].workspace?.files.first?.plan == .alreadyThere)
+        // Gone before Import: added again, as a chosen row adds.
+        await workspace.letGoDocument("outline.md", writingID: "days-of-noah")
+        let result = try await LampWritingImport.apply(plan, selecting: everything(plan), to: library, workspace: workspace)
+        #expect(result.outcomes.first { $0.item.kind == .workspace }?.workspace?.first?.state == .added)
+
+        // A row that was all there, then lost a file before Import: not
+        // there, and said, with nothing written for it.
+        let again = try await LampWritingImport.plan(LampWritingImport.files(at: folder), in: library, workspace: workspace)
+        #expect(again.items.map(\.action) == [.unchanged, .unchanged])
+        await workspace.letGoDocument("outline.md", writingID: "days-of-noah")
+        let after = try await LampWritingImport.apply(again, selecting: [], to: library, workspace: workspace)
+        let row = try #require(after.outcomes.first { $0.item.kind == .workspace })
+        #expect(row.state == .refused)
+        #expect(row.workspace?.first?.state == .notAdded)
+        #expect(await workspace.data(.document, "outline.md", writingID: "days-of-noah") == nil)
+    }
+
+    @Test func aNameTakenSourceCountsTowardTheTotalAsRead() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = try bundle(in: root)
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        let workspace = Workspace()
+        await workspace.put("Held.", kind: .source, name: "research/flood.txt", writingID: "days-of-noah")
+        var limits = LampWritingImportWorkspaceLimits.standard
+        limits.totalSourceBytes = 40
+        let files = try LampWritingImport.files(at: folder, limits: limits)
+        #expect(files.first?.workspace?.overLimit == nil)
+        try write(String(repeating: "x", count: 30), to: "noah/research/flood.txt", in: folder)
+        let plan = try await LampWritingImport.plan(files, in: library, workspace: workspace)
+        #expect(plan.items[1].action == .rejected)
+    }
+
+    @Test func aDocumentThatCannotBeAddedKeepsNoNameFromOneThatCan() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = try bundle(in: root)
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("a"), withIntermediateDirectories: true)
+        try Data([0xFF, 0xFE, 0x00, 0xD8]).write(to: folder.appendingPathComponent("a/outline.md"))
+        try write("# Outline", to: "b/outline.md", in: folder)
+        try write("""
+            {"writings": [{"file": "noah.md", "documents": [{"file": "a/outline.md"}, {"file": "b/outline.md"}]}]}
+            """, to: "lamp-import.json", in: folder)
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        let plan = try await LampWritingImport.plan(LampWritingImport.files(at: folder), in: library, workspace: Workspace())
+        #expect(plan.items[1].workspace?.files.map(\.plan) == [.unreadable, .add])
+    }
+
+    @Test func aFailedTakingBackIsSaidApartFromAFileKept() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = try bundle(in: root)
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        let workspace = Workspace()
+        let plan = try await LampWritingImport.plan(LampWritingImport.files(at: folder), in: library, workspace: workspace)
+        let result = try await LampWritingImport.apply(plan, selecting: everything(plan), to: library, workspace: workspace)
+        await workspace.failRemovals()
+        let undone = try await LampWritingImport.undo(result.undo, in: library, workspace: workspace)
+        #expect(undone.failedFiles.count == 3)
+        #expect(undone.keptFiles.isEmpty)
+        #expect(undone.failedFiles.first?.hasPrefix("research/flood.txt could not be taken back") == true)
     }
 
     @Test func aDocumentThatIsNotTextCannotBeAdded() async throws {

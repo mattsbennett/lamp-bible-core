@@ -168,16 +168,20 @@ public struct LampWritingImportUndoResult: Equatable, Sendable {
     public let removedFiles: [String]
     /// Workspace files kept, each in a sentence saying why.
     public let keptFiles: [String]
+    /// Workspace files whose taking back failed part way, each in a
+    /// sentence: the record should be kept, so the undo can be asked again.
+    public let failedFiles: [String]
 
     public init(
         undone: [String], kept: [String], restored: [String: String],
-        removedFiles: [String] = [], keptFiles: [String] = []
+        removedFiles: [String] = [], keptFiles: [String] = [], failedFiles: [String] = []
     ) {
         self.undone = undone
         self.kept = kept
         self.restored = restored
         self.removedFiles = removedFiles
         self.keptFiles = keptFiles
+        self.failedFiles = failedFiles
     }
 }
 
@@ -444,6 +448,9 @@ public extension LampWritingImport {
 
         var rows: [File] = []
         var toAdd: [LampWritingImportWorkspaceFile] = []
+        // Those already there, read too: apply asks again of each, and
+        // reports what is true then, not what the plan saw.
+        var there: [LampWritingImportWorkspaceFile] = []
         if errors.isEmpty {
             // Two files of this import landing on one name: the second is
             // left out, as a name already held would be.
@@ -457,7 +464,7 @@ public extension LampWritingImport {
                     continue
                 }
                 let key = "\(file.kind.rawValue)\u{0}" + file.name.precomposedStringWithCanonicalMapping.lowercased()
-                guard landed.insert(key).inserted else {
+                guard !landed.contains(key) else {
                     rows.append(row(.nameTaken, "Another file of this import lands at the same name, \(file.name); only the first is added."))
                     continue
                 }
@@ -482,6 +489,9 @@ public extension LampWritingImport {
                     rows.append(row(.unreadable, error.localizedDescription))
                     continue
                 }
+                // Reserved only once read: a file that cannot be added keeps
+                // no name from another that can.
+                landed.insert(key)
                 guard comparingWithLibrary else {
                     rows.append(row(.add, nil))
                     toAdd.append(file)
@@ -493,13 +503,14 @@ public extension LampWritingImport {
                     toAdd.append(file)
                 case .sameBytes:
                     rows.append(row(.alreadyThere, "The writing\u{2019}s workspace has this file with the same bytes."))
+                    there.append(file)
                 case .taken(let reason):
                     rows.append(row(.nameTaken, reason))
                 }
             }
             // The total again, from the sizes as read: a file grown since
             // it was found, within its own limit, could carry it past.
-            let total = rows.filter { $0.kind == .source && [.add, .alreadyThere].contains($0.plan) }
+            let total = rows.filter { $0.kind == .source && [.add, .alreadyThere, .nameTaken].contains($0.plan) }
                 .reduce(Int64(0)) { $0 + ($1.bytes ?? 0) }
             if total > found.limits.totalSourceBytes {
                 errors.append("The sources named for this writing come to \(LampWritingImportWorkspaceFiles.size(total)), more than \(LampWritingImportWorkspaceFiles.size(found.limits.totalSourceBytes)) in all. Lamp adds none of them rather than choose; name fewer.")
@@ -545,7 +556,7 @@ public extension LampWritingImport {
             libraryModified: nil,
             workspace: LampWritingImportWorkspaceSummary(files: rows)
         )
-        return (item, action == .create ? toAdd : [])
+        return (item, action == .create ? toAdd + there : action == .unchanged ? there : [])
     }
 
     /// A deck delivered beside a writing, as its own row. Its pictures are
@@ -1090,8 +1101,9 @@ public extension LampWritingImport {
         // Each writing's documents and sources, by file. Kept out of the
         // older lists of paths (`imported`, `refused`, `failed`): those name
         // writings and decks, and a workspace row shares its writing's path.
-        // By kind and path: one file may be named both a document and a
-        // source, and each has an outcome of its own.
+        // By kind and destination: one file may be named both a document
+        // and a source, or reached as a source twice, and each landing has
+        // an outcome of its own.
         var fileOutcomes: [String: [String: LampWritingImportWorkspaceFileOutcome]] = [:]
         let workspaceItems = plan.items.filter { $0.kind == .workspace && itemIDs.contains($0.id) && $0.canImport }
         for item in workspaceItems {
@@ -1111,7 +1123,7 @@ public extension LampWritingImport {
             var added = (documents: 0, sources: 0)
             for file in files {
                 func outcome(_ state: LampWritingImportWorkspaceFileOutcome.State, _ reason: String?) {
-                    outcomes[workspaceOutcomeKey(file.kind, file.path)] = .init(
+                    outcomes[workspaceOutcomeKey(file.kind, file.name)] = .init(
                         kind: file.kind, path: file.path, name: file.name, bytes: file.bytes, state: state, reason: reason
                     )
                 }
@@ -1152,6 +1164,28 @@ public extension LampWritingImport {
                 decided[item.id] = (.unchanged, "Every document and source was already in the writing\u{2019}s workspace.")
             } else {
                 decided[item.id] = (.failed, "None of its documents and sources could be added; each file says why.")
+            }
+        }
+
+        // A row whose files were all there when planned, asked again, so
+        // what it reports is what is true now. Nothing is written for it.
+        for item in plan.items where item.kind == .workspace && item.action == .unchanged {
+            guard let files = plan.workspaceFiles[item.id], workspace.workspaceRefusal == nil else { continue }
+            var outcomes: [String: LampWritingImportWorkspaceFileOutcome] = [:]
+            for file in files {
+                let (state, reason): (LampWritingImportWorkspaceFileOutcome.State, String?)
+                switch (try? await workspace.workspaceState(of: file, writingID: item.writingID)) ?? .taken("It could not be looked at.") {
+                case .sameBytes: (state, reason) = (.alreadyThere, "The writing\u{2019}s workspace has this file with the same bytes.")
+                case .free: (state, reason) = (.notAdded, "Gone from the writing\u{2019}s workspace since this import was planned. Import again to add it.")
+                case .taken(let why): (state, reason) = (.nameTaken, why)
+                }
+                outcomes[workspaceOutcomeKey(file.kind, file.name)] = .init(
+                    kind: file.kind, path: file.path, name: file.name, bytes: file.bytes, state: state, reason: reason
+                )
+            }
+            fileOutcomes[item.id] = outcomes
+            if outcomes.values.contains(where: { $0.state != .alreadyThere }) {
+                decided[item.id] = (.refused, "Changed in the writing\u{2019}s workspace after this import was planned, when every file was there. Import again to compare.")
             }
         }
 
@@ -1205,8 +1239,8 @@ public extension LampWritingImport {
         return row.id
     }
 
-    private static func workspaceOutcomeKey(_ kind: LampWritingImportWorkspaceFile.Kind, _ path: String) -> String {
-        kind.rawValue + "\u{0}" + path
+    private static func workspaceOutcomeKey(_ kind: LampWritingImportWorkspaceFile.Kind, _ name: String) -> String {
+        kind.rawValue + "\u{0}" + name
     }
 
     /// A workspace row's files as they ended: as applied where they were
@@ -1217,7 +1251,10 @@ public extension LampWritingImport {
         applied: [String: LampWritingImportWorkspaceFileOutcome]?
     ) -> [LampWritingImportWorkspaceFileOutcome] {
         summary.files.map { file in
-            if let done = applied?[workspaceOutcomeKey(file.kind, file.path)], file.name != nil { return done }
+            // Only a file that was sent to the workspace: a second file of
+            // this import landing on the same name was not.
+            if [.add, .alreadyThere].contains(file.plan), let name = file.name,
+               let done = applied?[workspaceOutcomeKey(file.kind, name)] { return done }
             let state: LampWritingImportWorkspaceFileOutcome.State = switch file.plan {
             case .add: .notAdded
             case .alreadyThere: .alreadyThere
@@ -1279,6 +1316,7 @@ public extension LampWritingImport {
     ) async throws -> LampWritingImportUndoResult {
         var removedFiles: [String] = []
         var keptFiles: [String] = []
+        var failedFiles: [String] = []
         for file in (record.workspaceFiles ?? []).reversed() {
             do {
                 switch try await workspace.removeImportedWorkspaceFile(file) {
@@ -1288,7 +1326,7 @@ public extension LampWritingImport {
                 case .notHere: keptFiles.append("\(file.name) was let go to the server since the import, so it was left there.")
                 }
             } catch {
-                keptFiles.append("\(file.name) was left as it is: \(error.localizedDescription)")
+                failedFiles.append("\(file.name) could not be taken back: \(error.localizedDescription)")
             }
         }
 
@@ -1372,7 +1410,8 @@ public extension LampWritingImport {
             }
         }
         return LampWritingImportUndoResult(
-            undone: undone, kept: kept, restored: restored, removedFiles: removedFiles, keptFiles: keptFiles
+            undone: undone, kept: kept, restored: restored, removedFiles: removedFiles, keptFiles: keptFiles,
+            failedFiles: failedFiles
         )
     }
 }

@@ -179,12 +179,13 @@ struct LampWritingImportWorkspaceTests {
         try manifest("""
             {"writings": [{"file": "talks/noah.md",
               "documents": [{"file": ".obsidian/notes.md"}],
-              "sources": [{"file": "node_modules/pkg/index.js"}, {"folder": "node_modules/pkg"}]}]}
+              "sources": [{"file": "node_modules/pkg/index.js"}, {"folder": "node_modules/pkg"},
+                          {"file": "Node_Modules/pkg/index.js"}]}]}
             """, in: root)
         let workspace = try #require(try LampWritingImport.files(at: root).first?.workspace)
         #expect(workspace.files.isEmpty)
         let reason = LampWritingImportWorkspaceFiles.Reason.self
-        #expect(workspace.skipped.map(\.reason) == [reason.hidden, reason.toolFolder, reason.toolFolder])
+        #expect(workspace.skipped.map(\.reason) == [reason.hidden, reason.toolFolder, reason.toolFolder, reason.toolFolder])
     }
 
     @Test func aWalkOfEmptyFoldersPastTheLimitIsStillSaid() throws {

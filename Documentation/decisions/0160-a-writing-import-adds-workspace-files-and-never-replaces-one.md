@@ -26,3 +26,18 @@ does not come in by importing again; the writer renames or removes theirs.
   a default for the phone is the shape that once refused every deck.
 - **A row per file**: a folder of 500 sources would be 500 rows to tick, and
   a writing whose text is unchanged takes its new files through one row.
+
+## Consequences
+
+- A process of the same user can swap a folder for a link while an import
+  reads or an undo takes back: the folder above the one chosen, a folder
+  between the walk's look and its listing, or the shared objects folder
+  under the path-based pruner. As in 0012, such a process already has the
+  user's files and running code, so this is correctness, not security; each
+  read stays one O_NOFOLLOW open of a regular file, held to the plan's
+  digest.
+- A source that grows before an agent's request is staged can be staged in
+  a row past its total; Lamp's plan refuses the row again, and the copy at
+  Import stops one byte past a file's limit.
+- Undo compares data only: Finder tags or a resource fork added to a file
+  since are lost when it is taken back.
