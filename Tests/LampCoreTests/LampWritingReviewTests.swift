@@ -594,10 +594,18 @@ struct LampWritingReviewTests {
         let words = (0..<6_000).map { "word\($0 % 997)" }
         let old = words.joined(separator: " ")
         let new = words.reversed().joined(separator: " ")
-        let start = Date()
+        // The thread's own processor time, not the clock: under a full
+        // suite's load the clock also counts every other test's work.
+        let start = threadProcessorSeconds()
         let review = empty.markingAssistantChange(from: old, to: new)
         #expect(!review.isEmpty)
-        #expect(Date().timeIntervalSince(start) < 5)
+        #expect(threadProcessorSeconds() - start < 5)
+    }
+
+    private func threadProcessorSeconds() -> Double {
+        var time = timespec()
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
+        return Double(time.tv_sec) + Double(time.tv_nsec) / 1_000_000_000
     }
 }
 
