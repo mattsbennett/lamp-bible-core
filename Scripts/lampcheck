@@ -19,7 +19,12 @@ It picks suites from the code's own structure, so there is no list to keep:
   of those: one step out, in its own repo and, for a core file, in the Mac
   too. One step, because tests often reach a helper through the type that
   calls it; a declaration rather than its whole file, so a large file that
-  uses the change once does not bring in everything it declares;
+  uses the change once does not bring in everything it declares. An
+  extension of a hub, a type of ours that many test files name
+  (LampLibrary), is named by the members it adds whose text changed, each
+  in a test file that names the hub too, and one step out by the members
+  that use the change: a file extending LampLibrary does not run every test
+  that names LampLibrary, and what it runs is never more than that;
 - a test file named for a changed source file (`FooSupport.swift`,
   `Foo+Bar.swift` -> `FooTests.swift`, `FooSomethingTests.swift`) runs too;
 - any changed file runs the tests whose string literals name its path, its
@@ -92,8 +97,16 @@ MEMBER_DECL = re.compile(
     re.M,
 )
 TEST_MARK = re.compile(r"@Test\b|@Suite\b|\bfunc test[A-Z_]\w*\s*\(")
+# An initializer an extension adds, which a caller reaches by the type's name.
+MEMBER_INIT = re.compile(r"^    " + ATTRIBUTES + MODIFIERS + r"init[?!]?\s*[(<]", re.M)
+# A type of ours named by this many test files, and at least this share of
+# them, is a hub (`Index.hubs`).
+HUB_LEAST, HUB_SHARE = 20, 0.05
 # The scripts that run the suites, which name suites without testing them.
 RUNNERS = {(CORE, "Scripts/lampcheck"), (CORE, "Scripts/lampsuite")}
+# What a reference looks like: a name, or a member of a hub and the hub,
+# both of which a file must name.
+Name = str | tuple[str, str]
 # Names too common to say anything about who uses a file.
 COMMON = {"init", "body", "id", "value", "name", "text", "url", "data", "count"}
 
@@ -111,6 +124,11 @@ class SwiftFile:
     free_tests: bool = False  # a top-level `@Test func`, which no suite filter names
     # Each top-level declaration: what it declares, and the names its body uses.
     parts: list[tuple[frozenset[str], set[str]]] = field(default_factory=list)
+    # For each extension, by its part's index: each member it adds, the
+    # names that member's own body uses and its text; and the text before
+    # its first member, its header among it.
+    members: dict[int, list[tuple[str, set[str], str]]] = field(default_factory=dict)
+    heads: dict[int, str] = field(default_factory=dict)
 
 
 def git(repo_dir: str, *args: str, check: bool = True) -> str:
@@ -152,14 +170,31 @@ def parse(repo: str, path: str, text: str) -> SwiftFile:
     declared: set[str] = set()
     suites: list[str] = []
     parts = []
+    members: dict[int, list[tuple[str, set[str], str]]] = {}
+    heads: dict[int, str] = {}
     for keyword, name, body in blocks(text):
         if keyword == "extension":
             # Who extends a type is reached through the type, unless the type
-            # is not ours (String, View): then through what the extension adds.
-            items = {"ext:" + name} | {"member:" + m for m in MEMBER_DECL.findall(body)}
+            # is not ours (String, View) or is a hub (`Index.hubs`): then
+            # through what the extension adds, and the protocols it conforms
+            # to; through the type too where it adds an initializer.
+            header = body.split("{", 1)[0]
+            conforms = header.split(":", 1)[1].split(" where ")[0] if ":" in header else ""
+            items = (
+                {"ext:" + name}
+                | {"member:" + m for m in MEMBER_DECL.findall(body)}
+                | {"conforms:" + p for p in re.findall(r"[A-Za-z_]\w*", conforms)}
+                | ({"init:" + name} if MEMBER_INIT.search(body) else set())
+            )
         else:
             items = {name}
         declared |= items
+        if keyword == "extension":
+            found = list(MEMBER_DECL.finditer(body))
+            chunks = [(m.group(1), body[m.start():found[i + 1].start() if i + 1 < len(found) else len(body)])
+                      for i, m in enumerate(found)]
+            members[len(parts)] = [(member, lex(chunk)[0], chunk) for member, chunk in chunks]
+            heads[len(parts)] = body[:found[0].start()] if found else body
         parts.append((frozenset(items), lex(body)[0]))
         if is_test and keyword in ("struct", "class", "enum", "actor", "extension") and TEST_MARK.search(body):
             if name not in suites:
@@ -168,7 +203,7 @@ def parse(repo: str, path: str, text: str) -> SwiftFile:
     # A top-level function carrying @Test among its attributes.
     free = is_test and any(k == "func" and "@Test" in b[:b.find("func")] for k, _, b in blocks(text))
     return SwiftFile(repo, path, tokens, declared, suites, literals, is_test,
-                     folders[1] if len(folders) > 2 else "", free, parts)
+                     folders[1] if len(folders) > 2 else "", free, parts, members, heads)
 
 
 class Index:
@@ -189,50 +224,127 @@ class Index:
                             self.files[(repo, path)] = parse(repo, path, handle.read())
         self.owned_types = {
             name for f in self.files.values() for name in f.declared
-            if not name.startswith(("ext:", "member:"))
+            if ":" not in name
+        }
+        # A hub is a type of ours that many test files name, LampLibrary or
+        # LampPresentationSlide: reached through the type, a file extending
+        # one ran about a quarter of core's suites. One step out from what
+        # such an extension adds still reaches the code that calls it.
+        tests = [f for f in self.files.values() if f.is_test]
+        extended = {i[4:] for f in self.files.values() for i in f.declared if i.startswith("ext:")}
+        self.hubs = {
+            name for name in extended & self.owned_types
+            if sum(1 for t in tests if name in t.tokens) >= max(HUB_LEAST, HUB_SHARE * len(tests))
         }
 
-    def names_of(self, items: frozenset[str] | set[str]) -> set[str]:
+    def names_of(self, items: frozenset[str] | set[str]) -> set[Name]:
         """The identifiers that mean a reference to one declaration: its name,
-        an extended type if it is ours, or what an extension of a type that
-        is not ours (String, View) adds to it."""
+        an extended type if it is ours and no hub, or what an extension of a
+        type that is not ours (String, View) adds to it. An extension of a
+        hub is what it adds, the protocols of ours it conforms to, and the
+        hub where it adds an initializer or nothing that can be named."""
         out = set()
         for item in items:
             if item.startswith("ext:"):
                 name = item[4:]
-                if name in self.owned_types:
+                members = {i[7:] for i in items if i.startswith("member:")}
+                if name not in self.owned_types:
+                    out |= members
+                elif name not in self.hubs:
                     out.add(name)
                 else:
-                    out.update(i[7:] for i in items if i.startswith("member:"))
-            elif not item.startswith("member:"):
+                    # Each with the hub: a file that uses one of them and
+                    # never names the hub is reached one step out, through
+                    # the code that calls it. So what is reached is never
+                    # more than the hub's own name reached.
+                    added = members | {i[9:] for i in items if i.startswith("conforms:") and i[9:] in self.owned_types}
+                    out |= {(n, name) for n in added if n not in COMMON and len(n) > 2}
+                    if "init:" + name in items or not members:
+                        out.add(name)
+            elif ":" not in item:
                 out.add(item)
-        return {n for n in out if n not in COMMON and len(n) > 2}
+        return {n for n in out if isinstance(n, tuple) or (n not in COMMON and len(n) > 2)}
 
-    def names(self, f: SwiftFile, old: SwiftFile | None = None) -> set[str]:
-        """The identifiers that mean a reference to `f` (or to what it used to declare)."""
+    def hub_of(self, items: frozenset[str] | set[str]) -> str | None:
+        return next((i[4:] for i in items if i.startswith("ext:") and i[4:] in self.hubs), None)
+
+    def names(self, f: SwiftFile, old: SwiftFile | None = None) -> set[Name]:
+        """The identifiers that mean a reference to `f` (or to what it used to
+        declare). Of an extension of a hub, only what changed since `old`:
+        the members whose text did, and the hub's conformances where its
+        header did."""
+        if old is f:
+            old = None  # a deleted file: everything it declared
         out = set()
-        for items, _ in f.parts + (old.parts if old else []):
+        sides = [(f, True)] + ([(old, False)] if old else [])
+        texts: dict[tuple[str, bool], tuple[dict[str, str], str, set[str]]] = {}
+        for side, new in sides:
+            for index, (items, _) in enumerate(side.parts):
+                hub = self.hub_of(items)
+                if hub is None:
+                    out |= self.names_of(items)
+                    continue
+                chunks, head, rest = texts.setdefault((hub, new), ({}, "", set()))
+                for member, _, chunk in side.members.get(index, []):
+                    chunks[member] = chunks.get(member, "") + chunk
+                texts[(hub, new)] = (chunks, head + side.heads.get(index, ""), rest | (items - {i for i in items if i.startswith("member:")}))
+        for hub in {h for h, _ in texts}:
+            now, then = texts.get((hub, True), ({}, "", set())), texts.get((hub, False), ({}, "", set()))
+            if old is None:
+                moved = set(now[0])
+                head_moved = True
+            else:
+                moved = {m for m in set(now[0]) | set(then[0]) if now[0].get(m) != then[0].get(m)}
+                head_moved = now[1] != then[1]
+            if not moved and not head_moved:
+                continue
+            items = {"ext:" + hub} | {"member:" + m for m in moved}
+            if head_moved:
+                items |= {i for i in now[2] | then[2] if i.startswith("conforms:")}
+            edited = [now[0].get(m, "") + then[0].get(m, "") for m in moved] + ([now[1], then[1]] if head_moved else [])
+            if any(MEMBER_INIT.search(text) for text in edited) or (head_moved and not moved):
+                items.add("init:" + hub)  # reached by the hub's own name
             out |= self.names_of(items)
         return out
 
-    def users_of_declarations(self, names: set[str], repos: tuple[str, ...]) -> set[str]:
+    def users_of_declarations(self, names: set[Name], repos: tuple[str, ...]) -> set[Name]:
         """The names of the declarations whose bodies use `names`: one step
         out. Test files count, since a suite often reaches the change through
         a fixture helper. A declaration, not its whole file, so a large file
         that mentions a name once does not bring in everything it declares."""
         out = set()
         for (repo, _), f in self.files.items():
-            if repo in repos and f.tokens & names:
-                for items, used in f.parts:
-                    if used & names:
+            if repo in repos and hits(f.tokens, names):
+                for index, (items, used) in enumerate(f.parts):
+                    if not hits(used, names):
+                        continue
+                    if self.hub_of(items) is None:
                         out |= self.names_of(items)
+                        continue
+                    # In an extension of a hub, the members that use them,
+                    # not all it adds.
+                    users = {m for m, tokens, _ in f.members.get(index, []) if hits(tokens, names)}
+                    out |= self.names_of({i for i in items if not i.startswith("member:")} | {"member:" + m for m in users})
         return out
 
-    def users(self, names: set[str], repos: tuple[str, ...], tests: bool) -> list[SwiftFile]:
+    def users(self, names: set[Name], repos: tuple[str, ...], tests: bool) -> list[SwiftFile]:
         return [
             f for (repo, _), f in self.files.items()
-            if repo in repos and f.is_test == tests and f.tokens & names
+            if repo in repos and f.is_test == tests and hits(f.tokens, names)
         ]
+
+
+def hits(tokens: set[str], names: set[Name]) -> list[str]:
+    """The names in `tokens`, sorted: a name, or a pair of a member and the
+    hub it extends, which `tokens` must hold both of."""
+    found = []
+    for name in names:
+        if isinstance(name, tuple):
+            if all(part in tokens for part in name):
+                found.append(f"{name[0]} with {name[1]}")
+        elif name in tokens:
+            found.append(name)
+    return sorted(found)
 
 
 # Paths are read NUL-delimited: otherwise git quotes a name holding a
@@ -432,7 +544,7 @@ def select(root: str, changes: dict[str, list[str]], index: Index,
             frontier, known = names, set(names)
             for step in range(depth + 1):
                 for t in index.users(frontier, reach_repos, tests=True):
-                    hit = sorted(t.tokens & frontier)[0]
+                    hit = hits(t.tokens, frontier)[0]
                     reached.append((t, hit if step == 0 else f"{hit}, which uses it"))
                 if step == depth or not frontier:
                     break
@@ -447,7 +559,7 @@ def select(root: str, changes: dict[str, list[str]], index: Index,
             if repo == CORE and top == "Sources":
                 mac_users = [s for s in index.users(names, (MAC,), tests=False)] if names else []
                 if mac_users:
-                    picks[MAC].build.append(f"{label}: the Mac names {sorted(mac_users[0].tokens & names)[0]} ({mac_users[0].path})")
+                    picks[MAC].build.append(f"{label}: the Mac names {hits(mac_users[0].tokens, names)[0]} ({mac_users[0].path})")
             new_by_repo: dict[str, list[str]] = {}
             for t, why in reached:
                 if picks[t.repo].add_file(t):
