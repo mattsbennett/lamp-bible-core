@@ -791,6 +791,14 @@ enum LampPresentationAssetImageCache {
     /// at one revision of its file. Asked apart, a file replaced between
     /// the two would pair one picture's pixels with another's shape, as a
     /// drift's survey did, asking the shape a cell at a time.
+    ///
+    /// One revision, but where neither is kept yet, two reads of the file:
+    /// one replaced between the sampler's read and the size's, a moment
+    /// apart, still pairs them, each kept under the old revision as the
+    /// cache keeps any file replaced as it is read, until the next look
+    /// reads it again (Codex, round 3). Taking both from one read would
+    /// mean the sampler giving the size AppKit draws at, which it does not
+    /// read.
     static func backdrop(
         at source: LampPresentationBackdropSource,
         aspectRatio: LampPresentationAspectRatio,

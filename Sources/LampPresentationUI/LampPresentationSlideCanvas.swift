@@ -318,6 +318,16 @@ public struct LampPresentationSlideCanvas: View {
     /// canvases on screen are drawn again. A picture already taken is not,
     /// so drawn from what was kept it would show a replaced file as it was,
     /// for good.
+    ///
+    /// Each look inside reads the file's revision afresh, so a file
+    /// replaced while `draw` runs can be the old one at one look and the
+    /// new at the next: an old bitmap cropped to the new one's size, or
+    /// words judged over the new picture and drawn over the old. The next
+    /// draw reads it whole again. Holding each file's first revision for
+    /// the draw would close that, and is left undone: it takes a sync
+    /// replacing a picture in the moment a page is drawn, and costs that
+    /// page until it is drawn again (Codex, round 3). The survey alone
+    /// takes its picture's shape with its pixels.
     public static func drawingFilesAsTheyAreNow<Drawn>(_ draw: () throws -> Drawn) rethrows -> Drawn {
         try LampPresentationAssetImageCache.$readsFresh.withValue(true, operation: draw)
     }

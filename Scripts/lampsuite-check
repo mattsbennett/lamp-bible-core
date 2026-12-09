@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import gc
 import importlib.machinery
 import io
 import importlib.util
@@ -47,6 +48,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 
 STAND_IN = r'''#!PYTHON
 """A stand-in for swift, for Scripts/lampsuite-check."""
@@ -272,11 +274,90 @@ def a_session_is_stopped_before_its_leader_is_collected(runner: str, bin_dir: st
     return f"{collected} collected (or never ended) before their sessions were stopped" if collected else None
 
 
+def a_leader_left_uncollected_stays_so(runner: str) -> str | None:
+    """A process lampsuite started stays uncollected after the code that
+    started it lets go of its handle, while others are started: Python
+    collects a child whose last handle was dropped as it starts the next,
+    and the run's last stop would then signal a number no longer its own."""
+    module = load(runner)
+    processes = module.Processes()
+    try:
+        pid = processes.start([sys.executable, "-c", "pass"]).pid
+        for _ in range(400):
+            if module.ended({pid}):
+                break
+            time.sleep(0.05)
+        else:
+            return "it never ended"
+        gc.collect()
+        subprocess.run(["true"])  # where Python collects what it was left
+        state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], stdout=subprocess.PIPE,
+                               universal_newlines=True).stdout.strip()
+        return None if state.startswith("Z") else "collected once its handle was let go"
+    finally:
+        processes.close()
+
+
+def a_build_whose_listing_fails_ends_the_run(runner: str, bin_dir: str, root: str) -> str | None:
+    """A build watched through a process listing that always fails: the
+    run ends, failed, rather than wait for good with the lock held. Its
+    waits are counted, not slept, and a run still waiting after many more
+    than it needs is stopped and fails the check."""
+    module = load(runner)
+
+    def unlisted():
+        raise OSError("ps could not list the processes")
+
+    waits = []
+
+    def wait(seconds: float) -> None:
+        waits.append(seconds)
+        if len(waits) > 100_000:
+            raise RuntimeError("still waiting")
+
+    module.processes = unlisted
+    module.time = types.SimpleNamespace(sleep=wait, monotonic=time.monotonic)
+    plan = [module.Shard("rest")]
+    commands = [(plan[0], [sys.executable, "-c", "print('Test run with 1 test passed after 0.001 seconds.')"])]
+    args = argparse.Namespace(logs=os.path.join(root, "logs-unlisted"), skip_build=False, jobs=None, stall=5)
+    before = dict(os.environ)
+    os.environ.update(PATH=bin_dir + os.pathsep + before.get("PATH", ""), LAMPSUITE_CHECK_MODE="unlisted")
+    processes = module.Processes()
+    handles: list = []
+    try:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            code = module.run(args, "lamp-bible-core", plan, commands, processes, handles)
+    except RuntimeError as error:
+        return f"{error} after {len(waits)} waits"
+    finally:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            processes.close()
+        os.environ.clear()
+        os.environ.update(before)
+    return None if code != 0 else "the run passed with nothing watched"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--runner", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "lampsuite"))
     args = parser.parse_args()
     runner = os.path.abspath(args.runner)
+
+    # A cancel ends the check through its cleanup, which stops the runner
+    # and every stand-in it recorded: a private hopper, which only the
+    # check knows the group of, would otherwise fork on for good (Codex,
+    # round 3). The first cancel is taken; any after it is let go.
+    stopping: list[int] = []
+
+    def cancelled(number, _frame) -> None:
+        if stopping:
+            return
+        stopping.append(number)
+        sys.exit(128 + number)
+
+    for caught in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(caught, cancelled)
+    active: list[subprocess.Popen] = []  # the runner of the case running
 
     root = tempfile.mkdtemp(prefix="lampsuite-check-")
     bin_dir = os.path.join(root, "bin")
@@ -310,6 +391,7 @@ def main() -> int:
         with open(printed, "w") as handle:
             run = subprocess.Popen(command, cwd=package, env=env, stdin=subprocess.DEVNULL,
                                    stdout=handle, stderr=subprocess.STDOUT)
+            active.append(run)
         # Three numbers a run, the last said once all its processes are up:
         # the private hopper's group, the session started apart, and its own.
         expected = 3 * (1 if build else shards)
@@ -350,9 +432,11 @@ def main() -> int:
             failures.append(name)
             for line in output.splitlines()[-15:]:
                 print(f"     | {line}")
+        active.remove(run)
         clear(record)
-        if not alive(record):
-            # Done with: its numbers may be given to others now.
+        if os.path.exists(record) and not alive(record):
+            # Done with: its numbers may be given to others now. None was
+            # made where the runner ended before a stand-in started.
             os.remove(record)
 
     def signalled(number):
@@ -389,22 +473,26 @@ def main() -> int:
         return None if "left" in out and "running when it ended; stopped" in out else "did not say what it stopped"
 
     try:
-        wrong = a_group_is_found_in_the_listing(runner)
-    except Exception as error:  # a runner without the tree it reads
-        wrong = f"could not be read: {error!r}"
-    print(f"{'ok  ' if not wrong else 'FAIL'} a group already found is matched in the listing", flush=True)
-    if wrong:
-        print(f"     {wrong}")
-        failures.append("a group already found")
-    try:
-        wrong = a_session_is_stopped_before_its_leader_is_collected(runner, bin_dir, root)
-    except Exception as error:  # a runner without the run it reads
-        wrong = f"could not be run: {error!r}"
-    print(f"{'ok  ' if not wrong else 'FAIL'} a leader is collected only once its session is stopped", flush=True)
-    if wrong:
-        print(f"     {wrong}")
-        failures.append("a leader collected")
-    try:
+        # Shown in lampsuite's own process, on races the stand-ins hit too
+        # rarely, or not at all, to show.
+        for label, check in (
+            ("a group already found is matched in the listing",
+             lambda: a_group_is_found_in_the_listing(runner)),
+            ("a leader is collected only once its session is stopped",
+             lambda: a_session_is_stopped_before_its_leader_is_collected(runner, bin_dir, root)),
+            ("a leader left uncollected stays so as others start",
+             lambda: a_leader_left_uncollected_stays_so(runner)),
+            ("a build whose listing keeps failing ends the run",
+             lambda: a_build_whose_listing_fails_ends_the_run(runner, bin_dir, root)),
+        ):
+            try:
+                wrong = check()
+            except Exception as error:  # a runner without what it reads
+                wrong = f"could not be run: {error!r}"
+            print(f"{'ok  ' if not wrong else 'FAIL'} {label}", flush=True)
+            if wrong:
+                print(f"     {wrong}")
+                failures.append(label)
         case("an error once shards have started", "hold", take_log, failed)
         case("SIGTERM during the tests", "hold", signalled(signal.SIGTERM), exits(128 + signal.SIGTERM))
         case("SIGHUP during the tests", "hold", signalled(signal.SIGHUP), exits(128 + signal.SIGHUP))
@@ -415,6 +503,14 @@ def main() -> int:
         case("a stall", "hold", lambda run, logs: None, stalled, stall="0.1")
         case("a pass that leaves processes running", "pass", lambda run, logs: None, passed)
     finally:
+        stopping.append(0)
+        for run in active:  # a cancel came while it ran: it stops its own on SIGTERM
+            if run.poll() is None:
+                run.terminate()
+                try:
+                    run.wait(timeout=60)
+                except subprocess.TimeoutExpired:
+                    run.kill()
         for number in range(1, len(cases) + 1):
             if os.path.exists(os.path.join(root, f"sessions-{number}")):
                 clear(os.path.join(root, f"sessions-{number}"))
