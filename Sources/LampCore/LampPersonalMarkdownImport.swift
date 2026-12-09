@@ -55,7 +55,9 @@ public extension LampLibrary {
             // twice finds its writings again rather than adding copies, and a
             // writing changed in Lamp since is left alone.
             let plan = try await planWritingImport(LampWritingImport.files(at: sourceURL))
-            if let rejected = plan.items.first(where: { $0.action == .rejected }) {
+            // A writing's documents and sources are the Mac's to place,
+            // through its review: their row is left, as it is unticked.
+            if let rejected = plan.items.first(where: { $0.action == .rejected && $0.kind != .workspace }) {
                 throw LampLibraryError.invalidPersonalContent(
                     rejected.errors.joined(separator: " ")
                 )

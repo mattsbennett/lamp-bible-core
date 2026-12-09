@@ -38,11 +38,13 @@ public actor LampAgentLibrary {
 
     /// A writing import's dry run. Compared with the person's writing only
     /// when personal content is open to agents; otherwise the files are
-    /// checked alone, and the report says so.
-    public func planWritingImport(_ files: [LampWritingImportFile]) async throws -> LampWritingImportPlan {
+    /// checked alone, and the report says so; a writing's workspace too.
+    public func planWritingImport(
+        _ files: [LampWritingImportFile], workspace: some LampWritingImportWorkspace
+    ) async throws -> LampWritingImportPlan {
         try requireEnabled()
-        return try await library.planWritingImport(
-            files, comparingWithLibrary: policy.includesPersonalContent
+        return try await LampWritingImport.plan(
+            files, in: library, workspace: workspace, comparingWithLibrary: policy.includesPersonalContent
         )
     }
 

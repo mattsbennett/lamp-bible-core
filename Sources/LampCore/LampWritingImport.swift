@@ -78,6 +78,10 @@ public struct LampWritingImportItem: Codable, Equatable, Identifiable, Sendable 
         case writing
         /// A deck delivered beside a writing, imported with it.
         case deck
+        /// The documents and sources a manifest names for a writing, added
+        /// to its workspace with it: one row for all of them, so a writing
+        /// whose text is unchanged can still take new files.
+        case workspace
     }
 
     public enum Action: String, Codable, Sendable {
@@ -115,6 +119,8 @@ public struct LampWritingImportItem: Codable, Equatable, Identifiable, Sendable 
     /// For a deck that could be read: its slides and the pictures they name,
     /// as the review shows them beside the row.
     public var deck: LampWritingImportDeckSummary? = nil
+    /// For a workspace row: each file, and what the import would do with it.
+    public var workspace: LampWritingImportWorkspaceSummary? = nil
 
     /// Creates and updates are offered ticked; a conflict waits to be chosen.
     public var importsByDefault: Bool { action == .create || action == .update }
@@ -161,6 +167,9 @@ public struct LampWritingImportPlan: Sendable {
     let media: [String: [LampWritingImportMedia]]
     /// Each deck row's deck, ready to save.
     let decks: [String: PlannedDeck]
+    /// Each workspace row's files to add, each with the digest the plan
+    /// read.
+    var workspaceFiles: [String: [LampWritingImportWorkspaceFile]] = [:]
 
     /// For each writing, the links the plan made to other writings: by the
     /// writing linked to, each link's place among all the links to it, and
@@ -191,15 +200,25 @@ public struct LampWritingImportPlan: Sendable {
     /// The review in a line, as both apps head their sheet: how many rows of
     /// each kind. A details-only conflict is counted apart from the others,
     /// since it holds no edit to the text.
+    ///
+    /// A writing's documents and sources are counted apart: their row is
+    /// not a writing, and counted with the rest a writing whose text is
+    /// unchanged would read as new.
     public var reviewSummary: String {
         let detailsOnly = items.filter(\.differsInDetailsOnly).count
+        func rows(_ action: LampWritingImportItem.Action) -> Int {
+            items.filter { $0.kind != .workspace && $0.action == action }.count
+        }
+        let workspaces = items.filter { $0.kind == .workspace }
         let parts: [(Int, String)] = [
-            (count(.create), "new"),
-            (count(.update), "updated"),
-            (count(.conflict) - detailsOnly, "changed in Lamp"),
+            (rows(.create), "new"),
+            (rows(.update), "updated"),
+            (rows(.conflict) - detailsOnly, "changed in Lamp"),
             (detailsOnly, "differing only in details"),
-            (count(.unchanged), "unchanged"),
-            (count(.rejected), "can\u{2019}t be imported"),
+            (rows(.unchanged), "unchanged"),
+            (rows(.rejected), "can\u{2019}t be imported"),
+            (workspaces.filter { $0.action == .create }.count, "with documents or sources to add"),
+            (workspaces.filter { $0.action == .rejected }.count, "with documents or sources that can\u{2019}t be added"),
         ]
         return parts.compactMap { count, label in
             count == 0 ? nil : "\(count) \(label)"
@@ -292,13 +311,19 @@ public struct LampWritingImportOutcome: Codable, Equatable, Sendable {
     /// What happened, in a sentence the person or an agent can be shown.
     public let reason: String
     public let counts: Counts?
+    /// A workspace row's files, each with what became of it.
+    public let workspace: [LampWritingImportWorkspaceFileOutcome]?
 
-    public init(item: LampWritingImportItem, writingItemID: String, state: State, reason: String, counts: Counts?) {
+    public init(
+        item: LampWritingImportItem, writingItemID: String, state: State, reason: String, counts: Counts?,
+        workspace: [LampWritingImportWorkspaceFileOutcome]? = nil
+    ) {
         self.item = item
         self.writingItemID = writingItemID
         self.state = state
         self.reason = reason
         self.counts = counts
+        self.workspace = workspace
     }
 
     /// Whether the library holds it as the file has it now.
@@ -594,6 +619,11 @@ public enum LampWritingImport {
         /// Links made to other writings: the writing linked to, each link's
         /// place among all the links to it, and the link as written.
         var links: [String: [Int: String]] = [:]
+        /// The documents and sources its manifest entry names.
+        var workspace: LampWritingImportWorkspaceFiles?
+        /// The file holds other writings too, so its workspace files belong
+        /// to none of them.
+        var workspaceInSeveral = false
     }
 
     struct FoundMedia: Equatable, Sendable {
@@ -611,11 +641,13 @@ public enum LampWritingImport {
     static func candidates(from file: LampWritingImportFile) -> [Candidate] {
         let filename = ((file.path as NSString).lastPathComponent as NSString).deletingPathExtension
         if let readError = file.readError {
-            return [Candidate(
+            var candidate = Candidate(
                 key: file.path, path: file.path, writing: nil,
                 writingID: derivedID(path: file.path), idDerived: true, title: filename,
                 errors: [readError]
-            )]
+            )
+            candidate.workspace = file.workspace
+            return [candidate]
         }
         let lines = LampPersonalMarkdownDocument.frontmatterLines(in: file.markdown)
         var metadata: [String: String] = [:]
@@ -644,7 +676,12 @@ public enum LampWritingImport {
         } else if file.markdown.hasPrefix("---\n") {
             warnings.append("The file starts with --- but its front matter is never closed, so it was read as prose.")
         } else if isLampMarkdownExport(body) {
-            return exportCandidates(from: file, body: body, filename: filename)
+            var found = exportCandidates(from: file, body: body, filename: filename)
+            if !found.isEmpty {
+                found[0].workspace = file.workspace
+                found[0].workspaceInSeveral = found.count > 1
+            }
+            return found
         }
 
         var candidate = Candidate(
@@ -652,6 +689,7 @@ public enum LampWritingImport {
             writingID: "", idDerived: false, title: ""
         )
         candidate.warnings = warnings
+        candidate.workspace = file.workspace
 
         // The title: the front matter's, else a heading the file opens with,
         // else the file's name, which is said.

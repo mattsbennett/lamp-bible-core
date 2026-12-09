@@ -98,19 +98,46 @@ public struct LampWritingImportUndo: Codable, Equatable, Identifiable, Sendable 
         }
     }
 
+    /// A document or source an import added to a writing's workspace: by
+    /// where it landed and the bytes it landed with, which are what an undo
+    /// takes back, and nothing else.
+    public struct WorkspaceFile: Codable, Equatable, Sendable {
+        public let writingID: String
+        public let kind: LampWritingImportWorkspaceFile.Kind
+        /// A document's name, or a source's path under the context folder.
+        public let name: String
+        /// The SHA-256 of the bytes added, as hex.
+        public let digest: String
+        public let bytes: Int64
+
+        public init(writingID: String, kind: LampWritingImportWorkspaceFile.Kind, name: String, digest: String, bytes: Int64) {
+            self.writingID = writingID
+            self.kind = kind
+            self.name = name
+            self.digest = digest
+            self.bytes = bytes
+        }
+    }
+
     public let id: String
     public let importedAt: Date
     public var writings: [Writing]
     public var decks: [Deck]
+    /// The workspace files the import added. Optional, so a record kept
+    /// before imports added any still reads.
+    public var workspaceFiles: [WorkspaceFile]?
 
-    public init(id: String, importedAt: Date, writings: [Writing], decks: [Deck]) {
+    public init(
+        id: String, importedAt: Date, writings: [Writing], decks: [Deck], workspaceFiles: [WorkspaceFile]? = nil
+    ) {
         self.id = id
         self.importedAt = importedAt
         self.writings = writings
         self.decks = decks
+        self.workspaceFiles = workspaceFiles
     }
 
-    public var isEmpty: Bool { writings.isEmpty && decks.isEmpty }
+    public var isEmpty: Bool { writings.isEmpty && decks.isEmpty && (workspaceFiles ?? []).isEmpty }
 
     /// This record, told that a later import's undo put writings back as
     /// they were: each that this import left as it was put back stands as
@@ -137,6 +164,21 @@ public struct LampWritingImportUndoResult: Equatable, Sendable {
     /// Each writing put back, as now stored, for an earlier import's record
     /// (`LampWritingImportUndo.carrying(restored:)`).
     public let restored: [String: String]
+    /// Workspace files taken back, by name.
+    public let removedFiles: [String]
+    /// Workspace files kept, each in a sentence saying why.
+    public let keptFiles: [String]
+
+    public init(
+        undone: [String], kept: [String], restored: [String: String],
+        removedFiles: [String] = [], keptFiles: [String] = []
+    ) {
+        self.undone = undone
+        self.kept = kept
+        self.restored = restored
+        self.removedFiles = removedFiles
+        self.keptFiles = keptFiles
+    }
 }
 
 /// One chosen item that could not be imported, and why.
@@ -148,6 +190,8 @@ public struct LampWritingImportFailure: Equatable, Sendable {
 public extension LampWritingImport {
     /// What importing these files would do, without writing anything.
     ///
+    /// - Parameter workspace: where a writing's documents and sources would
+    ///   go, asked what holds each name already.
     /// - Parameter comparingWithLibrary: false checks the files alone, for an
     ///   agent not allowed to read the person's writing: every file reads as
     ///   new, and each item says it was not compared. Lamp compares when it
@@ -155,6 +199,7 @@ public extension LampWritingImport {
     static func plan(
         _ files: [LampWritingImportFile],
         in store: some LampWritingImportStore,
+        workspace: some LampWritingImportWorkspace,
         comparingWithLibrary: Bool = true
     ) async throws -> LampWritingImportPlan {
         var candidates = files.flatMap(candidates(from:))
@@ -260,6 +305,7 @@ public extension LampWritingImport {
         var links: [String: [String: [Int: String]]] = [:]
         var decks: [String: LampWritingImportPlan.PlannedDeck] = [:]
         var deckIDs: [String: String] = [:]
+        var workspaceFiles: [String: [LampWritingImportWorkspaceFile]] = [:]
         for candidate in candidates {
             var warnings = candidate.warnings
             var action = LampWritingImportItem.Action.rejected
@@ -352,11 +398,144 @@ public extension LampWritingImport {
                     )
                 }
             }
+
+            if let found = candidate.workspace, !found.isEmpty {
+                let planned = try await planWorkspace(
+                    found, for: candidate, writingAction: action, workspace: workspace,
+                    comparingWithLibrary: comparingWithLibrary
+                )
+                items.append(planned.item)
+                if !planned.files.isEmpty { workspaceFiles[planned.item.id] = planned.files }
+            }
         }
         return LampWritingImportPlan(
             items: items, writings: writings, locals: locals, restored: restored,
-            media: media, decks: decks, links: links
+            media: media, decks: decks, workspaceFiles: workspaceFiles, links: links
         )
+    }
+
+    /// What a workspace row's id adds to its writing's row id.
+    static let workspaceRowSuffix = "#workspace"
+
+    /// A writing's documents and sources, as one row beside it. Each file
+    /// is read once here, with no link followed, for the digest that apply
+    /// and undo hold it to; then the workspace is asked what holds its
+    /// name. Never `update` or `conflict`: a name already held is left
+    /// alone, and said.
+    private static func planWorkspace(
+        _ found: LampWritingImportWorkspaceFiles,
+        for candidate: Candidate,
+        writingAction: LampWritingImportItem.Action,
+        workspace: some LampWritingImportWorkspace,
+        comparingWithLibrary: Bool
+    ) async throws -> (item: LampWritingImportItem, files: [LampWritingImportWorkspaceFile]) {
+        typealias File = LampWritingImportWorkspaceSummary.File
+        var errors: [String] = []
+        var warnings: [String] = []
+        if let refusal = workspace.workspaceRefusal {
+            errors.append(refusal)
+        } else if candidate.workspaceInSeveral {
+            errors.append("This file holds several writings, so the documents and sources named for it belong to none of them. Give each writing a file of its own.")
+        } else if writingAction == .rejected {
+            errors.append("Its writing cannot be imported, so neither can its documents and sources.")
+        } else if let over = found.overLimit {
+            errors.append(over)
+        }
+
+        var rows: [File] = []
+        var toAdd: [LampWritingImportWorkspaceFile] = []
+        if errors.isEmpty {
+            // Two files of this import landing on one name: the second is
+            // left out, as a name already held would be.
+            var landed: Set<String> = []
+            for var file in found.files {
+                func row(_ plan: File.Plan, _ reason: String?) -> File {
+                    File(kind: file.kind, path: file.path, name: file.name, bytes: file.bytes, plan: plan, reason: reason)
+                }
+                if file.isTooLarge {
+                    rows.append(row(.tooLarge, "Larger than \(LampWritingImportWorkspaceFiles.size(file.byteLimit)), so it is not added."))
+                    continue
+                }
+                let key = "\(file.kind.rawValue)\u{0}" + file.name.precomposedStringWithCanonicalMapping.lowercased()
+                guard landed.insert(key).inserted else {
+                    rows.append(row(.nameTaken, "Another file of this import lands at the same name, \(file.name); only the first is added."))
+                    continue
+                }
+                do {
+                    if file.kind == .document {
+                        let data = try file.readContents()
+                        guard String(data: data, encoding: .utf8) != nil else {
+                            rows.append(row(.unreadable, "It is not UTF-8 text, which a document must be. Name it under sources to keep it for reference."))
+                            continue
+                        }
+                        file.digest = fingerprint(data)
+                    } else {
+                        file.digest = try file.readDigest().digest
+                    }
+                } catch LampWritingImportWorkspaceFiles.ReadError.tooLarge {
+                    rows.append(row(.tooLarge, "Larger than \(LampWritingImportWorkspaceFiles.size(file.byteLimit)), so it is not added."))
+                    continue
+                } catch {
+                    rows.append(row(.unreadable, error.localizedDescription))
+                    continue
+                }
+                guard comparingWithLibrary else {
+                    rows.append(row(.add, nil))
+                    toAdd.append(file)
+                    continue
+                }
+                switch try await workspace.workspaceState(of: file, writingID: candidate.writingID) {
+                case .free:
+                    rows.append(row(.add, nil))
+                    toAdd.append(file)
+                case .sameBytes:
+                    rows.append(row(.alreadyThere, "The writing\u{2019}s workspace has this file with the same bytes."))
+                case .taken(let reason):
+                    rows.append(row(.nameTaken, reason))
+                }
+            }
+            if !comparingWithLibrary, !toAdd.isEmpty {
+                warnings.append("Not compared with the writing\u{2019}s workspace: personal content is closed to agents. Lamp compares it when it shows the import for review.")
+            }
+        } else {
+            // Refused whole: each file listed, none read.
+            let reason = "Not added: " + errors.joined(separator: " ")
+            rows = found.files.map {
+                File(kind: $0.kind, path: $0.path, name: $0.name, bytes: $0.bytes, plan: .skipped, reason: reason)
+            }
+        }
+        rows += found.skipped.map {
+            File(kind: $0.kind, path: $0.path, name: nil, bytes: nil, plan: .skipped, reason: $0.reason)
+        }
+
+        let action: LampWritingImportItem.Action
+        if !errors.isEmpty {
+            action = .rejected
+        } else if !toAdd.isEmpty {
+            action = .create
+        } else if rows.contains(where: { $0.plan == .alreadyThere })
+                    && !rows.contains(where: { [.nameTaken, .tooLarge, .unreadable].contains($0.plan) }) {
+            action = .unchanged
+        } else {
+            action = .rejected
+            errors.append("None of the documents and sources named for this writing can be added; each file says why.")
+        }
+        let item = LampWritingImportItem(
+            id: candidate.key + workspaceRowSuffix,
+            kind: .workspace,
+            path: candidate.path,
+            writingID: candidate.writingID,
+            idDerived: candidate.idDerived,
+            title: candidate.title,
+            action: action,
+            changes: [],
+            errors: errors,
+            warnings: warnings,
+            normalized: [],
+            libraryModified: nil,
+            workspace: LampWritingImportWorkspaceSummary(files: rows)
+        )
+        return (item, action == .create ? toAdd : [])
     }
 
     /// A deck delivered beside a writing, as its own row. Its pictures are
@@ -692,10 +871,16 @@ public extension LampWritingImport {
     /// other devices take it too (`LampSyncMerge.resolutionTimestamp`); a
     /// writing brought back after a deletion is dated after that deletion,
     /// and one whose file gave no time is dated now.
+    ///
+    /// A writing's documents and sources go in last, into its workspace,
+    /// only beside a writing the library holds, chosen or not, so no file
+    /// lands in a folder no writing owns. Each is added only where nothing
+    /// holds its name, and only with the bytes the plan read.
     static func apply(
         _ plan: LampWritingImportPlan,
         selecting itemIDs: Set<String>,
-        to store: some LampWritingImportStore
+        to store: some LampWritingImportStore,
+        workspace: some LampWritingImportWorkspace
     ) async throws -> LampWritingImportResult {
         let existing = Dictionary(
             try await store.importableWritings().map { ($0.id, $0) },
@@ -886,6 +1071,73 @@ public extension LampWritingImport {
                 }
             }
         }
+
+        // Each writing's documents and sources, by file. Kept out of the
+        // older lists of paths (`imported`, `refused`, `failed`): those name
+        // writings and decks, and a workspace row shares its writing's path.
+        var fileOutcomes: [String: [String: LampWritingImportWorkspaceFileOutcome]] = [:]
+        let workspaceItems = plan.items.filter { $0.kind == .workspace && itemIDs.contains($0.id) && $0.canImport }
+        for item in workspaceItems {
+            guard let files = plan.workspaceFiles[item.id] else { continue }
+            guard arrived.contains(item.writingID) else {
+                let writingRow = Self.writingItemID(of: item)
+                decided[item.id] = (.refused, itemIDs.contains(writingRow)
+                    ? "Its writing was not imported (see its row), so neither were its documents and sources. Import again once the writing can be."
+                    : "Its writing was left unticked and is not in Lamp, so its documents and sources could not go in without it. Import again with the writing ticked.")
+                continue
+            }
+            if let refusal = workspace.workspaceRefusal {
+                decided[item.id] = (.refused, refusal)
+                continue
+            }
+            var outcomes: [String: LampWritingImportWorkspaceFileOutcome] = [:]
+            var added = (documents: 0, sources: 0)
+            for file in files {
+                func outcome(_ state: LampWritingImportWorkspaceFileOutcome.State, _ reason: String?) {
+                    outcomes[file.path] = .init(
+                        kind: file.kind, path: file.path, name: file.name, bytes: file.bytes, state: state, reason: reason
+                    )
+                }
+                do {
+                    switch try await workspace.addImportedWorkspaceFile(file, writingID: item.writingID) {
+                    case .added:
+                        outcome(.added, nil)
+                        if file.kind == .document { added.documents += 1 } else { added.sources += 1 }
+                        if let digest = file.digest {
+                            undo.workspaceFiles = (undo.workspaceFiles ?? []) + [.init(
+                                writingID: item.writingID, kind: file.kind, name: file.name,
+                                digest: digest, bytes: file.bytes
+                            )]
+                        }
+                    case .alreadyThere:
+                        outcome(.alreadyThere, "The writing\u{2019}s workspace has this file with the same bytes.")
+                    case .nameTaken(let reason):
+                        outcome(.nameTaken, reason)
+                    case .tooLarge(let reason):
+                        outcome(.tooLarge, reason)
+                    }
+                } catch {
+                    outcome(.failed, error.localizedDescription)
+                }
+            }
+            fileOutcomes[item.id] = outcomes
+            if added.documents + added.sources > 0 {
+                var parts: [String] = []
+                if added.documents > 0 { parts.append("\(added.documents) document\(added.documents == 1 ? "" : "s")") }
+                if added.sources > 0 { parts.append("\(added.sources) source\(added.sources == 1 ? "" : "s")") }
+                // Left out at the plan too: a name already held, a file too
+                // large or unreadable, which apply never tried.
+                let short = outcomes.values.contains { $0.countsAgainstComplete }
+                    || item.workspace?.files.contains { [.nameTaken, .tooLarge, .unreadable].contains($0.plan) } == true
+                decided[item.id] = (.imported, "Added \(parts.joined(separator: " and ")) to the writing\u{2019}s workspace."
+                    + (short ? " Some files were not added; each says why." : ""))
+            } else if !outcomes.isEmpty, outcomes.values.allSatisfy({ $0.state == .alreadyThere }) {
+                decided[item.id] = (.unchanged, "Every document and source was already in the writing\u{2019}s workspace.")
+            } else {
+                decided[item.id] = (.failed, "None of its documents and sources could be added; each file says why.")
+            }
+        }
+
         let outcomes = plan.items.map { item -> LampWritingImportOutcome in
             let (state, reason): (LampWritingImportOutcome.State, String) = if let done = decided[item.id] {
                 done
@@ -899,7 +1151,9 @@ public extension LampWritingImport {
             } else if item.action == .unchanged {
                 (.unchanged, item.kind == .deck
                     ? "Lamp already has this deck as the file has it."
-                    : "Lamp already has it as the file has it.")
+                    : item.kind == .workspace
+                        ? "Every document and source is already in the writing\u{2019}s workspace."
+                        : "Lamp already has it as the file has it.")
             } else if itemIDs.contains(item.id) {
                 // Chosen, and nothing above wrote it or said why.
                 (.failed, "It was chosen, and Lamp could not import it.")
@@ -915,8 +1169,9 @@ public extension LampWritingImport {
                 nil
             }
             return LampWritingImportOutcome(
-                item: item, writingItemID: item.kind == .deck ? Self.writingItemID(of: item) : item.id,
-                state: state, reason: reason, counts: counts
+                item: item, writingItemID: item.kind == .writing ? item.id : Self.writingItemID(of: item),
+                state: state, reason: reason, counts: counts,
+                workspace: item.workspace.map { workspaceOutcomes($0, applied: fileOutcomes[item.id]) }
             )
         }
         return LampWritingImportResult(
@@ -925,9 +1180,33 @@ public extension LampWritingImport {
         )
     }
 
-    /// The row of the writing a deck row was delivered beside.
-    private static func writingItemID(of deck: LampWritingImportItem) -> String {
-        deck.id.hasSuffix(deckRowSuffix) ? String(deck.id.dropLast(deckRowSuffix.count)) : deck.id
+    /// The row of the writing a deck or workspace row belongs to.
+    private static func writingItemID(of row: LampWritingImportItem) -> String {
+        for suffix in [deckRowSuffix, workspaceRowSuffix] where row.id.hasSuffix(suffix) {
+            return String(row.id.dropLast(suffix.count))
+        }
+        return row.id
+    }
+
+    /// A workspace row's files as they ended: as applied where they were
+    /// tried, else as the plan left them, a file it meant to add then not
+    /// added, its row's reason saying why.
+    private static func workspaceOutcomes(
+        _ summary: LampWritingImportWorkspaceSummary,
+        applied: [String: LampWritingImportWorkspaceFileOutcome]?
+    ) -> [LampWritingImportWorkspaceFileOutcome] {
+        summary.files.map { file in
+            if let done = applied?[file.path], file.name != nil { return done }
+            let state: LampWritingImportWorkspaceFileOutcome.State = switch file.plan {
+            case .add: .notAdded
+            case .alreadyThere: .alreadyThere
+            case .nameTaken: .nameTaken
+            case .tooLarge: .tooLarge
+            case .skipped: .skipped
+            case .unreadable: .failed
+            }
+            return .init(kind: file.kind, path: file.path, name: file.name, bytes: file.bytes, state: state, reason: file.reason)
+        }
     }
 
     /// What a deck row adds to its writing's row id.
@@ -956,14 +1235,39 @@ public extension LampWritingImport {
     /// deck after its writing, edits and all. Such a writing is kept, and
     /// said, wherever its deck came from.
     ///
+    /// Documents and sources the import added are taken back first, each
+    /// only if it still holds the bytes added; one changed since, or a
+    /// source let go to the server since, is kept and said. Nor is a writing
+    /// the import made taken away while its workspace still holds a
+    /// document or source, whoever put it there: sync would take its
+    /// documents everywhere with it.
+    ///
     /// Limits: a deck this undo means to take away but then finds changed
     /// in the moment between the two is left after its writing has gone;
-    /// and the phone's store lists no decks, so an undo there cannot see a
-    /// deck that sync brought.
+    /// the phone's store lists no decks, so an undo there cannot see a
+    /// deck that sync brought; and the phone has no workspace to ask, so
+    /// it takes away a writing it made even where sync has since brought
+    /// that writing documents from the Mac.
     static func undo(
         _ record: LampWritingImportUndo,
-        in store: some LampWritingImportStore
+        in store: some LampWritingImportStore,
+        workspace: some LampWritingImportWorkspace
     ) async throws -> LampWritingImportUndoResult {
+        var removedFiles: [String] = []
+        var keptFiles: [String] = []
+        for file in (record.workspaceFiles ?? []).reversed() {
+            do {
+                switch try await workspace.removeImportedWorkspaceFile(file) {
+                case .removed: removedFiles.append(file.name)
+                case .gone: break
+                case .changed: keptFiles.append("\(file.name) changed since the import, so it was left as it is.")
+                case .notHere: keptFiles.append("\(file.name) was let go to the server since the import, so it was left there.")
+                }
+            } catch {
+                keptFiles.append("\(file.name) was left as it is: \(error.localizedDescription)")
+            }
+        }
+
         let current = Dictionary(
             try await store.importableWritings().map { ($0.id, $0) },
             uniquingKeysWith: { first, _ in first }
@@ -990,6 +1294,10 @@ public extension LampWritingImport {
             guard let written = LampSyncConflictPayload.devotional(from: entry.written),
                   sameStoredCopy(writing, written),
                   entry.previous != nil || !heldByDecks.contains(entry.id.lowercased()) else {
+                kept.append(entry.title)
+                continue
+            }
+            if entry.previous == nil, try await workspace.workspaceHoldsFiles(writingID: entry.id) {
                 kept.append(entry.title)
                 continue
             }
@@ -1039,7 +1347,9 @@ public extension LampWritingImport {
                 if done { undone.append(entry.title) } else { kept.append(entry.title) }
             }
         }
-        return LampWritingImportUndoResult(undone: undone, kept: kept, restored: restored)
+        return LampWritingImportUndoResult(
+            undone: undone, kept: kept, restored: restored, removedFiles: removedFiles, keptFiles: keptFiles
+        )
     }
 }
 
@@ -1049,7 +1359,8 @@ extension LampWritingImportItem {
         LampWritingImportItem(
             id: id, kind: kind, path: path, writingID: writingID, idDerived: idDerived,
             title: title, action: .rejected, changes: [], errors: errors + [reason],
-            warnings: warnings, normalized: normalized, libraryModified: libraryModified, deck: deck
+            warnings: warnings, normalized: normalized, libraryModified: libraryModified, deck: deck,
+            workspace: workspace
         )
     }
 }
@@ -1169,25 +1480,31 @@ extension LampLibrary: LampWritingImportStore {
         return true
     }
 
-    /// What importing these files would do, without writing anything.
+    /// What importing these files would do, without writing anything. With
+    /// no workspace: a writing's documents and sources are the Mac's, which
+    /// plans through `LampWritingImport.plan` with its own.
     public func planWritingImport(
         _ files: [LampWritingImportFile],
         comparingWithLibrary: Bool = true
     ) async throws -> LampWritingImportPlan {
-        try await LampWritingImport.plan(files, in: self, comparingWithLibrary: comparingWithLibrary)
+        try await LampWritingImport.plan(
+            files, in: self, workspace: LampWritingImportNoWorkspace(), comparingWithLibrary: comparingWithLibrary
+        )
     }
 
-    /// Writes the chosen items of a plan: see `LampWritingImport.apply`.
+    /// Writes the chosen items of a plan, with no workspace: see
+    /// `LampWritingImport.apply`.
     @discardableResult
     public func applyWritingImport(
         _ plan: LampWritingImportPlan,
         selecting itemIDs: Set<String>
     ) async throws -> LampWritingImportResult {
-        try await LampWritingImport.apply(plan, selecting: itemIDs, to: self)
+        try await LampWritingImport.apply(plan, selecting: itemIDs, to: self, workspace: LampWritingImportNoWorkspace())
     }
 
-    /// Puts back what an import changed: see `LampWritingImport.undo`.
+    /// Puts back what an import changed, with no workspace: see
+    /// `LampWritingImport.undo`.
     public func undoWritingImport(_ record: LampWritingImportUndo) async throws -> LampWritingImportUndoResult {
-        try await LampWritingImport.undo(record, in: self)
+        try await LampWritingImport.undo(record, in: self, workspace: LampWritingImportNoWorkspace())
     }
 }

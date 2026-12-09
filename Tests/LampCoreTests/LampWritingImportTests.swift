@@ -370,13 +370,13 @@ struct LampWritingImportTests {
         let closed = LampAgentLibrary(library: library, policy: LampAgentAccessPolicy(
             isEnabled: true, includesPersonalContent: false
         ))
-        let blind = try await closed.planWritingImport(LampWritingImport.files(at: file))
+        let blind = try await closed.planWritingImport(LampWritingImport.files(at: file), workspace: LampWritingImportNoWorkspace())
         #expect(blind.items.map(\.action) == [.create])
         #expect(blind.items[0].warnings.contains { $0.contains("Not compared") })
         let open = LampAgentLibrary(library: library, policy: LampAgentAccessPolicy(
             isEnabled: true, includesPersonalContent: true
         ))
-        let report = try await open.planWritingImport(LampWritingImport.files(at: file)).report
+        let report = try await open.planWritingImport(LampWritingImport.files(at: file), workspace: LampWritingImportNoWorkspace()).report
         #expect(report.unchanged == 1)
         #expect(try JSONDecoder().decode(
             LampWritingImportReport.self, from: JSONEncoder().encode(report)
@@ -690,7 +690,7 @@ struct LampWritingImportTests {
         let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
         let first = try await library.planWritingImport(LampWritingImport.files(at: folder))
         let failing = DeckFailingStore(library: library)
-        let failed = try await LampWritingImport.apply(first, selecting: Set(first.items.map(\.id)), to: failing)
+        let failed = try await LampWritingImport.apply(first, selecting: Set(first.items.map(\.id)), to: failing, workspace: LampWritingImportNoWorkspace())
         #expect(failed.imported.map(\.kind) == [.writing])
         #expect(failed.failed.map(\.item.kind) == [.deck])
         let writing = try #require(try await library.personalDevotionals().first)
@@ -960,33 +960,33 @@ struct LampWritingImportTests {
         try write("# Watch\n\nBe ready.", to: "watch.md", in: folder)
         try write(try deckJSON(id: "deck-watch", title: "Watch"), to: "watch.lampdeck", in: folder)
         let store = PhoneStore()
-        let plan = try await LampWritingImport.plan(LampWritingImport.files(at: folder), in: store)
+        let plan = try await LampWritingImport.plan(LampWritingImport.files(at: folder), in: store, workspace: LampWritingImportNoWorkspace())
         #expect(plan.items.map(\.action) == [.create, .rejected])
         #expect(plan.items[1].errors == ["Decks are imported on the Mac."])
         // Its slides counted still, for the phone's row.
         #expect(plan.items[1].deck?.slides == 1)
-        let result = try await LampWritingImport.apply(plan, selecting: Set(plan.items.map(\.id)), to: store)
+        let result = try await LampWritingImport.apply(plan, selecting: Set(plan.items.map(\.id)), to: store, workspace: LampWritingImportNoWorkspace())
         #expect(result.imported.map(\.kind) == [.writing])
         #expect(await store.present == [plan.items[0].writingID])
-        let again = try await LampWritingImport.plan(LampWritingImport.files(at: folder), in: store)
+        let again = try await LampWritingImport.plan(LampWritingImport.files(at: folder), in: store, workspace: LampWritingImportNoWorkspace())
         #expect(again.items[0].action == .unchanged)
 
         // A writing the store holds but does not offer is refused by id.
         let held = try await LampWritingImport.plan([LampWritingImportFile(
             path: "talks/sub.md", markdown: "---\nid: subscribed\ntitle: Sub\n---\nText."
-        )], in: store)
+        )], in: store, workspace: LampWritingImportNoWorkspace())
         #expect(held.items.map(\.action) == [.rejected])
         #expect(held.items[0].errors == ["This is a subscribed writing, which an import leaves alone."])
 
         // Changed by something else between the plan and the save: refused,
         // not overwritten, though the plan's own check saw nothing.
         try write("# Watch\n\nRevised.", to: "watch.md", in: folder, modified: Date().addingTimeInterval(60))
-        let revised = try await LampWritingImport.plan(LampWritingImport.files(at: folder), in: store)
+        let revised = try await LampWritingImport.plan(LampWritingImport.files(at: folder), in: store, workspace: LampWritingImportNoWorkspace())
         #expect(revised.items[0].action == .update)
         let racing = try #require(await store.writings.values.first)
         let racedStore = RacingStore(inner: store, race: racing.withContent("Edited meanwhile."))
         let raced = try await LampWritingImport.apply(
-            revised, selecting: [revised.items[0].id], to: racedStore
+            revised, selecting: [revised.items[0].id], to: racedStore, workspace: LampWritingImportNoWorkspace()
         )
         #expect(raced.imported.isEmpty)
         #expect(raced.refused.map(\.id) == [revised.items[0].id])
