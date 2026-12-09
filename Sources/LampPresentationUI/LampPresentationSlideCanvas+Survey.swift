@@ -42,20 +42,27 @@ extension LampPresentationSlideCanvas {
         guard let background = plan.background else { throw LampPresentationBackdropSurveyError.noPictureBehind }
         let path = background.assetPath ?? ""
         // Read as the canvas reads it, a file played with no still among
-        // them (Codex, round 2 on item 5).
+        // them (Codex, round 2 on item 5). A drift's shape is taken once,
+        // with the pixels, from the same revision of the file: asked a cell
+        // at a time, a file replaced midway gave the later cells another
+        // picture's drift over these pixels (Codex, round 2).
+        let drifts = background.motion == .drift
         guard let source = backdropSource,
-              let backdrop = LampPresentationAssetImageCache.backdrop(at: source, aspectRatio: style.aspectRatio, look: backdropLook)
+              let read = LampPresentationAssetImageCache.backdrop(
+                  at: source, aspectRatio: style.aspectRatio, look: backdropLook, sized: drifts
+              )
         else { throw LampPresentationBackdropSurveyError.noFile(path) }
         // The slide at its design size: only the shape counts.
         let size = CGSize(width: style.aspectRatio == .widescreen ? 1_600 : 1_200, height: 900)
+        let anchor = driftAnchor(in: read.size, on: size)
         let tones = movingTones
         return LampPresentationBackdropSurvey(
             picture: path,
-            drifts: background.motion == .drift,
+            drifts: drifts,
             tones: tones,
-            survey: backdrop.survey(
+            survey: read.backdrop.survey(
                 theme: readingTheme,
-                moments: { sampled([$0], over: source, in: size) },
+                moments: { Self.sampled([$0], anchor: anchor) },
                 tones: tones
             )
         )

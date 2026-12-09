@@ -399,7 +399,12 @@ enum LampPresentationAssetImageCache {
     /// resolution can make another shape than its pixels (Codex, round 2 on
     /// c7793059), so it asks AppKit, as it did.
     static func size(at url: URL) -> CGSize? {
-        let read = revision(of: url)
+        size(at: url, read: revision(of: url))
+    }
+
+    /// The picture's size as `size(at:)` gives it, at `read`, a revision
+    /// of its file.
+    private static func size(at url: URL, read: String) -> CGSize? {
         #if canImport(UIKit)
         return pictureSize(at: url, revision: read) ?? image(at: url, revision: read)?.size
         #else
@@ -452,7 +457,8 @@ enum LampPresentationAssetImageCache {
         _ source: LampPresentationBackdropSource,
         _ aspectRatio: LampPresentationAspectRatio,
         _ look: BackdropLook,
-        fresh: Bool = false
+        fresh: Bool = false,
+        read: String? = nil
     ) -> String {
         // Only a focus the crop would use: an out-of-range one is drawn as
         // the centre, and the preview reads decks it has not validated, so a
@@ -460,7 +466,7 @@ enum LampPresentationAssetImageCache {
         let focus = look.focus.flatMap { $0.isValid ? $0 : nil }
             .map { "\(Int(($0.x * 1_000).rounded())),\(Int(($0.y * 1_000).rounded()))" } ?? "-"
         let picture = switch source {
-        case .still(let url): fresh ? freshRevision(of: url) : revision(of: url)
+        case .still(let url): read ?? (fresh ? freshRevision(of: url) : revision(of: url))
         case let .posterless(movie, ground): "posterless:\(movie.path)#\(ground.hex)"
         }
         return "\(picture)#\(aspectRatio.rawValue)#\(focus)#\(LampPresentationTint.key(look.tint, theme: look.theme))"
@@ -777,10 +783,37 @@ enum LampPresentationAssetImageCache {
         aspectRatio: LampPresentationAspectRatio,
         look: BackdropLook
     ) -> LampPresentationBackdrop? {
+        backdrop(at: source, aspectRatio: aspectRatio, look: look, read: nil)
+    }
+
+    /// The picture behind as `backdrop(at:aspectRatio:look:)` reads it,
+    /// and, where `sized`, its still's size as `size(at:)` gives it, both
+    /// at one revision of its file. Asked apart, a file replaced between
+    /// the two would pair one picture's pixels with another's shape, as a
+    /// drift's survey did, asking the shape a cell at a time.
+    static func backdrop(
+        at source: LampPresentationBackdropSource,
+        aspectRatio: LampPresentationAspectRatio,
+        look: BackdropLook,
+        sized: Bool
+    ) -> (backdrop: LampPresentationBackdrop, size: CGSize?)? {
+        let read = source.still.map { revision(of: $0) }
+        guard let backdrop = backdrop(at: source, aspectRatio: aspectRatio, look: look, read: read) else { return nil }
+        guard sized, let url = source.still, let read else { return (backdrop, nil) }
+        return (backdrop, size(at: url, read: read))
+    }
+
+    /// The picture behind, its still at `read` where one is given.
+    private static func backdrop(
+        at source: LampPresentationBackdropSource,
+        aspectRatio: LampPresentationAspectRatio,
+        look: BackdropLook,
+        read: String?
+    ) -> LampPresentationBackdrop? {
         // One revision for the reading and its washed copy: read twice, a
         // file replaced between the reads would keep the old pixels under
         // the new revision (Codex, round 2 on item 5).
-        let key = backdropKey(source, aspectRatio, look)
+        let key = backdropKey(source, aspectRatio, look, read: read)
         guard let wash = look.wash else {
             return reading(at: source, key: key, aspectRatio: aspectRatio, look: look, ground: nil)?.picture
         }

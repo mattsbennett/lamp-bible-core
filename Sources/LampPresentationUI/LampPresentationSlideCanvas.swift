@@ -1724,13 +1724,26 @@ public struct LampPresentationSlideCanvas: View {
     /// judge as moments. Read so wherever the slide is drawn,
     /// still or not, so the words keep one colour.
     func sampled(_ regions: [CGRect], over source: LampPresentationBackdropSource, in size: CGSize) -> [CGRect] {
-        guard plan.background?.motion == .drift, let url = source.still,
-              let picture = LampPresentationAssetImageCache.size(at: url) else { return regions }
-        let anchor = LampPresentationImageMotion.driftAnchor(
+        guard plan.background?.motion == .drift, let url = source.still else { return regions }
+        return Self.sampled(regions, anchor: driftAnchor(in: LampPresentationAssetImageCache.size(at: url), on: size))
+    }
+
+    /// Where the picture behind drifts toward, as a fraction of a slide of
+    /// `size`, for a picture of `picture`'s size: nil where it doesn't drift,
+    /// or its size is unknown, and it is read where it lies.
+    func driftAnchor(in picture: CGSize?, on size: CGSize) -> CGPoint? {
+        guard plan.background?.motion == .drift, let picture else { return nil }
+        return LampPresentationImageMotion.driftAnchor(
             in: picture,
             frameRatio: size.height > 0 ? Double(size.width / size.height) : 1,
             focus: plan.background?.focus
         )
+    }
+
+    /// `regions` as `sampled(_:over:in:)` reads them, for a drift about
+    /// `anchor`, or where they lie with none.
+    static func sampled(_ regions: [CGRect], anchor: CGPoint?) -> [CGRect] {
+        guard let anchor else { return regions }
         let views = regions.map { LampPresentationImageMotion.driftViews(of: $0, anchor: anchor) }
         return (0...LampPresentationImageMotion.driftSteps).flatMap { step in
             views.map { $0.indices.contains(step) ? $0[step] : $0[0] }

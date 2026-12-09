@@ -50,6 +50,21 @@ That reaches a child in a process group of its own, as Foundation's
 `Process` starts every child, even once its parent has gone. It reaches
 one that calls `setsid` only while its parent lives: once the parent has
 gone nothing ties it to the run.
+
+A process in a group of its own that no listing has yet found is found
+only by asking for its session after the listing, since macOS's `ps`
+shows no session. One that forks and leaves between the listing and the
+asking is missed, and its successor with it, which carries on in the
+run's session. Every listing of a stop asks again, so one that stays put
+a moment is found; but one that forks and leaves every few milliseconds,
+as the check's stand-in does, is missed as a rule, its parent long gone.
+When the run's last stop misses one, the watcher is the backstop: once
+the run has gone it lists every process afresh, and may find it. A
+shard's own stop that found none left has told the watcher to forget that
+session, though, whose number may then go to another process, so behind
+that stop there is none. `Scripts/lampsuite-check` reports each such
+hopper it finds left as this limit rather than a failure, and stops it by
+its group, which it knows.
 """
 from __future__ import annotations
 
@@ -237,6 +252,19 @@ def tree(sessions: set[int], groups: set[int] = frozenset()) -> set[int]:
     return found
 
 
+def ended(pids: set[int]) -> set[int]:
+    """Which of `pids`, processes this script started, have ended, seen
+    without collecting them: until one is collected its number, and so its
+    session's and group's, goes to no other process, so stopping what its
+    session holds can't reach another's (Codex, round 2). Empty if the
+    processes could not be listed: they are looked at again next time."""
+    try:
+        table = processes()
+    except OSError:
+        return set()
+    return {pid for pid in pids if pid not in table or table[pid][2]}
+
+
 def group_of(pid: int) -> int | None:
     try:
         return os.getpgid(pid)
@@ -376,18 +404,23 @@ class Processes:
     def stop(self, process: subprocess.Popen) -> tuple[int, list[int] | None]:
         """Stops `process` and everything its session holds, with no
         warning first: one asked to end could take its parent with it and
-        leave a child in a session of its own beyond reach (Codex, round 1)."""
+        leave a child in a session of its own beyond reach (Codex, round 1).
+
+        `process` is collected only once its session is found empty, and
+        the watcher told so first: until then its number, its session's,
+        stays its own. One whose session could not be emptied stays
+        uncollected, for the run's last stop to try again."""
         told: list[int] = []
         result = reap({process.pid}, found_groups=lambda groups: told.extend(self.found(groups)))
-        try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            pass
         if result[1] == []:
             # Gone, so their numbers may now be given to others.
             self.sessions.discard(process.pid)
             for number in [process.pid] + told:
                 self.tell(f"-{number}")
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
         return result
 
     def found(self, groups: set[int]) -> set[int]:
@@ -468,8 +501,16 @@ def main() -> int:
     # every way out of the run passes through the stopping below: buildlock
     # lets the lock go once this process exits (Codex, round 1).
     processes = Processes()
+    # Once the stopping has begun, a cancel is let go: buildlock forwards
+    # a Ctrl-C that the terminal sent here too, and that second one, raised
+    # before the stopping holds cancels back, would cut it short (Codex,
+    # round 2). The first cancel marks it begun before it raises.
+    stopping: list[int] = []
 
     def cancelled(number, _frame) -> None:
+        if stopping:
+            return
+        stopping.append(number)
         sys.exit(128 + number)
 
     for caught in CANCELS:
@@ -478,7 +519,8 @@ def main() -> int:
     try:
         code = run(args, package, plan, commands, processes, handles)
     finally:
-        with cancels_held():  # a second cancel must not cut the stopping short
+        stopping.append(0)
+        with cancels_held():  # and none is taken while it stops them
             found, left = processes.close()
             for handle in handles:
                 handle.close()
@@ -503,16 +545,18 @@ def run(args: argparse.Namespace, package: str, plan: list[Shard], commands: lis
         build = ["swift", "build", "--build-tests"] + (["-j", args.jobs] if args.jobs else [])
         print(f"lampsuite: {package}: {' '.join(build)}", flush=True)
         builder = processes.start(build)
-        code = builder.wait()
+        while not ended({builder.pid}):  # not collected, until its session is stopped
+            time.sleep(0.5)
         _, unstopped = processes.stop(builder)
-        if code != 0:
-            print(f"lampsuite: the build failed ({code})", file=sys.stderr)
-            return code
         if unstopped != []:
             # Its work would run beside the tests (Codex, round 1).
             print("lampsuite: the build left processes that could not be stopped, or not listed to check",
                   file=sys.stderr)
             return 1
+        code = builder.returncode
+        if code != 0:
+            print(f"lampsuite: the build failed ({code})", file=sys.stderr)
+            return code
         print(f"lampsuite: built in {time.monotonic() - started:.0f}s", flush=True)
 
     tests_started = time.monotonic()
@@ -533,15 +577,18 @@ def run(args: argparse.Namespace, package: str, plan: list[Shard], commands: lis
     while len(results) < len(running):
         time.sleep(2)
         now = time.monotonic()
+        # Ended, not collected: a shard is collected once its session is stopped.
+        finished = ended({process.pid for name, (_, process, _, _) in running.items() if name not in results})
         for name, (shard, process, path, began) in running.items():
             if name in results:
                 continue
-            code = process.poll()
-            if code is not None:
+            if process.pid in finished:
+                leftovers[name] = processes.stop(process)
+                # Unknown if its session could not be stopped, and so it was not collected.
+                code = process.returncode if process.returncode is not None else -1
                 results[name] = (code, now - began, False)
                 print(f"lampsuite: {name} {'passed' if code == 0 else f'FAILED ({code})'} in {now - began:.0f}s",
                       flush=True)
-                leftovers[name] = processes.stop(process)
                 continue
             size = os.path.getsize(path)
             if size != grown[name][0]:
@@ -581,14 +628,14 @@ def run(args: argparse.Namespace, package: str, plan: list[Shard], commands: lis
         why = None
         if stalled:
             why = "stalled"
+        elif unstopped != []:  # first: its exit is then unknown
+            why = "left processes running that could not be stopped, or not listed to check"
         elif code != 0:
             why = f"exit {code}"
         elif not lines:
             why = "no Test run with line"
         elif not shard.is_rest and ran == 0:
             why = "ran no tests: its names in Scripts/lampsuite are stale"
-        elif unstopped != []:
-            why = "left processes running that could not be stopped, or not listed to check"
         if why:
             failed.append(shard.name)
             print(f"   FAILED: {why}")

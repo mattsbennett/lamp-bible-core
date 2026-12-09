@@ -17,18 +17,28 @@ those processes still alive:
   away under it);
 - SIGTERM, as buildlock passes a cancel, during the tests and during the
   build, and SIGHUP;
+- SIGINT and SIGTERM at once, as when buildlock forwards a Ctrl-C the run
+  had too: the first ends it, and the second must not cut the stopping
+  short;
 - SIGKILL, which only lampsuite's watcher can answer;
 - a stall, where every shard is stopped for writing nothing;
 - a pass, where every shard leaves its processes running as it ends.
 
-It exits 1 and names each case that left a process alive. It needs no
+It also checks, in lampsuite's own process, that a group already found is
+matched in a listing, and that a build or shard that ends is collected
+only once its session has been stopped. It exits 1 and names each case
+that failed. A hopper in a group of its own that outlives the run is the
+limit lampsuite's header records: it is said, not failed on, and stopped
+by its group. It needs no
 build and no lock, and takes about a minute. `--runner` checks another
 copy of lampsuite, such as one broken on purpose.
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib.machinery
+import io
 import importlib.util
 import os
 import shutil
@@ -48,10 +58,11 @@ nap = [os.path.join(here, "nap"), "600"]
 role = sys.argv[1] if len(sys.argv) > 1 else ""
 
 
-def record(session):
-    """Tells the check a session its processes are in."""
+def record(number, kind=""):
+    """Tells the check a session its processes are in, or with a kind, a
+    group of one of them."""
     with open(os.environ["LAMPSUITE_CHECK_SESSIONS"], "a") as handle:
-        handle.write(f"{session}\n")
+        handle.write(f"{kind} {number}\n" if kind else f"{number}\n")
 
 
 if role == "--escape":
@@ -81,8 +92,14 @@ else:
     subprocess.Popen(nap, preexec_fn=os.setpgrp)  # a group of its own, as Process does
     started = [subprocess.Popen([sys.executable, me, part], stdout=subprocess.PIPE)
                for part in ("--escape", "--hop", "--fork")]
-    # A hopper in a group of its own, which a listing finds only by its group.
-    started.append(subprocess.Popen([sys.executable, me, "--hop"], stdout=subprocess.PIPE, preexec_fn=os.setpgrp))
+    # A hopper in a group of its own, which lampsuite finds only by asking
+    # for its session, as a limit in its header says. Its group is its
+    # first number, which every hop keeps, so the check looks for the
+    # group: its process may change number between a listing and asking
+    # for its session, and be missed, as lampsuite misses it.
+    hopper = subprocess.Popen([sys.executable, me, "--hop"], stdout=subprocess.PIPE, preexec_fn=os.setpgrp)
+    record(hopper.pid, "hopper")
+    started.append(hopper)
     for part in started:
         part.stdout.readline()
     record(os.getsid(0))  # last, so the check knows all of this run is up
@@ -92,22 +109,35 @@ else:
     time.sleep(600)
 '''
 
-def sessions(record: str) -> set[int]:
-    """The sessions the stand-ins said they are in: each shard's or the
-    build's, and each started apart from those."""
+def numbers(record: str, kind: str = "") -> set[int]:
+    """The numbers the stand-ins recorded in `record`: with no kind, the
+    sessions they are in, each shard's or the build's and each started
+    apart from those; with "hopper", the group of each hopper in a group
+    of its own."""
     try:
         with open(record) as handle:
-            return {int(line) for line in handle if line.strip().isdigit()}
+            lines = [line.split() for line in handle]
     except FileNotFoundError:
         return set()
+    return {int(f[-1]) for f in lines if f and f[-1].isdigit() and f[:-1] == ([kind] if kind else [])}
 
 
-def alive(record: str) -> list[int]:
-    """The live processes in a session the stand-ins recorded in `record`.
-    Each such session leads a group of its number, which the listing
-    names: a hopper is gone before its command line, or its session, can
-    be read."""
+def sessions(record: str) -> set[int]:
+    return numbers(record)
+
+
+def everything(record: str) -> int:
+    """How many numbers the stand-ins have recorded."""
+    return len(numbers(record)) + len(numbers(record, "hopper"))
+
+
+def alive(record: str, hoppers: bool = True) -> list[int]:
+    """The live processes in a session or group the stand-ins recorded in
+    `record`, a private hopper's group left out unless `hoppers`. Each
+    such session leads a group of its number, which the listing names: a
+    hopper is gone before its command line, or its session, can be read."""
     within = sessions(record)
+    groups = numbers(record, "hopper")
     listing = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "pgid=", "-o", "stat="],
                              stdout=subprocess.PIPE, universal_newlines=True, check=True).stdout
     found = []
@@ -115,8 +145,12 @@ def alive(record: str) -> list[int]:
         fields = line.split()
         if len(fields) != 3 or not fields[0].isdigit() or fields[2].startswith("Z"):
             continue
-        pid = int(fields[0])
-        if int(fields[1]) in within:
+        pid, group = int(fields[0]), int(fields[1])
+        if group in groups:
+            if hoppers:
+                found.append(pid)
+            continue
+        if group in within:
             found.append(pid)
             continue
         try:
@@ -128,12 +162,13 @@ def alive(record: str) -> list[int]:
 
 
 def clear(record: str) -> None:
-    """Kills whatever a case left, so the next starts clean."""
+    """Kills whatever a case left, so the next starts clean, a private
+    hopper included: never found, it would fork on for good."""
     for _ in range(100):
         left = alive(record)
         if not left:
             return
-        for group in sessions(record):
+        for group in sessions(record) | numbers(record, "hopper"):
             try:
                 os.killpg(group, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
@@ -146,6 +181,10 @@ def clear(record: str) -> None:
         time.sleep(0.05)
 
 
+def plural(count: int, word: str) -> str:
+    return f"{count} {word}{'' if count == 1 else 'es' if word.endswith('ss') else 's'}"
+
+
 def wait_for(condition, seconds: float, step: float = 0.1) -> bool:
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -155,11 +194,10 @@ def wait_for(condition, seconds: float, step: float = 0.1) -> bool:
     return condition()
 
 
-def a_group_is_found_in_the_listing(runner: str) -> str | None:
-    """lampsuite's own tree read from a listing in which a process in a
-    group already found has gone by the time its session is asked for, as
-    one that forks and leaves can have: it is found by its group. A race
-    the stand-ins hit too rarely to show, so shown on a listing made up."""
+def load(runner: str):
+    """The lampsuite at `runner`, as a module, leaving no compiled copy
+    beside it."""
+    sys.dont_write_bytecode = True
     spec = importlib.util.spec_from_loader("lampsuite", importlib.machinery.SourceFileLoader("lampsuite", runner))
     module = importlib.util.module_from_spec(spec)
     sys.modules["lampsuite"] = module  # its dataclasses look themselves up there
@@ -167,6 +205,15 @@ def a_group_is_found_in_the_listing(runner: str) -> str | None:
         spec.loader.exec_module(module)
     finally:
         del sys.modules["lampsuite"]
+    return module
+
+
+def a_group_is_found_in_the_listing(runner: str) -> str | None:
+    """lampsuite's own tree read from a listing in which a process in a
+    group already found has gone by the time its session is asked for, as
+    one that forks and leaves can have: it is found by its group. A race
+    the stand-ins hit too rarely to show, so shown on a listing made up."""
+    module = load(runner)
     me, session, group, hopper = os.getpid(), 900001, 900002, 900003
     module.processes = lambda: {me: (1, me, False), hopper: (1, group, False)}
     asked = module.os.getsid
@@ -182,6 +229,47 @@ def a_group_is_found_in_the_listing(runner: str) -> str | None:
     finally:
         module.os.getsid = asked
     return None if found == {hopper} else f"found {sorted(found)}, not the process in the group"
+
+
+def a_session_is_stopped_before_its_leader_is_collected(runner: str, bin_dir: str, root: str) -> str | None:
+    """lampsuite's run, with a build and a shard that each end at once:
+    whenever it stops what a session holds, the process that led it has
+    ended and is not yet collected, so its number, the session's and its
+    group's, can't have gone to another process to be signalled in its
+    place. Its numbers being given away can't be made to happen, so the
+    check is that each leader is still a zombie then."""
+    module = load(runner)
+    reap = module.reap
+    seen: list[tuple[int, str]] = []
+
+    def watched(sessions, *rest, **options):
+        for pid in sessions:
+            state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], stdout=subprocess.PIPE,
+                                   universal_newlines=True).stdout.strip()
+            seen.append((pid, state or "collected"))
+        return reap(sessions, *rest, **options)
+
+    module.reap = watched
+    plan = [module.Shard("rest")]
+    commands = [(plan[0], [sys.executable, "-c", "print('Test run with 1 test passed after 0.001 seconds.')"])]
+    args = argparse.Namespace(logs=os.path.join(root, "logs-collected"), skip_build=False, jobs=None, stall=5)
+    before = dict(os.environ)
+    os.environ.update(PATH=bin_dir + os.pathsep + before.get("PATH", ""), LAMPSUITE_CHECK_MODE="collected")
+    processes = module.Processes()
+    handles: list = []
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = module.run(args, "lamp-bible-core", plan, commands, processes, handles)
+    finally:
+        processes.close()
+        os.environ.clear()
+        os.environ.update(before)
+    if code != 0:
+        return f"the run failed ({code})"
+    if len(seen) != 2:
+        return f"stopped {len(seen)} sessions, not the build's and the shard's"
+    collected = [pid for pid, state in seen if not state.startswith("Z")]
+    return f"{collected} collected (or never ended) before their sessions were stopped" if collected else None
 
 
 def main() -> int:
@@ -205,6 +293,7 @@ def main() -> int:
                                 universal_newlines=True, check=True).stdout.count("\n"))
 
     failures = []
+    limited = []
 
     cases = []
 
@@ -221,10 +310,10 @@ def main() -> int:
         with open(printed, "w") as handle:
             run = subprocess.Popen(command, cwd=package, env=env, stdin=subprocess.DEVNULL,
                                    stdout=handle, stderr=subprocess.STDOUT)
-        # Two sessions a run, each said once all its processes are up: its
-        # own, and the one started apart.
-        expected = 2 * (1 if build else shards)
-        up = mode == "pass" or wait_for(lambda: len(sessions(record)) >= expected, 60)
+        # Three numbers a run, the last said once all its processes are up:
+        # the private hopper's group, the session started apart, and its own.
+        expected = 3 * (1 if build else shards)
+        up = mode == "pass" or wait_for(lambda: everything(record) >= expected, 60)
         if up:
             end(run, logs)
         try:
@@ -236,19 +325,25 @@ def main() -> int:
             output = handle.read()
         # Only the watcher answers SIGKILL, once the run is gone, so give it
         # a moment; every other way out stops them before the run exits.
-        survivors = alive(record)
+        survivors = alive(record, hoppers=False)
         if survivors and settle:
-            wait_for(lambda: not alive(record), settle, 0.2)
-            survivors = alive(record)
+            wait_for(lambda: not alive(record, hoppers=False), settle, 0.2)
+            survivors = alive(record, hoppers=False)
+        # The limit lampsuite's header records, said but not failed on.
+        hoppers = len(alive(record)) - len(alive(record, hoppers=False))
         problems = []
         if not up:
-            problems.append(f"the stand-ins never all came up ({len(sessions(record))} of {expected} sessions)")
+            problems.append(f"the stand-ins never all came up ({everything(record)} of {expected} numbers)")
         if survivors:
             problems.append(f"{len(survivors)} processes outlived the run: {survivors[:12]}")
         wrong = expect(run.returncode, output)
         if wrong:
             problems.append(wrong)
         print(f"{'ok  ' if not problems else 'FAIL'} {name} (exit {run.returncode})", flush=True)
+        if hoppers > 0:
+            limited.append(name)
+            print(f"     limit: {plural(hoppers, 'process')} of the hoppers in groups of their own outlived it,"
+                  " never found, as lampsuite's header says; stopped here by group")
         for problem in problems:
             print(f"     {problem}")
         if problems:
@@ -271,6 +366,17 @@ def main() -> int:
     def take_log(run, logs):
         os.remove(os.path.join(logs, "rest.log"))
 
+    def cancelled_twice(run, _logs):
+        # A Ctrl-C reaches buildlock and the run alike, and buildlock
+        # forwards it, so a second cancel can come while the first unwinds.
+        run.send_signal(signal.SIGINT)
+        run.send_signal(signal.SIGTERM)
+
+    def first_cancel_ends_it(got, out):
+        if got != 128 + signal.SIGINT:
+            return f"exit {got}, not {128 + signal.SIGINT}: a second cancel cut the stopping short"
+        return None if "still running as the run ended" in out else "did not say what it stopped"
+
     def failed(got, out):
         return None if got not in (0, None) and "FileNotFoundError" in out else "did not fail on the missing log"
 
@@ -291,9 +397,18 @@ def main() -> int:
         print(f"     {wrong}")
         failures.append("a group already found")
     try:
+        wrong = a_session_is_stopped_before_its_leader_is_collected(runner, bin_dir, root)
+    except Exception as error:  # a runner without the run it reads
+        wrong = f"could not be run: {error!r}"
+    print(f"{'ok  ' if not wrong else 'FAIL'} a leader is collected only once its session is stopped", flush=True)
+    if wrong:
+        print(f"     {wrong}")
+        failures.append("a leader collected")
+    try:
         case("an error once shards have started", "hold", take_log, failed)
         case("SIGTERM during the tests", "hold", signalled(signal.SIGTERM), exits(128 + signal.SIGTERM))
         case("SIGHUP during the tests", "hold", signalled(signal.SIGHUP), exits(128 + signal.SIGHUP))
+        case("two cancels at once", "hold", cancelled_twice, first_cancel_ends_it)
         case("SIGTERM during the build", "build", signalled(signal.SIGTERM), exits(128 + signal.SIGTERM), build=True)
         case("SIGKILL during the tests", "hold", signalled(signal.SIGKILL), exits(-signal.SIGKILL), settle=30)
         # Six seconds of silence, once every shard is up.
@@ -307,7 +422,10 @@ def main() -> int:
     if failures:
         print(f"\nlampsuite-check: FAILED: {'; '.join(failures)}")
         return 1
-    print("\nlampsuite-check: no process outlived the run, however it ended")
+    if limited:
+        print(f"\nlampsuite-check: the recorded limit showed in {len(limited)} of {len(cases)} cases:"
+              " a hopper in a group of its own")
+    print("\nlampsuite-check: no other process outlived the run, however it ended")
     return 0
 
 
