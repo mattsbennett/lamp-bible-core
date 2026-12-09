@@ -335,3 +335,7 @@ lexicon 3.1 plan of 2026-12-06 (`../LexiconArticlesPlan.md`).
 
 0159 (off Apple, a file's attributes are unknown and no filesystem's
 identity is trusted) is item 4 of the core portability plan.
+
+0160 (a writing import adds workspace files and never replaces one) is step
+3 of the writing import plan of 2026-12-08, kept beside the three
+repositories (`lamp-writing-import-plan.md`).

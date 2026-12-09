@@ -168,6 +168,24 @@ The kind of a **Writing**, from suggestions or typed by the writer; open, not a
 fixed list.
 _Avoid_: type, genre
 
+**Workspace**:
+A **Writing**'s folder on the Mac beside its text: its **Documents**, its
+**Sources**, and what Lamp keeps there for its **Writing chat**.
+_Avoid_: project folder, context folder
+_In code_: agent workspace (`AgentWorkspaces/Writing/<folder>`)
+
+**Document**:
+A Markdown or text file in a **Workspace** that the writer goes on editing
+beside the **Writing**, such as an outline or notes for a leader; it syncs to
+the phone.
+_Avoid_: companion, attachment
+
+**Source**:
+A file kept in a **Workspace** for reference, such as a PDF or a folder of
+notes; it is read, not edited, and can be let go to the **Server**.
+_Avoid_: context, context file, attachment
+_In code_: context (`context/`, `Context/`)
+
 **Personal note**:
 A note the reader attaches to a verse, shown in the Notes tool.
 _Avoid_: note (alone), annotation
