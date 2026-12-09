@@ -116,7 +116,13 @@ One item at a time, each landing green. Per item:
   change, not once per round. Five days of logs in December 2026 held 57
   hours of builds and tests, about half from agents running the full suites
   before review and again after the fixes. The gate:
-  - the full core and Mac `swift test`;
+  - the full core and Mac suites, each run by `Scripts/lampsuite` through
+    `anybuild` (`… --repo lamp-bible-macos -- ../lamp-bible-core/Scripts/lampsuite`,
+    and `--repo lamp-bible-core -- Scripts/lampsuite`), not a bare
+    `swift test`: one build, then the suite in shards side by side, every
+    test that encodes video in one of them. Its exit status covers every
+    shard, and it prints each shard's `Test run with` lines and a failed
+    shard's issues;
   - the Mac app's Debug `xcodebuild`;
   - where the phone changed, its full suite on the simulator;
   - where `LampPresentationUI` changed, its iOS Release build, in core:

@@ -28,7 +28,8 @@ It picks suites from the code's own structure, so there is no list to keep:
 - a file core's `Verification/coverage.json` lists or matches, in any repo,
   runs the tests that read coverage.json.
 
-What it cannot map runs that repo's whole suite: Package.swift or
+What it cannot map runs that repo's whole suite, sharded (`Scripts/lampsuite`):
+Package.swift or
 Package.resolved, a non-Swift file under Sources/ or Tests/ that no test
 names, a Swift file no test reaches. A file outside every target that no
 test names (Documentation/, a README) runs nothing, and it says so.
@@ -91,6 +92,8 @@ MEMBER_DECL = re.compile(
     re.M,
 )
 TEST_MARK = re.compile(r"@Test\b|@Suite\b|\bfunc test[A-Z_]\w*\s*\(")
+# The scripts that run the suites, which name suites without testing them.
+RUNNERS = {(CORE, "Scripts/lampcheck"), (CORE, "Scripts/lampsuite")}
 # Names too common to say anything about who uses a file.
 COMMON = {"init", "body", "id", "value", "name", "text", "url", "data", "count"}
 
@@ -376,9 +379,11 @@ def select(root: str, changes: dict[str, list[str]], index: Index,
                     if any((literal_paths(l)[1] or "").endswith("coverage.json") for l in f.literals):
                         readers.append((f, "coverage.json lists it"))
             if (repo in SWIFT_REPOS and not path.endswith((".swift", ".md"))
-                    and top != "Documentation"):
+                    and top != "Documentation" and (repo, path) not in RUNNERS):
                 # A script or a document that names a suite (a measurement
-                # script's `--filter`) is that suite's to check.
+                # script's `--filter`) is that suite's to check. Not the
+                # runners: lampsuite names the suites it shards, and no test
+                # runs it.
                 words = file_words(os.path.join(root, repo, path))
                 for f in tests_by_repo[repo]:
                     named = [s for s in f.suites if s in words]
@@ -533,7 +538,8 @@ def main() -> int:
         if pick.full:
             for reason in pick.full:
                 print(f"  FULL SUITE: {reason}")
-            plan.append((repo, ["swift", "test"]))
+            # Run in the repo's folder, beside core in either.
+            plan.append((repo, ["../lamp-bible-core/Scripts/lampsuite"]))
         elif pick.suites:
             print(f"  runs {pick.count()} of {suite_total(index, repo)} suites")
             plan.append((repo, ["swift", "test", "--filter", filter_regex(pick)]))

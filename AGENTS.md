@@ -32,8 +32,14 @@ it, while you work.
   run once per change, after the last review round and before the push,
   never once per round. Batch mutation checks, and stop a run that stalls
   for about 20 minutes. The `lamp-change-workflow` skill has the details.
-- `swift test` prints a `Test run with` summary for each test run. Check the
-  exit status and every one of those lines in the full log, not a tail of it.
+- Run a full suite, core's or the Mac's, with core's `Scripts/lampsuite`,
+  in that repo's folder and through `anybuild`
+  (`--repo lamp-bible-macos -- ../lamp-bible-core/Scripts/lampsuite`), not
+  with a bare `swift test`. It builds once and runs the suite as shards side
+  by side, keeping every test that encodes video in one shard. It fails if
+  any shard fails, crashes or stalls for 20 minutes, and prints every
+  shard's `Test run with` lines and a failed shard's issues. Read its exit
+  status and all of those lines, not a tail.
 - `swift test` also checks the Lean proofs in `Verification/`, which need elan
   (see [Verification/README.md](Verification/README.md)). The Lean model and
   the boundaries written in `Verification/coverage.json` must stay true to the

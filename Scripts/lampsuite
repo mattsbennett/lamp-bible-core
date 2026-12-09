@@ -1,0 +1,308 @@
+#!/usr/bin/env python3
+"""Run a repo's whole `swift test` suite as shards, side by side, after one build.
+
+    Scripts/lampsuite [--jobs N] [--stall MINUTES] [--logs DIR] [--skip-build] [--plan]
+
+Run it in lamp-bible-core or lamp-bible-macos (the package in the current
+folder says which), inside the build lock, as the full gate's `swift test`:
+
+    ~/.claude/bin/anybuild --name <session> --root <dir> --repo lamp-bible-macos -- \\
+        ../lamp-bible-core/Scripts/lampsuite
+
+It builds the tests once, then runs every shard as its own
+`swift test --skip-build --ignore-lock` process, all at once, each writing
+its own log. Most of a run's time is tests waiting for one main thread:
+every main-actor test in a process shares it, so the slowest suites are
+spread over processes, each with a main thread of its own. Measured on this
+Mac before the split (2026-12-09): the Mac's suite in four shards took 151 s
+against 256 s in one process, core's four test targets side by side 191 s
+against 235 s.
+
+Each shard but the last names the tests it runs, and skips what any shard
+before it names; the last names none, and runs the rest. So every test runs
+once, in the first shard that names it or else in the last, and a test
+renamed out of a shard still runs, in the last. A named shard that ran no
+test at all fails the run: its names are stale.
+
+Every test that encodes video stays in the last shard, together. The
+hardware encoder panicked this Mac once while several encodes ran at once,
+and `LampVideoEncodeGate` takes turns only within one process. The plan
+below is refused if a named shard names one of `ENCODING`; a suite that
+encodes is added there.
+
+The exit status is nonzero if the build fails or any shard fails, crashes
+or stalls; every shard's `Test run with` lines are printed, and a failed
+shard's issues, from its log. A shard whose log has not grown for
+`--stall` minutes (20) is stopped and fails the run: a time limit cannot
+interrupt a test blocked in a system call.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+
+
+@dataclass
+class Shard:
+    name: str
+    tests: list[str] = field(default_factory=list)  # regexes of test IDs; empty for the rest
+
+    @property
+    def is_rest(self) -> bool:
+        return not self.tests
+
+
+def tests(target: str, suite: str, *functions: str) -> list[str]:
+    """`Target.Suite/function(` for each function, or the whole suite."""
+    base = re.escape(f"{target}.{suite}") + "/"
+    return [base + re.escape(f) + r"\(" for f in functions] if functions else [base]
+
+
+PUI, MODULEKIT, LAMPCORE = "LampPresentationUITests", "LampModuleKitTests", "LampCoreTests"
+MAC = "LampBibleMacTests"
+
+# Balanced on this Mac, side by side, where every shard takes longer than
+# it would alone: on 2026-12-09 core's shards each took 116-126 s, and the
+# Mac's 68-120 s until the Vespers variants moved beside DeckToolTests'
+# rest. Rebalance from the times a run prints.
+PLANS: dict[str, list[Shard]] = {
+    "lamp-bible-core": [
+        # One main-actor test of 442 cases, about 110 s, in thirds.
+        Shard("surfaces-1", tests(PUI, "LampSlideSurfaceAgreementTests", "whatIsDrawnUnderEachMarkIsWhatWasJudgedInTheFirstThird")),
+        Shard("surfaces-2", tests(PUI, "LampSlideSurfaceAgreementTests", "whatIsDrawnUnderEachMarkIsWhatWasJudgedInTheSecondThird")),
+        Shard("surfaces-3", tests(PUI, "LampSlideSurfaceAgreementTests", "whatIsDrawnUnderEachMarkIsWhatWasJudgedInTheLastThird")),
+        Shard("backdrops", tests(PUI, "LampPresentationBackdropSurveyCanvasTests")
+              + tests(PUI, "LampSlideFrameReadabilityRenderTests") + tests(PUI, "LampBackdropCornerTests")),
+        Shard("modulekit", [r"^" + re.escape(MODULEKIT) + r"\."]),
+        Shard("lampcore", [r"^" + re.escape(LAMPCORE) + r"\."]),
+        Shard("rest"),
+    ],
+    "lamp-bible-macos": [
+        Shard("templates-1", tests(MAC, "DesignTemplateTests", "eachTemplateInTheFirstFourThemes")),
+        Shard("templates-2", tests(MAC, "DesignTemplateTests", "eachTemplateInTheLastThreeThemes")),
+        Shard("scan", tests(MAC, "DeckToolTests", "theScanAgreesWithTheFirstSlidesDrawn", "theScanAgreesWithTheLastSlidesDrawn")),
+        Shard("surveys", tests(MAC, "DeckToolTests", "surveyBackdropReportsTheCanvassOwnSurvey",
+                               "surveyBackdropReadsALoopsGreysInItsTint", "surveyBackdropEchoesTheFrameHoldingThePictureBeside",
+                               "surveyBackdropSolvesTheLeastWash")),
+        # The rest of DeckToolTests, which skips what the two above run,
+        # and the template variants.
+        Shard("decktool", tests(MAC, "DesignTemplateTests", "eachVariantInVespers") + tests(MAC, "DeckToolTests")),
+        Shard("designkit", tests(MAC, "DesignKitTests")),
+        Shard("designgate", tests(MAC, "DesignGateTests")),
+        Shard("rest"),
+    ],
+}
+
+# The suites that encode video, which only the rest may run (see above).
+ENCODING: dict[str, list[str]] = {
+    "lamp-bible-core": ["LampPresentationVideoPlaybackTests"],
+    "lamp-bible-macos": [
+        "LampAnimationCaptureTests", "LampAnimationRendererTests", "LampAnimationThreeTests",
+        "LampAnimationWebGPUTests", "LampVideoFramesTests", "LampVideoPreparationTests",
+        "LampVisuallyLosslessVideoTests",
+    ],
+}
+
+SUMMARY = re.compile(r"Test run with (\d+) tests?\b.*")
+# XCTest's total for a bundle, under the summary of all its tests.
+XCTEST_SUMMARY = re.compile(r"Test Suite 'All tests' (?:passed|failed) at [^\n]*\n\s*Executed (\d+) tests?")
+ISSUE = re.compile(r"recorded an issue|failed after|error:|Fatal error|signal code|crashed")
+DETAIL = "\U00100135"  # the mark Swift Testing puts before an issue's details
+
+
+def package_name(directory: str) -> str | None:
+    try:
+        with open(os.path.join(directory, "Package.swift"), encoding="utf-8") as handle:
+            text = handle.read()
+    except OSError:
+        return None
+    match = re.search(r'Package\(\s*name:\s*"([^"]+)"', text)
+    return match.group(1) if match else None
+
+
+def check(plan: list[Shard], encoding: list[str]) -> None:
+    if not plan or not plan[-1].is_rest or any(s.is_rest for s in plan[:-1]):
+        raise SystemExit("lampsuite: a plan ends with its one rest shard")
+    names = [s.name for s in plan]
+    if len(set(names)) != len(names):
+        raise SystemExit("lampsuite: two shards share a name")
+    for shard in plan[:-1]:
+        for suite in encoding:
+            if any(re.escape(suite) in pattern or suite in pattern for pattern in shard.tests):
+                raise SystemExit(f"lampsuite: {shard.name} names {suite}, which encodes video; only the rest runs it")
+
+
+def arguments(shard: Shard, plan: list[Shard]) -> list[str]:
+    """What `shard` runs: what it names, less what an earlier shard names."""
+    def either(patterns: list[str]) -> str:
+        return "|".join(f"(?:{p})" for p in patterns)
+    earlier = [p for s in plan[:plan.index(shard)] for p in s.tests]
+    out = [] if shard.is_rest else ["--filter", either(shard.tests)]
+    return out + (["--skip", either(earlier)] if earlier else [])
+
+
+def stop(process: subprocess.Popen) -> None:
+    """Stops a shard and everything it started: its own process group."""
+    for sig, wait in ((signal.SIGTERM, 10), (signal.SIGKILL, 5)):
+        try:
+            os.killpg(process.pid, sig)
+        except ProcessLookupError:
+            return
+        try:
+            process.wait(timeout=wait)
+            return
+        except subprocess.TimeoutExpired:
+            continue
+
+
+def summaries(text: str) -> list[str]:
+    return [m.group(0).strip() for m in SUMMARY.finditer(text)]
+
+
+def issues(text: str, limit: int = 160) -> list[str]:
+    """A failed shard's issues: each line naming one, and its details."""
+    lines = text.splitlines()
+    out: list[str] = []
+    for index, line in enumerate(lines):
+        if not ISSUE.search(line) or "passed after" in line:
+            continue
+        out.append(line.rstrip())
+        for detail in lines[index + 1:index + 13]:
+            if not detail.lstrip().startswith(DETAIL):
+                break
+            out.append(detail.rstrip()[:300])
+        if len(out) >= limit:
+            out.append("…")
+            break
+    return out
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--jobs", "-j", help="compile this many jobs at a time (swift build -j)")
+    parser.add_argument("--stall", type=float, default=20, help="minutes a shard's log may stand still (20)")
+    parser.add_argument("--logs", help="where each shard's log goes (default .build/lampsuite)")
+    parser.add_argument("--skip-build", action="store_true", help="the tests are already built")
+    parser.add_argument("--plan", action="store_true", help="print each shard's swift test command, run nothing")
+    args = parser.parse_args()
+
+    here = os.getcwd()
+    package = package_name(here)
+    if package not in PLANS:
+        raise SystemExit(f"lampsuite: {here} is not a package with a plan ({', '.join(PLANS)}); run it in one")
+    plan = PLANS[package]
+    check(plan, ENCODING.get(package, []))
+    commands = [(s, ["swift", "test", "--skip-build", "--ignore-lock", *arguments(s, plan)]) for s in plan]
+    if args.plan:
+        for shard, command in commands:
+            print(f"{shard.name}: {' '.join(command)}")
+        return 0
+
+    logs = os.path.abspath(args.logs or os.path.join(here, ".build", "lampsuite"))
+    os.makedirs(logs, exist_ok=True)
+    started = time.monotonic()
+    if not args.skip_build:
+        build = ["swift", "build", "--build-tests"] + (["-j", args.jobs] if args.jobs else [])
+        print(f"lampsuite: {package}: {' '.join(build)}", flush=True)
+        code = subprocess.run(build, stdin=subprocess.DEVNULL).returncode
+        if code != 0:
+            print(f"lampsuite: the build failed ({code})", file=sys.stderr)
+            return code
+        print(f"lampsuite: built in {time.monotonic() - started:.0f}s", flush=True)
+
+    running: dict[str, tuple[Shard, subprocess.Popen, str, float]] = {}
+    handles = []
+
+    def stop_all(number, _frame) -> None:
+        for _, process, _, _ in running.values():
+            stop(process)
+        sys.exit(128 + number)
+
+    for caught in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(caught, stop_all)
+
+    tests_started = time.monotonic()
+    print(f"lampsuite: {len(plan)} shards side by side; logs in {logs}", flush=True)
+    for shard, command in commands:
+        path = os.path.join(logs, f"{shard.name}.log")
+        handle = open(path, "w", encoding="utf-8")
+        handles.append(handle)
+        process = subprocess.Popen(command, stdout=handle, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                   start_new_session=True)
+        running[shard.name] = (shard, process, path, time.monotonic())
+
+    results: dict[str, tuple[int, float, bool]] = {}  # code, seconds, stalled
+    grown: dict[str, tuple[int, float]] = {name: (0, time.monotonic()) for name in running}
+    said = time.monotonic()
+    while len(results) < len(running):
+        time.sleep(2)
+        now = time.monotonic()
+        for name, (shard, process, path, began) in running.items():
+            if name in results:
+                continue
+            code = process.poll()
+            if code is not None:
+                results[name] = (code, now - began, False)
+                print(f"lampsuite: {name} {'passed' if code == 0 else f'FAILED ({code})'} in {now - began:.0f}s",
+                      flush=True)
+                continue
+            size = os.path.getsize(path)
+            if size != grown[name][0]:
+                grown[name] = (size, now)
+            elif now - grown[name][1] > args.stall * 60:
+                print(f"lampsuite: {name} wrote nothing for {args.stall:g} minutes; stopping it", flush=True)
+                stop(process)
+                results[name] = (process.returncode if process.returncode is not None else -9, now - began, True)
+        if now - said >= 60 and len(results) < len(running):
+            said = now
+            left = [n for n in running if n not in results]
+            print(f"lampsuite: {now - tests_started:.0f}s, still running: {', '.join(left)}", flush=True)
+    for handle in handles:
+        handle.close()
+
+    failed = []
+    print(f"\nlampsuite: {package}: tests took {time.monotonic() - tests_started:.0f}s")
+    for shard, _ in commands:
+        code, seconds, stalled = results[shard.name]
+        path = running[shard.name][2]
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+        lines = summaries(text)
+        ran = sum(int(SUMMARY.match(l).group(1)) for l in lines)
+        xctests = sum(int(m.group(1)) for m in XCTEST_SUMMARY.finditer(text))
+        state = "stalled" if stalled else ("passed" if code == 0 else f"failed ({code})")
+        print(f"== {shard.name}: {state} in {seconds:.0f}s, {path}")
+        for line in lines:
+            print(f"   {line}")
+        if xctests:
+            print(f"   (XCTest: {xctests} tests)")
+        why = None
+        if stalled:
+            why = "stalled"
+        elif code != 0:
+            why = f"exit {code}"
+        elif not lines:
+            why = "no Test run with line"
+        elif not shard.is_rest and ran == 0:
+            why = "ran no tests: its names in Scripts/lampsuite are stale"
+        if why:
+            failed.append(shard.name)
+            print(f"   FAILED: {why}")
+            found = issues(text)
+            for line in found or text.splitlines()[-40:]:
+                print(f"   | {line}")
+    if failed:
+        print(f"\nlampsuite: FAILED: {', '.join(failed)}")
+        return 1
+    print(f"\nlampsuite: every shard passed ({time.monotonic() - started:.0f}s in all)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
