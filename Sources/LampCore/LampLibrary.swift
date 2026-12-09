@@ -2611,7 +2611,7 @@ public actor LampLibrary {
             devotional, preserveLastModified: false, condition: nil,
             notNewerThan: revision, mustBeStored: true
         ) {
-        case .written(let saved, _): .saved(saved)
+        case .written(let saved, let stored): .saved(stored ?? saved)
         case .refused: .newer
         case .notStored: .notStored
         }
@@ -2677,13 +2677,16 @@ public actor LampLibrary {
                 guard stored == condition else { return .refused }
             }
             if notNewerThan != nil || mustBeStored {
-                let stored = try Row.fetchOne(
-                    db, sql: "SELECT * FROM personal_devotionals WHERE id = ?", arguments: [identifier]
-                ).map(makePersonalDevotional)
-                if mustBeStored, stored == nil { return .notStored }
-                if let notNewerThan, let storedModified = stored?.lastModified,
-                   Int(storedModified.timeIntervalSince1970.rounded(.down))
-                    > Int(notNewerThan.timeIntervalSince1970.rounded(.down)) {
+                // The stored copy's second alone, from the (id, last_modified)
+                // index: a row read whole here was a whole writing decoded
+                // inside the write, for a save that may be refused.
+                let row = try Row.fetchOne(
+                    db, sql: "SELECT last_modified FROM personal_devotionals WHERE id = ?", arguments: [identifier]
+                )
+                if mustBeStored, row == nil { return .notStored }
+                let storedSecond: Int? = row?["last_modified"]
+                if let notNewerThan, let storedSecond,
+                   storedSecond > Int(notNewerThan.timeIntervalSince1970.rounded(.down)) {
                     return .refused
                 }
             }
@@ -2778,7 +2781,8 @@ public actor LampLibrary {
             if !preserveLastModified {
                 try Self.recordPresence(db, .devotional, saved.id)
             }
-            let stored = condition == nil ? nil : try Row.fetchOne(
+            // Read back for a caller that is handed the copy as stored.
+            let stored = condition == nil && !mustBeStored ? nil : try Row.fetchOne(
                 db, sql: "SELECT * FROM personal_devotionals WHERE id = ?", arguments: [saved.id]
             ).map(makePersonalDevotional)
             return .written(saved: saved, stored: stored)

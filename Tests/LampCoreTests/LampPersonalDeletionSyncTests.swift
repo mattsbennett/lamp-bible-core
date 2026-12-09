@@ -103,7 +103,6 @@ struct LampPersonalDeletionSyncTests {
         let opened = try await devices.a.savePersonalDevotional(writing("w", "Open here"))
         try await devices.sync(from: devices.a, to: devices.b)
 
-        try await pause()
         try await devices.b.deletePersonalDevotional(id: "w")
         try await devices.sync(from: devices.b, to: devices.a)
         let held = try #require(opened.lastModified)

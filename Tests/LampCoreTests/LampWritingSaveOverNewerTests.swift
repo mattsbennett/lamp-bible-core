@@ -45,7 +45,6 @@ struct LampWritingSaveOverNewerTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = LampLibrary(rootURL: root)
         let held = try #require(try await library.savePersonalDevotional(writing("mine", modified: 0)).lastModified)
-        try await Task.sleep(for: .milliseconds(5))
         try await library.deletePersonalDevotional(id: "W1")
         let deletion = try await library.personalDeletionLedger().entry(.devotional, "W1")
 
@@ -73,6 +72,8 @@ struct LampWritingSaveOverNewerTests {
             writing("edited", modified: 0), overCopySavedAt: Date(timeIntervalSince1970: 1_800_000_200.4)
         ) else { Issue.record("not saved"); return }
         #expect(saved.content == "edited")
+        // The copy as stored: its creation kept, its time to the second.
+        #expect(try await library.personalDevotional(id: "W1") == saved)
 
         guard case .saved = try await library.savePersonalDevotional(
             writing("again", modified: 0), overCopySavedAt: nil
