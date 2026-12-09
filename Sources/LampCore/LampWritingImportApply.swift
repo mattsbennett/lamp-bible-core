@@ -381,10 +381,12 @@ public extension LampWritingImport {
         var assetFingerprints: [String: String] = [:]
         if !store.supportsDecks {
             errors.append("Decks are imported on the Mac.")
-            // Its slides still counted, for the row, from the file as given.
+            // Its slides still counted for the row, from the file as given,
+            // as they are below for a deck whose writing is rejected.
             summary = (try? LampPresentationDeckStore.decodeUnvalidated(file.data)).map(deckSummary)
         } else if writingAction == .rejected {
             errors.append("Its writing cannot be imported, so neither can its deck.")
+            summary = (try? LampPresentationDeckStore.decodeUnvalidated(file.data)).map(deckSummary)
         } else {
             do {
                 var deck = try LampPresentationDeckStore.decodeUnvalidated(file.data)
@@ -487,15 +489,19 @@ public extension LampWritingImport {
     }
 
     /// A slide with a picture on it, its design's still among them, and no
-    /// words of its own: no block with text but a picture's, and no chart.
-    /// Asked of an imported deck only. A photograph on a slide of its own is
-    /// a fine slide in Slide Studio; a deck made all of them is likely
-    /// pictures of slides, which is what an import should catch.
+    /// words it draws: no block with text but a picture's that its layout
+    /// or frames draw, and no chart. Words the slide holds but does not draw
+    /// are not on it to read. Asked of an imported deck only. A photograph
+    /// on a slide of its own is a fine slide in Slide Studio; a deck made
+    /// all of them is likely pictures of slides, which is what an import
+    /// should catch.
     static func showsPictureOnly(_ slide: LampPresentationSlide) -> Bool {
         guard !slide.assetPaths.isEmpty else { return false }
+        let plan = slide.plan
+        let undrawn = Set((slide.composedPlan(over: plan)?.ignored ?? plan.ignored).map(\.id))
         return !slide.blocks.contains { block in
-            block.kind == .chart
-                || (block.kind != .image && !block.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            !undrawn.contains(block.id) && (block.kind == .chart
+                || (block.kind != .image && !block.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
         }
     }
 
@@ -885,6 +891,11 @@ public extension LampWritingImport {
                 done
             } else if item.action == .rejected {
                 (.rejected, item.errors.joined(separator: " "))
+            } else if item.action == .unchanged, item.kind == .writing,
+                      existing[item.writingID] != plan.locals[item.id] {
+                // Changed or gone since the plan read it the same as the
+                // file: not as the file has it now, whatever the plan said.
+                (.refused, "Changed in Lamp after this import was planned, when it matched the file, so it was left as it is. Import again to compare it with the file.")
             } else if item.action == .unchanged {
                 (.unchanged, item.kind == .deck
                     ? "Lamp already has this deck as the file has it."

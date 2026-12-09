@@ -169,15 +169,69 @@ struct LampWritingImportOutcomeTests {
         #expect(!LampWritingImport.showsPictureOnly(LampPresentationSlide(
             layout: .image, blocks: [picture, .init(kind: .caption, text: "The field")]
         )))
+        var behind = picture
+        behind.placement = .background
         #expect(!LampWritingImport.showsPictureOnly(LampPresentationSlide(
-            layout: .image, blocks: [picture, .init(kind: .chart, text: "")]
-        )))
+            layout: .image, blocks: [behind, .init(kind: .chart, text: "")]
+        )), "a chart drawn over a picture")
         #expect(!LampWritingImport.showsPictureOnly(LampPresentationSlide(
             layout: .title, blocks: [.init(kind: .title, text: "   ")]
         )), "no picture, no words: an empty slide, not a picture")
         #expect(LampWritingImport.showsPictureOnly(LampPresentationSlide(
             layout: .image, blocks: [picture, .init(kind: .body, text: " \n ")]
         )))
+        // Words the layout does not draw are not words on the slide: a
+        // picture layout draws its heading, never a body.
+        #expect(LampWritingImport.showsPictureOnly(LampPresentationSlide(
+            layout: .image, blocks: [picture, .init(kind: .body, text: "The words of the slide")]
+        )))
+        #expect(!LampWritingImport.showsPictureOnly(LampPresentationSlide(
+            layout: .image, blocks: [.init(kind: .title, text: "The field"), picture]
+        )))
+    }
+
+    /// A writing the plan found as the file has it, changed or deleted in
+    /// Lamp before Import is pressed, is not reported as unchanged.
+    @Test func anUnchangedRowChangedBeforeImportIsNotReportedUnchanged() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("talks")
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        try write("# The Flood\n\nForty days.", to: "flood.md", in: folder)
+        try write("# The Ark\n\nGopher wood.", to: "ark.md", in: folder)
+        let earlier = try await library.planWritingImport(LampWritingImport.files(at: folder))
+        try await library.applyWritingImport(earlier, selecting: Set(earlier.items.map(\.id)))
+
+        try write("# Rain\n\nIt began.", to: "rain.md", in: folder)
+        let plan = try await library.planWritingImport(LampWritingImport.files(at: folder))
+        let row = Dictionary(plan.items.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+        #expect(row["talks/flood.md"]?.action == .unchanged)
+        let floodID = try #require(row["talks/flood.md"]).writingID
+        let rainRow = try #require(row["talks/rain.md"]).id
+        let flood = try #require(try await library.personalDevotional(id: floodID))
+        try await library.savePersonalDevotional(flood.withContent("Edited in Lamp meanwhile."))
+        let result = try await library.applyWritingImport(plan, selecting: [rainRow])
+
+        let outcome = Dictionary(result.outcomes.map { ($0.item.path, $0) }, uniquingKeysWith: { first, _ in first })
+        #expect(outcome["talks/flood.md"]?.state == .refused)
+        #expect(outcome["talks/flood.md"]?.reason.hasPrefix("Changed in Lamp after this import was planned, when it matched the file") == true)
+        #expect(outcome["talks/ark.md"]?.state == .unchanged)
+        #expect(outcome["talks/rain.md"]?.state == .imported)
+    }
+
+    /// A deck beside a writing that cannot be imported is rejected with it,
+    /// and its row still counts its slides.
+    @Test func aDeckBesideARejectedWritingStillCountsItsSlides() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("talks")
+        // A link to a verse that does not exist rejects the writing.
+        try write("# Broken\n\nSee [the verse](lampbible://verse/1001099).", to: "broken.md", in: folder)
+        try write(try titleDeck(id: "broken-deck", title: "Broken"), to: "broken.lampdeck", in: folder)
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        let plan = try await library.planWritingImport(LampWritingImport.files(at: folder))
+        #expect(plan.items.map(\.action) == [.rejected, .rejected], "\(plan.items.map(\.errors))")
+        #expect(plan.items.last?.deck?.slides == 1)
     }
 
     @Test func thePictureOnlyWarningNamesTheSlidesAndIsStrongerForMostOfADeck() {

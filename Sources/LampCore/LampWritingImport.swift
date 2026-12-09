@@ -251,9 +251,9 @@ public struct LampWritingImportOutcome: Codable, Equatable, Sendable {
         case unchanged
         /// It could have been imported, and was left unticked.
         case notChosen
-        /// Chosen, and not written, because of something in the library: a
-        /// copy changed after the plan was made, or a deck's writing not
-        /// there. `reason` says which.
+        /// Not written because of something in the library: a copy changed
+        /// after the plan was made (an unchanged row's too), or a deck's
+        /// writing not there. `reason` says which.
         case refused
         /// Chosen, and not written, because something went wrong.
         case failed
