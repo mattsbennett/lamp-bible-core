@@ -92,9 +92,9 @@ struct LampPresentationDeckValidatorStackTests {
 
     static var worstSlide: LampPresentationSlide { LampPresentationStackSlides.worst }
 
-    @Test func theValidatorStaysInsideItsStackBudget() {
+    @Test func theValidatorStaysInsideItsStackBudget() throws {
         let deck = LampPresentationDeck(id: "stack", title: "Stack", slides: [Self.worstSlide])
-        let measured = StackPainter.depth { _ = LampPresentationDeckValidator.validate(deck) }
+        let measured = try #require(StackPainter.depth { _ = LampPresentationDeckValidator.validate(deck) })
         #expect(measured.threadStack >= 512 * 1024)
         #expect(measured.bytes > 0)
         #expect(measured.bytes <= Self.budget, "validate reached \(measured.bytes) bytes of stack; its budget is \(Self.budget)")
@@ -102,8 +102,8 @@ struct LampPresentationDeckValidatorStackTests {
 
     /// The painter sees stack it was shown: a chain of frames each writing
     /// 512 bytes reads as at least their sum.
-    @Test func thePainterSeesTheStackUsed() {
-        let measured = StackPainter.depth { _ = StackPainter.descend(64) }
+    @Test func thePainterSeesTheStackUsed() throws {
+        let measured = try #require(StackPainter.depth { _ = StackPainter.descend(64) })
         #expect(measured.bytes >= 64 * 512, "\(measured.bytes)")
         #expect(measured.bytes < 256 * 1024, "\(measured.bytes)")
     }
@@ -140,8 +140,10 @@ enum StackPainter {
     }
 
     /// Runs `work` on a new thread with `size` bytes of stack, and answers
-    /// how many bytes of it `work` reached below its caller.
-    static func depth(size: Int = 512 * 1024, _ work: @escaping @Sendable () -> Void) -> (bytes: Int, threadStack: Int) {
+    /// how many bytes of it `work` reached below its caller; nil where it
+    /// has not finished in a minute, so work that never ends fails the
+    /// test rather than holding the run.
+    static func depth(size: Int = 512 * 1024, _ work: @escaping @Sendable () -> Void) -> (bytes: Int, threadStack: Int)? {
         final class Result: @unchecked Sendable { var bytes = 0; var threadStack = 0 }
         let result = Result()
         let done = DispatchSemaphore(value: 0)
@@ -162,7 +164,7 @@ enum StackPainter {
         }
         thread.stackSize = size
         thread.start()
-        done.wait()
+        guard done.wait(timeout: .now() + 60) == .success else { return nil }
         return (result.bytes, result.threadStack)
     }
 }

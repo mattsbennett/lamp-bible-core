@@ -5,8 +5,6 @@ import Foundation
 import Testing
 @testable import LampModuleKit
 
-/// Serialized, so the footprint test is not measuring its neighbours.
-@Suite(.serialized)
 struct LampZlibTests {
     private func temporaryURL() -> URL {
         FileManager.default.temporaryDirectory
@@ -212,12 +210,23 @@ struct LampZlibTests {
 
     /// The unpack holds a chunk of each side, never a file: 64 MiB that
     /// will not pack grows the footprint by far less than its size. The
-    /// bound is half the file, not the two chunks it needs, because the
-    /// footprint is the whole process's and other suites run beside this.
-    /// It catches the unpacked bytes held in memory, as `NSData.decompressed`
-    /// holds them; a mapped read of the source is not in the footprint.
-    @Test func theFootprintStaysBoundedWhileUnpacking() throws {
-        let size = 64 << 20
+    /// footprint is the whole process's, so it is measured in a process of
+    /// its own that does nothing else: in the test process, the suites
+    /// running beside this one grew it too. The bound is still half the
+    /// file, not the two chunks the unpack needs. It catches the unpacked
+    /// bytes held in memory, as `NSData.decompressed` holds them; a mapped
+    /// read of the source is not in the footprint.
+    @Test func theFootprintStaysBoundedWhileUnpacking() async {
+        await #expect(processExitsWith: .success) {
+            let grew = try LampZlibTests.footprintGrowthUnpacking(bytes: 64 << 20)
+            #expect(grew < 32 << 20, "grew \(grew >> 20) MiB")
+            if grew >= 32 << 20 { exit(EXIT_FAILURE) }
+        }
+    }
+
+    /// How far the footprint rose above where it started while `bytes` of
+    /// noise, which will not pack, were unpacked from a file to a file.
+    private static func footprintGrowthUnpacking(bytes size: Int) throws -> Int {
         var state: UInt64 = 0x6C61_6D70
         var noise = Data(count: size)
         noise.withUnsafeMutableBytes { buffer in
@@ -229,22 +238,23 @@ struct LampZlibTests {
                 words[index] = state &* 0x2545_F491_4F6C_DD1D
             }
         }
-        let packed = try packedFile(noise)
-        noise = Data()
-        let url = temporaryURL()
+        let directory = FileManager.default.temporaryDirectory
+        let packed = directory.appendingPathComponent("lamp-zlib-\(UUID().uuidString)")
+        let url = directory.appendingPathComponent("lamp-zlib-\(UUID().uuidString)")
         defer {
             try? FileManager.default.removeItem(at: packed)
             try? FileManager.default.removeItem(at: url)
         }
+        try ((noise as NSData).compressed(using: .zlib) as Data).write(to: packed)
+        noise = Data()
 
-        let start = Self.footprint()
+        let start = footprint()
         var peak = start
         try LampZlib.decompress(fileAt: packed, to: url, maximumBytes: .max) {
-            peak = max(peak, Self.footprint())
+            peak = max(peak, footprint())
         }
-
         #expect(try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int == size)
-        #expect(peak - start < 32 << 20, "grew \((peak - start) >> 20) MiB")
+        return peak - start
     }
 
     /// The streamed packer writes `NSData.compressed(using: .zlib)`'s bytes
