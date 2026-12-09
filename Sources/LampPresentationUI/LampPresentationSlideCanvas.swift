@@ -309,6 +309,19 @@ public struct LampPresentationSlideCanvas: View {
         return copy
     }
 
+    /// Runs `draw` with every file a slide draws read as the disk has it
+    /// now, for a picture of a slide drawn once and kept: a strip's
+    /// thumbnail, a page of an export.
+    ///
+    /// On the main thread a slide takes each file as it was first read and
+    /// has it read again about a second later; where it changed, the
+    /// canvases on screen are drawn again. A picture already taken is not,
+    /// so drawn from what was kept it would show a replaced file as it was,
+    /// for good.
+    public static func drawingFilesAsTheyAreNow<Drawn>(_ draw: () throws -> Drawn) rethrows -> Drawn {
+        try LampPresentationAssetImageCache.$readsFresh.withValue(true, operation: draw)
+    }
+
     private func isShown(_ part: LampPresentationRevealPlan.Part) -> Bool {
         revealPlan.isShown(part, atStep: revealStep)
     }

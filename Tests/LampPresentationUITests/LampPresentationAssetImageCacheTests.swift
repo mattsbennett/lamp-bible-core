@@ -132,6 +132,29 @@ struct LampPresentationAssetImageCacheTests {
         #expect(backdrop == fresh)
     }
 
+    /// A slide drawn into a picture to keep, right after its picture was
+    /// replaced, is drawn with the new one: nothing would draw a picture
+    /// already taken again once the kept revision is read again.
+    @Test func aPictureDrawnToKeepReadsItsFilesAsTheyAreNow() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("lamp-image-now-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("picture.png")
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let slide = LampPresentationSlide(layout: .blank, blocks: [
+            .init(kind: .image, assetPath: "picture.png", altText: "P", placement: .background),
+        ])
+        try png(red: 1, blue: 0, side: 24).write(to: file)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+        let before = try centre(of: slide, in: folder)
+        #expect(before.r > 200 && before.b < 60, "drawn red: \(before)")
+
+        try png(red: 0, blue: 1, side: 48).write(to: file)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+        let after = try LampPresentationSlideCanvas.drawingFilesAsTheyAreNow { try centre(of: slide, in: folder) }
+        #expect(after.b > 200 && after.r < 60, "drawn blue: \(after)")
+    }
+
     /// A picture's tinted copy is kept under the revision its picture was
     /// read at: a file replaced between two reads of its revision kept the
     /// old picture's tint under the new revision, and drew it from then on
