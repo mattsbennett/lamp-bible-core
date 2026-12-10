@@ -96,6 +96,9 @@ install_timer() {
   base=$(mkdir -p "$1" && cd "$1" && pwd) || return 1
   local units="$HOME/.config/systemd/user"
   mkdir -p "$units" || return 1
+  # An ssh session that isn't a login has no runtime directory, without which
+  # systemctl can't reach the user's manager.
+  export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
   if [ ! -d "$base/lamp-bible-core/.git" ]; then
     git clone -q https://github.com/mattsbennett/lamp-bible-core.git "$base/lamp-bible-core" || return 1
   fi
