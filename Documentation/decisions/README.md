@@ -340,5 +340,5 @@ identity is trusted) is item 4 of the core portability plan.
 3 of the writing import plan of 2026-12-08, kept beside the three
 repositories (`lamp-writing-import-plan.md`).
 
-0160 (a slide list shows pictures its canvas drew and kept) is item 1 of the
+0161 (a slide list shows pictures its canvas drew and kept) is item 1 of the
 slide list pictures plan of 2026-12-07 (`../SlideListPicturesPlan.md`).

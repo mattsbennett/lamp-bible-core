@@ -1,4 +1,4 @@
-# 0160. A slide list shows pictures its canvas drew and kept
+# 0161. A slide list shows pictures its canvas drew and kept
 
 A deck's slide list drew every thumbnail as a live slide canvas. On an
 iPhone 16, a deck with a photo behind nearly every slide hitched for 5.6 s of

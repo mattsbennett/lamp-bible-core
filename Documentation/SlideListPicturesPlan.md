@@ -38,8 +38,8 @@ What remains is the cost of live canvases: Core Animation commit, AttributeGraph
    - a file replaced mid-draw keeps nothing;
    - scale doubles the read size.
 
-   Record 0160 goes with it.
-2. **Core: async pipeline and the `LampSlidePicture` view.** The files' revisions and the pictures at the drawn size are read off the main thread first, then one draw per turn, visible rows before ahead. A video slide's movie is still checked on the main thread as it is drawn (whether it is there, and its size): a known cost, written down in record 0160. The view takes its shelf from an environment key, and each draw is signposted.
+   Record 0161 goes with it.
+2. **Core: async pipeline and the `LampSlidePicture` view.** The files' revisions and the pictures at the drawn size are read off the main thread first, then one draw per turn, visible rows before ahead. A video slide's movie is still checked on the main thread as it is drawn (whether it is there, and its size): a known cost, written down in record 0161. The view takes its shelf from an environment key, and each draw is signposted.
 3. **Phone: `DeckViewerView`'s slide list adopts.** Decided by recording R1.
 4. **Phone: the slide behind the list sheet stops playing video while the list is up.** That is the 4% video-tint cost.
 5. **Core: one revision sweep per shelf**, once a second, off the main thread, for files with a mounted picture. A still list then sees a replaced file within about a second.
@@ -100,7 +100,7 @@ Four review rounds kept finding new orderings of one race: a slide's draw agains
 - change watchers dropped past the bound are told.
 
 **Still recorded, not fixed:**
-- **The movie check.** It goes to the disk directly, bypassing the table. Record 0160's "a cost, not a wrong picture" is amended: a movie that goes away and comes back during a draw can leave a picture inked as if there were no movie. The fix already named (pass the pre-read's movie facts into the canvas) closes both.
+- **The movie check.** It goes to the disk directly, bypassing the table. Record 0161's "a cost, not a wrong picture" is amended: a movie that goes away and comes back during a draw can leave a picture inked as if there were no movie. The fix already named (pass the pre-read's movie facts into the canvas) closes both.
 - **The image cache's stat-then-read** can hold newer pixels under an older revision. Live canvases share this.
 - **Two rows of one slide id with different styles** displace each other on the shelf. This costs a redraw, never a wrong picture.
 
