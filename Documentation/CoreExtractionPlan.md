@@ -44,6 +44,11 @@ reached the items that wait for a real app.
   no `NSObject` there, so values are compared by `LampPropertyListEquality`,
   which the Mac's tests hold to `isEqual`. How a Windows or Android app keeps
   its preferences is that platform's plan.
+- **4. The Mac's pass is its own value**, `LampSyncMacPass` in the Mac's
+  support library: the gather, the engine's run and the settings, ledgers
+  and records around it, taking what it read from the controller as inputs
+  and handing back what it did. The controller keeps scheduling,
+  credentials, status, probes, offloads and the Move.
 
 ## Order
 
@@ -53,7 +58,6 @@ decision that lives only in an app can't be held to the Lean model
 
 | # | Item | Size | Test that fails without it | App change |
 |---|---|---|---|---|
-| 4 | `gather` and `runBundlePass` lifted out of `LibrarySyncController` into functions that return values | M | the controller's pass, media, sweep and offload tests, unchanged | Mac only |
 | 5 | The library's pass into core: local files, the pass library, local work, ledgers, deck sync and item 4's functions, over `LampLibrary`. Workspace files stay on the Mac as a participant (`plannedKinds` lets a client decline them, as the phone does) | L | `LampSyncEditableInstallChecks` for notes, highlights and writings, in core's own suite on Linux | Mac: the controller keeps credentials, scheduling, status and offloads |
 | 6 | Reader value types out of `ReaderSupport.swift`: tabs and locations, parallel rows, citations, footnote marks, apparatus | M each | the Mac's tests, moved, on Linux | Mac: the hit tester stays |
 | 7 | The writing workspace, then one `WritingReviewSession` for both apps; `LampWorkspaceSync` follows, closing item 5's participant | L | per piece | Mac and phone |
@@ -75,7 +79,7 @@ decision that lives only in an app can't be held to the Lean model
 - **Landing.** A type moved from the Mac to core lands in both repos at once:
   the same public name in two modules is ambiguous in between. Push core,
   then the Mac straight away.
-- **Decision records.** Item 4 is a reversible move and don't meet
+- **Decision records.** Items 1 to 4 were reversible moves and didn't meet
   record 0153's bar. Item 5 may earn one paragraph, for workspace files as a
   participant, if that proves a real trade-off.
 - **`Architecture.md`'s sync section** names types that no longer exist and

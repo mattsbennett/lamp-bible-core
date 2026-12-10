@@ -1106,11 +1106,9 @@
     "../lamp-bible-macos/Sources/LampBibleMac/App/LibrarySyncController.swift": {
       "rules": [
         "landing",
-        "settleByBytes",
-        "aQuietRoundConverges",
-        "publishedContentIsNeverLost"
+        "settleByBytes"
       ],
-      "boundary": "Mac's pass orchestration calls the shared decisions; the byte comparison that settles an undecidable write is settleByBytes."
+      "boundary": "Schedules the Mac's passes, holds its credentials, status, probes and offloads, and runs the Move; the pass itself is `LampSyncMacPass`. Its writes call the shared decisions; the byte comparison that settles an undecidable write is settleByBytes."
     },
     "../lamp-bible-macos/Sources/LampBibleMac/App/SyncConflictRow.swift": {
       "rules": [
@@ -1136,6 +1134,13 @@
     },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncLocalWork.swift": {
       "boundary": "When the Mac starts a pass, not what a pass does: the modification times of everything it publishes that no ledger records — modules installed and removed, a commentary's pictures, decks, workspaces and skills — so work done here is published without anyone pressing Sync. It decides nothing. A source left out of it is not lost but late: it waits for the next pass, and what that pass then does to it is `filePlanAction`'s. The kinds are held to core's own by `everyKindOfSyncedFileIsReadFromSomewhere` in the Mac's tests."
+    },
+    "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncMacPass.swift": {
+      "rules": [
+        "aQuietRoundConverges",
+        "publishedContentIsNeverLost"
+      ],
+      "boundary": "One Design B pass over the Mac's library: it gathers everything the Mac holds and runs core's `LampSyncBundlePass` over it, with the settings, ledgers and records around the run, and hands the controller what it did. The decisions are core's; the order is the engine's."
     },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncMacPassLibrary.swift": {
       "boundary": "The Mac's install, merge and removal of single files for its pass, through the same library calls the archive pass made. Merges import by value, and what goes back up is the re-export from the merged library. Record decisions are core's (`decide`, `importOutcome`); the file-level ones are the plan's (`filePlanAction`). An editable collection's install answers its own export as agreed only while the collection is as the gather left it, told for notes and writings by the library's revision for their kind, and the user database it counts in, read before the export, around the import in one turn of the library, and after the export; and for a highlight set by everything its module carries but the module ID it is published as, keyed by the set's ID: its fields, its themes and its document, or none for a set with no highlights; otherwise the bytes that arrived, so a change made during the pass goes up next pass (`anEditDuringAPassSurvives`). Held by core's `LampSyncEditableInstallChecks`, run against the Mac's whole pass. Left open: a save by another process (`lamp-mcp`) while the import runs, from the revision's read before the file is unpacked and checked to the last write of its rows, reads as part of the import, so that change waits for the collection's next edit. The window is the import's own length, not the download's, and the library's own writes in this process are kept out of it; closing it would need the import to take its reads inside its writes.",
