@@ -213,6 +213,18 @@
         "macHighlightAllowsPublish"
       ]
     },
+    "Sources/LampCore/LampSyncRemovedModules.swift": {
+      "rules": [
+        "filePlanAction"
+      ],
+      "boundary": "Modules removed here, written down as they go, for the engine's `Gathered.deletedLocally`. A module leaves no other trace, so without it a removed module is a member nobody holds and is fetched back. What a local deletion becomes, a tombstone and a reap, is the plan's. The Mac also queues the removal of tool output under a writing's sources through it, from its own workspace code."
+    },
+    "Sources/LampCore/LampSyncSavedAt.swift": {
+      "rules": [
+        "anUnreportedSaveLosesToADeletion"
+      ],
+      "boundary": "When this client last saved each collection it publishes, read from its library, for the engine's `Gathered.savedAt`. The decision it feeds, a file saved after its deletion survives, is the plan's (`filePlanAction`). On the Mac, a file of one of the reader's skills has a save time only when its bytes differ from what it last agreed with the server on, and then now, raised past its deletion (`WorkspaceSkillStore.skillFileSavedAt`): never its modification time, which a download sets."
+    },
     "Sources/LampCore/LampSyncSettingsBundleMerge.swift": {
       "rules": [
         "mergeVersion",
@@ -1126,18 +1138,6 @@
     },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncMoveOffer.swift": {
       "boundary": "What the person is told before a move or a join. Which one is offered is core's `earlierLibrary`; the move itself is core's `LampSyncLibraryMigration`."
-    },
-    "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncRemovedModules.swift": {
-      "rules": [
-        "filePlanAction"
-      ],
-      "boundary": "Modules removed on this Mac, written down as they go, for the engine's `Gathered.deletedLocally`. A module leaves no other trace, so without it a removed module is a member nobody holds and is fetched back. What a local deletion becomes, a tombstone and a reap, is the plan's."
-    },
-    "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncSavedAt.swift": {
-      "boundary": "When the Mac last saved each collection it publishes, read from its library, for the engine's `Gathered.savedAt`. The decision it feeds, a file saved after its deletion survives, is the plan's (`filePlanAction`). A file of one of the reader's skills has a save time only when its bytes differ from what the Mac last agreed with the server on, and then now, raised past its deletion (`WorkspaceSkillStore.skillFileSavedAt`): never its modification time, which a download sets.",
-      "rules": [
-        "anUnreportedSaveLosesToADeletion"
-      ]
     },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncSettingsCommit.swift": {
       "rules": [
