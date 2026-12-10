@@ -20,7 +20,7 @@ branch against Apple's wherever bytes or stored values are involved.
 | Kind | Items |
 |---|---|
 | Conditional import only | done (item 2) |
-| One core function, two bodies | picture size and MIME type (item 7) |
+| One core function, two bodies | done (items 6 and 7) |
 | Injected value | done (item 5) |
 | Separate targets | `CLampZlib` and `LampDeflate` (done); later, a SQLite core builds (item 12) |
 
@@ -60,13 +60,22 @@ against the same interface. The POSIX calls around them (`open`, `fstat`,
 - **6. Inline intent off Apple is `LampInlineIntent`**, under Foundation's
   names and raw values, which the Mac's tests hold to Apple's. LampCore's
   POSIX spellings are in `LampPOSIX`. Off Apple a volume's capacity for
-  important use is not asked. On Linux everything but item 7's picture
-  code now compiles. Linux's Foundation finds texts unequal whose every
-  run has the same code points and attributes, so the grapheme tests
-  compare what is drawn.
-  - With item 7's code stubbed and only these tests kept, the tests of
-    items 4 to 6 and `LampProseTests` pass on Linux (124 tests). The full
-    Linux suite waits for items 7 and 8.
+  important use is not asked. Linux's Foundation finds texts unequal
+  whose every run has the same code points and attributes, so the
+  grapheme tests compare what is drawn.
+- **7. Picture size and MIME type off Apple** come from `LampPictureHeader`
+  and `LampMediaMIMEType`, which the Mac's tests hold to ImageIO and
+  `UTType` for a fixture of every picture format and every media
+  extension. ImageIO reports a picture's stored size: a HEIF's after its
+  clean-aperture crop, never turned, and a GIF's canvas. For a file
+  ImageIO reads, the header gives ImageIO's size or none. A HEIF gets one
+  only when it shows one picture and nothing else but metadata and a gain
+  map, has no essential property the reader doesn't know, and isn't turned
+  before its crop. A GIF gets one only when its first frame is its canvas.
+  The header's doc lists what else gives none.
+  - Every target now compiles on Linux. With only the tests of items 4 to
+    7 kept, 183 pass there. The rest of the Linux suite waits for item
+    8's set-aside files.
 - **9. Published SQLite files say 3054000** (record 0156). This Mac's SQLite
   already writes that, so the stamp is a no-op here. The Linux digest pins
   are its proof at each site.
@@ -79,7 +88,6 @@ before the change and passes after it.
 
 | # | Item | Size | Test that fails without it | Apple change |
 |---|---|---|---|---|
-| 7 | Picture size and MIME type: a Swift header reader and an extension table | M | `picturesComeInWithTheirWriting…` on Linux, with height and MIME type asserted beside width; Mac parity against ImageIO and `UTType` | none |
 | 8 | The 18 set-aside files brought back, `LampSyncBundlePassTests` first; Darwin-only cases guarded one by one, with a reason; a ratchet of totals **and named tests** in `check.sh` | M | The check fails if fewer tests run than the recorded floor, a named test disappears, or an unlisted whole-file guard appears | none |
 | 10 | Last reds: each platform's trust answer stated in its tests; the deck cache takes the trust as a parameter; the 1-second time budget a Debug build misses | S | each named test | none |
 | 11 | Two behavioural checks core ships, run against the Mac's and iPhone's real pass libraries: an unchanged editable install uploads nothing on the next pass, and an edit made during a pass, or a pending publication, still reaches the other device | M | each, with the other half of the contract broken | none |
@@ -182,6 +190,14 @@ lands:
 
 - **Off Apple, core links a SQLite it builds, under GRDB 7, forking GRDB only
   if the build setup proves fragile** (item 12).
+
+## When the plan closes
+
+This plan is the only place that states the porting rule (the `#if` chooses
+the caller, and the Mac's tests hold the portable body to Apple's) and lists
+what core does differently off Apple. Before the plan is deleted, write both
+where they'll outlast it. Use a decision record if they meet record 0153's
+bar, and otherwise a core doc (owner, 2026-12-09).
 
 ## Not verified
 

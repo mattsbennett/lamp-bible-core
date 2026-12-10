@@ -615,6 +615,8 @@ struct LampWritingImportTests {
         #expect(!writing.content.contains("images/"))
         #expect(reference.type == .image)
         #expect(reference.width == 1)
+        #expect(reference.height == 1)
+        #expect(reference.mimeType == "image/png")
         #expect(reference.alt == "The journeys")
         let stored = try #require(LampPortableDevotionalMedia.folderURL(
             rootURL: library.rootURL, scope: .devotional, ownerID: writing.id

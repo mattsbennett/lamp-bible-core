@@ -1448,18 +1448,29 @@ public struct LampWritingImportMedia: Equatable, Sendable {
         let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
         var width: Int?
         var height: Int?
-        if type == .image,
-           let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-           let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] {
-            width = properties[kCGImagePropertyPixelWidth] as? Int
-            height = properties[kCGImagePropertyPixelHeight] as? Int
+        if type == .image {
+            #if canImport(ImageIO)
+            if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] {
+                width = properties[kCGImagePropertyPixelWidth] as? Int
+                height = properties[kCGImagePropertyPixelHeight] as? Int
+            }
+            #else
+            let size = LampPictureHeader.size(ofFileAt: url)
+            width = size?.width
+            height = size?.height
+            #endif
         }
+        #if canImport(UniformTypeIdentifiers)
+        let mimeType = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
+        #else
+        let mimeType = LampMediaMIMEType.of(extension: url.pathExtension)
+        #endif
         return LampDevotionalMediaReference(
             id: id,
             type: type,
             filename: filename,
-            mimeType: UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
-                ?? "application/octet-stream",
+            mimeType: mimeType ?? "application/octet-stream",
             size: (attributes?[.size] as? NSNumber)?.intValue,
             width: width,
             height: height,
