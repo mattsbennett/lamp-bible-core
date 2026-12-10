@@ -118,6 +118,11 @@ enum LampPresentationAssetImageCache {
         // placeholder does not retry the disk on every redraw.
         if isMarked(missing, key) { return nil }
 
+        if Thread.isMainThread {
+            countsLock.lock()
+            if countingByFile > 0 { wholeReadsOnMain[url.path, default: 0] += 1 }
+            countsLock.unlock()
+        }
         guard LampPresentationAssetOpening.mayOpen(url),
               let data = try? Data(contentsOf: url),
               let image = LampPlatformImage(data: data) else {
@@ -125,6 +130,9 @@ enum LampPresentationAssetImageCache {
             return nil
         }
         keep(image, in: cache, key)
+        #if !canImport(UIKit)
+        keepAppKitSize(image.size, revision)
+        #endif
         return image
     }
 
@@ -146,6 +154,69 @@ enum LampPresentationAssetImageCache {
         cache.countLimit = 1_024
         return cache
     }()
+
+    #if !canImport(UIKit)
+    /// Pictures' sizes as AppKit gives them, kept apart from the pictures:
+    /// the cache of whole pictures can let one go while its reduced copy and
+    /// reading stay, and a slide drawn then read the whole file on the main
+    /// thread for its shape alone. Filled whenever a whole picture is read.
+    private static let appKitSizes: NSCache<NSString, NSValue> = {
+        let cache = NSCache<NSString, NSValue>()
+        cache.countLimit = 4_096
+        return cache
+    }()
+
+    /// Sizes held for a test, as pictures are.
+    nonisolated(unsafe) private static var heldAppKitSizes: [String: CGSize] = [:]
+
+    /// The size AppKit gave the picture read at `revision`, kept or held.
+    private static func appKitSize(_ revision: String) -> CGSize? {
+        if let kept = appKitSizes.object(forKey: revision as NSString) { return kept.sizeValue }
+        readsLock.lock()
+        defer { readsLock.unlock() }
+        return holding ? heldAppKitSizes[revision] : nil
+    }
+
+    private static func keepAppKitSize(_ size: CGSize, _ revision: String) {
+        appKitSizes.setObject(NSValue(size: size), forKey: revision as NSString)
+        readsLock.lock()
+        if holding { heldAppKitSizes[revision] = size }
+        readsLock.unlock()
+    }
+
+    /// Lets the size AppKit gave the picture at `url` go, as a cache short
+    /// of memory may: for tests.
+    static func forgetAppKitSize(of url: URL) {
+        let read = revision(of: url)
+        appKitSizes.removeObject(forKey: read as NSString)
+        readsLock.lock()
+        heldAppKitSizes[read] = nil
+        readsLock.unlock()
+    }
+    #endif
+
+    /// Lets the whole picture at `url` go, as a cache short of memory may:
+    /// for tests.
+    static func forgetWholePicture(of url: URL) {
+        let read = revision(of: url)
+        cache.removeObject(forKey: read as NSString)
+        readsLock.lock()
+        held[ObjectIdentifier(cache)]?[read] = nil
+        readsLock.unlock()
+    }
+
+    /// Whether the picture's size as drawn (`size(at:)`) is known without
+    /// reading the file: on the Mac, the size AppKit gave it, its whole
+    /// picture, or the file known unreadable. A phone takes it from the
+    /// header, which the picture's own readiness covers.
+    static func isSizeRead(at url: URL) -> Bool {
+        #if canImport(UIKit)
+        return true
+        #else
+        let read = revision(of: url)
+        return appKitSize(read) != nil || picture(cache, read as NSString) != nil || isKnownUnreadable(revision: read)
+        #endif
+    }
 
     /// How many reduced pictures have been read from the file at `url`
     /// while `holdsPictures`, for tests, and how many of those on the main
@@ -191,6 +262,9 @@ enum LampPresentationAssetImageCache {
                 held = [:]
                 heldMarks = [:]
                 heldBackdrops = [:]
+                #if !canImport(UIKit)
+                heldAppKitSizes = [:]
+                #endif
             }
             readsLock.unlock()
         }
@@ -437,7 +511,7 @@ enum LampPresentationAssetImageCache {
         #if canImport(UIKit)
         return pictureSize(at: url, revision: read) ?? image(at: url, revision: read)?.size
         #else
-        return image(at: url, revision: read)?.size ?? pictureSize(at: url, revision: read)
+        return appKitSize(read) ?? image(at: url, revision: read)?.size ?? pictureSize(at: url, revision: read)
         #endif
     }
 
@@ -646,6 +720,14 @@ enum LampPresentationAssetImageCache {
         return judgementsCountedByPicture[url.path] ?? (0, 0)
     }
 
+    /// How many times the main thread has read the whole picture at `url`
+    /// from the disk while `countsByFile`: for tests.
+    static func wholeReadsOnMain(of url: URL) -> Int {
+        countsLock.lock()
+        defer { countsLock.unlock() }
+        return wholeReadsOnMain[url.path] ?? 0
+    }
+
     /// How many times the main thread has read the revision of the file at
     /// `url` from the disk while `countsByFile`: for tests.
     static func revisionsReadOnMain(of url: URL) -> Int {
@@ -663,6 +745,7 @@ enum LampPresentationAssetImageCache {
         if countingByFile == 0 {
             judgementsCountedByPicture = [:]
             revisionsReadOnMain = [:]
+            wholeReadsOnMain = [:]
         }
         countsLock.unlock()
     }
@@ -672,6 +755,7 @@ enum LampPresentationAssetImageCache {
     nonisolated(unsafe) private static var judgementsCounted = (asked: 0, judged: 0)
     nonisolated(unsafe) private static var judgementsCountedByPicture: [String: (asked: Int, judged: Int)] = [:]
     nonisolated(unsafe) private static var revisionsReadOnMain: [String: Int] = [:]
+    nonisolated(unsafe) private static var wholeReadsOnMain: [String: Int] = [:]
 
     private static func countJudgement(over source: LampPresentationBackdropSource, judged: Bool) {
         let path = switch source {

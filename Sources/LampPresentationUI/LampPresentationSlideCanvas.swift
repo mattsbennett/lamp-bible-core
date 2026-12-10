@@ -1614,8 +1614,11 @@ public struct LampPresentationSlideCanvas: View {
     /// behind it. Nothing is read to answer.
     func picturesRead(unit: CGFloat, scale: CGFloat? = nil) -> Bool {
         let box = pictureBox(unit: unit, scale: scale)
+        // The picture behind and its shape, which the Mac asks AppKit for
+        // and the drawing crops it by (`focusedFill`).
         if let background = plan.background, let still = assetURL(background),
-           !LampPresentationAssetImageCache.isRead(at: still, tint: background.tint, theme: style.theme, covering: box) {
+           !LampPresentationAssetImageCache.isRead(at: still, tint: background.tint, theme: style.theme, covering: box)
+            || !LampPresentationAssetImageCache.isSizeRead(at: still) {
             return false
         }
         if let source = backdropSource,

@@ -247,6 +247,41 @@ final class LampSlidePictureListTests {
         #expect(shelf.drawn == 2)
     }
 
+    // MARK: - The Mac's picture shapes
+
+    @Test("A slide whose whole picture a cache let go is drawn without reading it on the main thread")
+    func aWholePictureLetGoIsNotReadOnTheMainThread() async throws {
+        let url = try photo("whole.png", width: 1_600)
+        let request = request(slide(over: "whole.png"))
+        turns.held = true
+        let asked = ask(request)
+        await until({ self.turns.waitingCount == 1 }, "lined up")
+        // Let go after it was read and before its turn, as a cache short
+        // of memory lets it go, its reduced copy and reading kept.
+        LampPresentationAssetImageCache.forgetWholePicture(of: url)
+        turns.held = false
+        _ = try #require(await asked.value)
+        #expect(shelf.drawn == 1)
+        #expect(LampPresentationAssetImageCache.wholeReadsOnMain(of: url) == 0, "read whole on the main thread for its shape")
+    }
+
+    #if !canImport(UIKit)
+    @Test("A slide whose picture's shape a cache let go too has it read off the main thread before it is drawn")
+    func aShapeLetGoIsReadOffTheMainThread() async throws {
+        let url = try photo("shape.png", width: 1_600)
+        let request = request(slide(over: "shape.png"))
+        turns.held = true
+        let asked = ask(request)
+        await until({ self.turns.waitingCount == 1 }, "lined up")
+        LampPresentationAssetImageCache.forgetWholePicture(of: url)
+        LampPresentationAssetImageCache.forgetAppKitSize(of: url)
+        turns.held = false
+        _ = try #require(await asked.value)
+        #expect(shelf.drawn == 1)
+        #expect(LampPresentationAssetImageCache.wholeReadsOnMain(of: url) == 0, "read whole on the main thread for its shape")
+    }
+    #endif
+
     // MARK: - The row
 
     private func host(_ view: some View, width: CGFloat = 320) -> NSHostingView<AnyView> {
