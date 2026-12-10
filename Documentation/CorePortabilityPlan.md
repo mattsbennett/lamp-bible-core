@@ -73,9 +73,24 @@ against the same interface. The POSIX calls around them (`open`, `fstat`,
   map, has no essential property the reader doesn't know, and isn't turned
   before its crop. A GIF gets one only when its first frame is its canvas.
   The header's doc lists what else gives none.
-  - Every target now compiles on Linux. With only the tests of items 4 to
-    7 kept, 183 pass there. The rest of the Linux suite waits for item
-    8's set-aside files.
+- **8. Every test file builds and runs on Linux**: 3,114 tests, of which
+  only item 10's four fail. `check.sh` keeps a ratchet (see Linux as a
+  standing check). What Linux does differently is stated in the test that
+  meets it, or guarded there with why:
+  - `XMLParser.parse()` answers true after reporting an error, where
+    Apple's answers false, so core asks `parserError` too (`parsedWhole`).
+    A malformed OSIS verse had been read as whole.
+  - `JSONSerialization` keys a dictionary by `String`, which joins two
+    spellings of one key before core sees them, so `LampBookUnread` can't
+    name the one dropped.
+  - Paths run to 4,096 bytes, not 1,024.
+  - FoundationNetworking gives a `URLProtocol` neither an upload's file nor
+    a download's, so the WebDAV tests of those run on Apple only.
+  - `String(contentsOfFile:)` reads only a `/proc` file's first page.
+  - Swift can't see glibc's `mallinfo2` or `pthread_getattr_np`. The
+    instruction counts the measurement suites print are Darwin's alone.
+  - Tests pack and unpack through `LampZlib`, which on Apple is NSData's
+    encoder.
 - **9. Published SQLite files say 3054000** (record 0156). This Mac's SQLite
   already writes that, so the stamp is a no-op here. The Linux digest pins
   are its proof at each site.
@@ -88,7 +103,6 @@ before the change and passes after it.
 
 | # | Item | Size | Test that fails without it | Apple change |
 |---|---|---|---|---|
-| 8 | The 18 set-aside files brought back, `LampSyncBundlePassTests` first; Darwin-only cases guarded one by one, with a reason; a ratchet of totals **and named tests** in `check.sh` | M | The check fails if fewer tests run than the recorded floor, a named test disappears, or an unlisted whole-file guard appears | none |
 | 10 | Last reds: each platform's trust answer stated in its tests; the deck cache takes the trust as a parameter; the 1-second time budget a Debug build misses | S | each named test | none |
 | 11 | Two behavioural checks core ships, run against the Mac's and iPhone's real pass libraries: an unchanged editable install uploads nothing on the next pass, and an edit made during a pass, or a pending publication, still reaches the other device | M | each, with the other half of the contract broken | none |
 | 12 | When an Android or Windows app is real: GRDB 7 in core and both apps, then a SQLite core builds, linked without forking GRDB if the build setup holds (see SQLite and GRDB), proven on Linux | L | The check passes with the system SQLite removed from the image | the GRDB major version; a dependency URL only if a fork is needed |
@@ -147,8 +161,18 @@ Facts the items rest on:
 - `Scripts/linux/check.sh [--build-only] [<revision>]` ships core and both
   apps to northtail and builds and tests there. Without the apps the
   sibling coverage checks would skip silently.
-- Still to do: the ratchet (item 8), then a timer on northtail against new
-  `origin/main` commits once item 10 lands. Not a gate for Apple commits;
+- Its ratchet fails the check where a test `Scripts/linux/tests.txt`
+  names is no longer listed, fewer tests run than its floor (a skip is no
+  run, so a crashed binary or a disabled test counts), a test file none
+  of whose tests Linux's Debug build compiles is missing from
+  `apple-only-test-files.txt`, which says why for each, or anything it
+  reads can't be had. The scan evaluates each `#if` for that build, and a
+  condition it can't answer (`compiler(...)`, a module or flag it
+  doesn't know) fails the check by name rather than being guessed. `--record` rewrites `tests.txt` from a run the
+  ratchet held for, so the floor only rises; `--reset` from any run, for
+  a test removed on purpose.
+- Still to do: a timer on northtail against new `origin/main` commits
+  once item 10 lands. Not a gate for Apple commits;
   gate only changes to `Package.swift` or the seam files until a non-Apple
   client ships.
 - northtail can't check Windows, which needs a Windows runner.
@@ -202,5 +226,4 @@ bar, and otherwise a core doc (owner, 2026-12-09).
 ## Not verified
 
 - GRDB 6.29.3 on Android or Windows (read, not built).
-- Why each set-aside test file fails.
 - Windows `stat` details, given from memory.

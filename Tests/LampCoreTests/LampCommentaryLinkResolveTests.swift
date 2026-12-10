@@ -28,7 +28,7 @@ private enum Volumes {
             let archive = folder.appendingPathComponent("\(id).lamp")
             _ = try LampModuleCompiler().compile(data: json, sourceFilename: "\(id).json", destinationURL: archive)
             let url = archive.deletingPathExtension().appendingPathExtension("sqlite")
-            try ((Data(contentsOf: archive) as NSData).decompressed(using: .zlib) as Data).write(to: url)
+            try (LampZlib.decompress(Data(contentsOf: archive))).write(to: url)
             return try DatabaseQueue(path: url.path)
         }
 

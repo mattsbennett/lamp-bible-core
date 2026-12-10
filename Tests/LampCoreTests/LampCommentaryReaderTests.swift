@@ -36,7 +36,7 @@ struct LampCommentaryReaderTests {
         func database(_ json: Data) throws -> DatabaseQueue {
             let archive = try archive(json)
             let url = archive.deletingPathExtension().appendingPathExtension("sqlite")
-            try ((Data(contentsOf: archive) as NSData).decompressed(using: .zlib) as Data).write(to: url)
+            try (LampZlib.decompress(Data(contentsOf: archive))).write(to: url)
             return try DatabaseQueue(path: url.path)
         }
 
@@ -612,7 +612,7 @@ struct LampCommentaryReaderTests {
         // placed each note with the block citing it, and an older module's
         // still may: core now gives it none while a block has text.
         let database = fixture.root.appendingPathComponent("noted.sqlite")
-        try ((Data(contentsOf: archive) as NSData).decompressed(using: .zlib) as Data).write(to: database)
+        try (LampZlib.decompress(Data(contentsOf: archive))).write(to: database)
         let queue = try DatabaseQueue(path: database.path)
         try await queue.write { db in
             try db.execute(sql: """
@@ -622,7 +622,7 @@ struct LampCommentaryReaderTests {
             #expect(db.changesCount == 1)
         }
         try queue.close()
-        try ((Data(contentsOf: database) as NSData).compressed(using: .zlib) as Data).write(to: archive)
+        try (LampZlib.compress(Data(contentsOf: database))).write(to: archive)
         let library = LampLibrary(rootURL: fixture.root.appendingPathComponent("Library"))
         _ = try await library.install(from: archive)
         let units = try await LampAgentLibrary(library: library).readCommentary(reference: "John 1:1-5").units

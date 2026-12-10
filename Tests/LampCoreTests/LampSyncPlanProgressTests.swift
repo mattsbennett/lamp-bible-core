@@ -127,7 +127,7 @@ struct LampSyncPlanProgressTests {
 
     @Test func aBundleWithoutThePartEncodesAsBefore() throws {
         let bundle = LampSyncSettingsBundle(userSettings: Data("phone".utf8))
-        let json = String(decoding: try (bundle.encoded() as NSData).decompressed(using: .zlib) as Data, as: UTF8.self)
+        let json = String(decoding: try LampZlib.decompress(bundle.encoded()), as: UTF8.self)
 
         #expect(!json.contains("planProgress"))
         #expect(try LampSyncSettingsBundle.decode(bundle.encoded()) == bundle)

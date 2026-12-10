@@ -49,14 +49,37 @@ struct LampStreamingMeasurementTests {
         return url
     }
 
-    static func usage() -> rusage_info_v4 {
+    struct Usage {
+        let instructions: UInt64
+        let footprint: UInt64
+        let peakFootprint: UInt64
+    }
+
+    /// Darwin's counts from `proc_pid_rusage`. Off Darwin there is no count
+    /// of instructions without a profiler, so it is 0; the footprint is the
+    /// anonymous memory resident (`RssAnon`) and the peak the largest
+    /// resident set, which counts mapped files too.
+    static func usage() -> Usage {
+        #if canImport(Darwin)
         var info = rusage_info_v4()
         _ = withUnsafeMutablePointer(to: &info) {
             $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
                 proc_pid_rusage(getpid(), RUSAGE_INFO_V4, $0)
             }
         }
-        return info
+        return Usage(instructions: info.ri_instructions, footprint: info.ri_phys_footprint,
+                     peakFootprint: info.ri_lifetime_max_phys_footprint)
+        #else
+        var resources = rusage()
+        getrusage(RUSAGE_SELF.rawValue, &resources)
+        // Read to its end: String(contentsOfFile:) stops at a /proc file's
+        // first page.
+        let status = FileHandle(forReadingAtPath: "/proc/self/status")
+            .map { String(decoding: $0.readDataToEndOfFile(), as: UTF8.self) } ?? ""
+        let anonymous = status.split(separator: "\n").first { $0.hasPrefix("RssAnon:") }
+            .flatMap { $0.split(whereSeparator: \.isWhitespace).dropFirst().first }.flatMap { UInt64($0) } ?? 0
+        return Usage(instructions: 0, footprint: anonymous << 10, peakFootprint: UInt64(resources.ru_maxrss) << 10)
+        #endif
     }
 
     /// Runs `body` once and prints its wall time, the instructions it
@@ -70,7 +93,7 @@ struct LampStreamingMeasurementTests {
         let after = usage()
         let ms = Double(elapsed.components.seconds) * 1_000 + Double(elapsed.components.attoseconds) / 1e15
         let mib = { (bytes: UInt64) in String(format: "%.1f", Double(bytes) / 1_048_576) }
-        print("STREAM \(label): \(String(format: "%.1f", ms)) ms, \(String(format: "%.0f", Double(after.ri_instructions &- before.ri_instructions) / 1e6)) M instructions, peak \(mib(after.ri_lifetime_max_phys_footprint)) MiB, start \(mib(before.ri_phys_footprint)) MiB")
+        print("STREAM \(label): \(String(format: "%.1f", ms)) ms, \(String(format: "%.0f", Double(after.instructions &- before.instructions) / 1e6)) M instructions, peak \(mib(after.peakFootprint)) MiB, start \(mib(before.footprint)) MiB")
     }
 
     static func install(_ variable: String, label: String) async throws {

@@ -51,9 +51,9 @@ struct LampLibraryTranslationImportTests {
 
         // Each tag's own text taken out of the stored JSON.
         let database = folder.appendingPathComponent("hebrew.sqlite")
-        try ((Data(contentsOf: compiled.outputURL) as NSData).decompressed(using: .zlib) as Data).write(to: database)
+        try (LampZlib.decompress(Data(contentsOf: compiled.outputURL))).write(to: database)
         let stored = try Self.strippingAnnotationTexts(of: 1_001_001, in: database)
-        try ((Data(contentsOf: database) as NSData).compressed(using: .zlib) as Data).write(to: compiled.outputURL)
+        try (LampZlib.compress(Data(contentsOf: database))).write(to: compiled.outputURL)
 
         let library = LampLibrary(rootURL: folder.appendingPathComponent("Library"))
         _ = try await library.install(from: compiled.outputURL)

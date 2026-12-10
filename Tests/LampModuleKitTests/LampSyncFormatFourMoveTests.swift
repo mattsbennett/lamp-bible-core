@@ -631,13 +631,13 @@ struct LampSyncFormatFourMoveTests {
             }
         }
         try queue.close()
-        return try (Data(contentsOf: url) as NSData).compressed(using: .zlib) as Data
+        return try LampZlib.compress(Data(contentsOf: url))
     }
 
     private func opened<T>(_ collection: Data, _ read: (Database) throws -> T) throws -> T {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("read-\(UUID().uuidString).sqlite")
         defer { try? FileManager.default.removeItem(at: url) }
-        try ((collection as NSData).decompressed(using: .zlib) as Data).write(to: url)
+        try (LampZlib.decompress(collection)).write(to: url)
         let queue = try DatabaseQueue(path: url.path)
         defer { try? queue.close() }
         return try queue.read(read)

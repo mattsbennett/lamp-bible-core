@@ -530,7 +530,13 @@ struct TranslationCompiledShapeTests {
         let link = folder.appendingPathComponent("link.txt").path
         try Data("x".utf8).write(to: URL(fileURLWithPath: file))
         try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: file)
-        let notThere = "/tmp/lamp-not-there-\(UUID().uuidString).txt"
+        // A file not written yet, in a folder also named through a link, as
+        // the Mac's /tmp is /private/tmp.
+        let folderLink = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lamp-digests-link-\(UUID().uuidString)").path
+        try FileManager.default.createSymbolicLink(atPath: folderLink, withDestinationPath: folder.path)
+        defer { try? FileManager.default.removeItem(atPath: folderLink) }
+        let notThere = folder.appendingPathComponent("not-there.txt").path
         let defaultOutput = FileManager.default.temporaryDirectory
             .appendingPathComponent("lamp-translation-digests.txt").path
 
@@ -538,8 +544,8 @@ struct TranslationCompiledShapeTests {
             (file, file),
             (file, folder.appendingPathComponent("sub/../digests.txt").path),
             (file, link),
-            // Not written yet, and named once through /private.
-            (notThere, "/private" + notThere),
+            // Not written yet, and named once through its folder's link.
+            (notThere, folderLink + "/not-there.txt"),
             // No output named: the default is written.
             (nil, defaultOutput),
         ]
@@ -596,7 +602,7 @@ struct TranslationCompiledShapeTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let result = try imported.compile(into: directory, id: "TST", name: "Test", abbreviation: "TST")
         let database = directory.appendingPathComponent("translation.sqlite")
-        try ((Data(contentsOf: result.outputURL) as NSData).decompressed(using: .zlib) as Data).write(to: database)
+        try (LampZlib.decompress(Data(contentsOf: result.outputURL))).write(to: database)
         let queue = try DatabaseQueue(path: database.path)
         try queue.read { db in
             rows += try Row.fetchAll(db, sql: "SELECT * FROM headings ORDER BY id").map { row in
@@ -736,7 +742,7 @@ struct TranslationCompiledShapeTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let result = try imported.compile(into: directory, id: "TST", name: "Test", abbreviation: "TST")
         let database = directory.appendingPathComponent("translation.sqlite")
-        try ((Data(contentsOf: result.outputURL) as NSData).decompressed(using: .zlib) as Data).write(to: database)
+        try (LampZlib.decompress(Data(contentsOf: result.outputURL))).write(to: database)
         let queue = try DatabaseQueue(path: database.path)
         let stored = try queue.read { db in
             try Row.fetchAll(db, sql: "SELECT ref, cross_references_json FROM verses WHERE cross_references_json IS NOT NULL ORDER BY id")

@@ -28,7 +28,7 @@ struct CommentaryStoredBodyTests {
         let data = try JSONSerialization.data(withJSONObject: volume)
         _ = try LampModuleCompiler().compile(data: data, sourceFilename: "\(name).json", destinationURL: archive)
         let database = directory.appendingPathComponent("\(name).sqlite")
-        try ((Data(contentsOf: archive) as NSData).decompressed(using: .zlib) as Data).write(to: database)
+        try (LampZlib.decompress(Data(contentsOf: archive))).write(to: database)
         let queue = try DatabaseQueue(path: database.path)
         defer { try? queue.close() }
         return try queue.read { db in

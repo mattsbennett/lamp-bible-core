@@ -29,7 +29,7 @@ struct LampWebDAVPersonalArchiveAdapterTests {
             kind: .devotionals, mediaRootURL: library.rootURL
         )
         let convertedURL = root.appendingPathComponent("converted.sqlite")
-        try ((converted as NSData).decompressed(using: .zlib) as Data).write(to: convertedURL)
+        try (LampZlib.decompress(converted)).write(to: convertedURL)
         let convertedRow = try await DatabaseQueue(path: convertedURL.path).read { db in
             try #require(try Row.fetchOne(db, sql: "SELECT content_json, media_json FROM devotional_entries WHERE id = 'daily'"))
         }
@@ -58,7 +58,7 @@ struct LampWebDAVPersonalArchiveAdapterTests {
         )
         try Data("audio".utf8).write(to: richMediaDirectory.appendingPathComponent("old.m4a"))
         let editableURL = root.appendingPathComponent("editable.sqlite")
-        try ((try Data(contentsOf: source) as NSData).decompressed(using: .zlib) as Data)
+        try (LampZlib.decompress(try Data(contentsOf: source)))
             .write(to: editableURL)
         try await DatabaseQueue(path: editableURL.path).write { db in
             try db.execute(
@@ -66,13 +66,13 @@ struct LampWebDAVPersonalArchiveAdapterTests {
                 arguments: [richContent, existingMedia]
             )
         }
-        let richArchive = try (Data(contentsOf: editableURL) as NSData).compressed(using: .zlib) as Data
+        let richArchive = try LampZlib.compress(Data(contentsOf: editableURL))
         let richConverted = try LampWebDAVPersonalArchiveAdapter.archive(
             richArchive, replacingModuleIDWith: "devotionals", kind: .devotionals,
             mediaRootURL: library.rootURL
         )
         let richURL = root.appendingPathComponent("rich.sqlite")
-        try ((richConverted as NSData).decompressed(using: .zlib) as Data).write(to: richURL)
+        try (LampZlib.decompress(richConverted)).write(to: richURL)
         let richRow = try await DatabaseQueue(path: richURL.path).read { db in
             try #require(try Row.fetchOne(db, sql: "SELECT content_json, media_json FROM devotional_entries WHERE id = 'daily'"))
         }
@@ -153,7 +153,7 @@ struct LampWebDAVPersonalArchiveAdapterTests {
         let lampURL = root.appendingPathComponent("writing.lamp")
         try await library.exportPersonalModule(.writing, format: .lamp, to: lampURL)
         let sqliteURL = root.appendingPathComponent("writing.sqlite")
-        try ((try Data(contentsOf: lampURL) as NSData).decompressed(using: .zlib) as Data)
+        try (LampZlib.decompress(try Data(contentsOf: lampURL)))
             .write(to: sqliteURL)
         let exported = try await DatabaseQueue(path: sqliteURL.path).read { db in
             try String.fetchOne(db, sql: "SELECT content_json FROM devotional_entries WHERE id = 'daily'")
@@ -222,7 +222,7 @@ struct LampWebDAVPersonalArchiveAdapterTests {
             kind: .devotionals, mediaRootURL: library.rootURL
         )
         let sqliteURL = root.appendingPathComponent("compatible.sqlite")
-        try ((compatible as NSData).decompressed(using: .zlib) as Data).write(to: sqliteURL)
+        try (LampZlib.decompress(compatible)).write(to: sqliteURL)
         let row = try await DatabaseQueue(path: sqliteURL.path).read { db in
             try #require(try Row.fetchOne(
                 db, sql: "SELECT content_json, media_json FROM devotional_entries WHERE id = 'daily'"
@@ -265,11 +265,11 @@ struct LampWebDAVPersonalArchiveAdapterTests {
         #expect(source[18] == 2 && source[19] == 2)
 
         let converted = try LampWebDAVPersonalArchiveAdapter.archive(
-            (source as NSData).compressed(using: .zlib) as Data,
+            LampZlib.compress(source),
             replacingModuleIDWith: "notes", kind: .notes
         )
         let convertedURL = root.appendingPathComponent("converted.sqlite")
-        try ((converted as NSData).decompressed(using: .zlib) as Data).write(to: convertedURL)
+        try (LampZlib.decompress(converted)).write(to: convertedURL)
         let ids = try await DatabaseQueue(path: convertedURL.path).read { db in
             try String.fetchAll(db, sql: """
                 SELECT module_id FROM module_format

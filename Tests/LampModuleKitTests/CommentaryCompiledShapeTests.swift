@@ -187,7 +187,7 @@ struct CommentaryCompiledShapeTests {
         let archive = directory.appendingPathComponent("\(id).lamp")
         _ = try LampModuleCompiler().compile(data: data, sourceFilename: name, destinationURL: archive)
         let database = directory.appendingPathComponent("volume.sqlite")
-        try ((Data(contentsOf: archive) as NSData).decompressed(using: .zlib) as Data).write(to: database)
+        try (LampZlib.decompress(Data(contentsOf: archive))).write(to: database)
         let queue = try DatabaseQueue(path: database.path)
         return try queue.read { db in
             try Row.fetchAll(db, sql: "SELECT * FROM commentary_units ORDER BY rowid").map { row in
@@ -215,7 +215,7 @@ struct CommentaryCompiledShapeTests {
         let archive = directory.appendingPathComponent("\(id).lamp")
         _ = try LampModuleCompiler().compile(data: data, sourceFilename: name, destinationURL: archive)
         let database = directory.appendingPathComponent("example.sqlite")
-        try ((Data(contentsOf: archive) as NSData).decompressed(using: .zlib) as Data).write(to: database)
+        try (LampZlib.decompress(Data(contentsOf: archive))).write(to: database)
         let queue = try DatabaseQueue(path: database.path)
         return try queue.read { db in
             let books = try Row.fetchAll(db, sql: "SELECT * FROM commentary_books ORDER BY rowid").map { row in

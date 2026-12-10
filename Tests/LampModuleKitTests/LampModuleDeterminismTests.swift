@@ -97,7 +97,7 @@ struct LampModuleDeterminismTests {
             data: dictionarySource, sourceFilename: "DETERM.json", destinationURL: output
         )
 
-        let body = try (Data(contentsOf: output) as NSData).decompressed(using: .zlib) as Data
+        let body = try LampZlib.decompress(Data(contentsOf: output))
         let databaseURL = directory.appendingPathComponent("DETERM.sqlite")
         try body.write(to: databaseURL)
         let senses: String = try #require(

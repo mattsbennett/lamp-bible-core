@@ -306,7 +306,7 @@ struct SwordFixture {
                     driver == .zText ? index.appendLittleEndian(UInt16(bytes.count)) : index.appendLittleEndian(UInt32(bytes.count))
                     text.append(bytes)
                 }
-                var block = Data([0x78, 0x9C]) + (try (text as NSData).compressed(using: .zlib) as Data)
+                var block = Data([0x78, 0x9C]) + (try LampZlib.compress(text))
                 if let cipher { block = cipher.encrypt(block) }
                 var blocks = Data()
                 blocks.appendLittleEndian(UInt32(0))

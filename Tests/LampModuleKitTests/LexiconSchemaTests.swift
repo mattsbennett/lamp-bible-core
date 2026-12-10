@@ -65,7 +65,7 @@ struct LexiconSchemaTests {
             data: data, sourceFilename: "lexicon_example.json", destinationURL: folder.appendingPathComponent("lexicon_example.lamp")
         )
         let database = folder.appendingPathComponent("lexicon_example.sqlite")
-        try ((Data(contentsOf: result.outputURL) as NSData).decompressed(using: .zlib) as Data).write(to: database)
+        try (LampZlib.decompress(Data(contentsOf: result.outputURL))).write(to: database)
         let senses = try DatabaseQueue(path: database.path).read { db in
             try String.fetchOne(db, sql: "SELECT senses_json FROM dictionary_entries WHERE key = 'EX1'")
         }

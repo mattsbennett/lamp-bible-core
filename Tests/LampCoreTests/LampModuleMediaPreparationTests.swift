@@ -3,7 +3,7 @@ import Darwin
 #endif
 import Foundation
 import GRDB
-import LampModuleKit
+@testable import LampModuleKit
 import Testing
 @testable import LampCore
 
@@ -256,15 +256,18 @@ struct LampModuleMediaPreparationTests {
         )
         let target = scratch.at("two.png")
         // A volume's move that puts the file in, after which another writer
-        // replaces it before the import records what it placed.
+        // replaces it before the import records what it placed: after the
+        // exclusive move, or after the link a volume without one falls
+        // back to.
+        @Sendable func replacedAfter(_ placed: Int32, at to: String) -> Int32 {
+            guard placed == 0 else { return placed }
+            unlink(to)
+            FileManager.default.createFile(atPath: to, contents: Data("theirs".utf8))
+            return 0
+        }
         let moves = LampExclusivePlacement.Moves(
-            rename: { from, to in
-                guard renamex_np(from, to, UInt32(RENAME_EXCL)) == 0 else { return errno }
-                unlink(to)
-                FileManager.default.createFile(atPath: to, contents: Data("theirs".utf8))
-                return 0
-            },
-            link: { Darwin.link($0, $1) == 0 ? 0 : errno }
+            rename: { replacedAfter(LampPlatformFile.renameExclusive($0, $1), at: $1) },
+            link: { replacedAfter(LampPlatformFile.link($0, $1), at: $1) }
         )
         var placed: [LampModuleMedia.Placed] = []
 

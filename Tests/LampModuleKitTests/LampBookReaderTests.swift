@@ -205,6 +205,9 @@ struct LampBookTextResolverTests {
         #expect(runs(of: LampBookTextAttributes.Page.self, in: value).map { $0.1 } == ["xii", "12", "13", "14"])
     }
 
+    // Linux's Foundation converts no attribute scope to NSAttributedString;
+    // the trip is the Apple apps' text views'.
+    #if canImport(Darwin)
     @Test func attributesSurviveTheTripThroughNSAttributedStringGivenTheScope() throws {
         let content = LampBookAnnotatedText(
             text: "Read Rom 6:23.",
@@ -221,6 +224,7 @@ struct LampBookTextResolverTests {
         #expect(runs(of: LampBookTextAttributes.Footnote.self, in: back).first?.1
             == LampBookFootnoteMark(id: "n", number: 2, isMarker: true))
     }
+    #endif
 
     @Test func footnotesAreNumberedByTheirPlaceInTheBook() {
         let footnotes = ["a", "b", "a", "c"].map {

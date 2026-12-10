@@ -24,7 +24,7 @@ enum XMLTranslationReader {
             let parser = XMLParser(data: data)
             parser.shouldResolveExternalEntities = false
             parser.delegate = delegate
-            guard parser.parse() else {
+            guard parser.parsedWhole() else {
                 let reason = parser.parserError?.localizedDescription ?? "unknown error"
                 throw LampTranslationImportError.invalidXML("\(reason) (line \(parser.lineNumber))")
             }
@@ -642,7 +642,7 @@ final class OSISFragmentReader {
         let parser = XMLParser(data: Data("<verse osisID=\"\(osisID)\">\(fragment)</verse>".utf8))
         parser.shouldResolveExternalEntities = false
         parser.delegate = delegate
-        guard !parser.parse() else { return }
+        guard !parser.parsedWhole() else { return }
         // A verse that isn't well-formed keeps its words, without its markup.
         delegate.abandonOpenElements()
         delegate.collector.discardVerseText()

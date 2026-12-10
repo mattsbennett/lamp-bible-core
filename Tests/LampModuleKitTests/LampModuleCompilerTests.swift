@@ -96,7 +96,7 @@ struct LampModuleCompilerTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.url.path) == ["T.lamp"])
         #expect(result.sha256 == LampSyncContentRevision.digest(for: bytes))
         #expect(result.compressedByteCount == bytes.count)
-        let unpacked = try (bytes as NSData).decompressed(using: .zlib) as Data
+        let unpacked = try LampZlib.decompress(bytes)
         #expect(result.uncompressedByteCount == unpacked.count)
     }
 
@@ -1038,7 +1038,7 @@ private struct FixtureDirectory {
         _ = try LampPortableModuleInspector.inspect(
             compressedData: compressed, requireImportSchema: true
         )
-        let database = try (compressed as NSData).decompressed(using: .zlib) as Data
+        let database = try LampZlib.decompress(compressed)
         let databaseURL = url.appendingPathComponent("\(UUID().uuidString).sqlite")
         try database.write(to: databaseURL)
         var configuration = Configuration()

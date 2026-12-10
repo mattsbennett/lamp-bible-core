@@ -57,7 +57,11 @@ struct LampReviewMeasurementTests {
 
     // MARK: Measuring
 
+    /// Instructions retired by this process, from Darwin's `proc_pid_rusage`.
+    /// Elsewhere there is no such count without a profiler, so it is 0 and
+    /// only the wall time means anything.
     static func instructions() -> UInt64 {
+        #if canImport(Darwin)
         var info = rusage_info_v4()
         let status = withUnsafeMutablePointer(to: &info) {
             $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
@@ -65,6 +69,9 @@ struct LampReviewMeasurementTests {
             }
         }
         return status == 0 ? info.ri_instructions : 0
+        #else
+        return 0
+        #endif
     }
 
     /// The median of five runs of `body`, after one to warm it.

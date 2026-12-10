@@ -15,7 +15,7 @@ struct LampZlibTests {
     private let original = Data((0..<(3 << 20)).map { UInt8(truncatingIfNeeded: $0 &* 2_654_435_761 >> 13) })
 
     @Test func unpacksWhatNSDataPacked() throws {
-        let packed = try (original as NSData).compressed(using: .zlib) as Data
+        let packed = try LampZlib.compress(original)
         let url = temporaryURL()
         defer { try? FileManager.default.removeItem(at: url) }
 
@@ -25,7 +25,7 @@ struct LampZlibTests {
     }
 
     @Test func replacesWhatWasAlreadyThere() throws {
-        let packed = try (Data("short".utf8) as NSData).compressed(using: .zlib) as Data
+        let packed = try LampZlib.compress(Data("short".utf8))
         let url = temporaryURL()
         defer { try? FileManager.default.removeItem(at: url) }
         try original.write(to: url)
@@ -36,7 +36,7 @@ struct LampZlibTests {
     }
 
     @Test func refusesATruncatedStream() throws {
-        let packed = try (original as NSData).compressed(using: .zlib) as Data
+        let packed = try LampZlib.compress(original)
         let url = temporaryURL()
         defer { try? FileManager.default.removeItem(at: url) }
 
@@ -75,7 +75,7 @@ struct LampZlibTests {
 
     private func packedFile(_ data: Data) throws -> URL {
         let url = temporaryURL()
-        try ((data as NSData).compressed(using: .zlib) as Data).write(to: url)
+        try (LampZlib.compress(data)).write(to: url)
         return url
     }
 
@@ -90,14 +90,14 @@ struct LampZlibTests {
 
             try LampZlib.decompress(fileAt: packed, to: url)
 
-            let expected = try (Data(contentsOf: packed) as NSData).decompressed(using: .zlib) as Data
+            let expected = try LampZlib.decompress(Data(contentsOf: packed))
             #expect(try Data(contentsOf: url) == expected)
             #expect(expected == fixture)
         }
     }
 
     @Test func aTruncatedFileThrowsAndLeavesNothing() throws {
-        let packed = try (original as NSData).compressed(using: .zlib) as Data
+        let packed = try LampZlib.compress(original)
         for length in [packed.count / 2, packed.count - 1, 1] {
             let source = temporaryURL()
             let url = temporaryURL()
@@ -193,7 +193,7 @@ struct LampZlibTests {
     /// Bytes after the end of the stream are ignored, as `NSData` ignores
     /// them: a file that unpacked before still unpacks.
     @Test func bytesAfterTheStreamAreIgnoredAsBefore() throws {
-        var packed = try (original as NSData).compressed(using: .zlib) as Data
+        var packed = try LampZlib.compress(original)
         packed.append(Data("trailing".utf8))
         let source = temporaryURL()
         let url = temporaryURL()
@@ -203,7 +203,7 @@ struct LampZlibTests {
         }
         try packed.write(to: source)
 
-        #expect(try (packed as NSData).decompressed(using: .zlib) as Data == original)
+        #expect(try LampZlib.decompress(packed) == original)
         try LampZlib.decompress(fileAt: source, to: url)
         #expect(try Data(contentsOf: url) == original)
     }
@@ -245,7 +245,7 @@ struct LampZlibTests {
             try? FileManager.default.removeItem(at: packed)
             try? FileManager.default.removeItem(at: url)
         }
-        try ((noise as NSData).compressed(using: .zlib) as Data).write(to: packed)
+        try (LampZlib.compress(noise)).write(to: packed)
         noise = Data()
 
         let start = footprint()
@@ -257,8 +257,9 @@ struct LampZlibTests {
         return peak - start
     }
 
-    /// The streamed packer writes `NSData.compressed(using: .zlib)`'s bytes
-    /// exactly: module digests are pinned, and any change republishes them.
+    /// The streamed packer writes what packing in memory writes, exactly:
+    /// on Apple that is `NSData.compressed(using: .zlib)`, and module
+    /// digests are pinned, so any change republishes them.
     @Test func packingAFileWritesWhatNSDataWrites() throws {
         for fixture in fixtures {
             let source = temporaryURL()
@@ -271,11 +272,16 @@ struct LampZlibTests {
 
             try LampZlib.compress(fileAt: source, to: url)
 
-            #expect(try Data(contentsOf: url) == (fixture as NSData).compressed(using: .zlib) as Data)
+            #expect(try Data(contentsOf: url) == LampZlib.compress(fixture))
         }
     }
 
+    /// The process's footprint: Darwin's physical footprint, or off Darwin
+    /// the anonymous memory resident (`RssAnon`), which like it leaves out
+    /// a mapped read of the source. With neither, the measuring process
+    /// stops rather than pass on a count of nothing.
     private static func footprint() -> Int {
+        #if canImport(Darwin)
         var info = rusage_info_v4()
         _ = withUnsafeMutablePointer(to: &info) {
             $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
@@ -283,5 +289,15 @@ struct LampZlibTests {
             }
         }
         return Int(info.ri_phys_footprint)
+        #else
+        // Read to its end: String(contentsOfFile:) stops at a /proc file's
+        // first page.
+        guard let file = FileHandle(forReadingAtPath: "/proc/self/status"),
+              case let status = String(decoding: file.readDataToEndOfFile(), as: UTF8.self),
+              let line = status.split(separator: "\n").first(where: { $0.hasPrefix("RssAnon:") }),
+              let kilobytes = line.split(whereSeparator: \.isWhitespace).dropFirst().first.flatMap({ Int($0) })
+        else { preconditionFailure("no RssAnon in /proc/self/status") }
+        return kilobytes << 10
+        #endif
     }
 }

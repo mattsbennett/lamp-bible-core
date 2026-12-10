@@ -139,6 +139,24 @@ enum StackPainter {
         return count == 0 ? own : descend(count - 1) &+ own
     }
 
+    #if !canImport(Darwin)
+    /// The bounds of the memory mapping that holds `address`, from
+    /// `/proc/self/maps`.
+    static func mapping(holding address: UInt) -> (low: UInt, high: UInt)? {
+        // Read to its end: String(contentsOfFile:) stops at a /proc file's
+        // first page.
+        guard let file = FileHandle(forReadingAtPath: "/proc/self/maps") else { return nil }
+        let maps = String(decoding: file.readDataToEndOfFile(), as: UTF8.self)
+        for line in maps.split(separator: "\n") {
+            let bounds = line.prefix { $0 != " " }.split(separator: "-")
+            guard bounds.count == 2, let low = UInt(bounds[0], radix: 16), let high = UInt(bounds[1], radix: 16)
+            else { continue }
+            if low <= address && address < high { return (low, high) }
+        }
+        return nil
+    }
+    #endif
+
     /// Runs `work` on a new thread with `size` bytes of stack, and answers
     /// how many bytes of it `work` reached below its caller; nil where it
     /// has not finished in a minute, so work that never ends fails the
@@ -148,8 +166,16 @@ enum StackPainter {
         let result = Result()
         let done = DispatchSemaphore(value: 0)
         let thread = Thread {
+            #if canImport(Darwin)
             let top = UInt(bitPattern: pthread_get_stackaddr_np(pthread_self()))
             let size = pthread_get_stacksize_np(pthread_self())
+            #else
+            // The mapping the stack is in, below its guard page: glibc's
+            // pthread_getattr_np is not visible to Swift.
+            let stack = mapping(holding: here())!
+            let top = stack.high
+            let size = Int(stack.high - stack.low)
+            #endif
             // Clear of the guard page at the bottom, and of the frames of
             // `paint` and `memset` at the top.
             let low = top - UInt(size) + 16 * 1024

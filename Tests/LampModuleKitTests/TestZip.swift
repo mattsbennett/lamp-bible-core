@@ -1,4 +1,5 @@
 import Foundation
+import LampModuleKit
 
 /// A zip archive, with each entry stored or deflated. CRCs are left at
 /// zero; the reader checks sizes, not checksums.
@@ -13,7 +14,7 @@ func makeZip(_ entries: [(path: String, data: Data, deflate: Bool)]) -> Data {
         append16(value >> 16 & 0xFFFF, to: &data)
     }
     for entry in entries {
-        let stored = entry.deflate ? (try! (entry.data as NSData).compressed(using: .zlib)) as Data : entry.data
+        let stored = entry.deflate ? (try! LampZlib.compress(entry.data)) as Data : entry.data
         let name = Data(entry.path.utf8)
         let offset = archive.count
         append32(0x0403_4B50, to: &archive)

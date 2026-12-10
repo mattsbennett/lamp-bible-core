@@ -125,7 +125,7 @@ struct LampSyncArchiveTests {
             .init(path: "safe.txt", data: Data("changed".utf8), modifiedAt: .distantPast, sha256: String(repeating: "0", count: 64)),
         ])
         let encoded = try JSONEncoder().encode(damaged)
-        let compressed = try (encoded as NSData).compressed(using: .zlib) as Data
+        let compressed = try LampZlib.compress(encoded)
         #expect(throws: LampSyncArchive.ArchiveError.self) {
             try LampSyncArchive.decode(compressedData: compressed)
         }

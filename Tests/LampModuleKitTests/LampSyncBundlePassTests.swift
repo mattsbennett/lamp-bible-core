@@ -1116,8 +1116,13 @@ struct LampSyncBundlePassTests {
         )
         records.confirmRecorded([path: "\"r1\""], in: source)
         let launch = LaunchSweep.launch()
+        #if canImport(Darwin)
         let clones = try FileManager.default.temporaryDirectory
             .resourceValues(forKeys: [.volumeSupportsFileCloningKey]).volumeSupportsFileCloning == true
+        #else
+        // Linux's Foundation has no clones to ask about, and copies bytes.
+        let clones = false
+        #endif
         var sentAnOldFile = false
         var swept = false
         store.beforeSend = { sent in

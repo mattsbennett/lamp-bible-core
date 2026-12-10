@@ -70,7 +70,7 @@ struct CommentarySeriesCompilerTests {
         // A series passes the check an app makes before it installs a file.
         _ = try LampPortableModuleInspector.inspect(compressedData: compressed, requireImportSchema: true)
         let database = folder.appendingPathComponent("TWO.sqlite")
-        try ((compressed as NSData).decompressed(using: .zlib) as Data).write(to: database)
+        try (LampZlib.decompress(compressed)).write(to: database)
         let rows = try DatabaseQueue(path: database.path).read { db in
             try Self.rows(db, "module_format", key: "module_id")
                 + Self.rows(db, "series_meta", key: "id")
@@ -93,13 +93,13 @@ struct CommentarySeriesCompilerTests {
         // Found by Codex.
         #expect(result.tableCounts["commentary_front_matter"] == 0)
         let seriesDatabase = folder.appendingPathComponent("TWO.sqlite")
-        try ((Data(contentsOf: result.outputURL) as NSData).decompressed(using: .zlib) as Data).write(to: seriesDatabase)
+        try (LampZlib.decompress(Data(contentsOf: result.outputURL))).write(to: seriesDatabase)
         let volumeURL = folder.appendingPathComponent("TWO_Gen.lamp")
         _ = try LampModuleCompiler().compile(
             data: Data(Self.genesis.utf8), sourceFilename: "TWO_Gen.json", destinationURL: volumeURL
         )
         let volumeDatabase = folder.appendingPathComponent("TWO_Gen.sqlite")
-        try ((Data(contentsOf: volumeURL) as NSData).decompressed(using: .zlib) as Data).write(to: volumeDatabase)
+        try (LampZlib.decompress(Data(contentsOf: volumeURL))).write(to: volumeDatabase)
 
         func columns(_ url: URL, _ table: String) throws -> [String] {
             try DatabaseQueue(path: url.path).read { db in
@@ -250,7 +250,7 @@ struct CommentarySeriesCompilerTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let result = try compile(folder)
         let database = folder.appendingPathComponent("named.sqlite")
-        try ((Data(contentsOf: result.outputURL) as NSData).decompressed(using: .zlib) as Data).write(to: database)
+        try (LampZlib.decompress(Data(contentsOf: result.outputURL))).write(to: database)
         let title = try DatabaseQueue(path: database.path).read { db in
             try String.fetchOne(db, sql: "SELECT title FROM commentary_books WHERE book_number = 2")
         }
@@ -276,7 +276,7 @@ struct CommentarySeriesCompilerTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let result = try compile(folder)
         let database = folder.appendingPathComponent("named.sqlite")
-        try ((Data(contentsOf: result.outputURL) as NSData).decompressed(using: .zlib) as Data).write(to: database)
+        try (LampZlib.decompress(Data(contentsOf: result.outputURL))).write(to: database)
         let title = try DatabaseQueue(path: database.path).read { db in
             try String.fetchOne(db, sql: "SELECT title FROM commentary_books WHERE book_number = 1")
         }

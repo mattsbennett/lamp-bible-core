@@ -1,0 +1,7 @@
+# Test files none of whose tests Linux's Debug build compiles, each with why.
+# check.sh fails on such a file that is not here
+# (Scripts/linux/apple-only-test-files.awk finds them). A line is a file, or a folder ending in /, then " — " and the
+# reason. A file with only some tests Apple's is not listed: each of those is
+# guarded where it stands, with its reason, and tests.txt holds the rest.
+Tests/LampPresentationUITests/ — LampPresentationUI draws with Core Graphics, Core Text, ImageIO and AVFoundation, which only Apple has.
+Tests/LampIntelligenceTests/LampReadingPlanAssistantTests.swift — it asks Apple's on-device model (FoundationModels).

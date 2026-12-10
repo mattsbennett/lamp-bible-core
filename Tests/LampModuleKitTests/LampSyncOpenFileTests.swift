@@ -264,7 +264,11 @@ struct LampSyncOpenFileTests {
         let handle = try FileHandle(forWritingTo: file)
         try handle.write(contentsOf: Data("other".utf8))
         try handle.close()
+        #if canImport(Darwin)
         var times = [original.st_atimespec, original.st_mtimespec]
+        #else
+        var times = [original.st_atim, original.st_mtim]
+        #endif
         #expect(utimensat(AT_FDCWD, file.path, &times, 0) == 0)
 
         let after = try LampFileIdentity(url: file)
@@ -367,6 +371,9 @@ struct LampSyncOpenFileTests {
         }
     }
 
+    // Off Apple neither a fork nor an attribute is asked about (record
+    // 0159), so these set them on the Mac's terms and read Apple's answers.
+    #if canImport(Darwin)
     /// A file with a resource fork says so. Neither the digest nor any store
     /// carries the fork, so a caller deleting on the digest's strength must
     /// not: the fork would be gone, and no download could bring it back.
@@ -427,6 +434,19 @@ struct LampSyncOpenFileTests {
             "the system's own marks are safe to lose"
         )
     }
+    #else
+    /// Off Apple a file's fork and attributes are not asked about, so a
+    /// plain file is read as one that may carry both, and is kept.
+    @Test func offAppleEveryReadMayCarryWhatNoStoreKeeps() throws {
+        let root = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let plain = root.appendingPathComponent("plain.pdf")
+        try Data("data".utf8).write(to: plain)
+        let read = try LampVerifiedFileRead.read(plain)
+        #expect(read.hasResourceFork)
+        #expect(read.hasAttributesNoStoreKeeps)
+    }
+    #endif
 
     /// Every attribute found on the owner's sources when this was measured is
     /// one the list lets go. Every one of those sources carried
@@ -471,6 +491,8 @@ struct LampSyncOpenFileTests {
         #expect(!LampVerifiedFileRead.finderInfoIsSafeToLose(labelled))
     }
 
+    // Names are only listed on Apple; elsewhere there is none to convert.
+    #if canImport(Darwin)
     /// An attribute named with a non-ASCII letter keeps the file. The names
     /// come back as signed bytes, and converting one above 0x7F by value
     /// traps; this pins that the read survives such a name and judges it.
@@ -487,4 +509,5 @@ struct LampSyncOpenFileTests {
 
         #expect(try LampVerifiedFileRead.read(file).hasAttributesNoStoreKeeps)
     }
+    #endif
 }

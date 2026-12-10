@@ -116,7 +116,7 @@ struct LampPersonalNotesFileTests {
         _ = try await export(from: library, at: root)
 
         let published = try await library.personalArchive(.notes, moduleID: "notes")
-        let body = try (published as NSData).decompressed(using: .zlib) as Data
+        let body = try LampZlib.decompress(published)
         let file = root.appendingPathComponent("published.sqlite")
         try body.write(to: file)
 
@@ -163,7 +163,7 @@ struct LampPersonalNotesFileTests {
             kind: .notes
         )
         #expect(published != rewritten, "a one-time republish, deliberately")
-        let old = try (rewritten as NSData).decompressed(using: .zlib) as Data
+        let old = try LampZlib.decompress(rewritten)
         let oldFile = root.appendingPathComponent("rewritten.sqlite")
         try old.write(to: oldFile)
         let oldQueue = try DatabaseQueue(path: oldFile.path, configuration: configuration)
@@ -215,7 +215,7 @@ struct LampPersonalNotesFileTests {
             ),
         ], moduleID: "notes")
 
-        let body = try (archive as NSData).decompressed(using: .zlib) as Data
+        let body = try LampZlib.decompress(archive)
         let file = root.appendingPathComponent("rows.sqlite")
         try body.write(to: file)
         var configuration = Configuration()
@@ -245,7 +245,7 @@ struct LampPersonalNotesFileTests {
         defer { try? FileManager.default.removeItem(at: root) }
 
         func metadata(of archive: Data, named name: String) async throws -> (String?, String?, String?) {
-            let body = try (archive as NSData).decompressed(using: .zlib) as Data
+            let body = try LampZlib.decompress(archive)
             let file = root.appendingPathComponent("\(name).sqlite")
             try body.write(to: file)
             var configuration = Configuration()

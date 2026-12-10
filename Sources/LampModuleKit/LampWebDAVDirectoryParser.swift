@@ -21,7 +21,7 @@ public enum LampWebDAVDirectoryParser {
         let delegate = Delegate()
         let parser = XMLParser(data: data)
         parser.delegate = delegate
-        guard parser.parse(), delegate.sawMultiStatus else {
+        guard parser.parsedWhole(), delegate.sawMultiStatus else {
             throw ParseError.invalidResponse(parser.parserError?.localizedDescription ?? "Invalid WebDAV XML")
         }
         return delegate.items

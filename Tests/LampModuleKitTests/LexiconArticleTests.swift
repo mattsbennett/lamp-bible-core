@@ -58,7 +58,7 @@ struct LexiconArticleTests {
             destinationURL: folder.appendingPathComponent("\(id).lamp")
         )
         let database = folder.appendingPathComponent("arts.sqlite")
-        try ((Data(contentsOf: result.outputURL) as NSData).decompressed(using: .zlib) as Data).write(to: database)
+        try (LampZlib.decompress(Data(contentsOf: result.outputURL))).write(to: database)
         return (try DatabaseQueue(path: database.path), folder)
     }
 

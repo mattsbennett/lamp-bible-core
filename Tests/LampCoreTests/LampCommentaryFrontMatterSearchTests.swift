@@ -24,7 +24,7 @@ struct LampCommentaryFrontMatterSearchTests {
         /// The database a compiled archive holds, opened.
         func open(_ archive: URL) throws -> DatabaseQueue {
             let url = root.appendingPathComponent("\(UUID().uuidString).sqlite")
-            try ((Data(contentsOf: archive) as NSData).decompressed(using: .zlib) as Data).write(to: url)
+            try (LampZlib.decompress(Data(contentsOf: archive))).write(to: url)
             return try DatabaseQueue(path: url.path)
         }
 

@@ -270,7 +270,7 @@ private struct ShapeFixture {
 
     func openLamp(_ lampURL: URL) throws -> DatabaseQueue {
         let compressed = try Data(contentsOf: lampURL)
-        let body = try (compressed as NSData).decompressed(using: .zlib) as Data
+        let body = try LampZlib.decompress(compressed)
         let databaseURL = url.appendingPathComponent("\(UUID().uuidString).sqlite")
         try body.write(to: databaseURL)
         var configuration = Configuration()

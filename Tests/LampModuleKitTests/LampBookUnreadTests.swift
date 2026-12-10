@@ -251,7 +251,16 @@ struct LampBookUnreadTests {
             for json in [#"{"type": "paragraph", "content": {"text": "a", "caf\u00e9": \#(composed), "cafe\u0301": \#(decomposed)}}"#,
                          #"{"type": "paragraph", "content": {"text": "a", "cafe\u0301": \#(decomposed), "caf\u00e9": \#(composed)}}"#] {
                 let twice = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)))
+                #if canImport(Darwin)
                 #expect(unread(twice).map { Array($0.utf8) } == [Array("/content/\(dropped)".utf8)], "\(json)")
+                #else
+                // Linux's JSONSerialization keys by `String`, so the two
+                // spellings are one key before anything here reads them:
+                // nothing is left to name.
+                let content = (twice as? [String: Any])?["content"] as? [String: Any]
+                #expect(content?.count == 2, "\(json)")
+                _ = dropped
+                #endif
             }
         }
         // A number JSON cannot write, where a block belongs, is named, not a

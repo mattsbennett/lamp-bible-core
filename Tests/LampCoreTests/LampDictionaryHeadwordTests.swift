@@ -98,7 +98,7 @@ struct LampDictionaryHeadwordTests {
                     """)
             }
             let archiveURL = root.appendingPathComponent("bundled-\(keyTypes).db.zlib")
-            try ((Data(contentsOf: databaseURL) as NSData).compressed(using: .zlib) as Data).write(to: archiveURL)
+            try (LampZlib.compress(Data(contentsOf: databaseURL))).write(to: archiveURL)
             return archiveURL
         }
         let root = try fixture()

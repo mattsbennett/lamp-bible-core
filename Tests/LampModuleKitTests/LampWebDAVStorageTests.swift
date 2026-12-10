@@ -203,6 +203,12 @@ struct LampWebDAVStorageTests {
         }
     }
 
+    // Apple's only: Linux's FoundationNetworking gives a URLProtocol
+    // neither an upload's file as its body nor a download's file to write,
+    // so the stub sees an empty body, and completing a download it served
+    // traps. Real requests there go through curl, which no test here
+    // reaches.
+    #if canImport(Darwin)
     @Test func aBodyIsSentFromAFileUnderItsCondition() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [WebDAVTestURLProtocol.self]
@@ -274,6 +280,7 @@ struct LampWebDAVStorageTests {
             try await storage.read(path: "broken", into: LampSyncScratchFile.url())
         }
     }
+    #endif
 
     /// A reap: deleted only while still at the revision seen. A file already
     /// gone is done; one at another revision stays, and says so.
@@ -337,6 +344,8 @@ struct LampWebDAVStorageTests {
         #expect(log.filter { $0.hasPrefix("PUT") }.count == 2)
     }
 
+    // Apple's only, as the file tests above: the prefix is a download.
+    #if canImport(Darwin)
     /// Only the start is asked for. A server that honours Range answers 206;
     /// one that ignores it answers 200 with everything, which is cut.
     @Test func aPrefixIsAskedForByRange() async throws {
@@ -364,6 +373,7 @@ struct LampWebDAVStorageTests {
         #expect(whole.data == body.prefix(16))
         #expect(try await storage.readPrefix(path: "missing.lampsync", count: 16) == nil)
     }
+    #endif
 
     @Test func aDeleteIsSentUnderItsCondition() async throws {
         let configuration = URLSessionConfiguration.ephemeral

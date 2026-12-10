@@ -290,7 +290,13 @@ struct LampModuleMediaImportTests {
 
         let installation = try await fixture.library.installReporting(from: source)
 
+        #if canImport(Darwin)
         #expect(installation.media.files.map(\.outcome) == [.leftAlone(.noPlaceHere), .placed])
+        #else
+        // Linux's paths run to 4,096 bytes, where Apple's stop at 1,024: the
+        // same path fits this library there.
+        #expect(installation.media.files.map(\.outcome) == [.placed, .placed])
+        #endif
         #expect(try await fixture.library.installedModules().map(\.id).contains("B"))
         let staging = fixture.libraryRoot.appendingPathComponent(LampLibrary.importStagingFolderName)
         #expect(try FileManager.default.contentsOfDirectory(atPath: staging.path).isEmpty)
@@ -481,6 +487,10 @@ struct LampModuleMediaImportTests {
 
     // MARK: Memory
 
+    // Apple's only: glibc's count of what malloc holds (mallinfo2) is not
+    // visible to Swift, and the resident set counts the fixture's freed
+    // memory. The staging under test is the same code everywhere.
+    #if canImport(Darwin)
     /// Staging copies a file's bytes out a chunk at a time: 64 MiB grows what
     /// is allocated by far less than its size. The bound is half the file,
     /// as for the unpack, since the count is the whole process's.
@@ -537,9 +547,11 @@ struct LampModuleMediaImportTests {
         #expect(peak - start < 32 << 20, "grew \((peak - start) >> 20) MiB")
     }
 
+    /// The bytes malloc has handed out and not had back.
     static func allocated() -> Int {
         var statistics = malloc_statistics_t()
         malloc_zone_statistics(nil, &statistics)
         return Int(statistics.size_in_use)
     }
+    #endif
 }

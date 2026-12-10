@@ -55,7 +55,7 @@ struct CommentarySchemaTests {
         let result = try LampModuleCompiler().compile(data: data, sourceFilename: "EXR_John.json", destinationURL: folder.appendingPathComponent("EXR_John.lamp"))
         #expect(result.tableCounts["commentary_front_matter"] == 2)
         let database = folder.appendingPathComponent("EXR_John.sqlite")
-        try ((Data(contentsOf: result.outputURL) as NSData).decompressed(using: .zlib) as Data).write(to: database)
+        try (LampZlib.decompress(Data(contentsOf: result.outputURL))).write(to: database)
         let counts = try DatabaseQueue(path: database.path).read { db in
             [
                 try Int.fetchOne(db, sql: "SELECT count(*) FROM commentary_units WHERE blocks_json IS NOT NULL") ?? 0,

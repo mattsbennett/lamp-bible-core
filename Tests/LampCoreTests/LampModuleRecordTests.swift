@@ -81,7 +81,7 @@ struct LampModuleRecordTests {
                 """)
         }
         let archiveURL = root.appendingPathComponent("bundled_modules.db.zlib")
-        try ((Data(contentsOf: databaseURL) as NSData).compressed(using: .zlib) as Data).write(to: archiveURL)
+        try (LampZlib.compress(Data(contentsOf: databaseURL))).write(to: archiveURL)
         let library = LampLibrary(rootURL: root.appendingPathComponent("Library"), bundledModulesArchiveURL: archiveURL)
 
         let bsb = try #require(try await library.moduleRecord(kind: .translation, id: "BSB"))

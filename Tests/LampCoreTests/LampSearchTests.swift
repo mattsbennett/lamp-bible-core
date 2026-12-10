@@ -328,7 +328,7 @@ struct LampSearchTests {
                 """)
         }
         let moduleURL = root.appendingPathComponent("BARE.lamp")
-        try ((Data(contentsOf: databaseURL) as NSData).compressed(using: .zlib) as Data).write(to: moduleURL)
+        try (LampZlib.compress(Data(contentsOf: databaseURL))).write(to: moduleURL)
         let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
         _ = try await library.install(from: moduleURL)
 

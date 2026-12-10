@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds and tests core on Linux, on a host with Podman.
 #
-#   Scripts/linux/check.sh [--build-only] [--host <ssh host>] [<core revision>]
+#   Scripts/linux/check.sh [--build-only] [--record | --reset] [--host <ssh host>] [<core revision>]
 #
 # Ships core at <core revision> (HEAD by default), and the Mac and iPhone
 # checkouts beside it at their HEADs (or LAMP_MAC_REV and LAMP_IOS_REV), as
@@ -12,6 +12,17 @@
 # and needs Podman, rsync and flock.
 # Logs land in .build/linux-check/<core sha>/<run>/ in this checkout.
 #
+# Then the ratchet, against what the revision records, fails the check where:
+# - a test Scripts/linux/tests.txt names is no longer listed on Linux;
+# - fewer tests ran than its floor (a skip is not a run), as when a test
+#   binary crashes or a test is disabled;
+# - a test file none of whose tests Linux's Debug build compiles is not
+#   in Scripts/linux/apple-only-test-files.txt with a reason;
+# - anything it reads could not be had.
+# New tests are counted, not failed. --record writes tests.txt in this
+# checkout from a run the ratchet held for, so its floor only rises;
+# --reset writes it from any run, for a test removed on purpose.
+#
 # One check runs on a host at a time; a second waits for it. The build tree
 # stays on the host between runs and only changed files are replaced, so a
 # run rebuilds only what changed.
@@ -19,10 +30,13 @@ set -euo pipefail
 
 host=northtail
 build_only=0
+record=0
 rev=HEAD
 while [ $# -gt 0 ]; do
   case "$1" in
     --build-only) build_only=1 ;;
+    --record) record=1 ;;
+    --reset) record=2 ;;
     --host) host="$2"; shift ;;
     -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "check.sh: unknown option $1" >&2; exit 64 ;;
@@ -60,7 +74,11 @@ run=$(ssh "$host" 'mkdir -p lamp-linux-check/runs && cd lamp-linux-check/runs &&
 # Each archive is written whole before anything is sent, so one that fails
 # stops the check instead of leaving a revision out.
 staging=$(mktemp -d)
-trap 'rm -rf "$staging"' EXIT
+# The lock --record holds over this checkout's tests.txt, from reading it
+# to replacing it, so two recordings cannot each keep what the other drops.
+recordlock="$core/.build/linux-check/record.lock"
+holdslock=0
+trap 'rm -rf "$staging"; [ "$holdslock" = 1 ] && rmdir "$recordlock"' EXIT
 git -C "$core" archive --prefix=lamp-bible-core/ -o "$staging/core.tar" "$sha"
 git -C "$parent/lamp-bible-macos" archive --prefix=lamp-bible-macos/ -o "$staging/mac.tar" "$mac_sha"
 git -C "$parent/lamp-bible-ios" archive --prefix=lamp-bible-ios/ -o "$staging/ios.tar" "$ios_sha"
@@ -145,6 +163,12 @@ if [ "$build_only" = 1 ]; then exit 0; fi
 
 in_image "swift test" > "$logs/test.log"
 tests=$?
+# Every test Linux can run, by name, whether or not it passed, and the
+# machine the build was for, which the scan of test files evaluates
+# `arch(...)` for.
+in_image "swift test list 2>/dev/null" > "$logs/list.txt"
+echo $? > "$logs/list.status"
+in_image "uname -m" > "$logs/arch.txt"
 echo
 echo "test: exit $tests"
 grep -E 'Test run with [0-9]+ tests|Executed [0-9]+ tests' "$logs/test.log" | sed 's/^/  /' | tail -4
@@ -162,5 +186,132 @@ if scp -q "$host:lamp-linux-check/runs/$run/logs/*" "$out/"; then
   echo "logs: $out"
 else
   echo "check.sh: could not copy the logs; they are in lamp-linux-check/runs/$run/logs on $host" >&2
+  [ "$status" = 0 ] && status=1
+  exit "$status"
 fi
+# The ratchet, once tests have run. A grep that finds nothing is an
+# answer here, not a failure, and the lists compare in one collation.
+[ "$build_only" = 1 ] && exit "$status"
+# A build that failed ran no tests, and has said so.
+[ -f "$out/test.log" ] || [ "$status" != 0 ] || { echo "check.sh: the run left no test log" >&2; exit 1; }
+[ -f "$out/test.log" ] || exit "$status"
+set +e +o pipefail
+export LC_ALL=C
+ratchet=0
+fail() { echo "ratchet: $*"; ratchet=1; }
+
+# Tests that ran, passing or failing, one result line each: Swift Testing's
+# but its run totals, which count skips, and XCTest's cases.
+ran=$( { grep -E '^(✔|✘) Test .+ (passed|failed) after' "$out/test.log" | grep -v ' Test run with '
+         grep -E "^Test Case '.+' (passed|failed)" "$out/test.log"; } | wc -l | tr -d ' ')
+discovered=0
+if [ "$(cat "$out/list.status" 2>/dev/null)" = 0 ] && [ -s "$out/list.txt" ]; then
+  grep -E '^[A-Za-z0-9_]+\.[^ ]+/[^ ]+$' "$out/list.txt" | sort -u > "$staging/listed"
+  [ -s "$staging/listed" ] && discovered=1
+fi
+[ "$discovered" = 1 ] || { fail "swift test list failed or listed nothing"; : > "$staging/listed"; }
+echo
+echo "ratchet: $ran tests ran, $(wc -l < "$staging/listed" | tr -d ' ') listed"
+# A revision from before the ratchet records neither list, and is held to
+# neither; one that records tests.txt must record the other too.
+ratcheted=0
+if recorded=$(git -C "$core" show "$sha:Scripts/linux/tests.txt" 2>/dev/null); then
+  ratcheted=1
+  floor=$(echo "$recorded" | sed -n 's/^# floor \([0-9]*\)$/\1/p')
+  echo "$recorded" | grep -v '^#' | grep -v '^$' | sort -u > "$staging/recorded"
+  [ -n "$floor" ] || fail "tests.txt has no floor"
+  gone=$(comm -23 "$staging/recorded" "$staging/listed")
+  if [ -n "$gone" ]; then
+    fail "tests.txt names $(echo "$gone" | wc -l | tr -d ' ') no longer on Linux:"
+    echo "$gone" | sed 's/^/  /' | head -40
+  fi
+  [ "$ran" -ge "${floor:-0}" ] || fail "$ran tests ran, under the floor of $floor"
+  new=$(comm -13 "$staging/recorded" "$staging/listed" | wc -l | tr -d ' ')
+  [ "$new" -gt 0 ] && echo "ratchet: $new new tests, not in tests.txt (--record adds them)"
+else
+  echo "ratchet: $sha predates the ratchet (no Scripts/linux/tests.txt); nothing held"
+fi
+
+# Test files run on no other platform, from the revision's sources.
+mkdir "$staging/src"
+allowed=""
+if [ "$ratcheted" = 0 ]; then
+  :
+elif ! "$core/Scripts/linux/apple-only-test-files-cases.sh"; then
+  fail "the scan of test files answers its own cases wrongly"
+elif ! allowed=$(git -C "$core" show "$sha:Scripts/linux/apple-only-test-files.txt" 2>/dev/null); then
+  fail "$sha records tests.txt but no Scripts/linux/apple-only-test-files.txt"
+elif tar -xf "$staging/core.tar" -C "$staging/src" lamp-bible-core/Tests \
+   && (cd "$staging/src/lamp-bible-core" && find Tests -name '*.swift' | sort > "$staging/sources") \
+   && [ -s "$staging/sources" ] \
+   && machine=$(tr -d '[:space:]' < "$out/arch.txt" 2>/dev/null) && [ -n "$machine" ] \
+   && (cd "$staging/src/lamp-bible-core" && xargs awk -v arch="$machine" \
+         -f "$core/Scripts/linux/apple-only-test-files.awk" < "$staging/sources") > "$staging/apple-only"; then
+  :
+else
+  fail "could not scan the revision's test files"
+fi
+[ -f "$staging/apple-only" ] || : > "$staging/apple-only"
+allowed=$(echo "$allowed" | grep -v '^#' | grep -v '^$')
+# Each entry is a file, or a folder ending in /, then " — " and the reason.
+while IFS= read -r file; do
+  listed=0
+  while IFS= read -r entry; do
+    [ -z "$entry" ] && continue
+    path=${entry%% *}
+    reason=${entry#"$path — "}
+    if [ "$path" = "$file" ] || { [ "${path%/}" != "$path" ] && [ "${file#"$path"}" != "$file" ]; }; then
+      if [ "$reason" != "$entry" ] && [ -n "${reason// /}" ]; then
+        listed=1
+      else
+        fail "apple-only-test-files.txt lists $path with no reason"
+      fi
+    fi
+  done <<< "$allowed"
+  [ "$listed" = 1 ] || fail "$file runs no test on Linux, and apple-only-test-files.txt does not list it"
+done < "$staging/apple-only"
+
+# --record keeps this checkout's list too: it writes nothing that would
+# lose a name the checkout records or lower its floor. Neither writes from
+# a run whose list could not be had.
+baseline="$core/Scripts/linux/tests.txt"
+if [ "$record" != 0 ]; then
+  mkdir -p "$(dirname "$recordlock")"
+  waited=0
+  until mkdir "$recordlock" 2>/dev/null; do
+    [ "$waited" -ge 600 ] && { fail "another --record has held $recordlock for ten minutes"; record=0; break; }
+    sleep 1; waited=$((waited + 1))
+  done
+  [ "$record" != 0 ] && holdslock=1
+fi
+if [ "$record" = 1 ] && [ "$ratchet" = 0 ] && [ -f "$baseline" ]; then
+  kept=$(sed -n 's/^# floor \([0-9]*\)$/\1/p' "$baseline")
+  grep -v '^#' "$baseline" | grep -v '^$' | sort -u > "$staging/kept"
+  if [ -n "$(comm -23 "$staging/kept" "$staging/listed")" ] || [ "$ran" -lt "${kept:-0}" ]; then
+    echo "ratchet: this checkout's tests.txt holds names or a floor the run does not (--reset writes it anyway)"
+    record=0
+  fi
+fi
+if [ "$record" != 0 ] && [ "$discovered" = 0 ]; then
+  echo "ratchet: tests.txt left as it was, as the run listed no tests"
+elif [ "$record" = 1 ] && [ "$ratchet" = 1 ]; then
+  echo "ratchet: tests.txt left as it was, as the ratchet failed (--reset writes it anyway)"
+elif [ "$record" != 0 ]; then
+  written="$baseline.$$"
+  if {
+    echo "# The tests core runs on Linux, by name, as check.sh --record last wrote"
+    echo "# them. check.sh fails where one is no longer listed, or where fewer"
+    echo "# than the floor ran."
+    echo "# floor $ran"
+    cat "$staging/listed"
+  } > "$written" && mv "$written" "$baseline"; then
+    echo "ratchet: recorded $(wc -l < "$staging/listed" | tr -d ' ') tests, floor $ran, in Scripts/linux/tests.txt"
+  else
+    rm -f "$written"
+    fail "could not write Scripts/linux/tests.txt"
+  fi
+fi
+
+[ "$ratchet" = 1 ] && [ "$status" = 0 ] && status=1
+[ "$ratchet" = 0 ] && echo "ratchet: holds"
 exit "$status"

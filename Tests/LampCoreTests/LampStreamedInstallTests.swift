@@ -68,7 +68,7 @@ struct LampStreamedInstallTests {
 
         let stored = try fixture.installed("Modules", "lamp")
         #expect(try Data(contentsOf: stored) == Data(contentsOf: source))
-        let expanded = try (Data(contentsOf: source) as NSData).decompressed(using: .zlib) as Data
+        let expanded = try LampZlib.decompress(Data(contentsOf: source))
         #expect(try Data(contentsOf: fixture.installed("Databases", "sqlite")) == expanded)
         #expect(fixture.nothingStaged)
     }

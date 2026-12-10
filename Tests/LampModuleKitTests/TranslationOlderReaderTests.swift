@@ -69,7 +69,7 @@ struct TranslationOlderReaderTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let result = try imported.compile(into: directory, id: "TST", name: "Test", abbreviation: "TST")
         let database = directory.appendingPathComponent("translation.sqlite")
-        try ((Data(contentsOf: result.outputURL) as NSData).decompressed(using: .zlib) as Data).write(to: database)
+        try (LampZlib.decompress(Data(contentsOf: result.outputURL))).write(to: database)
         return try DatabaseQueue(path: database.path).read { db in
             try Row.fetchAll(db, sql: "SELECT ref, poetry_json FROM verses ORDER BY id").map { ($0["ref"], $0["poetry_json"]) }
         }

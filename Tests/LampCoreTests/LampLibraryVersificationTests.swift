@@ -126,7 +126,7 @@ struct LampLibraryVersificationTests {
             }
         }
         let archiveURL = fixtureURL.appendingPathComponent("bundled_modules.db.zlib")
-        let compressed = try (Data(contentsOf: databaseURL) as NSData).compressed(using: .zlib) as Data
+        let compressed = try LampZlib.compress(Data(contentsOf: databaseURL))
         try compressed.write(to: archiveURL)
         let library = LampLibrary(
             rootURL: fixtureURL.appendingPathComponent("Library"),

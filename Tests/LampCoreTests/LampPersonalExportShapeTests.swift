@@ -29,7 +29,7 @@ struct LampPersonalExportShapeTests {
     ) async throws -> [String: Set<String>] {
         let file = root.appendingPathComponent("\(module.id).lamp")
         try await library.exportPersonalModule(module, format: .lamp, to: file)
-        let body = try (Data(contentsOf: file) as NSData).decompressed(using: .zlib) as Data
+        let body = try LampZlib.decompress(Data(contentsOf: file))
         let databaseURL = root.appendingPathComponent("\(module.id).sqlite")
         try body.write(to: databaseURL)
         let queue = try DatabaseQueue(path: databaseURL.path)

@@ -65,7 +65,7 @@ struct LampPortableModuleInspectorTests {
 
         // And it arrives over sync under its canonical name, where the
         // filename is never allowed to stand in for an identity.
-        let archive = try (body as NSData).compressed(using: .zlib) as Data
+        let archive = try LampZlib.compress(body)
         #expect(try LampPortableModuleInspector.inspectRemote(
             data: archive, filename: "NIC.lamp", fallbackID: "NIC", expectedKind: .commentary
         ) == LampPortableModuleDescriptor(id: "NIC", kind: .commentary))
@@ -179,8 +179,7 @@ struct LampPortableModuleInspectorTests {
         #expect(throws: LampPortableModuleInspector.InspectionError.missingIdentity) {
             try LampPortableModuleInspector.inspect(databaseData: Data(contentsOf: url))
         }
-        let legacyArchive = try (Data(contentsOf: url) as NSData)
-            .compressed(using: .zlib) as Data
+        let legacyArchive = try LampZlib.compress(Data(contentsOf: url))
         #expect(try LampPortableModuleInspector.inspectRemote(
             data: legacyArchive, filename: "highlight-module.lamp",
             fallbackID: "highlight-module", expectedKind: .highlights
@@ -205,7 +204,7 @@ struct LampPortableModuleInspectorTests {
             try db.execute(sql: "CREATE TABLE module_format (module_id TEXT, module_type TEXT)")
             try db.execute(sql: "INSERT INTO module_format VALUES ('selected', 'notes')")
         }
-        let archive = try (Data(contentsOf: url) as NSData).compressed(using: .zlib) as Data
+        let archive = try LampZlib.compress(Data(contentsOf: url))
         #expect(throws: LampPortableModuleInspector.InspectionError.wrongKind(
             expected: .highlights, actual: .notes
         )) {
@@ -218,7 +217,7 @@ struct LampPortableModuleInspectorTests {
             try db.execute(sql: "DROP TABLE module_format")
             try db.execute(sql: "CREATE TABLE note_entries (id TEXT)")
         }
-        let headerlessNote = try (Data(contentsOf: url) as NSData).compressed(using: .zlib) as Data
+        let headerlessNote = try LampZlib.compress(Data(contentsOf: url))
         #expect(throws: LampPortableModuleInspector.InspectionError.missingImportSchema("highlight_sets")) {
             try LampPortableModuleInspector.inspectRemote(
                 data: headerlessNote, filename: "selected.lamp",
@@ -308,7 +307,7 @@ struct LampPortableModuleInspectorTests {
         }
         let data = try Data(contentsOf: databaseURL)
         #expect(try LampPortableModuleInspector.inspect(databaseData: data).id == "real-module-id")
-        let archive = try (data as NSData).compressed(using: .zlib) as Data
+        let archive = try LampZlib.compress(data)
         let descriptor = try LampPortableModuleInspector.inspect(compressedData: archive)
         #expect(descriptor.id == "real-module-id")
         #expect(descriptor.kind == .dictionary)

@@ -191,7 +191,7 @@ struct LampLibraryTests {
          "book":"Gen","bookNumber":1,"chapters":[{"chapter":1,"verses":[{"sv":1001001,"commentary":{"text":"A comment"}}]}]}
         """#.utf8), sourceFilename: "TEST_SERIES.json", destinationURL: archiveURL)
         let databaseURL = root.appendingPathComponent("source.sqlite")
-        let data = try (Data(contentsOf: archiveURL) as NSData).decompressed(using: .zlib) as Data
+        let data = try LampZlib.decompress(Data(contentsOf: archiveURL))
         try data.write(to: databaseURL)
         let queue = try DatabaseQueue(path: databaseURL.path)
         try await queue.write { db in
@@ -206,7 +206,7 @@ struct LampLibraryTests {
                 VALUES ('TEST_SERIES','New International Commentary','NIC','english');
                 """)
         }
-        try ((Data(contentsOf: databaseURL) as NSData).compressed(using: .zlib) as Data).write(to: archiveURL)
+        try (LampZlib.compress(Data(contentsOf: databaseURL))).write(to: archiveURL)
         let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
         let module = try await library.install(from: archiveURL)
         #expect(module.id == "TEST_SERIES")
@@ -237,7 +237,7 @@ struct LampLibraryTests {
            "verses":[{"sv":1001001,"commentary":{"text":"The firmament divides the waters."}}]}]}
         """#.utf8), sourceFilename: "RICH_Gen.json", destinationURL: archiveURL)
         let databaseURL = root.appendingPathComponent("source.sqlite")
-        try ((Data(contentsOf: archiveURL) as NSData).decompressed(using: .zlib) as Data).write(to: databaseURL)
+        try (LampZlib.decompress(Data(contentsOf: archiveURL))).write(to: databaseURL)
         let queue = try DatabaseQueue(path: databaseURL.path)
         try await queue.write { db in
             // Added only where the compiler has not made them already, so the
@@ -269,7 +269,7 @@ struct LampLibraryTests {
                 """)
         }
         try queue.close()
-        try ((Data(contentsOf: databaseURL) as NSData).compressed(using: .zlib) as Data).write(to: archiveURL)
+        try (LampZlib.compress(Data(contentsOf: databaseURL))).write(to: archiveURL)
 
         _ = try LampPortableModuleInspector.inspect(
             compressedData: try Data(contentsOf: archiveURL), requireImportSchema: true
@@ -348,7 +348,7 @@ struct LampLibraryTests {
                 """)
             try db.execute(sql: "INSERT INTO highlights VALUES (1, 43003016, 0, 4, 0, 'FFCC00')")
         }
-        let archive = try (Data(contentsOf: databaseURL) as NSData).compressed(using: .zlib) as Data
+        let archive = try LampZlib.compress(Data(contentsOf: databaseURL))
         try archive.write(to: archiveURL)
         let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
         let installed = try await library.install(from: archiveURL)
@@ -384,15 +384,13 @@ struct LampLibraryTests {
             let archiveURL = root.appendingPathComponent("\(module.id).lamp")
             let databaseURL = root.appendingPathComponent("\(module.id).sqlite")
             try await source.exportPersonalModule(module, format: .lamp, to: archiveURL)
-            let databaseData = try (Data(contentsOf: archiveURL) as NSData)
-                .decompressed(using: .zlib) as Data
+            let databaseData = try LampZlib.decompress(Data(contentsOf: archiveURL))
             try databaseData.write(to: databaseURL)
             let queue = try DatabaseQueue(path: databaseURL.path)
             try await queue.write { db in
                 try db.execute(sql: corruptSQL)
             }
-            let corruptArchive = try (Data(contentsOf: databaseURL) as NSData)
-                .compressed(using: .zlib) as Data
+            let corruptArchive = try LampZlib.compress(Data(contentsOf: databaseURL))
             try corruptArchive.write(to: archiveURL)
 
             await #expect(throws: LampPortableModuleInspector.InspectionError.self) {
@@ -409,15 +407,13 @@ struct LampLibraryTests {
         let legacyURL = root.appendingPathComponent("random-download-name.lamp")
         let legacyDatabaseURL = root.appendingPathComponent("legacy-notes.sqlite")
         try await source.exportPersonalModule(.notes, format: .lamp, to: legacyURL)
-        let legacyData = try (Data(contentsOf: legacyURL) as NSData)
-            .decompressed(using: .zlib) as Data
+        let legacyData = try LampZlib.decompress(Data(contentsOf: legacyURL))
         try legacyData.write(to: legacyDatabaseURL)
         let legacyQueue = try DatabaseQueue(path: legacyDatabaseURL.path)
         try await legacyQueue.write { db in
             try db.execute(sql: "DROP TABLE module_format")
         }
-        let legacyArchive = try (Data(contentsOf: legacyDatabaseURL) as NSData)
-            .compressed(using: .zlib) as Data
+        let legacyArchive = try LampZlib.compress(Data(contentsOf: legacyDatabaseURL))
         try legacyArchive.write(to: legacyURL)
         #expect(try await target.importPersonalStudyData(from: legacyURL).importedCount == 1)
         #expect(try await target.verseNotes(reference: 43_003_016).first?.content == "Remote note")
@@ -441,7 +437,7 @@ struct LampLibraryTests {
             try db.execute(sql: "CREATE TABLE dictionary_entries (id TEXT, module_id TEXT)")
             try db.execute(sql: "INSERT INTO dictionary_entries VALUES ('selected:G1', 'selected')")
         }
-        try ((Data(contentsOf: sourceURL) as NSData).compressed(using: .zlib) as Data).write(to: archiveURL)
+        try (LampZlib.compress(Data(contentsOf: sourceURL))).write(to: archiveURL)
         let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
         _ = try await library.install(from: archiveURL)
 
@@ -476,7 +472,7 @@ struct LampLibraryTests {
             }
             try queue.close()
             let archiveURL = databaseURL.deletingPathExtension().appendingPathExtension("lamp")
-            try ((Data(contentsOf: databaseURL) as NSData).compressed(using: .zlib) as Data)
+            try (LampZlib.compress(Data(contentsOf: databaseURL)))
                 .write(to: archiveURL)
             return (databaseURL, archiveURL)
         }
@@ -523,8 +519,7 @@ struct LampLibraryTests {
             try db.execute(sql: "CREATE TABLE dictionary_entries (id TEXT, module_id TEXT)")
             try db.execute(sql: "INSERT INTO dictionary_entries VALUES ('selected:G1', 'selected')")
         }
-        let installedArchive = try (Data(contentsOf: sourceURL) as NSData)
-            .compressed(using: .zlib) as Data
+        let installedArchive = try LampZlib.compress(Data(contentsOf: sourceURL))
         try installedArchive.write(to: archiveURL)
         let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
         _ = try await library.install(from: archiveURL)
@@ -532,8 +527,7 @@ struct LampLibraryTests {
         try await queue.write { db in
             try db.execute(sql: "UPDATE dictionary_entries SET module_id = 'foreign'")
         }
-        let mixedArchive = try (Data(contentsOf: sourceURL) as NSData)
-            .compressed(using: .zlib) as Data
+        let mixedArchive = try LampZlib.compress(Data(contentsOf: sourceURL))
         try mixedArchive.write(to: archiveURL)
         await #expect(throws: LampPortableModuleInspector.InspectionError.self) {
             _ = try await library.install(from: archiveURL)
@@ -1126,7 +1120,7 @@ struct LampLibraryTests {
         }
 
         let databaseData = try Data(contentsOf: databaseURL)
-        let compressedData = try (databaseData as NSData).compressed(using: .zlib) as Data
+        let compressedData = try LampZlib.compress(databaseData)
         let moduleURL = fixtureURL.appendingPathComponent("FULL.lamp")
         try compressedData.write(to: moduleURL)
 
@@ -2263,7 +2257,7 @@ struct LampLibraryTests {
 
         let archiveURL = fixtureURL.appendingPathComponent("bundled_modules.db.zlib")
         let databaseData = try Data(contentsOf: databaseURL)
-        let compressedData = try (databaseData as NSData).compressed(using: .zlib) as Data
+        let compressedData = try LampZlib.compress(databaseData)
         try compressedData.write(to: archiveURL)
         let library = LampLibrary(
             rootURL: fixtureURL.appendingPathComponent("Library"),

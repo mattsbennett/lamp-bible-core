@@ -507,7 +507,7 @@ struct LampAgentLibraryTests {
             }
         }
         let archiveURL = fixture.appendingPathComponent("bundled_modules.db.zlib")
-        try ((try Data(contentsOf: databaseURL)) as NSData).compressed(using: .zlib)
+        try LampZlib.compress((try Data(contentsOf: databaseURL)))
             .write(to: archiveURL)
         let agent = LampAgentLibrary(library: LampLibrary(
             rootURL: fixture.appendingPathComponent("Library"),

@@ -117,7 +117,7 @@ struct LampPersonalWritingFileTests {
     private func rows(
         of archive: Data, at url: URL, without ignored: Swift.Set<String> = []
     ) async throws -> [String] {
-        let body = try (archive as NSData).decompressed(using: .zlib) as Data
+        let body = try LampZlib.decompress(archive)
         try body.write(to: url)
         var configuration = Configuration()
         configuration.readonly = true
@@ -168,7 +168,7 @@ struct LampPersonalWritingFileTests {
         )
 
         // The unwrapping is the point of it: the column carries Markdown.
-        let body = try (published as NSData).decompressed(using: .zlib) as Data
+        let body = try LampZlib.decompress(published)
         let file = root.appendingPathComponent("read.sqlite")
         try body.write(to: file)
         var configuration = Configuration()
@@ -244,7 +244,7 @@ struct LampPersonalWritingFileTests {
             ),
         ], moduleID: "devotionals")
 
-        let body = try (archive as NSData).decompressed(using: .zlib) as Data
+        let body = try LampZlib.decompress(archive)
         let file = root.appendingPathComponent("rows.sqlite")
         try body.write(to: file)
         var configuration = Configuration()

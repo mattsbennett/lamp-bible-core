@@ -50,7 +50,7 @@ struct BookFigureProjectionTests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let output = folder.appendingPathComponent("figure_book.lamp")
         _ = try LampModuleCompiler().compile(data: Data(json.utf8), sourceFilename: "figure_book.json", destinationURL: output)
-        let database = try (Data(contentsOf: output) as NSData).decompressed(using: .zlib) as Data
+        let database = try LampZlib.decompress(Data(contentsOf: output))
         let databaseURL = folder.appendingPathComponent("figure_book.sqlite")
         try database.write(to: databaseURL)
         var configuration = Configuration()
