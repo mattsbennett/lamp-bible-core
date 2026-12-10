@@ -1,6 +1,8 @@
 import Foundation
 import Testing
 @testable import LampCore
+// Off Apple, `InlinePresentationIntent` is LampModuleKit's.
+import LampModuleKit
 
 /// The shared block parse, held to what the writer's editor shows.
 ///

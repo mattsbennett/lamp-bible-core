@@ -20,7 +20,7 @@ branch against Apple's wherever bytes or stored values are involved.
 | Kind | Items |
 |---|---|
 | Conditional import only | done (item 2) |
-| One core function, two bodies | inline presentation intent; picture size and MIME type |
+| One core function, two bodies | picture size and MIME type (item 7) |
 | Injected value | done (item 5) |
 | Separate targets | `CLampZlib` and `LampDeflate` (done); later, a SQLite core builds (item 12) |
 
@@ -56,8 +56,17 @@ against the same interface. The POSIX calls around them (`open`, `fstat`,
   (`LampSyncFolderPublisher.capture`), which fetches and checks iCloud's
   files, is Apple's too. Tests build both there, uncoordinated. A copy
   read off Apple is given its file's date, which Linux's Foundation
-  doesn't keep. The Linux build now stops at item 6, so the tests of
-  items 4 and 5 have run only on the Mac.
+  doesn't keep.
+- **6. Inline intent off Apple is `LampInlineIntent`**, under Foundation's
+  names and raw values, which the Mac's tests hold to Apple's. LampCore's
+  POSIX spellings are in `LampPOSIX`. Off Apple a volume's capacity for
+  important use is not asked. On Linux everything but item 7's picture
+  code now compiles. Linux's Foundation finds texts unequal whose every
+  run has the same code points and attributes, so the grapheme tests
+  compare what is drawn.
+  - With item 7's code stubbed and only these tests kept, the tests of
+    items 4 to 6 and `LampProseTests` pass on Linux (124 tests). The full
+    Linux suite waits for items 7 and 8.
 - **9. Published SQLite files say 3054000** (record 0156). This Mac's SQLite
   already writes that, so the stamp is a no-op here. The Linux digest pins
   are its proof at each site.
@@ -70,7 +79,6 @@ before the change and passes after it.
 
 | # | Item | Size | Test that fails without it | Apple change |
 |---|---|---|---|---|
-| 6 | Inline intent under Foundation's names and raw values, off Apple only | S–M | `LampBookTextGraphemeTests`, `LampProseTests`, item 4's `LampPlatformFileTests`, and item 5's `aReadKeepsTheFilesModificationDate` and `aCopyReadThroughWithIsNotSwept` pass on Linux | none |
 | 7 | Picture size and MIME type: a Swift header reader and an extension table | M | `picturesComeInWithTheirWriting…` on Linux, with height and MIME type asserted beside width; Mac parity against ImageIO and `UTType` | none |
 | 8 | The 18 set-aside files brought back, `LampSyncBundlePassTests` first; Darwin-only cases guarded one by one, with a reason; a ratchet of totals **and named tests** in `check.sh` | M | The check fails if fewer tests run than the recorded floor, a named test disappears, or an unlisted whole-file guard appears | none |
 | 10 | Last reds: each platform's trust answer stated in its tests; the deck cache takes the trust as a parameter; the 1-second time budget a Debug build misses | S | each named test | none |

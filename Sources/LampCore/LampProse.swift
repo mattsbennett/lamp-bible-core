@@ -1,4 +1,7 @@
 import Foundation
+// Off Apple, `InlinePresentationIntent` and a run's `inlinePresentationIntent`
+// are LampModuleKit's (`LampInlineIntent`).
+import LampModuleKit
 import Markdown
 
 /// One structural piece of a writing, read the way the writer's editor reads

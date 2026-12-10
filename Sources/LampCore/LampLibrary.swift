@@ -465,10 +465,16 @@ public actor LampLibrary {
     /// use and what it has at all: a volume that answers the first with 0,
     /// as some runners' do, is not full. Asked by the Mac's M1.
     private func requireSpace(_ bytes: Int64) throws {
+        #if canImport(Darwin)
         let values = try? rootURL.resourceValues(
             forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey]
         )
         let important = values?.volumeAvailableCapacityForImportantUsage
+        #else
+        // Only Apple's platforms say what a volume has for important use.
+        let values = try? rootURL.resourceValues(forKeys: [.volumeAvailableCapacityKey])
+        let important: Int64? = nil
+        #endif
         let plain = values?.volumeAvailableCapacity.map(Int64.init)
         guard important != nil || plain != nil else { return }
         if max(important ?? 0, plain ?? 0) < bytes + (64 << 20) {
@@ -542,7 +548,7 @@ public actor LampLibrary {
         let failure = source.withUnsafeFileSystemRepresentation { from in
             destination.withUnsafeFileSystemRepresentation { to -> Int32 in
                 guard let from, let to else { return EINVAL }
-                return Darwin.rename(from, to) == 0 ? 0 : errno
+                return systemRename(from, to)
             }
         }
         guard failure == 0 else {

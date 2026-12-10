@@ -245,7 +245,7 @@ extension LampModuleMedia {
         var hasher = SHA256()
         var offset: Int64 = 0
         while offset < file.size {
-            let read = Darwin.read(input, chunk, Int(min(Int64(chunkSize), file.size - offset)))
+            let read = systemRead(input, chunk, Int(min(Int64(chunkSize), file.size - offset)))
             if read < 0, errno == EINTR { continue }
             guard read > 0 else { throw changed }
             hasher.update(bufferPointer: UnsafeRawBufferPointer(start: chunk, count: read))
@@ -259,10 +259,9 @@ extension LampModuleMedia {
         // and still the file at its place.
         var after = stat()
         var here = stat()
-        guard Darwin.read(input, chunk, 1) == 0, fstat(input, &after) == 0,
+        guard systemRead(input, chunk, 1) == 0, fstat(input, &after) == 0,
               after.st_size == before.st_size,
-              after.st_mtimespec.tv_sec == before.st_mtimespec.tv_sec,
-              after.st_mtimespec.tv_nsec == before.st_mtimespec.tv_nsec,
+              modificationTime(after) == modificationTime(before),
               lstat(file.url.path, &here) == 0, here.st_dev == before.st_dev, here.st_ino == before.st_ino
         else { throw changed }
         let digest = Array(hasher.finalize().map { String(format: "%02x", $0) }.joined().utf8)

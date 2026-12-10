@@ -425,16 +425,17 @@ struct LampSyncDirectoryStoreTests {
                 """)
         }
         try queue.close()
-        return try (Data(contentsOf: sqlite) as NSData).compressed(using: .zlib) as Data
+        let packed = root.appendingPathComponent("old-writing.lamp")
+        defer { try? FileManager.default.removeItem(at: packed) }
+        try LampZlib.compress(fileAt: sqlite, to: packed)
+        return try Data(contentsOf: packed)
     }
 
     /// The moved collection's module ID and its entries, each `id:title`.
     private func movedWriting() throws -> (ids: [String], entries: [String]) {
-        let moved = try (Data(contentsOf: root.appendingPathComponent("Writing/writing.lamp")) as NSData)
-            .decompressed(using: .zlib) as Data
         let url = root.appendingPathComponent("moved.sqlite")
         defer { try? FileManager.default.removeItem(at: url) }
-        try moved.write(to: url)
+        try LampZlib.decompress(fileAt: root.appendingPathComponent("Writing/writing.lamp"), to: url)
         let queue = try DatabaseQueue(path: url.path)
         defer { try? queue.close() }
         return try queue.read { db in

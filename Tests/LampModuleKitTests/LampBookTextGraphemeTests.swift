@@ -334,7 +334,11 @@ struct LampBookTextGraphemeTests {
             }
             let projection = LampBookDrawnText.projection(of: blocks, figures: .asParts)
             #expect(projection.text == raw)
-            #expect(LampBookTextResolver.resolve(projection, footnoteNumbers: numbers) == expected, "\(objects)")
+            let resolved = LampBookTextResolver.resolve(projection, footnoteNumbers: numbers)
+            #expect(Self.drawn(resolved) == Self.drawn(expected), "\(objects)")
+            #if canImport(Darwin)
+            #expect(resolved == expected, "\(objects)")
+            #endif
             for table in objects where table["type"] as? String == "table" {
                 let stored = LampBookStoredContent.blocks([["type": "figure", "title": "T", "children": [table]] as [String: Any]]).stored
                 let figure = try JSONDecoder().decode([LampBookContentBlock].self, from: JSONSerialization.data(withJSONObject: stored))
@@ -400,6 +404,21 @@ struct LampBookTextGraphemeTests {
         }
         if let array = value as? [Any] { return array.flatMap(annotatedTexts(in:)) }
         return []
+    }
+
+    /// A run as it is drawn: its code points and its attributes.
+    private struct DrawnRun: Equatable {
+        let scalars: [Unicode.Scalar]
+        let attributes: AttributeContainer
+    }
+
+    /// What a text draws, run by run. Compared rather than the texts
+    /// themselves because Linux's Foundation (Swift 6.4.3) finds two
+    /// texts unequal whose every run has the same code points and
+    /// attributes: a resolved text is unequal there even to its own runs put
+    /// back together. Apple's agrees with this comparison.
+    private static func drawn(_ value: AttributedString) -> [DrawnRun] {
+        value.runs.map { DrawnRun(scalars: Array(value[$0.range].unicodeScalars), attributes: $0.attributes) }
     }
 
     /// Each run's code points and every attribute the resolver sets.

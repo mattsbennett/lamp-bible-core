@@ -165,6 +165,12 @@ extension AttributeScopes {
         public let bookLinkTarget: LampBookTextAttributes.LinkTarget
         public let bookScriptureTarget: LampBookTextAttributes.ScriptureTarget
         public let foundation: AttributeScopes.FoundationAttributes
+        #if !canImport(Darwin)
+        /// Emphasis, which off Apple is core's (`LampInlineIntent`), not
+        /// Foundation's: so the scope names every attribute a book's text
+        /// carries there too.
+        public let inline: AttributeScopes.LampInlineAttributes
+        #endif
     }
 
     /// For converting to and from `NSAttributedString`, which drops these

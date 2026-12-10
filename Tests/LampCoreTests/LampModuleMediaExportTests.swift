@@ -644,13 +644,40 @@ struct LampModuleMediaExportTests {
         var grown = false
 
         #expect(throws: LampModuleMedia.ExportError.changedWhileRead("two.png")) {
-            try LampModuleMedia.embed([file], into: database) { _ in
+            try LampModuleMedia.embed([file], into: database, afterEachChunk: { _ in
                 guard !grown, let handle = try? FileHandle(forWritingTo: picture) else { return }
                 grown = true
                 _ = try? handle.seekToEnd()
                 try? handle.write(contentsOf: Data([1]))
                 try? handle.close()
-            }
+            })
         }
+    }
+
+    /// A file rewritten in place at its own size, after its first bytes were
+    /// read, refuses the export too: only its modification date says so.
+    @Test func aFileRewrittenAtItsSizeWhileItIsReadRefusesTheExport() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let database = fixture.root.appendingPathComponent("module.sqlite")
+        try DatabaseQueue(path: database.path).close()
+        let picture = fixture.root.appendingPathComponent("two.png")
+        let size = 3 << 20
+        try Data(count: size).write(to: picture)
+        // Dated long ago, so the rewrite moves its date wherever the
+        // filesystem's clock is coarse.
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000)], ofItemAtPath: picture.path)
+        let file = LampModuleMedia.Embeddable(path: "two.png", url: picture, size: Int64(size))
+        var rewritten = false
+
+        #expect(throws: LampModuleMedia.ExportError.changedWhileRead("two.png")) {
+            try LampModuleMedia.embed([file], into: database, afterEachChunk: { _ in
+                guard !rewritten, let handle = try? FileHandle(forWritingTo: picture) else { return }
+                rewritten = true
+                try? handle.write(contentsOf: Data([1]))
+                try? handle.close()
+            })
+        }
+        #expect(try FileManager.default.attributesOfItem(atPath: picture.path)[.size] as? Int == size)
     }
 }

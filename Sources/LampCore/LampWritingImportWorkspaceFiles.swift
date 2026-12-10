@@ -568,14 +568,3 @@ public extension LampWritingImportWorkspaceFile {
         }
     }
 }
-
-/// `read(2)`, named apart from the readers above.
-private func systemRead(_ descriptor: Int32, _ buffer: UnsafeMutableRawPointer?, _ count: Int) -> Int {
-    #if canImport(Darwin)
-    Darwin.read(descriptor, buffer, count)
-    #elseif canImport(Glibc)
-    Glibc.read(descriptor, buffer, count)
-    #else
-    Musl.read(descriptor, buffer, count)
-    #endif
-}
