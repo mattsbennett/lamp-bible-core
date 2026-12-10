@@ -101,6 +101,16 @@
         "readingContribution"
       ]
     },
+    "Sources/LampCore/LampSyncBundleSettings.swift": {
+      "rules": [
+        "preferenceMerge",
+        "preferenceStamp",
+        "preferenceJoin",
+        "stageMacSettings",
+        "aSettingChangedDuringThePassIsNeverReverted"
+      ],
+      "boundary": "`macSettings` has no merge of its own: the newer copy stands. The shared keys go through the preference ledger, which wins where both carry a key."
+    },
     "Sources/LampCore/LampSyncPlanProgress.swift": {
       "rules": [
         "planMarkIsSet",
@@ -244,6 +254,15 @@
         "readingVersionMerge"
       ],
       "boundary": "The apps' own settings are opaque and kept as the current copy has them, for each app to merge. An unreadable ledger never stops the merge: of two personal ledgers, two plan-progress ledgers or two book-reading ledgers the readable one stands, and an unreadable deck ledger leaves this copy's, as the passes do."
+    },
+    "Sources/LampCore/LampSyncSettingsCommit.swift": {
+      "rules": [
+        "recoverMacSettings",
+        "recoverMacSettingKeys",
+        "stagedMacSettingsKeepTheJournal",
+        "pendingMacSettingsReplayCompletesPull"
+      ],
+      "boundary": "A write-ahead journal for the settings a pass brings down: staged in the library, applied to UserDefaults, cleared, and replayed at launch and before each pass after a crash. The runtime guarantee depends on the property-list write, the UserDefaults flush and the journal's removal surviving interruption in that order."
     },
     "Sources/LampCore/LampWritingReview.swift": {
       "rules": [
@@ -1109,16 +1128,6 @@
       ],
       "boundary": "The Mac's half: applying the bundle's deletion records to its library and decks, and reading its own. The rules are core's `LampSyncBundleLedgers`."
     },
-    "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncBundleSettings.swift": {
-      "rules": [
-        "preferenceMerge",
-        "preferenceStamp",
-        "preferenceJoin",
-        "stageMacSettings",
-        "aSettingChangedDuringThePassIsNeverReverted"
-      ],
-      "boundary": "`macSettings` has no merge of its own: the newer copy stands. The shared keys go through the preference ledger, which wins where both carry a key."
-    },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncErrorText.swift": {
       "boundary": "Sentences for sync errors shown to the person. Core's errors now carry their own descriptions; this decides nothing."
     },
@@ -1138,15 +1147,6 @@
     },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncMoveOffer.swift": {
       "boundary": "What the person is told before a move or a join. Which one is offered is core's `earlierLibrary`; the move itself is core's `LampSyncLibraryMigration`."
-    },
-    "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncSettingsCommit.swift": {
-      "rules": [
-        "recoverMacSettings",
-        "recoverMacSettingKeys",
-        "stagedMacSettingsKeepTheJournal",
-        "pendingMacSettingsReplayCompletesPull"
-      ],
-      "boundary": "A write-ahead journal for the settings a pass brings down: staged in the library, applied to UserDefaults, cleared, and replayed at launch and before each pass after a crash. The runtime guarantee depends on the property-list write, the UserDefaults flush and the journal's removal surviving interruption in that order."
     },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/PresentationDeckSyncSupport.swift": {
       "rules": [

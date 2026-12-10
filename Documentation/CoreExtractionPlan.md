@@ -33,6 +33,14 @@ reached the items that wait for a real app.
   are core's `LampSyncRemovedModules` and `LampSyncSavedAt`. Queuing tool
   output for removal stays on the Mac until item 7, beside the
   `WritingWorkspaceFiles` actor it runs on.
+- **3. Sync settings** are core's `LampSyncBundleSettings` and
+  `LampSyncSettingsCommit`, over `UserDefaults` as before: it keeps suites
+  and whole domains on Linux as on Apple (2026-12-10, in the check's image),
+  and core's own settings code already takes one, so an injected store would
+  have bought nothing. What differs off Apple is equality: a Swift value is
+  no `NSObject` there, so values are compared by `LampPropertyListEquality`,
+  which the Mac's tests hold to `isEqual`. How a Windows or Android app keeps
+  its preferences is that platform's plan.
 
 ## Order
 
@@ -42,7 +50,6 @@ decision that lives only in an app can't be held to the Lean model
 
 | # | Item | Size | Test that fails without it | App change |
 |---|---|---|---|---|
-| 3 | Sync settings (`LampSyncBundleSettings`, `LampSyncSettingsCommit`) over an injected preference store, not `UserDefaults` and the bundle identifier | M | their tests on Linux, over an in-memory store | Mac: a `UserDefaults` adapter |
 | 4 | `gather` and `runBundlePass` lifted out of `LibrarySyncController` into functions that return values | M | the controller's pass, media, sweep and offload tests, unchanged | Mac only |
 | 5 | The library's pass into core: local files, the pass library, local work, ledgers, deck sync and item 4's functions, over `LampLibrary`. Workspace files stay on the Mac as a participant (`plannedKinds` lets a client decline them, as the phone does) | L | `LampSyncEditableInstallChecks` for notes, highlights and writings, in core's own suite on Linux | Mac: the controller keeps credentials, scheduling, status and offloads |
 | 6 | Reader value types out of `ReaderSupport.swift`: tabs and locations, parallel rows, citations, footnote marks, apparatus | M each | the Mac's tests, moved, on Linux | Mac: the hit tester stays |
@@ -65,7 +72,7 @@ decision that lives only in an app can't be held to the Lean model
 - **Landing.** A type moved from the Mac to core lands in both repos at once:
   the same public name in two modules is ambiguous in between. Push core,
   then the Mac straight away.
-- **Decision records.** Items 3 and 4 are reversible moves and don't meet
+- **Decision records.** Item 4 is a reversible move and don't meet
   record 0153's bar. Item 5 may earn one paragraph, for workspace files as a
   participant, if that proves a real trade-off.
 - **`Architecture.md`'s sync section** names types that no longer exist and
@@ -73,6 +80,4 @@ decision that lives only in an app can't be held to the Lean model
 
 ## Not verified
 
-- `UserDefaults(suiteName:)` on Linux, which item 3's adapter avoids
-  needing.
 - How large each of `LibraryModel`'s rules is, for an item after 7.
