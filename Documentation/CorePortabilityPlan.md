@@ -178,10 +178,13 @@ before the change and passes after it.
   doesn't know) fails the check by name rather than being guessed. `--record` rewrites `tests.txt` from a run the
   ratchet held for, so the floor only rises; `--reset` from any run, for
   a test removed on purpose.
-- Still to do: a timer on northtail against new `origin/main` commits.
-  Not a gate for Apple commits;
-  gate only changes to `Package.swift` or the seam files until a non-Apple
-  client ships.
+- northtail checks each new core `main` by itself: `watch.sh`, from a
+  systemd user timer every 15 minutes, runs `check.sh --host local` on
+  clones fetched from GitHub. On the Mac, `watch-notify.sh`, from a launchd
+  agent, posts a notification for each failed check and for the commit that
+  fixes it, including those that ran while the Mac was off. Not a gate for
+  Apple commits; gate only changes to `Package.swift` or the seam files
+  until a non-Apple client ships.
 - northtail can't check Windows, which needs a Windows runner.
 
 ## Where Windows and Android need more than Linux

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds and tests core on Linux, on a host with Podman.
 #
-#   Scripts/linux/check.sh [--build-only] [--record | --reset] [--host <ssh host>] [<core revision>]
+#   Scripts/linux/check.sh [--build-only] [--record | --reset] [--host <ssh host> | local] [<core revision>]
 #
 # Ships core at <core revision> (HEAD by default), and the Mac and iPhone
 # checkouts beside it at their HEADs (or LAMP_MAC_REV and LAMP_IOS_REV), as
@@ -9,7 +9,8 @@
 # apps, core's coverage checks would skip their files. Builds with tests in
 # the image this checkout's Containerfile describes, runs them unless
 # --build-only, and prints what failed. The host is northtail unless --host says otherwise,
-# and needs Podman, rsync and flock.
+# and needs Podman, rsync and flock. `--host local` runs it on this machine,
+# as `watch.sh` does on northtail itself.
 # Logs land in .build/linux-check/<core sha>/<run>/ in this checkout.
 #
 # Then the ratchet, against what the revision records, fails the check where:
@@ -54,6 +55,15 @@ for app in lamp-bible-macos lamp-bible-ios; do
     exit 66
   }
 done
+# The host's side, run over ssh, or here for `--host local`, from the home
+# directory either way.
+on_host() {
+  if [ "$host" = local ]; then (cd ~ && bash -c "$1"); else ssh "$host" "$1"; fi
+}
+script_on_host() {
+  if [ "$host" = local ]; then (cd ~ && bash -s -- "$@"); else ssh "$host" bash -s -- "$@"; fi
+}
+
 mac_sha=$(git -C "$parent/lamp-bible-macos" rev-parse --verify "${LAMP_MAC_REV:-HEAD}^{commit}")
 ios_sha=$(git -C "$parent/lamp-bible-ios" rev-parse --verify "${LAMP_IOS_REV:-HEAD}^{commit}")
 echo "core $sha"
@@ -61,14 +71,14 @@ echo "mac  $mac_sha"
 echo "ios  $ios_sha"
 
 # The host needs Podman, rsync and flock; the image brings the rest.
-ssh "$host" 'command -v podman && command -v rsync && command -v flock' > /dev/null || {
+on_host 'command -v podman && command -v rsync && command -v flock' > /dev/null || {
   echo "check.sh: $host needs podman, rsync and flock" >&2
   exit 69
 }
 
 # A directory of this run's own on the host, for its upload and its logs,
 # so two checks waiting on each other never share either.
-run=$(ssh "$host" 'mkdir -p lamp-linux-check/runs && cd lamp-linux-check/runs && mktemp -d XXXXXXXX')
+run=$(on_host 'mkdir -p lamp-linux-check/runs && cd lamp-linux-check/runs && mktemp -d XXXXXXXX')
 [ -n "$run" ] || { echo "check.sh: no run directory on $host" >&2; exit 69; }
 
 # Each archive is written whole before anything is sent, so one that fails
@@ -88,10 +98,10 @@ apple_tar=()
 case "$(tar --version 2>/dev/null)" in *bsdtar*) apple_tar=(--no-xattrs --no-mac-metadata) ;; esac
 (cd "$core" && COPYFILE_DISABLE=1 tar ${apple_tar[@]+"${apple_tar[@]}"} -cf "$staging/recipe.tar" Scripts/linux/Containerfile)
 cat "$staging/core.tar" "$staging/mac.tar" "$staging/ios.tar" "$staging/recipe.tar" \
-  | ssh "$host" "mkdir lamp-linux-check/runs/$run/upload && tar -xif - -C lamp-linux-check/runs/$run/upload"
+  | on_host "mkdir lamp-linux-check/runs/$run/upload && tar -xif - -C lamp-linux-check/runs/$run/upload"
 
 status=0
-ssh "$host" bash -s -- "$run" "$build_only" <<'REMOTE' || status=$?
+script_on_host "$run" "$build_only" <<'REMOTE' || status=$?
 # Until the build starts, any failure ends the check: a tree that was not
 # fully replaced would be built and reported as the revisions asked for.
 set -euo pipefail
@@ -182,7 +192,8 @@ REMOTE
 
 out="$core/.build/linux-check/$sha/$run"
 mkdir -p "$out"
-if scp -q "$host:lamp-linux-check/runs/$run/logs/*" "$out/"; then
+if if [ "$host" = local ]; then cp ~/lamp-linux-check/runs/"$run"/logs/* "$out/"
+   else scp -q "$host:lamp-linux-check/runs/$run/logs/*" "$out/"; fi; then
   echo "logs: $out"
 else
   echo "check.sh: could not copy the logs; they are in lamp-linux-check/runs/$run/logs on $host" >&2
