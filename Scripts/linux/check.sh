@@ -16,13 +16,16 @@
 # Then the ratchet, against what the revision records, fails the check where:
 # - a test Scripts/linux/tests.txt names is no longer listed on Linux;
 # - fewer tests ran than its floor (a skip is not a run), as when a test
-#   binary crashes or a test is disabled;
+#   binary crashes or a test is disabled. Swift Testing's are counted from
+#   the results file it writes, not its console output, which the
+#   container can lose lines of;
 # - a test file none of whose tests Linux's Debug build compiles is not
 #   in Scripts/linux/apple-only-test-files.txt with a reason;
 # - anything it reads could not be had.
 # New tests are counted, not failed. --record writes tests.txt in this
 # checkout from a run the ratchet held for, so its floor only rises;
-# --reset writes it from any run, for a test removed on purpose.
+# --reset writes it from any run whose tests were listed and counted, for a
+# test removed on purpose.
 #
 # One check runs on a host at a time; a second waits for it. The build tree
 # stays on the host between runs and only changed files are replaced, so a
@@ -171,8 +174,12 @@ fi
 if [ "$build" -ne 0 ]; then exit "$build"; fi
 if [ "$build_only" = 1 ]; then exit 0; fi
 
-in_image "swift test" > "$logs/test.log"
+# The results as the test process writes them, which the ratchet counts:
+# its console output, through the container's, can lose lines.
+rm -f tree/lamp-bible-core/.build/linux-check-results*.xml
+in_image "swift test --xunit-output /work/lamp-bible-core/.build/linux-check-results.xml" > "$logs/test.log"
 tests=$?
+cp tree/lamp-bible-core/.build/linux-check-results*.xml "$logs/" 2>/dev/null
 # Every test Linux can run, by name, whether or not it passed, and the
 # machine the build was for, which the scan of test files evaluates
 # `arch(...)` for.
@@ -211,18 +218,34 @@ export LC_ALL=C
 ratchet=0
 fail() { echo "ratchet: $*"; ratchet=1; }
 
-# Tests that ran, passing or failing, one result line each: Swift Testing's
-# but its run totals, which count skips, and XCTest's cases.
-ran=$( { grep -E '^(✔|✘) Test .+ (passed|failed) after' "$out/test.log" | grep -v ' Test run with '
-         grep -E "^Test Case '.+' (passed|failed)" "$out/test.log"; } | wc -l | tr -d ' ')
+# Tests that ran, passing or failing. Swift Testing's from the results file
+# the test process writes, its cases less the skipped: none, as when a
+# binary crashed before writing, is none run. XCTest writes no such file
+# here, so its cases are counted from the log. The console's Swift Testing
+# result lines, but its run totals, are counted too, only to show when the
+# container's output lost some: it has, a few lines in some runs and 57 in
+# one.
+xctest=$(grep -cE "^Test Case '.+' (passed|failed)" "$out/test.log")
+counted=0
+if [ -f "$out/linux-check-results-swift-testing.xml" ]; then
+  swifttesting=$(( $(grep -c '<testcase ' "$out/linux-check-results-swift-testing.xml") \
+                 - $(grep -c '<skipped' "$out/linux-check-results-swift-testing.xml") ))
+  counted=1
+else
+  swifttesting=0
+fi
+ran=$((swifttesting + xctest))
+logged=$(( $(grep -E '^(✔|✘) Test .+ (passed|failed) after' "$out/test.log" | grep -vc ' Test run with ') + xctest ))
 discovered=0
 if [ "$(cat "$out/list.status" 2>/dev/null)" = 0 ] && [ -s "$out/list.txt" ]; then
   grep -E '^[A-Za-z0-9_]+\.[^ ]+/[^ ]+$' "$out/list.txt" | sort -u > "$staging/listed"
   [ -s "$staging/listed" ] && discovered=1
 fi
 [ "$discovered" = 1 ] || { fail "swift test list failed or listed nothing"; : > "$staging/listed"; }
+[ "$counted" = 1 ] || fail "the run left no Swift Testing results file, so what ran can't be counted"
 echo
 echo "ratchet: $ran tests ran, $(wc -l < "$staging/listed" | tr -d ' ') listed"
+[ "$logged" -lt "$ran" ] && echo "ratchet: the log shows $logged of them; its output lost the rest"
 # A revision from before the ratchet records neither list, and is held to
 # neither; one that records tests.txt must record the other too.
 ratcheted=0
@@ -305,6 +328,8 @@ if [ "$record" = 1 ] && [ "$ratchet" = 0 ] && [ -f "$baseline" ]; then
 fi
 if [ "$record" != 0 ] && [ "$discovered" = 0 ]; then
   echo "ratchet: tests.txt left as it was, as the run listed no tests"
+elif [ "$record" != 0 ] && [ "$counted" = 0 ]; then
+  echo "ratchet: tests.txt left as it was, as what ran couldn't be counted"
 elif [ "$record" = 1 ] && [ "$ratchet" = 1 ]; then
   echo "ratchet: tests.txt left as it was, as the ratchet failed (--reset writes it anyway)"
 elif [ "$record" != 0 ]; then
