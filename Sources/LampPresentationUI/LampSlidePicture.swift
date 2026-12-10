@@ -83,6 +83,9 @@ private struct LampSlidePictureShown: View {
         var request: LampSlidePictures.Request
         var changes: Int
         var moved: Int
+        /// Whether a changed slide waits out a pause: a row whose pause is
+        /// taken away draws at once what it waited for.
+        var pauses: Bool
     }
 
     /// Whether two slides are one slide, by their ids' bytes.
@@ -130,7 +133,7 @@ private struct LampSlidePictureShown: View {
             shelf.unmount(waiter)
             ahead?.gone(waiter)
         }
-        .task(id: Asked(request: request, changes: changes, moved: waiter.moved)) {
+        .task(id: Asked(request: request, changes: changes, moved: waiter.moved, pauses: changePause != nil)) {
             // Gone before its first turn: nothing to note as on show.
             guard !Task.isCancelled else { return }
             shelf.mount(waiter)

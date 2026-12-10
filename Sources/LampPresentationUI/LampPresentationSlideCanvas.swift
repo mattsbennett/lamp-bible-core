@@ -1612,10 +1612,6 @@ public struct LampPresentationSlideCanvas: View {
         var theme: LampPresentationTheme
         /// The pixels the pictures are read to cover.
         var box: CGSize?
-        /// What they are read for: the slide's size and scale, the files as
-        /// they stand and how each is drawn. Asked again when it changes, so
-        /// a file replaced at its place is read again off the main thread.
-        var key: String
     }
 
     /// What this small slide, `size` large at `scale`, reads its pictures
@@ -1626,21 +1622,12 @@ public struct LampPresentationSlideCanvas: View {
         let background = plan.background
         let still = background.flatMap(assetURL)
         let held = imageBlock.flatMap { $0.kind == .chart ? nil : assetURL($0) }
-        let look = backdropLook
-        let tint = { (tint: LampPresentationImageTint?) in LampPresentationTint.key(tint, theme: style.theme) }
         return PicturesToRead(
             still: still, stillTint: background?.tint,
             movie: background.flatMap(movieURL), ground: backdropGround,
-            aspectRatio: style.aspectRatio, look: look,
+            aspectRatio: style.aspectRatio, look: backdropLook,
             held: held, heldTint: imageBlock?.tint, theme: style.theme,
-            box: pictureBox(unit: unit, scale: scale),
-            key: [
-                "\(size.width)x\(size.height)@\(scale)",
-                still.map(LampPresentationAssetImageCache.revisionKey) ?? "-", tint(background?.tint),
-                held.map(LampPresentationAssetImageCache.revisionKey) ?? "-", tint(imageBlock?.tint),
-                look.washKey, look.softened ? "soft" : "sharp",
-                look.focus.map { "\($0.x),\($0.y)" } ?? "-",
-            ].joined(separator: "|")
+            box: pictureBox(unit: unit, scale: scale)
         )
     }
 

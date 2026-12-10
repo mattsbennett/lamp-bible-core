@@ -159,27 +159,6 @@ final class LampSlideThumbnailPictureTests {
         #expect(LampPresentationAssetImageCache.reducedReads(of: url).all == 1)
     }
 
-    @Test("A slide asks for its pictures again when a file is replaced at its place")
-    func replacedFileIsAskedAgain() async throws {
-        let folder = FileManager.default.temporaryDirectory
-            .appendingPathComponent("lamp-replaced-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let url = folder.appendingPathComponent("photo.jpg")
-        try photo(at: url)
-        let slide = slide(over: "Assets/photo.jpg")
-        let deck = LampPresentationDeck(title: "Replaced", slides: [slide])
-        let canvas = LampPresentationSlideCanvas(slide: slide, style: .init(deck: deck), compact: true, assetURL: { _ in url })
-        let size = CGSize(width: 192, height: 108)
-        let before = canvas.picturesToRead(size: size, scale: 1).key
-        #expect(canvas.picturesToRead(size: size, scale: 1).key == before)
-        // Synced over it: another file at the same place, seen once the
-        // main thread's kept revision is read again.
-        try Data(repeating: 0, count: 10).write(to: url)
-        await LampPresentationAssetImageCache.rereadRevisions(of: [url])
-        #expect(canvas.picturesToRead(size: size, scale: 1).key != before)
-    }
-
     @Test("A tinted photo is drawn from its tinted copy, not read again for its base")
     func tintedCopyNeedsNoBase() throws {
         let folder = FileManager.default.temporaryDirectory
