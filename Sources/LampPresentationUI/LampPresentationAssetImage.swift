@@ -87,7 +87,7 @@ enum LampPresentationAssetImageCache {
     }
 
     /// The file at `url` as the disk has it now, whatever thread asks.
-    private static func freshRevision(of url: URL) -> String {
+    static func freshRevision(of url: URL) -> String {
         if let read = readRevision { return read(url) }
         return LampPresentationAssetRevisions.shared.freshRevision(of: url, read: diskRevision)
     }
@@ -162,26 +162,32 @@ enum LampPresentationAssetImageCache {
         revision(of: url)
     }
 
-    /// Lets every reduced picture go, for tests, as a cache short of memory
-    /// lets them go.
-    static func forgetReducedPictures() {
-        reduced.removeAllObjects()
+    /// Lets the reduced pictures of the file at `url` go, for a test, as a
+    /// cache short of memory may let them go: that file's alone, so suites
+    /// running beside it keep theirs and count their own reads (Codex,
+    /// rounds 1 and 2). Found by the pictures held while `holdsPictures`,
+    /// as every test counting reads holds them.
+    static func forgetReducedPictures(of url: URL) {
+        let prefix = "\(revision(of: url))~"
         readsLock.lock()
-        held[ObjectIdentifier(reduced)] = nil
+        let keys = held[ObjectIdentifier(reduced)]?.keys.filter { $0.hasPrefix(prefix) } ?? []
+        for key in keys { held[ObjectIdentifier(reduced)]?[key] = nil }
         readsLock.unlock()
+        for key in keys { reduced.removeObject(forKey: key as NSString) }
     }
 
     /// Whether reduced pictures read are counted, and every picture read
-    /// is held until this is unset, for tests that count reads: a cache
-    /// lets pictures go when the machine is short of memory, and a test run
-    /// beside many others found its own picture read three times. Never
-    /// set by an app.
+    /// is held, for tests that count reads: a cache lets pictures go when
+    /// the machine is short of memory, and a test run beside many others
+    /// found its own picture read three times. Counted: each suite that
+    /// sets it unsets it, and pictures are held until every one has, as
+    /// suites run side by side (Codex, round 1). Never set by an app.
     static var holdsPictures: Bool {
         get { readsLock.lock(); defer { readsLock.unlock() }; return holding }
         set {
             readsLock.lock()
-            holding = newValue
-            if !newValue {
+            holders = max(holders + (newValue ? 1 : -1), 0)
+            if holders == 0 {
                 held = [:]
                 heldMarks = [:]
             }
@@ -189,7 +195,8 @@ enum LampPresentationAssetImageCache {
         }
     }
 
-    nonisolated(unsafe) private static var holding = false
+    nonisolated(unsafe) private static var holders = 0
+    private static var holding: Bool { holders > 0 }
     /// Pictures held for a test, by the cache they were kept in.
     nonisolated(unsafe) private static var held: [ObjectIdentifier: [String: LampPlatformImage]] = [:]
 

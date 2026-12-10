@@ -157,6 +157,11 @@ public struct LampPresentationSlideCanvas: View {
     private var presentedSince: Date?
     /// Whether the presenter has paused the slide's clip.
     private var clipPaused = false
+    /// Whether something the presenter opened hides the slide, as a sheet
+    /// does: its video doesn't play, and its clip holds where it is.
+    private var isCovered = false
+    /// Whether the slide's clip holds where it is: paused, or hidden.
+    var clipHeld: Bool { clipPaused || isCovered }
     /// Whether this copy lays the page out only to find where its words
     /// fall: it draws nothing seen, and must start nothing heard.
     private var isMeasuring = false
@@ -301,11 +306,19 @@ public struct LampPresentationSlideCanvas: View {
     /// A slide's clip (`LampPresentationClip`) plays here too, when its step
     /// is reached (`revealed(atStep:)`), and holds where it is while
     /// `clipPaused`.
-    public func presenting(_ presenting: Bool = true, since: Date? = nil, clipPaused: Bool = false) -> Self {
+    ///
+    /// While `covered`, as by a sheet over the slide, its video stops and its
+    /// clip holds where it is, to go on as the slide is uncovered: a video
+    /// behind a phone's slide list kept 4% of its main thread tinting frames
+    /// nobody could see.
+    public func presenting(
+        _ presenting: Bool = true, since: Date? = nil, clipPaused: Bool = false, covered: Bool = false
+    ) -> Self {
         var copy = self
         copy.isPresenting = presenting
         copy.presentedSince = since
         copy.clipPaused = clipPaused
+        copy.isCovered = covered
         return copy
     }
 
@@ -454,12 +467,12 @@ public struct LampPresentationSlideCanvas: View {
             if clipPlayback === prepared { clipPlayback = nil }
         }
         .onChange(of: clipReached, initial: true) { _, reached in
-            clipRuns = reached && !clipPaused
+            clipRuns = reached && !clipHeld
             // Forward to the clip's step plays it; back from it, to the start
             // again, with the still in view.
-            if reached { if !clipPaused { clipPlayback?.start() } } else { clipPlayback?.rewind() }
+            if reached { if !clipHeld { clipPlayback?.start() } } else { clipPlayback?.rewind() }
         }
-        .onChange(of: clipPaused, initial: true) { _, paused in
+        .onChange(of: clipHeld, initial: true) { _, paused in
             clipRuns = clipReached && !paused
             guard clipReached else { return }
             if paused { clipPlayback?.pause() } else { clipPlayback?.start() }
@@ -868,7 +881,7 @@ public struct LampPresentationSlideCanvas: View {
         } ?? slide.blocks
     }
 
-    private var accessibilityDescription: String {
+    var accessibilityDescription: String {
         let spoken = spokenOrder.compactMap { block -> String? in
             // What the room can see so far, and no more.
             guard isShown(.block(block.id)) else { return nil }
@@ -1599,8 +1612,8 @@ public struct LampPresentationSlideCanvas: View {
     /// Whether what this small slide draws and judges its words from at
     /// `unit` is read: its pictures at its size and the reading of the one
     /// behind it. Nothing is read to answer.
-    func picturesRead(unit: CGFloat) -> Bool {
-        let box = pictureBox(unit: unit)
+    func picturesRead(unit: CGFloat, scale: CGFloat? = nil) -> Bool {
+        let box = pictureBox(unit: unit, scale: scale)
         if let background = plan.background, let still = assetURL(background),
            !LampPresentationAssetImageCache.isRead(at: still, tint: background.tint, theme: style.theme, covering: box) {
             return false
@@ -1771,8 +1784,8 @@ public struct LampPresentationSlideCanvas: View {
     /// (`LampPresentationSlide.playback`). Nil where nothing loops, and
     /// everywhere but in front of the room, and with Reduce Motion on, which
     /// shows the still.
-    private var playing: LampPresentationPlayingVideo? {
-        guard isPresenting, !reduceMotion, let loop = slidePlayback(.loop).loop else { return nil }
+    var playing: LampPresentationPlayingVideo? {
+        guard isPresenting, !isCovered, !reduceMotion, let loop = slidePlayback(.loop).loop else { return nil }
         return LampPresentationPlayingVideo(blockID: loop.blockID, url: loop.url, tint: loop.tint)
     }
 
@@ -1813,7 +1826,7 @@ public struct LampPresentationSlideCanvas: View {
     private func streamed(_ block: LampPresentationBlock?) -> some View {
         if !isMeasuring, let block, let clip = clipToPlay, clip.blockID == block.id, case .streamed(let origin) = clip.origin {
             LampPresentationStreamedClip(
-                origin: origin, start: clip.start, end: clip.end, reached: clipReached, paused: clipPaused
+                origin: origin, start: clip.start, end: clip.end, reached: clipReached, paused: clipHeld
             )
         }
     }

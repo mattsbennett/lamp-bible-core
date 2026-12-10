@@ -20,6 +20,13 @@ import Observation
 /// Off the main thread, a revision is read from the disk each time, as a
 /// read that is about to open the file can afford it, and a change found
 /// so is told to the slides too.
+///
+/// Each kept revision carries a stamp, taken from one counter whenever the
+/// file's revision changes or is first kept, a clear included, and never
+/// reset: a revision that changes and changes back is stamped anew, so a
+/// slide picture labelled with stamps is kept only while nothing it drew
+/// from changed at all (`LampSlidePictures`). A clear tells every slide
+/// watching a file it let go.
 final class LampPresentationAssetRevisions: @unchecked Sendable {
     static let shared = LampPresentationAssetRevisions()
 
@@ -37,6 +44,7 @@ final class LampPresentationAssetRevisions: @unchecked Sendable {
     private struct Kept {
         var revision: String
         var read: TimeInterval
+        var stamp: UInt64
     }
 
     /// A path by its bytes: two names a `String` holds equal, as composed
@@ -45,6 +53,8 @@ final class LampPresentationAssetRevisions: @unchecked Sendable {
 
     private let lock = NSLock()
     private var kept: [Path: Kept] = [:]
+    /// The last stamp given.
+    private var stamps: UInt64 = 0
     private var rereading: Set<Path> = []
     /// How many changes to each kept file the slides were told of.
     private var told: [Path: Int] = [:]
@@ -71,6 +81,27 @@ final class LampPresentationAssetRevisions: @unchecked Sendable {
         return held.revision
     }
 
+    /// The stamp of the revision kept for the file at `url`, or nil where
+    /// none is: read neither from the disk nor again later. For a slide
+    /// picture, labelled with its files' stamps as it is drawn and kept
+    /// only while they stand (`LampSlidePictures`).
+    func stamp(of url: URL) -> UInt64? {
+        lock.lock()
+        defer { lock.unlock() }
+        return kept[Path(url.path.utf8)]?.stamp
+    }
+
+    /// Lets the revisions of the files at `urls` go, as reaching
+    /// `keptAtMost` lets them go, and tells the slides watching them: for
+    /// tests.
+    func forget(_ urls: [URL]) {
+        let paths = urls.map { Path($0.path.utf8) }
+        lock.lock()
+        for path in paths { kept[path] = nil }
+        lock.unlock()
+        announce(paths)
+    }
+
     /// The revision of the file at `url` as the disk has it now, kept for
     /// the next look: for a check that must see a file replaced a moment
     /// ago, as a wash's confirmation must (record 0111).
@@ -84,17 +115,39 @@ final class LampPresentationAssetRevisions: @unchecked Sendable {
         return revision
     }
 
-    /// Keeps `revision`, and says whether it differs from the one kept.
+    /// Keeps `revision`, stamped anew unless it is the one kept, and says
+    /// whether it differs from the one kept. Past `keptAtMost`, all are let
+    /// go, and the slides watching them told.
     private func keep(_ revision: String, at path: Path) -> Bool {
         lock.lock()
-        defer { lock.unlock() }
-        let changed = kept[path].map { $0.revision != revision } ?? false
-        if kept[path] == nil, kept.count >= Self.keptAtMost {
+        let held = kept[path]
+        let changed = held.map { $0.revision != revision } ?? false
+        var cleared: [Path] = []
+        if held == nil, kept.count >= Self.keptAtMost {
+            cleared = Array(kept.keys)
             kept.removeAll()
             told.removeAll()
         }
-        kept[path] = Kept(revision: revision, read: ProcessInfo.processInfo.systemUptime)
+        let stamp: UInt64
+        if let held, held.revision == revision {
+            stamp = held.stamp
+        } else {
+            stamps += 1
+            stamp = stamps
+        }
+        kept[path] = Kept(revision: revision, read: ProcessInfo.processInfo.systemUptime, stamp: stamp)
+        lock.unlock()
+        announce(cleared)
         return changed
+    }
+
+    /// Tells the slides watching the files at `paths`, which were let go:
+    /// a row showing a picture drawn from one looks again.
+    private func announce(_ paths: [Path]) {
+        guard !paths.isEmpty else { return }
+        DispatchQueue.main.async {
+            for path in paths { LampPresentationAssetChanges.shared.tell(path) }
+        }
     }
 
     private func reread(_ url: URL, _ path: Path, read: (URL) -> String) {
@@ -151,12 +204,26 @@ final class LampPresentationAssetRevisions: @unchecked Sendable {
 /// that draw it.
 @Observable
 final class LampPresentationAssetChange: @unchecked Sendable {
-    var generation = 0
+    /// Begun at an epoch no watcher began at before, so a row that takes a
+    /// new watcher, as after the table of them was let go, always asks
+    /// again (Codex, round 6).
+    var generation = LampPresentationAssetChange.nextEpoch()
+
+    private static let epochLock = NSLock()
+    nonisolated(unsafe) private static var epochs = 0
+
+    private static func nextEpoch() -> Int {
+        epochLock.lock()
+        defer { epochLock.unlock() }
+        epochs += 1
+        return epochs << 32
+    }
 }
 
 /// Each file's `LampPresentationAssetChange`, made as a slide first
 /// watches it. Let go past `LampPresentationAssetRevisions.keptAtMost`, as
-/// a slide that held one let go watches the next it is given.
+/// a slide that held one let go watches the next it is given: those let go
+/// are told, so the slides holding them look again and take new ones.
 final class LampPresentationAssetChanges: @unchecked Sendable {
     static let shared = LampPresentationAssetChanges()
 
@@ -167,11 +234,21 @@ final class LampPresentationAssetChanges: @unchecked Sendable {
     func change(of url: URL) -> LampPresentationAssetChange {
         let path = Array(url.path.utf8)
         lock.lock()
-        defer { lock.unlock() }
-        if let change = changes[path] { return change }
-        if changes.count >= LampPresentationAssetRevisions.keptAtMost { changes.removeAll() }
+        if let change = changes[path] {
+            lock.unlock()
+            return change
+        }
+        var dropped: [LampPresentationAssetChange] = []
+        if changes.count >= LampPresentationAssetRevisions.keptAtMost {
+            dropped = Array(changes.values)
+            changes.removeAll()
+        }
         let change = LampPresentationAssetChange()
         changes[path] = change
+        lock.unlock()
+        if !dropped.isEmpty {
+            DispatchQueue.main.async { for change in dropped { change.generation += 1 } }
+        }
         return change
     }
 

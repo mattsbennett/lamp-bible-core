@@ -9,6 +9,8 @@ import UniformTypeIdentifiers
 @testable import LampCore
 @testable import LampPresentationUI
 
+extension LampSlidePictureReadSuites {
+
 /// A small slide over a tall photo, as a slide list draws one: the photo is
 /// read no larger than the slide needs, not decoded whole to draw a
 /// thumbnail.
@@ -194,7 +196,7 @@ final class LampSlideThumbnailPictureTests {
         #expect(reads().all == 1)
 
         // Let go, as a cache short of memory lets it go, and drawn again.
-        LampPresentationAssetImageCache.forgetReducedPictures()
+        LampPresentationAssetImageCache.forgetReducedPictures(of: url)
         view.rootView = listed(notes: "Again")
         view.layoutSubtreeIfNeeded()
         for _ in 0..<500 where reads().all < 2 {
@@ -298,7 +300,7 @@ final class LampSlideThumbnailPictureTests {
         #expect(tinted != nil)
         #expect(LampPresentationAssetImageCache.reducedReads(of: url).all == 1)
         // The base let go, as a cache short of memory lets it go.
-        LampPresentationAssetImageCache.forgetReducedPictures()
+        LampPresentationAssetImageCache.forgetReducedPictures(of: url)
         let again = LampPresentationAssetImageCache.image(at: url, tint: .duotone, theme: theme, covering: box)
         #expect(again === tinted)
         #expect(LampPresentationAssetImageCache.reducedReads(of: url).all == 1)
@@ -355,5 +357,6 @@ final class LampSlideThumbnailPictureTests {
         #expect(LampPresentationAssetImageCache.reducedSide(of: photo, covering: CGSize(width: 1_500, height: 844)) == 2_304)
         #expect(LampPresentationAssetImageCache.reducedSide(of: .zero, covering: CGSize(width: 600, height: 338)) == nil)
     }
+}
 }
 #endif
