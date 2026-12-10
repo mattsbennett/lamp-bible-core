@@ -260,6 +260,9 @@ final class LampSlidePicturesTests {
         let request = request(slide(over: "midway.png"))
         let old = try #require(await LampSlidePictures.draw(request, on: LampSlidePictures.Shelf()))
         var replacedOnce = false
+        // Let go at the end: held, the closure holds the suite, which
+        // then never lets its pictures go.
+        defer { shelf.betweenDrawAndCheck = nil }
         shelf.betweenDrawAndCheck = { [self] in
             guard !replacedOnce else { return }
             replacedOnce = true
@@ -501,6 +504,9 @@ final class LampSlidePicturesTests {
         let request = request(slide(over: "overlap.png"))
         let key = LampSlidePictures.key(request)
         var newer: LampSlidePictures.Entry?
+        // Let go at the end: held, the closure holds the suite, which
+        // then never lets its pictures go.
+        defer { shelf.betweenDrawAndCheck = nil }
         shelf.betweenDrawAndCheck = { [self] in
             guard newer == nil else { return }
             _ = try? photo("overlap.png", red: 0.7, width: 480)

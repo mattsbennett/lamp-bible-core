@@ -79,8 +79,10 @@ final class LampSlidePictureListTests {
         ])
     }
 
-    private func request(_ slide: LampPresentationSlide, scale: CGFloat = 2) -> LampSlidePictures.Request {
-        .init(slide: slide, style: style, store: store, size: CGSize(width: 320, height: 180), scale: scale)
+    private func request(
+        _ slide: LampPresentationSlide, scale: CGFloat = 2, size: CGSize = CGSize(width: 320, height: 180)
+    ) -> LampSlidePictures.Request {
+        .init(slide: slide, style: style, store: store, size: size, scale: scale)
     }
 
     /// Returns once `done`, looked at each time the pipeline has news, or
@@ -210,6 +212,9 @@ final class LampSlidePictureListTests {
         try photo("midway.png")
         let request = request(slide(over: "midway.png"))
         var replaced = false
+        // Let go at the end: held, the closure holds the suite, which
+        // then never lets its pictures go.
+        defer { shelf.betweenDrawAndCheck = nil }
         shelf.betweenDrawAndCheck = { [self] in
             guard !replaced else { return }
             replaced = true
@@ -368,6 +373,9 @@ final class LampSlidePictureListTests {
         let request = request(slide(over: "overlap.png"))
         let key = LampSlidePictures.key(request)
         var newer: LampSlidePictures.Entry?
+        // Let go at the end: held, the closure holds the suite, which
+        // then never lets its pictures go.
+        defer { shelf.betweenDrawAndCheck = nil }
         shelf.betweenDrawAndCheck = { [self] in
             guard newer == nil else { return }
             _ = try? photo("overlap.png", red: 0.7, width: 480)
@@ -487,6 +495,391 @@ final class LampSlidePictureListTests {
         turns.held = false
         await until({ drawn().count == 2 && self.lastKept(drawn) }, "kept the changed slide's picture")
         #expect(drawn().last?.slide == changed)
+    }
+
+    // MARK: - The shelf's sweep
+
+    /// A row's waiter showing `request`'s picture, drawn and kept, as a
+    /// row's is once its picture arrives.
+    private func showing(_ request: LampSlidePictures.Request) async throws -> LampSlidePictures.Waiter {
+        let picture = try #require(await ask(request).value)
+        let waiter = LampSlidePictures.Waiter()
+        waiter.showing = .init(request: request, files: picture.drawnFrom)
+        shelf.mount(waiter)
+        return waiter
+    }
+
+    /// Runs `body` with every revision read on the main thread taken as
+    /// read for an hour, so no reading again a second later sees a file
+    /// replaced before the sweep under test does.
+    private func withRevisionsHeld(_ body: () async throws -> Void) async rethrows {
+        try await LampPresentationAssetRevisions.$lifetimeForTests.withValue(3_600) { try await body() }
+    }
+
+    @Test("A sweep sees a file replaced under a picture on show, and reads nothing on the main thread")
+    func aSweepSeesAFileReplaced() async throws {
+        try await withRevisionsHeld {
+            let url = try photo("swept.png", red: 0.9)
+            let request = request(slide(over: "swept.png"))
+            let waiter = try await showing(request)
+            let told = LampPresentationAssetChanges.shared.change(of: url).generation
+            try photo("swept.png", red: 0.2, width: 480)
+            #expect(LampSlidePictures.kept(request, on: shelf) != nil, "seen before any sweep")
+            await shelf.sweep()
+            #expect(LampSlidePictures.kept(request, on: shelf) == nil, "the sweep missed the replaced file")
+            #expect(LampPresentationAssetChanges.shared.change(of: url).generation != told, "the rows watching it weren't told")
+            #expect(LampPresentationAssetImageCache.revisionsReadOnMain(of: url) == 0)
+            #expect(waiter.moved == 0, "told to ask again though its file is where it was")
+        }
+    }
+
+    @Test("A sweep tells a row whose file is found elsewhere now to ask again")
+    func aSweepSeesAFileFoundElsewhere() async throws {
+        let outside = FileManager.default.temporaryDirectory.appendingPathComponent("lamp-outside-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: outside) }
+        let inside = try photo("inside.png")
+        try FileManager.default.copyItem(at: inside, to: outside)
+        let link = root.appendingPathComponent("Presentations/Assets/swept-link.png")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: inside)
+        let request = request(slide(over: "swept-link.png"))
+        let waiter = try await showing(request)
+        #expect(waiter.showing?.files.first?.url != nil)
+
+        // The link led out of the library now: its path leads nowhere.
+        try FileManager.default.removeItem(at: link)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside)
+        await shelf.sweep()
+        #expect(waiter.moved == 1, "the row wasn't told its file is found elsewhere")
+        #expect(LampSlidePictures.kept(request, on: shelf) == nil)
+        // Swept again while it draws: nothing moved since.
+        await shelf.sweep()
+        #expect(waiter.moved == 1, "told again though nothing moved since, cutting its draw short")
+    }
+
+    @Test("A row held still is drawn again for its file replaced at the shelf's next sweep", .timeLimit(.minutes(1)))
+    func aStillRowIsDrawnAgainAtASweep() async throws {
+        try await withRevisionsHeld {
+            try photo("still.png", red: 0.9)
+            let drawn = recordDrawn()
+            let view = host(LampSlidePicture(slide: slide(over: "still.png"), style: style, store: store))
+            await until({ self.lastKept(drawn) }, "kept the picture")
+            _ = try settled(view)
+            try photo("still.png", red: 0.2, width: 480)
+            // Held, so the row can't draw again before the look below.
+            turns.held = true
+            await shelf.sweep()
+            let request = try #require(drawn().last)
+            #expect(LampSlidePictures.kept(request, on: shelf) == nil, "the sweep didn't look at the row's picture")
+            turns.held = false
+            await until({ self.shelf.drawn == 2 && self.lastKept(drawn) }, "drawn again for its replaced file")
+        }
+    }
+
+    /// A sweep's pace, set by the test: each wait lasts until `go()`.
+    @MainActor
+    private final class Pace {
+        private var next: CheckedContinuation<Void, Never>?
+        var waiting: Bool { next != nil }
+
+        func wait() async -> Bool {
+            await withCheckedContinuation { next = $0; LampSlidePictures.changed?() }
+            return true
+        }
+
+        func go() {
+            let next = next
+            self.next = nil
+            next?.resume()
+        }
+    }
+
+    @Test("A shelf sweeps at its pace while a row is on show, and stops once none is", .timeLimit(.minutes(1)))
+    func aShelfSweepsWhileARowIsOnShow() async throws {
+        let pace = Pace()
+        let paced = LampSlidePictures.Shelf(pace: { await pace.wait() })
+        let row = LampSlidePictures.Waiter()
+        #expect(!paced.isSweeping)
+        paced.mount(row)
+        #expect(paced.isSweeping, "a row on show isn't swept")
+        await until({ pace.waiting }, "paced")
+        #expect(paced.sweeps == 0)
+        pace.go()
+        await until({ paced.sweeps == 1 && pace.waiting }, "swept once and paced again")
+        paced.unmount(row)
+        pace.go()
+        await until({ !paced.isSweeping }, "stopped")
+        #expect(paced.sweeps == 1, "swept with no row on show")
+        paced.mount(row)
+        #expect(paced.isSweeping, "a row mounted after the sweeps stopped isn't swept")
+        await until({ pace.waiting }, "paced again")
+        paced.unmount(row)
+        pace.go()
+        await until({ !paced.isSweeping }, "stopped again")
+    }
+
+    // MARK: - Drawn ahead
+
+    /// Draws `slides` ahead until the pass is done, then ends it.
+    private func drawAhead(_ ahead: LampSlidePictures.Ahead, _ slides: [LampPresentationSlide]) async {
+        let shelf = shelf
+        let run = Task { await ahead.run(slides, on: shelf) }
+        await until({ ahead.passDone }, "drawn ahead")
+        run.cancel()
+        await run.value
+    }
+
+    /// Room for `count` pictures drawn ahead at the tests' size, and less
+    /// than another's.
+    private func roomFor(_ count: Int, _ slide: LampPresentationSlide) -> Int {
+        (count * 2 + 1) * LampSlidePictures.Ahead.entryBytes(for: request(slide)) / 2
+    }
+
+    private func deck(_ count: Int) throws -> [LampPresentationSlide] {
+        try (0..<count).map { place in
+            try photo("deck-\(place).png", red: 0.1 * Double(place % 8))
+            return slide(over: "deck-\(place).png", title: "Slide \(place)")
+        }
+    }
+
+    @Test("A list's other slides are drawn ahead at the size its rows ask with, after the last on show first")
+    func theRestOfTheDeckIsDrawnAhead() async throws {
+        let slides = try deck(4)
+        let ahead = LampSlidePictures.Ahead()
+        let row = LampSlidePictures.Waiter()
+        var order: [String] = []
+        turns.drawnInTurn = { order.append($0.slide.blocks[1].text) }
+        ahead.asked(request(slides[1]), by: row)
+        await drawAhead(ahead, slides)
+        #expect(order == ["Slide 2", "Slide 3", "Slide 0"])
+        for place in [0, 2, 3] {
+            #expect(LampSlidePictures.kept(request(slides[place]), on: shelf) != nil, "slide \(place) wasn't drawn ahead")
+        }
+        #expect(LampSlidePictures.kept(request(slides[1]), on: shelf) == nil, "drawn ahead though its row asked for it")
+        withExtendedLifetime(row) {}
+    }
+
+    @Test("Nothing is drawn ahead while the list scrolls")
+    func nothingIsDrawnAheadWhileTheListScrolls() async throws {
+        let slides = try deck(3)
+        let ahead = LampSlidePictures.Ahead()
+        let row = LampSlidePictures.Waiter()
+        ahead.asked(request(slides[0]), by: row)
+        ahead.scrolling = true
+        turns.held = true
+        let shelf = shelf
+        let run = Task { await ahead.run(slides, on: shelf) }
+        await until({ ahead.waitingForIdle || self.turns.waitingCount > 0 }, "waited")
+        #expect(ahead.waitingForIdle && turns.waitingCount == 0, "lined up to be drawn ahead as the list scrolled")
+        turns.held = false
+        ahead.scrolling = false
+        await until({ ahead.passDone }, "drawn ahead")
+        run.cancel()
+        await run.value
+        #expect(shelf.drawn == 2)
+        withExtendedLifetime(row) {}
+    }
+
+    @Test("A slide waiting its turn to be drawn ahead as a scroll begins waits for the scroll to end")
+    func aScrollHoldsASlideWaitingToBeDrawnAhead() async throws {
+        let slides = try deck(2)
+        let ahead = LampSlidePictures.Ahead()
+        let row = LampSlidePictures.Waiter()
+        ahead.asked(request(slides[0]), by: row)
+        turns.held = true
+        let shelf = shelf
+        let run = Task { await ahead.run(slides, on: shelf) }
+        await until({ self.turns.waitingCount == 1 }, "lined up")
+        ahead.scrolling = true
+        turns.held = false
+        await until({ ahead.waitingForIdle || self.shelf.drawn > 0 }, "held for the scroll")
+        #expect(shelf.drawn == 0, "drawn ahead as the list scrolled")
+        ahead.scrolling = false
+        await until({ ahead.passDone }, "drawn ahead")
+        run.cancel()
+        await run.value
+        #expect(shelf.drawn == 1)
+        #expect(LampSlidePictures.kept(request(slides[1]), on: shelf) != nil, "never drawn once the scroll ended")
+        withExtendedLifetime(row) {}
+    }
+
+    @Test("Slides drawn ahead stop at the shelf's bound for them")
+    func slidesDrawnAheadStopAtTheirBound() async throws {
+        let slides = try deck(5)
+        shelf.aheadBytesAtMost = roomFor(2, slides[0])
+        let ahead = LampSlidePictures.Ahead()
+        let row = LampSlidePictures.Waiter()
+        ahead.asked(request(slides[0]), by: row)
+        await drawAhead(ahead, slides)
+        #expect(shelf.drawn == 2, "drew \(shelf.drawn) ahead")
+        withExtendedLifetime(row) {}
+    }
+
+    @Test("A slide whose file is replaced as it is drawn ahead isn't left kept as it was")
+    func aFileReplacedAsASlideIsDrawnAheadLeavesNothingStale() async throws {
+        try await withRevisionsHeld {
+            let slides = try deck(2)
+            let ahead = LampSlidePictures.Ahead()
+            let row = LampSlidePictures.Waiter()
+            ahead.asked(request(slides[0]), by: row)
+            var replaced = false
+            // Let go at the end: held, the closure holds the suite, which
+            // then never lets its pictures go.
+            defer { shelf.betweenDrawAndCheck = nil }
+            shelf.betweenDrawAndCheck = { [self] in
+                guard !replaced else { return }
+                replaced = true
+                // Replaced on the disk, its revision not read yet.
+                _ = try? photo("deck-1.png", red: 0.8, width: 480)
+            }
+            await drawAhead(ahead, slides)
+            #expect(replaced)
+            #expect(LampSlidePictures.kept(request(slides[1]), on: shelf) == nil, "kept as it was before the file was replaced")
+            withExtendedLifetime(row) {}
+        }
+    }
+
+    @Test("A row given another slide shows its ground until that slide is drawn, not the last slide's picture")
+    func aRowGivenAnotherSlideShowsItsGround() async throws {
+        try photo("first.png", red: 0.9)
+        try photo("second.png", red: 0.9)
+        let drawn = recordDrawn()
+        let ground = try ground()
+        let view = host(LampSlidePicture(slide: slide(over: "first.png"), style: style, store: store))
+        await until({ self.lastKept(drawn) }, "kept the first slide's picture")
+        #expect(try groundShare(try settled(view), ground) < 0.5, "the first picture never arrived")
+
+        turns.held = true
+        view.rootView = AnyView(
+            LampSlidePicture(slide: slide(over: "second.png", title: "Another"), style: style, store: store)
+                .environment(\.lampSlidePictureShelf, shelf).frame(width: 320).fixedSize(horizontal: false, vertical: true)
+        )
+        await until({ self.turns.waitingCount == 1 }, "asked for the other slide's picture")
+        let meanwhile = try groundShare(try settled(view), ground)
+        #expect(meanwhile > 0.99, "the last slide's picture stayed on show: \(meanwhile * 100)% ground")
+        turns.held = false
+        await until({ drawn().count == 2 && self.lastKept(drawn) }, "kept the other slide's picture")
+    }
+
+    @Test("A pass over a deck larger than its count draws only up to it, counting pictures kept before")
+    func aPassCountsKeptPicturesTowardItsCount() async throws {
+        let slides = try deck(6)
+        // Slide 2 kept before, as a row scrolled past keeps it.
+        _ = try #require(await ask(request(slides[2])).value)
+        #expect(shelf.drawn == 1)
+        shelf.aheadBytesAtMost = roomFor(3, slides[0])
+        let ahead = LampSlidePictures.Ahead()
+        let row = LampSlidePictures.Waiter()
+        ahead.asked(request(slides[0]), by: row)
+        await drawAhead(ahead, slides)
+        // Slides 1 and 3 drawn, slide 2 counted: three, and no more.
+        #expect(shelf.drawn == 3, "drew \(shelf.drawn - 1) ahead")
+        #expect(LampSlidePictures.kept(request(slides[3]), on: shelf) != nil)
+        #expect(LampSlidePictures.kept(request(slides[4]), on: shelf) == nil, "drawn past the count")
+        withExtendedLifetime(row) {}
+    }
+
+    @Test("A list opened again with its pictures kept draws none past its count")
+    func aReopenedListDrawsNonePastItsCount() async throws {
+        let slides = try deck(5)
+        shelf.aheadBytesAtMost = roomFor(2, slides[0])
+        let row = LampSlidePictures.Waiter()
+        let first = LampSlidePictures.Ahead()
+        first.asked(request(slides[0]), by: row)
+        await drawAhead(first, slides)
+        #expect(shelf.drawn == 2)
+        // The list opened again: its pictures are still kept.
+        let again = LampSlidePictures.Ahead()
+        again.asked(request(slides[0]), by: row)
+        await drawAhead(again, slides)
+        #expect(shelf.drawn == 2, "drew \(shelf.drawn - 2) more ahead past the count")
+        withExtendedLifetime(row) {}
+    }
+
+    @Test("Slides drawn ahead with notes as long as a slide drawn ahead may hold stay within the room by what the shelf counts")
+    func slidesWithLongNotesStayWithinTheRoom() async throws {
+        let slides = try deck(6).map { slide in
+            var slide = slide
+            // Notes that bring what its entry holds beside its picture to
+            // the allowance, and no further.
+            let held = LampSlidePictures.Shelf.slideCost(of: request(slide))
+            slide.speakerNotes = String(repeating: "n", count: LampSlidePictures.Shelf.slideCostAllowance - held)
+            return slide
+        }
+        #expect(LampSlidePictures.Shelf.slideCost(of: request(slides[1])) == LampSlidePictures.Shelf.slideCostAllowance)
+        // Room for less than three such entries, though for three pictures.
+        let room = 3 * LampSlidePictures.Ahead.entryBytes(for: request(slides[0])) - 1
+        #expect(room >= 3 * LampSlidePictures.pictureBytes(of: request(slides[0])))
+        shelf.aheadBytesAtMost = room
+        let ahead = LampSlidePictures.Ahead()
+        let row = LampSlidePictures.Waiter()
+        ahead.asked(request(slides[0]), by: row)
+        await drawAhead(ahead, slides)
+        let held = slides.dropFirst().compactMap { shelf.entry(LampSlidePictures.key(request($0))) }
+            .reduce(0) { $0 + LampSlidePictures.Shelf.cost(of: $1) }
+        #expect(held <= room, "slides drawn ahead hold \(held) bytes in a room of \(room)")
+        #expect(shelf.drawn == 2)
+        withExtendedLifetime(row) {}
+    }
+
+    @Test("A slide queued to be drawn ahead as the rows are laid out again is skipped, and the pass begun again at their layout", .timeLimit(.minutes(1)))
+    func aDrawQueuedBeforeAResizeIsSkipped() async throws {
+        let slides = try deck(3)
+        let ahead = LampSlidePictures.Ahead()
+        let row = LampSlidePictures.Waiter()
+        ahead.asked(request(slides[0]), by: row)
+        turns.held = true
+        let shelf = shelf
+        let run = Task { await ahead.run(slides, on: shelf) }
+        await until({ self.turns.waitingCount == 1 }, "queued")
+        let resized = CGSize(width: 320.2, height: 180.1)
+        ahead.asked(request(slides[0], size: resized), by: row)
+        turns.held = false
+        await until({ ahead.passDone }, "drawn ahead at the new layout")
+        #expect(shelf.drawn == 2, "drawn at the old layout as well: \(shelf.drawn)")
+        #expect(LampSlidePictures.kept(request(slides[1], size: resized), on: shelf) != nil)
+        #expect(LampSlidePictures.kept(request(slides[2], size: resized), on: shelf) != nil)
+        run.cancel()
+        await run.value
+        withExtendedLifetime(row) {}
+    }
+
+    @Test("A list resized by less than a pixel draws its slides ahead again at its new size", .timeLimit(.minutes(1)))
+    func aListResizedByAFractionDrawsAheadAgain() async throws {
+        let slides = try deck(3)
+        let ahead = LampSlidePictures.Ahead()
+        let row = LampSlidePictures.Waiter()
+        ahead.asked(request(slides[0]), by: row)
+        let shelf = shelf
+        let run = Task { await ahead.run(slides, on: shelf) }
+        await until({ ahead.passDone }, "drawn ahead")
+        #expect(shelf.drawn == 2)
+        let resized = CGSize(width: 320.2, height: 180.1)
+        #expect(request(slides[0], size: resized).pixels == request(slides[0]).pixels)
+        ahead.asked(request(slides[0], size: resized), by: row)
+        await until({ ahead.passDone && shelf.drawn == 4 }, "drawn ahead again at the new size")
+        #expect(LampSlidePictures.kept(request(slides[1], size: resized), on: shelf) != nil)
+        run.cancel()
+        await run.value
+        withExtendedLifetime(row) {}
+    }
+
+    @Test("A list whose rows change size draws its slides ahead again at the new size", .timeLimit(.minutes(1)))
+    func aResizedListDrawsAheadAgain() async throws {
+        let slides = try deck(3)
+        let ahead = LampSlidePictures.Ahead()
+        let row = LampSlidePictures.Waiter()
+        ahead.asked(request(slides[0]), by: row)
+        let shelf = shelf
+        let run = Task { await ahead.run(slides, on: shelf) }
+        await until({ ahead.passDone }, "drawn ahead")
+        #expect(shelf.drawn == 2)
+        // Laid out again at another scale, as a list resized is.
+        ahead.asked(request(slides[0], scale: 1), by: row)
+        await until({ ahead.passDone && shelf.drawn == 4 }, "drawn ahead again at the new size")
+        #expect(LampSlidePictures.kept(request(slides[1], scale: 1), on: shelf) != nil)
+        run.cancel()
+        await run.value
+        withExtendedLifetime(row) {}
     }
 }
 }

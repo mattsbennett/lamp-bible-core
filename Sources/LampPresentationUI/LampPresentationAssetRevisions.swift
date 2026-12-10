@@ -177,7 +177,8 @@ final class LampPresentationAssetRevisions: @unchecked Sendable {
 
     /// Reads the revisions of the files at `urls` again now, off the main
     /// thread, and returns once the slides have been told of any that
-    /// changed: as a second's wait would, for tests.
+    /// changed: a slide picture shelf's sweep (`LampSlidePictures.Shelf`),
+    /// and a test standing for a second's wait.
     func reread(_ urls: [URL], read: @escaping @Sendable (URL) -> String) async {
         let paths = urls.map { Path($0.path.utf8) }
         let changed = await withCheckedContinuation { (done: CheckedContinuation<[Path], Never>) in

@@ -145,7 +145,7 @@ public enum LampSlidePictures {
         }
 
         var picture: Picture {
-            Picture(image: image, label: label, watched: labels.compactMap(\.url))
+            Picture(image: image, label: label, drawnFrom: labels)
         }
     }
 
@@ -153,9 +153,14 @@ public enum LampSlidePictures {
     public struct Picture {
         public let image: CGImage
         public let label: String
-        /// The files it was drawn from: what a row showing it watches for a
-        /// replacement, kept or let go by the shelf (Codex, round 3).
-        var watched: [URL] = []
+        /// The files it was drawn from, where each was found and its stamp
+        /// then: what a row showing it watches for a replacement, kept or
+        /// let go by the shelf (Codex, round 3), and what the shelf's sweep
+        /// looks at again (`Shelf.sweep()`).
+        var drawnFrom: [Label] = []
+
+        /// The files it was drawn from that were found.
+        var watched: [URL] { drawnFrom.compactMap(\.url) }
     }
 
     /// Where pictures are kept, and how many were drawn into it. A list's is
@@ -163,6 +168,12 @@ public enum LampSlidePictures {
     /// memory back. A test makes its own, which keeps every one, so what it
     /// checks is the rule and not the machine's memory or another test's
     /// drawing.
+    ///
+    /// While a row shows a picture, the shelf looks at the files it was
+    /// drawn from again about once a second, off the main thread
+    /// (`sweep()`): a list held still sees a file replaced, arrived or
+    /// gone within about a second, as a slide drawn live did, though
+    /// nothing on screen asks.
     @MainActor
     public final class Shelf {
         /// About one deck of a hundred slides at a phone list's size, and
@@ -177,6 +188,16 @@ public enum LampSlidePictures {
             cache.delegate = emptying
             return Shelf(cache: cache)
         }()
+
+        /// About a second between sweeps; false once the task is cancelled.
+        private static let aSecond: @MainActor () async -> Bool = {
+            do {
+                try await Task.sleep(for: .seconds(1))
+                return true
+            } catch {
+                return false
+            }
+        }
 
         /// Watches the shared shelf, and lets the slides' encodings go once
         /// it holds no picture.
@@ -214,10 +235,123 @@ public enum LampSlidePictures {
         /// library's: for a test of a file found elsewhere as it is drawn.
         var resolving: ((LampPresentationBlock, URL?) -> URL?)?
 
-        /// A shelf that keeps every picture, for a test.
-        public init() { cache = nil }
+        /// The room a list's slides drawn ahead may take, in bytes
+        /// (`lampSlidePicturesDrawnAhead`): three quarters of what the
+        /// shelf holds, so the rows on show keep theirs. A pass divides it
+        /// by one picture's bytes into a count. None for a test's shelf
+        /// unless the test sets it.
+        var aheadBytesAtMost: Int?
 
-        private init(cache: NSCache<NSString, Entry>) { self.cache = cache }
+        /// Waits for the next sweep, and says whether to make it: about a
+        /// second on `shared`. A test's shelf has none, and is swept one
+        /// sweep at a time, or is given one the test paces.
+        private let pace: (@MainActor () async -> Bool)?
+        private var sweeping: Task<Void, Never>?
+        /// The rows asking for pictures here, by their waiters.
+        private var mounted: [ObjectIdentifier: Mounted] = [:]
+        /// How many sweeps have been made: for tests.
+        private(set) var sweeps = 0
+
+        private struct Mounted {
+            weak var waiter: Waiter?
+        }
+
+        /// A shelf that keeps every picture, for a test.
+        public init() {
+            cache = nil
+            pace = nil
+        }
+
+        /// A shelf that keeps every picture, swept while a row is mounted
+        /// each time `pace` returns true: for a test of the sweeps' own
+        /// pace.
+        init(pace: @escaping @MainActor () async -> Bool) {
+            cache = nil
+            self.pace = pace
+        }
+
+        private init(cache: NSCache<NSString, Entry>) {
+            self.cache = cache
+            pace = Self.aSecond
+            aheadBytesAtMost = cache.totalCostLimit / 4 * 3
+        }
+
+        /// Whether the shelf is sweeping, or waiting to: for tests.
+        var isSweeping: Bool { sweeping != nil }
+
+        /// Notes the row waiting with `waiter` as one on show, and sweeps
+        /// while any is.
+        func mount(_ waiter: Waiter) {
+            mounted[ObjectIdentifier(waiter)] = Mounted(waiter: waiter)
+            guard let pace, sweeping == nil else { return }
+            sweeping = Task {
+                // Ends in the same stretch it finds no row on show, so a row
+                // mounted after it ends starts another.
+                while await pace(), !rows.isEmpty { await sweep() }
+                sweeping = nil
+                LampSlidePictures.changed?()
+            }
+        }
+
+        /// Notes the row waiting with `waiter` as gone.
+        func unmount(_ waiter: Waiter) {
+            mounted[ObjectIdentifier(waiter)] = nil
+        }
+
+        private var rows: [Waiter] {
+            mounted = mounted.filter { $0.value.waiter != nil }
+            return mounted.values.compactMap(\.waiter)
+        }
+
+        /// One sweep: the files of every picture a row here shows are found
+        /// and their revisions read again, off the main thread, each file
+        /// once. A revision that changed is told to the rows watching it
+        /// (`LampPresentationAssetRevisions`), which ask again and find
+        /// their pictures stale; a row whose file is found elsewhere now, or
+        /// that led nowhere and leads to a file now, is told to ask again
+        /// (`Waiter.moved`). Returns once both are told.
+        func sweep() async {
+            sweeps += 1
+            let shown = rows.compactMap { waiter in waiter.showing.map { (waiter, $0) } }
+            guard !shown.isEmpty else { return }
+            var asks: [Place: (store: LampPresentationDeckStore, path: String)] = [:]
+            for (_, showing) in shown {
+                for path in drawnPaths(of: showing.request.slide) {
+                    asks[Place(showing.request.store, path)] = (showing.request.store, path)
+                }
+            }
+            let reading = asks
+            let found = await Task.detached(priority: .utility) { () -> [Place: URL?] in
+                reading.mapValues { $0.store.drawnAssetURL(forAssetPath: $0.path) }
+            }.value
+            await LampPresentationAssetRevisions.shared.reread(
+                found.values.compactMap { $0 }, read: LampPresentationAssetImageCache.diskRevision
+            )
+            for (waiter, showing) in shown {
+                let now = drawnPaths(of: showing.request.slide).map { found[Place(showing.request.store, $0)] ?? nil }
+                let same = now.count == showing.files.count
+                    && zip(now, showing.files).allSatisfy { samePlace($0, $1.url) }
+                if same {
+                    waiter.movedTo = nil
+                } else if !(waiter.movedTo.map { $0.count == now.count && zip($0, now).allSatisfy(samePlace) } ?? false) {
+                    // Told once for each place its files are found: a row
+                    // drawing again for it isn't cut short by the next sweep.
+                    waiter.moved += 1
+                    waiter.movedTo = now
+                }
+            }
+        }
+
+        /// A file a slide names, by its library's path and its own, in bytes.
+        private struct Place: Hashable {
+            var decks: [UInt8]
+            var path: [UInt8]
+
+            init(_ store: LampPresentationDeckStore, _ path: String) {
+                decks = Array(store.decksDirectoryURL.path.utf8)
+                self.path = Array(path.utf8)
+            }
+        }
 
         func entry(_ key: NSString) -> Entry? {
             if let cache { return cache.object(forKey: key) }
@@ -228,9 +362,21 @@ public enum LampSlidePictures {
         /// as a value, notes and all, and as the bytes it is compared by, so
         /// a slide with long notes counts toward the bound (Codex, round 4).
         static func cost(of entry: Entry) -> Int {
-            entry.image.bytesPerRow * entry.image.height + 2 * entry.request.slideByteCount
-                + entry.request.slide.speakerNotes.utf8.count
+            entry.image.bytesPerRow * entry.image.height + slideCost(of: entry.request)
         }
+
+        /// What an entry holds beside its picture: its slide, as a value,
+        /// notes and all, and as the bytes it is compared by.
+        static func slideCost(of request: Request) -> Int {
+            2 * request.slideByteCount + request.slide.speakerNotes.utf8.count
+        }
+
+        /// The most a slide drawn ahead may hold beside its picture
+        /// (`slideCost(of:)`): a pass drawing ahead counts each entry at a
+        /// picture's bytes and this, and draws no slide holding more. A
+        /// slide of a few KB with notes of 5,000 characters, the most a deck
+        /// is warned past, fits.
+        static let slideCostAllowance = 32 * 1_024
 
         func keep(_ entry: Entry, _ key: NSString) {
             let cost = Self.cost(of: entry)
@@ -340,6 +486,14 @@ public enum LampSlidePictures {
         }
     }
 
+    /// The bytes a picture drawn for `request` holds: its pixels, four
+    /// bytes each, its rows padded to 64 bytes as Core Graphics lays them
+    /// out. Only for one `isDrawable`.
+    static func pictureBytes(of request: Request) -> Int {
+        let pixels = request.pixels
+        return (pixels.width * 4 + 63) / 64 * 64 * pixels.height
+    }
+
     /// Where a slide's picture is kept: by slide, pixels and direction. The
     /// entry holds the whole request, which must match too.
     static func key(_ request: Request) -> NSString {
@@ -441,7 +595,7 @@ public enum LampSlidePictures {
             return answer
         }
         guard var drawn = render(request, assetURL: resolve) else { return nil }
-        drawn.watched = labels.compactMap(\.url)
+        drawn.drawnFrom = labels
         shelf.drawn += 1
         shelf.betweenDrawAndCheck?()
         let after = labels.map { Label(url: $0.url, stamp: $0.url.flatMap { LampPresentationAssetRevisions.shared.stamp(of: $0) }) }
