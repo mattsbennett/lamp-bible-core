@@ -2708,6 +2708,11 @@ public actor LampLibrary {
             let storedContentJSON: String? = prior?["content_json"]
             let storedMediaJSON: String? = prior?["media_json"]
             let now = Date()
+            // An edit made here is dated after the stored copy it replaces
+            // and the deletion it follows, and recorded present at that very
+            // time, so the two never tie or disagree. A copy carried in by
+            // sync keeps its own time.
+            let stamp: Int64? = preserveLastModified ? nil : try Self.writingSaveStamp(db, identifier)
             let created = devotional.created ?? now
             // A conditional save — an import's, an undo's — writes exactly
             // what it is given, so a copy with no media or blocks can be put
@@ -2734,9 +2739,12 @@ public actor LampLibrary {
                 footnotes: devotional.footnotes?.nilIfBlank,
                 mediaJSON: exact ? devotional.mediaJSON : devotional.mediaJSON ?? storedMediaJSON,
                 created: created,
-                lastModified: preserveLastModified ? (devotional.lastModified ?? now) : now,
+                lastModified: stamp.map { Date(timeIntervalSince1970: Double($0) / 1_000) }
+                    ?? (devotional.lastModified ?? now),
                 isEditable: true
             )
+            let storedSecond = stamp.map { Int($0 / 1_000) }
+                ?? Int((saved.lastModified ?? now).timeIntervalSince1970)
             let tagsJSON = String(decoding: try JSONEncoder().encode(saved.tags), as: UTF8.self)
             let scriptures = saved.keyScriptures.map { scripture -> [String: Any] in
                 var value: [String: Any] = ["sv": scripture.startReference]
@@ -2785,11 +2793,10 @@ public actor LampLibrary {
                     saved.footnotes,
                     saved.mediaJSON,
                     Int(created.timeIntervalSince1970),
-                    Int((saved.lastModified ?? now).timeIntervalSince1970),
+                    storedSecond,
                 ])
-            // An edit made here; a copy carried in by sync keeps its own time.
-            if !preserveLastModified {
-                try Self.recordPresence(db, .devotional, saved.id)
+            if let stamp {
+                try Self.recordPresence(db, .devotional, saved.id, at: stamp)
             }
             // Read back for a caller that is handed the copy as stored.
             let stored = condition == nil && !mustBeStored ? nil : try Row.fetchOne(
@@ -2802,8 +2809,9 @@ public actor LampLibrary {
     public func deletePersonalDevotional(id: String) throws {
         let queue = try openUserDatabase()
         try queue.write { db in
+            let stamp = try Self.writingDeletionStamp(db, id)
             try db.execute(sql: "DELETE FROM personal_devotionals WHERE id = ?", arguments: [id])
-            try Self.recordDeletion(db, .devotional, id)
+            try Self.recordDeletion(db, .devotional, id, at: stamp)
         }
     }
 
@@ -2815,10 +2823,36 @@ public actor LampLibrary {
                 db, sql: "SELECT * FROM personal_devotionals WHERE id = ?", arguments: [id]
             ).map(makePersonalDevotional)
             guard stored == current else { return false }
+            let stamp = try Self.writingDeletionStamp(db, id)
             try db.execute(sql: "DELETE FROM personal_devotionals WHERE id = ?", arguments: [id])
-            try Self.recordDeletion(db, .devotional, id)
+            try Self.recordDeletion(db, .devotional, id, at: stamp)
             return true
         }
+    }
+
+    /// A save of writing `id` made here: after the stored copy's second and
+    /// the deletion the ledger records, read inside the save.
+    private static func writingSaveStamp(_ db: Database, _ id: String) throws -> Int64 {
+        let storedSecond: Int? = try Row.fetchOne(
+            db, sql: heldWritingRevisionStatement, arguments: [id]
+        )?["last_modified"]
+        return LampPersonalSaveStamp.save(
+            now: nowMilliseconds(), storedSecond: storedSecond,
+            deletedAt: try LampPersonalLedgerStore.entry(db, .devotional, id)?.deletedAt
+        )
+    }
+
+    /// A deletion of writing `id` made here: after the save it removes,
+    /// read before the row goes.
+    private static func writingDeletionStamp(_ db: Database, _ id: String) throws -> Int64 {
+        let storedSecond: Int? = try Row.fetchOne(
+            db, sql: heldWritingRevisionStatement, arguments: [id]
+        )?["last_modified"]
+        return LampPersonalSaveStamp.deletion(
+            now: nowMilliseconds(),
+            presentSince: try LampPersonalLedgerStore.entry(db, .devotional, id)?.presentSince,
+            storedSecond: storedSecond
+        )
     }
 
     public func personalDevotionalDocument(id: String) throws -> LampPortableStudyDocument {
@@ -6290,44 +6324,24 @@ public actor LampLibrary {
         }
     }
 
+    /// Records a save of the item, at `time` or now (`stampSet`).
     private static func recordPresence(
         _ db: Database,
         _ kind: LampPersonalItemKind,
-        _ key: String
+        _ key: String,
+        at time: Int64? = nil
     ) throws {
-        // Stamped now, but never at or before the deletion it undoes. A
-        // device that receives a deletion and then writes the item again
-        // must have its writing win — and it will not, if its clock is
-        // behind the clock that recorded the deletion. The item is then
-        // taken away again on the next pass, on every device, and the
-        // person's second attempt is lost as quietly as the first.
-        //
-        // `stampSet` in the model, which plan progress already followed and
-        // this did not. Found by a Codex review.
-        try db.execute(sql: """
-            INSERT INTO personal_sync_ledger (kind, item_key, present_since) VALUES (?, ?, ?)
-            ON CONFLICT(kind, item_key) DO UPDATE SET
-                present_since = MAX(
-                    COALESCE(present_since, 0), excluded.present_since,
-                    COALESCE(deleted_at, 0) + 1
-                )
-            """, arguments: [kind.rawValue, key, nowMilliseconds()])
+        try LampPersonalLedgerStore.recordSave(db, kind, key, at: time ?? nowMilliseconds())
     }
 
+    /// Records a deletion of the item, at `time` or now (`stampCleared`).
     private static func recordDeletion(
         _ db: Database,
         _ kind: LampPersonalItemKind,
-        _ key: String
+        _ key: String,
+        at time: Int64? = nil
     ) throws {
-        // And the other way round, for the same reason: `stampCleared`.
-        try db.execute(sql: """
-            INSERT INTO personal_sync_ledger (kind, item_key, deleted_at) VALUES (?, ?, ?)
-            ON CONFLICT(kind, item_key) DO UPDATE SET
-                deleted_at = MAX(
-                    COALESCE(deleted_at, 0), excluded.deleted_at,
-                    COALESCE(present_since, 0) + 1
-                )
-            """, arguments: [kind.rawValue, key, nowMilliseconds()])
+        try LampPersonalLedgerStore.recordDeletion(db, kind, key, at: time ?? nowMilliseconds())
     }
 
     private static func recordHighlightDeletions(

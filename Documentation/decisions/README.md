@@ -342,3 +342,6 @@ repositories (`lamp-writing-import-plan.md`).
 
 0161 (a slide list shows pictures its canvas drew and kept) is item 1 of the
 slide list pictures plan of 2026-12-07 (`../SlideListPicturesPlan.md`).
+
+0162 (a save is dated after what it follows, and recorded as itself) is item 1
+of the writing save stamp plan of 2026-12-10 (`../WritingSaveStampPlan.md`).

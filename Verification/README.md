@@ -31,7 +31,7 @@ the code it describes:
   any error or warning.
 - **The model and Swift answer alike.** The model's last section prints a table
   for each decision that has a Swift counterpart: its inputs and the model's
-  answer, 10,469 cases across 84 decisions. `SyncModelConformanceTests` asks the
+  answer, 11,000 cases across 89 decisions. `SyncModelConformanceTests` asks the
   shipped Swift decision every one of those questions. A decision changed on one
   side and not the other fails the suite and names the case that differs. So
   does a table with no Swift check, or a check with no table.
@@ -356,6 +356,21 @@ deck pull keeps the greatest undeleted copy in the shared file order and never
 keeps a deleted deck (`deckPullNeverKeepsADeletedDeck`), whatever order copies
 arrive in (`deckPullIgnoresArrivalOrder`). The ledgers travel in the settings
 bundle and are joined, never replaced (`LampSyncBundleLedgers`).
+
+A writing saved or deleted on a device is dated by one stamp in milliseconds:
+stored as its second, recorded in the ledger as itself. A save is stamped in a
+later second than the stored copy it replaces and the deletion it follows,
+past that second's first millisecond (`saveStamp`), so a device's successive saves never tie in `decide`
+(`successiveSavesNeverTie`), and the ledger compares the save exactly and keeps
+it (`aStampedSaveIsKept`). A deletion is stamped after the save it removes:
+after its recorded presence, and after the end of its stored second unless the
+ledger recorded that save exactly (`deletionStamp`). So it deletes that copy
+whichever way the ledger reads it (`aStampedDeletionDeletesTheCopy`), an edit
+made after it on a device still holding the copy survives it, whether or not
+the ledger recorded the save exactly (`anEditElsewhereAfterADeletionSurvives`,
+`anEditElsewhereAfterAFallbackDeletionSurvives`), and a deletion stamped by the clock
+alone, as an older app makes it, still deletes a stamped save
+(`aDeletionAsBeforeStillDeletesAStampedSave`).
 
 ### Shared preferences
 

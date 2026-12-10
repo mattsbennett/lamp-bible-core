@@ -1829,6 +1829,183 @@ theorem anUntickHoldsWhereItWasMade (now : Nat) (m : Tombstone) :
 theorem aTieKeepsTheTick (t : Nat) : planMarkIsSet ⟨some t, some t⟩ = true := by
   simp [planMarkIsSet]
 
+/-! ### A save's stamp
+
+A save or a deletion made on a device is dated by one stamp, in milliseconds:
+the item is stored as the stamp's second, and the ledger records the stamp
+itself (`stampSet`, `stampCleared`). A save is stamped in a later second than
+the stored copy it replaces and the deletion it follows, and past that
+second's first millisecond, which a deletion without an exact record takes. A deletion is
+stamped after the save it removes: after its recorded presence, and after the
+end of the copy's second unless the ledger recorded that save exactly, where
+pushing it there would also outrank an edit made after it elsewhere. So a
+device's saves never tie with each other in `decide`, the ledger compares each
+one exactly, and a deletion outranks the copy it removed whichever way the
+ledger reads it. `LampPersonalSaveStamp`, used for
+a writing's saves and deletions. -/
+
+def saveStamp (now : Nat) (storedSecond deletedAt : Option Nat) : Nat :=
+  match later storedSecond (deletedAt.map (· / 1000)) with
+  | none => now
+  | some f => max now ((f + 1) * 1000 + 1)
+
+def deletionStamp (now : Nat) (presentSince storedSecond : Option Nat) : Nat :=
+  match presentSince, storedSecond with
+  | some p, some s =>
+    if s * 1000 ≤ p then max now (p + 1) else max now (max (p + 1) ((s + 1) * 1000))
+  | some p, none => max now (p + 1)
+  | none, some s => max now ((s + 1) * 1000)
+  | none, none => now
+
+theorem aSaveIsDatedAfterTheStoredCopy (now s : Nat) (d : Option Nat) :
+    s < saveStamp now (some s) d / 1000 := by
+  cases d <;> simp [saveStamp, later] <;> omega
+
+theorem aSaveIsDatedAfterTheDeletion (now : Nat) (stored : Option Nat) (d : Nat) :
+    d < saveStamp now stored (some d) := by
+  cases stored <;> simp [saveStamp, later] <;> omega
+
+-- A copy recorded at or after the start of its second, with any deletion
+-- before that record, is kept.
+theorem aRecordedSaveOutlivesAnEarlierDeletion (p s : Nat) (d : Option Nat)
+    (hs : s * 1000 ≤ p) (hd : ∀ x, d = some x → x < p) :
+    tombstoneDeletesSecondsCopy ⟨some p, d⟩ (some s) = false := by
+  simp only [tombstoneDeletesSecondsCopy, hs, ite_true]
+  cases d with
+  | none => rfl
+  | some x =>
+    have := hd x rfl
+    simp only [tombstoneDeletes, later, Option.getD]
+    exact decide_eq_false (by omega)
+
+-- A deletion after the end of the copy's second and after any recorded
+-- save deletes it, whichever way the ledger reads it.
+theorem aDeletionAfterTheSaveAndItsSecondDeletes (p : Option Nat) (d s : Nat)
+    (hs : (s + 1) * 1000 ≤ d) (hp : ∀ x, p = some x → x ≤ d) :
+    tombstoneDeletesSecondsCopy ⟨p, some d⟩ (some s) = true := by
+  cases p with
+  | none =>
+    simp only [tombstoneDeletesSecondsCopy, tombstoneDeletes, later, Option.getD]
+    exact decide_eq_true (by omega)
+  | some x =>
+    have := hp x rfl
+    simp only [tombstoneDeletesSecondsCopy]
+    split <;> simp only [tombstoneDeletes, later, Option.getD] <;> exact decide_eq_true (by omega)
+
+theorem stampSet_fields (t : Nat) (m : Tombstone) :
+    (stampSet t m).deletedAt = m.deletedAt ∧
+    ∃ p, (stampSet t m).presentSince = some p ∧ t ≤ p ∧ ∀ x, m.deletedAt = some x → x < p := by
+  rcases m with ⟨p, d⟩
+  cases p <;> cases d <;> simp [stampSet, mergeTombstone, later] <;> omega
+
+theorem stampCleared_fields (t : Nat) (m : Tombstone) :
+    (stampCleared t m).presentSince = m.presentSince ∧
+    ∃ d, (stampCleared t m).deletedAt = some d ∧ t ≤ d ∧ ∀ x, m.presentSince = some x → x < d := by
+  rcases m with ⟨p, d⟩
+  cases p <;> cases d <;> simp [stampCleared, mergeTombstone, later] <;> omega
+
+-- Recorded at its own stamp, a save is compared exactly, and kept.
+theorem aStampedSaveIsKept (now : Nat) (stored : Option Nat) (m : Tombstone) :
+    tombstoneDeletesSecondsCopy (stampSet (saveStamp now stored m.deletedAt) m)
+      (some (saveStamp now stored m.deletedAt / 1000)) = false := by
+  have hS := Nat.div_mul_le_self (saveStamp now stored m.deletedAt) 1000
+  obtain ⟨hd, p, hp, hle, hlt⟩ := stampSet_fields (saveStamp now stored m.deletedAt) m
+  generalize hT : stampSet (saveStamp now stored m.deletedAt) m = T at hd hp
+  rcases T with ⟨tp, td⟩
+  simp only at hd hp
+  subst hp hd
+  exact aRecordedSaveOutlivesAnEarlierDeletion p _ _ (by omega) hlt
+
+-- A deletion stamped by the rule deletes the copy it removed, whether the
+-- ledger recorded that save or not.
+theorem aStampedDeletionDeletesTheCopy (now s : Nat) (m : Tombstone) :
+    tombstoneDeletesSecondsCopy (stampCleared (deletionStamp now m.presentSince (some s)) m)
+      (some s) = true := by
+  obtain ⟨hp, d, hd, hle, hlt⟩ := stampCleared_fields (deletionStamp now m.presentSince (some s)) m
+  generalize hT : stampCleared (deletionStamp now m.presentSince (some s)) m = T at hp hd
+  rcases T with ⟨tp, td⟩
+  simp only at hp hd
+  subst hd
+  rcases m with ⟨mp, md⟩
+  simp only at hp hle hlt
+  subst hp
+  cases tp with
+  | none =>
+    have : (s + 1) * 1000 ≤ deletionStamp now none (some s) := by
+      simp only [deletionStamp]; exact Nat.le_max_right _ _
+    exact aDeletionAfterTheSaveAndItsSecondDeletes none d s (by omega) (by simp)
+  | some p =>
+    have hpd := hlt p rfl
+    by_cases hx : s * 1000 ≤ p
+    · exact anExactSaveIsComparedExactly s p d hx (by omega)
+    · have : (s + 1) * 1000 ≤ deletionStamp now (some p) (some s) := by
+        simp [deletionStamp, hx]; omega
+      exact aDeletionAfterTheSaveAndItsSecondDeletes (some p) d s (by omega)
+        (fun x hx' => by cases hx'; omega)
+
+-- After a save the ledger recorded exactly, a deletion is dated by the clock
+-- and that save, not pushed to the end of the copy's second: an edit made
+-- after it on a device still holding the copy survives it.
+theorem anEditElsewhereAfterADeletionSurvives (now now' p s : Nat) (hp : s * 1000 ≤ p)
+    (h : max now (p + 1) < now') :
+    tombstoneDeletesSecondsCopy
+      (mergeTombstone ⟨some p, some (deletionStamp now (some p) (some s))⟩
+        ⟨some (saveStamp now' (some s) none), none⟩)
+      (some (saveStamp now' (some s) none / 1000)) = false := by
+  have hD : deletionStamp now (some p) (some s) = max now (p + 1) := by simp [deletionStamp, hp]
+  have hS : now' ≤ saveStamp now' (some s) none := by simp [saveStamp, later]; omega
+  have hS' := Nat.div_mul_le_self (saveStamp now' (some s) none) 1000
+  rw [hD]
+  generalize saveStamp now' (some s) none = S at hS hS'
+  show tombstoneDeletesSecondsCopy ⟨some (max p S), some (max now (p + 1))⟩ (some (S / 1000)) = false
+  have hlt : max now (p + 1) < max p S := by omega
+  have hsec : S / 1000 * 1000 ≤ max p S := Nat.le_trans hS' (Nat.le_max_right p S)
+  have hdel : ∀ x, some (max now (p + 1)) = some x → x < max p S := by
+    intro x hx; cases hx; exact hlt
+  exact aRecordedSaveOutlivesAnEarlierDeletion (max p S) (S / 1000) (some (max now (p + 1))) hsec hdel
+
+-- Without an exact record, a deletion takes the first millisecond after the
+-- copy's second, and a save following that copy the one after it: so an edit
+-- made after the deletion on a device still holding the copy survives it,
+-- rather than tying with it, and a tie deletes.
+theorem anEditElsewhereAfterAFallbackDeletionSurvives (now now' s : Nat) (h : now < now') :
+    tombstoneDeletesSecondsCopy
+      (mergeTombstone ⟨none, some (deletionStamp now none (some s))⟩
+        ⟨some (saveStamp now' (some s) none), none⟩)
+      (some (saveStamp now' (some s) none / 1000)) = false := by
+  have hD : deletionStamp now none (some s) = max now ((s + 1) * 1000) := by simp [deletionStamp]
+  have hS : max now' ((s + 1) * 1000 + 1) = saveStamp now' (some s) none := by simp [saveStamp, later]
+  rw [hD, ← hS]
+  have hS' := Nat.div_mul_le_self (max now' ((s + 1) * 1000 + 1)) 1000
+  generalize hSdef : max now' ((s + 1) * 1000 + 1) = S at hS'
+  show tombstoneDeletesSecondsCopy ⟨some S, some (max now ((s + 1) * 1000))⟩ (some (S / 1000)) = false
+  have hlt : max now ((s + 1) * 1000) < S := by omega
+  exact aRecordedSaveOutlivesAnEarlierDeletion S (S / 1000) (some (max now ((s + 1) * 1000)))
+    hS' (fun x hx => by cases hx; exact hlt)
+
+-- A deletion stamped as before (`stampCleared` at the clock, by an older
+-- app) still deletes a save stamped by the rule.
+theorem aDeletionAsBeforeStillDeletesAStampedSave (now now' : Nat) (stored : Option Nat) (m : Tombstone) :
+    tombstoneDeletesSecondsCopy
+      (stampCleared now' (stampSet (saveStamp now stored m.deletedAt) m))
+      (some (saveStamp now stored m.deletedAt / 1000)) = true := by
+  have hS := Nat.div_mul_le_self (saveStamp now stored m.deletedAt) 1000
+  obtain ⟨_, p, hp, hle, _⟩ := stampSet_fields (saveStamp now stored m.deletedAt) m
+  obtain ⟨hp', d, hd, _, hlt⟩ := stampCleared_fields now' (stampSet (saveStamp now stored m.deletedAt) m)
+  generalize hT : stampCleared now' (stampSet (saveStamp now stored m.deletedAt) m) = T at hp' hd
+  rcases T with ⟨tp, td⟩
+  simp only at hp' hd
+  rw [hp] at hp'
+  subst hp' hd
+  exact anExactSaveIsComparedExactly _ p d (by omega) (Nat.le_of_lt (hlt p hp))
+
+theorem successiveSavesNeverTie (first second : Nat) (stored d₁ d₂ : Option Nat) (same : Bool) :
+    decide (saveStamp first stored d₁ / 1000 : Nat)
+      (saveStamp second (some (saveStamp first stored d₁ / 1000)) d₂ / 1000 : Nat) same = .incoming := by
+  apply newerIncomingWins
+  have := aSaveIsDatedAfterTheStoredCopy second (saveStamp first stored d₁ / 1000) d₂
+  omega
+
 -- Whatever order two devices exchange their marks in, they agree.
 theorem exchangedPlanMarksAgree (a b : Tombstone) :
     planMarkIsSet (mergeTombstone a b) = planMarkIsSet (mergeTombstone b a) := by
@@ -5751,6 +5928,18 @@ def fieldName (fresh : Nat) : Option PrefField → String
           let m := mergeTombstone ⟨ap, ad⟩ ⟨bp, bd⟩
           IO.println <| conformanceLine "tombstoneMerge"
             [optNat ap, optNat ad, optNat bp, optNat bd, optNat m.presentSince, optNat m.deletedAt]
+  -- A save's and a deletion's stamp: now in milliseconds, the stored copy's
+  -- second, and the ledger's deletion or presence in milliseconds.
+  let nows := [0, 1500, 5000]
+  let storedSeconds := [none, some 0, some 1, some 2, some 5]
+  let ledgerTimes := [none, some 0, some 999, some 1000, some 2500, some 6000]
+  for now in nows do
+    for st in storedSeconds do
+      for t in ledgerTimes do
+        IO.println <| conformanceLine "saveStamp"
+          [toString now, optNat st, optNat t, toString (saveStamp now st t)]
+        IO.println <| conformanceLine "deletionStamp"
+          [toString now, optNat t, optNat st, toString (deletionStamp now t st)]
 
 #eval show IO Unit from do
   for d in [none, some (1, 10), some (2, 20)] do

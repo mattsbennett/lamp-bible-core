@@ -1,7 +1,7 @@
 # A writing's save stamp: one rule for saves and deletions, in core
 
-Status: planned 2026-12-10, not started. Items 1 and 2 are core and need the
-owner's go to push. Item 3 is the phone's half and lands after them.
+Status: item 1 done (record 0162). Item 2 next; item 3 is the phone's half and
+lands after items 1 and 2 are on origin.
 
 ## Why
 
@@ -46,14 +46,21 @@ transaction:
 
 - `floor` = the later of the stored row's `last_modified` and the second of the
   ledger's `deletedAt`, where either is known.
-- `S = max(nowMs, (floor + 1) × 1000)`; with no floor, `S = nowMs`.
+- `S = max(nowMs, (floor + 1) × 1000 + 1)`; with no floor, `S = nowMs`. The
+  extra millisecond leaves the boundary itself to a deletion without an exact
+  record, so an edit after such a deletion elsewhere outranks it rather than
+  tying (found in item 1's review).
 - The row is stored with `last_modified = S / 1000`, rounded down.
 - The ledger gets `presentSince = max(presentSince, S)`.
 
 **A deletion made here**, inside its transaction:
 
-- `D = max(nowMs, presentSince + 1, (storedSecond + 1) × 1000)`, where
-  `storedSecond` is the deleted row's `last_modified`.
+- `D = max(nowMs, presentSince + 1)`, and also at least
+  `(storedSecond + 1) × 1000` unless `presentSince ≥ storedSecond × 1000` (the
+  ledger recorded that save exactly). `storedSecond` is the deleted row's
+  `last_modified`. Pushing D to the end of the second even after an exact
+  presence tied it with an edit made after it on another device holding the
+  copy, and a tie deletes (found in item 1's review).
 - The ledger gets `deletedAt = max(deletedAt, D)`.
 
 **A copy carried in by sync** (`preserveLastModified`) keeps its own second and
@@ -198,6 +205,24 @@ both clock skew and same-second saves. Each must fail when its fix is broken:
 change before pushing, since its tests may pin `lastModified` to the clock.
 
 **Record:** a new record, 0162 if that number is still free when pushing.
+
+**Left as they are, from review:**
+
+- A burst of saves runs a device's stamp a second or two ahead, so an
+  independent edit on another device in those seconds loses at the merge
+  (record 0162, Consequences).
+- The Mac's deck sweep (`removeDecksOfDeletedWritings`) dates a deck's
+  tombstone by its writing's ledger deletion. A deletion of a copy dated
+  ahead is stamped after that copy's second, so the Mac now bounds the
+  tombstone by the sweep's own clock (a Mac commit landing with item 1); a
+  deck saved afterwards, even restored with its writing, stays. A deck edited
+  on another Mac between the deletion and the sweep, within the skew of the
+  device that dated the copy, can still go: the sweep has always compared
+  clocks across Macs.
+- The stamp tests read the clock as the library does, with a ten-minute
+  margin for the copy dated ahead, rather than through a clock seam. A run
+  suspended past that margin would fail; none of the stamp's rules depend on
+  it.
 
 ### 2. Core: the held-save step over a `Database`
 

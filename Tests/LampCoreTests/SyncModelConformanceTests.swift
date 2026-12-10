@@ -110,6 +110,7 @@ struct SyncModelConformanceTests {
         "preferenceStamp", "bundleRead", "earlierLibrary", "mayClaim", "archiveKeeper", "entryFate",
         "macMigrationStep", "writeOutcome", "passTrace",
         "formatFourPath", "formatFourEntry", "formatFourMoveStep", "formatFourCopy", "fetchedForMerge",
+        "saveStamp", "deletionStamp",
         "planMark", "planStamp", "planApply", "planVersionMerge", "planContribution",
         "readingPosition", "readingStamp", "readingVersionMerge", "readingContribution",
         "reviewMerge", "reviewFollow", "documentMerge", "documentDeletion", "mergedRecord", "asksRevision",
@@ -273,6 +274,16 @@ struct SyncModelConformanceTests {
                 .merged(with: .init(presentSince: Int64(f[2]), deletedAt: Int64(f[3])))
             return merged.presentSince.map { "\($0)" } ?? "-" == f[4]
                 && merged.deletedAt.map { "\($0)" } ?? "-" == f[5]
+        }
+        try conform("saveStamp") { f in
+            LampPersonalSaveStamp.save(
+                now: Int64(f[0])!, storedSecond: Int(f[1]), deletedAt: Int64(f[2])
+            ) == Int64(f[3])!
+        }
+        try conform("deletionStamp") { f in
+            LampPersonalSaveStamp.deletion(
+                now: Int64(f[0])!, presentSince: Int64(f[1]), storedSecond: Int(f[2])
+            ) == Int64(f[3])!
         }
     }
 
