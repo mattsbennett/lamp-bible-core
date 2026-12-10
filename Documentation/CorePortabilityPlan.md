@@ -100,6 +100,19 @@ against the same interface. The POSIX calls around them (`open`, `fstat`,
   volume and run on Linux, and one test states what each platform trusts
   unvouched. The probe's 1-second time budget wasn't found: no test has
   one now, and each timed test passed on Linux.
+- **11. Each app's pass keeps two promises about an editable collection**,
+  checked by `LampSyncEditableInstallChecks` against the app's whole pass:
+  another device's unchanged copy, in other bytes, is taken without
+  sending anything back, and a change made here during the pass, or one
+  whose publication is pending, goes up within two passes. Both apps run
+  them: the Mac for notes, highlights and writings, the iPhone for notes
+  (all three checks) and highlights. The Mac failed the second: it
+  recorded its own export after an install whatever happened, so an edit
+  made while the pass downloaded was recorded as sent. Its install now
+  answers that export only while the collection is as the gather left it,
+  told for notes and writings by the library's revision for their kind,
+  read around the import in one turn of the library, and for a highlight
+  set by everything its module carries.
 
 ## Order
 
@@ -109,16 +122,8 @@ before the change and passes after it.
 
 | # | Item | Size | Test that fails without it | Apple change |
 |---|---|---|---|---|
-| 11 | Two behavioural checks core ships, run against the Mac's and iPhone's real pass libraries: an unchanged editable install uploads nothing on the next pass, and an edit made during a pass, or a pending publication, still reaches the other device | M | each, with the other half of the contract broken | none |
 | 12 | When an Android or Windows app is real: GRDB 7 in core and both apps, then a SQLite core builds, linked without forking GRDB if the build setup holds (see SQLite and GRDB), proven on Linux | L | The check passes with the system SQLite removed from the image | the GRDB major version; a dependency URL only if a fork is needed |
 | 13 | Windows file layer, then Android specifics | L each | separate plans | none |
-
-Facts the items rest on:
-- **The pass-library check** (item 11) must not fail a correct iPhone: both
-  apps record the digest of their own re-export after an install (Mac
-  `LampSyncMacPassLibrary.swift:115-160`, iPhone
-  `LibrarySyncPass.swift:1271-1315`, core
-  `LampSyncBundlePass.swift:559-567`).
 
 ## SQLite and GRDB
 

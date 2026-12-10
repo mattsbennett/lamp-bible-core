@@ -452,6 +452,14 @@
       ],
       "boundary": "File coordination, NSFileVersion and iCloud's download of an evicted file are the OS's; a timed-out download is an error, never absence. The decision inside the coordinated block is held by tables. iCloud offers no server-side condition, so a later upload from another device can still land after the check. Conflict versions are read and resolved in one coordinated block; which to resolve is the settings store's (`settingsWrite`), and only versions named by their bytes are resolved. A read's copy keeps the file's modification date, for callers to date its bytes by since a listing carries none; a test holds that, not a table."
     },
+    "Sources/LampModuleKit/LampSyncEditableInstallChecks.swift": {
+      "rules": [
+        "recordingTheDownloadedBytesNeverSettles",
+        "anEditDuringAPassSurvives",
+        "pendingPublicationAfterMerge"
+      ],
+      "boundary": "Checks the apps run against their own whole passes, with no decision of its own: another device publishes an editable collection in other bytes, and the check runs the client's pass and judges it by the file's revision on the server, not by what was uploaded. An unchanged copy taken in must leave the revision alone for two passes, which a client recording the downloaded bytes fails (`recordingTheDownloadedBytesNeverSettles`); a change made here during the download, or one waiting to go up, must move it within two passes and then leave it, which a client recording its own export regardless fails (`anEditDuringAPassSurvives`, `pendingPublicationAfterMerge`). Each check also requires the client's pass to report taking the file in, on the first pass after the publication or, where a change was made here, on either of the first two, since a client whose gathered file moved leaves the install to a merge on the next; so a skipped or failed install fails it rather than passing unexercised. The window an edit lands in is wherever the client's hook puts it, and whether the upload carries the edit is the client's test to show."
+    },
     "Sources/LampModuleKit/LampSyncEngine.swift": {
       "rules": [
         "runTrace",
@@ -996,9 +1004,11 @@
         "pendingModuleConflictBlocksExport",
         "failedModuleWriteRetainsPublication",
         "pendingPublicationAfterMerge",
-        "anUnreportedSaveLosesToADeletion"
+        "anUnreportedSaveLosesToADeletion",
+        "anEditDuringAPassSurvives",
+        "recordingTheDownloadedBytesNeverSettles"
       ],
-      "boundary": "Design B's pass on the phone: it gathers what the phone holds and carries out LampSyncFilePlan's actions and the pass's one LampSyncSettingsStore.update. The decisions are core's. Every held editable module (notes, writing, highlights), including one held back for an unsettled conflict, reports its save time; installed modules and media have none, by design."
+      "boundary": "Design B's pass on the phone: it gathers what the phone holds and carries out LampSyncFilePlan's actions and the pass's one LampSyncSettingsStore.update. The decisions are core's. Every held editable module (notes, writing, highlights), including one held back for an unsettled conflict, reports its save time; installed modules and media have none, by design. An editable module's install answers its own export unless the module changed since the gather, its publication is pending, or its change count moved around the export; then the bytes that arrived, so the change goes up next pass. Held by core's `LampSyncEditableInstallChecks`, run against the phone's whole pass."
     },
     "../lamp-bible-ios/Lamp Bible/Data/Sync/SyncCoordinator.swift": {
       "rules": [
@@ -1104,9 +1114,11 @@
       "boundary": "When the Mac starts a pass, not what a pass does: the modification times of everything it publishes that no ledger records — modules installed and removed, a commentary's pictures, decks, workspaces and skills — so work done here is published without anyone pressing Sync. It decides nothing. A source left out of it is not lost but late: it waits for the next pass, and what that pass then does to it is `filePlanAction`'s. The kinds are held to core's own by `everyKindOfSyncedFileIsReadFromSomewhere` in the Mac's tests."
     },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncMacPassLibrary.swift": {
-      "boundary": "The Mac's install, merge and removal of single files for its pass, through the same library calls the archive pass made. Merges import by value, and what goes back up is the re-export from the merged library. Record decisions are core's (`decide`, `importOutcome`); the file-level ones are the plan's (`filePlanAction`).",
+      "boundary": "The Mac's install, merge and removal of single files for its pass, through the same library calls the archive pass made. Merges import by value, and what goes back up is the re-export from the merged library. Record decisions are core's (`decide`, `importOutcome`); the file-level ones are the plan's (`filePlanAction`). An editable collection's install answers its own export as agreed only while the collection is as the gather left it, told for notes and writings by the library's revision for their kind, and the user database it counts in, read before the export, around the import in one turn of the library, and after the export; and for a highlight set by everything its module carries but the module ID it is published as, keyed by the set's ID: its fields, its themes and its document, or none for a set with no highlights; otherwise the bytes that arrived, so a change made during the pass goes up next pass (`anEditDuringAPassSurvives`). Held by core's `LampSyncEditableInstallChecks`, run against the Mac's whole pass. Left open: a save by another process (`lamp-mcp`) while the import runs, from the revision's read before the file is unpacked and checked to the last write of its rows, reads as part of the import, so that change waits for the collection's next edit. The window is the import's own length, not the download's, and the library's own writes in this process are kept out of it; closing it would need the import to take its reads inside its writes.",
       "rules": [
-        "aPartialTreeImportIsCompletedByTheNextPass"
+        "aPartialTreeImportIsCompletedByTheNextPass",
+        "anEditDuringAPassSurvives",
+        "recordingTheDownloadedBytesNeverSettles"
       ]
     },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncMoveOffer.swift": {

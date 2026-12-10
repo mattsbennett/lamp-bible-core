@@ -4900,6 +4900,80 @@ public actor LampLibrary {
         )
     }
 
+    // MARK: Taking in a synced collection
+
+    /// How many changes the reader's notes or writings have had, and in
+    /// which user database: one put in place of another, by a restore, can
+    /// count the same and hold other rows.
+    public struct PersonalRevision: Equatable, Sendable {
+        let database: Int
+        let changes: Int64
+    }
+
+    /// The revision of the reader's notes or writings, counted by any
+    /// process, `lamp-mcp` included. Moves on every change, so two reads
+    /// that agree mean nothing of that kind changed between them.
+    public func personalRevision(of kind: LampPersonalItemKind) throws -> PersonalRevision {
+        // Counted first: opening the database is what notices it replaced.
+        let changes = try personalTableRevision(kind)
+        return PersonalRevision(database: personalArchiveGeneration, changes: changes)
+    }
+
+    /// Takes in a synced notes file, with the notes' revision read before and
+    /// after the import in the same turn of this actor, so no other change
+    /// made in this process falls between them. A sync pass compares
+    /// `before` with the revision it read when it gathered the notes, to
+    /// learn whether the reader changed them since.
+    public func importNotesForSync(from url: URL) throws -> (before: PersonalRevision, after: PersonalRevision) {
+        let before = try personalRevision(of: .note)
+        _ = try importPersonalStudyData(from: url, forSync: true)
+        return (before, try personalRevision(of: .note))
+    }
+
+    /// `importNotesForSync(from:)` for a synced writing file.
+    public func importWritingsForSync(from url: URL) throws -> (before: PersonalRevision, after: PersonalRevision) {
+        let before = try personalRevision(of: .devotional)
+        _ = try importPersonalDevotional(from: url, forSync: true)
+        return (before, try personalRevision(of: .devotional))
+    }
+
+    /// A highlight set as a sync pass compares it before and after taking
+    /// in its file: the set, its themes, and the document its module is
+    /// compiled from, nil where the set has no highlights or the document
+    /// can't be read.
+    public struct SyncedHighlightSet: Sendable {
+        public let set: LampHighlightSet
+        public let themes: [LampHighlightTheme]
+        public let document: LampPortableStudyDocument?
+    }
+
+    /// Takes in one highlight set's synced file, with the set as it would
+    /// be published read before and after the import in the same turn of
+    /// this actor. Highlights keep no revision, so a sync pass compares
+    /// `before` with what it published from. Nil where the set isn't here.
+    /// The import's own failure throws.
+    public func importHighlightSetForSync(
+        from url: URL, setID: String, moduleID: String
+    ) throws -> (before: SyncedHighlightSet?, after: SyncedHighlightSet?) {
+        let before = syncedHighlightSet(setID: setID, moduleID: moduleID)
+        _ = try importPersonalStudyData(from: url, forSync: true)
+        return (before, syncedHighlightSet(setID: setID, moduleID: moduleID))
+    }
+
+    /// The set under its name as it stands, since a rename is a change and
+    /// an import can bring one.
+    private func syncedHighlightSet(setID: String, moduleID: String) -> SyncedHighlightSet? {
+        // By its bytes: two IDs Swift finds equal can be two sets.
+        guard let set = try? highlightSets().first(where: { $0.id.utf8.elementsEqual(setID.utf8) }) else { return nil }
+        return SyncedHighlightSet(
+            set: set,
+            themes: (try? highlightThemes(setID: set.id)) ?? [],
+            document: try? personalHighlightsDocument(
+                translationID: set.translationID, moduleID: moduleID, name: set.name, setID: set.id
+            )
+        )
+    }
+
     /// Imports notes or highlights from a file; `forSync` as for
     /// `importPersonalDevotional(from:forSync:)`.
     public func importPersonalStudyData(

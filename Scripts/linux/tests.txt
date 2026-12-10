@@ -1,7 +1,7 @@
 # The tests core runs on Linux, by name, as check.sh --record last wrote
 # them. check.sh fails where one is no longer listed, or where fewer
 # than the floor ran.
-# floor 3100
+# floor 3109
 LampCoreTests.AgentRemoteModelConformanceTests/admit()
 LampCoreTests.AgentRemoteModelConformanceTests/approvalAnswer()
 LampCoreTests.AgentRemoteModelConformanceTests/channelOpens()
@@ -377,6 +377,10 @@ LampCoreTests.LampLibrarySearchPerformanceTests/myWritingIsSearchedThroughAnInde
 LampCoreTests.LampLibrarySearchPerformanceTests/scriptureOnASharedPageComesFromOneTranslation()
 LampCoreTests.LampLibrarySearchPerformanceTests/searchByKindSharesThePageAndSaysWhichKindsHadMore()
 LampCoreTests.LampLibrarySearchPerformanceTests/tiedCommentariesTakeTurnsInTheMerge()
+LampCoreTests.LampLibrarySyncImportTests/aHighlightSetsDocumentIsReadEitherSideOfTheImport()
+LampCoreTests.LampLibrarySyncImportTests/aReplacedUserDatabaseIsAnotherRevision()
+LampCoreTests.LampLibrarySyncImportTests/theNotesRevisionIsReadEitherSideOfTheImport()
+LampCoreTests.LampLibrarySyncImportTests/theWritingsRevisionIsReadEitherSideOfTheImport()
 LampCoreTests.LampLibraryTests/aHeldSavesCheckNeverReadsTheWritingsBody()
 LampCoreTests.LampLibraryTests/aSearchAcrossNamedTranslationsHearsFromEach()
 LampCoreTests.LampLibraryTests/acommentaryWithTheRicherFormatsAdditionsStillReads()
@@ -2637,6 +2641,11 @@ LampModuleKitTests.LampSyncDirectoryStoreTests/linksAndEscapesAreRefused()
 LampModuleKitTests.LampSyncDirectoryStoreTests/nothingAtTheBundlePathIsNewOnlyInAnEmptyLibrary()
 LampModuleKitTests.LampSyncDirectoryStoreTests/theRetiredNotesAliasIsNeverListed()
 LampModuleKitTests.LampSyncDirectoryStoreTests/writesHoldTheirConditions()
+LampModuleKitTests.LampSyncEditableInstallChecksTests/aPendingPublicationIsSent(_:)
+LampModuleKitTests.LampSyncEditableInstallChecksTests/aSecondPublicationIsOtherBytesAgain()
+LampModuleKitTests.LampSyncEditableInstallChecksTests/anEditDuringAPassIsSent(_:)
+LampModuleKitTests.LampSyncEditableInstallChecksTests/anUnchangedInstallSendsNothing(_:)
+LampModuleKitTests.LampSyncEditableInstallChecksTests/anotherDevicesSpellingIsTheSameContentInOtherBytes()
 LampModuleKitTests.LampSyncEngineTests/cancellationAfterPublishNeverCompletes()
 LampModuleKitTests.LampSyncEngineTests/cancellationAfterPullNeverPublishes()
 LampModuleKitTests.LampSyncEngineTests/failedPublishNeverCompletes()
