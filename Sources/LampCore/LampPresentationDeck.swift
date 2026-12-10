@@ -586,8 +586,20 @@ public struct LampPresentationDeckStore: Sendable {
 
     public let rootURL: URL
 
+    /// The device whose file identities a listing may answer from the cache,
+    /// asked of the decks folder: `LampSyncIdentityTrust`'s answer, which
+    /// names only filesystems whose identities were measured, and none off
+    /// Apple. A test vouches for its own volume, so the cache is tested on a
+    /// platform that trusts none.
+    let trustedDevice: @Sendable (URL) -> Int64?
+
     public init(rootURL: URL) {
+        self.init(rootURL: rootURL) { LampSyncIdentityTrust.trustedDevice(ofVolumeAt: $0) }
+    }
+
+    init(rootURL: URL, trustedDevice: @escaping @Sendable (URL) -> Int64?) {
         self.rootURL = rootURL
+        self.trustedDevice = trustedDevice
     }
 
     public var decksDirectoryURL: URL {
@@ -681,7 +693,7 @@ public struct LampPresentationDeckStore: Sendable {
         )
         // Asked once for the whole listing: one open and two stats of the
         // directory, against four hundred stats of the files in it.
-        let trusted = LampSyncIdentityTrust.trustedDevice(ofVolumeAt: decksDirectoryURL)
+        let trusted = trustedDevice(decksDirectoryURL)
         return urls
             .compactMap { url -> LampPresentationDeck? in
                 guard let revision = try? LampDatabaseFileRevision(url: url) else { return nil }
@@ -698,7 +710,7 @@ public struct LampPresentationDeckStore: Sendable {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         let cache = LampPresentationDeckCache.shared
         if let revision = try? LampDatabaseFileRevision(url: url) {
-            let trusted = LampSyncIdentityTrust.trustedDevice(ofVolumeAt: decksDirectoryURL)
+            let trusted = trustedDevice(decksDirectoryURL)
             if let held = cache.deck(at: url, revision: revision, on: trusted) { return held }
             let decoded = try decode(Data(contentsOf: url))
             cache.remember(decoded, at: url, revision: revision, on: trusted, counting: true)

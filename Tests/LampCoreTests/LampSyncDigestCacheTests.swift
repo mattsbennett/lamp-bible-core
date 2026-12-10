@@ -250,12 +250,10 @@ struct LampSyncDigestCacheTests {
                 "\(share) does not keep an identity this code can trust"
             )
         }
-        // Nothing to ask is nothing to trust.
+        // Nothing to ask is nothing to trust. What the platform names for
+        // the tests' own volume is `LampPlatformFileTests`'
+        // `noFilesystemIsTrustedOffApple`.
         #expect(LampSyncIdentityTrust.trustsIdentity(filesystemNamed: nil) == false)
-        // And this machine's own temporary directory is one of the two.
-        #expect(LampSyncIdentityTrust.filesystemName(
-            ofVolumeAt: FileManager.default.temporaryDirectory
-        ) == "apfs")
     }
 
     @Test func aFileThatIsGoneIsUnreadableRatherThanRemembered() throws {

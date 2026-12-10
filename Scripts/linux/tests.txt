@@ -1,7 +1,7 @@
 # The tests core runs on Linux, by name, as check.sh --record last wrote
 # them. check.sh fails where one is no longer listed, or where fewer
 # than the floor ran.
-# floor 3099
+# floor 3100
 LampCoreTests.AgentRemoteModelConformanceTests/admit()
 LampCoreTests.AgentRemoteModelConformanceTests/approvalAnswer()
 LampCoreTests.AgentRemoteModelConformanceTests/channelOpens()
@@ -813,6 +813,7 @@ LampCoreTests.LampPresentationDeckAdviceTests/readsAHeadingProseAndCitationIntoE
 LampCoreTests.LampPresentationDeckAdviceTests/reportsAnImageThatWasNeverDelivered()
 LampCoreTests.LampPresentationDeckListingCacheTests/aFileThatWillNotDecodeIsNotRemembered()
 LampCoreTests.LampPresentationDeckListingCacheTests/aSavedDeckIsReadBackOnceAndThenNotAgain()
+LampCoreTests.LampPresentationDeckListingCacheTests/aStoreAsTheAppsMakeOneAsksThePlatformsTrust()
 LampCoreTests.LampPresentationDeckListingCacheTests/listsAgainWithoutReadingTheFiles()
 LampCoreTests.LampPresentationDeckListingCacheTests/noticesAReplacementAndARemoval()
 LampCoreTests.LampPresentationDeckListingCacheTests/noticesARewriteInPlaceWithTheDatePutBack()

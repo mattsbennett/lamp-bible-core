@@ -73,8 +73,8 @@ against the same interface. The POSIX calls around them (`open`, `fstat`,
   map, has no essential property the reader doesn't know, and isn't turned
   before its crop. A GIF gets one only when its first frame is its canvas.
   The header's doc lists what else gives none.
-- **8. Every test file builds and runs on Linux**: 3,114 tests, of which
-  only item 10's four fail. `check.sh` keeps a ratchet (see Linux as a
+- **8. Every test file builds and runs on Linux**, and passes there since
+  item 10. `check.sh` keeps a ratchet (see Linux as a
   standing check). What Linux does differently is stated in the test that
   meets it, or guarded there with why:
   - `XMLParser.parse()` answers true after reporting an error, where
@@ -94,6 +94,12 @@ against the same interface. The POSIX calls around them (`open`, `fstat`,
 - **9. Published SQLite files say 3054000** (record 0156). This Mac's SQLite
   already writes that, so the stamp is a no-op here. The Linux digest pins
   are its proof at each site.
+- **10. Each platform's trust is stated in its tests.** The deck store
+  asks the trust as a parameter, which the apps' store takes from
+  `LampSyncIdentityTrust`, so the deck cache's tests vouch for their own
+  volume and run on Linux, and one test states what each platform trusts
+  unvouched. The probe's 1-second time budget wasn't found: no test has
+  one now, and each timed test passed on Linux.
 
 ## Order
 
@@ -103,15 +109,11 @@ before the change and passes after it.
 
 | # | Item | Size | Test that fails without it | Apple change |
 |---|---|---|---|---|
-| 10 | Last reds: each platform's trust answer stated in its tests; the deck cache takes the trust as a parameter; the 1-second time budget a Debug build misses | S | each named test | none |
 | 11 | Two behavioural checks core ships, run against the Mac's and iPhone's real pass libraries: an unchanged editable install uploads nothing on the next pass, and an edit made during a pass, or a pending publication, still reaches the other device | M | each, with the other half of the contract broken | none |
 | 12 | When an Android or Windows app is real: GRDB 7 in core and both apps, then a SQLite core builds, linked without forking GRDB if the build setup holds (see SQLite and GRDB), proven on Linux | L | The check passes with the system SQLite removed from the image | the GRDB major version; a dependency URL only if a fork is needed |
 | 13 | Windows file layer, then Android specifics | L each | separate plans | none |
 
 Facts the items rest on:
-- **The probe's Linux failures** (item 10): no filesystem is trusted off
-  Apple (record 0159), so three deck listing cache tests and one trust test
-  reread every file.
 - **The pass-library check** (item 11) must not fail a correct iPhone: both
   apps record the digest of their own re-export after an install (Mac
   `LampSyncMacPassLibrary.swift:115-160`, iPhone
@@ -171,8 +173,8 @@ Facts the items rest on:
   doesn't know) fails the check by name rather than being guessed. `--record` rewrites `tests.txt` from a run the
   ratchet held for, so the floor only rises; `--reset` from any run, for
   a test removed on purpose.
-- Still to do: a timer on northtail against new `origin/main` commits
-  once item 10 lands. Not a gate for Apple commits;
+- Still to do: a timer on northtail against new `origin/main` commits.
+  Not a gate for Apple commits;
   gate only changes to `Package.swift` or the seam files until a non-Apple
   client ships.
 - northtail can't check Windows, which needs a Windows runner.

@@ -1,4 +1,5 @@
 import Foundation
+import LampModuleKit
 import Testing
 @testable import LampCore
 
@@ -9,12 +10,21 @@ import Testing
 /// it cannot stay the same across a change — so these are mostly attempts to
 /// change a deck without the cache noticing: rewritten in place, rewritten
 /// with its date put back, replaced wholesale, removed and put back.
+///
+/// The stores here vouch for the tests' own volume, as `LampSyncIdentityTrust`
+/// does for APFS, so the cache is tested on a platform that trusts no
+/// filesystem. A store made as the apps make one is
+/// `aStoreAsTheAppsMakeOneAsksThePlatformsTrust`.
 struct LampPresentationDeckListingCacheTests {
     private func store() throws -> (store: LampPresentationDeckStore, root: URL) {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("lamp-deck-cache-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        return (LampPresentationDeckStore(rootURL: root), root)
+        return (vouched(root), root)
+    }
+
+    private func vouched(_ root: URL) -> LampPresentationDeckStore {
+        LampPresentationDeckStore(rootURL: root) { try? LampDatabaseFileRevision.identity(of: $0).device }
     }
 
     private func deck(_ id: String, title: String) -> LampPresentationDeck {
@@ -177,7 +187,48 @@ struct LampPresentationDeckListingCacheTests {
         LampPresentationDeckCache.shared.forget(at: url)
         _ = try store.decks()
 
-        #expect(try LampPresentationDeckStore(rootURL: root).decks().map(\.title) == ["Shared"])
+        #expect(try vouched(root).decks().map(\.title) == ["Shared"])
         #expect(reads(store, "deck-1") == 1)
+    }
+
+    /// A store made as the apps make one asks `LampSyncIdentityTrust` about
+    /// the volume: where it trusts it, a deck is read once, and where not,
+    /// as everywhere off Apple, every listing reads every deck. What each
+    /// platform answers for the tests' volume is `LampPlatformFileTests`'
+    /// `noFilesystemIsTrustedOffApple`.
+    @Test func aStoreAsTheAppsMakeOneAsksThePlatformsTrust() throws {
+        let (vouchedStore, root) = try store()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LampPresentationDeckStore(rootURL: root)
+        let url = try store.save(deck("deck-1", title: "Asked"))
+        LampPresentationDeckCache.shared.forget(at: url)
+        let trusted = LampSyncIdentityTrust.trustedDevice(ofVolumeAt: store.decksDirectoryURL) != nil
+
+        #expect(try store.decks().map(\.title) == ["Asked"])
+        #expect(try store.decks().map(\.title) == ["Asked"])
+        #expect(reads(store, "deck-1") == (trusted ? 1 : 2))
+        // The same file under a store that vouches is answered from then on.
+        #expect(try vouchedStore.decks().map(\.title) == ["Asked"])
+        #expect(try vouchedStore.decks().map(\.title) == ["Asked"])
+        #expect(reads(store, "deck-1") == (trusted ? 1 : 3))
+        // And with the deck held, a store that trusts nothing still reads it,
+        // listed and asked for by name.
+        let untrusted = LampPresentationDeckStore(rootURL: root) { _ in nil }
+        let before = reads(store, "deck-1")
+        #expect(try untrusted.decks().map(\.title) == ["Asked"])
+        #expect(try untrusted.deck(id: "deck-1")?.title == "Asked")
+        #expect(reads(store, "deck-1") == before + 2)
+        // Asked for by name, from cold: a store that vouches reads it once,
+        // and one made as the apps make one as the platform trusts. With
+        // the lines above, each read path under each source of trust.
+        LampPresentationDeckCache.shared.forget(at: url)
+        let byName = reads(store, "deck-1")
+        #expect(try vouchedStore.deck(id: "deck-1")?.title == "Asked")
+        #expect(try vouchedStore.deck(id: "deck-1")?.title == "Asked")
+        #expect(reads(store, "deck-1") == byName + 1)
+        LampPresentationDeckCache.shared.forget(at: url)
+        #expect(try store.deck(id: "deck-1")?.title == "Asked")
+        #expect(try store.deck(id: "deck-1")?.title == "Asked")
+        #expect(reads(store, "deck-1") == byName + 1 + (trusted ? 1 : 2))
     }
 }
