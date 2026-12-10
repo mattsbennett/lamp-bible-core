@@ -18,6 +18,9 @@ reached the items that wait for a real app.
   re-uploads nor deletes. That is a separate track, and cheaper after step 5,
   when the phone could take a core pass instead of keeping its own
   (owner, 2026-12-10).
+- **The writing save rule and its stamps**, which `WritingSaveStampPlan.md`
+  owns: a new decision, not a move. Item 5 moves code that reads the
+  ledger, whose shape that plan keeps, so either may land first.
 - **The Move** (`LibrarySyncController`'s archive-era migration). A new
   client has no archive-era library.
 - **Renderers and views.** `LampPresentationUI` is SwiftUI, so a native
