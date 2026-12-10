@@ -3370,7 +3370,7 @@ theorem recordingAStagedInstallSendsTheOldCopyBack (cls : FileClass) (e : Manife
 
 /-! ### Which highlight set a module ID names
 
-`LampSyncHighlightModules.setIDsByModule` (macOS): the set a highlight
+`LampSyncHighlightModules.setIDsByModule`: the set a highlight
 module's ID stands for, when a pass acts on a path rather than on a set. The
 recorded mapping outlives the sets in it — a set deleted here keeps its entry,
 and the phone gives a new set on the same translation the same module ID — so
@@ -5985,6 +5985,23 @@ def highlightName : MacHighlightExport → String
   for outcome in [MacHighlightExport.ready, .empty, .failed] do
     IO.println <| conformanceLine "macHighlightAllowsPublish"
       [highlightName outcome, toString (macHighlightAllowsPublish outcome)]
+
+-- Three sets, each published as module 7, 8 or none, and the sets that exist
+-- in several orders, since the first in the library's order answers.
+#eval show IO Unit from do
+  let choices : List (Option Nat) := [none, some 7, some 8]
+  let orders : List (List Nat) := [[], [1], [2, 1], [1, 2, 3], [3, 2, 1], [2, 3]]
+  let shown : Option Nat → String := fun | some n => toString n | none => "-"
+  for a in choices do
+    for b in choices do
+      for c in choices do
+        let moduleOf : Nat → Option Nat := fun s => if s = 1 then a else if s = 2 then b else if s = 3 then c else none
+        let mapping := ",".intercalate ([1, 2, 3].map fun s => toString s ++ ":" ++ shown (moduleOf s))
+        for existing in orders do
+          for m in [7, 8] do
+            IO.println <| conformanceLine "setForModule"
+              [mapping, if existing.isEmpty then "-" else ",".intercalate (existing.map toString),
+               toString m, shown (setForModule moduleOf existing m)]
 
 def captureName : ArchiveCaptureChoice → String
   | .include => "include" | .skip => "skip" | .reject => "reject"

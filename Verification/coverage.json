@@ -177,6 +177,16 @@
         "portableMediaMayCommit"
       ]
     },
+    "Sources/LampCore/LampSyncHighlightModules.swift": {
+      "rules": [
+        "setForModule",
+        "aModuleIDResolvesToASetThatExists"
+      ],
+      "conformance": [
+        "setForModule"
+      ],
+      "boundary": "Which module each highlight set is published under, read back from the server's highlight modules' `highlight_meta.id` rather than minted, so a set never gets a second module; and which set a module ID stands for, through the sets that exist only, the first in the library's order (`setForModule`). For a client whose library keeps its sets apart from their modules, as `LampLibrary` does. The file-level decisions are the plan's."
+    },
     "Sources/LampCore/LampSyncLibraryMigration.swift": {
       "rules": [
         "entryFate",
@@ -1099,13 +1109,6 @@
     },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncErrorText.swift": {
       "boundary": "Sentences for sync errors shown to the person. Core's errors now carry their own descriptions; this decides nothing."
-    },
-    "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncHighlightModules.swift": {
-      "boundary": "Which module each highlight set is published under, read back from the server's highlight modules' `highlight_meta.id` rather than minted, so a set never gets a second module. A Mac library question; the file-level decisions are the plan's.",
-      "rules": [
-        "setForModule",
-        "aModuleIDResolvesToASetThatExists"
-      ]
     },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncLocalFiles.swift": {
       "boundary": "Gathers what the Mac holds as `LampSyncFilePlan.Local`: each installed module placed by core's `LampInstalledModuleFile.syncPath()`, never its storage-key filename, and a digest of the bytes on disk. It decides nothing; the plan does (`filePlanAction`)."

@@ -115,6 +115,7 @@ struct SyncModelConformanceTests {
         "reviewMerge", "reviewFollow", "documentMerge", "documentDeletion", "mergedRecord", "asksRevision",
         "probeWorkHolds", "probeStartsAPass",
         "documentSwept", "documentDeletionStamp", "queuedDeletionStamp", "defersDeletion",
+        "setForModule",
     ]
 
     // MARK: - The model itself
@@ -150,6 +151,22 @@ struct SyncModelConformanceTests {
                 "Tables with no Swift check: \(SyncModel.rules.subtracting(Self.checkedRules).sorted())")
         #expect(Self.checkedRules.subtracting(SyncModel.rules).isEmpty,
                 "Swift checks with no table: \(Self.checkedRules.subtracting(SyncModel.rules).sorted())")
+    }
+
+    // MARK: - Highlight modules
+
+    /// The set a module ID stands for is the first set that exists, in the
+    /// library's order, published under it.
+    @Test func setForModule() throws {
+        try conform("setForModule") { f in
+            let moduleIDsBySet = Dictionary(uniqueKeysWithValues: f[0].split(separator: ",").compactMap { pair in
+                let parts = pair.split(separator: ":").map(String.init)
+                return parts[1] == "-" ? nil : (parts[0], parts[1])
+            })
+            let existing = f[1] == "-" ? [] : f[1].split(separator: ",").map(String.init)
+            let answer = LampSyncHighlightModules.setIDsByModule(moduleIDsBySet, existingSetIDs: existing)[f[2]]
+            return (answer ?? "-") == f[3]
+        }
     }
 
     // MARK: - Record decisions
