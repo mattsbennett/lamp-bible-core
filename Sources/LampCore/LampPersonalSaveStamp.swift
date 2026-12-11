@@ -79,4 +79,15 @@ public enum LampPersonalSaveStamp {
     public static func milliseconds(_ date: Date) -> Int64 {
         Int64((date.timeIntervalSince1970 * 1_000).rounded(.down))
     }
+
+    /// A stamp that travelled as a time, back in milliseconds: rounded to the
+    /// nearest, since it went in as a whole number of them. A malformed time,
+    /// a file's, say, saturates: at the far end at the latest stamp, which is
+    /// as far as one is followed.
+    public static func stamp(of date: Date) -> Int64 {
+        let milliseconds = (date.timeIntervalSince1970 * 1_000).rounded()
+        if milliseconds >= Double(latest) { return latest }
+        if milliseconds <= Double(Int64.min) { return .min }
+        return Int64(milliseconds)
+    }
 }

@@ -150,6 +150,56 @@ struct LampWritingImportTests {
         let replaced = try #require(try await library.personalDevotionals().first)
         #expect(replaced.content == "Third draft.")
         #expect(try #require(replaced.lastModified) > edited)
+        try await expectRecordedAsItself(replaced, in: library)
+    }
+
+    /// A chosen conflict between two copies saved long ago is dated now, not
+    /// a second ahead: ahead, it outranked a deletion made by the clock on
+    /// another device in the second after the choice.
+    @Test func aChosenConflictBetweenOldCopiesIsDatedNow() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("writing")
+        let earlier = Date(timeIntervalSince1970: 1_700_000_000)
+        try write("# Watch\n\nFirst draft.", to: "watch.md", in: folder, modified: earlier)
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        let first = try await library.planWritingImport(LampWritingImport.files(at: folder))
+        try await library.applyWritingImport(first, selecting: Set(first.items.map(\.id)))
+        let local = try #require(try await library.personalDevotionals().first)
+        try await library.savePersonalDevotional(LampDevotional(
+            id: local.id, moduleID: local.moduleID, moduleName: local.moduleName,
+            title: local.title, content: "Edited in Lamp.", created: local.created,
+            lastModified: earlier.addingTimeInterval(120)
+        ), preserveLastModified: true)
+        try write("# Watch\n\nSecond draft.", to: "watch.md", in: folder, modified: earlier.addingTimeInterval(60))
+        let plan = try await library.planWritingImport(LampWritingImport.files(at: folder))
+        #expect(plan.items.map(\.action) == [.conflict])
+
+        let before = Int(Date().timeIntervalSince1970)
+        try await library.applyWritingImport(plan, selecting: Set(plan.items.map(\.id)))
+        let chosen = try #require(try await library.personalDevotionals().first)
+        #expect(chosen.content == "Second draft.")
+        let after = Int(Date().timeIntervalSince1970)
+        let second = Int(try #require(chosen.lastModified).timeIntervalSince1970)
+        #expect(second >= before)
+        // In the second it was made, not the one after: exactly, unless the
+        // clock turned a second meanwhile.
+        #expect(before == after ? second == before : second <= after, "dated now, not ahead of the clock")
+        try await expectRecordedAsItself(chosen, in: library)
+    }
+
+    /// A copy the person chose, saved as an edit made here is: recorded
+    /// present at or after the start of the second it is stored as, so the
+    /// ledger compares it exactly, and a deletion made after it, even by the
+    /// clock alone as an older app makes one, deletes it. Dated a second
+    /// ahead with its presence at the clock, it outranked such a deletion.
+    private func expectRecordedAsItself(_ writing: LampDevotional, in library: LampLibrary) async throws {
+        let second = Int(try #require(writing.lastModified).timeIntervalSince1970)
+        var ledger = try await library.personalDeletionLedger()
+        let presence = try #require(ledger.entry(.devotional, writing.id)?.presentSince)
+        #expect(presence >= Int64(second) * 1_000, "recorded as the second it is stored as")
+        ledger.recordDeletion(.devotional, writing.id, at: max(presence, LampPersonalSaveStamp.milliseconds(Date())))
+        #expect(ledger.isDeleted(.devotional, writing.id, itemModified: second))
     }
 
     @Test func aPlanIsRefusedWhereTheLibraryChangedAfterIt() async throws {
@@ -484,12 +534,15 @@ struct LampWritingImportTests {
 
         let before = Date().addingTimeInterval(-1)
         let deletedAt = try #require(try await library.writingDeletion(id: plan.items[0].writingID)?.deletedAt)
-        let deleted = Int((deletedAt + 999) / 1_000)
         let again = try await library.planWritingImport(LampWritingImport.files(at: file))
         try await library.applyWritingImport(again, selecting: [again.items[0].id])
-        let stamp = try #require(try await library.personalDevotionals().first?.lastModified)
+        let restored = try #require(try await library.personalDevotionals().first)
+        let stamp = try #require(restored.lastModified)
         #expect(stamp > before)
-        #expect(Int(stamp.timeIntervalSince1970) > deleted, "dated after the deletion it undoes")
+        #expect(Int64(stamp.timeIntervalSince1970) > deletedAt / 1_000, "dated after the deletion it undoes")
+        #expect(try await library.writingDeletion(id: restored.id)?
+            .isDeleted(itemModified: Int(stamp.timeIntervalSince1970)) == false)
+        try await expectRecordedAsItself(restored, in: library)
     }
 
     @Test func aPathMatchIsNeverTakenWhenItCouldBeMoreThanOneWritingOrAnotherFilesOwn() async throws {
@@ -917,6 +970,56 @@ struct LampWritingImportTests {
         #expect(left["Other"]?.content == "Edited after.")
         #expect(try #require(left["Kept"]?.lastModified) > earlier.addingTimeInterval(60),
                 "the undoing is dated after the import, so sync carries it")
+        try await expectRecordedAsItself(try #require(left["Kept"]), in: library)
+    }
+
+    /// An undo of an import whose file gave a time so late that no stamp
+    /// comes after it leaves the writing as the import left it: put back at
+    /// the same second, a device holding the import's copy would meet an
+    /// equal-time disagreement rather than take the undoing.
+    @Test(arguments: ["9000000000000000", "8000000000000106"])
+    func undoingAnImportDatedPastAnyStampLeavesIt(lastModified: String) async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("w")
+        try write("# Kept\n\nFirst.", to: "kept.md", in: folder, modified: Date(timeIntervalSince1970: 1_700_000_000))
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        let first = try await library.planWritingImport(LampWritingImport.files(at: folder))
+        try await library.applyWritingImport(first, selecting: Set(first.items.map(\.id)))
+        // The second: a time that large can't hold the next second's.
+        try write("---\nlastModified: \(lastModified)\n---\n# Kept\n\nSecond.", to: "kept.md", in: folder)
+        let second = try await library.planWritingImport(LampWritingImport.files(at: folder))
+        #expect(second.items.map(\.action) == [.update])
+        let result = try await library.applyWritingImport(second, selecting: Set(second.items.map(\.id)))
+        #expect(try await library.personalDevotionals().first?.content == "Second.")
+
+        let undone = try await library.undoWritingImport(result.undo)
+        #expect(undone.kept == ["Kept"])
+        #expect(try await library.personalDevotionals().first?.content == "Second.")
+    }
+
+    /// An undo puts back the copy before the import dated after the one the
+    /// import left, recorded as itself even where that one is dated ahead
+    /// of the clock, as a file saved on a machine whose clock is fast is.
+    @Test func undoingAnImportOfACopyDatedAheadRecordsTheUndoingAsItself() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("w")
+        try write("# Kept\n\nFirst.", to: "kept.md", in: folder, modified: Date(timeIntervalSince1970: 1_700_000_000))
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        let first = try await library.planWritingImport(LampWritingImport.files(at: folder))
+        try await library.applyWritingImport(first, selecting: Set(first.items.map(\.id)))
+        let ahead = Date().addingTimeInterval(600)
+        try write("# Kept\n\nSecond.", to: "kept.md", in: folder, modified: ahead)
+        let second = try await library.planWritingImport(LampWritingImport.files(at: folder))
+        #expect(second.items.map(\.action) == [.update])
+        let result = try await library.applyWritingImport(second, selecting: Set(second.items.map(\.id)))
+
+        #expect(try await library.undoWritingImport(result.undo).undone == ["Kept"])
+        let kept = try #require(try await library.personalDevotionals().first)
+        #expect(kept.content == "First.")
+        #expect(Int(try #require(kept.lastModified).timeIntervalSince1970) > Int(ahead.timeIntervalSince1970))
+        try await expectRecordedAsItself(kept, in: library)
     }
 
     /// A store that is not a `LampLibrary`, as the phone's is, and keeps no

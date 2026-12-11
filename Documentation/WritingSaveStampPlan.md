@@ -1,7 +1,7 @@
 # A writing's save stamp: one rule for saves and deletions, in core
 
-Status: items 1 (record 0162), 2 and 3 (record 0163) done. Item 4, conflict
-choices and restores, is next.
+Status: items 1 (record 0162), 2, 3 (record 0163) and 4 (record 0164) done.
+Item 5, one "(your edits)" copy per save line, is next.
 
 ## Why
 
@@ -288,6 +288,26 @@ Changes:
 - Test: a resolved copy dated ahead, then deleted by today's deletion rule, is
   deleted. It fails when presence is left at the clock.
 - The phone lands the same day as core.
+
+Landed: a conflict's choice goes through `saveHeld` with the other copy's
+second as `datedAfter`, on both apps. The import stamps its chosen
+conflicts, restores and undos with `LampPersonalSaveStamp.save`, and both
+stores record an imported copy present at its own time or now, whichever is
+later, in the write; the end-of-import mark does nothing. `keepAsCopy`
+already went through core with item 3. A note's conflict
+choice still uses `resolutionTimestamp`.
+
+Left, from review:
+
+- **A stale choice.** If sync replaces a pending conflict's copy while its
+  sheet is open, the choice still saves the copy it showed, now dated after
+  the newer one. The cost is that the newer edit is replaced, as by any later
+  save. This was already so before, with the choice dated further ahead, on
+  both apps; checking the shown copies in the choice's transaction belongs
+  with a reworked conflict sheet.
+- **The clock in the tests.** The "dated now" checks are exact unless the
+  clock turns a second during the call, when they only bound the second;
+  nothing here takes an injected clock.
 
 ### 5. Phone only: one "(your edits)" copy per save line
 

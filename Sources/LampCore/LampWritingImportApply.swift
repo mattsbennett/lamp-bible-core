@@ -35,10 +35,13 @@ public protocol LampWritingImportStore {
     /// Saves a writing exactly as given, its `lastModified` included — but
     /// only if the store's copy is still `current` (nil: it has none),
     /// checked and written in one transaction, so an edit or a sync landing
-    /// meanwhile is not overwritten. Returns the stored copy as read back, or
-    /// nil if it did not save.
+    /// meanwhile is not overwritten — and records it present at that time,
+    /// or now if that is later, in the same transaction. Returns the stored
+    /// copy as read back, or nil if it did not save.
     func saveImportedWriting(_ writing: LampDevotional, expecting current: LampDevotional?) async throws -> LampDevotional?
-    /// Records writings as present now, so sync keeps them.
+    /// Records writings as present now, so sync keeps them, for a store
+    /// whose saves don't. Both apps' do: marked again at the end of an
+    /// import, a writing deleted on another device in the meantime came back.
     func recordWritingsPresent(_ ids: [String]) async throws
     /// Deletes a writing an import made, as a deletion sync carries, if the
     /// store's copy is still `current`. Says whether it deleted.
@@ -886,6 +889,25 @@ public extension LampWritingImport {
                 == b.lastModified.map { Int($0.timeIntervalSince1970) })
     }
 
+    /// A copy's time as an edit made here dates it (`saveStamp`): now, but
+    /// in a later second than `second` and any deletion of the writing. Nil
+    /// where either is so late that no time comes after it: past the latest
+    /// stamp, or where a time that large can't hold the next second.
+    private static func stamp(
+        _ id: String, after second: Int?, in store: some LampWritingImportStore
+    ) async throws -> Date? {
+        let deletedAt = try await store.writingDeletion(id: id)?.deletedAt
+        let stamp = LampPersonalSaveStamp.save(
+            now: LampPersonalSaveStamp.milliseconds(Date()), storedSecond: second, deletedAt: deletedAt
+        )
+        // As the store will write it: the time's own second, not the stamp's.
+        let date = Date(timeIntervalSince1970: Double(stamp) / 1_000)
+        let written = Int64(LampLibrary.wholeSecond(date))
+        if let second, written <= Int64(second) { return nil }
+        if let deletedAt, written <= deletedAt / 1_000 { return nil }
+        return date
+    }
+
     /// Writes the chosen items of a plan. Each is checked again first: one
     /// whose copy in the store changed after the plan was made is refused
     /// rather than overwritten, since the plan no longer describes what would
@@ -894,9 +916,10 @@ public extension LampWritingImport {
     ///
     /// Importing is the person's choice, so it counts as a fresh save for
     /// sync. A chosen conflict is stamped newer than both copies, so the
-    /// other devices take it too (`LampSyncMerge.resolutionTimestamp`); a
-    /// writing brought back after a deletion is dated after that deletion,
-    /// and one whose file gave no time is dated now.
+    /// other devices take it too; a writing brought back after a deletion is
+    /// dated after that deletion, and one whose file gave no time is dated
+    /// now. Each by the stamp an edit made here takes (`saveStamp`), so the
+    /// store records it present at that very time.
     ///
     /// A writing's documents and sources go in last, into its workspace,
     /// only beside a writing the library holds, chosen or not, so no file
@@ -925,7 +948,6 @@ public extension LampWritingImport {
         var decided: [String: (state: LampWritingImportOutcome.State, reason: String)] = [:]
         var saved: [String: LampDevotional] = [:]
         var undo = LampWritingImportUndo(id: UUID().uuidString, importedAt: Date(), writings: [], decks: [])
-        let now = Date()
         let chosen = plan.items.filter { $0.kind == .writing && itemIDs.contains($0.id) && $0.canImport }
         // Links first go to every writing chosen; any to one that does not
         // arrive are put back afterwards, against what was really written.
@@ -956,25 +978,27 @@ public extension LampWritingImport {
                     writing = writing.withContent(local.content)
                     writing.contentJSON = local.contentJSON
                 }
+                // A copy the person chose is dated as an edit made here:
+                // now, but after both copies and any deletion it follows,
+                // and the store records it present at that time.
+                func stamped(after copies: [Date?]) async throws -> LampDevotional {
+                    let after = copies.compactMap { $0.map(LampLibrary.wholeSecond) }.max()
+                    guard let stamp = try await Self.stamp(writing.id, after: after, in: store) else {
+                        throw LampLibraryError.invalidPersonalContent(
+                            "Lamp\u{2019}s copy or the file has a change time Lamp can\u{2019}t date an import after, so it wasn\u{2019}t imported."
+                        )
+                    }
+                    return writing.withLastModified(stamp)
+                }
                 switch item.action {
                 case .conflict:
-                    let resolved = LampSyncMerge.resolutionTimestamp(
-                        localModified: local?.lastModified.map { Int($0.timeIntervalSince1970) },
-                        incomingModified: writing.lastModified.map { Int($0.timeIntervalSince1970) },
-                        now: Int(now.timeIntervalSince1970)
-                    ) ?? Int(now.timeIntervalSince1970)
-                    writing = writing.withLastModified(Date(timeIntervalSince1970: TimeInterval(resolved)))
+                    writing = try await stamped(after: [local?.lastModified, writing.lastModified])
                 case .create where plan.restored.contains(item.id):
-                    // After the deletion, as well as now: a copy another
-                    // device kept is no later than the deletion, give or take
-                    // its clock.
-                    let deleted = try await store.writingDeletion(id: writing.id)?.deletedAt
-                        .map { Int(($0 + 999) / 1_000) } ?? 0
-                    writing = writing.withLastModified(Date(timeIntervalSince1970: TimeInterval(
-                        max(Int(now.timeIntervalSince1970), deleted + 1)
-                    )))
+                    // After the deletion: a copy another device kept is no
+                    // later than the deletion, give or take its clock.
+                    writing = try await stamped(after: [local?.lastModified])
                 case .create where writing.lastModified == nil:
-                    writing = writing.withLastModified(now)
+                    writing = try await stamped(after: [local?.lastModified])
                 default:
                     break
                 }
@@ -1356,7 +1380,6 @@ public extension LampWritingImport {
         var kept: [String] = []
         var restoredIDs: [String] = []
         var restored: [String: String] = [:]
-        let now = Int(Date().timeIntervalSince1970)
         for entry in record.writings.reversed() {
             guard let writing = current[entry.id] else { continue }
             guard let written = LampSyncConflictPayload.devotional(from: entry.written),
@@ -1372,11 +1395,13 @@ public extension LampWritingImport {
             let done: Bool
             if let payload = entry.previous,
                let previous = LampSyncConflictPayload.devotional(from: payload) {
-                // Dated after the import, so sync carries the undoing too.
-                let stamp = max(now, Int((written.lastModified ?? Date()).timeIntervalSince1970) + 1)
-                if let stored = try await store.saveImportedWriting(
-                    previous.withLastModified(Date(timeIntervalSince1970: TimeInterval(stamp))),
-                    expecting: writing
+                // Dated after the import, so sync carries the undoing too:
+                // as an edit made here, recorded present at that time. Left
+                // where no time comes after the import's.
+                if let stamp = try await Self.stamp(
+                    entry.id, after: writing.lastModified.map(LampLibrary.wholeSecond), in: store
+                ), let stored = try await store.saveImportedWriting(
+                    previous.withLastModified(stamp), expecting: writing
                 ) {
                     restoredIDs.append(entry.id)
                     restored[entry.id] = try LampSyncConflictPayload.encode(stored)
@@ -1493,9 +1518,8 @@ extension LampLibrary: LampWritingImportStore {
         try savePersonalDevotional(writing, preserveLastModified: true, onlyOver: current)
     }
 
-    public func recordWritingsPresent(_ ids: [String]) throws {
-        try recordPersonalDevotionalsPresent(ids)
-    }
+    /// Each save records its writing as present already, at its own time.
+    public func recordWritingsPresent(_ ids: [String]) throws {}
 
     public func deleteImportedWriting(id: String, expecting current: LampDevotional) throws -> Bool {
         try deletePersonalDevotional(id: id, onlyIf: current)

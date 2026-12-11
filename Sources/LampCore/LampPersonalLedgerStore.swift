@@ -71,9 +71,15 @@ public enum LampPersonalLedgerStore {
     /// as that stamp's second. The stamp is after the stored copy and any
     /// deletion of the item (`saveStamp`); the save is refused, writing and
     /// recording nothing, by the same order sync merges by (`decide`).
+    ///
+    /// `datedAfter` is another copy's second the save must also come after:
+    /// the other side of a conflict the person is choosing between, so no
+    /// device raises the same disagreement again. A copy dated so late that
+    /// no stamp comes after it is refused by throwing, as nothing could
+    /// settle it.
     public static func saveHeld(
         _ db: Database, _ kind: LampPersonalItemKind, _ key: String,
-        storedSecondStatement: String, held: Held, now: Int64,
+        storedSecondStatement: String, held: Held, datedAfter: Int? = nil, now: Int64,
         write: (_ stamp: Int64) throws -> Void
     ) throws -> HeldSave {
         let row = try Row.fetchOne(db, sql: storedSecondStatement, arguments: [key])
@@ -87,9 +93,19 @@ public enum LampPersonalLedgerStore {
         case .nothing:
             break
         }
+        // As one copy: the stamp's floor is the later of the two seconds.
+        let after: Int? = switch (storedSecond, datedAfter) {
+        case let (stored?, other?): max(stored, other)
+        case let (stored, other): stored ?? other
+        }
         let stamp = LampPersonalSaveStamp.save(
-            now: now, storedSecond: storedSecond, deletedAt: try entry(db, kind, key)?.deletedAt
+            now: now, storedSecond: after, deletedAt: try entry(db, kind, key)?.deletedAt
         )
+        if let datedAfter, stamp / 1_000 <= Int64(datedAfter) {
+            throw LampLibraryError.invalidPersonalContent(
+                "One copy has a change time Lamp can\u{2019}t date a choice after, so nothing was changed."
+            )
+        }
         try write(stamp)
         try recordSave(db, kind, key, at: stamp)
         return .saved(stamp: stamp)

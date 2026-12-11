@@ -348,3 +348,6 @@ of the writing save stamp plan of 2026-12-10 (`../WritingSaveStampPlan.md`).
 
 0163 (an edit puts back a writing deleted elsewhere, not one deleted here) is
 item 3 of the writing save stamp plan of 2026-12-10 (`../WritingSaveStampPlan.md`).
+
+0164 (a copy the person chooses is dated as a save) is item 4 of the writing
+save stamp plan of 2026-12-10 (`../WritingSaveStampPlan.md`).
