@@ -1,7 +1,7 @@
 # A writing's save stamp: one rule for saves and deletions, in core
 
-Status: items 1 (record 0162), 2, 3 (record 0163), 4 (record 0164) and 5
-done. Item 6 (Mac, optional) is what's left.
+Status: done. Items 1 (record 0162), 2, 3 (record 0163), 4 (record 0164),
+5 and 6 landed; item 6's fold was left, for the reason given there.
 
 ## Why
 
@@ -346,6 +346,19 @@ Left, from review:
   item 2's "any copy or none".
 - Reword `LibraryModel`'s comment that describes a save stamped behind a copy
   dated ahead.
+
+Landed: the comment (`absorbDevotional`) now says that was so when saves
+were dated by the clock alone. **The fold is left.** `saveHeldWriting` makes
+one call, one transaction, on every save but a put-back. Only after
+`.notStored` does it ask `mayPutBack` and save again, and that second call
+is itself checked and written in one transaction (`ifNotNewerThan`, a copy
+or none). A newer copy landing between the two calls is refused by that
+check. A deletion landing between them is put back by the second, stamped
+after it: the put-back rule (record 0163), an edit written after a deletion
+arrived wins, which one transaction gives a deletion arriving just before it
+too. Folding them only moves that moment by the time between two calls. It
+would need a core call that also says whether it put the writing back, which
+nothing else wants.
 
 Notes and highlight sets have the same shape. The core functions take a kind,
 so they can follow later; they are not in this plan.
