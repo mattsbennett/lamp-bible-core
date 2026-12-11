@@ -133,10 +133,13 @@ public struct LampWritingDocumentStore: Sendable {
     /// agreed with the server (`agreedDigest`, the pass's record of what it
     /// last sent or took). Then it is kept under a copy's name instead, as
     /// both sides' edits are when both change it, and returns that name; the
-    /// next pass sends it as a document of its own.
+    /// next pass sends it as a document of its own. `beforeKeeping` is told
+    /// the copy's name and body under the file's lock, before the copy is
+    /// there, for whatever watches the folder.
     @discardableResult
     public func remove(
-        path: String, agreedDigest: String?, localDevice: String, at date: Date = Date()
+        path: String, agreedDigest: String?, localDevice: String, at date: Date = Date(),
+        beforeKeeping: ((_ copyName: String, _ body: Data) -> Void)? = nil
     ) throws -> String? {
         guard let document = LampWritingWorkspaceLayout.document(ofPath: path) else {
             throw LampSyncFolderLayout.PathError.unsafe(path)
@@ -157,6 +160,7 @@ public struct LampWritingDocumentStore: Sendable {
                 taken: { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path) }
             )
             let copy = try self.url(folder: document.folder, name: copyName)
+            beforeKeeping?(copyName, held ?? Data())
             try Self.locks.holding(copy) {
                 try FileManager.default.moveItem(at: url, to: copy)
             }
@@ -177,10 +181,13 @@ public struct LampWritingDocumentStore: Sendable {
     /// copy held otherwise than that was edited here, and is kept. Judged
     /// under the file's lock, so a save that lands after the pass planned
     /// is kept too. A kept copy is written before the document is replaced,
-    /// so a stop between the two leaves both bodies.
+    /// so a stop between the two leaves both bodies. `beforeKeeping` is told
+    /// a kept copy's name and body under the file's lock, before the copy is
+    /// written, for whatever watches the folder.
     @discardableResult
     public func takeIn(
-        downloaded data: Data, path: String, agreedDigest: String?, localDevice: String, at date: Date = Date()
+        downloaded data: Data, path: String, agreedDigest: String?, localDevice: String, at date: Date = Date(),
+        beforeKeeping: ((_ copyName: String, _ body: Data) -> Void)? = nil
     ) throws -> LampWritingDocumentMerge.Decision {
         guard let document = LampWritingWorkspaceLayout.document(ofPath: path) else {
             throw LampSyncFolderLayout.PathError.unsafe(path)
@@ -202,6 +209,7 @@ public struct LampWritingDocumentStore: Sendable {
                 try data.write(to: url, options: .atomic)
             case .takeKeepingHeldAs(let copyName):
                 let copy = try self.url(folder: document.folder, name: copyName)
+                beforeKeeping?(copyName, held ?? Data())
                 try Self.locks.holding(copy) {
                     // Never over a file already there: the name was free
                     // when it was chosen, and a file that took it since is

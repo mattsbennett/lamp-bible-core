@@ -36,15 +36,18 @@ public protocol LampSyncPassParticipant: Sendable {
     /// since `agreedDigest` is kept.
     func removeSkillFile(name: String, relativePath: String, agreedDigest: String?) async throws
     /// Whether the last sync held the document `name` in `folder`, so that
-    /// one here then and gone now was deleted here.
-    func lastSyncHeld(document name: String, inFolder folder: String) -> Bool
-    /// Said of a body about to land at a document's path, or at a copy's,
-    /// before it is written: whatever watches the folder must not take a
-    /// pass's work for an edit.
+    /// one here then and gone now was deleted here. Async, so a participant
+    /// can read its records on whatever owns them.
+    func lastSyncHeld(document name: String, inFolder folder: String) async -> Bool
+    /// Said of a body about to land at a document's path, or at a copy's
+    /// kept beside it, before it is written: whatever watches the folder must
+    /// not take a pass's work for an edit. A copy's is said under the
+    /// document store's lock, so it must not wait on anything.
     func willTakeIn(_ body: Data, at path: String)
     /// A document as its folder now has it, there or not, is the last sync's:
-    /// what a pass put there or took away is not this device's change.
-    func didSync(document name: String, inFolder folder: String)
+    /// what a pass put there or took away is not this device's change. Async,
+    /// so a participant can write its records on whatever owns them.
+    func didSync(document name: String, inFolder folder: String) async
 }
 
 /// A library's side of a pass over `LampLibrary`: installing one file,
@@ -997,25 +1000,26 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
         let documentStore = self.documentStore(participant)
         // The same where a deletion from elsewhere keeps this device's
         // edits: the copy holds the writer's own body, and the poll must
-        // not read it as a document the assistant wrote.
-        let keeping = (try? LampWritingWorkspaceLayout.document(ofPath: path))
-            .flatMap { named -> (folder: String, name: String, text: String)? in
-                let url = documentStore.rootURL
-                    .appendingPathComponent(named.folder, isDirectory: true)
-                    .appendingPathComponent(named.name)
-                guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
-                return (named.folder, named.name, text)
-            }
-        let copyName = try documentStore.remove(
-            path: path, agreedDigest: agreedDigest, localDevice: participant.deviceName
+        // not read it as a document the assistant wrote, so it is said
+        // before the copy is there.
+        try documentStore.remove(
+            path: path, agreedDigest: agreedDigest, localDevice: participant.deviceName,
+            beforeKeeping: sayingCopy(of: path, to: participant)
         )
-        if let copyName, let keeping,
-           let copyPath = try? LampWritingWorkspaceLayout.documentPath(
-               folder: keeping.folder, name: copyName
-           ) {
-            participant.willTakeIn(Data(keeping.text.utf8), at: copyPath)
+        await noteSynced(path, participant)
+    }
+
+    /// The store's `beforeKeeping`, telling the participant of a kept copy's
+    /// body at the copy's own path.
+    private func sayingCopy(
+        of path: String, to participant: any LampSyncPassParticipant
+    ) -> (String, Data) -> Void {
+        { copyName, body in
+            guard let document = LampWritingWorkspaceLayout.document(ofPath: path),
+                  let copyPath = try? LampWritingWorkspaceLayout.documentPath(folder: document.folder, name: copyName)
+            else { return }
+            participant.willTakeIn(body, at: copyPath)
         }
-        noteSynced(path, participant)
     }
 
     /// A file taken from the server, told what this device last agreed with
@@ -1043,7 +1047,7 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
         if let document = LampWritingWorkspaceLayout.document(ofPath: path) {
             let workspace = documentStore.rootURL.appendingPathComponent(document.folder, isDirectory: true)
             if !fileManager.fileExists(atPath: workspace.appendingPathComponent(document.name).path),
-               participant.lastSyncHeld(document: document.name, inFolder: document.folder) {
+               await participant.lastSyncHeld(document: document.name, inFolder: document.folder) {
                 throw PassError.deletedHereDuringThePass(path)
             }
         }
@@ -1065,8 +1069,14 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
                 .appendingPathComponent($0.name)
             }
             .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+        // A copy this pass makes holds the body that was already here,
+        // which is the writer's. The poll would find it as a document that
+        // appeared from nothing and mark the whole of it as the assistant's
+        // — words they wrote, and words they had already read and cleared —
+        // so it too is said before it is written.
         let decision = try documentStore.takeIn(
-            downloaded: body, path: path, agreedDigest: agreedDigest, localDevice: participant.deviceName
+            downloaded: body, path: path, agreedDigest: agreedDigest, localDevice: participant.deviceName,
+            beforeKeeping: sayingCopy(of: path, to: participant)
         )
         // This device's body went to a copy and the other device's now
         // stands at the name. The record stays here, but it was made of
@@ -1081,18 +1091,6 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
         // writer there — and no record of two merged copies can say
         // which came from which. This takes away what is certainly
         // wrong, not everything that might be.
-        // A copy this pass made holds the body that was already here,
-        // which is the writer's. The poll finds it as a document that
-        // appeared from nothing and would mark the whole of it as the
-        // assistant's — words they wrote, and words they had already
-        // read and cleared.
-        if case .takeKeepingHeldAs(let copyName) = decision, let document = named,
-           let was = held,
-           let copyPath = try? LampWritingWorkspaceLayout.documentPath(
-               folder: document.folder, name: copyName
-           ) {
-            participant.willTakeIn(Data(was.utf8), at: copyPath)
-        }
         if case .takeKeepingHeldAs = decision, let document = named, let was = held,
            let writingID = await writingID(ofWorkspaceFolder: document.folder) {
             _ = try? LampWritingDocumentReview.carry(
@@ -1117,14 +1115,14 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
         // now stands there. The copy carries none, which loses the marks
         // on a body the writer is about to merge by hand — a smaller
         // wrong than marks that say the wrong person wrote the words.
-        noteSynced(path, participant)
+        await noteSynced(path, participant)
     }
 
     /// Tells the participant a document is as the last sync had it: what a
     /// pass put here or took away is not a change this device made.
-    private func noteSynced(_ path: String, _ participant: any LampSyncPassParticipant) {
+    private func noteSynced(_ path: String, _ participant: any LampSyncPassParticipant) async {
         guard let document = LampWritingWorkspaceLayout.document(ofPath: path) else { return }
-        participant.didSync(document: document.name, inFolder: document.folder)
+        await participant.didSync(document: document.name, inFolder: document.folder)
     }
 
     private func documentStore(_ participant: any LampSyncPassParticipant) -> LampWritingDocumentStore {

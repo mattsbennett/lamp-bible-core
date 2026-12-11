@@ -426,6 +426,11 @@ struct LampSyncLibrarySideTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let commentaries = root.appendingPathComponent("Media/Commentaries", isDirectory: true)
         try FileManager.default.createDirectory(at: commentaries.appendingPathComponent("R"), withIntermediateDirectories: true)
+        // Dated apart by hand, so the swap moves the folder's date whatever
+        // the volume's clock resolves.
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 1_600_000_000)], ofItemAtPath: commentaries.path
+        )
         let placement = LampSyncLibrarySide.Placement()
         placement.set(LampCommentaryMediaPlacement(
             libraryRoot: root, commentariesHere: ["R"], remotePaths: ["CommentaryMedia/R/one.png", "CommentaryMedia/R/two.png"]
@@ -439,6 +444,9 @@ struct LampSyncLibrarySideTests {
         let leftover = commentaries.appendingPathComponent("r", isDirectory: true)
         try FileManager.default.createDirectory(at: leftover, withIntermediateDirectories: true)
         try Data("r's".utf8).write(to: leftover.appendingPathComponent("old.png"))
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)], ofItemAtPath: commentaries.path
+        )
 
         await #expect(throws: LampSyncLibrarySide.PassError.unsupported("CommentaryMedia/R/two.png")) {
             try await pass.install("CommentaryMedia/R/two.png", from: picture)
@@ -736,16 +744,29 @@ extension LampSyncLibrarySideTests {
 
         // Edited here since "first" was agreed: the server's body takes the
         // name, said while this one still stands there, and this one is kept
-        // as a copy, which is said too.
+        // as a copy, said before the copy is there.
         participant.events = []
         try Data("mine".utf8).write(to: outline)
         _ = try await pass.install(
             path, from: try arriving("theirs"), agreedDigest: LampSyncContentRevision.digest(for: Data("first".utf8))
         )
         #expect(participant.events.first == "said theirs at \(path), holding mine")
-        #expect(participant.events.contains { $0.hasPrefix("said mine at ") && !$0.contains(" at \(path),") })
+        #expect(participant.events.contains {
+            $0.hasPrefix("said mine at ") && !$0.contains(" at \(path),") && $0.hasSuffix("holding nothing")
+        })
         #expect(participant.events.last == "synced \(named.folder)/outline.md")
         #expect(try String(contentsOf: outline, encoding: .utf8) == "theirs")
+
+        // Deleted elsewhere, edited here since: kept as a copy, said before
+        // the copy is there.
+        participant.events = []
+        try Data("edited again".utf8).write(to: outline)
+        try await pass.deleteLocally(path, agreedDigest: LampSyncContentRevision.digest(for: Data("theirs".utf8)))
+        #expect(participant.events.first.map {
+            $0.hasPrefix("said edited again at ") && !$0.contains(" at \(path),") && $0.hasSuffix("holding nothing")
+        } == true, "\(participant.events)")
+        #expect(participant.events.last == "synced \(named.folder)/outline.md")
+        try await pass.install(path, from: try arriving("theirs"), agreedDigest: nil)
 
         // Gone now, and held at the last sync: deleted here, left deleted.
         participant.events = []
@@ -902,7 +923,7 @@ final class RecordingParticipant: LampSyncPassParticipant, @unchecked Sendable {
         lock.withLock { _events.append("removed skill \(name)/\(relativePath)") }
     }
 
-    func lastSyncHeld(document name: String, inFolder folder: String) -> Bool { heldAtLastSync }
+    func lastSyncHeld(document name: String, inFolder folder: String) async -> Bool { heldAtLastSync }
 
     func willTakeIn(_ body: Data, at path: String) {
         let standing = LampWritingWorkspaceLayout.document(ofPath: path).flatMap { named in
@@ -914,7 +935,7 @@ final class RecordingParticipant: LampSyncPassParticipant, @unchecked Sendable {
         }
     }
 
-    func didSync(document name: String, inFolder folder: String) {
+    func didSync(document name: String, inFolder folder: String) async {
         lock.withLock { _events.append("synced \(folder)/\(name)") }
     }
 }
