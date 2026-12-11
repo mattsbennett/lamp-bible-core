@@ -25,16 +25,24 @@ public enum LampSyncHighlightModules {
     /// entry for good, so the set would never go up again. A set deleted
     /// after its copy was gathered is still deleted by that rule, so its
     /// stale copy doesn't hide the deletion.
+    ///
+    /// Nor for a path another set here now publishes (`lastModified` holds
+    /// every set that exists): the mapping outlives a deleted set, and the
+    /// phone names a new set on a translation by the module ID the old one
+    /// had, so the deletion asked of that path for good would tombstone the
+    /// new set's file and reap it.
     public static func queuedDeletions(
         in ledger: LampPersonalDeletionLedger,
         moduleIDs: [String: String],
         held: Set<String>,
         lastModified: [String: Int]
     ) -> [String: Int64] {
+        let owners = setIDsByModule(moduleIDs, existingSetIDs: lastModified.keys)
         var deletions: [String: Int64] = [:]
         for (setID, entry) in ledger.entries[.highlightSet] ?? [:] {
             guard let deletedAt = entry.deletedAt,
                   let moduleID = moduleIDs[setID],
+                  owners[moduleID].map({ $0 == setID }) ?? true,
                   let path = try? LampSyncFolderLayout.modulePath(
                       kind: .highlights, moduleID: moduleID
                   ),
