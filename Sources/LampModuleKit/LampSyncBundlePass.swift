@@ -356,7 +356,10 @@ public struct LampSyncBundlePass {
         var asked = Set<String>()
         var unanswered = Set<String>()
         for path in known.sorted() {
-            guard let kind = LampSyncFolderLayout.kind(of: path) else { continue }
+            // A kind this client does not sync is never asked after: it
+            // would be neither planned nor reaped here, and asking a folder
+            // provider opens the file, and iCloud downloads it.
+            guard let kind = LampSyncFolderLayout.kind(of: path), plannedKinds(kind) else { continue }
             let entry: ProbeEntry = manifest.entry(at: path).map { $0.isMember ? .member : .deletion } ?? .none
             // Any other spelling, live or deleted, held or named: on a server
             // that folds case its file answers for this one, and the plan

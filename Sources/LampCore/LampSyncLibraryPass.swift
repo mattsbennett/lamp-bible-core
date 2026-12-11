@@ -92,6 +92,11 @@ public struct LampSyncLibraryPass {
     let preferenceSource: String
     let workspace: URL
     let defaults: UserDefaults
+    /// The domain `defaults` keeps its values in, for the settings' own
+    /// writes: a suite's name, or the app's bundle identifier.
+    let defaultsDomain: String?
+    /// Where the book positions and bookmarks a pass publishes are kept.
+    let readingState: LampBookReadingStateStore
     let fileManager: FileManager
     /// What the client keeps beside the library, or nil for nothing.
     let participant: (any LampSyncPassParticipant)?
@@ -117,6 +122,8 @@ public struct LampSyncLibraryPass {
         preferenceSource: String,
         workspace: URL,
         defaults: UserDefaults,
+        defaultsDomain: String? = Bundle.main.bundleIdentifier,
+        readingState: LampBookReadingStateStore? = nil,
         fileManager: FileManager = .default,
         participant: (any LampSyncPassParticipant)? = nil,
         digests: LampSyncDigestCache? = nil,
@@ -132,6 +139,8 @@ public struct LampSyncLibraryPass {
         self.preferenceSource = preferenceSource
         self.workspace = workspace
         self.defaults = defaults
+        self.defaultsDomain = defaultsDomain
+        self.readingState = readingState ?? LampBookReadingStateStore(defaults: defaults)
         self.fileManager = fileManager
         self.participant = participant
         self.digests = digests
@@ -146,6 +155,11 @@ public struct LampSyncLibraryPass {
     private var syncsWorkspaceFiles: Bool { participant?.syncsWorkspaceFiles == true }
 
     public func run() async throws -> Result {
+        // A settings commit a pass was stopped in the middle of is finished
+        // before anything is read, against the same defaults it began on.
+        try LampSyncSettingsCommit.recover(
+            from: library.rootURL, to: defaults, storedIn: defaultsDomain, fileManager: fileManager
+        )
         // The records are read and written away from the main thread. A
         // library's records name every file it has synced, and decoding them
         // (each path brought to the current layout as it is read) held the
@@ -168,7 +182,7 @@ public struct LampSyncLibraryPass {
         let staging = workspace.appendingPathComponent("Staging", isDirectory: true)
         let settings = LampSyncBundleSettings(
             defaults: defaults, libraryRoot: library.rootURL,
-            source: preferenceSource, fileManager: fileManager
+            source: preferenceSource, domainName: defaultsDomain, fileManager: fileManager
         )
         // What the pass learns while installing, which it cannot write to the
         // records itself: the pass holds those exclusively while it runs.
@@ -295,7 +309,7 @@ public struct LampSyncLibraryPass {
                 // just taken in, and read here because the update's change
                 // cannot await.
                 ledgers = try await LampSyncBundleLedgers.prepareContribution(
-                    from: library, fileManager: self.fileManager
+                    from: library, fileManager: self.fileManager, readingState: readingState
                 )
             },
             contributing: { bundle in

@@ -153,7 +153,7 @@ struct LampSyncLibraryPassInstallChecksTests {
             defer { try? FileManager.default.removeItem(at: workspace) }
             let outcome = try await LampSyncLibraryPass(
                 library: library, store: store, source: source, preferenceSource: source,
-                workspace: workspace, defaults: defaults, participant: participant
+                workspace: workspace, defaults: defaults, defaultsDomain: suiteName, participant: participant
             ).run().outcome
             lastOutcome = outcome
             return Set(outcome.installed + outcome.reconciled)

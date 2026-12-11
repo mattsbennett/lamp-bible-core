@@ -1855,6 +1855,24 @@ struct LampSyncBundlePassTests {
         #expect(store.bodies[path] == nil)
     }
 
+    /// The same young deletion, to a client that does not sync its kind: the
+    /// file is never asked after, so nothing is opened or downloaded for a
+    /// kind this client neither plans nor reaps.
+    @Test func aYoungDeletionOfAKindNotSyncedHereIsNotAskedAfter() async throws {
+        let path = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "notes.md")
+        let store = try seeded(path: path, revision: "\"n1\"", deletedAt: 1_500)
+        var records = LampSyncFileRecords()
+        let outcome = try await LampSyncBundlePass(
+            store: store, library: StubLibrary(), source: source, now: { 2_000 }
+        ).run(
+            gathering: { gathered([]) }, records: &records,
+            plannedKinds: { $0 != .writingDocument }, patience: immediate
+        )
+        #expect(!store.operations.contains("revision \(path)"), "\(store.operations)")
+        #expect(outcome.reaped.isEmpty)
+        #expect(store.bodies[path] != nil)
+    }
+
     /// A deletion still queued here, already tombstoned at n1 by a pass that
     /// stopped before the queue was cleared, while another client wrote the
     /// path again as n2 and has not recorded it: n2 is put back, never
