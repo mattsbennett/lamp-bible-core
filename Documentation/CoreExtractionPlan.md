@@ -89,6 +89,21 @@ reached the items that wait for a real app.
     that copy is wrong until it reads the file again; nothing in Lamp
     races for those names.
 
+- **6. The reader's value types** are core's: citations and side-by-side
+  rows (`LampReaderCitationFormatter`, `LampReaderParallelRows`), a reader's
+  place and tabs (`LampReaderTabs.swift`), a verse's layout and markers
+  (`LampReaderVerseLayout.swift`), and what a translation prints beside its
+  verses (`LampReaderApparatus.swift`, with `LampModuleRevision`). The Mac
+  keeps its names as typealiases, so its call sites didn't change, and
+  keeps what is AppKit's: the hit tester, the marks drawn into text, the
+  layout's paragraph styles and drawing, the markers' labels, where its
+  windows' tabs are kept (`ReaderTabSessionStore.store`) and how it reads a
+  module file's revision (`init?(fileAt:)`). The phone has its own copies
+  of some of these (`StrongsParser.swift`, `ReaderMarkers.swift`,
+  `ReaderNoteSheet.swift`), not yet replaced. The decision records that
+  name `ReaderSupport.swift` (0098, 0101, 0107, 0112, 0118) are history and
+  keep their wording.
+
 ## Order
 
 Sync first: it is where a client writing its own version loses data, and a
@@ -97,34 +112,8 @@ decision that lives only in an app can't be held to the Lean model
 
 | # | Item | Size | Test that fails without it | App change |
 |---|---|---|---|---|
-| 6 | Reader value types out of `ReaderSupport.swift`: tabs and locations, parallel rows, citations, footnote marks, apparatus | M each | the Mac's tests, moved, on Linux | Mac: the hit tester stays |
 | 7 | The writing workspace, then one `WritingReviewSession` for both apps; `LampWorkspaceSync` follows, closing item 5's participant | L | per piece | Mac and phone |
 | 8 | When Windows is real: the agent runtime and the MCP handler, behind a process seam, probably a target of their own. Android needs the phone's remote-client logic in core instead | L | separate plans | — |
-
-## Item 6's steps
-
-Each lands in core and the Mac together, green alone. The Mac keeps its
-names as typealiases in `ReaderSupport.swift`, so its call sites don't
-change. The detail, with line numbers as of 2026-12-11, is the planner's
-report beside the plans (`Personal Repos/lamp-core-extraction-item6-plan.md`).
-Nothing that takes `NSAttributedString`, `NSParagraphStyle`, `NSFont` or
-`CGFloat` moves; the hit tester and the marks drawn into text stay.
-
-1. Done: citations and parallel rows are core's
-   `LampReaderCitationFormatter` and `LampReaderParallelRows`.
-2. Done: a reader's place and tabs are core's `LampReaderTabs.swift`
-   (`LampReaderLocation`, `LampReaderTab`, `LampReaderTabCollection`,
-   `LampReaderTabSessionStore`), kept in whatever `UserDefaults` the app
-   names; the Mac's suite of its own is its `ReaderTabSessionStore.store`.
-3. Done: a verse's layout and markers are core's `LampReaderVerseLayout.swift`
-   (`LampReaderVerseLayout`, `LampVerseOffsetUnits`, the `LampVerseOffsets`
-   extension, `LampReaderFootnoteMarks`' placement, `LampReaderNoteLink`,
-   `LampReaderOpenedNote`, `LampReaderPoetryLayout`). What draws them into
-   AppKit text (the layout's paragraph styles and `draw`, the marks'
-   `label` and `insert`) stays on the Mac as extensions of the core types.
-   The decision records that name `ReaderSupport.swift` (0098, 0101, 0107,
-   0118) are history and keep their wording.
-4. The apparatus loader, with `CommentaryModuleRevision`'s value.
 
 ## Constraints
 
@@ -142,7 +131,7 @@ Nothing that takes `NSAttributedString`, `NSParagraphStyle`, `NSFont` or
 - **Landing.** A type moved from the Mac to core lands in both repos at once:
   the same public name in two modules is ambiguous in between. Push core,
   then the Mac straight away.
-- **Decision records.** Items 1 to 5 were reversible moves and didn't meet
+- **Decision records.** Items 1 to 6 were reversible moves and didn't meet
   record 0153's bar; the participant is internal, has one conformer, and
   item 7 removes it.
 
