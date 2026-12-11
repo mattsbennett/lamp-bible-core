@@ -33,6 +33,7 @@ public enum LampWorkspaceTextFileStore {
     /// extension becomes `.md`; explicit non-Markdown extensions are rejected.
     public static func normalizedMarkdownFilename(_ proposedName: String) -> String? {
         let trimmed = proposedName.trimmingCharacters(in: .whitespacesAndNewlines)
+            .precomposedStringWithCanonicalMapping
         guard !trimmed.isEmpty,
               !trimmed.hasPrefix("."),
               !trimmed.hasSuffix("."),

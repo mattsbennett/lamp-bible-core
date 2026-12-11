@@ -2,7 +2,7 @@ import Foundation
 import LampModuleKit
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
 #endif
 
@@ -14,35 +14,10 @@ public enum LampWorkspaceSources {
     /// the workspace's documents.
     static let revisionsDirectoryName = "Revisions"
 
-    /// Which of the server's revision members this device holds the history of
-    /// although no file sits at the path.
-    ///
-    /// `Documentation/decisions/0016`. A revision file is written once and
-    /// never edited, and the only thing that removes one is compaction, which
-    /// writes every replacement before deleting anything it replaces. So for
-    /// this kind — and only this kind — "no file here" means "superseded by a
-    /// file that is here", and the history is held. Saying nothing instead
-    /// reads as *this device does not hold it*, and the plan then downloads the
-    /// member, `mergeTree` writes it back, and the compaction on the next
-    /// line deletes it again: every pass, for ever.
-    ///
-    /// The successor cannot be asked instead. A merge unions the *covered*
-    /// ids of its two sides, never their own ids, so an intermediate merge is
-    /// named by nothing that outlives it, and `mergedID` is a truncated
-    /// SHA-256 that cannot be inverted. Measured on a real library, matching
-    /// replaced ids claimed 10 of 43 such members; this claims all 43.
-    ///
-    /// Deliberately not narrowed to paths this device can prove it wrote: core
-    /// keeps a claim only where its own records name an install at that path
-    /// and drops every other (`LampSyncBundlePass`), so a member another device
-    /// wrote still comes down the first time, is recorded, and is claimable
-    /// only once this device has compacted it away.
-    ///
-    /// The one case this gets wrong is a workspace folder restored from a
-    /// backup older than some of its revisions: recorded, absent, and claimed
-    /// as held, so those do not come back from the server. It is the same
-    /// wrong case `mergedIntoTheLibrary` already accepts, and the alternative
-    /// is fetching them for ever.
+    /// Returns candidate revision paths for which this device has no file.
+    /// Never claim a member from this result alone. A restored workspace can
+    /// also lack the file, so revisionMembersHeldWithoutAFile checks that
+    /// local compaction recorded its retirement.
     public static func claimableRevisionMembers(
         among members: some Collection<String>,
         heldAsFiles: Set<String>
@@ -107,9 +82,9 @@ public enum LampWorkspaceSources {
     /// Whether a source is **here**: a regular file at its path under the
     /// workspace's context directory.
     ///
-    /// Observed, never stored. A link does not count, as the digest walk
-    /// leaves one out (`decisions/0010`); nor does a folder that has taken
-    /// the path — counting one would stop withholding a member the gather
+    /// Observed, never stored. Links do not count because the digest walk
+    /// skips them. A folder at the path does not count either.
+    /// Counting one would stop withholding a member the gather
     /// has no file for, and the next pass would then try to install the
     /// server's copy over a directory.
     public static func isHere(
@@ -126,16 +101,15 @@ public enum LampWorkspaceSources {
         // no links — has no source there at all: the Download row would go
         // and the lock on the server would lift with nothing restored.
         guard values.isRegularFile == true, values.isSymbolicLink != true else { return false }
-        // No link anywhere on the way, as the gather follows none
-        // (`decisions/0010`). Resolving and comparing prefixes is not the
-        // same thing: a folder linked to another folder *inside* the context
-        // directory resolves inside it too, and the gather still skips it.
+        // No link anywhere on the way, as the gather follows none.
+        // Comparing resolved prefixes would let through a folder linked to
+        // another folder *inside* the context directory, which the gather skips.
         return reachesWithoutALink(relativePath, under: context)
     }
 
     /// Whether `relativePath` is reached from `context` through folders, none
     /// of them a link — the context folder itself included. The gather
-    /// follows no links (`decisions/0010`), so neither may anything that
+    /// follows no links, so neither may anything that
     /// decides a source is here or deletes one: resolving and comparing
     /// prefixes lets a folder linked to another folder *inside* the context
     /// directory through, and the gather still skips it.
@@ -241,8 +215,7 @@ public enum LampWorkspaceSources {
     /// that path could be withheld against a member that no longer exists.
     ///
     /// Judged on the **manifest**, which is what membership means, and never
-    /// on a folder listing — a listing that failed is not a deletion
-    /// (`decisions/0018`).
+    /// on a folder listing. A failed listing cannot prove deletion.
     @discardableResult
     @LampWritingWorkspaceFiles
     public static func forgetActsNoLongerOnTheServer(
@@ -266,7 +239,7 @@ public enum LampWorkspaceSources {
                 // Only a deletion the manifest records. A path it says
                 // nothing about may be one a restored, older manifest never
                 // knew — the copy can still be on the server, and forgetting
-                // it would drop its row and lift the lock (`decisions/0022`).
+                // it would drop its row and lift the lock.
                 guard let member = try? LampWritingWorkspaceLayout.contextPath(
                     folder: workspace.lastPathComponent, relativePath: path
                 ), deleted.contains(member)
@@ -343,10 +316,9 @@ public enum LampWorkspaceSources {
     /// Every source this device has only on the server — let go, or asked back
     /// and not yet arrived — as published member paths.
     ///
-    /// While there are any, sync may not be pointed at another server
-    /// (owner's decision, 2026-11-25, `decisions/0021`): these exist only on
-    /// the server they were offloaded to, so a different one could neither
-    /// give them back nor be told to remove them.
+    /// While there are any, sync may not be pointed at another server.
+    /// These sources exist only on the server they were offloaded to, so
+    /// a different one could neither give them back nor be told to remove them.
     @LampWritingWorkspaceFiles
     public static func sourcesOnlyOnTheServer(
         inLibraryAt libraryRoot: URL,
@@ -428,9 +400,8 @@ public enum LampWorkspaceSources {
     ///
     /// Read from each workspace's own ledger rather than inferred from what
     /// is missing. A new device has done nothing to any source, so it withholds
-    /// nothing and fetches the library's sources as it always did — which is
-    /// the regression the first version of this caused, and the fourth time
-    /// absence turned out not to be a fact (`decisions/0018`).
+    /// nothing and fetches the library's sources. Treating every missing
+    /// source as offloaded once prevented a new device from fetching any.
     ///
     /// And only while there is no file: one back at the path — a fetch that
     /// landed, something new attached under the name — is this device's again,
@@ -446,8 +417,8 @@ public enum LampWorkspaceSources {
             // which a download would only fail on, stopping the rest of the
             // workspace's import with it.
             // Never tool output: it is removed from the server whatever its
-            // mark (`decisions/0023`), and withholding it would strip the
-            // tombstone that removal needs.
+            // mark, and withholding it would strip the tombstone that
+            // removal needs.
             for (path, act) in sourcesNotHere(in: workspace, fileManager: fileManager)
             where !LampWritingWorkspaceLayout.isToolOutput(relativePath: path)
                 && (act == .offloaded
@@ -509,9 +480,9 @@ public enum LampWorkspaceSources {
     /// The revision members this device holds the history of although no file
     /// sits at the path.
     ///
-    /// `decisions/0017`. Each workspace that has a missing member is asked
-    /// for its retired list — the ids its own compaction removed on purpose —
-    /// and a member whose id is on that list is claimed. Nothing is decoded:
+    /// Each workspace that has a missing member is asked for the names
+    /// its own compaction retired. Only a member whose name is on that
+    /// list can be claimed. No revisions are decoded. The pass reads
     /// one small file per workspace, and only for workspaces that have a
     /// missing member at all, so an unchanged library reads nothing.
     ///
@@ -541,7 +512,7 @@ public enum LampWorkspaceSources {
         )
         // Two missing members whose names fold alike are left to the pass.
         // A folded match could otherwise claim both on one retirement, and
-        // `0013`'s refusal of case-colliding members is checked among the
+        // the pass checks for case collisions only among the
         // *planned downloads* — which a claim has already taken them out of,
         // so the collision would go unreported and the other member, which
         // may be a revision a demotion needs, would be silently dropped.
@@ -575,7 +546,7 @@ public enum LampWorkspaceSources {
             // own tests publish, and `storedRevisions` asks only for the
             // extension. So the only key with the store's own tolerance is
             // the name itself, and a matcher that parsed the convention broke
-            // on the convention's second shape (`decisions/0017`).
+            // on the convention's second shape.
             guard spellings[LampDevotionalAgentRevisionStore.foldedName(path)] == 1 else { continue }
             let folded = LampDevotionalAgentRevisionStore.foldedName(String(name))
             if names.contains(folded) { claimed.insert(path) }
@@ -692,7 +663,7 @@ public enum LampWorkspaceSources {
                 enumerator.skipDescendants()
                 continue
             }
-            // Not a source, so not in the ledger either (`decisions/0023`).
+            // Tool output stays out of the ledger because it is not a source.
             if values.isDirectory == true,
                LampWritingWorkspaceLayout.toolFolders.contains(url.lastPathComponent) {
                 enumerator.skipDescendants()

@@ -64,6 +64,28 @@ struct LampWorkspaceTextFileStoreTests {
         }
     }
 
+    @Test func createsMarkdownDocumentsWithNFCFilenames() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LampWritingDocumentStore(rootURL: root)
+        let workspace = store.folderURL(writingID: "w")
+        let composed = "R\u{F6}mer.md"
+        let snapshot = try LampWorkspaceTextFileStore.createMarkdownDocument(
+            named: "Ro\u{308}mer.md", in: workspace, initialContents: "Romans"
+        )
+
+        let url = try store.url(writingID: "w", name: composed)
+        #expect(try String(contentsOf: url, encoding: .utf8) == "Romans")
+        // Apple hands a file URL's path back decomposed whatever was written,
+        // so the bytes are asked of the file only where they are kept.
+        #if os(Linux)
+        #expect(snapshot.id.utf8.elementsEqual(composed.utf8))
+        let names = try FileManager.default.contentsOfDirectory(atPath: workspace.path)
+        #expect(names.map { Array($0.utf8) } == [Array(composed.utf8)])
+        #endif
+    }
+
     @Test func createsSafeUniquelyNamedMarkdownDocuments() throws {
         let workspace = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)

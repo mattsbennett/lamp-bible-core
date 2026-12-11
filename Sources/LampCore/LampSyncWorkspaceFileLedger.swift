@@ -2,7 +2,7 @@ import Foundation
 import LampModuleKit
 #if canImport(Darwin)
 import Darwin
-#else
+#elseif canImport(Glibc)
 import Glibc
 #endif
 
@@ -36,8 +36,8 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
     /// **Local only** — it is not in `Portable`, because it is this device's
     /// housekeeping and no other device's business. Whether the file is
     /// *here* is never stored: it is observed, every time, from the disk.
-    /// Everything the feature shows or withholds is a function of the two
-    /// (`decisions/0021`, "one act per path").
+    /// The act for each path and the file's presence together determine
+    /// what the feature shows or withholds.
     ///
     /// This replaced a set of offloaded keys and a dictionary of fetch times
     /// whose value meant "asked at" until the file arrived and "landed at"
@@ -45,8 +45,7 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
     /// one shape: two representations that had to agree and did not. A key
     /// cannot be both offloaded and wanted now, because it holds one value.
     ///
-    /// Recorded rather than inferred, which is the fourth time that
-    /// distinction has had to be made (`decisions/0016`, `0017`, `0018`).
+    /// Each act is recorded because absence alone cannot establish intent.
     /// Withholding every absent source looked equivalent and is not: it
     /// cannot tell a file this device offloaded from one it has never seen, so a
     /// new device withheld every source in the library and could never fetch
@@ -78,7 +77,7 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
 
     /// The digest of each source as it left, so the copy that comes back can
     /// be told from another: the quarantine mark goes only onto the same
-    /// bytes, and a copy that differs is said (`decisions/0022`).
+    /// bytes, and a copy that differs is reported.
     public var offloadedDigest: [String: String] = [:]
 
     /// What a pass found about sources that came back, for the next look at
@@ -92,8 +91,7 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
     /// Sources away from this device that the server's manifest neither counts
     /// nor records the deletion of — a tombstone expired, or an older
     /// manifest restored. Drawn as no longer on the server for the reader to
-    /// remove from the list; never forgotten on absence alone, which is the
-    /// inference `decisions/0018` refuses.
+    /// remove from the list. Absence alone never clears the entry.
     public var unaccounted: Set<String> = []
 
     /// Which file a request to offload was made about, as its place on disk
@@ -113,8 +111,7 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
         /// file is still here: the offload happens after the next sync
         /// finishes, alongside the inactivity sweep, so that every deletion
         /// happens at one moment, with a fresh look at the server and nothing
-        /// else running (owner's decision, `decisions/0021`). The only act a
-        /// present file keeps.
+        /// else running. The only act a present file keeps.
         case leaving
         /// This device let the file go; the server keeps it. Withheld while no
         /// file is here.
@@ -415,9 +412,8 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
             // removed it, because this device offloaded it to free space, or
             // because something in the workspace tidied up — and inferring
             // "delete it everywhere" from any of those is how a reader loses
-            // an 86 MB source they never meant to touch. It is the same
-            // mistake `decisions/0016` and `0017` were written about, in a
-            // third place: only the code that did the removing can say why.
+            // an 86 MB source they never meant to touch. Only the code
+            // that did the removing can say why.
             //
             // So a context deletion is recorded by the act that makes it
             // (`WorkspaceContextFileStore.deleteContextFile`), and a context
@@ -471,7 +467,7 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
     /// marked with nothing — the mark was about the file that left, not
     /// about whatever now has its name. Neither case deletes anything: a
     /// missing mark is a thing to say, not a reason to throw away a file the
-    /// reader may have put there (`decisions/0022`).
+    /// reader may have put there.
     ///
     /// What left is kept until a copy at the path has been checked, whenever
     /// that is: on the import that brought it, or — where that import failed

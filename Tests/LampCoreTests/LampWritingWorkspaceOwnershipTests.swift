@@ -49,12 +49,13 @@ struct LampWritingWorkspaceOwnershipTests {
         var indent = "    "
     }
 
-    private static let surfaces: [Surface] = [
-        Surface(
-            file: "LampWorkspaceSkillStore.swift",
-            declaration: "public enum LampWorkspaceSkillStore {",
-            exemptions: skillStoreExemptions
-        ),
+    private static let skillStore = Surface(
+        file: "LampWorkspaceSkillStore.swift",
+        declaration: "public enum LampWorkspaceSkillStore {",
+        exemptions: skillStoreExemptions
+    )
+
+    private static let workspaceFiles: [Surface] = [
         Surface(
             file: "LampSyncWorkspaceSources.swift",
             declaration: "public enum LampWorkspaceSources {",
@@ -150,8 +151,16 @@ struct LampWritingWorkspaceOwnershipTests {
         return declarations
     }
 
+    @Test func everySkillStoreFunctionHasAnOwnerOrAnExemption() throws {
+        try checkOwnership(of: [Self.skillStore])
+    }
+
     @Test func everyWorkspaceFileFunctionHasAnOwnerOrAnExemption() throws {
-        for surface in Self.surfaces {
+        try checkOwnership(of: Self.workspaceFiles)
+    }
+
+    private func checkOwnership(of surfaces: [Surface]) throws {
+        for surface in surfaces {
             let unowned = try declarations(on: surface)
                 .filter { !$0.isOwned && surface.exemptions[$0.name] == nil }
                 .map(\.name)
@@ -165,8 +174,16 @@ struct LampWritingWorkspaceOwnershipTests {
         }
     }
 
-    @Test func everyExemptionNamesADeclaration() throws {
-        for surface in Self.surfaces {
+    @Test func everySkillStoreExemptionNamesADeclaration() throws {
+        try checkExemptions(on: [Self.skillStore])
+    }
+
+    @Test func everyWorkspaceFileExemptionNamesADeclaration() throws {
+        try checkExemptions(on: Self.workspaceFiles)
+    }
+
+    private func checkExemptions(on surfaces: [Surface]) throws {
+        for surface in surfaces {
             let declared = Set(try declarations(on: surface).map(\.name))
             let stale = Set(surface.exemptions.keys).subtracting(declared).sorted()
             #expect(stale.isEmpty, "Stale exemptions in \(surface.declaration) \(stale.joined(separator: ", "))")
