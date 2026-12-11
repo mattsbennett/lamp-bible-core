@@ -209,7 +209,7 @@ public enum LampModuleMedia {
             guard keys.insert(LampBookMediaFiles.fileSystemKey(file.path)).inserted else {
                 throw refusal("\(file.path) is another file's name on this device")
             }
-            let parts = file.path.split(separator: "/")
+            let parts = LampPath.components(file.path)
             for end in parts.indices.dropLast() {
                 folders.insert(LampBookMediaFiles.fileSystemKey(parts[...end].joined(separator: "/")))
             }

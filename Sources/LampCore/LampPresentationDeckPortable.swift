@@ -29,27 +29,14 @@ public enum LampPresentationDeckPortableLayout {
 
     /// An image file directly inside the assets directory.
     public static func isAssetPath(_ path: String) -> Bool {
-        let components = path.split(separator: "/", omittingEmptySubsequences: false)
-        guard components.count == 4,
-              components[0] == Substring(LampPortableBackupLayout.workspacesDirectory),
-              components[1] == Substring(LampPresentationDeckStore.directoryName),
-              components[2] == Substring(LampPresentationDeckStore.assetsDirectoryName),
-              let filename = components.last
-        else { return false }
-        return !filename.isEmpty && !filename.hasPrefix(".")
+        LampSyncFolderLayout.kind(of: path) == .deckAsset
     }
 
     /// A deck file directly inside the presentations directory. Nested paths are
     /// rejected so a deck can never be read from a subdirectory a future format
     /// version might use for something else.
     public static func isDeckPath(_ path: String) -> Bool {
-        let components = path.split(separator: "/", omittingEmptySubsequences: false)
-        guard components.count == 3,
-              components[0] == Substring(LampPortableBackupLayout.workspacesDirectory),
-              components[1] == Substring(LampPresentationDeckStore.directoryName),
-              let filename = components.last
-        else { return false }
-        return filename.lowercased().hasSuffix(".\(deckExtension)") && !filename.hasPrefix(".")
+        LampSyncFolderLayout.kind(of: path) == .deck
     }
 }
 
@@ -184,7 +171,7 @@ public extension LampPresentationDeck {
             slides
                 .flatMap(\.assetPaths)
                 .filter { LampPresentationDeckValidator.isSafeAssetPath($0) }
-                .compactMap { $0.split(separator: "/").last.map(String.init) }
+                .compactMap { LampPath.components($0).last }
         )
     }
 }
@@ -233,11 +220,9 @@ public extension LampSyncArchive {
     /// Images carried alongside the decks.
     func presentationAssetRevisions() -> [LampPresentationAssetRevision] {
         entries.compactMap { entry in
-            guard LampPresentationDeckPortableLayout.isAssetPath(entry.path),
-                  let name = entry.path.split(separator: "/").last
-            else { return nil }
+            guard LampPresentationDeckPortableLayout.isAssetPath(entry.path) else { return nil }
             return LampPresentationAssetRevision(
-                name: String(name),
+                name: LampPath.splitLast(entry.path).name,
                 data: entry.data,
                 modifiedAt: entry.modifiedAt
             )

@@ -102,7 +102,7 @@ public enum LampSyncLibraryMigration {
         // The portable tree's writings are JSON documents; a writing in the
         // per-file layout is a `.lamp` module in the same folder.
         if head == LampPortableBackupLayout.devotionalsDirectory, components.count == 2,
-           path.lowercased().hasSuffix(".json") {
+           LampPath.hasSuffix(".json", in: components[1].lowercased()) {
             return .republished
         }
         if republishedDirectories.contains(head) { return .republished }

@@ -38,6 +38,16 @@ struct LampSyncFolderLibraryTests {
         }
     }
 
+    @Test func aModuleIDCannotSupplyAnExtraMediaFolder() {
+        let id = "book/\u{301}subfolder"
+        #expect(throws: LampSyncFolderLayout.PathError.self) {
+            try LampSyncFolderLayout.bookMediaPath(moduleID: id, path: "photo.png")
+        }
+        #expect(throws: LampSyncFolderLayout.PathError.self) {
+            try LampSyncFolderLayout.noteModuleMediaPath(moduleID: id, filename: "photo.png")
+        }
+    }
+
     @Test func containmentRequiresTheSameDirectoryBytesAndASeparator() {
         let root = URL(fileURLWithPath: "/library/Café", isDirectory: true)
         for other in ["/library/Cafés/a", "/library/Café/../a", root.path] {
@@ -54,11 +64,49 @@ struct LampSyncFolderLibraryTests {
         for bad in WorkspacePathExamples.unsafe + ["w/", "w/.\u{301}hidden"] {
             #expect(LampSyncFolderLayout.kind(of: "Workspaces/" + bad) == nil)
         }
-        for path in WorkspacePathExamples.unsafe + ["w/"] {
+        for path in ["", "/file", "w/", "w//file", "w/./file", "w/../file"] {
             let data = try JSONEncoder().encode(["entries": [LampSyncLibraryManifest.Entry(path: path)]])
             #expect(throws: LampSyncLibraryManifest.ManifestError.outsideLayout(path)) {
                 try JSONDecoder().decode(LampSyncLibraryManifest.self, from: data)
             }
+        }
+    }
+
+    @Test func legacyManifestPathsSurviveWithoutBecomingWork() throws {
+        let legacy = WorkspacePathExamples.unsafe.filter { !$0.isEmpty } + ["BookMedia/b/../\u{301}photo.jpg"]
+        var records = legacy.map { path in
+            var entry = LampSyncLibraryManifest.Entry(path: path)
+            entry.presentSince = 1
+            entry.revision = "old"
+            return entry
+        }
+        records[0].deletedAt = 2
+        let data = try JSONEncoder().encode(["entries": records])
+        let decoded = try JSONDecoder().decode(LampSyncLibraryManifest.self, from: data)
+        let live = "Notes/\u{301}notes.lamp"
+        let manifest = try LampSyncLibraryManifest().merged(with: decoded).formatFour()
+            .pruned(now: .max, present: [])
+            .recordingWrite(live, revision: "new", replacing: nil, at: 3)
+        let bundle = try LampSyncSettingsBundle(manifest: manifest).encoded()
+        let carried = try LampSyncSettingsBundle.decode(bundle).manifest
+        #expect(carried.paths == [live])
+        #expect(carried.members.map(\.path) == [live])
+        #expect(carried.tombstones.isEmpty)
+        let saved = try JSONDecoder().decode(
+            [String: [LampSyncLibraryManifest.Entry]].self, from: JSONEncoder().encode(carried)
+        )
+        #expect(saved["entries"]?.filter { $0.path != live } == records.sorted { $0.path < $1.path })
+        for path in legacy {
+            #expect(throws: LampSyncLibraryManifest.ManifestError.outsideLayout(path)) {
+                try carried.recordingWrite(path, revision: nil, replacing: nil, at: 4)
+            }
+            #expect(throws: LampSyncLibraryManifest.ManifestError.outsideLayout(path)) {
+                try carried.removing(path, at: 4, revision: nil)
+            }
+        }
+        let duplicate = try JSONEncoder().encode(["entries": [records[0], records[0]]])
+        #expect(throws: LampSyncLibraryManifest.ManifestError.duplicatePath(legacy[0])) {
+            try JSONDecoder().decode(LampSyncLibraryManifest.self, from: duplicate)
         }
     }
 

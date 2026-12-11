@@ -50,6 +50,18 @@ struct LampPresentationDeckListingCacheTests {
         LampPresentationDeckCache.shared.readCount(at: store.deckFileURL(for: id))
     }
 
+    @Test func pruningAListingForgetsMarkedNames() throws {
+        let (store, root) = try store()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = try store.save(deck("\u{301}talk", title: "Talk"))
+        let revision = try LampDatabaseFileRevision(url: url)
+        let cache = LampPresentationDeckCache.shared
+        _ = try store.decks()
+        #expect(cache.deck(at: url, revision: revision, on: revision.device) != nil)
+        cache.keepingOnly([], under: store.decksDirectoryURL)
+        #expect(cache.deck(at: url, revision: revision, on: revision.device) == nil)
+    }
+
     @Test func listsAgainWithoutReadingTheFiles() throws {
         let (store, root) = try store()
         defer { try? FileManager.default.removeItem(at: root) }

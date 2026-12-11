@@ -56,7 +56,7 @@ public struct LampWebDAVHTTP: Sendable {
             for component in components {
                 built.appendPathComponent(component)
             }
-            if hasTrailingSlash && !built.path.hasSuffix("/"),
+            if hasTrailingSlash && !LampPath.hasSuffix("/", in: built.path),
                var parts = URLComponents(url: built, resolvingAgainstBaseURL: false) {
                 parts.path += "/"
                 built = parts.url ?? built

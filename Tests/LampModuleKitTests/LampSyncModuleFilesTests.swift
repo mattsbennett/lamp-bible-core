@@ -2,6 +2,16 @@ import Testing
 @testable import LampModuleKit
 
 struct LampSyncModuleFilesTests {
+    @Test func aPrependedScalarStaysWithTheIDBeforeAnExtension() throws {
+        let id = "study\u{600}"
+        let path = try LampSyncFolderLayout.modulePath(kind: .translations, moduleID: id)
+        #expect(LampSyncFolderLayout.remoteModuleID(of: path) == id)
+        #expect(LampSyncModuleFiles.moduleID(from: id + ".LAMP") == id)
+        #expect(LampSyncModuleFiles.preferredPath(among: [path, "a.db"], installedPath: nil) == path)
+        let deck = try LampSyncFolderLayout.deckPath(deckID: id)
+        #expect(LampSyncFolderLayout.kind(of: deck) == .deck)
+    }
+
     @Test func missingRemoteRevisionAlwaysRequiresImport() {
         #expect(LampSyncModuleFiles.needsImport(
             isNew: false,

@@ -93,6 +93,11 @@ public struct LampSyncLibraryManifest: Codable, Equatable, Sendable {
 
     var entries: [String: Entry]
 
+    /// Older clients could record paths that are unsafe to walk. Carry their
+    /// stamps across merges and format changes, outside every working set
+    /// (including the tombstones a pass can reap or prune).
+    private var inert: [String: Entry] = [:]
+
     /// Empty. Deliberately there is no way to make one from a listing.
     public init() {
         entries = [:]
@@ -200,6 +205,7 @@ public struct LampSyncLibraryManifest: Codable, Equatable, Sendable {
     public func merged(with other: Self) -> Self {
         var copy = self
         copy.entries.merge(other.entries) { $0.merged(with: $1) }
+        copy.inert.merge(other.inert) { $0.merged(with: $1) }
         return copy
     }
 
@@ -243,6 +249,7 @@ public struct LampSyncLibraryManifest: Codable, Equatable, Sendable {
         copied: [String: String] = [:], putBack: Set<String> = [], at now: Int64 = 0
     ) -> Self {
         var moved = Self()
+        moved.inert = inert
         for entry in entries.values {
             guard let target = LampSyncFolderLayout.formatFourPath(ofFormatThree: entry.path) else {
                 if LampSyncFolderLayout.kind(of: entry.path) == nil { moved.entries[entry.path] = entry }
@@ -302,18 +309,29 @@ public struct LampSyncLibraryManifest: Codable, Equatable, Sendable {
     /// so this version passes them on rather than dropping them.
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(sorted, forKey: .entries)
+        let all = inert.isEmpty ? sorted : (Array(entries.values) + inert.values).sorted { $0.path < $1.path }
+        try container.encode(all, forKey: .entries)
+    }
+
+    /// Reproduce the old Character boundaries only to recognize past records.
+    /// A path admitted here never becomes a path to read or write.
+    private static func legacyDecoderAccepted(_ path: String) -> Bool {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        return !path.hasPrefix("/") && parts.allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
     }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         entries = [:]
         for entry in try container.decode([Entry].self, forKey: .entries) {
-            guard LampPath.components(entry.path).allSatisfy(LampPath.isComponent) else {
-                throw ManifestError.outsideLayout(entry.path)
-            }
-            guard entries.updateValue(entry, forKey: entry.path) == nil else {
-                throw ManifestError.duplicatePath(entry.path)
+            let path = entry.path
+            guard entries[path] == nil, inert[path] == nil else { throw ManifestError.duplicatePath(path) }
+            if LampPath.components(path).allSatisfy(LampPath.isComponent) {
+                entries[path] = entry
+            } else if Self.legacyDecoderAccepted(path) {
+                inert[path] = entry
+            } else {
+                throw ManifestError.outsideLayout(path)
             }
         }
     }

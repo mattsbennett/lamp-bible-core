@@ -2,6 +2,7 @@
 import CoreGraphics
 #endif
 import Foundation
+import LampModuleKit
 
 /// Where a picture's subject is, as fractions of the picture: `x` from its
 /// left edge, `y` from its top, each 0 to 1.
@@ -208,7 +209,7 @@ public enum LampPresentationVideo {
 
     /// Whether Lamp plays the video at `path`, judged by its extension.
     public static func isPlayable(_ path: String) -> Bool {
-        let name = path.split(separator: "/").last.map(String.init) ?? path
+        let name = LampPath.splitLast(path).name
         guard let dot = name.lastIndex(of: "."), dot != name.startIndex else { return false }
         return extensions.contains(name[name.index(after: dot)...].lowercased())
     }

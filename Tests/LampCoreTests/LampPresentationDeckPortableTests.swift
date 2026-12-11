@@ -40,6 +40,34 @@ struct LampPresentationDeckPortableTests {
         #expect(LampPresentationDeckPortableLayout.isDeckPath("Workspaces/Presentations/A.LAMPDECK"))
     }
 
+    @Test func publishedMarkedDeckAndAssetReachThePortableReader() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LampPresentationDeckStore(rootURL: root)
+        var deck = LampPresentationDeck.starter(title: "Hope")
+        deck.id = "\u{301}hope"
+        let url = try store.save(deck)
+        #expect(url.lastPathComponent.utf8.elementsEqual((deck.id + ".lampdeck").utf8))
+        let asset = "\u{FF9E}map.png"
+        try FileManager.default.createDirectory(at: store.assetsDirectoryURL, withIntermediateDirectories: true)
+        try Data("map".utf8).write(to: store.assetsDirectoryURL.appendingPathComponent(asset))
+        let published = LampSyncLocalFiles.decks(inLibraryAt: root)
+        #expect(published.unplaceable.isEmpty)
+        let archive = LampSyncArchive(formatVersion: 1, entries: try published.candidates.map {
+            .init(path: $0.path, data: try Data(contentsOf: $0.url), modifiedAt: .distantPast)
+        })
+        try archive.validate()
+        #expect(archive.presentationDeckRevisions().map(\.id) == [deck.id])
+        #expect(archive.presentationAssetRevisions().map { Array($0.name.utf8) } == [Array(asset.utf8)])
+        let received = root.appendingPathComponent("Received", isDirectory: true)
+        let merged = try LampPresentationAssetFiles.merge(archive.presentationAssetRevisions(), into: received)
+        #expect(merged)
+        #expect(try Data(contentsOf: received.appendingPathComponent(asset)) == Data("map".utf8))
+        #expect(LampPresentationDeckValidator.travelsWithItsDeck("Assets/" + asset))
+        #expect(!LampPresentationDeckPortableLayout.isAssetPath("Workspaces/Presentations/Assets/sub/" + asset))
+        #expect(!LampPresentationDeckPortableLayout.isDeckPath("Workspaces/Presentations/sub/" + url.lastPathComponent))
+    }
+
     @Test("Only deck files directly inside the presentations directory are read")
     func layoutRejectsOtherPaths() {
         let rejected = [

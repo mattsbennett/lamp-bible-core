@@ -121,6 +121,23 @@ struct LampModuleMediaImportTests {
 
     // MARK: Round trips
 
+    @Test func aFileCannotBeAMarkedPicturesParent() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let path = "figures/\u{301}one.png"
+        let book = Self.book.replacingOccurrences(of: "figures/one.png", with: path)
+        let plain = try fixture.compiled(Data(book.utf8), id: "B", in: "plain")
+        let source = try fixture.carrying(plain) { db in
+            try Self.createTable(in: db)
+            try Self.insert("figures", Self.one, in: db)
+            try Self.insert(path, Self.two, in: db)
+        }
+        do {
+            _ = try await fixture.library.install(from: source)
+            Issue.record("Installed a file as another file's parent")
+        } catch LampLibraryError.invalidModuleMedia {}
+    }
+
     @Test func aBooksPicturesGoInWhereSyncPutsThemAndTheModuleIsStoredWithout() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

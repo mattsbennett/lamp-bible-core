@@ -311,6 +311,14 @@ struct LampPortableModuleInspectorTests {
         let descriptor = try LampPortableModuleInspector.inspect(compressedData: archive)
         #expect(descriptor.id == "real-module-id")
         #expect(descriptor.kind == .dictionary)
+
+        try queue.write { db in
+            try db.execute(sql: "UPDATE module_format SET module_id = ?", arguments: ["a/\u{301}b"])
+        }
+        let unsafe = try Data(contentsOf: databaseURL)
+        #expect(throws: LampPortableModuleInspector.InspectionError.self) {
+            try LampPortableModuleInspector.inspect(databaseData: unsafe)
+        }
     }
 
     @Test func rejectsDamagedModule() {

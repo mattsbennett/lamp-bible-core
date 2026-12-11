@@ -84,16 +84,16 @@ public enum LampPortableModuleInspector {
         fileManager: FileManager = .default
     ) throws -> LampPortableModuleDescriptor {
         let lowercased = filename.lowercased()
-        let canonical = lowercased.hasSuffix(".lamp")
+        let canonical = LampPath.hasSuffix(".lamp", in: lowercased)
         let result: LampPortableModuleDescriptor
         do {
-            result = try lowercased.hasSuffix(".db")
+            result = try LampPath.hasSuffix(".db", in: lowercased)
                 ? inspect(databaseData: data, fileManager: fileManager)
                 : inspect(compressedData: data, fileManager: fileManager)
         } catch InspectionError.missingIdentity where !canonical || expectedKind == .highlights {
             try validateLegacyFallback(
                 data: data,
-                uncompressed: lowercased.hasSuffix(".db"),
+                uncompressed: LampPath.hasSuffix(".db", in: lowercased),
                 expectedID: fallbackID,
                 kind: expectedKind,
                 fileManager: fileManager
@@ -543,7 +543,7 @@ public enum LampPortableModuleInspector {
         id: String,
         kind: LampModuleKind
     ) throws -> LampPortableModuleDescriptor {
-        guard !id.isEmpty, !id.contains("/"), !id.contains("\\"), !id.contains("\0") else {
+        guard !id.isEmpty, !LampPath.hasSeparator(id), !id.unicodeScalars.contains("\\"), !id.contains("\0") else {
             throw InspectionError.missingIdentity
         }
         return LampPortableModuleDescriptor(id: id, kind: kind)

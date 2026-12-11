@@ -438,7 +438,7 @@ public enum LampSyncSettingsStore {
         let kindFolders = Set(LampSyncContentKind.allCases.flatMap { [$0.rawValue, $0.folder] })
         for folder in kindFolders.sorted() where names.contains(folder) {
             let entries = try await store.list(directory: folder + "/") ?? []
-            if entries.contains(where: { !$0.isDirectory && !$0.name.hasPrefix(".") }) {
+            if entries.contains(where: { !$0.isDirectory && $0.name.unicodeScalars.first != "." }) {
                 contentFound = true
                 break
             }

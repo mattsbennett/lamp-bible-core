@@ -374,8 +374,7 @@ extension LampSyncFilePlan {
 
     /// The folder a path is listed in.
     static func folder(of path: String) -> String {
-        guard let slash = path.lastIndex(of: "/") else { return "" }
-        return String(path[..<slash])
+        LampPath.splitLast(path).folder
     }
 
     /// The listed files' revisions as a listing reports them, reading no

@@ -133,6 +133,27 @@ struct LampSyncArchiveTests {
         })?.data == Data("ledger".utf8))
     }
 
+    @Test func markedModulesAreSelectedOnlyAtTheExpectedDepth() throws {
+        let manifest = LampPortableBackupManifest(
+            generatedAt: .distantPast,
+            summary: .init(moduleCount: 1, noteDocumentCount: 0, highlightDocumentCount: 0, devotionalDocumentCount: 0)
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let name = "\u{301}study.lamp"
+        let paths = ["Modules/" + name, "Compatibility/Notes/" + name]
+        let files = (paths + ["Modules/sub/" + name, "Compatibility/Notes/sub/" + name]).map {
+            LampSyncArchive.Entry(path: $0, data: Data(), modifiedAt: .distantPast)
+        }
+        let archive = LampSyncArchive(formatVersion: 1, entries: files + [
+            .init(path: LampPortableBackupLayout.manifestPath, data: try encoder.encode(manifest), modifiedAt: .distantPast)
+        ])
+        #expect(try archive.syncableModuleEntries().map(\.path) == paths)
+        try LampCompatibilityManifest(files: [
+            .init(path: "Notes/" + name, data: Data(), baseRevision: nil)
+        ]).validate(against: archive)
+    }
+
     @Test func selectsOnlyDirectPortableModulesAfterCheckingManifest() throws {
         let manifest = LampPortableBackupManifest(
             generatedAt: .distantPast,

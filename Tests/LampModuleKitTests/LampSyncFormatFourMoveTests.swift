@@ -385,6 +385,29 @@ struct LampSyncFormatFourMoveTests {
         #expect(!deleted.isMember && deleted.deletes(revision: "\"anything\""))
     }
 
+    @Test func aMarkedDotDoesNotMakeAnEarlierLibrary() async throws {
+        let store = MoveStore()
+        store.put("Devotionals/.\u{301}hidden.lamp", Data(), "\"old\"")
+        #expect(try await LampSyncSettingsStore.earlierLibrary(in: store) == nil)
+        store.put("Devotionals/visible.lamp", Data(), "\"new\"")
+        #expect(try await LampSyncSettingsStore.earlierLibrary(in: store) == .phone)
+    }
+
+    @Test func aMarkedWritingArrivingLateIsCopiedOnRead() async throws {
+        let store = MoveStore()
+        let name = "\u{301}sermons.lamp"
+        let path = "Writing/" + name
+        let manifest = try LampSyncLibraryManifest().recordingWrite(path, revision: nil, replacing: nil, at: 5)
+        store.put(LampSyncSettingsStore.path, try LampSyncSettingsBundle(manifest: manifest).encoded(), "\"bundle\"")
+        let bytes = Data("late".utf8)
+        store.put("Devotionals/" + name, bytes, "\"old\"")
+
+        let arrived = try #require(try await LampSyncSettingsStore.read(from: store, patience: .immediate))
+        #expect(store.data(path) == bytes)
+        let revision = try #require(arrived.bundle.manifest.entry(at: path)?.revision)
+        #expect(revision == store.revision(of: path))
+    }
+
     /// A member whose file iCloud had not delivered when the library moved
     /// is copied once it reaches the old path.
     @Test func aMemberThatArrivesLateIsCopiedWhenItDoes() async throws {
@@ -677,12 +700,13 @@ private class MoveStore: LampSyncRemoteStore, @unchecked Sendable {
     func revision(of path: String) -> String? { files[path]?.1 }
 
     func list(directory: String) async throws -> [LampSyncRemoteEntry]? {
-        let prefix = directory.hasSuffix("/") ? directory : directory + "/"
+        let prefix = directory.isEmpty || LampPath.hasSuffix("/", in: directory) ? directory : directory + "/"
         var entries: [String: LampSyncRemoteEntry] = [:]
-        for path in files.keys where path.hasPrefix(prefix) {
-            let rest = path.dropFirst(prefix.count)
-            let name = String(rest.prefix { $0 != "/" })
-            let isDirectory = rest.contains("/")
+        for path in files.keys {
+            guard let rest = LampPath.removingPrefix(prefix, from: path) else { continue }
+            let parts = LampPath.components(rest)
+            let name = parts[0]
+            let isDirectory = parts.count > 1
             entries[name] = LampSyncRemoteEntry(
                 path: prefix + name, name: name, isDirectory: isDirectory,
                 revision: isDirectory ? nil : files[path]?.1, modifiedAt: nil, size: nil

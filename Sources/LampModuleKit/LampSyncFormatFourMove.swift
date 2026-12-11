@@ -137,7 +137,7 @@ public enum LampSyncFormatFourMove {
         in store: any LampSyncRemoteStore, beside manifest: LampSyncLibraryManifest
     ) async throws -> (unaccounted: [String], putBack: Set<String>) {
         func visible(_ entries: [LampSyncRemoteEntry]?) -> [LampSyncRemoteEntry] {
-            (entries ?? []).filter { !$0.name.hasPrefix(".") }
+            (entries ?? []).filter { $0.name.unicodeScalars.first != "." }
         }
         var found: [(path: String, revision: String?)] = []
         let folder = LampSyncFolderLayout.FormatThree.writingFolder
@@ -276,13 +276,9 @@ public enum LampSyncFormatFourMove {
             listings[folder] = files
             return files
         }
-        func split(_ path: String) -> (folder: String, name: String) {
-            let slash = path.lastIndex(of: "/")!
-            return (String(path[..<slash]), String(path[path.index(after: slash)...]))
-        }
         var recovered: [String: String] = [:]
         for entry in waiting {
-            let (folder, name) = split(entry.path)
+            let (folder, name) = LampPath.splitLast(entry.path)
             if let listed = try await files(in: folder)[name] {
                 // There already. A folder lists no revisions, so one is asked
                 // for, once: recorded, it is not asked again.
@@ -293,7 +289,7 @@ public enum LampSyncFormatFourMove {
             guard let expected = LampSyncFolderLayout.formatThreePath(ofFormatFour: entry.path) else { continue }
             // The old file by what it moves to, so `devotionals.LAMP` is
             // found as surely as `devotionals.lamp`.
-            let (oldFolder, _) = split(expected)
+            let (oldFolder, _) = LampPath.splitLast(expected)
             guard let source = try await files(in: oldFolder).keys
                 .map({ "\(oldFolder)/\($0)" })
                 .first(where: { LampSyncFolderLayout.formatFourPath(ofFormatThree: $0) == entry.path })

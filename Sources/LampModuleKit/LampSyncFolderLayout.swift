@@ -192,11 +192,11 @@ public enum LampSyncFolderLayout {
     }
 
     public static func deckPath(deckID: String) throws -> String {
-        try checked([decksDirectory], "\(deckID).\(deckExtension)")
+        try checked(LampPath.components(decksDirectory), "\(deckID).\(deckExtension)")
     }
 
     public static func deckAssetPath(filename: String) throws -> String {
-        try checked([deckAssetsDirectory], filename)
+        try checked(LampPath.components(deckAssetsDirectory), filename)
     }
 
     /// Where a writing's review marks live, or those of one document
@@ -404,8 +404,8 @@ public enum LampSyncFolderLayout {
         guard head == workspacesDirectory else { return nil }
         if components[1] == "Presentations" {
             if components.count == 3 {
-                return components[2].lowercased().hasSuffix(".\(deckExtension)")
-                    && components[2].count > deckExtension.count + 1 ? .deck : nil
+                return LampPath.hasSuffix(".\(deckExtension)", in: components[2].lowercased())
+                    && components[2].utf8.count > deckExtension.utf8.count + 1 ? .deck : nil
             }
             // Anything else under the deck folder belongs to the deck format.
             return components.count == 4 && components[2] == "Assets" ? .deckAsset : nil
@@ -424,7 +424,7 @@ public enum LampSyncFolderLayout {
         let components = LampPath.components(path)
         guard components.count == 2, components[0] == LampSyncContentKind.notes.folder,
               let id = LampSyncModuleFiles.moduleID(from: components[1]),
-              components[1].lowercased().hasSuffix(".\(moduleExtension)")
+              isModuleFilename(components[1])
         else { return false }
         return LampSyncModuleFiles.canonicalIdentity(id, isNotes: true) != id
     }
@@ -437,7 +437,7 @@ public enum LampSyncFolderLayout {
     public static func remoteModuleID(of path: String) -> String? {
         let components = LampPath.components(path)
         switch kind(of: path) {
-        case .module: return String(components[1].dropLast(moduleExtension.count + 1))
+        case .module: return LampSyncModuleFiles.moduleID(from: components[1])
         case .devotionalMedia, .noteMedia, .bookMedia, .commentaryMedia: return components[1]
         default: return nil
         }
@@ -532,7 +532,8 @@ public enum LampSyncFolderLayout {
     }
 
     private static func isModuleFilename(_ name: String) -> Bool {
-        name.lowercased().hasSuffix(".\(moduleExtension)") && name.count > moduleExtension.count + 1
+        LampPath.hasSuffix(".\(moduleExtension)", in: name.lowercased())
+            && name.utf8.count > moduleExtension.utf8.count + 1
     }
 
     /// No empty, relative or hidden component. Hidden covers iCloud's
@@ -543,7 +544,8 @@ public enum LampSyncFolderLayout {
 
     private static func checked(_ directories: [String], _ filename: String) throws -> String {
         let path = (directories + [filename]).joined(separator: "/")
-        guard isSafeComponent(filename), kind(of: path) != nil else { throw PathError.unsafe(path) }
+        guard directories.allSatisfy(isSafeComponent), isSafeComponent(filename),
+              kind(of: path) != nil else { throw PathError.unsafe(path) }
         return path
     }
 }

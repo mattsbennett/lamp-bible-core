@@ -140,6 +140,8 @@ struct LampPresentationPictureTests {
         #expect(LampPresentationVideo.isPlayable("Assets/a.b.mov"))
         #expect(!LampPresentationVideo.isPlayable("Assets/loop.avi"))
         #expect(!LampPresentationVideo.isPlayable("Assets/.mp4"))
+        let hidden = "folder\u{600}/.mp4"
+        #expect(!LampPresentationVideo.isPlayable(hidden))
         #expect(!LampPresentationVideo.isPlayable("Assets/mp4"))
         let deck = LampPresentationDeck(title: "Deck", slides: [.init(layout: .titleAndBody, blocks: [
             .init(kind: .title, text: "T"),

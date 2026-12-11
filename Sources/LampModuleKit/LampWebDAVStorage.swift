@@ -52,10 +52,12 @@ public struct LampWebDAVStorage: Sendable, LampSyncRemoteStore {
 
     /// Whether a listing names `requested` as a collection.
     static func listsCollection(_ items: [LampWebDAVItem], at requested: String) -> Bool {
-        items.contains { item in
+        let requestedParts = LampPath.components(requested)
+        return items.contains { item in
             guard item.isDirectory else { return false }
             let found = item.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            return found == requested || requested.hasSuffix("/\(found)")
+            let parts = LampPath.components(found)
+            return requestedParts.suffix(parts.count).elementsEqual(parts)
         }
     }
 
@@ -246,7 +248,7 @@ public struct LampWebDAVStorage: Sendable, LampSyncRemoteStore {
         _ put: () async throws -> HTTPURLResponse
     ) async throws -> String? {
         var response = try await put()
-        if response.statusCode == 409, path.contains("/") {
+        if response.statusCode == 409, LampPath.hasSeparator(path) {
             try await LampSyncRemoteDirectories.prepareParents(for: path) { try await createDirectory($0) }
             response = try await put()
         }

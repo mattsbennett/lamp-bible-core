@@ -71,9 +71,9 @@ public struct LampCompatibilityManifest: Codable, Equatable, Sendable {
         let prefix = LampPortableBackupLayout.compatibleDirectory + "/"
         let payloads = Dictionary(uniqueKeysWithValues: entries
             .filter { LampSyncArchive.isCompatibleModulePath($0.path) }
-            .map {
-            (String($0.path.dropFirst(prefix.count)), $0.data)
-        })
+            .compactMap { entry in
+                LampPath.removingPrefix(prefix, from: entry.path).map { ($0, entry.data) }
+            })
         var seen = Set<String>()
         for file in files {
             guard seen.insert(file.path).inserted else {

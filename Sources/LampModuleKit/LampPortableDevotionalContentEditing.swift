@@ -735,10 +735,10 @@ extension LampPortableDevotionalContent {
               let end = line.range(of: "]("), line.hasSuffix(")") else { return nil }
         let label = String(line.dropFirst(start)[..<end.lowerBound])
         let url = String(line[end.upperBound..<line.index(before: line.endIndex)])
-        guard url.hasPrefix("media/"), !url.dropFirst(6).isEmpty else { return nil }
+        guard let id = LampPath.removingPrefix("media/", from: url), !id.isEmpty else { return nil }
         var block: [String: Any] = [
             "type": isImage ? "image" : "audio",
-            "mediaId": String(url.dropFirst(6)),
+            "mediaId": id,
         ]
         if !label.isEmpty { block["caption"] = ["text": label] }
         if isImage { block["alignment"] = "center" }

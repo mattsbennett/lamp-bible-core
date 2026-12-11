@@ -651,10 +651,10 @@ public actor LampLibrary {
     ) throws -> (LampInstalledModule, URL, LampBookMediaFiles.Folders) {
         let module = try installedModuleForExport(moduleID: moduleID)
         let destination = destinationURL.deletingLastPathComponent()
-            .resolvingSymlinksInPath().standardizedFileURL.path
+            .resolvingSymlinksInPath().standardizedFileURL
         for folder in [rootURL, modulesURL, databasesURL] {
-            let resolved = folder.resolvingSymlinksInPath().standardizedFileURL.path
-            guard destination != resolved, !destination.hasPrefix(resolved + "/") else {
+            let resolved = folder.resolvingSymlinksInPath().standardizedFileURL
+            guard destination.path != resolved.path, LampPath.relativePath(of: destination, under: resolved) == nil else {
                 throw LampLibraryError.invalidPersonalContent(
                     "Choose a place outside Lamp's library for the exported module."
                 )

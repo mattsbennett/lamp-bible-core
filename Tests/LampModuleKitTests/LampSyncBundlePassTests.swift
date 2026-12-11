@@ -149,6 +149,19 @@ struct LampSyncBundlePassTests {
         #expect(outcome.missing.isEmpty)
     }
 
+    @Test func aListedFolderIsRecognizedBeforeAMarkedFilename() throws {
+        for name in WorkspacePathExamples.names {
+            let path = try LampSyncFolderLayout.modulePath(kind: .translations, moduleID: name)
+            let manifest = try LampSyncLibraryManifest().recordingWrite(path, revision: "r", replacing: nil, at: 1)
+            let missing = LampSyncFilePlan.missing(
+                manifest: manifest,
+                local: [.init(path: path, changedSinceUpload: false, lastRevision: "r", savedAt: nil)],
+                deletedLocally: [:], found: [], listedFolders: ["Translations"]
+            )
+            #expect(missing[path] == .notOnServer)
+        }
+    }
+
     /// Who is missing, and why, path by path.
     @Test func whatTheListingDidNotFind() {
         var manifest = LampSyncLibraryManifest()

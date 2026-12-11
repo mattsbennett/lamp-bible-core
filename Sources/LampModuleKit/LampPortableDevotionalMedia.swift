@@ -127,10 +127,7 @@ public enum LampPortableDevotionalMedia {
     }
 
     public static func isSafePathComponent(_ value: String) -> Bool {
-        !value.isEmpty && value != "." && value != ".."
-            && !value.contains("/") && !value.contains("\\")
-            && !value.contains("\0")
-            && (value as NSString).lastPathComponent == value
+        LampPath.isComponent(value) && (value as NSString).lastPathComponent == value
     }
 
     public static func iOSRemotePath(
@@ -168,11 +165,8 @@ public enum LampPortableDevotionalMedia {
         if link.scheme == "lamp-media" {
             owner = link.host ?? ""
             filename = link.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        } else if link.scheme == nil, link.path.hasPrefix("media/"),
-                  let devotionalID,
-                  let reference = references.first(where: {
-                      $0.id == String(link.path.dropFirst("media/".count))
-                  }) {
+        } else if link.scheme == nil, let id = LampPath.removingPrefix("media/", from: link.path),
+                  let devotionalID, let reference = references.first(where: { $0.id == id }) {
             owner = devotionalID
             filename = reference.filename
         } else {
@@ -208,9 +202,9 @@ public enum LampPortableDevotionalMedia {
             range: NSRange(editorMarkdown.startIndex..<editorMarkdown.endIndex, in: editorMarkdown)
         )
         for match in matches.reversed() {
-            guard let idRange = Range(match.range(at: 1), in: portable),
-                  let fullRange = Range(match.range, in: portable) else { continue }
-            let id = String(portable[idRange])
+            guard let fullRange = Range(match.range, in: portable) else { continue }
+            // The capture can begin inside the slash's grapheme.
+            let id = (editorMarkdown as NSString).substring(with: match.range(at: 1))
             guard !richMediaIDs.contains(id) else { continue }
             portable.replaceSubrange(
                 fullRange, with: "](lamp-media://\(devotionalID)/\(id))"
@@ -237,16 +231,12 @@ public enum LampPortableDevotionalMedia {
         let matches = pattern.matches(in: markdown, range: range)
         var references: [Reference] = []
         for match in matches {
-            guard let pathRange = Range(match.range(at: 3), in: markdown),
-                  let urlRange = Range(match.range(at: 2), in: markdown) else {
+            guard let urlRange = Range(match.range(at: 2), in: markdown) else {
                 throw ReferenceError.malformedReference
             }
-            let path = markdown[pathRange]
-            guard let separator = path.firstIndex(of: "/") else {
-                throw ReferenceError.malformedReference
-            }
-            let id = String(path[..<separator])
-            let filename = String(path[path.index(after: separator)...])
+            let parts = LampPath.components((markdown as NSString).substring(with: match.range(at: 3)))
+            guard let id = parts.first, parts.count > 1 else { throw ReferenceError.malformedReference }
+            let filename = parts.dropFirst().joined(separator: "/")
             guard id == devotionalID else { throw ReferenceError.wrongDevotional(id) }
             guard isSafePathComponent(filename) else {
                 throw ReferenceError.unsafeFilename(filename)

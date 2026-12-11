@@ -37,20 +37,19 @@ public enum LampPortableBookJSON {
     }
 
     public static func isSafeFilename(_ filename: String) -> Bool {
-        guard !filename.isEmpty, filename != ".", filename != "..",
-              !filename.hasPrefix("/"), !filename.contains("/"),
-              !filename.contains("\\") else { return false }
-        return (filename as NSString).lastPathComponent == filename
+        LampPath.isComponent(filename) && (filename as NSString).lastPathComponent == filename
     }
 
     /// Returns a safe relative media path, including legacy nested book media
     /// folders. Module identifiers still use the stricter flat-name rule.
     public static func safeRelativeMediaPath(_ value: String) -> String? {
-        let decoded = value.removingPercentEncoding ?? value
-        let components = decoded.split(separator: "/", omittingEmptySubsequences: true)
-        guard !decoded.hasPrefix("/"), !decoded.contains("\\"),
-              !components.isEmpty,
-              !components.contains(".."), !components.contains(".") else { return nil }
-        return components.map(String.init).joined(separator: "/")
+        safeLiteralMediaPath(value.removingPercentEncoding ?? value)
+    }
+
+    static func safeLiteralMediaPath(_ path: String) -> String? {
+        let components = LampPath.components(path, omittingEmptySubsequences: true)
+        guard path.unicodeScalars.first != "/", !components.isEmpty,
+              components.allSatisfy(LampPath.isComponent) else { return nil }
+        return components.joined(separator: "/")
     }
 }

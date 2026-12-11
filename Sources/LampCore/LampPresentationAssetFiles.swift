@@ -13,8 +13,11 @@ public enum LampPresentationAssetFiles {
         try requirePlainDirectory(directory, fileManager: fileManager)
         var changed = false
         for asset in incoming {
-            guard LampPresentationDeckValidator.isSafeAssetPath("Assets/\(asset.name)"),
-                  !asset.name.contains("/") else { continue }
+            // A published filename need not be an authored slide reference.
+            // Validate the flat name before joining it to the local directory.
+            guard LampPath.isComponent(asset.name), asset.name.unicodeScalars.first != ".",
+                  !asset.name.unicodeScalars.contains(":"), asset.name.count <= 1_024 - "Assets/".count
+            else { continue }
             let target = directory.appendingPathComponent(asset.name)
             guard (try? fileManager.destinationOfSymbolicLink(atPath: target.path)) == nil else {
                 continue
@@ -131,7 +134,7 @@ public enum LampPresentationLargeAssets {
     public static func largeNames(in decks: [LampPresentationDeck]) -> Set<String> {
         Set(decks.flatMap(\.slides).flatMap(\.blocks).flatMap { block in
             [block.video, block.clip?.assetPath].compactMap { $0 }
-        }.filter(LampPresentationDeckValidator.isSafeAssetPath).compactMap { $0.split(separator: "/").last.map(String.init) })
+        }.filter(LampPresentationDeckValidator.isSafeAssetPath).compactMap { LampPath.components($0).last })
     }
 
     /// The asset filenames a device holds for `decks`: every one they name,

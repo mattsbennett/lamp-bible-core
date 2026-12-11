@@ -24,6 +24,13 @@ struct LampWebDAVPersonalArchiveAdapterTests {
         let source = root.appendingPathComponent("writing.lamp")
         try await library.exportPersonalModule(.writing, format: .lamp, to: source)
 
+        let unsafe = "writing/\u{301}id"
+        #expect(throws: LampWebDAVCompatibilityError.self) {
+            try LampWebDAVPersonalArchiveAdapter.archive(
+                Data(contentsOf: source), replacingModuleIDWith: unsafe,
+                kind: .devotionals, mediaRootURL: library.rootURL
+            )
+        }
         let converted = try LampWebDAVPersonalArchiveAdapter.archive(
             Data(contentsOf: source), replacingModuleIDWith: "devotionals",
             kind: .devotionals, mediaRootURL: library.rootURL

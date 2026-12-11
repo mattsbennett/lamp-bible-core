@@ -654,9 +654,8 @@ public struct LampPresentationDeckStore: Sendable {
         let resolved = decksDirectoryURL
             .appendingPathComponent(assetPath)
             .standardizedFileURL
-        let base = decksDirectoryURL.standardizedFileURL.resolvingSymlinksInPath().path
-        guard resolved.resolvingSymlinksInPath().path.hasPrefix(base.hasSuffix("/") ? base : base + "/")
-        else { return nil }
+        let base = decksDirectoryURL.standardizedFileURL.resolvingSymlinksInPath()
+        guard LampPath.relativePath(of: resolved.resolvingSymlinksInPath(), under: base) != nil else { return nil }
         return resolved
     }
 
@@ -773,15 +772,14 @@ public struct LampPresentationDeckStore: Sendable {
         let base = directory.standardizedFileURL
         for assetPath in referenced {
             let source = base.appendingPathComponent(assetPath).standardizedFileURL
-            let root = base.path.hasSuffix("/") ? base.path : base.path + "/"
             // `isSafeAssetPath` already refuses `..`, but a symbolic link in the
             // delivered folder could still point outside it.
             let isSymbolicLink = (try? source.resourceValues(forKeys: [.isSymbolicLinkKey]))?
                 .isSymbolicLink == true
-            guard source.path.hasPrefix(root),
-                  source.resolvingSymlinksInPath().path.hasPrefix(
-                    base.resolvingSymlinksInPath().path + "/"
-                  ),
+            guard LampPath.relativePath(of: source, under: base) != nil,
+                  LampPath.relativePath(
+                    of: source.resolvingSymlinksInPath(), under: base.resolvingSymlinksInPath()
+                  ) != nil,
                   !isSymbolicLink,
                   fileManager.fileExists(atPath: source.path),
                   let destination = assetURL(forAssetPath: assetPath)
@@ -993,8 +991,8 @@ final class LampPresentationDeckCache: @unchecked Sendable {
         let prefix = key(directory) + "/"
         lock.lock()
         defer { lock.unlock() }
-        entries = entries.filter { !$0.key.hasPrefix(prefix) || paths.contains($0.key) }
-        used = used.filter { !$0.hasPrefix(prefix) || paths.contains($0) }
+        entries = entries.filter { !$0.key.utf8.starts(with: prefix.utf8) || paths.contains($0.key) }
+        used = used.filter { !$0.utf8.starts(with: prefix.utf8) || paths.contains($0) }
         // The read counts stay: they are for tests, and a file read, deleted
         // and written again has been read once whatever the listing says now.
     }

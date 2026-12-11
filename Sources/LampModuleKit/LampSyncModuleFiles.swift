@@ -34,8 +34,8 @@ public enum LampSyncModuleFiles {
     public static func moduleID(from filename: String) -> String? {
         let lowercased = filename.lowercased()
         for suffix in [".lamp", ".db.zlib", ".db", ".json"] {
-            if lowercased.hasSuffix(suffix) {
-                let id = String(filename.dropLast(suffix.count))
+            if LampPath.hasSuffix(suffix, in: lowercased) {
+                let id = String(decoding: filename.utf8.dropLast(suffix.utf8.count), as: UTF8.self)
                 return id.isEmpty ? nil : id
             }
         }
@@ -117,10 +117,10 @@ public enum LampSyncModuleFiles {
 
     private static func rank(_ path: String) -> Int {
         let lowercased = path.lowercased()
-        if lowercased.hasSuffix(".lamp") { return 0 }
-        if lowercased.hasSuffix(".db.zlib") { return 1 }
-        if lowercased.hasSuffix(".db") { return 2 }
-        if lowercased.hasSuffix(".json") { return 3 }
+        if LampPath.hasSuffix(".lamp", in: lowercased) { return 0 }
+        if LampPath.hasSuffix(".db.zlib", in: lowercased) { return 1 }
+        if LampPath.hasSuffix(".db", in: lowercased) { return 2 }
+        if LampPath.hasSuffix(".json", in: lowercased) { return 3 }
         return 4
     }
 }

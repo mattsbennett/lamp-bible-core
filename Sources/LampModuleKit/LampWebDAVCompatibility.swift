@@ -25,7 +25,7 @@ public enum LampWebDAVPersonalArchiveAdapter {
         fileManager: FileManager = .default
     ) throws -> Data {
         guard !moduleID.isEmpty,
-              !moduleID.contains("/"),
+              !LampPath.hasSeparator(moduleID),
               !moduleID.contains("\0"),
               let databaseData = try? LampZlib.decompress(compressedData) else {
             throw LampWebDAVCompatibilityError.archiveConversionFailed

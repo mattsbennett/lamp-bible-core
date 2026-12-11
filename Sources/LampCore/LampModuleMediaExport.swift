@@ -147,7 +147,7 @@ extension LampModuleMedia {
         count.notCarried += refused.subtracting(paths).count
         var folderKeys = Set<String>()
         for file in chosen {
-            let parts = file.path.split(separator: "/")
+            let parts = LampPath.components(file.path)
             for end in parts.indices.dropLast() {
                 folderKeys.insert(LampBookMediaFiles.fileSystemKey(parts[...end].joined(separator: "/")))
             }

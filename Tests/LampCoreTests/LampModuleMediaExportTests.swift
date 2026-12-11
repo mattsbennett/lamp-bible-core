@@ -174,6 +174,21 @@ struct LampModuleMediaExportTests {
         #expect(installation.media.files.allSatisfy { $0.outcome == .placed })
     }
 
+    @Test func exportOmitsAFileAtAMarkedPicturesParent() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let library = fixture.library
+        let path = "figures/\u{301}one.png"
+        let book = LampModuleMediaImportTests.book.replacingOccurrences(of: "figures/one.png", with: path)
+        _ = try await library.install(from: fixture.compiled(Data(book.utf8), id: "B", in: "plain"))
+        try Self.put(Self.one, at: "Media/Modules/B/" + path, in: library)
+        try Self.put(Self.two, at: "Media/Books/B/figures", in: library)
+        let destination = fixture.root.appendingPathComponent("B.lamp")
+        let count = try await library.exportModuleCarryingMedia(moduleID: "B", to: destination)
+        #expect(count.files == 1)
+        #expect(count.notCarried == 1)
+    }
+
     /// A file larger than an import takes is left out, unread.
     @Test func aFileLargerThanAnImportTakesIsLeftOut() async throws {
         let fixture = try Fixture()
@@ -380,6 +395,11 @@ struct LampModuleMediaExportTests {
             try await library.exportModuleCarryingMedia(moduleID: "B", to: stored)
         }
         #expect(try Data(contentsOf: stored) == before)
+        let marked = library.rootURL.appendingPathComponent("\u{301}inside", isDirectory: true)
+        try FileManager.default.createDirectory(at: marked, withIntermediateDirectories: true)
+        await #expect(throws: LampLibraryError.self) {
+            try await library.exportModuleCarryingMedia(moduleID: "B", to: marked.appendingPathComponent("B.lamp"))
+        }
     }
 
     /// An export is named as an import takes it, and its count fails as

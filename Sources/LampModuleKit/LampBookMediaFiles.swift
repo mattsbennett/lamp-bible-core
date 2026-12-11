@@ -501,7 +501,7 @@ public enum LampBookMediaFiles {
     public static func bookModuleIDs(inRemotePaths paths: some Sequence<String>) -> Set<String> {
         Set(paths.compactMap { path in
             guard LampSyncFolderLayout.kind(of: path) == .bookMedia else { return nil }
-            return path.split(separator: "/").dropFirst().first.map(String.init)
+            return LampPath.components(path).dropFirst().first
         })
     }
 
@@ -527,7 +527,7 @@ public enum LampBookMediaFiles {
         // `kind(of:)` has checked every component already: none empty, none
         // hidden or climbing (`..` is hidden), none with a backslash.
         guard LampSyncFolderLayout.kind(of: remotePath) == .bookMedia else { return nil }
-        let components = remotePath.split(separator: "/").map(String.init)
+        let components = LampPath.components(remotePath)
         guard components.count >= 3,
               !Set(otherModules.map(fileSystemKey)).contains(fileSystemKey(components[1]))
         else { return nil }
@@ -629,7 +629,7 @@ public enum LampBookMediaFiles {
             commentaries.forEach(add)
             var named: [String: [String]] = [:]
             for path in remotePaths where LampSyncFolderLayout.kind(of: path) == .commentaryMedia {
-                if let id = path.split(separator: "/").dropFirst().first { add(String(id)) }
+                if let id = LampPath.components(path).dropFirst().first { add(id) }
                 named[LampSyncBundlePass.folded(path), default: []].append(path)
             }
             self.ids = ids
@@ -681,7 +681,7 @@ public enum LampBookMediaFiles {
     public static func commentaryModuleIDs(inRemotePaths paths: some Sequence<String>) -> Set<String> {
         Set(paths.compactMap { path in
             guard LampSyncFolderLayout.kind(of: path) == .commentaryMedia else { return nil }
-            return path.split(separator: "/").dropFirst().first.map(String.init)
+            return LampPath.components(path).dropFirst().first
         })
     }
 
@@ -699,7 +699,7 @@ public enum LampBookMediaFiles {
         // `kind(of:)` has checked the path is three components, each safe,
         // the last a plain name.
         guard LampSyncFolderLayout.kind(of: remotePath) == .commentaryMedia else { return nil }
-        let components = remotePath.split(separator: "/").map(String.init)
+        let components = LampPath.components(remotePath)
         guard components.count == 3 else { return nil }
         let commentaryFolders = folders(components[1], ids.including(components[1]))
         guard installsInto(commentaryFolders, fileManager: fileManager, spellings: ids.spellings) else { return nil }
@@ -909,10 +909,7 @@ public enum LampBookMediaFiles {
 
     /// A name as written, if it is a safe, publishable path without decoding.
     private static func literalRelativePath(_ filename: String) -> String? {
-        let components = filename.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
-        guard !filename.hasPrefix("/"), !components.isEmpty,
-              !components.contains(".."), !components.contains(".") else { return nil }
-        let relative = components.joined(separator: "/")
+        guard let relative = LampPortableBookJSON.safeLiteralMediaPath(filename) else { return nil }
         return isPublishable(relative) ? relative : nil
     }
 
@@ -966,7 +963,7 @@ public enum LampBookMediaFiles {
     /// A file URL's path in the parts the file system reads, split at every
     /// `/` scalar.
     static func fileSystemComponents(_ url: URL) -> [String] {
-        url.standardizedFileURL.path.unicodeScalars.split(separator: "/").map { String(Substring($0)) }
+        LampPath.components(url.standardizedFileURL.path, omittingEmptySubsequences: true)
     }
 
     /// Every regular file under a directory, by its path relative to it.
@@ -976,15 +973,13 @@ public enum LampBookMediaFiles {
             includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
             options: [.skipsHiddenFiles]
         ) else { return [] }
-        let prefix = root.standardizedFileURL.path + "/"
         var found: [(String, URL)] = []
         for case let url as URL in walker {
             guard let values = try? url.resourceValues(
                 forKeys: [.isRegularFileKey, .isSymbolicLinkKey]
             ), values.isRegularFile == true, values.isSymbolicLink != true else { continue }
-            let path = url.standardizedFileURL.path
-            guard path.hasPrefix(prefix) else { continue }
-            found.append((String(path.dropFirst(prefix.count)), url))
+            guard let relative = LampPath.relativePath(of: url, under: root) else { continue }
+            found.append((relative, url))
         }
         return found.sorted { $0.0 < $1.0 }
     }

@@ -235,6 +235,11 @@ struct LampSyncLibraryMigrationTests {
 
     /// An entry at format 3's writing paths has a place: it is in place,
     /// and the move carries it to format 4's.
+    @Test func aPrependedScalarCannotHideAPortableWritingExtension() {
+        let path = LampPortableBackupLayout.devotionalsDirectory + "/writing\u{600}.json"
+        #expect(LampSyncLibraryMigration.fate(of: path) == .republished)
+    }
+
     @Test func formatThreesWritingPathsAreInPlace() {
         for folder in ["Writing", "Devotionals"] {
             let root = "Workspaces/" + folder + "/\u{FF9E}w/Context/"

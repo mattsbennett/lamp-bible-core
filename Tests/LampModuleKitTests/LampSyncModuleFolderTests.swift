@@ -3,6 +3,15 @@ import Testing
 @testable import LampModuleKit
 
 struct LampSyncModuleFolderTests {
+    @Test func aPrependedScalarDoesNotDoubleTheDirectorySlash() async throws {
+        let observation = FolderListingObservation()
+        let directory = "Notes\u{600}/"
+        _ = try await LampSyncModuleFolder.list(
+            in: FolderListingStore(entries: [], fails: false, observation: observation), directory: directory
+        )
+        #expect(await observation.paths == [directory])
+    }
+
     @Test func filtersFolderEntriesWithoutHidingListingErrors() async throws {
         let observation = FolderListingObservation()
         func entry(_ name: String, directory: Bool = false) -> LampSyncRemoteEntry {

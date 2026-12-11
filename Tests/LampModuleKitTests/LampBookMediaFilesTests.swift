@@ -40,6 +40,31 @@ struct LampBookMediaFilesTests {
         }
     }
 
+    @Test(arguments: WorkspacePathExamples.names)
+    func markedBooksAndNestedPicturesRoundTrip(_ name: String) throws {
+        let cache = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: cache) }
+        let folders = phoneFolders(cache)
+        let relative = "\(name)/\(name).jpg"
+        let path = try LampSyncFolderLayout.bookMediaPath(moduleID: name, path: relative)
+        let ids = LampBookMediaFiles.bookModuleIDs(inRemotePaths: [path])
+        #expect(ids.map { Array($0.utf8) } == [Array(name.utf8)])
+        let target = try #require(LampBookMediaFiles.installURL(forRemotePath: path, folders: folders))
+        #expect(target.path.utf8.elementsEqual(cache.appendingPathComponent(name + "/" + relative).path.utf8))
+        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("picture".utf8).write(to: target)
+        #expect(LampBookMediaFiles.url(for: relative, in: folders(name)) == target)
+        let outgoing = LampBookMediaFiles.outgoing(forBookModuleIDs: [name], folders: folders)
+        #expect(outgoing.files.map { Array($0.remotePath.utf8) } == [Array(path.utf8)])
+    }
+
+    @Test func aMarkCannotHideAnAbsoluteOrClimbingMediaPath() {
+        for path in ["/\u{301}cover.jpg", "%2F\u{FF9E}cover.jpg", "../\u{301}cover.jpg", "a\\\u{301}cover.jpg"] {
+            #expect(LampPortableBookJSON.safeRelativeMediaPath(path) == nil)
+            #expect(!LampPortableBookJSON.isSafeFilename(path.removingPercentEncoding ?? path))
+        }
+    }
+
     @Test func aLibraryInstallsWhereItsReaderLooksSecond() {
         let root = URL(fileURLWithPath: "/library", isDirectory: true)
         let folders = LampBookMediaFiles.libraryFolders(libraryRootURL: root, moduleID: "atonement")

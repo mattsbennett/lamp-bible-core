@@ -13,10 +13,22 @@ public enum LampPath {
             .map { String(String.UnicodeScalarView($0)) }
     }
 
+    /// The directory and filename of a member. A bare name has no directory.
+    package static func splitLast(_ path: String) -> (folder: String, name: String) {
+        let scalars = path.unicodeScalars
+        guard let slash = scalars.lastIndex(of: "/") else { return ("", path) }
+        return (String(scalars[..<slash]), String(scalars[scalars.index(after: slash)...]))
+    }
+
     /// One relative path part. Layouts decide which hidden names they allow.
     package static func isComponent(_ name: String) -> Bool {
         !name.isEmpty && name != "." && name != ".."
             && !name.unicodeScalars.contains { $0 == "/" || $0 == "\\" || $0 == "\0" }
+    }
+
+    /// True when a name has a directory separator, even inside a grapheme.
+    package static func hasSeparator(_ path: String) -> Bool {
+        path.unicodeScalars.contains("/")
     }
 
     /// A strict descendant. Canonically equal spellings may name different

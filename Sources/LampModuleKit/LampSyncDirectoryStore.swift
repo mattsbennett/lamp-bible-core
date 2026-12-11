@@ -504,8 +504,8 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
     /// The file an iCloud placeholder name stands for.
     static func evictedName(_ name: String) -> String? {
         guard let file = LampPath.removingPrefix(".", from: name),
-              file.hasSuffix(".icloud"), file.utf8.count > ".icloud".utf8.count else { return nil }
-        return String(file.dropLast(".icloud".count))
+              LampPath.hasSuffix(".icloud", in: file), file.utf8.count > ".icloud".utf8.count else { return nil }
+        return String(decoding: file.utf8.dropLast(".icloud".utf8.count), as: UTF8.self)
     }
 
     private func hasUnresolvedVersions(_ url: URL) -> Bool {

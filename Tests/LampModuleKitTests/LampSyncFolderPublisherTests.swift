@@ -56,8 +56,13 @@ struct LampSyncFolderPublisherTests {
         return url
     }
 
-    @Test(arguments: ["notes.txt", "\u{FF9E}notes.txt"])
-    func downloadsHiddenPlaceholderBeforeSnapshot(_ name: String) async throws {
+    @Test func downloadsHiddenPlaceholderBeforeSnapshot() async throws {
+        for name in ["notes.txt", "\u{FF9E}notes.txt", "notes\u{600}"] {
+            try await checkPlaceholder(named: name)
+        }
+    }
+
+    private func checkPlaceholder(named name: String) async throws {
         let root = try root()
         defer { try? FileManager.default.removeItem(at: root) }
         let folder = root.appendingPathComponent("Remote", isDirectory: true)

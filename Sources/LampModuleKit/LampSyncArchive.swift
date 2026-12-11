@@ -253,18 +253,18 @@ public struct LampSyncArchive: Codable, Equatable, Sendable {
     }
 
     private static func isPortableModulePath(_ path: String) -> Bool {
-        let components = path.split(separator: "/")
+        let components = LampPath.components(path)
         return components.count == 2
-            && components[0] == Substring(LampPortableBackupLayout.modulesDirectory)
-            && components[1].lowercased().hasSuffix(".lamp")
+            && components[0] == LampPortableBackupLayout.modulesDirectory
+            && LampPath.hasSuffix(".lamp", in: components[1].lowercased())
     }
 
     static func isCompatibleModulePath(_ path: String) -> Bool {
-        let components = path.split(separator: "/")
+        let components = LampPath.components(path)
         return components.count == 3
-            && components[0] == Substring(LampPortableBackupLayout.compatibleDirectory)
-            && compatibleDirectories.contains(String(components[1]))
-            && components[2].lowercased().hasSuffix(".lamp")
+            && components[0] == LampPortableBackupLayout.compatibleDirectory
+            && compatibleDirectories.contains(components[1])
+            && LampPath.hasSuffix(".lamp", in: components[2].lowercased())
     }
 
     public func extract(

@@ -54,7 +54,7 @@ struct LampWebDAVStorageTests {
         for name in WorkspacePathExamples.names {
             let filename = name + ".pdf"
             let context = ["Workspaces", "Writing", "w", "Context"]
-            for parts in [context, context + [name]] {
+            for parts in [["Notes"], context, context + [name]] {
                 let directory = parts.joined(separator: "/")
                 let path = directory + "/" + filename
                 var log: [String] = []
@@ -93,6 +93,15 @@ struct LampWebDAVStorageTests {
                 #expect(log.map { Array($0.utf8) } == expected.map { Array($0.utf8) })
             }
         }
+    }
+
+    @Test func aCollectionCanStartWithAMarkAfterAPrependedScalar() {
+        let name = "\u{FF9E}folder"
+        let item = LampWebDAVItem(
+            path: name + "/", name: name, isDirectory: true, etag: nil, lastModified: nil, size: nil
+        )
+        #expect(LampWebDAVStorage.listsCollection([item], at: "root\u{600}/" + name))
+        #expect(!LampWebDAVStorage.listsCollection([item], at: "root" + name))
     }
 
     @Test func parserReadsMetadataAndEncodedNames() throws {

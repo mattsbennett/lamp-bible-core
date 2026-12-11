@@ -20,6 +20,33 @@ struct LampPortableDevotionalMediaTests {
         #expect(references[1].mimeType == "audio/mp4")
     }
 
+    @Test func aMarkedMediaIDSurvivesMarkdownEditing() throws {
+        let id = "\u{301}photo"
+        let data = try LampPortableDevotionalContent.blocksJSON(from: "![Map](media/" + id + ")")
+        let blocks = try #require(try JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        #expect(blocks.first?["mediaId"] as? String == id)
+    }
+
+    @Test func aMarkedMediaFilenameSurvivesAReferenceAndALibraryLookup() throws {
+        let name = "\u{301}morning.png"
+        let markdown = "![Morning](lamp-media://daily/\(name))"
+        let editor = LampPortableDevotionalMedia.editorMarkdown(from: markdown)
+        #expect(LampPortableDevotionalMedia.portableMarkdown(
+            from: editor, devotionalID: "daily", richMediaIDs: []
+        ) == markdown)
+        let references = try LampPortableDevotionalMedia.references(in: markdown, devotionalID: "daily")
+        #expect(references.map { Array($0.filename.utf8) } == [Array(name.utf8)])
+        let unsafe = "dir\\\u{301}file"
+        #expect(!LampPortableDevotionalMedia.isSafePathComponent(unsafe))
+        let root = URL(fileURLWithPath: "/library")
+        let link = try #require(URL(string: "media/%CC%81id"))
+        let url = LampPortableDevotionalMedia.libraryURL(
+            for: link, rootURL: root, devotionalID: "daily",
+            references: [.init(id: "\u{301}id", type: .image, filename: name, mimeType: "image/png", alt: nil)]
+        )
+        #expect(url == root.appendingPathComponent("Media/Devotionals/daily/" + name))
+    }
+
     @Test func rejectsReferencesThatCannotBeSafelyTransferred() throws {
         #expect(try LampPortableDevotionalMedia.references(
             in: "A draft may mention `lamp-media://daily/example.png` in prose.",
