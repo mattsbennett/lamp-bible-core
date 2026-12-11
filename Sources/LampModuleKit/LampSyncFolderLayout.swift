@@ -178,7 +178,7 @@ public enum LampSyncFolderLayout {
 
     /// `path` is the image's path inside the book, which may have folders.
     public static func bookMediaPath(moduleID: String, path: String) throws -> String {
-        let components = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        let components = LampPath.components(path)
         guard let filename = components.last else { throw PathError.unsafe(path) }
         return try checked([bookMediaDirectory, moduleID] + components.dropLast(), filename)
     }
@@ -271,9 +271,9 @@ public enum LampSyncFolderLayout {
     /// before. The document is its key, which is its name unless the name
     /// was too long to keep — the record inside holds the name itself.
     public static func reviewTarget(ofPath path: String) -> (writingID: String, documentKey: String?)? {
-        let components = path.split(separator: "/", omittingEmptySubsequences: false)
+        let components = LampPath.components(path)
         guard components.count == 2, components[0] == writingReviewDirectory else { return nil }
-        return reviewTarget(filename: String(components[1]))
+        return reviewTarget(filename: components[1])
     }
 
     /// A writing's id as its review file's name. An id stays as it is where
@@ -370,7 +370,7 @@ public enum LampSyncFolderLayout {
     /// such as an iCloud placeholder, a legacy module format, a retired
     /// alias, the bundle, or anything unsafe.
     public static func kind(of path: String) -> LampSyncFileKind? {
-        let components = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        let components = LampPath.components(path)
         guard components.count >= 2, components.allSatisfy(isSafeComponent) else { return nil }
         let head = components[0]
         if components.count == 2, let kind = LampSyncContentKind(folder: head) {
@@ -394,8 +394,7 @@ public enum LampSyncFolderLayout {
             // a commentary names its files so, and a path of any other shape
             // is no commentary's. A plain ID is ASCII, so `==`, a `Set`,
             // SQLite and a volume that normalizes names all take it as one
-            // spelling, and no `/` a combining mark follows, which `split`
-            // does not part at, can be in it.
+            // spelling.
             return components.count == 3 && LampBookMediaFiles.isPlainMediaPath(components[1])
                 && LampBookMediaFiles.isPlainMediaPath(components[2]) ? .commentaryMedia : nil
         }
@@ -422,9 +421,9 @@ public enum LampSyncFolderLayout {
     /// arrive as a second notes module holding old copies of notes, and bring
     /// back any deleted before the deletion ledger existed.
     public static func isRetiredAlias(_ path: String) -> Bool {
-        let components = path.split(separator: "/", omittingEmptySubsequences: false)
-        guard components.count == 2, components[0] == Substring(LampSyncContentKind.notes.folder),
-              let id = LampSyncModuleFiles.moduleID(from: String(components[1])),
+        let components = LampPath.components(path)
+        guard components.count == 2, components[0] == LampSyncContentKind.notes.folder,
+              let id = LampSyncModuleFiles.moduleID(from: components[1]),
               components[1].lowercased().hasSuffix(".\(moduleExtension)")
         else { return false }
         return LampSyncModuleFiles.canonicalIdentity(id, isNotes: true) != id
@@ -436,7 +435,7 @@ public enum LampSyncFolderLayout {
     /// never the Mac's own), and a highlight module's holds the per-set ID the
     /// Mac maps it to.
     public static func remoteModuleID(of path: String) -> String? {
-        let components = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        let components = LampPath.components(path)
         switch kind(of: path) {
         case .module: return String(components[1].dropLast(moduleExtension.count + 1))
         case .devotionalMedia, .noteMedia, .bookMedia, .commentaryMedia: return components[1]
@@ -471,7 +470,7 @@ public enum LampSyncFolderLayout {
     /// installed keeps it, and says it cannot sync it.
     /// (`Verification/SyncMerge.lean`: `formatFourPath`.)
     public static func formatFourPath(ofFormatThree path: String) -> String? {
-        let components = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        let components = LampPath.components(path)
         guard components.count >= 2, components.allSatisfy(isSafeComponent) else { return nil }
         let head = components[0]
         let collection = LampSyncLocalDeletion.writingCollectionID
@@ -513,7 +512,7 @@ public enum LampSyncFolderLayout {
     /// of `formatFourPath(ofFormatThree:)`; the path itself for any other in
     /// format 4's layout, and nil for one outside it.
     public static func formatThreePath(ofFormatFour path: String) -> String? {
-        let components = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        let components = LampPath.components(path)
         guard kind(of: path) != nil else { return nil }
         func original(_ id: String) -> String {
             id == LampSyncLocalDeletion.writingCollectionID ? FormatThree.writingCollectionID : id
@@ -539,13 +538,12 @@ public enum LampSyncFolderLayout {
     /// No empty, relative or hidden component. Hidden covers iCloud's
     /// `.name.icloud` placeholders and Finder's `.DS_Store`.
     private static func isSafeComponent(_ component: String) -> Bool {
-        !component.isEmpty && !component.hasPrefix(".")
-            && !component.contains("\\") && !component.contains("\0")
+        LampPath.isComponent(component) && component.unicodeScalars.first != "."
     }
 
     private static func checked(_ directories: [String], _ filename: String) throws -> String {
         let path = (directories + [filename]).joined(separator: "/")
-        guard kind(of: path) != nil else { throw PathError.unsafe(path) }
+        guard isSafeComponent(filename), kind(of: path) != nil else { throw PathError.unsafe(path) }
         return path
     }
 }

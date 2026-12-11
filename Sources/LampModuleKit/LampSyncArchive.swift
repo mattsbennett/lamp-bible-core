@@ -80,21 +80,18 @@ public struct LampSyncArchive: Codable, Equatable, Sendable {
                 return false
             }
         ) else { throw ArchiveError.unreadableDirectory(directory.path) }
-        let prefix = directory.standardizedFileURL.path + "/"
         let entries = try enumerator.compactMap { item -> Entry? in
             guard let url = item as? URL else { return nil }
             let values = try url.resourceValues(forKeys: [
                 .contentModificationDateKey, .isDirectoryKey,
                 .isRegularFileKey, .isSymbolicLinkKey,
             ])
-            let standardizedPath = url.standardizedFileURL.path
-            guard standardizedPath.hasPrefix(prefix) else {
+            guard let relativePath = LampPath.relativePath(of: url, under: directory) else {
                 throw ArchiveError.unsafePath(url.path)
             }
-            let relativePath = String(standardizedPath.dropFirst(prefix.count))
-            let components = relativePath.split(separator: "/")
-            if components.first != Substring(LampPortableBackupLayout.mediaDirectory),
-               components.contains(where: { $0.hasPrefix(".") }) {
+            let components = LampPath.components(relativePath)
+            if components.first != LampPortableBackupLayout.mediaDirectory,
+               components.contains(where: { $0.unicodeScalars.first == "." }) {
                 if values.isDirectory == true { enumerator.skipDescendants() }
                 return nil
             }
@@ -297,12 +294,11 @@ public struct LampSyncArchive: Codable, Equatable, Sendable {
         fileManager: FileManager
     ) throws {
         try validate()
-        let root = directory.standardizedFileURL.path + "/"
         // Check every destination before writing any file. A pre-existing link
         // inside the extraction directory must not redirect archive data outside it.
         for entry in entries {
             let destination = directory.appendingPathComponent(entry.path).standardizedFileURL
-            guard destination.path.hasPrefix(root) else {
+            guard LampPath.relativePath(of: destination, under: directory) != nil else {
                 throw ArchiveError.unsafePath(entry.path)
             }
             try rejectSymbolicLinks(for: entry.path, in: directory, fileManager: fileManager)
@@ -315,12 +311,7 @@ public struct LampSyncArchive: Codable, Equatable, Sendable {
         }
         var seen = Set<String>()
         for entry in entries {
-            let segments = entry.path.split(separator: "/", omittingEmptySubsequences: false)
-            guard !entry.path.hasPrefix("/"),
-                  !entry.path.contains("\\"),
-                  !entry.path.contains("\0"),
-                  !segments.isEmpty,
-                  segments.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else {
+            guard LampPath.components(entry.path).allSatisfy(LampPath.isComponent) else {
                 throw ArchiveError.unsafePath(entry.path)
             }
             guard seen.insert(entry.path).inserted else {
@@ -333,7 +324,7 @@ public struct LampSyncArchive: Codable, Equatable, Sendable {
             }
         }
         for entry in entries {
-            let components = entry.path.split(separator: "/")
+            let components = LampPath.components(entry.path)
             for index in 1..<components.count where seen.contains(components.prefix(index).joined(separator: "/")) {
                 throw ArchiveError.unsafePath(entry.path)
             }
@@ -346,8 +337,8 @@ public struct LampSyncArchive: Codable, Equatable, Sendable {
         fileManager: FileManager
     ) throws {
         var componentURL = directory
-        for component in path.split(separator: "/") {
-            componentURL.appendPathComponent(String(component))
+        for component in LampPath.components(path) {
+            componentURL.appendPathComponent(component)
             if (try? fileManager.destinationOfSymbolicLink(atPath: componentURL.path)) != nil {
                 throw ArchiveError.unsafePath(path)
             }

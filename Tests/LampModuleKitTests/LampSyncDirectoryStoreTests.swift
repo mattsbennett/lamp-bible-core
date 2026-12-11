@@ -49,6 +49,56 @@ struct LampSyncDirectoryStoreTests {
         }
     }
 
+    private func pathStore() -> LampSyncDirectoryStore {
+        // These temporary files have one writer. Exercise the real provider
+        // without requiring the OS file coordination service.
+        LampSyncDirectoryStore(
+            root: root, downloadTimeout: .seconds(5), conflictVersions: .empty,
+            coordination: .uncoordinated, startDownloading: { _ in }
+        )
+    }
+
+    @Test(arguments: WorkspacePathExamples.names)
+    func workspaceNamesSurviveWriteListingAndRead(_ name: String) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let provider = pathStore()
+        let context = "Workspaces/Writing/w/Context"
+        let filename = name + ".pdf"
+        let data = Data(name.utf8)
+        for directory in [context, context + "/" + name] {
+            let path = directory + "/" + filename
+            _ = try await provider.write(data, to: path, condition: .ifAbsent)
+            let listed = try #require(try await provider.list(directory: directory))
+            let entry = try #require(listed.first { !$0.isDirectory })
+            #expect(entry.name.utf8.elementsEqual(filename.utf8))
+            #expect(entry.path.utf8.elementsEqual(path.utf8))
+            #expect(try await provider.read(path: entry.path)?.data == data)
+            try evict(path)
+            let evicted = try #require(try await provider.list(directory: directory))
+            #expect(evicted.contains { $0.name.utf8.elementsEqual(filename.utf8) })
+        }
+    }
+
+    @Test func aLinkImmediatelyBeforeAMarkedNameCannotRedirectAWrite() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = root.appendingPathComponent("elsewhere", isDirectory: true)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("linked"), withDestinationURL: target)
+        let provider = pathStore()
+        for name in WorkspacePathExamples.names {
+            let path = "linked/" + name + ".pdf"
+            await #expect(throws: LampSyncDirectoryStore.StoreError.unsafePath(path)) {
+                try await provider.write(Data(), to: path, condition: .ifAbsent)
+            }
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: target.path).isEmpty)
+        for bad in WorkspacePathExamples.unsafe + ["w/"] {
+            await #expect(throws: LampSyncDirectoryStore.StoreError.unsafePath(bad)) {
+                try await provider.read(path: bad)
+            }
+        }
+    }
+
     @Test func aListingNamesEvictedFilesAndCarriesNoRevisions() async throws {
         try put("kjv", at: "Translations/kjv.lamp")
         try put("web", at: "Translations/web.lamp")
@@ -56,6 +106,11 @@ struct LampSyncDirectoryStoreTests {
         try FileManager.default.createDirectory(
             at: root.appendingPathComponent("Translations/nested"), withIntermediateDirectories: true
         )
+        for invalid in ["/Translations", "Translations//"] {
+            await #expect(throws: LampSyncDirectoryStore.StoreError.self) {
+                try await store().list(directory: invalid)
+            }
+        }
         let listed = try #require(try await store().list(directory: "Translations/"))
         #expect(listed.map(\.name) == ["kjv.lamp", "nested", "web.lamp"])
         #expect(listed.map(\.path) == ["Translations/kjv.lamp", "Translations/nested", "Translations/web.lamp"])

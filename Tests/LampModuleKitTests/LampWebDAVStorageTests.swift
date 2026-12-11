@@ -38,6 +38,63 @@ struct LampWebDAVStorageTests {
         }
     }
 
+    @Test func workspacePutCreatesEachParentAndListsTheExactName() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [WebDAVTestURLProtocol.self]
+        let storage = LampWebDAVStorage(
+            baseURL: try #require(URL(string: "https://dav.example.com/sync/")),
+            session: URLSession(configuration: configuration)
+        )
+        defer { WebDAVTestURLProtocol.handler = nil }
+        for bad in WorkspacePathExamples.unsafe where !bad.isEmpty {
+            #expect(throws: LampWebDAVStorage.StorageError.self) {
+                try storage.makeRequest(method: "PUT", path: bad)
+            }
+        }
+        for name in WorkspacePathExamples.names {
+            let filename = name + ".pdf"
+            let context = ["Workspaces", "Writing", "w", "Context"]
+            for parts in [context, context + [name]] {
+                let directory = parts.joined(separator: "/")
+                let path = directory + "/" + filename
+                var log: [String] = []
+                var uploaded: URL?
+                WebDAVTestURLProtocol.handler = { request in
+                    let url = try #require(request.url)
+                    let method = try #require(request.httpMethod)
+                    log.append(method + " " + url.path)
+                    var body = Data()
+                    let status: Int
+                    switch method {
+                    case "MKCOL": status = 201
+                    case "PUT":
+                        status = log.count == 1 ? 409 : 201
+                        if status == 201 { uploaded = url }
+                    case "PROPFIND":
+                        let href = try #require(uploaded).absoluteString
+                        body = Data("""
+                            <d:multistatus xmlns:d="DAV:">
+                              <d:response><d:href>\(href)</d:href></d:response>
+                            </d:multistatus>
+                            """.utf8)
+                        status = 207
+                    default: status = 500
+                    }
+                    return (HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!, body)
+                }
+                _ = try await storage.write(Data(name.utf8), to: path, condition: .ifAbsent)
+                let listing = try #require(try await storage.list(directory: directory))
+                let entry = try #require(listing.first)
+                #expect(entry.name.utf8.elementsEqual(filename.utf8))
+                #expect(entry.path.utf8.elementsEqual(("/sync/" + path).utf8))
+                let put = "PUT /sync/" + path
+                let parents = (1...parts.count).map { "MKCOL /sync/" + parts.prefix($0).joined(separator: "/") }
+                let expected = [put] + parents + [put, "PROPFIND /sync/" + directory]
+                #expect(log.map { Array($0.utf8) } == expected.map { Array($0.utf8) })
+            }
+        }
+    }
+
     @Test func parserReadsMetadataAndEncodedNames() throws {
         let data = Data(#"""
             <?xml version="1.0" encoding="UTF-8"?>

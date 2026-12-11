@@ -45,12 +45,11 @@ public struct LampWebDAVHTTP: Sendable {
         if path.isEmpty {
             url = baseURL
         } else {
-            let segments = path.split(separator: "/", omittingEmptySubsequences: false)
-                .map(String.init)
+            let segments = LampPath.components(path)
             let hasTrailingSlash = segments.last?.isEmpty == true
             let components = hasTrailingSlash ? Array(segments.dropLast()) : segments
             guard !components.isEmpty,
-                  components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else {
+                  components.allSatisfy(LampPath.isComponent) else {
                 throw TransportError.invalidPath
             }
             var built = baseURL

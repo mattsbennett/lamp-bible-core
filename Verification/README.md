@@ -227,6 +227,12 @@ module is a module, and so is a highlight set: deleting a set on one device
 deletes it on the others. A module removal names the ID its path carries
 (`aModuleRemovalNamesItsPathsID`).
 
+The `deleteTarget` table checks concrete document, source and skill paths
+against the same abstract kinds. Swift tests cover the slash scalar, the
+spelling of stored names, byte containment and the walk past each parent
+directory in the folder provider and backup. The model assumes a path has
+already been divided into its parts.
+
 The plan agrees with it. A path no library deletes is never tombstoned,
 asked to be deleted here, or reaped (`thePlanNeverAsksForARefusedDeletion`).
 Under a tombstone some older client recorded, it is planned as a member: a

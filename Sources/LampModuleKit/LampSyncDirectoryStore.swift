@@ -219,8 +219,11 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
     /// is reported under the file's own name: the file is there, only not
     /// downloaded.
     public func list(directory: String) async throws -> [LampSyncRemoteEntry]? {
-        let path = directory.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let folder = path.isEmpty ? root : try url(for: path)
+        // A directory request may end in one slash. Preserve any other
+        // empty part for the same validation as a read or write.
+        let path = directory.unicodeScalars.last == "/"
+            ? String(decoding: directory.utf8.dropLast(), as: UTF8.self) : directory
+        let folder = directory.isEmpty ? root : try url(for: path)
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory) else { return nil }
         guard isDirectory.boolValue else { throw StoreError.unreadable(path) }
@@ -475,11 +478,9 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
     }
 
     private func url(for path: String) throws -> URL {
-        let components = path.split(separator: "/", omittingEmptySubsequences: false)
-        guard !path.hasPrefix("/"), !components.isEmpty,
-              components.allSatisfy({
-                  !$0.isEmpty && $0 != "." && $0 != ".." && !$0.contains("\\") && !$0.contains("\0")
-              }) else { throw StoreError.unsafePath(path) }
+        guard LampPath.components(path).allSatisfy(LampPath.isComponent) else {
+            throw StoreError.unsafePath(path)
+        }
         try rejectSymbolicLinks(path)
         return root.appendingPathComponent(path)
     }
@@ -488,8 +489,8 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
     /// of the folder. Checked before and again inside coordination.
     private func rejectSymbolicLinks(_ path: String) throws {
         var url = root
-        for component in path.split(separator: "/") {
-            url.appendPathComponent(String(component))
+        for component in LampPath.components(path) {
+            url.appendPathComponent(component)
             if (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) != nil {
                 throw StoreError.unsafePath(path)
             }
@@ -502,8 +503,9 @@ public struct LampSyncDirectoryStore: LampSyncVersionedStore, Sendable {
 
     /// The file an iCloud placeholder name stands for.
     static func evictedName(_ name: String) -> String? {
-        guard name.hasPrefix("."), name.hasSuffix(".icloud"), name.count > ".icloud".count + 1 else { return nil }
-        return String(name.dropFirst().dropLast(".icloud".count))
+        guard let file = LampPath.removingPrefix(".", from: name),
+              file.hasSuffix(".icloud"), file.utf8.count > ".icloud".utf8.count else { return nil }
+        return String(file.dropLast(".icloud".count))
     }
 
     private func hasUnresolvedVersions(_ url: URL) -> Bool {

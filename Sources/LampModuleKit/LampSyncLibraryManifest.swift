@@ -309,9 +309,7 @@ public struct LampSyncLibraryManifest: Codable, Equatable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         entries = [:]
         for entry in try container.decode([Entry].self, forKey: .entries) {
-            let components = entry.path.split(separator: "/", omittingEmptySubsequences: false)
-            guard !entry.path.hasPrefix("/"),
-                  components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else {
+            guard LampPath.components(entry.path).allSatisfy(LampPath.isComponent) else {
                 throw ManifestError.outsideLayout(entry.path)
             }
             guard entries.updateValue(entry, forKey: entry.path) == nil else {

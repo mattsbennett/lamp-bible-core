@@ -3,6 +3,51 @@ import Testing
 @testable import LampModuleKit
 
 struct LampSyncArchiveTests {
+    @Test(arguments: WorkspacePathExamples.names)
+    func backupPreservesTopLevelAndNestedSpelling(_ name: String) throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? manager.removeItem(at: root) }
+        let source = root.appendingPathComponent("source", isDirectory: true)
+        let destination = root.appendingPathComponent("destination", isDirectory: true)
+        try manager.createDirectory(at: source.appendingPathComponent(name), withIntermediateDirectories: true)
+        let paths = [name + ".pdf", name + "/" + name + ".pdf"]
+        for path in paths {
+            try Data(path.utf8).write(to: source.appendingPathComponent(path))
+        }
+        try Data().write(to: source.appendingPathComponent(".\u{301}hidden"))
+        let archive = try LampSyncArchive.decode(compressedData: LampSyncArchive.create(from: source).compressedData())
+        #expect(archive.entries.map { Array($0.path.utf8) } == paths.sorted().map { Array($0.utf8) })
+        try archive.extract(to: destination)
+        for path in paths {
+            #expect(try Data(contentsOf: destination.appendingPathComponent(path)) == Data(path.utf8))
+        }
+    }
+
+    @Test func noFileOrLinkCanBeAParentBeforeAMark() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? manager.removeItem(at: root) }
+        let target = root.appendingPathComponent("target", isDirectory: true)
+        try manager.createDirectory(at: target, withIntermediateDirectories: true)
+        try manager.createSymbolicLink(at: root.appendingPathComponent("notes"), withDestinationURL: target)
+        func archive(_ paths: [String]) -> LampSyncArchive {
+            LampSyncArchive(formatVersion: 1, entries: paths.map {
+                .init(path: $0, data: Data(), modifiedAt: .distantPast)
+            })
+        }
+        for name in WorkspacePathExamples.names {
+            let path = "notes/" + name
+            #expect(throws: LampSyncArchive.ArchiveError.self) { try archive([path, "notes"]).validate() }
+            #expect(throws: LampSyncArchive.ArchiveError.self) { try archive(["first", path]).extract(to: root) }
+            #expect(!manager.fileExists(atPath: root.appendingPathComponent("first").path))
+        }
+        #expect(try manager.contentsOfDirectory(atPath: target.path).isEmpty)
+        for bad in WorkspacePathExamples.unsafe + ["w/"] {
+            #expect(throws: LampSyncArchive.ArchiveError.self) { try archive([bad]).validate() }
+        }
+    }
+
     @Test func hiddenMediaIsCapturedAndMediaLinkStopsPublication() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("lamp-hidden-media-\(UUID().uuidString)", isDirectory: true)

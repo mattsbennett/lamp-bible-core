@@ -93,12 +93,12 @@ public enum LampSyncLibraryMigration {
     ]
 
     public static func fate(of path: String) -> Fate {
-        let components = path.split(separator: "/", omittingEmptySubsequences: false)
-        if components.contains(where: { $0.hasPrefix(".") }) { return .dropped }
+        let components = LampPath.components(path)
+        if components.contains(where: { $0.unicodeScalars.first == "." }) { return .dropped }
         if carriedPaths.contains(path) { return .carried }
         if droppedPaths.contains(path) || LampSyncFolderLayout.isRetiredAlias(path) { return .dropped }
-        guard components.count >= 2, components.allSatisfy({ !$0.isEmpty }) else { return .unknown }
-        let head = String(components[0])
+        guard components.count >= 2, components.allSatisfy(LampPath.isComponent) else { return .unknown }
+        let head = components[0]
         // The portable tree's writings are JSON documents; a writing in the
         // per-file layout is a `.lamp` module in the same folder.
         if head == LampPortableBackupLayout.devotionalsDirectory, components.count == 2,

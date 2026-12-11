@@ -274,7 +274,7 @@
         "entryFate",
         "macMigrationStep"
       ],
-      "boundary": "Which entries are carried, and when the first bundle is written, are held by tables. That the Mac's next pass publishes the library it imported is the Mac's, as is importing it first."
+      "boundary": "Which entries are carried, and when the first bundle is written, are held by tables. That the Mac's next pass publishes the library it imported is the Mac's, as is importing it first. Swift checks hidden names by the first scalar of each path part."
     },
     "Sources/LampCore/LampSyncPersonalExport.swift": {
       "rules": [
@@ -342,7 +342,7 @@
       "boundary": "Records what sync last held, dates inferred document deletions and explicit source removals, and compares them against modification and attachment times. The local offload acts and quarantine notices are device bookkeeping. Ledger keys use Swift strings, so canonically equivalent spellings share a key."
     },
     "Sources/LampCore/LampSyncWorkspaceSources.swift": {
-      "boundary": "Inventories workspace files, reads source attachment times and offload acts from the ledger, and claims missing revisions only when the local revision store names them as retired. The server lock checks every offloaded or wanted act against readable regular files reached without links. Known outstanding acts establish the lock even without a valid member name. An incomplete listing or unreadable ledger prevents its release. Swift tests cover these filesystem checks. The pass decides what to download and delete."
+      "boundary": "Inventories workspace files, reads source attachment times and offload acts from the ledger, and claims missing revisions only when the local revision store names them as retired. The server lock checks every offloaded or wanted act against readable regular files reached without links. Known outstanding acts establish the lock even without a valid member name. An incomplete listing or unreadable ledger prevents its release. Swift tests cover these filesystem checks. The pass decides what to download and delete. Inventory uses scalar path parts and retains the layout’s leading-mark exclusions."
     },
     "Sources/LampCore/LampWritingReview.swift": {
       "rules": [
@@ -453,7 +453,8 @@
       ],
       "conformance": [
         "archiveCaptureChoice"
-      ]
+      ],
+      "boundary": "Swift tests check that capture and extraction stay below the standardized root by bytes, and that every slash starts a new part for file collisions and link checks."
     },
     "Sources/LampModuleKit/LampSyncArchiveRemote.swift": {
       "boundary": "Reads and decodes an archive an earlier sync left, for the move to per-file sync; nothing publishes one any more. Who kept it and what moves are `earlierLibrary` and `entryFate`, held by LampSyncSettingsStore and LampSyncLibraryMigration."
@@ -579,7 +580,7 @@
         "directoryWrite",
         "directoryDelete"
       ],
-      "boundary": "File coordination, NSFileVersion and iCloud's download of an evicted file are the OS's; a timed-out download is an error, never absence. The decision inside the coordinated block is held by tables. iCloud offers no server-side condition, so a later upload from another device can still land after the check. Conflict versions are read and resolved in one coordinated block; which to resolve is the settings store's (`settingsWrite`), and only versions named by their bytes are resolved. A read's copy keeps the file's modification date, for callers to date its bytes by since a listing carries none; a test holds that, not a table."
+      "boundary": "File coordination, NSFileVersion and iCloud's download of an evicted file are the OS's; a timed-out download is an error, never absence. The decision inside the coordinated block is held by tables. iCloud offers no server-side condition, so a later upload from another device can still land after the check. Conflict versions are read and resolved in one coordinated block; which to resolve is the settings store's (`settingsWrite`), and only versions named by their bytes are resolved. A read's copy keeps the file's modification date, for callers to date its bytes by since a listing carries none; a test holds that, not a table. Swift tests walk every scalar-separated parent for links and check the spelling returned by listings, including placeholders."
     },
     "Sources/LampModuleKit/LampSyncEditableInstallChecks.swift": {
       "rules": [
@@ -687,7 +688,7 @@
         "formatThreeOfUndoesTheRename",
         "aModuleCalledWritingIsNotCarried"
       ],
-      "boundary": "Path spelling and validation are Swift's. What the plan needs from a path, whether it is media and whether its folder is listed, is the model's FileClass, and filePlanAction's table reaches it through one path of each class.",
+      "boundary": "Path spelling and validation are Swift's. What the plan needs from a path, whether it is media and whether its folder is listed, is the model's FileClass, and filePlanAction's table reaches it through one path of each class. The layout and format move split at every slash scalar, keeping empty parts for validation. Concrete workspace paths exercise the existing deleteTarget kinds.",
       "conformance": [
         "formatFourPath"
       ]
@@ -767,7 +768,7 @@
         "recordsAdeletion",
         "formatFourEntry"
       ],
-      "boundary": "Revisions compare as tokens here and as numbers in the model; the tables use single-digit revisions, where the two orders agree. Coding, path validation and sorting are Swift's. `recordsAdeletion` separates a deletion the manifest took from one a pass merely asked for: a client whose deletions come from a permanent ledger rather than a consumable queue asks for the same tombstones on every pass, so anything done because one was recorded must read this and not the plan's list."
+      "boundary": "Revisions compare as tokens here and as numbers in the model; the tables use single-digit revisions, where the two orders agree. Coding, path validation and sorting are Swift's. `recordsAdeletion` separates a deletion the manifest took from one a pass merely asked for: a client whose deletions come from a permanent ledger rather than a consumable queue asks for the same tombstones on every pass, so anything done because one was recorded must read this and not the plan's list. Decoding checks every scalar-separated part and preserves the stored spelling even for unknown kinds."
     },
     "Sources/LampModuleKit/LampSyncLocalFile.swift": {
       "boundary": "A local file as the plan reads it, and its digest. Read from the file every pass, or — where `decisions/0007` allows it — taken from a digest kept against the file's whole identity (device, inode, size, mtime, ctime), only on a filesystem that maintains one, only for files whose bytes are fixed at their path — the kinds core knows are, and the candidates an app marks as such file by file, where the app is the one that knows (`decisions/0011`) — and only within one process. Either way what the plan is given is SHA-256 of the bytes at that path, which is what the model assumes — read through one open of the file, so the identity it is remembered against and the bytes it was taken from are the same file (`decisions/0012`). Each app extends `LampSyncLocalFiles` with its own enumeration; nothing here decides anything."
@@ -836,7 +837,8 @@
     "Sources/LampModuleKit/LampSyncRemoteDirectories.swift": {
       "rules": [
         "webDAVDirectoryReady"
-      ]
+      ],
+      "boundary": "Swift tests check the order of parent creation through a WebDAV write, including a leading mark after a slash."
     },
     "Sources/LampModuleKit/LampSyncRemoteStore.swift": {
       "boundary": "The provider protocol, and scratch files for bodies streamed to and from disk; no decision of its own. Conditional delete defaults to throwing, so a store that cannot delete fails a reap visibly. `LampSyncVersionedStore` adds reading and resolving a file's conflict versions; a store without it never has any. `readPrefix` reads a file's start, by Range on WebDAV, so an archive is judged without its body. `LampSyncScratchFile.with` hands out a file in a folder made now, because a copy keeps its source's date and the phone's launch sweep removes an old-dated scratch entry."
@@ -943,7 +945,7 @@
       "rules": [
         "webDAVPresence"
       ],
-      "boundary": "HTTP request construction; Swift tests cover it."
+      "boundary": "HTTP request construction; Swift tests cover it. Each scalar-separated part is validated before building the request URL."
     },
     "Sources/LampModuleKit/LampWebDAVStorage.swift": {
       "rules": [
@@ -997,7 +999,7 @@
         "documentMerge",
         "documentDeletion"
       ],
-      "boundary": "What a device does with a downloaded document, given its own copy and whether both changed: the decision is modelled, with bodies as numbers. Which names are documents, the workspace folder's name and the kept copy's name are not: they are spelled once here for both apps and held by LampWritingWorkspaceLayoutTests, including that every kept copy's name is a document's."
+      "boundary": "What a device does with a downloaded document, given its own copy and whether both changed: the decision is modelled, with bodies as numbers. Which names are documents, the workspace folder's name and the kept copy's name are not: they are spelled once here for both apps and held by LampWritingWorkspaceLayoutTests, including that every kept copy's name is a document's. LampPath splits at U+002F and checks filesystem prefixes by standardized UTF-8 bytes. Swift string equality still identifies logical keys. The layout still excludes leading marks by category."
     },
     "Sources/LampCore/LampWritingDocumentStore.swift": {
       "rules": [
@@ -1207,10 +1209,10 @@
       "boundary": "Sentences for sync errors shown to the person. Core's errors now carry their own descriptions; this decides nothing."
     },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncLocalFiles.swift": {
-      "boundary": "Gathers the files of the Mac's writing workspaces as `LampSyncFilePlan.Local`, from what its exporter placed (`LampWorkspaceSync.WorkspaceExportRecord`): workspace files, and each writing's documents under their names in NFC. What the library holds is core's gather (`Sources/LampCore/LampSyncLocalFiles.swift`). It decides nothing; the plan does (`filePlanAction`)."
+      "boundary": "Gathers the files of the Mac's writing workspaces as `LampSyncFilePlan.Local`, from what its exporter placed (`LampWorkspaceSync.WorkspaceExportRecord`): workspace files, and each writing's documents under their names in NFC. What the library holds is core's gather (`Sources/LampCore/LampSyncLocalFiles.swift`). It decides nothing; the plan does (`filePlanAction`). The export record preserves source path spelling when removing its staging root."
     },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncLocalWork.swift": {
-      "boundary": "When the Mac starts a pass, not what a pass does: core's marks for the library, and the modification times of the Mac's own skills and each workspace's files and skill selection, so work done here is published without anyone pressing Sync. It decides nothing. A source left out of it is not lost but late: it waits for the next pass, and what that pass then does to it is `filePlanAction`'s. The kinds are held to core's own by `everyKindOfSyncedFileIsReadFromSomewhere` in the Mac's tests, over both halves."
+      "boundary": "When the Mac starts a pass, not what a pass does: core's marks for the library, and the modification times of the Mac's own skills and each workspace's files and skill selection, so work done here is published without anyone pressing Sync. It decides nothing. A source left out of it is not lost but late: it waits for the next pass, and what that pass then does to it is `filePlanAction`'s. The kinds are held to core's own by `everyKindOfSyncedFileIsReadFromSomewhere` in the Mac's tests, over both halves. Workspace marks use core’s inventory keys and still filter skill paths with leading marks."
     },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncMoveOffer.swift": {
       "boundary": "What the person is told before a move or a join. Which one is offered is core's `earlierLibrary`; the move itself is core's `LampSyncLibraryMigration`."
@@ -1231,7 +1233,7 @@
       "rules": [
         "mergeFile"
       ],
-      "boundary": "Exports and imports the Mac's portable workspace trees, queuing inferred document deletions for manifest tombstones and applying the ledger's deletion decisions during import. Core owns the workspace ledger and source queries."
+      "boundary": "Exports and imports the Mac's portable workspace trees, queuing inferred document deletions for manifest tombstones and applying the ledger's deletion decisions during import. Core owns the workspace ledger and source queries. Both tree walks and the export record derive relative paths by exact directory bytes. WorkspaceFileDeletionSyncTests cover gather and merge."
     },
     "../lamp-bible-ios/Lamp Bible/Data/ModuleDatabase.swift": {
       "rules": [

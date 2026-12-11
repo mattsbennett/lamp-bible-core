@@ -361,3 +361,6 @@ clock) is item 3 of the same plan.
 
 0167 (a deleted set's path that another set publishes is not deleted) is
 follow-up B of the same plan.
+
+0168 (a slash separates workspace path parts, and stored names keep their
+identity) covers workspace storage and transfer.

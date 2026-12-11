@@ -236,6 +236,12 @@ struct LampSyncLibraryMigrationTests {
     /// An entry at format 3's writing paths has a place: it is in place,
     /// and the move carries it to format 4's.
     @Test func formatThreesWritingPathsAreInPlace() {
+        for folder in ["Writing", "Devotionals"] {
+            let root = "Workspaces/" + folder + "/\u{FF9E}w/Context/"
+            #expect(LampSyncLibraryMigration.fate(of: root + "\u{1F3FB}file") == .republished)
+            #expect(LampSyncLibraryMigration.fate(of: root + ".\u{301}hidden") == .dropped)
+            #expect(LampSyncLibraryMigration.fate(of: root + "/\u{FF9E}file") == .unknown)
+        }
         let archive = LampSyncArchive(entries: [
             .init(path: "Devotionals/sermons.lamp", data: Data(), modifiedAt: .distantPast),
             .init(path: "DevotionalMedia/sermons/w1/a.png", data: Data(), modifiedAt: .distantPast),

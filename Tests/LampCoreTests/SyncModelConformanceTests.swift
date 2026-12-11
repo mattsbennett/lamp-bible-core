@@ -1042,6 +1042,7 @@ struct SyncModelConformanceTests {
             "skillFile": [
                 "Workspaces/Skills/my-skill/SKILL.md",
                 "Workspaces/Skills/my-skill/references/a.md",
+                "Workspaces/Skills/my-skill/references/\u{FF9E}notes.md",
                 // A custom skill's own `Context` tree is the skill's, not a
                 // reader's source.
                 "Workspaces/Skills/my-skill/Context/index.json",
@@ -1049,11 +1050,13 @@ struct SyncModelConformanceTests {
             "contextFile": [
                 "Workspaces/Writing/w-1/Context/a.md",
                 "Workspaces/Writing/w-1/Context/sources/deep/book.pdf",
+                "Workspaces/Writing/\u{FF9E}w/Context/\u{1F3FB}maps/\u{FF9E}book.pdf",
                 "Workspaces/Writing/w-1/Context/Ro\u{0308}mer.pdf",
             ],
             "writingReview": [try LampSyncFolderLayout.writingReviewPath(writingID: "w-1")],
             "writingDocument": [
                 try LampWritingWorkspaceLayout.documentPath(writingID: "w-1", name: "outline.md"),
+                "Workspaces/Writing/w-1/Documents/\u{1F3FB}notes.md",
                 "Workspaces/Writing/w-1/Documents/Notes – Ro\u{0308}mer.txt",
             ],
             "outside": ["Elsewhere/a.txt", "WritingReview/nested/w.json", "WritingReview/w.txt"],

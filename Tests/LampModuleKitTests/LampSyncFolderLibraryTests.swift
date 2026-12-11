@@ -2,7 +2,79 @@ import Foundation
 import Testing
 @testable import LampModuleKit
 
+/// The same spellings go through the layout, manifest, providers and backup.
+enum WorkspacePathExamples {
+    static let names = [
+        "\u{301}notes", "\u{903}notes", "\u{20DD}notes", "\u{1F3FB}notes",
+        "\u{FF9E}notes", "\u{102B}notes", "notes", "no\u{20DD}tes", "Cafe\u{301}",
+    ]
+    static let unsafe = [
+        "", "/\u{301}file", "w//\u{301}file", "w/./\u{301}file", "w/../\u{301}file",
+        "w/a\\\u{301}file", "w/a\0file",
+    ]
+}
+
 struct LampSyncFolderLibraryTests {
+    @Test(arguments: WorkspacePathExamples.names)
+    func pathPartsKeepTheirSpelling(_ name: String) throws {
+        let root = URL(fileURLWithPath: "/library/Café", isDirectory: true)
+        for parts in [[name], [name, name + ".pdf"]] {
+            let relative = parts.joined(separator: "/")
+            #expect(LampPath.components(relative).map { Array($0.utf8) } == parts.map { Array($0.utf8) })
+            let file = root.appendingPathComponent(relative)
+            let suffix = try #require(LampPath.relativePath(of: file, under: root))
+            #expect(suffix.utf8.elementsEqual(relative.utf8))
+            let path = "Workspaces/Writing/w/Context/" + relative
+            let data = try JSONEncoder().encode(["entries": [LampSyncLibraryManifest.Entry(path: path)]])
+            let manifest = try JSONDecoder().decode(LampSyncLibraryManifest.self, from: data)
+            let stored = try #require(manifest.entry(at: path))
+            #expect(stored.path.utf8.elementsEqual(path.utf8))
+        }
+        let asset = try LampSyncFolderLayout.deckAssetPath(filename: name + ".png")
+        #expect(LampSyncLocalDeletion.target(of: asset) == .deckAsset(name + ".png"))
+        #expect(!LampWritingWorkspaceLayout.isDocumentName("dir/" + name + ".md"))
+        #expect(throws: LampSyncFolderLayout.PathError.self) {
+            try LampSyncFolderLayout.noteModuleMediaPath(moduleID: "n", filename: "dir/" + name + ".png")
+        }
+    }
+
+    @Test func containmentRequiresTheSameDirectoryBytesAndASeparator() {
+        let root = URL(fileURLWithPath: "/library/Café", isDirectory: true)
+        for other in ["/library/Cafés/a", "/library/Café/../a", root.path] {
+            #expect(LampPath.relativePath(of: URL(fileURLWithPath: other), under: root) == nil)
+        }
+        // Foundation can decompose a path when constructing a file URL.
+        // Exercise distinct bytes directly, as on a disk that keeps both.
+        #expect(LampPath.removingPrefix("/library/Café/", from: "/library/Cafe\u{301}/a") == nil)
+    }
+
+    @Test func aWorkspaceCannotLoseASeparatorOrHideADot() throws {
+        #expect(LampWritingWorkspaceLayout.document(ofPath: "Workspaces/Writing/w/Documentsnotes.md") == nil)
+        #expect(LampWritingWorkspaceLayout.contextFile(ofPath: "Workspaces/Writing/w/Contextnotes.pdf") == nil)
+        for bad in WorkspacePathExamples.unsafe + ["w/", "w/.\u{301}hidden"] {
+            #expect(LampSyncFolderLayout.kind(of: "Workspaces/" + bad) == nil)
+        }
+        for path in WorkspacePathExamples.unsafe + ["w/"] {
+            let data = try JSONEncoder().encode(["entries": [LampSyncLibraryManifest.Entry(path: path)]])
+            #expect(throws: LampSyncLibraryManifest.ManifestError.outsideLayout(path)) {
+                try JSONDecoder().decode(LampSyncLibraryManifest.self, from: data)
+            }
+        }
+    }
+
+    @Test func workspaceFormatMovesPreserveTheFolderAndEverySourcePart() throws {
+        for name in ["\u{FF9E}notes", "\u{1F3FB}notes", "Cafe\u{301}"] {
+            let tail = "\(name)/Context/\(name)/\(name).pdf"
+            let old = "Workspaces/Devotionals/" + tail
+            let new = "Workspaces/Writing/" + tail
+            let moved = try #require(LampSyncFolderLayout.formatFourPath(ofFormatThree: old))
+            #expect(moved.utf8.elementsEqual(new.utf8))
+            let original = try #require(LampSyncFolderLayout.formatThreePath(ofFormatFour: moved))
+            #expect(original.utf8.elementsEqual(old.utf8))
+            #expect(LampSyncFolderLayout.formatFourPath(ofFormatThree: new) == nil)
+        }
+    }
+
     // MARK: - Layout
 
     @Test func eachPathSaysWhatItHolds() throws {

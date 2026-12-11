@@ -135,21 +135,16 @@ public enum LampSyncFolderPublisher {
                 return false
             }
         ) else { throw FolderError.unreadable(folder.path) }
-        var placeholders: [URL] = []
+        var evicted: [URL] = []
         for case let item as URL in enumerator {
-            let name = item.lastPathComponent
-            if name.hasPrefix("."), name.hasSuffix(".icloud"),
+            if let name = LampSyncDirectoryStore.evictedName(item.lastPathComponent),
                try item.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true {
-                placeholders.append(item)
+                evicted.append(item.deletingLastPathComponent().appendingPathComponent(name))
             }
         }
         if let enumerationError { throw enumerationError }
 
-        for placeholder in placeholders {
-            let name = placeholder.lastPathComponent
-            let original = placeholder.deletingLastPathComponent().appendingPathComponent(
-                String(name.dropFirst().dropLast(".icloud".count))
-            )
+        for original in evicted {
             if fileManager.fileExists(atPath: original.path) {
                 throw FolderError.unresolvedVersions(original.path)
             }

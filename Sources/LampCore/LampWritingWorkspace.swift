@@ -20,24 +20,6 @@ public actor LampWritingWorkspaceFiles {
     public static let shared = LampWritingWorkspaceFiles()
 }
 
-/// A combining mark at the start of a filename joins the preceding slash
-/// into one Character. Match separators and prefixes without consuming it.
-enum LampPath {
-    static func components(_ path: String, omittingEmptySubsequences: Bool = true) -> [String] {
-        path.unicodeScalars.split(separator: "/", omittingEmptySubsequences: omittingEmptySubsequences)
-            .map { String(String.UnicodeScalarView($0)) }
-    }
-
-    static func removingPrefix(_ prefix: String, from path: String) -> String? {
-        guard path.utf8.starts(with: prefix.utf8) else { return nil }
-        return String(decoding: path.utf8.dropFirst(prefix.utf8.count), as: UTF8.self)
-    }
-
-    static func hasSuffix(_ suffix: String, in path: String) -> Bool {
-        path.utf8.suffix(suffix.utf8.count).elementsEqual(suffix.utf8)
-    }
-}
-
 /// Where a writing's agent workspace lives, and what is in it.
 ///
 /// The app has always known this; the helper now needs it too, because a tool

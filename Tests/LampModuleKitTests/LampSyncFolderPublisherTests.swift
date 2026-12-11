@@ -56,12 +56,13 @@ struct LampSyncFolderPublisherTests {
         return url
     }
 
-    @Test func downloadsHiddenPlaceholderBeforeSnapshot() async throws {
+    @Test(arguments: ["notes.txt", "\u{FF9E}notes.txt"])
+    func downloadsHiddenPlaceholderBeforeSnapshot(_ name: String) async throws {
         let root = try root()
         defer { try? FileManager.default.removeItem(at: root) }
         let folder = root.appendingPathComponent("Remote", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let placeholder = folder.appendingPathComponent(".notes.txt.icloud")
+        let placeholder = folder.appendingPathComponent("." + name + ".icloud")
         try Data("cloud note".utf8).write(to: placeholder)
 
         let archive = try await LampSyncFolderPublisher.capture(
@@ -70,7 +71,7 @@ struct LampSyncFolderPublisherTests {
                 try FileManager.default.moveItem(at: placeholder, to: original)
             }
         )
-        #expect(archive.entries.map(\.path) == ["notes.txt"])
+        #expect(archive.entries.map { Array($0.path.utf8) } == [Array(name.utf8)])
         #expect(archive.entries.first?.data == Data("cloud note".utf8))
     }
 

@@ -111,6 +111,6 @@ public enum LampSyncLocalDeletion: Equatable, Sendable {
     }
 
     private static func filename(of path: String) -> String? {
-        path.split(separator: "/").last.map(String.init)
+        LampPath.components(path).last
     }
 }

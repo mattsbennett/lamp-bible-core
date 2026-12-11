@@ -52,6 +52,11 @@ file has a conditional write of its own (`LampSyncConditionalWrite`). Each
 device keeps `LampSyncFileRecords`, what it last agreed with the server at
 each path.
 
+The workspace layouts, providers and backup use `LampPath` in LampModuleKit.
+It splits paths at each slash scalar and checks directory prefixes by the
+UTF-8 bytes of standardized paths. Workspace keys retain Swift string equality.
+The layouts decide which names travel and where to use NFC.
+
 What becomes of each path is `LampSyncFilePlan`'s decision, from the
 device's file, its record and the manifest. The rules are modelled in
 `Verification/SyncMerge.lean`, and `Verification/coverage.json` names the

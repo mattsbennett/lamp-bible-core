@@ -1,5 +1,44 @@
 import Foundation
 
+/// A combining mark at the start of a filename joins the preceding slash
+/// into one Character. Match separators and prefixes without consuming it.
+public enum LampPath {
+    /// Keep empty parts so validation can distinguish a missing name from a separator.
+    public static func components(_ path: String) -> [String] {
+        components(path, omittingEmptySubsequences: false)
+    }
+
+    package static func components(_ path: String, omittingEmptySubsequences: Bool) -> [String] {
+        path.unicodeScalars.split(separator: "/", omittingEmptySubsequences: omittingEmptySubsequences)
+            .map { String(String.UnicodeScalarView($0)) }
+    }
+
+    /// One relative path part. Layouts decide which hidden names they allow.
+    package static func isComponent(_ name: String) -> Bool {
+        !name.isEmpty && name != "." && name != ".."
+            && !name.unicodeScalars.contains { $0 == "/" || $0 == "\\" || $0 == "\0" }
+    }
+
+    /// A strict descendant. Canonically equal spellings may name different
+    /// directories on disk. Match and remove the same bytes, including the slash.
+    public static func relativePath(of item: URL, under directory: URL) -> String? {
+        let root = directory.standardizedFileURL.path
+        let prefix = root == "/" ? root : root + "/"
+        guard let relative = removingPrefix(prefix, from: item.standardizedFileURL.path),
+              !relative.isEmpty else { return nil }
+        return relative
+    }
+
+    package static func removingPrefix(_ prefix: String, from path: String) -> String? {
+        guard path.utf8.starts(with: prefix.utf8) else { return nil }
+        return String(decoding: path.utf8.dropFirst(prefix.utf8.count), as: UTF8.self)
+    }
+
+    package static func hasSuffix(_ suffix: String, in path: String) -> Bool {
+        path.utf8.suffix(suffix.utf8.count).elementsEqual(suffix.utf8)
+    }
+}
+
 /// A writing's workspace as sync sees it: the folder it is kept in, which of
 /// its files are the writer's own documents (an outline, notes, sources),
 /// and where those sit on the server.
@@ -42,7 +81,7 @@ public enum LampWritingWorkspaceLayout {
     }
 
     public static func hasPartStartingWithMark(_ path: String) -> Bool {
-        pathComponents(path).contains(where: startsWithMark)
+        LampPath.components(path).contains(where: startsWithMark)
     }
 
     /// Whether a file of this name is one an agent takes its instructions
@@ -118,17 +157,11 @@ public enum LampWritingWorkspaceLayout {
         return path
     }
 
-    // A leading combining mark in any component must leave the slash intact.
-    static func pathComponents(_ path: String) -> [String] {
-        path.unicodeScalars.split(separator: "/", omittingEmptySubsequences: false)
-            .map { String(String.UnicodeScalarView($0)) }
-    }
-
     /// The workspace folder and the document's name, in NFC, of a document's
     /// server path; nil for any other path.
     public static func document(ofPath path: String) -> (folder: String, name: String)? {
-        let components = pathComponents(path)
-        let writing = pathComponents(LampSyncFolderLayout.writingWorkspacesDirectory)
+        let components = LampPath.components(path)
+        let writing = LampPath.components(LampSyncFolderLayout.writingWorkspacesDirectory)
         guard components.count == writing.count + 3,
               Array(components.prefix(writing.count)) == writing,
               components[writing.count + 1] == documentsFolder
@@ -163,8 +196,7 @@ public enum LampWritingWorkspaceLayout {
     /// with a combining mark joins the slash before it into one character,
     /// and the folder before it would go unseen.
     public static func isToolOutput(relativePath: String) -> Bool {
-        relativePath.unicodeScalars.split(separator: "/").dropLast()
-            .contains { toolFolders.contains(String(String.UnicodeScalarView($0))) }
+        LampPath.components(relativePath).dropLast().contains(where: toolFolders.contains)
     }
 
     /// Where one of a writing's sources is published:
@@ -173,7 +205,7 @@ public enum LampWritingWorkspaceLayout {
         let path = [
             LampSyncFolderLayout.writingWorkspacesDirectory, folder, contextFolder, relativePath,
         ].joined(separator: "/")
-        guard contextFile(ofPath: path) != nil else {
+        guard LampPath.isComponent(folder), contextFile(ofPath: path) != nil else {
             throw LampSyncFolderLayout.PathError.unsafe(relativePath)
         }
         return path
@@ -196,8 +228,8 @@ public enum LampWritingWorkspaceLayout {
     ///
     /// Split on the slash scalar so a leading mark is seen and refused.
     public static func skillFile(ofPath path: String) -> (name: String, relativePath: String)? {
-        let components = pathComponents(path)
-        let skills = pathComponents(skillsDirectory)
+        let components = LampPath.components(path)
+        let skills = LampPath.components(skillsDirectory)
         guard components.count >= skills.count + 2,
               Array(components.prefix(skills.count)) == skills
         else { return nil }
@@ -205,8 +237,7 @@ public enum LampWritingWorkspaceLayout {
         let rest = Array(components[(skills.count + 1)...])
         guard isSkillName(name), !rest.isEmpty,
               !rest.contains(where: {
-                  $0.isEmpty || startsWithMark($0) || $0 == "." || $0 == ".."
-                      || $0.unicodeScalars.contains { $0 == "\u{0}" || $0 == "\\" }
+                  !LampPath.isComponent($0) || startsWithMark($0)
               })
         else { return nil }
         return (name, rest.joined(separator: "/").precomposedStringWithCanonicalMapping)
@@ -231,8 +262,8 @@ public enum LampWritingWorkspaceLayout {
     /// devices spell the same filename differently and must agree it is one
     /// file.
     public static func contextFile(ofPath path: String) -> (folder: String, relativePath: String)? {
-        let components = pathComponents(path)
-        let writing = pathComponents(LampSyncFolderLayout.writingWorkspacesDirectory)
+        let components = LampPath.components(path)
+        let writing = LampPath.components(LampSyncFolderLayout.writingWorkspacesDirectory)
         guard components.count >= writing.count + 3,
               Array(components.prefix(writing.count)) == writing,
               components[writing.count + 1] == contextFolder
@@ -242,7 +273,7 @@ public enum LampWritingWorkspaceLayout {
         guard !folder.isEmpty, !startsWithMark(folder), folder.unicodeScalars.first != ".",
               !folder.unicodeScalars.contains("\\"), !folder.unicodeScalars.contains("\u{0}"),
               !rest.isEmpty,
-              !rest.contains(where: { $0.isEmpty || startsWithMark($0) || $0 == "." || $0 == ".." })
+              !rest.contains(where: { !LampPath.isComponent($0) || startsWithMark($0) })
         else { return nil }
         return (folder, rest.joined(separator: "/").precomposedStringWithCanonicalMapping)
     }
