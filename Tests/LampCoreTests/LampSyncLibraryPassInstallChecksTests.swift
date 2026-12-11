@@ -125,6 +125,19 @@ struct LampSyncLibraryPassInstallChecksTests {
         }
         _ = try await client.pass(participant: participant)
         #expect(second.value == String(describing: LampSyncLibraryPass.PassError.alreadyRunning))
+        // Through a link to the library too.
+        let link = client.root.appendingPathComponent("link", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: client.library.rootURL)
+        participant.whileGathering = { @MainActor in
+            do {
+                _ = try await client.pass(through: link)
+                second.set("ran")
+            } catch {
+                second.set(String(describing: error))
+            }
+        }
+        _ = try await client.pass(participant: participant)
+        #expect(second.value == String(describing: LampSyncLibraryPass.PassError.alreadyRunning), "through a link")
         _ = try await client.pass()
     }
 
@@ -144,10 +157,19 @@ struct LampSyncLibraryPassInstallChecksTests {
         try LampSyncRemovedModules.update(inLibraryAt: client.library.rootURL) { $0.record(document, at: 1_000) }
         // The key the store keeps the record under, which is not the name.
         let key = try #require(try store.reviewed().first?.documentKey)
+        // And the record's own deletion, queued by an earlier pass that did
+        // sync documents and stopped before publishing it.
+        let record = try LampSyncFolderLayout.writingReviewPath(writingID: "w", documentKey: key)
+        _ = try await client.pass()
+        try LampSyncRemovedModules.update(inLibraryAt: client.library.rootURL) { $0.record(record, at: 1_000) }
 
         _ = try await client.pass()
 
         #expect(try store.review(writingID: "w", documentKey: key) != nil)
+        #expect(client.store.body(at: record) != nil, "still on the server")
+        #expect(client.lastOutcome?.tombstoned.contains(record) == false)
+        #expect(LampSyncRemovedModules.load(fromLibraryAt: client.library.rootURL).removedAt[record] != nil,
+                "still queued, for a pass that syncs documents")
     }
 
     /// Something added, never a change to what both sides hold, so taking
@@ -207,12 +229,13 @@ struct LampSyncLibraryPassInstallChecksTests {
 
         /// One whole pass, answering the paths it took in.
         func pass(
-            participant: (any LampSyncPassParticipant)? = nil, defaultsDomain: String?? = .none
+            participant: (any LampSyncPassParticipant)? = nil, defaultsDomain: String?? = .none,
+            through link: URL? = nil
         ) async throws -> Set<String> {
             let workspace = root.appendingPathComponent("pass-\(UUID().uuidString)", isDirectory: true)
             defer { try? FileManager.default.removeItem(at: workspace) }
             let outcome = try await LampSyncLibraryPass(
-                library: library, store: store, source: source, preferenceSource: source,
+                library: link.map { LampLibrary(rootURL: $0) } ?? library, store: store, source: source, preferenceSource: source,
                 workspace: workspace, defaults: defaults, defaultsDomain: defaultsDomain ?? suiteName,
                 participant: participant
             ).run().outcome

@@ -168,10 +168,16 @@ public struct LampSyncLibraryPass {
     /// The libraries a pass is running over, by root. One at a time a
     /// library: two passes would load the same records, and the one that
     /// saved last would erase what the other recorded.
-    private static var running: Set<String> = []
+    /// By the root's resolved path, byte for byte: a link to the library is
+    /// the library, and two folders whose names differ only in how a letter
+    /// is written are two.
+    private static var running: Set<Data> = []
 
     public func run() async throws -> Result {
-        let key = library.rootURL.standardizedFileURL.path
+        // Nothing done for a caller who has already let go, not even the
+        // settings journal's replay.
+        try Task.checkCancellation()
+        let key = Data(library.rootURL.resolvingSymlinksInPath().standardizedFileURL.path.utf8)
         guard Self.running.insert(key).inserted else { throw PassError.alreadyRunning }
         defer { Self.running.remove(key) }
         #if !canImport(Darwin)
@@ -196,6 +202,8 @@ public struct LampSyncLibraryPass {
         var records = await Task.detached {
             LampSyncFileRecords.load(fromLibraryAt: recordsRoot, fileManager: recordsFiles)
         }.value
+        // And once more before the server is touched.
+        try Task.checkCancellation()
         // The mapping used to live in a client's defaults alone. Seeded
         // rather than read, so a client that has synced before does not mint
         // fresh module IDs and publish a second module for every highlight
@@ -815,6 +823,13 @@ public struct LampSyncLibraryPass {
         // disk is for later passes, and this one read the queue first.
         let restoredNow = Set(restored)
         for (path, removedAt) in removals where !heldDocuments.contains(path) && !restoredNow.contains(path) {
+            // Without workspaces, a document's deletion and its review
+            // record's wait in the queue for a pass that syncs documents,
+            // which weighs them against the document as it then is.
+            if participant == nil, LampSyncFolderLayout.kind(of: path) == .writingDocument
+                || LampSyncFolderLayout.reviewTarget(ofPath: path)?.documentKey != nil {
+                continue
+            }
             result.gathered.deletedLocally[path] = removedAt
         }
         // What becomes of each document's review record, decided by
