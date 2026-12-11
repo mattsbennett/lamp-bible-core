@@ -135,7 +135,7 @@
         "aDroppedReadingPartIsRestored",
         "aContributionNeverMovesBack"
       ],
-      "boundary": "The rules both apps follow with the bundle's ledgers: an unreadable personal ledger or plan-progress or book-reading ledger is skipped where it is read, a contribution joins rather than replaces, a client with nothing of its own leaves the bundle's as it was, and a client's whole plan ledger and book reading go in every pass. Applying them to a library is each app's.",
+      "boundary": "The rules both apps follow with the bundle's ledgers: an unreadable personal ledger or plan-progress or book-reading ledger is skipped where it is read, a contribution joins rather than replaces, a client with nothing of its own leaves the bundle's as it was, and a client's whole plan ledger and book reading go in every pass. Applying them to a `LampLibrary`, and to its decks, and reading its own back out, is here too; the phone applies them to its own database.",
       "conformance": [
         "planContribution",
         "readingContribution"
@@ -262,6 +262,14 @@
       "conformance": [
         "macHighlightAllowsPublish"
       ]
+    },
+    "Sources/LampCore/LampSyncPresentationDecks.swift": {
+      "rules": [
+        "deckPull",
+        "tombstoneDeletes",
+        "deckPullIgnoresArrivalOrder"
+      ],
+      "boundary": "A library's record of its deleted decks, and its carrying out: a deck deleted elsewhere after this copy was saved goes, and one saved here since stays, by `LampPresentationDeckPortablePull`'s plan. A writing's decks go once the personal ledger says the writing went, dated at the writing's deletion but never later than the sweep. What a client keeps beside its decks is its own, handed in as `afterRemovingDecks`."
     },
     "Sources/LampCore/LampSyncRemovedModules.swift": {
       "rules": [
@@ -1157,15 +1165,6 @@
       ],
       "boundary": "Shows a set-aside conflict and passes the person's choice to LampLibrary.resolveSyncConflict; the choice itself is core's."
     },
-    "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncBundleLedgers.swift": {
-      "rules": [
-        "mergeTombstone_comm",
-        "mergeTombstone_assoc",
-        "exchangedLedgersAgree",
-        "deckPullIgnoresArrivalOrder"
-      ],
-      "boundary": "The Mac's half: applying the bundle's deletion records to its library and decks, and reading its own. The rules are core's `LampSyncBundleLedgers`."
-    },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncErrorText.swift": {
       "boundary": "Sentences for sync errors shown to the person. Core's errors now carry their own descriptions; this decides nothing."
     },
@@ -1196,7 +1195,8 @@
     "../lamp-bible-macos/Sources/LampBibleMacSupport/PresentationDeckSyncSupport.swift": {
       "rules": [
         "deckPull"
-      ]
+      ],
+      "boundary": "The Mac's half of deck sync: decks to and from a backup, through core's `LampPresentationDeckPortablePull`, and pruning the pictures no deck names once decks have gone. The deletion ledger is core's `LampPresentationDeckSync`."
     },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/SyncSupport.swift": {
       "rules": [

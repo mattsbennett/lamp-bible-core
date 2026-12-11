@@ -71,7 +71,10 @@ line numbers as of 2026-12-10, is the planner's report beside the plans
 
 1. Done: `LampFileModification` is `LampModuleKit`'s, and the Mac's pass
    library places pictures through core's `LampExclusivePlacement`.
-2. The deck ledger and the Mac's half of `LampSyncBundleLedgers`.
+2. Done: the deck ledger is core's `LampPresentationDeckSync`, which hands
+   a client's prune in as `afterRemovingDecks`, and applying the bundle's
+   ledgers to a `LampLibrary` is core's `LampSyncBundleLedgers`. The Mac
+   keeps decks to and from a backup, and the prune.
 3. The Mac's `LampSyncLocalFiles` extension and `CommentaryMediaPlacement`,
    and the library half of `LampSyncLocalWork`.
 4. The pass library, with the workspace participant's install half.
