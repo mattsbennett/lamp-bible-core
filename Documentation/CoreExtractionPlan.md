@@ -101,6 +101,26 @@ decision that lives only in an app can't be held to the Lean model
 | 7 | The writing workspace, then one `WritingReviewSession` for both apps; `LampWorkspaceSync` follows, closing item 5's participant | L | per piece | Mac and phone |
 | 8 | When Windows is real: the agent runtime and the MCP handler, behind a process seam, probably a target of their own. Android needs the phone's remote-client logic in core instead | L | separate plans | — |
 
+## Item 6's steps
+
+Each lands in core and the Mac together, green alone. The Mac keeps its
+names as typealiases in `ReaderSupport.swift`, so its call sites don't
+change. The detail, with line numbers as of 2026-12-11, is the planner's
+report beside the plans (`Personal Repos/lamp-core-extraction-item6-plan.md`).
+Nothing that takes `NSAttributedString`, `NSParagraphStyle`, `NSFont` or
+`CGFloat` moves; the hit tester and the marks drawn into text stay.
+
+1. Done: citations and parallel rows are core's
+   `LampReaderCitationFormatter` and `LampReaderParallelRows`.
+2. Tabs and locations, with `ReaderTabSessionStore.store`, which names the
+   app's own defaults domain, left on the Mac.
+3. The verse's offsets and layout (`ReaderVerseLayout`,
+   `LampVerseOffsetUnits`, the `LampVerseOffsets` extension), the footnote
+   marks' placement and the note links; their drawing stays on the Mac as
+   extensions. These keep their names, so this one must land in both repos
+   at once, and the decision records that cite them follow.
+4. The apparatus loader, with `CommentaryModuleRevision`'s value.
+
 ## Constraints
 
 - **Coverage.** `Sources/LampCore/LampSync*.swift` is a coverage pattern: a

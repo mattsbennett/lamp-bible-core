@@ -1,7 +1,7 @@
 # The tests core runs on Linux, by name, as check.sh --record last wrote
 # them. check.sh fails where one is no longer listed, or where fewer
 # than the floor ran.
-# floor 3306
+# floor 3318
 LampCoreTests.AgentRemoteModelConformanceTests/admit()
 LampCoreTests.AgentRemoteModelConformanceTests/approvalAnswer()
 LampCoreTests.AgentRemoteModelConformanceTests/channelOpens()
@@ -1255,6 +1255,16 @@ LampCoreTests.LampProseUnderlineTests/strikethroughAndUnderlineStandTogether()
 LampCoreTests.LampProseUnderlineTests/theEditorsFallbackTagsAreTheirStyles()
 LampCoreTests.LampProseUnderlineTests/theTagIsReadAsABrowserReadsIt()
 LampCoreTests.LampProseUnderlineTests/underlinedWordsAreMarkedAndTheTagsAreNotDrawn()
+LampCoreTests.LampReaderCitationFormatterTests/citationTranslationNamesOnlyDropTheStrongsSuffix()
+LampCoreTests.LampReaderCitationFormatterTests/formatsCleanReaderCitations()
+LampCoreTests.LampReaderParallelRowsTests/keepsEachColumnToItsOwnTranslationsHighlights()
+LampCoreTests.LampReaderParallelRowsTests/keepsTheMainTranslationsRowsWithoutACompanion()
+LampCoreTests.LampReaderParallelRowsTests/pairsAPsalmAcrossTheTitleOneTranslationNumbers()
+LampCoreTests.LampReaderParallelRowsTests/pairsAVerseOneTranslationPlacesInAnotherChapter()
+LampCoreTests.LampReaderParallelRowsTests/pairsAnEnglishPsalmWithTheSeptuagintsOwnNumbering()
+LampCoreTests.LampReaderParallelRowsTests/pairsEachOfSeveralCompanionsOnItsOwn()
+LampCoreTests.LampReaderParallelRowsTests/pairsNehemiahWithTheSeptuagintsEzra()
+LampCoreTests.LampReaderParallelRowsTests/pairsVersesByNumberAndKeepsAGapForALeftOutVerse()
 LampCoreTests.LampReadingPlanBuilderTests/aDraftInstallsAsAPlan()
 LampCoreTests.LampReadingPlanBuilderTests/aPacedPlanIsAsLongAsItsReadingAndSplitsAtBooks()
 LampCoreTests.LampReadingPlanBuilderTests/aPacedTrackStartsOverBesideASpreadOne()
