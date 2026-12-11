@@ -112,8 +112,10 @@ Nothing that takes `NSAttributedString`, `NSParagraphStyle`, `NSFont` or
 
 1. Done: citations and parallel rows are core's
    `LampReaderCitationFormatter` and `LampReaderParallelRows`.
-2. Tabs and locations, with `ReaderTabSessionStore.store`, which names the
-   app's own defaults domain, left on the Mac.
+2. Done: a reader's place and tabs are core's `LampReaderTabs.swift`
+   (`LampReaderLocation`, `LampReaderTab`, `LampReaderTabCollection`,
+   `LampReaderTabSessionStore`), kept in whatever `UserDefaults` the app
+   names; the Mac's suite of its own is its `ReaderTabSessionStore.store`.
 3. The verse's offsets and layout (`ReaderVerseLayout`,
    `LampVerseOffsetUnits`, the `LampVerseOffsets` extension), the footnote
    marks' placement and the note links; their drawing stays on the Mac as
