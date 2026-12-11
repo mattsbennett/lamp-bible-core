@@ -1,6 +1,7 @@
 # Notes and highlight sets: the save stamp
 
-Status: items 1 (record 0165) and 2 done; item 3 next. Follows
+Status: items 1 (record 0165), 2 and 3 (record 0166, without the contents
+rule, which moved to item 5) done; item 4, the phone's notes, is next. Follows
 `WritingSaveStampPlan.md`, whose rule (records 0162 to 0164) this brings to
 verse notes and highlight sets.
 
@@ -153,6 +154,31 @@ are the part a later convergence of the phone onto `LampLibrary` would redo.
 - Record: new, "a set's own edits are stamped as saves; a change to its
   highlights only keeps its second from going back". Considered: the full
   stamp for every highlight; the clock.
+- **Revised in review (2026-12-11), twice.** As first built, the set's
+  presence and deletion took the stamp too. The pass reads a set's ledger
+  times as its module file's: a deletion queued at a future time tombstoned
+  a different set published at the reused path, and a presence ahead
+  outlived a deletion made by the clock. So the set's ledger times stay on
+  the clock, and `LampSyncSavedAt` times a set's file by its ledger
+  presence, by its second only where there is none. Bounding the stamps by
+  the clock doesn't work: the pass asks the ledger again every time.
+  Then the contents rule, on the Mac alone, let a set the Mac deleted come
+  back from the phone (which still times the file by the set's second) and
+  a later phone rename lose to the Mac's. So it moved to item 5, to land
+  with the phone's. What landed: a set's own edit takes the save stamp for
+  its second; highlights still move it to the clock. Record 0166.
+
+### Follow-ups found in item 3's review (wait for extraction step 5)
+
+- **A.** In the file plan, a held copy that is exactly the deleted revision
+  and unchanged since goes, whatever its time says, on both apps and every
+  kind. Precedent: a skill file has a save time only when its bytes differ
+  from what was agreed (`WorkspaceSkillStore.skillFileSavedAt`). Changes the
+  modelled `filePlanAction` and the exhaustive file-pass check.
+- **B.** Skip a ledger-queued set deletion when its path is held by a
+  different set, or the listed revision isn't the one this client last had:
+  closes the older hole of a replacement published before the Mac deleted,
+  unseen by it.
 
 ### 4. Phone: notes, after 1 and 2 are on origin
 
@@ -168,11 +194,21 @@ are the part a later convergence of the phone onto `LampLibrary` would redo.
   both copies and deleted by a clock deletion made after it.
 - A small core commit updates the `ModuleDatabase.swift` coverage entry,
   pushed just before.
+- The phone times a notes or writing module other than the collection by
+  `max(last_modified)` of its rows (`LibrarySyncPass.swift` ~1689), so a
+  note stamped ahead can keep such a module after it was deleted elsewhere:
+  the keeping direction, as for any copy dated ahead; follow-up A is the fix.
 
 ### 5. Phone: highlight sets (may wait for convergence)
 
-`renameHighlightSets` and `saveHighlightSet` through core's save, and
-`updateHighlightSetModified` through the contents function. Its faults are
+`renameHighlightSets` and `saveHighlightSet` through core's save, with
+ledger times on the clock as core's. With it, on both apps at once, item 3's
+contents rule: `LampPersonalSaveStamp.contents` (never back, never past the
+clock for a highlight; a save when it makes the set), `contentsStamp` in the
+model with its table and theorems, `saveVerseHighlight` in core and
+`updateHighlightSetModified` on the phone. Not before the phone's `savedAt`
+reads its ledger presence rather than the set's second, as core's now does:
+otherwise a set the Mac deleted comes back from the phone. Its faults are
 mild: the Mac keeps the larger of its own second and the incoming one, so a
 phone that moves its own second back doesn't lower the Mac's.
 

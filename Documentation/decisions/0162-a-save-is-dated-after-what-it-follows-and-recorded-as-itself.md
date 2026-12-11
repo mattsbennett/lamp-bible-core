@@ -26,8 +26,8 @@ older app stamps by the clock alone.
 Stamps run up to a few seconds ahead after a burst of saves, and settle once
 saves are more than a second apart. The format is unchanged, so older apps
 read the data as before. Record 0164 brings a writing's conflict choices and
-restores to it, and record 0165 a note's saves and deletions; highlights
-don't follow it yet.
+restores to it, record 0165 a note's saves and deletions, and record 0166 a
+highlight set's.
 
 ## Consequences
 

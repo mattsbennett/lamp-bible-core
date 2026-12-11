@@ -355,3 +355,6 @@ save stamp plan of 2026-12-10 (`../WritingSaveStampPlan.md`).
 0165 (a note's edit is saved over whatever is stored) is item 1 of the notes
 and highlight sets save stamp plan of 2026-12-11
 (`../NotesHighlightsSaveStampPlan.md`).
+
+0166 (a set's own edit is dated after its copy; its ledger times stay on the
+clock) is item 3 of the same plan.
