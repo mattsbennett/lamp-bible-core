@@ -61,6 +61,9 @@ public struct LampSyncLibraryPass {
         /// The bundle's revision was not one it could be written over by,
         /// with what the server answered to each way of asking.
         case weakBundleETag(String)
+        /// Off Apple, no domain was named for the settings to be kept in,
+        /// and there is no bundle identifier to take for one.
+        case noSettingsDomain
 
         public var errorDescription: String? {
             switch self {
@@ -68,6 +71,8 @@ public struct LampSyncLibraryPass {
                 "Sync stopped before publishing because \(failures.count) remote item\(failures.count == 1 ? "" : "s") could not be imported: \(failures.prefix(3).joined(separator: "; "))"
             case .weakBundleETag(let seen):
                 "The server did not give the sync file a strong ETag, so it could not be written over safely. Nothing was changed. It answered: \(seen)."
+            case .noSettingsDomain:
+                "Sync stopped before reading the server: this app named nowhere for its settings to be kept. Nothing was changed."
             }
         }
     }
@@ -155,6 +160,11 @@ public struct LampSyncLibraryPass {
     private var syncsWorkspaceFiles: Bool { participant?.syncsWorkspaceFiles == true }
 
     public func run() async throws -> Result {
+        #if !canImport(Darwin)
+        // Apple reads the whole of the defaults without one; elsewhere there
+        // is nothing to read without a name, and a settings read stops.
+        guard defaultsDomain != nil else { throw PassError.noSettingsDomain }
+        #endif
         // A settings commit a pass was stopped in the middle of is finished
         // before anything is read, against the same defaults it began on.
         try LampSyncSettingsCommit.recover(

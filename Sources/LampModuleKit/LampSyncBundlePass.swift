@@ -359,7 +359,7 @@ public struct LampSyncBundlePass {
             // A kind this client does not sync is never asked after: it
             // would be neither planned nor reaped here, and asking a folder
             // provider opens the file, and iCloud downloads it.
-            guard let kind = LampSyncFolderLayout.kind(of: path), plannedKinds(kind) else { continue }
+            guard let kind = LampSyncFolderLayout.kind(of: path) else { continue }
             let entry: ProbeEntry = manifest.entry(at: path).map { $0.isMember ? .member : .deletion } ?? .none
             // Any other spelling, live or deleted, held or named: on a server
             // that folds case its file answers for this one, and the plan
@@ -370,7 +370,7 @@ public struct LampSyncBundlePass {
             // Only a deletion's age is asked; no deletion, no age.
             let young = manifest.entry(at: path)?.deletedAt.map { started - $0 < Self.reapRetryWindow } ?? false
             guard Self.asksForRevision(
-                listedKind: kind.isListed, media: kind.isMedia, inListing: listing[path] != nil, entry: entry,
+                planned: plannedKinds(kind), listedKind: kind.isListed, media: kind.isMedia, inListing: listing[path] != nil, entry: entry,
                 held: held.contains(path), otherSpelling: otherSpelling, young: young
             ) else { continue }
             asked.insert(path)
@@ -1237,13 +1237,15 @@ public struct LampSyncBundlePass {
     /// deletion's file while the deletion is `young`, which a reap that
     /// failed leaves, whichever client asks: the one that deleted it may
     /// keep no record once the deletion is queued. Neither where another
-    /// spelling could answer for it on a server that folds case.
+    /// spelling could answer for it on a server that folds case. Never for a
+    /// kind this client does not sync (`planned`): it would be neither
+    /// planned nor reaped here, and asking a folder provider opens the file.
     /// (`Verification/SyncMerge.lean`: `asksRevision`.)
     static func asksForRevision(
-        listedKind: Bool, media: Bool, inListing: Bool, entry: ProbeEntry,
+        planned: Bool, listedKind: Bool, media: Bool, inListing: Bool, entry: ProbeEntry,
         held: Bool, otherSpelling: Bool, young: Bool
     ) -> Bool {
-        if listedKind || media || inListing { return false }
+        if !planned || listedKind || media || inListing { return false }
         switch entry {
         case .none: return held && !otherSpelling
         case .member: return false

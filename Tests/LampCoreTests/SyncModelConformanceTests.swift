@@ -1193,15 +1193,15 @@ struct SyncModelConformanceTests {
     /// Which revisions a pass asks for itself.
     @Test func asksRevision() throws {
         try conform("asksRevision") { f in
-            let entry: LampSyncBundlePass.ProbeEntry = switch f[3] {
+            let entry: LampSyncBundlePass.ProbeEntry = switch f[4] {
             case "member": .member
             case "deletion": .deletion
             default: .none
             }
             return String(LampSyncBundlePass.asksForRevision(
-                listedKind: f[0] == "true", media: f[1] == "true", inListing: f[2] == "true", entry: entry,
-                held: f[4] == "true", otherSpelling: f[5] == "true", young: f[6] == "true"
-            )) == f[7]
+                planned: f[0] == "true", listedKind: f[1] == "true", media: f[2] == "true", inListing: f[3] == "true",
+                entry: entry, held: f[5] == "true", otherSpelling: f[6] == "true", young: f[7] == "true"
+            )) == f[8]
         }
     }
 

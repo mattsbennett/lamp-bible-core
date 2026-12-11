@@ -92,6 +92,21 @@ struct LampSyncLibraryPassInstallChecksTests {
         #expect(try await client.store.revision(path: path) == published)
     }
 
+    #if !canImport(Darwin)
+    /// Off Apple, a pass told no domain for its settings, with no bundle
+    /// identifier to take for one, stops with a reason before it reads the
+    /// server, rather than at its first settings read.
+    @Test func withoutASettingsDomainThePassStopsBeforeItBegins() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        #expect(Bundle.main.bundleIdentifier == nil, "a test process names none here")
+        await #expect(throws: LampSyncLibraryPass.PassError.noSettingsDomain) {
+            _ = try await client.pass(defaultsDomain: nil)
+        }
+        #expect(client.store.paths.isEmpty && client.store.asked.isEmpty)
+    }
+    #endif
+
     /// Something added, never a change to what both sides hold, so taking
     /// the other device's copy in is a merge with no conflict.
     private static func addSomething(to collection: Collection, in library: LampLibrary) async throws {
@@ -148,12 +163,15 @@ struct LampSyncLibraryPassInstallChecksTests {
         }
 
         /// One whole pass, answering the paths it took in.
-        func pass(participant: (any LampSyncPassParticipant)? = nil) async throws -> Set<String> {
+        func pass(
+            participant: (any LampSyncPassParticipant)? = nil, defaultsDomain: String?? = .none
+        ) async throws -> Set<String> {
             let workspace = root.appendingPathComponent("pass-\(UUID().uuidString)", isDirectory: true)
             defer { try? FileManager.default.removeItem(at: workspace) }
             let outcome = try await LampSyncLibraryPass(
                 library: library, store: store, source: source, preferenceSource: source,
-                workspace: workspace, defaults: defaults, defaultsDomain: suiteName, participant: participant
+                workspace: workspace, defaults: defaults, defaultsDomain: defaultsDomain ?? suiteName,
+                participant: participant
             ).run().outcome
             lastOutcome = outcome
             return Set(outcome.installed + outcome.reconciled)

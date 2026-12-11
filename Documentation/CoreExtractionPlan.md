@@ -67,6 +67,13 @@ reached the items that wait for a real app.
     workspace marks and the gathers' own lists still key by Swift string,
     which takes the two for one; APFS holds them as one name, and item 7
     moves the workspaces.
+  - The pass takes in and publishes the Mac's own settings plist
+    (`macSettings`) from the defaults it is given, beside the shared
+    preferences: `LampSyncBundleSettings` is the Mac's settings shape. A
+    client off the Mac running it would write its defaults over the Mac's
+    there; how that platform keeps its preferences, and whether it carries
+    the plist at all, is decided in its plan before it runs this pass (as
+    item 3 says).
   - A participant is told a kept copy's body before the copy is written,
     and if another writer takes the copy's freshly chosen name in that
     instant, the body it was told never lands. The editor's baseline for

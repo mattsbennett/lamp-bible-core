@@ -3802,31 +3802,39 @@ forgotten on an answer.
 Not where any other spelling of the path is named or held (`otherSpelling`):
 on a server that folds case its file would answer, and the plan would adopt
 a deleted file or reap a live one. Two deleted spellings leave their file to
-the tombstones' pruning: a file left over, nothing brought back. -/
+the tombstones' pruning: a file left over, nothing brought back.
+Never for a kind the client does not sync (`planned`): it would be neither
+planned nor reaped there, and asking a folder provider opens the file. -/
 
 inductive ProbeEntry where
   | none | member | deletion
   deriving DecidableEq, Repr
 
-def asksRevision (listedKind media inListing : Bool) (entry : ProbeEntry)
+def asksRevision (planned listedKind media inListing : Bool) (entry : ProbeEntry)
     (held otherSpelling young : Bool) : Bool :=
-  if listedKind || media || inListing then false else
+  if !planned || listedKind || media || inListing then false else
   match entry with
   | .none => held && !otherSpelling
   | .member => false
   | .deletion => young && !otherSpelling
 
 theorem anUnconfirmedUploadIsAskedAbout (young : Bool) :
-    asksRevision false false false .none true false young = true := rfl
+    asksRevision true false false false .none true false young = true := rfl
 
 theorem anotherSpellingIsNeverAskedAbout (entry : ProbeEntry) (held young : Bool) :
-    asksRevision false false false entry held true young = false := by
+    asksRevision true false false false entry held true young = false := by
   cases entry <;> simp [asksRevision]
 
 -- A deletion is asked about only while young: one request a pass, for a
 -- bounded time, whatever the server answers.
+-- A kind the client does not sync is never asked about, whatever else holds.
+theorem aKindNotSyncedIsNeverAskedAbout (listedKind media inListing : Bool) (entry : ProbeEntry)
+    (held otherSpelling young : Bool) :
+    asksRevision false listedKind media inListing entry held otherSpelling young = false := by
+  simp [asksRevision]
+
 theorem anOldDeletionIsNotAskedAbout (held otherSpelling : Bool) :
-    asksRevision false false false .deletion held otherSpelling false = false := by
+    asksRevision true false false false .deletion held otherSpelling false = false := by
   simp [asksRevision]
 
 /-! A folder probe, between passes, starts one when the listing holds work it
@@ -3886,7 +3894,7 @@ theorem anAskedUploadIsAdoptedAndCompared (r : Nat) (s : Option Nat) :
   simp [filePlanAction, changeAction, differs]
 
 -- By any client, whether or not it keeps a record of the path.
-theorem aFailedReapIsAskedAgain (held : Bool) : asksRevision false false false .deletion held false true = true := rfl
+theorem aFailedReapIsAskedAgain (held : Bool) : asksRevision true false false false .deletion held false true = true := rfl
 
 -- And reaped, once its revision is in hand.
 theorem aFailedReapIsReapedOnceAsked (r : Nat) :
@@ -6525,7 +6533,8 @@ def probeEntryName : ProbeEntry → String
            toString (probeStartsAPass workEmpty same longAgo)]
 
 #eval show IO Unit from do
-  for listedKind in [false, true] do
+  for planned in [false, true] do
+   for listedKind in [false, true] do
     for media in [false, true] do
       for inListing in [false, true] do
         for entry in [ProbeEntry.none, .member, .deletion] do
@@ -6533,9 +6542,9 @@ def probeEntryName : ProbeEntry → String
             for otherSpelling in [false, true] do
               for young in [false, true] do
                 IO.println <| conformanceLine "asksRevision"
-                  [toString listedKind, toString media, toString inListing, probeEntryName entry,
+                  [toString planned, toString listedKind, toString media, toString inListing, probeEntryName entry,
                    toString held, toString otherSpelling, toString young,
-                   toString (asksRevision listedKind media inListing entry held otherSpelling young)]
+                   toString (asksRevision planned listedKind media inListing entry held otherSpelling young)]
 
 #eval show IO Unit from do
   -- A copy held or not, against what was last agreed, none for never.
