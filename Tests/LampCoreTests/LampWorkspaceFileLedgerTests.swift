@@ -42,6 +42,80 @@ struct LampWorkspaceFileLedgerTests {
         #expect(LampWorkspaceFileLedger.loadIfReadable(in: fixture.workspace) == nil)
     }
 
+    @Test func aLegacyDocumentKeyBeginningWithAMarkKeepsItsStoredBytes() {
+        let legacy = "Documents/\u{301}cafe\u{301}.md"
+        #expect(LampWorkspaceFileLedger.normalized(legacy).utf8.elementsEqual(legacy.utf8))
+    }
+
+    @Test func aLeadingMarkSurvivesTheLedgerAndSourceInventory() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let name = "\u{301}outline.pdf"
+        let key = "Context/" + name
+        let member = "Workspaces/Writing/talk-123/" + key
+        #expect(LampWorkspaceFileLedger.isContextKey(key))
+        #expect(LampWorkspaceFileLedger.isDocumentKey("Documents/\u{301}outline.md"))
+        var ledger = LampWorkspaceFileLedger()
+        ledger.noteOffloaded(key)
+        ledger.presentSince[key] = 42
+        ledger.unaccounted.insert(key)
+        ledger.offloadedDigest[key] = "earlier"
+        try await ledger.save(in: fixture.workspace)
+        #expect(ledger.contextActs() == [name: .offloaded])
+        #expect(ledger.contextPaths(withAct: .offloaded) == [name])
+        #expect(await LampWorkspaceSources.unaccountedSourceNames(in: fixture.workspace) == [name])
+        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library) == [member])
+        #expect(await LampWorkspaceSources.sourceAttachmentTimes(inLibraryAt: fixture.library) == [member: 42])
+
+        try write("replacement", to: fixture.workspace.appendingPathComponent("context/" + name))
+        let files = try LampWorkspaceSources.workspaceFiles(in: fixture.workspace, fileManager: .default)
+        #expect(files[key] != nil)
+        await ledger.checkReturns(inContextOf: fixture.workspace, sayChanged: true)
+        try await ledger.save(in: fixture.workspace)
+        let notices = await LampWorkspaceSources.takeReturnNotices(inLibraryAt: fixture.library)
+        #expect(notices.changed == [name])
+        ledger.synced = [key: 1]
+        let deleted = ledger.noteChanges(present: [:])
+        #expect(deleted.isEmpty)
+        #expect(ledger.deletedAt.isEmpty)
+    }
+
+    @Test
+    @LampWritingWorkspaceFiles
+    func serverInventoryUsesTheLedgerItChecked() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        var ledger = LampWorkspaceFileLedger()
+        ledger.noteOffloaded("Context/history.pdf")
+        try ledger.save(in: fixture.workspace)
+        let inventory = LampWorkspaceSources.sourcesOnlyOnTheServer(in: [fixture.workspace], fileManager: .default) {
+            let checked = LampWorkspaceFileLedger.loadIfReadable(in: $0)
+            // Even if the ledger becomes unreadable, the checked copy still holds the offload.
+            let file = LampAgentChatTranscriptStore.directory(in: $0).appendingPathComponent("sync-files.json")
+            try? Data("unreadable".utf8).write(to: file)
+            return checked
+        }
+        #expect(LampWorkspaceFileLedger.loadIfReadable(in: fixture.workspace) == nil)
+        #expect(inventory == ["Workspaces/Writing/talk-123/Context/history.pdf"])
+    }
+
+    @Test(.enabled(if: geteuid() != 0, "root is not refused by permission bits"))
+    func anUnsearchableDestinationKeepsAWantedSourceWithheld() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let context = fixture.workspace.appendingPathComponent("context", isDirectory: true)
+        try FileManager.default.createDirectory(at: context, withIntermediateDirectories: true)
+        var ledger = LampWorkspaceFileLedger()
+        ledger.noteWanted("Context/history.pdf")
+        try await ledger.save(in: fixture.workspace)
+        #expect(!LampWorkspaceSources.destinationIsObstructed("history.pdf", inContextOf: fixture.workspace))
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: context.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: context.path) }
+        #expect(LampWorkspaceSources.destinationIsObstructed("history.pdf", inContextOf: fixture.workspace))
+        #expect(await LampWorkspaceSources.offloadedSources(inLibraryAt: fixture.library)
+            == ["Workspaces/Writing/talk-123/Context/history.pdf"])
+    }
+
     /// A folder at an offloaded file's path does not count as the file
     /// being here.
     ///
@@ -199,11 +273,19 @@ struct LampWorkspaceFileLedgerTests {
                 at url: URL, includingPropertiesForKeys keys: [URLResourceKey]?,
                 options mask: FileManager.DirectoryEnumerationOptions
             ) throws -> [URL] {
-                [url.appendingPathComponent("gone", isDirectory: true)]
+                try super.contentsOfDirectory(at: url, includingPropertiesForKeys: keys, options: mask)
+                    + [url.appendingPathComponent("gone", isDirectory: true)]
             }
         }
         let fixture = try Fixture()
         defer { fixture.remove() }
+        var ledger = LampWorkspaceFileLedger()
+        ledger.presentSince["Context/replacement.pdf"] = 123
+        try await ledger.save(in: fixture.workspace)
+        let times = await LampWorkspaceSources.sourceAttachmentTimes(
+            inLibraryAt: fixture.library, fileManager: MissingChild()
+        )
+        #expect(times == ["Workspaces/Writing/talk-123/Context/replacement.pdf": 123])
         let inventory = await LampWorkspaceSources.sourcesOnlyOnTheServer(
             inLibraryAt: fixture.library, fileManager: MissingChild()
         )
@@ -467,6 +549,22 @@ struct LampWorkspaceFileLedgerTests {
         ledger.noteChanges(present: [key: 1], now: now)
         #expect(ledger.arrivedAt[key] == LampWorkspaceFileLedger.milliseconds(now))
         #expect(ledger.presentSince[key] == nil, "the shared timestamp is still not touched")
+    }
+
+    @Test func theFirstInventoryReconcilesActsWithoutInferringChanges() {
+        var ledger = LampWorkspaceFileLedger()
+        ledger.noteLeaving("Context/gone.pdf")
+        ledger.noteLeaving("Context/still.pdf")
+        ledger.noteWanted("Context/back.pdf")
+        ledger.noteOffloaded("Context/away.pdf")
+        let present: [String: Int64] = ["Context/still.pdf": 1, "Context/back.pdf": 2]
+        let deleted = ledger.noteChanges(present: present, now: Date(timeIntervalSince1970: 10))
+        #expect(ledger.contextActs() == ["still.pdf": .leaving, "away.pdf": .offloaded])
+        #expect(deleted.isEmpty && ledger.deletedAt.isEmpty && ledger.presentSince.isEmpty)
+        #expect(ledger.synced == present)
+        #expect(ledger.arrivedAt == ["Context/still.pdf": 10_000, "Context/back.pdf": 10_000])
+        ledger.noteChanges(present: ["Context/gone.pdf": 3])
+        #expect(ledger.contextPaths(withAct: .leaving).isEmpty)
     }
 
     /// A request to offload a file goes when the file does: a file attached

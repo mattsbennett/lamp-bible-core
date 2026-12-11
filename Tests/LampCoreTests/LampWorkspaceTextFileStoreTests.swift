@@ -4,6 +4,13 @@ import Testing
 @testable import LampCore
 
 struct LampWorkspaceTextFileStoreTests {
+    @Test func aMarkAfterADotDoesNotRetitleAHiddenFile() {
+        let name = ".\u{301}outline.md"
+        #expect(LampWorkspaceDocumentTitle.formatted(name) == name)
+        #expect(LampWorkspaceDocumentTitle.formatted("Part-\u{301}Two.md") == "Part \u{301}Two")
+        #expect(LampWorkspaceTextFileStore.normalizedMarkdownFilename("part/\u{301}two.md") == nil)
+    }
+
     @Test func discoversOnlyTopLevelUserFacingTextDocuments() throws {
         let workspace = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)

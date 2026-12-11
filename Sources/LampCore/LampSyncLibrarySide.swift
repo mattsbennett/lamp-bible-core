@@ -126,7 +126,7 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
             return false
         }.count
         guard leftAlone > 0 || report.skippedForKind > 0 else { return }
-        let folder = path.split(separator: "/").first.map(String.init) ?? ""
+        let folder = LampPath.components(path).first ?? ""
         log(
             .warning,
             "A module in \(folder) arrived with media files inside it: \(leftAlone) left alone here, "
@@ -543,7 +543,7 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
         from url: URL, remotePath: String, kind: LampSyncFileKind
     ) throws {
         let scope: LampMediaScope = kind == .noteMedia ? .note : .devotional
-        let components = remotePath.split(separator: "/").map(String.init)
+        let components = LampPath.components(remotePath)
         guard components.count == 4,
               let destination = LampPortableDevotionalMedia.folderURL(
                   rootURL: library.rootURL, scope: scope, ownerID: components[2]
@@ -553,7 +553,7 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
     }
 
     private func installNoteModuleMedia(from url: URL, remotePath: String) throws {
-        let components = remotePath.split(separator: "/").map(String.init)
+        let components = LampPath.components(remotePath)
         guard components.count == 3,
               let destination = LampPortableDevotionalMedia.folderURL(
                   rootURL: library.rootURL, scope: .note,
@@ -587,7 +587,7 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
     private func installCommentaryMedia(from url: URL, remotePath: String) async throws {
         let commentaryMediaPlacement = try await commentaryMediaPlacement()
         guard let destination = commentaryMediaPlacement.destination(forRemotePath: remotePath),
-              let moduleID = remotePath.split(separator: "/").dropFirst().first.map(String.init),
+              let moduleID = LampPath.components(remotePath).dropFirst().first,
               commentaryMediaPlacement.isStillNamedAsItself(moduleID)
         else { throw PassError.unsupported(remotePath) }
         try placeIfAbsent(url, at: destination, remotePath: remotePath)
@@ -652,7 +652,7 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
     }
 
     private func installFile(from url: URL, to directory: URL, named path: String) throws {
-        guard let filename = path.split(separator: "/").last.map(String.init) else {
+        guard let filename = LampPath.components(path).last else {
             throw PassError.unsupported(path)
         }
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -684,7 +684,7 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
     /// .lamp extension" — which is what happened on the first real pass. The
     /// remote path already carries the right one.
     private func named(_ url: URL, as remotePath: String) throws -> URL {
-        let filename = remotePath.split(separator: "/").last.map(String.init) ?? "module.lamp"
+        let filename = LampPath.components(remotePath).last ?? "module.lamp"
         let destination = workspace
             .appendingPathComponent("Incoming", isDirectory: true)
             .appendingPathComponent("\(UUID().uuidString)-\(filename)")
@@ -1054,6 +1054,7 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
     /// One of a writing's documents, taken in by core's rule, and noted by
     /// the ledger as synced, so that removing it here later is seen as
     /// this device's own deletion.
+    @LampWritingWorkspaceFiles
     private func takeInDocument(_ path: String, from url: URL, agreedDigest: String?) async throws {
         guard let participant else { throw PassError.unsupported(path) }
         let documentStore = self.documentStore(participant)
@@ -1062,22 +1063,20 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
         // back, and the ledger would forget it was ever deleted. Thrown, not
         // passed over: the pass would record the server's revision as taken,
         // and the deletion would then be dated after a write it never saw.
-        if let document = LampWritingWorkspaceLayout.document(ofPath: path) {
+        // Stay on the same owner as moveToTrash, without suspending from
+        // this check through the write and the read of its landed date.
+        let named = LampWritingWorkspaceLayout.document(ofPath: path)
+        if let document = named {
             let workspace = documentStore.rootURL.appendingPathComponent(document.folder, isDirectory: true)
             let file = workspace.appendingPathComponent(document.name).path
-            // Asked again after reading the ledger on the workspace's owner: a
-            // document put back meanwhile is taken in as any other.
+            // Check again after reading the ledger in case the file was put back.
             if !fileManager.fileExists(atPath: file),
-               await LampWorkspaceFileLedger.lastSyncHeld(document: document.name, in: workspace),
+               LampWorkspaceFileLedger.lastSyncHeld(document: document.name, in: workspace),
                !fileManager.fileExists(atPath: file) {
                 throw PassError.deletedHereDuringThePass(path)
             }
         }
         let body = try Data(contentsOf: url)
-        // What stands here now, before the intake replaces it: if both
-        // sides changed this document, that body is the one kept as a
-        // copy, and the record's marks are made of its words.
-        let named = LampWritingWorkspaceLayout.document(ofPath: path)
         // Said before the body lands, not after. The editor's poll sees
         // only that a file changed, and between a write and its
         // provenance being recorded it would read a pass's work as the

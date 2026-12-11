@@ -36,11 +36,10 @@ public enum LampWorkspaceTextFileStore {
             .precomposedStringWithCanonicalMapping
         guard !trimmed.isEmpty,
               trimmed.unicodeScalars.first != ".",
-              !trimmed.hasSuffix("."),
-              !trimmed.contains("/"),
-              !trimmed.contains("\\"),
-              !trimmed.contains(":"),
-              trimmed.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else {
+              trimmed.unicodeScalars.last != ".",
+              !trimmed.unicodeScalars.contains(where: {
+                  $0 == "/" || $0 == "\\" || $0 == ":" || CharacterSet.controlCharacters.contains($0)
+              }) else {
             return nil
         }
 
@@ -205,7 +204,7 @@ public enum LampWorkspaceTextFileStore {
                 NSLocalizedDescriptionKey: "Only files inside this writing's workspace can be saved here.",
             ])
         }
-        try contents.write(to: fileURL, atomically: true, encoding: .utf8)
+        try LampWritingDocumentStore.writeOpened(contents, to: fileURL)
     }
 
     // MARK: - Deleting a document
@@ -228,8 +227,8 @@ public enum LampWorkspaceTextFileStore {
     ///
     /// Only what the caller saw: the document is saved before it is
     /// trashed, so the file holds the writer's words and nothing here writes
-    /// it. Writing them in on the way out raced sync's downloads, which run
-    /// outside this owner, and left nowhere for them if the move then failed.
+    /// it. Writing them in on the way out could overwrite a download
+    /// and leave nowhere for its words if the move then failed.
     ///
     /// On the workspace's owner, as sync's import is: an import that saw the
     /// document present could otherwise copy it back after it went, and the

@@ -185,7 +185,9 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
     }
 
     /// A key as `documentKey` now spells it. A ledger written before that
-    /// can hold a document's key decomposed.
+    /// can hold a document's key decomposed. Keep the original Character
+    /// boundary here only. Normalizing a legacy name whose first mark
+    /// joined the slash would change the bytes of a stored key.
     public static func normalized(_ key: String) -> String {
         key.hasPrefix("Documents/") ? documentKey(String(key.dropFirst("Documents/".count))) : key
     }
@@ -253,27 +255,25 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
 
     /// The context paths holding `act`, relative to the context directory.
     func contextPaths(withAct act: SourceAct) -> [String] {
-        let prefix = Self.contextKey("")
-        return acts
-            .filter { $0.value == act && $0.key.hasPrefix(prefix) }
-            .map { String($0.key.dropFirst(prefix.count)) }
-            .filter { !$0.isEmpty }
-            .sorted()
+        contextActs().filter { $0.value == act }.keys.sorted()
     }
 
     /// Every context path this device has done anything to, with what.
     public func contextActs() -> [String: SourceAct] {
-        let prefix = Self.contextKey("")
         var paths: [String: SourceAct] = [:]
-        for (key, act) in acts where key.hasPrefix(prefix) {
-            let path = String(key.dropFirst(prefix.count))
-            if !path.isEmpty { paths[path] = act }
+        for (key, act) in acts {
+            guard let path = Self.contextPath(forKey: key), !path.isEmpty else { continue }
+            paths[path] = act
         }
         return paths
     }
 
-    public static func isContextKey(_ key: String) -> Bool { key.hasPrefix("Context/") }
-    public static func isDocumentKey(_ key: String) -> Bool { key.hasPrefix("Documents/") }
+    static func contextPath(forKey key: String) -> String? {
+        LampPath.removingPrefix("Context/", from: key)
+    }
+
+    public static func isContextKey(_ key: String) -> Bool { key.utf8.starts(with: "Context/".utf8) }
+    public static func isDocumentKey(_ key: String) -> Bool { key.utf8.starts(with: "Documents/".utf8) }
 
     /// Whether a source arrived here recently enough to be left alone.
     ///
@@ -390,6 +390,7 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
     public mutating func noteChanges(present: [String: Int64], now: Date = Date()) -> [String] {
         let present = Dictionary(present.map { (Self.normalized($0.key), $0.value) }, uniquingKeysWith: max)
         let time = Self.milliseconds(now)
+        reconcileActs(present: present)
         guard let recorded = self.synced else {
             // The first pass records what is there and nothing more: a device
             // first syncing after an upgrade must not treat its files as new.
@@ -430,6 +431,11 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
             presentSince[key] = max(presentSince[key] ?? .min, time)
             arrivedAt[key] = time
         }
+        self.synced = present
+        return deleted
+    }
+
+    private mutating func reconcileActs(present: [String: Int64]) {
         // A file here answers whatever was done to its path — an offload whose
         // unlink never happened, a download that has landed — except a
         // request to offload it, which is about a file that is here.
@@ -447,8 +453,6 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
         where act == .leaving && Self.isContextKey(key) && present[Self.normalized(key)] == nil {
             acts[key] = nil
         }
-        self.synced = present
-        return deleted
     }
 
     /// A document a pass put here or removed, as the last sync's: a removal
@@ -479,9 +483,8 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
     @LampWritingWorkspaceFiles
     public mutating func checkReturns(inContextOf workspace: URL, sayChanged: Bool) {
         let context = workspace.appendingPathComponent("context", isDirectory: true)
-        let prefix = Self.contextKey("")
-        for (key, left) in offloadedDigest where key.hasPrefix(prefix) {
-            let path = String(key.dropFirst(prefix.count))
+        for (key, left) in offloadedDigest {
+            guard let path = Self.contextPath(forKey: key) else { continue }
             guard LampWorkspaceSources.isHere(path, inContextOf: workspace) else { continue }
             let file = context.appendingPathComponent(path)
             guard let digest = try? LampSyncContentRevision.digest(forFileAt: file) else { continue }

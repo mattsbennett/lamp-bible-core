@@ -283,5 +283,13 @@ public struct LampWritingDocumentStore: Sendable {
         (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
     }
 
+    /// The editor must not replace the body between a pass reading it and
+    /// writing the incoming bytes or moving the file away.
+    static func writeOpened(_ contents: String, to url: URL) throws {
+        try locks.holding(url) {
+            try contents.write(to: url, atomically: true, encoding: .utf8)
+        }
+    }
+
     private static let locks = FileLocks()
 }

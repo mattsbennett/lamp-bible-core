@@ -506,6 +506,7 @@ struct LampSyncLibrarySideTests {
     /// no help at all — this Mac has no copy to publish.
     @Test(arguments: [
         ("NoteMedia/notes/43011035/tomb.png", "Media/Notes/43011035/tomb.png"),
+        ("NoteMedia/notes/43011035/\u{301}map.png", "Media/Notes/43011035/\u{301}map.png"),
         ("WritingMedia/writing/writing-1/photo.jpg",
          "Media/Devotionals/writing-1/photo.jpg"),
     ])
@@ -747,6 +748,43 @@ extension LampSyncLibrarySideTests {
             }
             #expect(try Data(contentsOf: file) == agreed)
         }
+    }
+
+    @Test func aTrashQueuedDuringIntakeSeesTheLandedBody() async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LampWritingDocumentStore(rootURL: root.appendingPathComponent("Documents"))
+        let folder = store.folderURL(writingID: "w")
+        let file = folder.appendingPathComponent("outline.md")
+        let path = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "outline.md")
+        let agreed = Data("agreed".utf8)
+        try store.write(agreed, writingID: "w", name: "outline.md", replacing: nil)
+        await LampWorkspaceFileLedger.didSync(
+            document: "outline.md", in: folder, modified: Date(timeIntervalSince1970: 123), fileManager: .default
+        )
+        let incoming = workspace.appendingPathComponent("incoming")
+        let body = Data("incoming".utf8)
+        try body.write(to: incoming)
+        let (requests, queue) = AsyncStream<Task<Void, Error>>.makeStream()
+        let participant = RecordingParticipant(documentsRoot: store.rootURL) {
+            // The pass has checked for a deletion but has not written yet.
+            queue.yield(Task { @LampWritingWorkspaceFiles in
+                try LampWorkspaceTextFileStore.moveToTrash(file, in: folder, expectingBytes: body) {
+                    try FileManager.default.removeItem(at: $0)
+                }
+            })
+        }
+        let pass = LampSyncLibrarySide(library: library, workspace: workspace, participant: participant) { _ in Data() }
+        _ = try await pass.install(path, from: incoming, agreedDigest: LampSyncContentRevision.digest(for: agreed))
+        queue.finish()
+        var count = 0
+        for await request in requests {
+            try await request.value
+            count += 1
+        }
+        #expect(count == 1)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(await LampWorkspaceFileLedger.lastSyncHeld(document: "outline.md", in: folder))
     }
 
     /// What a participant is told, and when. A body arriving is said before
@@ -999,7 +1037,10 @@ final class RecordingParticipant: LampSyncPassParticipant, @unchecked Sendable {
     private var _staged: URL?
     private var _ledgerBaselines: [[String: Int64]?] = []
 
-    init(documentsRoot: URL, syncsWorkspaceFiles: Bool = true) {
+    private let beforeIntake: (@Sendable () -> Void)?
+
+    init(documentsRoot: URL, syncsWorkspaceFiles: Bool = true, beforeIntake: (@Sendable () -> Void)? = nil) {
+        self.beforeIntake = beforeIntake
         self.documentsRoot = documentsRoot
         self.syncsWorkspaceFiles = syncsWorkspaceFiles
     }
@@ -1025,6 +1066,7 @@ final class RecordingParticipant: LampSyncPassParticipant, @unchecked Sendable {
     }
 
     func willTakeIn(_ body: Data, at path: String) {
+        beforeIntake?()
         let document = LampWritingWorkspaceLayout.document(ofPath: path)
         let workspace = document.map { documentsRoot.appendingPathComponent($0.folder, isDirectory: true) }
         let standing: String?

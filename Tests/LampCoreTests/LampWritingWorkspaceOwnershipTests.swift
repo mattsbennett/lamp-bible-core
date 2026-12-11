@@ -190,10 +190,24 @@ struct LampWritingWorkspaceOwnershipTests {
         }
     }
 
+    /// The opened-file editor runs outside the owner. Its replacement must
+    /// go through the same locks as document intake and removal.
+    @Test func anOpenedFileSaveUsesTheDocumentStoresLock() throws {
+        let editor = try source("Sources/LampCore/LampWorkspaceTextFileStore.swift")
+        let store = try source("Sources/LampCore/LampWritingDocumentStore.swift")
+        #expect(editor.contains("try LampWritingDocumentStore.writeOpened(contents, to: fileURL)"))
+        #expect(store.contains("""
+            static func writeOpened(_ contents: String, to url: URL) throws {
+                    try locks.holding(url) {
+                        try contents.write(to: url, atomically: true, encoding: .utf8)
+            """))
+    }
+
     /// A workspace tree writer or a read serialised with it names the owner
     /// on the line before its declaration.
     @Test(arguments: [
         ("Sources/LampCore/LampSyncRemovedModules.swift", "static func queueToolOutput("),
+        ("Sources/LampCore/LampSyncLibrarySide.swift", "private func takeInDocument("),
         ("Sources/LampCore/LampSyncWorkspaceFileLedger.swift", "static func lastSyncHeld("),
         ("Sources/LampCore/LampSyncWorkspaceFileLedger.swift", "static func didSync("),
     ])

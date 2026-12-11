@@ -49,8 +49,8 @@ public enum LampWorkspaceSources {
         for workspace in (try? workspaces(in: libraryRoot, fileManager: fileManager)) ?? [] {
             let ledger = LampWorkspaceFileLedger.load(in: workspace)
             let folder = workspace.lastPathComponent
-            for (key, when) in ledger.presentSince where LampWorkspaceFileLedger.isContextKey(key) {
-                let relative = String(key.dropFirst(LampWorkspaceFileLedger.contextKey("").count))
+            for (key, when) in ledger.presentSince {
+                guard let relative = LampWorkspaceFileLedger.contextPath(forKey: key) else { continue }
                 guard let path = try? LampWritingWorkspaceLayout.contextPath(
                     folder: folder, relativePath: relative
                 ) else { continue }
@@ -68,8 +68,8 @@ public enum LampWorkspaceSources {
             // the workspace, and stamping it here made the published bytes
             // depend on when the pass ran.
             let now = LampWorkspaceFileLedger.milliseconds(Date())
-            for (key, _) in ledger.synced ?? [:] where LampWorkspaceFileLedger.isContextKey(key) {
-                let relative = String(key.dropFirst(LampWorkspaceFileLedger.contextKey("").count))
+            for (key, _) in ledger.synced ?? [:] {
+                guard let relative = LampWorkspaceFileLedger.contextPath(forKey: key) else { continue }
                 guard let path = try? LampWritingWorkspaceLayout.contextPath(
                     folder: folder, relativePath: relative
                 ), times[path] == nil else { continue }
@@ -107,12 +107,6 @@ public enum LampWorkspaceSources {
         return reachesWithoutALink(relativePath, under: context)
     }
 
-    // A leading combining mark can join the preceding slash into one Character.
-    private static func pathComponents(_ path: String, omittingEmptySubsequences: Bool = false) -> [String] {
-        path.unicodeScalars.split(separator: "/", omittingEmptySubsequences: omittingEmptySubsequences)
-            .map { String(String.UnicodeScalarView($0)) }
-    }
-
     /// Whether `relativePath` is reached from `context` through folders, none
     /// of them a link — the context folder itself included. The gather
     /// follows no links, so neither may anything that
@@ -124,7 +118,7 @@ public enum LampWorkspaceSources {
               root.isSymbolicLink != true
         else { return false }
         var step = context
-        for component in pathComponents(relativePath, omittingEmptySubsequences: true).dropLast() {
+        for component in LampPath.components(relativePath).dropLast() {
             step = step.appendingPathComponent(component)
             guard let link = try? step.resourceValues(forKeys: [.isSymbolicLinkKey]),
                   link.isSymbolicLink != true
@@ -140,7 +134,12 @@ public enum LampWorkspaceSources {
     public static func sourcesNotHere(
         in workspace: URL, fileManager: FileManager = .default
     ) -> [String: LampWorkspaceSourceAct] {
-        let ledger = LampWorkspaceFileLedger.load(in: workspace)
+        sourcesNotHere(in: workspace, ledger: LampWorkspaceFileLedger.load(in: workspace), fileManager: fileManager)
+    }
+
+    private static func sourcesNotHere(
+        in workspace: URL, ledger: LampWorkspaceFileLedger, fileManager: FileManager
+    ) -> [String: LampWorkspaceSourceAct] {
         var notHere: [String: LampWorkspaceSourceAct] = [:]
         for (path, act) in ledger.contextActs()
         where act != .leaving && !isHere(path, inContextOf: workspace, fileManager: fileManager) {
@@ -188,9 +187,8 @@ public enum LampWorkspaceSources {
         for workspace in (try? workspaces(in: libraryRoot, fileManager: fileManager)) ?? [] {
             guard var ledger = LampWorkspaceFileLedger.loadIfReadable(in: workspace),
                   !ledger.returnNotices.isEmpty else { continue }
-            let prefix = LampWorkspaceFileLedger.contextKey("")
-            for (key, notice) in ledger.returnNotices where key.hasPrefix(prefix) {
-                let path = String(key.dropFirst(prefix.count))
+            for (key, notice) in ledger.returnNotices {
+                guard let path = LampWorkspaceFileLedger.contextPath(forKey: key) else { continue }
                 switch notice {
                 case .changed: changed.append(path)
                 case .unmarked: unmarked.append(path)
@@ -271,11 +269,13 @@ public enum LampWorkspaceSources {
     public static func destinationIsObstructed(_ relativePath: String, inContextOf workspace: URL) -> Bool {
         var at = workspace.appendingPathComponent("context", isDirectory: true)
         var info = stat()
-        if lstat(at.path, &info) == 0, (info.st_mode & S_IFMT) != S_IFDIR { return true }
-        let parts = pathComponents(relativePath, omittingEmptySubsequences: true)
+        // Only confirmed absence leaves room for the import.
+        guard lstat(at.path, &info) == 0 else { return errno != ENOENT && errno != ENOTDIR }
+        if (info.st_mode & S_IFMT) != S_IFDIR { return true }
+        let parts = LampPath.components(relativePath)
         for (index, part) in parts.enumerated() {
             at = at.appendingPathComponent(part)
-            guard lstat(at.path, &info) == 0 else { return false }
+            guard lstat(at.path, &info) == 0 else { return errno != ENOENT && errno != ENOTDIR }
             let kind = info.st_mode & S_IFMT
             if index == parts.count - 1 { return kind != S_IFREG }
             if kind != S_IFDIR { return true }
@@ -313,10 +313,8 @@ public enum LampWorkspaceSources {
     /// The sources here drawn as no longer on the server, relative paths.
     @LampWritingWorkspaceFiles
     public static func unaccountedSourceNames(in workspace: URL) -> Set<String> {
-        let prefix = LampWorkspaceFileLedger.contextKey("")
-        return Set(LampWorkspaceFileLedger.load(in: workspace).unaccounted
-            .filter { $0.hasPrefix(prefix) }
-            .map { String($0.dropFirst(prefix.count)) })
+        Set(LampWorkspaceFileLedger.load(in: workspace).unaccounted
+            .compactMap { LampWorkspaceFileLedger.contextPath(forKey: $0) })
     }
 
     /// Every source this device has only on the server — let go, or asked back
@@ -333,14 +331,21 @@ public enum LampWorkspaceSources {
         // Nil, not empty, where the workspaces could not be listed: an
         // inventory that could not be read must not lift a lock that guards
         // the only copies.
-        guard let all = try? workspaces(in: libraryRoot, fileManager: fileManager) else {
+        guard let all = try? workspaces(in: libraryRoot, fileManager: fileManager, requireComplete: true) else {
             return nil
         }
+        return sourcesOnlyOnTheServer(in: all, fileManager: fileManager, load: LampWorkspaceFileLedger.loadIfReadable)
+    }
+
+    @LampWritingWorkspaceFiles
+    static func sourcesOnlyOnTheServer(
+        in workspaces: [URL], fileManager: FileManager, load: (URL) -> LampWorkspaceFileLedger?
+    ) -> [String]? {
         var members: [String] = []
-        for workspace in all {
-            // Unreadable anywhere is unreadable: see `loadIfReadable`.
-            guard LampWorkspaceFileLedger.loadIfReadable(in: workspace) != nil else { return nil }
-            for path in sourcesNotHere(in: workspace, fileManager: fileManager).keys {
+        for workspace in workspaces {
+            // Use the ledger we checked. A second read could fail and look empty.
+            guard let ledger = load(workspace) else { return nil }
+            for path in sourcesNotHere(in: workspace, ledger: ledger, fileManager: fileManager).keys {
                 if let member = try? LampWritingWorkspaceLayout.contextPath(
                     folder: workspace.lastPathComponent, relativePath: path
                 ) { members.append(member) }
@@ -446,7 +451,7 @@ public enum LampWorkspaceSources {
     /// megabytes a device may reasonably decline to hold. Nested names are
     /// allowed, unlike revisions, because a reader's sources come in folders.
     public static func namesAsource(_ path: String) -> Bool {
-        let parts = pathComponents(path)
+        let parts = LampPath.components(path, omittingEmptySubsequences: false)
         // The writing folder is required, as `namesARevision` requires it. A
         // custom skill is published by copying its whole tree under
         // `Workspaces/Skills/<skill>`, so a skill that keeps its own
@@ -472,13 +477,13 @@ public enum LampWorkspaceSources {
     /// sync restoring it. Only `Writing` carries the write-once,
     /// compaction-only history this claim reasons about.
     static func namesARevision(_ path: String) -> Bool {
-        let parts = pathComponents(path)
+        let parts = LampPath.components(path, omittingEmptySubsequences: false)
         guard parts.count == 5,
               parts[0] == portableDirectoryName,
               parts[1] == WritingFolder.perFile.rawValue,
               parts[3] == revisionsDirectoryName,
-              parts[4].hasSuffix(".json"),
-              !parts[2].isEmpty, parts[4].count > ".json".count
+              LampPath.hasSuffix(".json", in: parts[4]),
+              !parts[2].isEmpty, parts[4].utf8.count > ".json".utf8.count
         else { return false }
         return true
     }
@@ -537,7 +542,7 @@ public enum LampWorkspaceSources {
         var claimed: Set<String> = []
         for path in missing {
             guard let identifier = workspaceIdentifier(ofRevisionAt: path),
-                  let name = pathComponents(path).last
+                  let name = LampPath.components(path, omittingEmptySubsequences: false).last
             else { continue }
             let names = claimable[identifier] ?? {
                 let workspace = root.appendingPathComponent(identifier, isDirectory: true)
@@ -563,7 +568,7 @@ public enum LampWorkspaceSources {
     /// The workspace a published revision belongs to, from its path.
     static func workspaceIdentifier(ofRevisionAt path: String) -> String? {
         guard namesARevision(path) else { return nil }
-        return pathComponents(path)[2]
+        return LampPath.components(path, omittingEmptySubsequences: false)[2]
     }
 
     /// The writing workspaces' folder under `Workspaces/`. A portable backup
@@ -581,6 +586,12 @@ public enum LampWorkspaceSources {
     public static func workspaces(
         in libraryRoot: URL,
         fileManager: FileManager = .default
+    ) throws -> [URL] {
+        try workspaces(in: libraryRoot, fileManager: fileManager, requireComplete: false)
+    }
+
+    private static func workspaces(
+        in libraryRoot: URL, fileManager: FileManager, requireComplete: Bool
     ) throws -> [URL] {
         let root = LampWritingWorkspace.root(libraryRootURL: libraryRoot, fileManager: fileManager)
         // Empty only where the folder is confirmed absent. `fileExists` and a
@@ -602,6 +613,9 @@ public enum LampWorkspaceSources {
             includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
             options: [.skipsHiddenFiles]
         ).filter { url in
+            // Only the server lock needs a complete inventory. Losing one
+            // child must not erase every other source's attachment time.
+            if !requireComplete { return isSafeDirectory(url) }
             let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
             return values.isDirectory == true && values.isSymbolicLink != true
         }
@@ -674,8 +688,8 @@ public enum LampWorkspaceSources {
                 continue
             }
             let path = url.standardizedFileURL.path
-            guard values.isRegularFile == true, path.hasPrefix(prefix) else { continue }
-            files[LampWorkspaceFileLedger.contextKey(String(path.dropFirst(prefix.count)))] =
+            guard values.isRegularFile == true, let relative = LampPath.removingPrefix(prefix, from: path) else { continue }
+            files[LampWorkspaceFileLedger.contextKey(relative)] =
                 (url, modificationTime(of: url))
         }
         return files

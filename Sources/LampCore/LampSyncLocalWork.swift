@@ -99,7 +99,7 @@ public enum LampSyncLocalWork {
         // deck's own file, which is read.
         let decks = LampPresentationDeckStore(rootURL: root).decksDirectoryURL
         for (path, time) in list(decks, from: root, fileManager: fileManager)
-        where !path.hasSuffix(LampPresentationDeckSync.deletionsFilename) {
+        where !LampPath.hasSuffix(LampPresentationDeckSync.deletionsFilename, in: path) {
             marks[path] = time
         }
         if let time = mark(of: decks.appendingPathComponent(

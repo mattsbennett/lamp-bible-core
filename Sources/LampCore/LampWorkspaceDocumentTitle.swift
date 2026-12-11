@@ -13,12 +13,12 @@ public enum LampWorkspaceDocumentTitle {
         let filename = (path as NSString).lastPathComponent
         // A dotfile's name is its identity — `.mcp.json` means something that
         // "Mcp" does not — so it is shown as written.
-        guard !filename.hasPrefix(".") else { return filename }
+        guard filename.unicodeScalars.first != "." else { return filename }
         let stem = (filename as NSString).deletingPathExtension
         let source = stem.isEmpty ? filename : stem
-        let words = source
-            .split(whereSeparator: { $0 == "-" || $0 == "_" || $0 == "." || $0.isWhitespace })
-            .map(String.init)
+        let words = source.unicodeScalars
+            .split(whereSeparator: { $0 == "-" || $0 == "_" || $0 == "." || $0.properties.isWhitespace })
+            .map { String(String.UnicodeScalarView($0)) }
         guard !words.isEmpty else { return filename }
         return words.map { word in
             word.contains(where: \.isUppercase) ? word : word.capitalized

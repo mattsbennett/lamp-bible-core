@@ -159,7 +159,11 @@ values handed to the pass.
    reads offloads, sources and revisions held without a file. The Mac's
    `LampWorkspaceSync` keeps the exporter and importer. Ledger keys are
    still Swift strings, so two spellings of one name share a key (as the
-   marks, item 5).
+   marks, item 5). Paths and keys in the workspace and sync code are taken
+   apart by Unicode scalar, never by Character, where a combining mark
+   after a slash would join it; the ledger's own normalizing of a stored
+   document key is left as it is, as changing it would rewrite keys already
+   on disk.
 6. The sources' store and the offload model; nothing offloads off Apple
    (0159), so its tests are Apple's.
 7. The exporter and importer, the gather's workspace half, and what a pass

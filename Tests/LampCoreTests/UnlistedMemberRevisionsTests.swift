@@ -55,6 +55,20 @@ struct UnlistedMemberRevisionsTests {
         )
     }
 
+    @Test func aLeadingMarkStaysInTheListedFilename() async {
+        let directory = "Workspaces/Writing/w1/Context"
+        let name = "\u{301}outline.pdf"
+        let path = directory + "/" + name
+        let entry = LampSyncRemoteEntry(
+            path: path, name: name, isDirectory: false, revision: "etag", modifiedAt: nil, size: nil
+        )
+        let store = CountingStore(listings: [directory: [entry]])
+        let revisions = await LampSyncLocalFiles.revisionsOfUnlistedMembers([path], from: store)
+        #expect(store.listed == [directory])
+        #expect(revisions == [path: "etag"])
+        #expect(store.asked.isEmpty)
+    }
+
     /// A WebDAV listing carries an ETag per file, so one request a folder
     /// answers for every file in it.
     @Test func aFoldersListingAnswersForEveryFileInIt() async throws {

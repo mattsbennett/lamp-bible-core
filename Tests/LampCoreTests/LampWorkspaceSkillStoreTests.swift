@@ -32,6 +32,39 @@ struct LampWorkspaceSkillStoreTests {
     }
     #endif
 
+    @Test func aSkillCopyDigestUsesOnlyRelativeNamesEvenWithALeadingMark() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.prepareWorkspaces()
+        for folder in [fixture.firstWorkspace, fixture.secondWorkspace] {
+            try Data("same".utf8).write(to: folder.appendingPathComponent("\u{301}outline.md"))
+        }
+        let first = try #require(LampWorkspaceSkillStore.copyDigest(of: fixture.firstWorkspace))
+        #expect(first == LampWorkspaceSkillStore.copyDigest(of: fixture.secondWorkspace))
+    }
+
+    @Test func aMarkAfterTheDotDoesNotExposeAHiddenReference() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.prepareWorkspaces()
+        try await LampWorkspaceSkillStore.saveSkill(
+            name: "series-planner", description: "Plans a series", instructions: "Plan.", in: fixture.libraryRoot,
+            defaults: fixture.defaults
+        )
+        let references = LampWorkspaceSkillStore.catalogDirectory(in: fixture.libraryRoot)
+            .appendingPathComponent("series-planner/references", isDirectory: true)
+        try FileManager.default.createDirectory(at: references, withIntermediateDirectories: true)
+        let hidden = ".\u{301}hidden.md"
+        try Data("hidden".utf8).write(to: references.appendingPathComponent(hidden))
+        #expect(!LampWorkspaceSkillStore.plainReferences(in: references))
+        try await LampWorkspaceSkillStore.installReaderSkills(
+            named: ["series-planner"], from: fixture.libraryRoot, intoSkillDirectoriesOf: fixture.secondWorkspace
+        )
+        let copy = fixture.secondWorkspace.appendingPathComponent(".agents/skills/series-planner")
+        #expect(FileManager.default.fileExists(atPath: copy.appendingPathComponent("SKILL.md").path))
+        #expect(!FileManager.default.fileExists(atPath: copy.appendingPathComponent("references/" + hidden).path))
+    }
+
     /// Removing a skill queues each file it publishes, by its published
     /// path, before anything goes; then it leaves the catalog, every
     /// writing's selection and every writing's folders.
@@ -46,6 +79,7 @@ struct LampWorkspaceSkillStoreTests {
         let skill = LampWorkspaceSkillStore.catalogDirectory(in: fixture.libraryRoot).appendingPathComponent("series-planner")
         try FileManager.default.createDirectory(at: skill.appendingPathComponent("references"), withIntermediateDirectories: true)
         try "A.".write(to: skill.appendingPathComponent("references/a.md"), atomically: true, encoding: .utf8)
+        try Data("B.".utf8).write(to: skill.appendingPathComponent("\u{301}b.md"))
         try "hidden".write(to: skill.appendingPathComponent(".DS_Store"), atomically: true, encoding: .utf8)
         try await LampWorkspaceSkillStore.enableSkill(
             named: "series-planner", in: fixture.firstWorkspace, libraryRootURL: fixture.libraryRoot,
@@ -61,6 +95,7 @@ struct LampWorkspaceSkillStoreTests {
         #expect(queued == [
             "Workspaces/Skills/series-planner/SKILL.md": 1_000_000,
             "Workspaces/Skills/series-planner/references/a.md": 1_000_000,
+            "Workspaces/Skills/series-planner/\u{301}b.md": 1_000_000,
         ])
         #expect(!FileManager.default.fileExists(atPath: skill.path))
         #expect(try await !LampWorkspaceSkillStore.enabledSkillNames(

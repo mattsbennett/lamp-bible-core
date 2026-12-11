@@ -7,8 +7,8 @@ import Glibc
 /// The one owner of a writing workspace's tree: whatever writes or moves a
 /// workspace's files as a whole (a preparation, a pane's own tree writes, a
 /// sync pass taking a workspace in) runs on it, so none tears another's work.
-/// A document's body is written under its file's lock
-/// (`LampWritingDocumentStore`), not on this.
+/// Document intake also takes the file's lock, which it shares with
+/// editor saves (`LampWritingDocumentStore`).
 ///
 /// Deliberately not the main actor: the work is files, not drawing. Swift 5
 /// mode makes an unannotated writer only a warning, which then runs on
@@ -18,6 +18,24 @@ import Glibc
 @globalActor
 public actor LampWritingWorkspaceFiles {
     public static let shared = LampWritingWorkspaceFiles()
+}
+
+/// A combining mark at the start of a filename joins the preceding slash
+/// into one Character. Match separators and prefixes without consuming it.
+enum LampPath {
+    static func components(_ path: String, omittingEmptySubsequences: Bool = true) -> [String] {
+        path.unicodeScalars.split(separator: "/", omittingEmptySubsequences: omittingEmptySubsequences)
+            .map { String(String.UnicodeScalarView($0)) }
+    }
+
+    static func removingPrefix(_ prefix: String, from path: String) -> String? {
+        guard path.utf8.starts(with: prefix.utf8) else { return nil }
+        return String(decoding: path.utf8.dropFirst(prefix.utf8.count), as: UTF8.self)
+    }
+
+    static func hasSuffix(_ suffix: String, in path: String) -> Bool {
+        path.utf8.suffix(suffix.utf8.count).elementsEqual(suffix.utf8)
+    }
 }
 
 /// Where a writing's agent workspace lives, and what is in it.

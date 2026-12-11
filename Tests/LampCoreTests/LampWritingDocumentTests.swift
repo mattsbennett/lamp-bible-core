@@ -40,6 +40,18 @@ struct LampWritingWorkspaceLayoutTests {
         #expect(LampSyncFolderLayout.kind(of: one) == .writingDocument)
     }
 
+    @Test func aLeadingMarkBelongsToTheDocumentName() throws {
+        let name = "\u{301}outline.md"
+        let path = "Workspaces/Writing/f/Documents/" + name
+        let document = try #require(LampWritingWorkspaceLayout.document(ofPath: path))
+        #expect(document.folder == "f")
+        #expect(document.name.utf8.elementsEqual(name.utf8))
+        let published = try LampWritingWorkspaceLayout.documentPath(folder: "f", name: name)
+        #expect(published.utf8.elementsEqual(path.utf8))
+        #expect(LampSyncFolderLayout.kind(of: path) == .writingDocument)
+        #expect(LampWritingWorkspaceLayout.document(ofPath: "Workspaces/Writing/f/\u{301}g/Documents/a.md") == nil)
+    }
+
     @Test func onlyTheDocumentsOfAWritingWorkspaceAreDocuments() throws {
         #expect(throws: LampSyncFolderLayout.PathError.self) {
             try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "draft.md")
@@ -148,6 +160,38 @@ struct LampWritingDocumentStoreTests {
         try store.write(Data("old".utf8), writingID: "w", name: "outline.md", replacing: nil)
         #expect(try store.takeIn(downloaded: Data("new".utf8), path: path, agreedDigest: digest("old"), localDevice: "Mac") == .take)
         #expect(try store.documents(writingID: "w").map(\.text) == ["new"])
+    }
+
+    @Test func anOpenedFileSaveDuringIntakeSurvivesTheReplacement() throws {
+        let store = try temporaryStore()
+        defer { try? FileManager.default.removeItem(at: store.rootURL) }
+        let folder = store.folderURL(writingID: "w")
+        let file = folder.appendingPathComponent("outline.md")
+        try store.write(Data("local".utf8), writingID: "w", name: "outline.md", replacing: nil)
+        let started = DispatchSemaphore(value: 0)
+        let saves = DispatchGroup()
+        // This callback runs after the pass has read "local", under its lock.
+        // The save must finish after the pass replaces the original.
+        let decision = try store.takeIn(
+            downloaded: Data("remote".utf8), path: path, agreedDigest: digest("base"), localDevice: "Mac"
+        ) { _, _ in
+            DispatchQueue.global().async(group: saves) {
+                started.signal()
+                do {
+                    try LampWorkspaceTextFileStore.writeOpened("editor", to: file, in: folder)
+                } catch {
+                    Issue.record(error)
+                }
+            }
+            started.wait()
+        }
+        saves.wait()
+        guard case .takeKeepingHeldAs(let copy) = decision else {
+            Issue.record("Expected a kept copy")
+            return
+        }
+        #expect(try Data(contentsOf: folder.appendingPathComponent(copy)) == Data("local".utf8))
+        #expect(try Data(contentsOf: file) == Data("editor".utf8))
     }
 
     /// A save over a copy that changed since the editor opened it writes

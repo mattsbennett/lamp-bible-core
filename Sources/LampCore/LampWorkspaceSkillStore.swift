@@ -382,7 +382,7 @@ public enum LampWorkspaceSkillStore {
         while let url = enumerator?.nextObject() as? URL {
             guard entries.count < copyEntryLimit else { return copyTooLarge }
             let path = url.standardizedFileURL.path
-            let relative = path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : path
+            let relative = LampPath.removingPrefix(prefix, from: path) ?? path
             entries.append("\(relative.utf8.count):\(relative)\(LampWorkspaceFile.digest(of: url, budget: budget) ?? "gone")")
         }
         return hexDigest(of: Data(entries.sorted().joined(separator: "\n").utf8))
@@ -410,7 +410,7 @@ public enum LampWorkspaceSkillStore {
             guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
             else { continue }
             let path = url.standardizedFileURL.path
-            let relative = path.hasPrefix(root) ? String(path.dropFirst(root.count)) : path
+            let relative = LampPath.removingPrefix(root, from: path) ?? path
             entries.append("\(relative):\(try streamedDigest(of: url))")
         }
         return hexDigest(of: Data(entries.sorted().joined(separator: "\n").utf8))
@@ -442,7 +442,7 @@ public enum LampWorkspaceSkillStore {
     }
 
     public static func isValidSkillName(_ name: String) -> Bool {
-        guard (1...64).contains(name.count) else { return false }
+        guard (1...64).contains(name.utf8.count) else { return false }
         return name.range(
             of: "^[a-z0-9]+(?:-[a-z0-9]+)*$",
             options: .regularExpression
@@ -873,7 +873,7 @@ public enum LampWorkspaceSkillStore {
     public static func isReferencePath(_ relativePath: String) -> Bool {
         let parts = referenceParts(relativePath)
         guard parts.count >= 2, parts.count <= 4, parts[0] == referencesFolder,
-              let file = parts.last, file.hasSuffix(".md"), file.count > 3,
+              let file = parts.last, LampPath.hasSuffix(".md", in: file), file.utf8.count > 3,
               file != "SKILL.md"
         else { return false }
         // Each part a name the volume can hold: APFS counts 255 UTF-16
@@ -1359,7 +1359,7 @@ public enum LampWorkspaceSkillStore {
         }
         // Folders the deletion left empty, up to the skill's own.
         var folder = file.deletingLastPathComponent()
-        while folder.standardizedFileURL.path.hasPrefix(directory.standardizedFileURL.path),
+        while folder.standardizedFileURL.path.utf8.starts(with: directory.standardizedFileURL.path.utf8),
               (try? fileManager.contentsOfDirectory(atPath: folder.path))?.isEmpty == true {
             try fileManager.removeItem(at: folder)
             if folder.standardizedFileURL == directory.standardizedFileURL { break }
@@ -1403,8 +1403,8 @@ public enum LampWorkspaceSkillStore {
             if values.isSymbolicLink == true { enumerator.skipDescendants(); continue }
             guard values.isRegularFile == true else { continue }
             let path = url.standardizedFileURL.path
-            guard path.hasPrefix(prefix) else { continue }
-            files.append(String(path.dropFirst(prefix.count)))
+            guard let relative = LampPath.removingPrefix(prefix, from: path) else { continue }
+            files.append(relative)
         }
         return files.sorted()
     }
@@ -1639,14 +1639,14 @@ public enum LampWorkspaceSkillStore {
               let entries = try? FileManager.default.contentsOfDirectory(atPath: folder.path)
         else { return false }
         for name in entries {
-            guard !name.hasPrefix("."), name != "SKILL.md" else { return false }
+            guard name.unicodeScalars.first != ".", name != "SKILL.md" else { return false }
             let child = folder.appendingPathComponent(name)
             var childInfo = stat()
             guard lstat(child.path, &childInfo) == 0 else { return false }
             switch childInfo.st_mode & S_IFMT {
             case S_IFREG:
                 count += 1
-                guard name.lowercased().hasSuffix(".md"), childInfo.st_size <= 256 * 1024, count <= 64 else {
+                guard LampPath.hasSuffix(".md", in: name.lowercased()), childInfo.st_size <= 256 * 1024, count <= 64 else {
                     return false
                 }
             case S_IFDIR:
@@ -1769,7 +1769,7 @@ public enum LampWorkspaceSkillStore {
         var index = 2
         while true {
             let suffix = "-\(index)"
-            let stem = String(original.prefix(64 - suffix.count))
+            let stem = String(decoding: original.utf8.prefix(64 - suffix.utf8.count), as: UTF8.self)
             let candidate = stem + suffix
             if !fileManager.fileExists(
                 atPath: catalog.appendingPathComponent(candidate, isDirectory: true).path
@@ -1877,7 +1877,7 @@ public enum LampWorkspaceSkillStore {
             // A reader chat is given what `read_skill` can serve and nothing
             // else: Markdown, never a link, a hidden file or a script.
             if markdownOnly {
-                guard values.isSymbolicLink != true, !child.lastPathComponent.hasPrefix(".") else { continue }
+                guard values.isSymbolicLink != true, child.lastPathComponent.unicodeScalars.first != "." else { continue }
                 if values.isRegularFile == true, child.pathExtension.lowercased() != "md" { continue }
             }
             guard values.isSymbolicLink != true else { throw unsafeSkillStorageError() }

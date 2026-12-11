@@ -70,7 +70,7 @@ extension LampSyncLocalFiles {
     /// than to one of the reader's own notes. Three segments to the module's
     /// own folder, four to a verse's.
     public static func isNoteModuleMedia(_ path: String) -> Bool {
-        path.split(separator: "/", omittingEmptySubsequences: false).count == 3
+        path.unicodeScalars.split(separator: "/", omittingEmptySubsequences: false).count == 3
     }
 
     /// The pictures installed notes modules hold, to publish.
@@ -454,7 +454,8 @@ extension LampSyncLocalFiles {
     /// The last path component, which is how a listing's entries are
     /// matched to the members of the folder that was listed.
     static func lastComponent(of path: String) -> String {
-        String(path.split(separator: "/").last ?? "")
+        guard let name = path.unicodeScalars.split(separator: "/").last else { return "" }
+        return String(String.UnicodeScalarView(name))
     }
 
     public static func revisionsOfUnlistedMembers(
@@ -462,9 +463,8 @@ extension LampSyncLocalFiles {
     ) async -> [String: String] {
         var byDirectory: [String: [String]] = [:]
         for path in paths {
-            let directory = path.contains("/")
-                ? String(path[path.startIndex..<path.lastIndex(of: "/")!])
-                : ""
+            let scalars = path.unicodeScalars
+            let directory = scalars.lastIndex(of: "/").map { String(String.UnicodeScalarView(scalars[..<$0])) } ?? ""
             byDirectory[directory, default: []].append(path)
         }
         var revisions: [String: String] = [:]
@@ -587,7 +587,7 @@ public final class LampCommentaryMediaPlacement: @unchecked Sendable {
         for path in remotePaths {
             switch LampSyncFolderLayout.kind(of: path) {
             case .commentaryMedia:
-                if let id = path.split(separator: "/").dropFirst().first { named.append(String(id)) }
+                if let id = LampPath.components(path).dropFirst().first { named.append(id) }
             case .module(.commentaries):
                 if let id = LampSyncFolderLayout.remoteModuleID(of: path) { named.append(id) }
             default:
@@ -690,7 +690,7 @@ public final class LampCommentaryMediaPlacement: @unchecked Sendable {
         guard !unreadable else {
             return "Media/Commentaries on this Mac could not be read, so whose a folder in it is cannot be told, and the picture was left on the server."
         }
-        let parts = remotePath.split(separator: "/").map(String.init)
+        let parts = LampPath.components(remotePath)
         let moduleID = parts[1], name = parts[2]
         guard !folders(for: moduleID).read.isEmpty else { return Self.noFolder(moduleID) }
         guard let destination = plannedDestination(moduleID: moduleID, name: name) else {
@@ -800,7 +800,7 @@ public final class LampCommentaryMediaPlacement: @unchecked Sendable {
         let media = libraryRoot.appendingPathComponent("Media", isDirectory: true).standardizedFileURL.path
         var folder = start
         var clear = true
-        while folder.path.count >= media.count {
+        while folder.path.utf8.count >= media.utf8.count {
             if let type = type(of: folder), type != .typeDirectory { clear = false; break }
             if folder.path == media { break }
             folder = folder.deletingLastPathComponent()
