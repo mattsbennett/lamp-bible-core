@@ -25,28 +25,19 @@ What remains is the cost of live canvases: Core Animation commit, AttributeGraph
 - **Video slides** are stills, as the list already draws them; the movie's revision is in the key.
 - **Thumbnails show the whole slide**, as today: no call site sets a reveal step.
 - **Accessibility.** The picture view carries the canvas's accessibility label.
-- **Not on disk yet.** That waits on measurement (item 9).
+- **Not on disk.** The cold pass met its goal without a disk tier (item 9, dropped).
 
 ## Items
 
-1. **Core: `LampSlidePictures`, draw and keep.** It's in-memory only. Tests:
-   - the picture is the canvas's own drawing;
-   - it agrees with the hosted live canvas;
-   - any request field change redraws;
-   - a replaced file drops only its slide's picture;
-   - `kept` reads no revision on the main thread;
-   - a file replaced mid-draw keeps nothing;
-   - scale doubles the read size.
-
-   Record 0161 goes with it.
-2. **Core: async pipeline and the `LampSlidePicture` view.** The files' revisions and the pictures at the drawn size are read off the main thread first, then one draw per turn, visible rows before ahead. A video slide's movie is still checked on the main thread as it is drawn (whether it is there, and its size): a known cost, written down in record 0161. The view takes its shelf from an environment key, and each draw is signposted.
-3. **Phone: `DeckViewerView`'s slide list adopts.** Decided by recording R1.
-4. **Phone: the slide behind the list sheet stops playing video while the list is up.** That is the 4% video-tint cost.
-5. **Core: one revision sweep per shelf**, once a second, off the main thread, for files with a mounted picture. A still list then sees a replaced file within about a second.
-6. **Core and phone: draw the rest of the deck when idle**, held while scrolling. Decided by recording R2.
-7. **Phone: `DeckLibraryView`'s cover adopts.**
+1. **Done (core e84a2e21):** `LampSlidePictures`, draw and keep, in memory, with record 0161.
+2. **Done (core e84a2e21):** the async pipeline and the `LampSlidePicture` view. A video slide's movie is still checked on the main thread as it is drawn, a known cost in record 0161.
+3. **Done (iOS 34e97ad):** `DeckViewerView`'s slide list adopts.
+4. **Done (iOS c52b499):** the slide behind the list sheet stops playing video while the list is up.
+5. **Done:** one revision sweep per shelf, about once a second while a row is mounted, off the main thread (`Shelf.sweep()`). Each file of each picture on show is found and its revision read once a sweep; a changed revision is told to the rows watching it, and a row whose file is found elsewhere now asks again. A test's shelf is swept one sweep at a time, or at a pace the test sets.
+6. **Done in code, owed a device recording (R2):** `lampSlidePicturesDrawnAhead(_:)` on the list's scroll view draws the slides no row has asked for, at a row's size, one at a time, behind every row on screen, starting after the last on show. Nothing is drawn ahead while the list scrolls (`onScrollPhaseChange`); a draw waiting its turn as a scroll begins waits for it to end. Each slide is drawn ahead at most once at the rows' layout, told apart by its exact size in points; a new layout begins a new pass, and a draw queued at the old one is skipped. A pass is bounded by a count: three quarters of the shelf's limit over one entry's bytes, a picture at the layout plus a 32 KB allowance for its slide and notes (`Shelf.slideCostAllowance`). Each slide in draw-ahead order found kept or drawn counts one (more for a kept slide holding past the allowance), and the pass stops at the cap; a slide holding past the allowance isn't drawn ahead. Its goal is no first-pass hitch over 33 ms. Left after review: the task's identity compares slides by value, so a synced rename to a canonically equal name while the list is open isn't drawn ahead (it is drawn when shown); two decks whose first slides share an id and differ take each other's place on the shelf, a redraw on scrolling back.
+7. **Done:** `DeckLibraryView`'s cover adopts `LampSlidePicture`.
 8. **Mac adopts.** `SlideThumbnailPictures` is deleted and its tests move to core. Precondition: the readiness check before a draw must cover the AppKit picture's size. On the Mac, the reduced backdrop and its readability can be cached while the full-size `NSImage` was let go, and the render's `focusedFillContent` then reads the whole file on the main thread for its size (`size(at:)`). Keep the dimensions apart from the image, or make the check include them, so the off-main retry handles that eviction (Codex, round 6).
-9. **Disk tier,** only if R2 misses after item 6. It would use `Library/Caches/LampSlidePictures/` (unsynced), PNG files, a SHA-256 key over every drawing input, a 128 MB cap and least-recently-used eviction.
+9. **Dropped: no disk tier.** After items 1–4 the cold pass is essentially at its goal (see Measurement), so a cache on disk, with its key over every drawing input, cap and eviction, isn't worth its cost.
 10. **Cleanup.** The off-main flag's list path goes, and the reduced-picture cache's phone limit is lowered if measured.
 
 The presenter remote's next-slide preview stays live: it's one unscrolled canvas, and a kept picture there would flash on every click.
@@ -60,6 +51,8 @@ Same deck, iPhone 16, Release build, Hitches and Time Profiler plus the draw sig
 | R1 (warm) | Open the list, wait for every draw, then scroll for 40 s | Hitch time at most 5 ms/s (today about 140 ms/s); no hitch over 33 ms; no canvas bodies on the main thread except the stage |
 | R2 (cold) | Fresh launch, open the list, scroll at once | Draw p50 at most 12 ms and p95 at most 25 ms; first screen within 250 ms; hitch time at most 20 ms/s |
 | Memory | VM Tracker with the list fully drawn | No higher than today's list |
+
+After items 1–4, on the owner's iPhone 16 with an 89-slide deck of large photos, opening the list and scrolling at once for about 45 s: 11 hitches totalling 0.25 s, against 267 and 6.2 s before. All 11 came in the first pass while pictures were drawn, the worst two at 50 ms; there were none afterwards.
 
 Neither the Lean model in `Verification/` nor `coverage.json` is touched.
 

@@ -39,18 +39,26 @@ click.
 - **The Mac strip's `SlideThumbnailPictures` as it was**: it checks every
   file and resolves paths afresh on the main thread at each look, which is
   what a9f41fb0 took out of the canvas.
-- **Pictures on disk now**: a cache on disk needs a key over every drawing
-  input, a cap and eviction, and the cold-start measurement may show it isn't
-  needed. It waits on that measurement (`../SlideListPicturesPlan.md`,
-  item 9).
+- **Pictures on disk**: a cache on disk needs a key over every drawing
+  input, a cap and eviction. Measured on an iPhone 16 once pictures were
+  kept in memory, a list opened and scrolled at once hitched 11 times for
+  0.25 s in 45 s, all while its first pictures were drawn, so it wasn't
+  built (`../SlideListPicturesPlan.md`, item 9).
 
 ## Consequences
 
 - A file replaced while a slide's picture is kept is seen once its revision
-  is read again: when the row next appears, and once a second while it is
-  shown once the shelf's sweep lands (plan item 5).
+  is read again: when the row next appears, and while it is shown, at the
+  shelf's sweep, about once a second, which reads the files of every
+  picture on show off the main thread.
 - Memory is bounded by the shelf's limit: 64 MB on iOS, about one deck of a
   hundred slides, and 160 MB on the Mac.
+- A list may draw the slides it hasn't shown yet while it is still
+  (`lampSlidePicturesDrawnAhead`), and never while it scrolls. A pass
+  keeps at most as many slides, found kept or drawn, as three quarters of
+  the shelf's limit holds, each counted at a picture's bytes at the list's
+  size and an allowance for its slide, so a deck larger than the shelf
+  doesn't draw pictures only to push out its own.
 - A known cost: a slide whose picture behind it is a video still has its
   movie looked at on the main thread as it is drawn. The canvas asks whether
   the movie is there and its size (`movingTones`), and, with no readable
@@ -66,5 +74,6 @@ click.
 - The picture cache reads a file's revision and then the file, so a file
   replaced between the two can be held as newer pixels under the older
   revision. Live canvases share this; it is not the list's own.
-- Two rows of one slide at one size and direction but different styles take
-  each other's place on the shelf: a redraw, never a wrong picture.
+- Two rows of one slide id at one size and direction but different styles,
+  or in two decks whose first slides share an id, take each other's place
+  on the shelf: a redraw, never a wrong picture.

@@ -65,7 +65,7 @@ enum LampPresentationAssetImageCache {
     /// The file at `url` as the disk has it now. Read through a URL made
     /// afresh: one kept and passed again holds the values it first read,
     /// and would give the old file's.
-    private static let diskRevision: @Sendable (URL) -> String = { url in
+    static let diskRevision: @Sendable (URL) -> String = { url in
         if Thread.isMainThread {
             countsLock.lock()
             if countingByFile > 0 { revisionsReadOnMain[url.path, default: 0] += 1 }
@@ -176,8 +176,8 @@ enum LampPresentationAssetImageCache {
         for key in keys { reduced.removeObject(forKey: key as NSString) }
     }
 
-    /// Whether reduced pictures read are counted, and every picture read
-    /// is held, for tests that count reads: a cache lets pictures go when
+    /// Whether reduced pictures read are counted, and every picture and
+    /// reading of one read is held, for tests that count reads: a cache lets pictures go when
     /// the machine is short of memory, and a test run beside many others
     /// found its own picture read three times. Counted: each suite that
     /// sets it unsets it, and pictures are held until every one has, as
@@ -190,6 +190,7 @@ enum LampPresentationAssetImageCache {
             if holders == 0 {
                 held = [:]
                 heldMarks = [:]
+                heldBackdrops = [:]
             }
             readsLock.unlock()
         }
@@ -233,6 +234,27 @@ enum LampPresentationAssetImageCache {
         cache.setObject(image, forKey: key, cost: cost)
         readsLock.lock()
         if holding { held[ObjectIdentifier(cache), default: [:]][key as String] = image }
+        readsLock.unlock()
+    }
+
+    /// Readings held for a test, by the cache they were kept in, as
+    /// pictures are: a cache of readings can let one go as it is kept, and
+    /// a slide whose reading went before its turn isn't drawn ahead.
+    nonisolated(unsafe) private static var heldBackdrops: [ObjectIdentifier: [String: BackdropBox]] = [:]
+
+    /// The reading `cache` keeps by `key`, or holds for a test.
+    private static func reading(_ cache: NSCache<NSString, BackdropBox>, _ key: NSString) -> BackdropBox? {
+        if let kept = cache.object(forKey: key) { return kept }
+        readsLock.lock()
+        defer { readsLock.unlock() }
+        return holding ? heldBackdrops[ObjectIdentifier(cache)]?[key as String] : nil
+    }
+
+    /// Keeps `box` in `cache` by `key`, and holds it for a test.
+    private static func keep(_ box: BackdropBox, in cache: NSCache<NSString, BackdropBox>, _ key: NSString, cost: Int) {
+        cache.setObject(box, forKey: key, cost: cost)
+        readsLock.lock()
+        if holding { heldBackdrops[ObjectIdentifier(cache), default: [:]][key as String] = box }
         readsLock.unlock()
     }
 
@@ -776,8 +798,8 @@ enum LampPresentationAssetImageCache {
         guard case .still(let url) = source else { return true }
         if isKnownUnreadable(revision: revision(of: url)) { return true }
         let key = backdropKey(source, aspectRatio, look)
-        guard look.wash != nil else { return backdrops.object(forKey: key as NSString) != nil }
-        return washedBackdrops.object(forKey: "\(key)|\(look.washKey)" as NSString) != nil
+        guard look.wash != nil else { return reading(backdrops, key as NSString) != nil }
+        return reading(washedBackdrops, "\(key)|\(look.washKey)" as NSString) != nil
     }
 
     /// The picture at `url` read for the words to be laid over it, kept with
@@ -835,10 +857,10 @@ enum LampPresentationAssetImageCache {
         // Washed once a wash: the extremes are chosen again from every
         // cell's samples (record 0111).
         let washedKey = "\(key)|\(look.washKey)" as NSString
-        if let cached = washedBackdrops.object(forKey: washedKey) { return cached.backdrop }
+        if let cached = reading(washedBackdrops, washedKey) { return cached.backdrop }
         guard let read = reading(at: source, key: key, aspectRatio: aspectRatio, look: look, ground: wash.ground) else { return nil }
         let washed = read.backdrop(washed: wash.amount)
-        washedBackdrops.setObject(BackdropBox(washed), forKey: washedKey, cost: cost(of: washed))
+        keep(BackdropBox(washed), in: washedBackdrops, washedKey, cost: cost(of: washed))
         return washed
     }
 
@@ -909,7 +931,7 @@ enum LampPresentationAssetImageCache {
         look: BackdropLook
     ) -> LampPresentationBackdrop? {
         let key = key as NSString
-        if let cached = backdrops.object(forKey: key) { return cached.backdrop }
+        if let cached = reading(backdrops, key) { return cached.backdrop }
         guard let backdrop = LampPresentationBackdropSampler.backdrop(
             at: url,
             aspectRatio: aspectRatio,
@@ -920,7 +942,7 @@ enum LampPresentationAssetImageCache {
             softened: look.softened,
             ground: look.ground
         ) else { return nil }
-        backdrops.setObject(BackdropBox(backdrop), forKey: key, cost: cost(of: backdrop))
+        keep(BackdropBox(backdrop), in: backdrops, key, cost: cost(of: backdrop))
         return backdrop
     }
 
