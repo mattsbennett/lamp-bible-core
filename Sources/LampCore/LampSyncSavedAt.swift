@@ -52,13 +52,13 @@ public enum LampSyncSavedAt {
                       kind: .highlights, moduleID: moduleID
                   )
             else { continue }
-            // A set's own time is in whole seconds; the ledger's record of
-            // its last save here is exact, and stamped after any deletion it
-            // undoes, so a set made again in the second it was deleted reads
-            // as after that deletion, not before it.
-            savedAt[path] = max(
-                milliseconds(set.lastModified), highlightSetsPresentSince(set.setID) ?? .min
-            )
+            // The ledger's record of its last save, where there is one: a
+            // time on the clock, exact, and after any deletion it undoes, so a
+            // set made again in the second it was deleted reads as after that
+            // deletion. The set's own second only where there is none: it can
+            // be another device's, or dated past the clock so it doesn't go
+            // back, and read as a save it outlived a deletion made after it.
+            savedAt[path] = highlightSetsPresentSince(set.setID) ?? milliseconds(set.lastModified)
         }
         for deck in decks {
             savedAt[deck.path] = milliseconds(deck.modifiedAt)

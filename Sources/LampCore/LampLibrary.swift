@@ -4507,41 +4507,63 @@ public actor LampLibrary {
             throw LampLibraryError.invalidPersonalContent("A highlight set needs a name.")
         }
         try validateIdentifier(set.id)
-        let now = Date(timeIntervalSince1970: TimeInterval(Int(Date().timeIntervalSince1970)))
         let created = Date(timeIntervalSince1970: TimeInterval(Int(set.created.timeIntervalSince1970)))
         // Recorded by the translation's first ID, which every device writes
         // alike, so sync never sees two sets disagree about it.
-        let saved = LampHighlightSet(
-            id: set.id,
-            name: name,
-            description: set.description?.nilIfBlank,
-            translationID: LampTranslationID.original(set.translationID),
-            created: created,
-            lastModified: now
-        )
+        func dated(_ second: Int) -> LampHighlightSet {
+            LampHighlightSet(
+                id: set.id,
+                name: name,
+                description: set.description?.nilIfBlank,
+                translationID: LampTranslationID.original(set.translationID),
+                created: created,
+                lastModified: Date(timeIntervalSince1970: Double(second))
+            )
+        }
+        var saved = dated(Int(Date().timeIntervalSince1970))
         let queue = try openUserDatabase()
+        // Its own edit is stored in a later second than the stored copy and
+        // any deletion (`saveStamp`): by the clock alone, a rename of a set
+        // synced from a device whose clock is fast went in older and lost at
+        // the merge. Its presence stays at the clock: the pass reads a set's
+        // ledger times as its file's, against a tombstone dated by the clock
+        // (`LampSyncSavedAt`, `LampSyncHighlightModules.queuedDeletions`).
         try queue.write { db in
-            try db.execute(sql: """
-                INSERT INTO highlight_sets (
-                    id, name, description, translation_id, created, last_modified
-                ) VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                    name = excluded.name,
-                    description = excluded.description,
-                    translation_id = excluded.translation_id,
-                    last_modified = excluded.last_modified
-                """, arguments: [
-                    saved.id,
-                    saved.name,
-                    saved.description,
-                    saved.translationID,
-                    Int(saved.created.timeIntervalSince1970),
-                    Int(saved.lastModified.timeIntervalSince1970),
-                ])
-            try Self.recordPresence(db, .highlightSet, saved.id)
+            let now = Self.nowMilliseconds()
+            let storedSecond: Int? = try Row.fetchOne(
+                db, sql: Self.highlightSetSecondStatement, arguments: [set.id]
+            )?[0]
+            let stamp = LampPersonalSaveStamp.save(
+                now: now, storedSecond: storedSecond,
+                deletedAt: try LampPersonalLedgerStore.entry(db, .highlightSet, set.id)?.deletedAt
+            )
+            do {
+                saved = dated(Int(stamp / 1_000))
+                try db.execute(sql: """
+                    INSERT INTO highlight_sets (
+                        id, name, description, translation_id, created, last_modified
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        name = excluded.name,
+                        description = excluded.description,
+                        translation_id = excluded.translation_id,
+                        last_modified = excluded.last_modified
+                    """, arguments: [
+                        saved.id,
+                        saved.name,
+                        saved.description,
+                        saved.translationID,
+                        Int(saved.created.timeIntervalSince1970),
+                        Int(saved.lastModified.timeIntervalSince1970),
+                    ])
+            }
+            try Self.recordPresence(db, .highlightSet, set.id, at: now)
         }
         return saved
     }
+
+    /// A highlight set's stored second, for its stamps.
+    static let highlightSetSecondStatement = "SELECT last_modified FROM highlight_sets WHERE id = ?"
 
     public func deleteHighlightSet(id: String) throws {
         let queue = try openUserDatabase()
@@ -4557,6 +4579,9 @@ public actor LampLibrary {
                     setID: row["set_id"], color: row["color"], style: row["style"]
                 ))
             }
+            // At the clock, not after the set's second: the pass queues the
+            // set's file for deletion at this time, and one dated ahead would
+            // tombstone another set published at that path meanwhile.
             try Self.recordDeletion(db, .highlightSet, id)
             try db.execute(sql: "DELETE FROM highlights WHERE set_id = ?", arguments: [id])
             try db.execute(sql: "DELETE FROM highlight_themes WHERE set_id = ?", arguments: [id])
