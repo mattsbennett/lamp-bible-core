@@ -73,7 +73,26 @@ public struct LampReaderHeldApparatus: Equatable, Sendable {
     /// switch changes before the chapter does (found by Codex).
     public static func key(for chapters: [LampChapter], revision: LampModuleRevision?) -> String {
         let edition = revision.map { "\($0.size).\($0.modified.timeIntervalSinceReferenceDate).\($0.fileNumber)" } ?? "-"
-        return chapters.map { "\($0.translationID):\($0.book.id).\($0.number)" }.joined(separator: ",") + "@" + edition
+        // The id by its bytes, so two spelled apart are two reads.
+        return chapters.map {
+            "\($0.translationID.utf8.map { String($0, radix: 16) }.joined(separator: ".")):\($0.book.id).\($0.number)"
+        }.joined(separator: ",") + "@" + edition
+    }
+
+    /// The same held apparatus, byte for byte where `apparatus(for:in:revision:)`
+    /// is: its translation's id and the text each verse was read beside.
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        func same(_ a: String?, _ b: String?) -> Bool {
+            switch (a, b) {
+            case (nil, nil): true
+            case let (a?, b?): a.utf8.elementsEqual(b.utf8)
+            default: false
+            }
+        }
+        return same(lhs.translationID, rhs.translationID) && lhs.revision == rhs.revision
+            && lhs.verses == rhs.verses
+            && lhs.texts.count == rhs.texts.count
+            && lhs.texts.allSatisfy { same($0.value, rhs.texts[$0.key]) }
     }
 }
 
@@ -106,6 +125,7 @@ public enum LampReaderApparatusLoader {
         in chapters: [Chapter],
         read: (Chapter) async throws -> [LampVerseApparatus]
     ) async throws -> [Int: LampVerseApparatus] {
+        try Task.checkCancellation()
         var seen: Set<Chapter> = []
         var result: [Int: LampVerseApparatus] = [:]
         for chapter in chapters where seen.insert(chapter).inserted {
@@ -133,6 +153,7 @@ public enum LampReaderApparatusLoader {
     public static func apparatus(
         of chapters: [LampChapter], revision: LampModuleRevision?, library: LampLibrary
     ) async throws -> LampReaderHeldApparatus {
+        try Task.checkCancellation()
         guard let translationID = chapters.first?.translationID else { return LampReaderHeldApparatus() }
         let places = chapters.filter { $0.translationID.utf8.elementsEqual(translationID.utf8) }.map { Chapter(book: $0.book.id, number: $0.number) }
         let verses = try await apparatus(in: places, translationID: translationID, library: library)

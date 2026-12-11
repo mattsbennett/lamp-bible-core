@@ -217,6 +217,24 @@ struct LampReaderApparatusTests {
         #expect(held.apparatus(for: verse(composed), in: "T\u{E9}", revision: nil) == notes)
         #expect(held.apparatus(for: verse(decomposed), in: "T\u{E9}", revision: nil) == nil, "another text")
         #expect(held.apparatus(for: verse(composed), in: "Te\u{301}", revision: nil) == nil, "another translation")
+        // And a value held so is another value, as its answers are other.
+        var other = held
+        other.texts[reference] = decomposed
+        #expect(held != other)
+        other = held
+        other.translationID = "Te\u{301}"
+        #expect(held != other)
+        #expect(held == held)
+        // A read is keyed by the id's bytes too.
+        func chapter(_ id: String) -> LampChapter {
+            LampChapter(
+                translationID: id,
+                book: LampTranslationBook(id: 43, osisID: "John", name: "John", testament: "NT", chapterCount: 21),
+                number: 1, verses: [], headings: []
+            )
+        }
+        #expect(LampReaderHeldApparatus.key(for: [chapter("T\u{E9}")], revision: nil)
+            != LampReaderHeldApparatus.key(for: [chapter("Te\u{301}")], revision: nil))
     }
 
     /// A chapter read given up is the caller's to hear, never a chapter with
@@ -227,5 +245,11 @@ struct LampReaderApparatusTests {
                 throw CancellationError()
             }
         }
+        // Given up before it starts, even over no chapters.
+        let given = Task {
+            try await LampReaderApparatusLoader.apparatus(in: []) { _ in [] }
+        }
+        given.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await given.value }
     }
 }
