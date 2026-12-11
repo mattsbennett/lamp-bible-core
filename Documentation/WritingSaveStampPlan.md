@@ -1,8 +1,7 @@
 # A writing's save stamp: one rule for saves and deletions, in core
 
-Status: items 1 (record 0162) and 2 done. Item 3, the phone's half, is next:
-`LampPersonalLedgerStore.saveHeld` and its `recordDeletion(storedSecondStatement:)`
-are what it calls.
+Status: items 1 (record 0162), 2 and 3 (record 0163) done. Item 4, conflict
+choices and restores, is next.
 
 ## Why
 
@@ -263,6 +262,12 @@ change before pushing, since its tests may pin `lastModified` to the clock.
 - A small core commit updates the `platformSources` entry for
   `ModuleDatabase.swift`, pushed just before the phone's commit.
 - A decision record for the put-back choice.
+
+**Left as they are, from item 3's review** (each a race the phone used to
+lose outright; see the phone's commit for the cases): a Delete from a list
+showing an older copy than sync removed; a "(your edits)" copy written, and
+an editor left open, after a Delete in another iPad window; the put-back
+notice under a full-screen deck or in the other window.
 
 ### 4. Core and phone: conflict choices and restores follow the rule
 
