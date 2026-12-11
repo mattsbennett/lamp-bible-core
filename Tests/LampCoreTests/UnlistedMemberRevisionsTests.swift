@@ -55,6 +55,11 @@ struct UnlistedMemberRevisionsTests {
         )
     }
 
+    @Test func remoteParentsAreSeparatedEvenBeforeAMark() async throws {
+        let prepared = try await LampSyncRemoteDirectories.prepareParents(for: "Media/\u{301}maps/book.pdf") { _ in }
+        #expect(prepared == ["Media", "Media/\u{301}maps"])
+    }
+
     @Test func aLeadingMarkStaysInTheListedFilename() async throws {
         let directory = "Workspaces/Writing/w1/Revisions"
         let name = "\u{301}x.json"

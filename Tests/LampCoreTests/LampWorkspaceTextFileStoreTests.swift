@@ -32,6 +32,7 @@ struct LampWorkspaceTextFileStoreTests {
             atomically: true,
             encoding: .utf8
         )
+        try Data("Skipped".utf8).write(to: workspace.appendingPathComponent("\u{301}notes.md"))
         try Data([0, 1, 2]).write(to: workspace.appendingPathComponent("presentation.lampdeck"))
         let nested = workspace.appendingPathComponent("context", isDirectory: true)
         try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
@@ -60,6 +61,9 @@ struct LampWorkspaceTextFileStoreTests {
         try LampWorkspaceTextFileStore.write("# Revised", to: outline, in: workspace)
         #expect(try String(contentsOf: outline, encoding: .utf8) == "# Revised")
 
+        #expect(throws: (any Error).self) {
+            try LampWorkspaceTextFileStore.write("No", to: workspace.appendingPathComponent("\u{301}notes.md"), in: workspace)
+        }
         let nested = workspace.appendingPathComponent("context/source.md")
         #expect(throws: (any Error).self) {
             try LampWorkspaceTextFileStore.write("No", to: nested, in: workspace)
@@ -103,6 +107,9 @@ struct LampWorkspaceTextFileStoreTests {
         #expect(LampWorkspaceTextFileStore.normalizedMarkdownFilename("notes.txt") == nil)
         #expect(LampWorkspaceTextFileStore.normalizedMarkdownFilename("../notes.md") == nil)
         #expect(LampWorkspaceTextFileStore.normalizedMarkdownFilename(".\u{301}notes.md") == nil)
+        #expect(LampWorkspaceTextFileStore.normalizedMarkdownFilename("\u{301}notes.md") == nil)
+        #expect(LampWorkspaceTextFileStore.normalizedMarkdownFilename("\u{903}notes") == nil)
+        #expect(LampWorkspaceTextFileStore.normalizedMarkdownFilename("n-\u{301}otes") == "n-\u{301}otes.md")
         #expect(LampWorkspaceTextFileStore.normalizedMarkdownFilename("draft.md") == nil)
         #expect(LampWorkspaceTextFileStore.normalizedMarkdownFilename("draft.markdown") == nil)
         #expect(LampWorkspaceTextFileStore.normalizedMarkdownFilename("AGENTS.md") == nil)

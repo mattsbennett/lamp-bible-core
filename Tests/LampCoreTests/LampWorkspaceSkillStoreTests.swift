@@ -95,7 +95,6 @@ struct LampWorkspaceSkillStoreTests {
         #expect(queued == [
             "Workspaces/Skills/series-planner/SKILL.md": 1_000_000,
             "Workspaces/Skills/series-planner/references/a.md": 1_000_000,
-            "Workspaces/Skills/series-planner/\u{301}b.md": 1_000_000,
         ])
         #expect(!FileManager.default.fileExists(atPath: skill.path))
         #expect(try await !LampWorkspaceSkillStore.enabledSkillNames(
@@ -261,7 +260,8 @@ struct LampWorkspaceSkillStoreTests {
         #expect(!LampWorkspaceSkillStore.isReferencePath("references/f/.\u{0301}hidden.md"))
         let backslashed = "references/a" + "\\" + "\u{0301}b.md"
         #expect(!LampWorkspaceSkillStore.isReferencePath(backslashed))
-        // A part that begins with a combining mark is still a part of its own.
+        #expect(!LampWorkspaceSkillStore.isReferencePath("references/\u{0301}x/a.md"))
+        #expect(LampWorkspaceSkillStore.isReferencePath("references/x\u{0301}/a.md"))
         #expect(LampWorkspaceSkillStore.referenceParts("references/\u{0301}x/a.md").count == 3)
     }
 

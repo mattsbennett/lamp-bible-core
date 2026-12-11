@@ -163,7 +163,9 @@ values handed to the pass.
    apart by Unicode scalar, never by Character, where a combining mark
    after a slash would join it; the ledger's own normalizing of a stored
    document key is left as it is, as changing it would rewrite keys already
-   on disk. The Mac's own workspace path splits outside the ledger (13, in
+   on disk. A path part that starts with a combining mark is refused where
+   names enter the shared layout (documents, sources, skills), so such a
+   file is not synced, as it could not be before. The Mac's own workspace path splits outside the ledger (13, in
    its chat, terminal, import and editor code) still go by Character.
    **Before step 6: a sync-concurrency pass**, planned first (owner,
    2026-12-11). Step 5's fourth review found defects in the code it moved,

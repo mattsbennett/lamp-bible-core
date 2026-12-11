@@ -45,8 +45,16 @@ public enum LampWorkspaceSources {
         inLibraryAt libraryRoot: URL,
         fileManager: FileManager = .default
     ) -> [String: Int64] {
+        sourceAttachmentTimes(
+            under: LampWritingWorkspace.root(libraryRootURL: libraryRoot, fileManager: fileManager),
+            fileManager: fileManager
+        )
+    }
+
+    @LampWritingWorkspaceFiles
+    static func sourceAttachmentTimes(under root: URL, fileManager: FileManager) -> [String: Int64] {
         var times: [String: Int64] = [:]
-        for workspace in (try? workspaces(in: libraryRoot, fileManager: fileManager)) ?? [] {
+        for workspace in (try? workspaces(under: root, fileManager: fileManager)) ?? [] {
             let ledger = LampWorkspaceFileLedger.load(in: workspace)
             let folder = workspace.lastPathComponent
             for (key, when) in ledger.presentSince {
@@ -142,7 +150,8 @@ public enum LampWorkspaceSources {
     ) -> [String: LampWorkspaceSourceAct] {
         var notHere: [String: LampWorkspaceSourceAct] = [:]
         for (path, act) in ledger.contextActs()
-        where act != .leaving && !isHere(path, inContextOf: workspace, fileManager: fileManager) {
+        where act != .leaving && !LampWritingWorkspaceLayout.hasPartStartingWithMark(path)
+            && !isHere(path, inContextOf: workspace, fileManager: fileManager) {
             notHere[path] = LampWorkspaceSourceAct(act)
         }
         return notHere
@@ -331,7 +340,8 @@ public enum LampWorkspaceSources {
         // Nil, not empty, where the workspaces could not be listed: an
         // inventory that could not be read must not lift a lock that guards
         // the only copies.
-        guard let all = try? workspaces(in: libraryRoot, fileManager: fileManager, requireComplete: true) else {
+        let root = LampWritingWorkspace.root(libraryRootURL: libraryRoot, fileManager: fileManager)
+        guard let all = try? workspaces(under: root, fileManager: fileManager, requireComplete: true) else {
             return nil
         }
         return sourcesOnlyOnTheServer(in: all, fileManager: fileManager, load: LampWorkspaceFileLedger.loadIfReadable)
@@ -422,8 +432,16 @@ public enum LampWorkspaceSources {
         inLibraryAt libraryRoot: URL,
         fileManager: FileManager = .default
     ) -> Set<String> {
+        offloadedSources(
+            under: LampWritingWorkspace.root(libraryRootURL: libraryRoot, fileManager: fileManager),
+            fileManager: fileManager
+        )
+    }
+
+    @LampWritingWorkspaceFiles
+    static func offloadedSources(under root: URL, fileManager: FileManager) -> Set<String> {
         var paths: Set<String> = []
-        for workspace in (try? workspaces(in: libraryRoot, fileManager: fileManager)) ?? [] {
+        for workspace in (try? workspaces(under: root, fileManager: fileManager)) ?? [] {
             // And one asked back that cannot land — something in its way —
             // which a download would only fail on, stopping the rest of the
             // workspace's import with it.
@@ -461,7 +479,8 @@ public enum LampWorkspaceSources {
         guard parts.count >= 5, parts[0] == portableDirectoryName,
               parts[1] == WritingFolder.perFile.rawValue,
               parts[3] == "Context",
-              !parts[2].isEmpty, !parts[4].isEmpty
+              !parts[2].isEmpty, !parts[4].isEmpty,
+              !parts.contains(where: LampWritingWorkspaceLayout.startsWithMark)
         else { return false }
         return true
     }
@@ -482,6 +501,7 @@ public enum LampWorkspaceSources {
               parts[0] == portableDirectoryName,
               parts[1] == WritingFolder.perFile.rawValue,
               parts[3] == revisionsDirectoryName,
+              !parts.contains(where: LampWritingWorkspaceLayout.startsWithMark),
               LampPath.hasSuffix(".json", in: parts[4]),
               !parts[2].isEmpty, parts[4].utf8.count > ".json".utf8.count
         else { return false }
@@ -515,12 +535,19 @@ public enum LampWorkspaceSources {
         inLibraryAt libraryRoot: URL,
         fileManager: FileManager = .default
     ) -> Set<String> {
+        revisionMembersHeldWithoutAFile(
+            members: members, heldAsFiles: heldAsFiles,
+            under: LampWritingWorkspace.root(libraryRootURL: libraryRoot, fileManager: fileManager)
+        )
+    }
+
+    @LampWritingWorkspaceFiles
+    static func revisionMembersHeldWithoutAFile(
+        members: some Collection<String>, heldAsFiles: Set<String>, under root: URL
+    ) -> Set<String> {
         let missing = claimableRevisionMembers(among: members, heldAsFiles: heldAsFiles)
         guard !missing.isEmpty else { return [] }
 
-        let root = LampWritingWorkspace.root(
-            libraryRootURL: libraryRoot, fileManager: fileManager
-        )
         // Two missing members whose names fold alike are left to the pass.
         // A folded match could otherwise claim both on one retirement, and
         // the pass checks for case collisions only among the
@@ -587,13 +614,15 @@ public enum LampWorkspaceSources {
         in libraryRoot: URL,
         fileManager: FileManager = .default
     ) throws -> [URL] {
-        try workspaces(in: libraryRoot, fileManager: fileManager, requireComplete: false)
+        try workspaces(
+            under: LampWritingWorkspace.root(libraryRootURL: libraryRoot, fileManager: fileManager),
+            fileManager: fileManager
+        )
     }
 
     private static func workspaces(
-        in libraryRoot: URL, fileManager: FileManager, requireComplete: Bool
+        under root: URL, fileManager: FileManager, requireComplete: Bool = false
     ) throws -> [URL] {
-        let root = LampWritingWorkspace.root(libraryRootURL: libraryRoot, fileManager: fileManager)
         // Empty only where the folder is confirmed absent. `fileExists` and a
         // failed resource read both answer "nothing here" for a folder Lamp
         // has lost permission to search — and an inventory of nothing would
@@ -613,6 +642,7 @@ public enum LampWorkspaceSources {
             includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
             options: [.skipsHiddenFiles]
         ).filter { url in
+            guard !LampWritingWorkspaceLayout.startsWithMark(url.lastPathComponent) else { return false }
             // Only the server lock needs a complete inventory. Losing one
             // child must not erase every other source's attachment time.
             if !requireComplete { return isSafeDirectory(url) }
@@ -677,7 +707,7 @@ public enum LampWorkspaceSources {
         let prefix = context.standardizedFileURL.path + "/"
         for case let url as URL in enumerator {
             let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .isDirectoryKey])
-            if values.isSymbolicLink == true {
+            if values.isSymbolicLink == true || LampWritingWorkspaceLayout.startsWithMark(url.lastPathComponent) {
                 enumerator.skipDescendants()
                 continue
             }

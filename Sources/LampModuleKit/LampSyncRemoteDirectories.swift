@@ -11,7 +11,7 @@ public enum LampSyncRemoteDirectories {
         alreadyPrepared: Set<String> = [],
         createDirectory: (String) async throws -> Void
     ) async throws -> Set<String> {
-        let components = path.split(separator: "/", omittingEmptySubsequences: false)
+        let components = LampWritingWorkspaceLayout.pathComponents(path)
         guard !components.isEmpty,
               components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else {
             throw DirectoryError.invalidPath

@@ -41,12 +41,14 @@ struct LampSkillFileLayoutTests {
             ofPath: "Workspaces/Skills/word-study/Ro\u{0308}mer.md"
         ))
         #expect(Array(file.relativePath.utf8) == Array("R\u{00F6}mer.md".utf8))
-        // A name that begins with a combining mark is still split at its
-        // slash.
-        let marked = try #require(LampWritingWorkspaceLayout.skillFile(
-            ofPath: "Workspaces/Skills/word-study/\u{0301}accent.md"
-        ))
-        #expect(marked.name == "word-study")
+        for relative in ["\u{0301}accent.md", "references/\u{903}folder/a.md", "references/\u{20DD}a.md"] {
+            let path = "Workspaces/Skills/word-study/" + relative
+            #expect(LampWritingWorkspaceLayout.skillFile(ofPath: path) == nil)
+            #expect(LampSyncFolderLayout.kind(of: path) == nil)
+            #expect(throws: LampSyncFolderLayout.PathError.self) {
+                try LampWritingWorkspaceLayout.skillPath(name: "word-study", relativePath: relative)
+            }
+        }
         #expect(LampWritingWorkspaceLayout.skillFile(ofPath: "Workspaces/Skills/word-study/a\\b.md") == nil)
         #expect(LampWritingWorkspaceLayout.skillFile(ofPath: "Workspaces/Skills/word-study/a\\\u{0301}b.md") == nil)
         #expect(throws: (any Error).self) {

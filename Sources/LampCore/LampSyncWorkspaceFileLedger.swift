@@ -21,10 +21,11 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
     private static let localFilename = "sync-files.json"
 
     var formatVersion = 1
-    /// Files present after the last sync, with their modification times. Nil
-    /// until a first sync, which records what's there and nothing more: a device
-    /// first syncing after an upgrade must not treat its files as new.
+    /// Files known to be present after the last sync, with their modification times.
     public var synced: [String: Int64]?
+    /// A pass can land documents even when it cannot list the workspace.
+    /// Those documents have a baseline, but the first inventory is still due.
+    private var partialBaseline = false
     public var deletedAt: [String: Int64] = [:]
     /// When context files appeared here. Context files are links to shared
     /// objects whose modification times are those of whichever copy came
@@ -134,6 +135,7 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         formatVersion = try container.decodeIfPresent(Int.self, forKey: .formatVersion) ?? 1
         synced = try container.decodeIfPresent([String: Int64].self, forKey: .synced)
+        partialBaseline = try container.decodeIfPresent(Bool.self, forKey: .partialBaseline) ?? false
         deletedAt = try container.decodeIfPresent(
             [String: Int64].self, forKey: .deletedAt
         ) ?? [:]
@@ -395,20 +397,8 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
         let present = Dictionary(present.map { (Self.normalized($0.key), $0.value) }, uniquingKeysWith: max)
         let time = Self.milliseconds(now)
         reconcileActs(present: present)
-        guard let recorded = self.synced else {
-            // The first pass records what is there and nothing more: a device
-            // first syncing after an upgrade must not treat its files as new.
-            // Except for the sweep's grace, which is this device's own and costs
-            // nothing to give: everything here counts as arriving now, so a
-            // source attached to a workspace that had never synced is not
-            // offloaded at the next opportunity. The portable `presentSince`
-            // is left alone, as before.
-            self.synced = present
-            for key in present.keys where Self.isContextKey(key) && arrivedAt[key] == nil {
-                arrivedAt[key] = time
-            }
-            return []
-        }
+        let firstInventory = self.synced == nil || partialBaseline
+        let recorded = self.synced ?? [:]
         let synced = Dictionary(recorded.map { (Self.normalized($0.key), $0.value) }, uniquingKeysWith: max)
         var deleted: [String] = []
         for (key, modified) in synced where present[key] == nil {
@@ -432,9 +422,16 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
             deleted.append(key)
         }
         for key in present.keys where synced[key] == nil && Self.isContextKey(key) {
-            presentSince[key] = max(presentSince[key] ?? .min, time)
-            arrivedAt[key] = time
+            // The first inventory grants local offload grace. Its sources
+            // may predate a deletion elsewhere, so leave portable times alone.
+            if firstInventory {
+                if arrivedAt[key] == nil { arrivedAt[key] = time }
+            } else {
+                presentSince[key] = max(presentSince[key] ?? .min, time)
+                arrivedAt[key] = time
+            }
         }
+        partialBaseline = false
         self.synced = present
         return deleted
     }
@@ -464,7 +461,10 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
     /// pass brought is one whose removal later is.
     public mutating func noteSynced(_ key: String, modified: Int64?) {
         // Even if the first listing failed, the pass knows the document it installed.
-        if synced == nil, modified != nil { synced = [:] }
+        if synced == nil, modified != nil {
+            partialBaseline = true
+            synced = [:]
+        }
         synced?[key] = modified
     }
 
@@ -560,6 +560,7 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
             arrivedAt[key] = time
             if acts[key] != .leaving { acts[key] = nil }
         }
+        partialBaseline = false
         synced = present
     }
 

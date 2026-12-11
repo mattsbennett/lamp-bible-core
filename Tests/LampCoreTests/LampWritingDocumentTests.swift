@@ -40,16 +40,20 @@ struct LampWritingWorkspaceLayoutTests {
         #expect(LampSyncFolderLayout.kind(of: one) == .writingDocument)
     }
 
-    @Test func aLeadingMarkBelongsToTheDocumentName() throws {
-        let name = "\u{301}outline.md"
-        let path = "Workspaces/Writing/f/Documents/" + name
-        let document = try #require(LampWritingWorkspaceLayout.document(ofPath: path))
-        #expect(document.folder == "f")
-        #expect(document.name.utf8.elementsEqual(name.utf8))
-        let published = try LampWritingWorkspaceLayout.documentPath(folder: "f", name: name)
-        #expect(published.utf8.elementsEqual(path.utf8))
-        #expect(LampSyncFolderLayout.kind(of: path) == .writingDocument)
-        #expect(LampWritingWorkspaceLayout.document(ofPath: "Workspaces/Writing/f/\u{301}g/Documents/a.md") == nil)
+    @Test("A leading mark belongs to the name and disqualifies it")
+    func aLeadingMarkBelongsToTheDocumentName() {
+        for mark in ["\u{301}", "\u{903}", "\u{20DD}"] {
+            let name = mark + "outline.md"
+            let path = "Workspaces/Writing/f/Documents/" + name
+            #expect(!LampWritingWorkspaceLayout.isDocumentName(name))
+            #expect(LampWritingWorkspaceLayout.document(ofPath: path) == nil)
+            #expect(LampSyncFolderLayout.kind(of: path) == nil)
+            #expect(throws: LampSyncFolderLayout.PathError.self) {
+                try LampWritingWorkspaceLayout.documentPath(folder: "f", name: name)
+            }
+            #expect(LampWritingWorkspaceLayout.document(ofPath: "Workspaces/Writing/\(mark)f/Documents/a.md") == nil)
+            #expect(LampWritingWorkspaceLayout.document(ofPath: "Workspaces/Writing/f/\(mark)g/Documents/a.md") == nil)
+        }
     }
 
     @Test func onlyTheDocumentsOfAWritingWorkspaceAreDocuments() throws {

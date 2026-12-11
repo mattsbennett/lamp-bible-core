@@ -31,6 +31,20 @@ public enum LampWritingWorkspaceLayout {
         "agents.md", "claude.md", "gemini.md", "opencode.json", "opencode.jsonc",
     ]
 
+    /// A mark at the start of a name can join the preceding slash into
+    /// one Character. Such a name cannot travel through every sync client.
+    public static func startsWithMark(_ part: String) -> Bool {
+        guard let first = part.unicodeScalars.first else { return false }
+        switch first.properties.generalCategory {
+        case .nonspacingMark, .spacingMark, .enclosingMark: return true
+        default: return false
+        }
+    }
+
+    public static func hasPartStartingWithMark(_ path: String) -> Bool {
+        pathComponents(path).contains(where: startsWithMark)
+    }
+
     /// Whether a file of this name is one an agent takes its instructions
     /// or configuration from, compared as the disk compares names: case
     /// folded (so `ſ` is `s`) and decomposed, not merely lowercased.
@@ -82,7 +96,7 @@ public enum LampWritingWorkspaceLayout {
         let name = name.precomposedStringWithCanonicalMapping
         // By scalar: a period with a combining mark after it is one
         // Character that does not begin with ".", but the file is hidden.
-        guard !name.isEmpty, name.unicodeScalars.first != ".", name.utf8.count <= 255,
+        guard !name.isEmpty, !startsWithMark(name), name.unicodeScalars.first != ".", name.utf8.count <= 255,
               !name.unicodeScalars.contains(where: { $0 == "/" || $0 == "\\" || $0 == ":"
                   || CharacterSet.controlCharacters.contains($0) })
         else { return false }
@@ -105,7 +119,7 @@ public enum LampWritingWorkspaceLayout {
     }
 
     // A leading combining mark in any component must leave the slash intact.
-    private static func pathComponents(_ path: String) -> [String] {
+    static func pathComponents(_ path: String) -> [String] {
         path.unicodeScalars.split(separator: "/", omittingEmptySubsequences: false)
             .map { String(String.UnicodeScalarView($0)) }
     }
@@ -121,7 +135,7 @@ public enum LampWritingWorkspaceLayout {
         else { return nil }
         let folder = components[writing.count]
         let name = components[writing.count + 2].precomposedStringWithCanonicalMapping
-        guard !folder.isEmpty, folder.unicodeScalars.first != ".",
+        guard !folder.isEmpty, !startsWithMark(folder), folder.unicodeScalars.first != ".",
               !folder.unicodeScalars.contains("\\"), !folder.unicodeScalars.contains("\0"),
               isDocumentName(name) else { return nil }
         return (folder, name)
@@ -180,9 +194,7 @@ public enum LampWritingWorkspaceLayout {
     /// anything the skill holds. Deleting a skill deletes each of them
     /// (`Documentation/decisions` on removing a skill everywhere).
     ///
-    /// Split on the slash scalar, not on `Character`s: a file whose name
-    /// begins with a combining mark joins the slash before it into one
-    /// character, and the skill's whole removal would then fail on it.
+    /// Split on the slash scalar so a leading mark is seen and refused.
     public static func skillFile(ofPath path: String) -> (name: String, relativePath: String)? {
         let components = pathComponents(path)
         let skills = pathComponents(skillsDirectory)
@@ -193,7 +205,8 @@ public enum LampWritingWorkspaceLayout {
         let rest = Array(components[(skills.count + 1)...])
         guard isSkillName(name), !rest.isEmpty,
               !rest.contains(where: {
-                  $0.isEmpty || $0 == "." || $0 == ".." || $0.unicodeScalars.contains { $0 == "\u{0}" || $0 == "\\" }
+                  $0.isEmpty || startsWithMark($0) || $0 == "." || $0 == ".."
+                      || $0.unicodeScalars.contains { $0 == "\u{0}" || $0 == "\\" }
               })
         else { return nil }
         return (name, rest.joined(separator: "/").precomposedStringWithCanonicalMapping)
@@ -226,10 +239,10 @@ public enum LampWritingWorkspaceLayout {
         else { return nil }
         let folder = components[writing.count]
         let rest = Array(components[(writing.count + 2)...])
-        guard !folder.isEmpty, folder.unicodeScalars.first != ".",
+        guard !folder.isEmpty, !startsWithMark(folder), folder.unicodeScalars.first != ".",
               !folder.unicodeScalars.contains("\\"), !folder.unicodeScalars.contains("\u{0}"),
               !rest.isEmpty,
-              !rest.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." })
+              !rest.contains(where: { $0.isEmpty || startsWithMark($0) || $0 == "." || $0 == ".." })
         else { return nil }
         return (folder, rest.joined(separator: "/").precomposedStringWithCanonicalMapping)
     }

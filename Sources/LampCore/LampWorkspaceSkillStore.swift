@@ -882,7 +882,8 @@ public enum LampWorkspaceSkillStore {
         return !parts.contains {
             // Scalar by scalar: `.` or `\\` followed by a combining mark is one
             // `Character`, which a character test would miss.
-            $0.isEmpty || $0.unicodeScalars.first == "." || $0.utf16.count > 255
+            $0.isEmpty || LampWritingWorkspaceLayout.startsWithMark($0)
+                || $0.unicodeScalars.first == "." || $0.utf16.count > 255
                 || $0.unicodeScalars.contains { $0 == "\\" || $0 == ":" || $0 == "\u{0}" }
         }
     }
@@ -1400,7 +1401,10 @@ public enum LampWorkspaceSkillStore {
         var files: [String] = []
         for case let url as URL in enumerator {
             let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-            if values.isSymbolicLink == true { enumerator.skipDescendants(); continue }
+            if values.isSymbolicLink == true || LampWritingWorkspaceLayout.startsWithMark(url.lastPathComponent) {
+                enumerator.skipDescendants()
+                continue
+            }
             guard values.isRegularFile == true else { continue }
             let path = url.standardizedFileURL.path
             guard let relative = LampPath.removingPrefix(prefix, from: path) else { continue }

@@ -1,7 +1,7 @@
 # The tests core runs on Linux, by name, as check.sh --record last wrote
 # them. check.sh fails where one is no longer listed, or where fewer
 # than the floor ran.
-# floor 3617
+# floor 3618
 LampCoreTests.AgentRemoteModelConformanceTests/admit()
 LampCoreTests.AgentRemoteModelConformanceTests/approvalAnswer()
 LampCoreTests.AgentRemoteModelConformanceTests/channelOpens()
@@ -1889,6 +1889,7 @@ LampCoreTests.LampWorkspaceDocumentTrashTests/theFileIsComparedAsTheEditorReadsI
 LampCoreTests.LampWorkspaceDocumentTrashTests/whatIsNotTheWritersOwnDocumentIsRefused()
 LampCoreTests.LampWorkspaceFileLedgerTests/aDocumentTrashedBeforeItIsNotedSyncedStaysTheWritersDeletion()
 LampCoreTests.LampWorkspaceFileLedgerTests/aFailedFirstListingStillRecordsTheLandedDocument()
+LampCoreTests.LampWorkspaceFileLedgerTests/aLeadingMarkSurvivesLedgerKeyExtraction()
 LampCoreTests.LampWorkspaceFileLedgerTests/aLeadingMarkSurvivesTheLedgerAndSourceInventory()
 LampCoreTests.LampWorkspaceFileLedgerTests/aLegacyDocumentKeyBeginningWithAMarkKeepsItsStoredBytes()
 LampCoreTests.LampWorkspaceFileLedgerTests/aMissingLedgerIsEmptyAndAnUnreadableLedgerIsUnknown()

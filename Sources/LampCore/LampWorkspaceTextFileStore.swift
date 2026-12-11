@@ -114,6 +114,7 @@ public enum LampWorkspaceTextFileStore {
             let values = try url.resourceValues(forKeys: keys)
             guard values.isRegularFile == true,
                   values.isSymbolicLink != true,
+                  !LampWritingWorkspaceLayout.startsWithMark(url.lastPathComponent),
                   supportedExtensions.contains(url.pathExtension.lowercased()),
                   !excluded.contains(url.lastPathComponent.lowercased()),
                   let contents = try? String(contentsOf: url, encoding: .utf8) else {
@@ -135,6 +136,7 @@ public enum LampWorkspaceTextFileStore {
             .standardizedFileURL
             .resolvingSymlinksInPath()
         guard parent == workspace,
+              !LampWritingWorkspaceLayout.startsWithMark(fileURL.lastPathComponent),
               supportedExtensions.contains(fileURL.pathExtension.lowercased()) else {
             throw CocoaError(.fileWriteNoPermission, userInfo: [
                 NSLocalizedDescriptionKey: "Workspace documents must be Markdown or text files stored at the top level of the writing workspace.",

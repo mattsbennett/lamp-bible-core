@@ -57,10 +57,43 @@ struct LampWorkspaceFileLedgerTests {
         #expect(LampWorkspaceFileLedger.contextPath(forKey: document) == nil)
     }
 
-    @Test func aLeadingMarkSurvivesTheLedgerAndSourceInventory() async throws {
+    @Test("A legacy key keeps its leading mark but the inventory skips the file")
+    func aLeadingMarkSurvivesTheLedgerAndSourceInventory() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
-        let name = "\u{301}outline.pdf"
+        let paths = ["\u{301}outline.pdf", "notes/\u{903}history.pdf", "\u{20DD}notes/a.pdf"]
+        var ledger = LampWorkspaceFileLedger()
+        for path in paths {
+            let key = LampWorkspaceFileLedger.contextKey(path)
+            ledger.noteOffloaded(key)
+            ledger.presentSince[key] = 42
+            let member = "Workspaces/Writing/talk-123/" + key
+            #expect(LampWritingWorkspaceLayout.contextFile(ofPath: member) == nil)
+            #expect(LampSyncFolderLayout.kind(of: member) == nil)
+            #expect(throws: LampSyncFolderLayout.PathError.self) {
+                try LampWritingWorkspaceLayout.contextPath(folder: "talk-123", relativePath: path)
+            }
+        }
+        try await ledger.save(in: fixture.workspace)
+        let stored = LampWorkspaceFileLedger.load(in: fixture.workspace)
+        #expect(Set(stored.contextActs().keys) == Set(paths))
+        #expect(await LampWorkspaceSources.offloadedSourceNames(in: fixture.workspace).isEmpty)
+        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library) == [])
+        #expect(await LampWorkspaceSources.offloadedSources(inLibraryAt: fixture.library).isEmpty)
+        #expect(await LampWorkspaceSources.sourceAttachmentTimes(inLibraryAt: fixture.library).isEmpty)
+        for path in paths {
+            try write("ignored", to: fixture.workspace.appendingPathComponent("context/" + path))
+        }
+        try write("ignored", to: fixture.workspace.appendingPathComponent("\u{301}outline.md"))
+        try write("kept", to: fixture.workspace.appendingPathComponent("context/notes/kept.pdf"))
+        let files = try LampWorkspaceSources.workspaceFiles(in: fixture.workspace, fileManager: .default)
+        #expect(Array(files.keys) == ["Context/notes/kept.pdf"])
+    }
+
+    @Test func anInteriorMarkSurvivesTheLedgerAndSourceInventory() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let name = "out-\u{301}line.pdf"
         let key = "Context/" + name
         let member = "Workspaces/Writing/talk-123/" + key
         #expect(LampWorkspaceFileLedger.isContextKey(key))
@@ -609,6 +642,8 @@ struct LampWorkspaceFileLedgerTests {
         let file = workspace.appendingPathComponent("outline.md")
         try write("Outline", to: file)
         try write("Other", to: workspace.appendingPathComponent("other.md"))
+        let source = LampWorkspaceFileLedger.contextKey("history.pdf")
+        try write("History", to: workspace.appendingPathComponent("context/history.pdf"))
         // The pass can write the ledger but cannot list the workspace.
         do {
             try FileManager.default.setAttributes([.posixPermissions: 0o300], ofItemAtPath: workspace.path)
@@ -625,8 +660,16 @@ struct LampWorkspaceFileLedgerTests {
         #expect(ledger.synced == [key: LampWorkspaceFileLedger.milliseconds(landed)])
         try FileManager.default.removeItem(at: file)
         let files = try LampWorkspaceSources.workspaceFiles(in: workspace, fileManager: .default)
-        let deleted = ledger.noteChanges(present: files.mapValues(\.modified))
+        let deleted = ledger.noteChanges(present: files.mapValues(\.modified), now: landed)
         #expect(deleted == [key])
+        #expect(ledger.synced?[source] != nil)
+        #expect(ledger.arrivedAt[source] == LampWorkspaceFileLedger.milliseconds(landed))
+        #expect(ledger.presentSince[source] == nil)
+        let added = LampWorkspaceFileLedger.contextKey("added.pdf")
+        var next = files.mapValues(\.modified)
+        next[added] = 1
+        ledger.noteChanges(present: next, now: landed)
+        #expect(ledger.presentSince[added] == LampWorkspaceFileLedger.milliseconds(landed))
     }
 
     /// Trashed by the writer after a pass put it there and before the pass

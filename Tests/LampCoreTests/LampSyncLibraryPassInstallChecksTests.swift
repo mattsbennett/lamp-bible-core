@@ -92,6 +92,54 @@ struct LampSyncLibraryPassInstallChecksTests {
         #expect(try await client.store.revision(path: path) == published)
     }
 
+    @Test func aPassReadsWorkspaceRecordsWhereTheParticipantKeepsThem() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let participant = RecordingParticipant(documentsRoot: client.root.appendingPathComponent("Documents"))
+        let workspace = participant.documentsRoot.appendingPathComponent("W1", isDirectory: true)
+        let away = "Workspaces/Writing/W1/Context/away.pdf"
+        let retired = "Workspaces/Writing/W1/Revisions/1-A.json"
+        let replaced = "Workspaces/Writing/W1/Context/replaced.pdf"
+        let file = client.root.appendingPathComponent("body")
+        try Data("original".utf8).write(to: file)
+        participant.candidates = [away, retired].map {
+            LampSyncLocalFiles.Candidate(path: $0, kind: .workspaceFile, url: file)
+        }
+        // Keep the tombstone inside the retention window without reading the clock.
+        let deletion: Int64 = 4_000_000_000_000
+        try LampSyncRemovedModules.update(inLibraryAt: client.library.rootURL) { $0.record(replaced, at: deletion) }
+        _ = try await client.pass(participant: participant)
+        let manifest = try #require(client.lastOutcome?.written?.bundle.manifest)
+        try #require(manifest.entry(at: away)?.isMember == true)
+        try #require(manifest.entry(at: retired)?.isMember == true)
+        try #require(manifest.entry(at: replaced)?.deletedAt == deletion)
+
+        // Retire the uploaded revision, offload one source and attach a
+        // replacement after the other source's deletion.
+        _ = try LampDevotionalAgentRevisionStore.record(
+            kind: .userEdit, before: "A", after: "A B", in: workspace,
+            createdAt: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+        try Data("\(UUID().uuidString) 1-A.json;\n".utf8)
+            .write(to: workspace.appendingPathComponent(".lamp/retired-revisions.json"))
+        var ledger = LampWorkspaceFileLedger()
+        ledger.noteOffloaded("Context/away.pdf")
+        ledger.presentSince["Context/replaced.pdf"] = deletion + 1
+        try await ledger.save(in: workspace)
+        let replacement = workspace.appendingPathComponent("context/replaced.pdf")
+        try FileManager.default.createDirectory(
+            at: replacement.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        try Data("replacement".utf8).write(to: replacement)
+        participant.candidates = [LampSyncLocalFiles.Candidate(path: replaced, kind: .workspaceFile, url: replacement)]
+        client.store.forgetAsked()
+        let taken = try await client.pass(participant: participant)
+        #expect(client.lastOutcome?.failures.isEmpty == true)
+        #expect(!client.store.asked.contains(away))
+        #expect(!taken.contains(retired))
+        #expect(client.store.body(at: replaced) == Data("replacement".utf8))
+    }
+
     @Test func aDocumentsOnlyPassSkipsRevisionInventory() async throws {
         let client = try Client()
         defer { client.remove() }

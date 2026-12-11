@@ -411,6 +411,8 @@ public enum LampSyncFolderLayout {
             // Anything else under the deck folder belongs to the deck format.
             return components.count == 4 && components[2] == "Assets" ? .deckAsset : nil
         }
+        // A refused name must not fall through as a generic workspace file.
+        guard !LampWritingWorkspaceLayout.hasPartStartingWithMark(path) else { return nil }
         return LampWritingWorkspaceLayout.document(ofPath: path) == nil ? .workspaceFile : .writingDocument
     }
 

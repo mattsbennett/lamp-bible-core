@@ -41,6 +41,7 @@ struct LampRevisionMembersHeldTests {
         "Translations/bsb.lamp",
         "Workspaces/Writing/W1-abc/Revisions/notjson.txt",
         "Workspaces/Writing/W1-abc/Revisions/.json",
+        "Workspaces/Writing/W1-abc/Revisions/\u{301}history.json",
         "Workspaces/Writing//Revisions/1700000001000-A.json",
         "Revisions/1700000001000-A.json",
     ])
@@ -64,12 +65,11 @@ struct LampRevisionMembersHeldTests {
 
     /// There is no name parsing left to test: a claim matches the name
     /// compaction wrote down, folded. The parser that used to derive an id
-    /// from a name missed the second form and fetched it for ever. A leading
-    /// combining mark must also survive the split from the folder.
+    /// from a name missed the second form and fetched it for ever.
     @Test(arguments: [
         "1700000001000-7A1C9E42-3B55-4D21-9A7E-0C2F5B8D6E11.json",
         "7A1C9E42-3B55-4D21-9A7E-0C2F5B8D6E11.json",
-        "\u{301}history.json",
+        "hi\u{301}story.json",
     ])
     func claimsEitherNameTheStoreWrites(name: String) async throws {
         let root = library()
@@ -133,7 +133,8 @@ struct LampRevisionMembersHeldTests {
     /// folder for the same reason.
     @Test(arguments: [
         ("Workspaces/Writing/W1/Context/book.pdf", true),
-        ("Workspaces/Writing/W1/Context/\u{301}history.pdf", true),
+        ("Workspaces/Writing/W1/Context/\u{301}history.pdf", false),
+        ("Workspaces/Writing/W1/Context/hi\u{301}story.pdf", true),
         ("Workspaces/Writing/W1/Context/sources/deep/book.pdf", true),
         ("Workspaces/Skills/my-skill/Context/index.json", false),
         ("Workspaces/Devotionals/W1/Context/book.pdf", false),
@@ -148,7 +149,7 @@ struct LampRevisionMembersHeldTests {
 
     @Test func namesTheWorkspaceAmemberBelongsTo() {
         let path = "Workspaces/Writing/\u{301}W1/Revisions/1-A.json"
-        #expect(LampWorkspaceSources.workspaceIdentifier(ofRevisionAt: path) == "\u{301}W1")
+        #expect(LampWorkspaceSources.workspaceIdentifier(ofRevisionAt: path) == nil)
         #expect(
             LampWorkspaceSources.workspaceIdentifier(
                 ofRevisionAt: "Workspaces/Writing/W1-abc/Revisions/1-A.json"

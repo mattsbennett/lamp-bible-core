@@ -733,22 +733,25 @@ public struct LampSyncLibraryPass {
         // one. Absence is not a fact about intent, and this is the fourth
         // place tonight that has had to be said
         // (`lamp-bible-core/Documentation/decisions/0016`, `0017`, `0018`).
-        let offloaded = syncsWorkspaceFiles
-            ? await LampWorkspaceSources.offloadedSources(inLibraryAt: library.rootURL, fileManager: fileManager)
-            : []
-        if !offloaded.isEmpty {
-            let members = Set(manifest.members.lazy.map(\.path))
-            result.gathered.withheld.formUnion(offloaded.intersection(members))
-        }
-
-        if syncsWorkspaceFiles {
+        // Intake writes the participant's ledgers here, even when the
+        // participant keeps its workspaces outside the library.
+        let sourceTimes: [String: Int64]
+        if syncsWorkspaceFiles, let root = documentStore?.rootURL {
+            let offloaded = await LampWorkspaceSources.offloadedSources(under: root, fileManager: fileManager)
+            if !offloaded.isEmpty {
+                let members = Set(manifest.members.lazy.map(\.path))
+                result.gathered.withheld.formUnion(offloaded.intersection(members))
+            }
             result.gathered.heldWithoutAFile.formUnion(
                 await LampWorkspaceSources.revisionMembersHeldWithoutAFile(
                     members: manifest.members.map(\.path),
                     heldAsFiles: Set(described.files.map(\.path)),
-                    inLibraryAt: library.rootURL, fileManager: fileManager
+                    under: root
                 )
             )
+            sourceTimes = await LampWorkspaceSources.sourceAttachmentTimes(under: root, fileManager: fileManager)
+        } else {
+            sourceTimes = [:]
         }
         // Said to the pass rather than only to the person: a path left out of
         // the locals reads as one this device does not hold, so the plan used to
@@ -962,9 +965,6 @@ public struct LampSyncLibraryPass {
         // Sources carry when they were attached here, so a replacement put
         // at a path another Mac deleted supersedes that deletion rather than
         // being taken for the copy it deleted.
-        let sourceTimes = syncsWorkspaceFiles
-            ? await LampWorkspaceSources.sourceAttachmentTimes(inLibraryAt: library.rootURL, fileManager: fileManager)
-            : [:]
         result.gathered.savedAt = LampSyncSavedAt.paths(
             notesLastSaved: LampSyncSavedAt.lastSaved(.note, in: personal),
             writingsLastSaved: writings.compactMap(\.lastModified).max(),
