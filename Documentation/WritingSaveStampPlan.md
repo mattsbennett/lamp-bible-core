@@ -1,7 +1,7 @@
 # A writing's save stamp: one rule for saves and deletions, in core
 
-Status: items 1 (record 0162), 2, 3 (record 0163) and 4 (record 0164) done.
-Item 5, one "(your edits)" copy per save line, is next.
+Status: items 1 (record 0162), 2, 3 (record 0163), 4 (record 0164) and 5
+done. Item 6 (Mac, optional) is what's left.
 
 ## Why
 
@@ -322,6 +322,23 @@ Left, from review:
   way.
 - Test: two keeps in one line leave one copy. It fails with the remembered id
   removed.
+
+Landed (iOS `fa9e12e`): `WritingSaveLine` remembers the copy it kept, and a
+later keep writes over it with `.copy(savedAt:)`; edited elsewhere or
+deleted, it's left and a new copy is made, as on the Mac. Taking in the
+newer version forgets it.
+
+Left, from review:
+
+- **Two copies after a race.** A save queued as the view goes, while a keep
+  is reading the editor, is skipped only when the copy holds its very text.
+  Otherwise it becomes a copy of its own: an editor's reply can come after
+  typing it doesn't hold, so which is newer can't be told. Nothing is lost.
+- **A picture in a refused copy's folder.** The copy is checked before any
+  picture goes in, and a refused write takes back what it added, but a pass
+  in the moment between can publish one: a duplicate of the person's own.
+- **The tests share the app's database and media**, as the rest of
+  `WritingConditionalSaveTests` does, with publishing turned off.
 
 ### 6. Optional, Mac
 
