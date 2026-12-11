@@ -390,13 +390,28 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
         LampAgentChatTranscriptStore.directory(in: workspace).appendingPathComponent(localFilename)
     }
 
-    /// Compares the files present now with those at the last sync, and
-    /// returns the keys found deleted since.
+    /// Keep the full metadata baseline, but verify a source before clearing its act.
+    @discardableResult
+    public mutating func noteChanges(in workspace: URL, fileManager: FileManager = .default) throws -> [String] {
+        let files = try LampWorkspaceSources.workspaceFiles(in: workspace, fileManager: fileManager)
+        return noteChanges(present: files.mapValues(\.modified), now: Date()) { path in
+            LampWorkspaceSources.answersAct(path, in: workspace, fileManager: fileManager)
+        }
+    }
+
+    /// Compares an already verified inventory with the last sync and returns
+    /// the keys found deleted since. Use `noteChanges(in:fileManager:)` for a disk gather.
     @discardableResult
     public mutating func noteChanges(present: [String: Int64], now: Date = Date()) -> [String] {
+        noteChanges(present: present, now: now, answersAct: { _ in true })
+    }
+
+    private mutating func noteChanges(
+        present: [String: Int64], now: Date, answersAct: (String) -> Bool
+    ) -> [String] {
         let present = Dictionary(present.map { (Self.normalized($0.key), $0.value) }, uniquingKeysWith: max)
         let time = Self.milliseconds(now)
-        reconcileActs(present: present)
+        reconcileActs(present: present, answersAct: answersAct)
         let firstInventory = self.synced == nil || partialBaseline
         let recorded = self.synced ?? [:]
         let synced = Dictionary(recorded.map { (Self.normalized($0.key), $0.value) }, uniquingKeysWith: max)
@@ -436,11 +451,12 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
         return deleted
     }
 
-    private mutating func reconcileActs(present: [String: Int64]) {
-        // A file here answers whatever was done to its path — an offload whose
+    private mutating func reconcileActs(present: [String: Int64], answersAct: (String) -> Bool) {
+        // A readable file answers whatever was done to its path — an offload whose
         // unlink never happened, a download that has landed — except a
         // request to offload it, which is about a file that is here.
-        for key in present.keys where Self.isContextKey(key) && acts[key] != .leaving {
+        for (key, act) in acts where act != .leaving && present[key] != nil {
+            guard let path = Self.contextPath(forKey: key), answersAct(path) else { continue }
             acts[key] = nil
         }
         // And a request to offload a file that has since gone goes with it:
@@ -598,8 +614,8 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
         // A workspace a pass has just made has no baseline yet, and with
         // none a document removed before the next export would never be
         // seen to go: the first comparison only records what is there.
-        if ledger.synced == nil, let files = try? LampWorkspaceSources.workspaceFiles(in: workspace, fileManager: fileManager) {
-            ledger.noteChanges(present: files.mapValues(\.modified))
+        if ledger.synced == nil {
+            _ = try? ledger.noteChanges(in: workspace, fileManager: fileManager)
         }
         ledger.noteSynced(
             LampWorkspaceFileLedger.documentKey(name),

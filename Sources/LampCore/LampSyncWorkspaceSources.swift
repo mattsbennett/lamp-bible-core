@@ -321,24 +321,36 @@ public enum LampWorkspaceSources {
             .compactMap { LampWorkspaceFileLedger.contextPath(forKey: $0) })
     }
 
+    public struct ServerSourceInventory: Sendable, Equatable {
+        public let members: [String]
+        public let isComplete: Bool
+
+        public var isConfirmedEmpty: Bool { isComplete && members.isEmpty }
+    }
+
+    /// A listing can see a regular file's metadata even when Lamp cannot read it.
+    static func answersAct(_ path: String, in workspace: URL, fileManager: FileManager) -> Bool {
+        guard isHere(path, inContextOf: workspace, fileManager: fileManager) else { return false }
+        let file = workspace.appendingPathComponent("context").appendingPathComponent(path)
+        return fileManager.isReadableFile(atPath: file.path)
+    }
+
     /// Every source this device has only on the server — let go, or asked back
     /// and not yet arrived — as published member paths.
     ///
     /// While there are any, sync may not be pointed at another server.
     /// These sources exist only on the server they were offloaded to, so
     /// a different one could neither give them back nor be told to remove them.
-    /// Nil means the inventory is incomplete and the existing lock must stay.
+    /// Known members establish a lock even when the inventory is incomplete.
+    /// Only a complete inventory can establish that none remain.
     @LampWritingWorkspaceFiles
     public static func sourcesOnlyOnTheServer(
         inLibraryAt libraryRoot: URL,
         fileManager: FileManager = .default
-    ) -> [String]? {
-        // Nil, not empty, where the workspaces could not be listed: an
-        // inventory that could not be read must not lift a lock that guards
-        // the only copies.
+    ) -> ServerSourceInventory {
         let root = LampWritingWorkspace.root(libraryRootURL: libraryRoot, fileManager: fileManager)
-        guard let all = try? workspaces(under: root, fileManager: fileManager, requireComplete: true) else {
-            return nil
+        guard let all = try? workspaceChildren(under: root, fileManager: fileManager, options: []) else {
+            return ServerSourceInventory(members: [], isComplete: false)
         }
         return sourcesOnlyOnTheServer(in: all, fileManager: fileManager, load: LampWorkspaceFileLedger.loadIfReadable)
     }
@@ -346,11 +358,20 @@ public enum LampWorkspaceSources {
     @LampWritingWorkspaceFiles
     static func sourcesOnlyOnTheServer(
         in workspaces: [URL], fileManager: FileManager, load: (URL) -> LampWorkspaceFileLedger?
-    ) -> [String]? {
+    ) -> ServerSourceInventory {
         var members: [String] = []
+        var isComplete = true
         for workspace in workspaces {
+            guard let values = try? workspace.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else {
+                isComplete = false
+                continue
+            }
+            guard values.isDirectory == true, values.isSymbolicLink != true else { continue }
             // Use the ledger we checked. A second read could fail and look empty.
-            guard let ledger = load(workspace) else { return nil }
+            guard let ledger = load(workspace) else {
+                isComplete = false
+                continue
+            }
             // The pane can omit names it cannot display. The lock must
             // account for every outstanding act, even a malformed key.
             for (key, act) in ledger.acts where act == .offloaded || act == .wanted {
@@ -359,17 +380,21 @@ public enum LampWorkspaceSources {
                       LampPath.components(path, omittingEmptySubsequences: false).allSatisfy({
                           !$0.isEmpty && $0.unicodeScalars.first != "."
                       })
-                else { return nil }
-                let file = workspace.appendingPathComponent("context").appendingPathComponent(path)
-                if isHere(path, inContextOf: workspace, fileManager: fileManager),
-                   fileManager.isReadableFile(atPath: file.path) { continue }
+                else {
+                    isComplete = false
+                    continue
+                }
+                if answersAct(path, in: workspace, fileManager: fileManager) { continue }
                 guard let member = try? LampWritingWorkspaceLayout.contextPath(
                     folder: workspace.lastPathComponent, relativePath: path
-                ) else { return nil }
+                ) else {
+                    isComplete = false
+                    continue
+                }
                 members.append(member)
             }
         }
-        return members.sorted()
+        return ServerSourceInventory(members: members.sorted(), isComplete: isComplete)
     }
 
     /// Asks for every source this device has let go to the server. The way out
@@ -628,8 +653,14 @@ public enum LampWorkspaceSources {
         )
     }
 
-    private static func workspaces(
-        under root: URL, fileManager: FileManager, requireComplete: Bool = false
+    private static func workspaces(under root: URL, fileManager: FileManager) throws -> [URL] {
+        try workspaceChildren(under: root, fileManager: fileManager, options: [.skipsHiddenFiles]).filter {
+            !LampWritingWorkspaceLayout.startsWithMark($0.lastPathComponent) && isSafeDirectory($0)
+        }
+    }
+
+    private static func workspaceChildren(
+        under root: URL, fileManager: FileManager, options: FileManager.DirectoryEnumerationOptions
     ) throws -> [URL] {
         // Empty only where the folder is confirmed absent. `fileExists` and a
         // failed resource read both answer "nothing here" for a folder Lamp
@@ -648,16 +679,8 @@ public enum LampWorkspaceSources {
         return try fileManager.contentsOfDirectory(
             at: root,
             includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
-            options: requireComplete ? [] : [.skipsHiddenFiles]
-        ).filter { url in
-            // Only the server lock needs a complete inventory. Losing one
-            // child must not erase every other source's attachment time.
-            if !requireComplete {
-                return !LampWritingWorkspaceLayout.startsWithMark(url.lastPathComponent) && isSafeDirectory(url)
-            }
-            let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-            return values.isDirectory == true && values.isSymbolicLink != true
-        }
+            options: options
+        )
     }
 
     /// Core's rule, which the phone keeps to as well.

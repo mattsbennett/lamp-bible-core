@@ -78,13 +78,13 @@ struct LampWorkspaceFileLedgerTests {
         let stored = LampWorkspaceFileLedger.load(in: fixture.workspace)
         #expect(Set(stored.contextActs().keys) == Set(paths))
         #expect(await LampWorkspaceSources.offloadedSourceNames(in: fixture.workspace).isEmpty)
-        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library) == nil)
+        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library).isComplete == false)
         #expect(await LampWorkspaceSources.offloadedSources(inLibraryAt: fixture.library).isEmpty)
         #expect(await LampWorkspaceSources.sourceAttachmentTimes(inLibraryAt: fixture.library).isEmpty)
         for path in paths {
             try write("ignored", to: fixture.workspace.appendingPathComponent("context/" + path))
         }
-        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library) == [])
+        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library).isConfirmedEmpty)
         try write("ignored", to: fixture.workspace.appendingPathComponent("\u{301}outline.md"))
         try write("kept", to: fixture.workspace.appendingPathComponent("context/notes/kept.pdf"))
         let files = try LampWorkspaceSources.workspaceFiles(in: fixture.workspace, fileManager: .default)
@@ -101,7 +101,7 @@ struct LampWorkspaceFileLedgerTests {
         try await ledger.save(in: fixture.workspace)
 
         let inventory = await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library)
-        #expect(inventory == nil || inventory == ["Workspaces/Writing/talk-123/" + key])
+        #expect(!inventory.isComplete || inventory.members == ["Workspaces/Writing/talk-123/" + key])
     }
 
     @Test func aMarkedWorkspaceAloneHoldsTheLock() async throws {
@@ -115,7 +115,7 @@ struct LampWorkspaceFileLedgerTests {
 
         let inventory = await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library)
         let member = "Workspaces/Writing/\(workspace.lastPathComponent)/Context/history.pdf"
-        #expect(inventory == nil || inventory == [member])
+        #expect(!inventory.isComplete || inventory.members == [member])
     }
 
     @Test(arguments: ["Documents/history.pdf", "Context/", "Context/../history.pdf",
@@ -128,7 +128,21 @@ struct LampWorkspaceFileLedgerTests {
         var ledger = LampWorkspaceFileLedger()
         ledger.noteOffloaded(key)
         try await ledger.save(in: fixture.workspace)
-        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library) == nil)
+        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library).isComplete == false)
+    }
+
+    @Test(arguments: ["history.pdf", "Context/notes/\u{301}maps/book.pdf"])
+    func anIncompleteInventoryKeepsKnownOffloads(_ otherKey: String) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        var ledger = LampWorkspaceFileLedger()
+        ledger.noteOffloaded("Context/history.pdf")
+        ledger.noteWanted(otherKey)
+        try await ledger.save(in: fixture.workspace)
+
+        let inventory = await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library)
+        #expect(!inventory.isComplete)
+        #expect(inventory.members == ["Workspaces/Writing/talk-123/Context/history.pdf"])
     }
 
     @Test(.enabled(if: geteuid() != 0, "root is not refused by permission bits"))
@@ -142,8 +156,20 @@ struct LampWorkspaceFileLedgerTests {
         try write("here", to: file)
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path) }
-        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library)
-            == ["Workspaces/Writing/talk-123/Context/history.pdf"])
+        let member = "Workspaces/Writing/talk-123/Context/history.pdf"
+        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library).members == [member])
+
+        try ledger.noteChanges(in: fixture.workspace)
+        try await ledger.save(in: fixture.workspace)
+        var reloaded = try #require(LampWorkspaceFileLedger.loadIfReadable(in: fixture.workspace))
+        #expect(reloaded.synced?["Context/history.pdf"] != nil)
+        #expect(reloaded.acts["Context/history.pdf"] == .wanted)
+        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library).members == [member])
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        try reloaded.noteChanges(in: fixture.workspace)
+        #expect(reloaded.acts["Context/history.pdf"] == nil)
+        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library).isConfirmedEmpty)
     }
 
     @Test func anInteriorMarkSurvivesTheLedgerAndSourceInventory() async throws {
@@ -163,7 +189,7 @@ struct LampWorkspaceFileLedgerTests {
         #expect(ledger.contextActs() == [name: .offloaded])
         #expect(ledger.contextPaths(withAct: .offloaded) == [name])
         #expect(await LampWorkspaceSources.unaccountedSourceNames(in: fixture.workspace) == [name])
-        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library) == [member])
+        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library).members == [member])
         #expect(await LampWorkspaceSources.sourceAttachmentTimes(inLibraryAt: fixture.library) == [member: 42])
 
         try write("replacement", to: fixture.workspace.appendingPathComponent("context/" + name))
@@ -195,7 +221,8 @@ struct LampWorkspaceFileLedgerTests {
             return checked
         }
         #expect(LampWorkspaceFileLedger.loadIfReadable(in: fixture.workspace) == nil)
-        #expect(inventory == ["Workspaces/Writing/talk-123/Context/history.pdf"])
+        #expect(inventory.isComplete)
+        #expect(inventory.members == ["Workspaces/Writing/talk-123/Context/history.pdf"])
     }
 
     @Test(.enabled(if: geteuid() != 0, "root is not refused by permission bits"))
@@ -211,7 +238,7 @@ struct LampWorkspaceFileLedgerTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: context.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: context.path) }
         #expect(LampWorkspaceSources.destinationIsObstructed("history.pdf", inContextOf: fixture.workspace))
-        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library)
+        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library).members
             == ["Workspaces/Writing/talk-123/Context/history.pdf"])
         #expect(await LampWorkspaceSources.offloadedSources(inLibraryAt: fixture.library)
             == ["Workspaces/Writing/talk-123/Context/history.pdf"])
@@ -238,7 +265,7 @@ struct LampWorkspaceFileLedgerTests {
         )
 
         #expect(await LampWorkspaceSources.offloadedSources(inLibraryAt: fixture.library).contains(member))
-        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library) == [member])
+        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library).members == [member])
     }
 
     /// Only the manifest of the server the offloads went to may settle them.
@@ -299,20 +326,20 @@ struct LampWorkspaceFileLedgerTests {
         }
         try await ledger.save(in: fixture.workspace)
 
-        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library)?.count == 2)
+        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library).members.count == 2)
 
         let asked = await LampWorkspaceSources.askForEverySourceOnTheServer(inLibraryAt: fixture.library)
         #expect(asked == 2)
         #expect(await LampWorkspaceSources.awaitedSourceNames(in: fixture.workspace) == ["a.pdf", "b.pdf"])
         #expect(
-            await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library)?.count == 2,
+            await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library).members.count == 2,
             "asked for is not here"
         )
 
         try write("a", to: context.appendingPathComponent("a.pdf"))
         try write("b", to: context.appendingPathComponent("b.pdf"))
         #expect(
-            await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library)?.isEmpty == true,
+            await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library).isConfirmedEmpty,
             "arrived"
         )
     }
@@ -343,7 +370,7 @@ struct LampWorkspaceFileLedgerTests {
         #expect(!LampWorkspaceSources.isHere("notes/\u{301}history.pdf", inContextOf: fixture.workspace))
         #expect(LampWorkspaceSources.destinationIsObstructed("notes/\u{301}history.pdf", inContextOf: fixture.workspace))
         #expect(await LampWorkspaceSources.offloadedSourceNames(in: fixture.workspace) == ["notes/history.pdf"])
-        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library)?.count == 1)
+        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library).members.count == 1)
     }
 
     /// An inventory that could not be read says so, rather than reading as
@@ -354,14 +381,14 @@ struct LampWorkspaceFileLedgerTests {
         defer { fixture.remove() }
         let writing = fixture.workspace.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: fixture.workspace, withIntermediateDirectories: true)
-        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library) == [], "readable and empty")
+        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library).isConfirmedEmpty, "readable and empty")
 
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: writing.path)
         defer {
             try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: writing.path)
         }
         #expect(
-            await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library) == nil,
+            await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library).isComplete == false,
             "unreadable, which is not the same"
         )
     }
@@ -383,6 +410,7 @@ struct LampWorkspaceFileLedgerTests {
         defer { fixture.remove() }
         var ledger = LampWorkspaceFileLedger()
         ledger.presentSince["Context/replacement.pdf"] = 123
+        ledger.noteOffloaded("Context/history.pdf")
         try await ledger.save(in: fixture.workspace)
         let times = await LampWorkspaceSources.sourceAttachmentTimes(
             inLibraryAt: fixture.library, fileManager: MissingChild()
@@ -391,7 +419,8 @@ struct LampWorkspaceFileLedgerTests {
         let inventory = await LampWorkspaceSources.sourcesOnlyOnTheServer(
             inLibraryAt: fixture.library, fileManager: MissingChild()
         )
-        #expect(inventory == nil)
+        #expect(!inventory.isComplete)
+        #expect(inventory.members == ["Workspaces/Writing/talk-123/Context/history.pdf"])
     }
     #endif
 
@@ -411,7 +440,7 @@ struct LampWorkspaceFileLedgerTests {
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: lamp.path) }
 
         #expect(LampWorkspaceFileLedger.loadIfReadable(in: fixture.workspace) == nil)
-        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library) == nil)
+        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library).isComplete == false)
     }
 
     /// The folder holding every workspace, unsearchable, is an inventory
@@ -424,7 +453,7 @@ struct LampWorkspaceFileLedgerTests {
         let agentWorkspaces = fixture.workspace.deletingLastPathComponent().deletingLastPathComponent()
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: agentWorkspaces.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: agentWorkspaces.path) }
-        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library) == nil)
+        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library).isComplete == false)
     }
 
     /// Download All leaves out a source a folder stands at: it cannot land,
@@ -517,12 +546,12 @@ struct LampWorkspaceFileLedgerTests {
         var ledger = LampWorkspaceFileLedger.load(in: fixture.workspace)
         ledger.noteOffloaded(LampWorkspaceFileLedger.contextKey("history.pdf"))
         try await ledger.save(in: fixture.workspace)
-        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library)?.count == 1)
+        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library).members.count == 1)
 
         try Data("not a ledger".utf8).write(
             to: fixture.workspace.appendingPathComponent(".lamp/sync-files.json")
         )
-        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library) == nil)
+        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library).isComplete == false)
     }
 
     /// A folder linked to another folder inside the context directory is not
