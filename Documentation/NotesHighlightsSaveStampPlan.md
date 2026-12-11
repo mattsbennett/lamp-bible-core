@@ -1,0 +1,210 @@
+# Notes and highlight sets: the save stamp
+
+Status: planned 2026-12-11; awaiting the owner's go for core. Follows
+`WritingSaveStampPlan.md`, whose rule (records 0162 to 0164) this brings to
+verse notes and highlight sets.
+
+## Why
+
+The two faults the writing plan fixed are still live for notes and
+highlight sets, on both apps.
+
+1. **Saves are dated by the clock alone.**
+   - An edit of a note dated ahead (another device's clock is fast) is
+     stored older than the copy it replaced. A device still holding that
+     copy keeps it at the merge, and the edit is lost.
+   - A rename of a set dated ahead loses the same way.
+   - Two saves of a note in one second share a second, and different text
+     at one second is a conflict to `decide`.
+2. **Deletions are dated by the clock alone.** A note or set dated ahead,
+   with no exact presence in the ledger, is read as saved at the end of its
+   second. A deletion by the clock comes before that, so every other device
+   keeps the copy and it comes back.
+3. **A note's conflict choice still ships the first rejected rule.** It is
+   dated a second past the clock by `resolutionTimestamp`, with its presence
+   at the clock, so a deletion made on another device in that second loses.
+
+## What is true today (origin, 2026-12-11)
+
+### Notes: a row each, with its own second, merged by `decide`
+
+- **Core and the Mac.**
+  - `personal_notes` rows carry `last_modified`; the reader's note is
+    `personal-notes:<verse>`, one per verse, and that id is its ledger key.
+  - `saveVerseNote` (`LampLibrary.swift` ~4186) writes the caller's
+    `lastModified` (default `Date()`, `LampLibraryModels.swift:1540`) and
+    records presence at the clock.
+  - `deleteVerseNote` (~4265) deletes the row, then records the deletion at
+    the clock, never reading the row's second.
+  - `resolveNoteConflict` dates the choice by `resolutionDate`
+    (`resolutionTimestamp`, its only caller now) and saves through
+    `saveVerseNote`.
+  - The Mac's note editor saves through `setPersonalVerseNote`
+    (`LibraryModel.swift:1486`). It holds no second and keeps no copy.
+- **The phone.**
+  - `note_entries` rows carry `last_modified`, merged by
+    `LampSyncMerge.records` keyed by verse.
+  - The notes panel dates each changed note by the clock
+    (`ToolPanelView.swift` ~3720) and `saveChapterNotes` records presence at
+    the clock. Deletions are recorded at the clock.
+  - `resolveConflict` dates its three choices by `resolutionTimestamp` and
+    saves through `saveNoteEntry`, so presence is at the clock.
+
+So the stamp applies in full to a note's saves, deletions and conflict
+choices. The held-save check does not: nothing holds a note by second.
+
+### Highlight sets: a second three things move
+
+- Core's `saveHighlightSet` dates a create or rename by the clock;
+  `saveVerseHighlight` (~4669) sets the set's second to the clock on every
+  highlight, even when the stored second is later; `deleteHighlightSet`
+  records the deletion at the clock.
+- Core's import gives the name to the strictly newer second; a tie keeps
+  each device's own name, with no conflict.
+- The phone's `renameHighlightSets` dates a rename `max(now, last + 1)` and
+  records no presence; `updateHighlightSetModified` sets the clock after
+  every highlight added, removed or moved, and can move the second back.
+  The phone deletes a set by deleting its module and tombstoning the file.
+
+### Highlights and themes: no second
+
+`highlights` and `highlight_themes` rows have no modification time. They
+merge as a union filtered by the ledger, compared in milliseconds through
+`stampSet` and `stampCleared` already. Nothing here changes them.
+
+## The rule, as it extends
+
+- **A note** saved, deleted or chosen here is stamped as a writing is:
+  `saveHeld(.nothing)` and `recordDeletion(…storedSecondStatement:…)`.
+- **A set's own edit** (created, renamed, described) is a save and takes
+  the same stamp.
+- **A change to a set's contents** (a highlight added, removed or moved) is
+  dated `max(now, start of the stored second)`, recorded present at it. It
+  never moves the second back, so a later rename's floor is right, and never
+  past the clock, so thirty highlights in a second don't run the set thirty
+  seconds ahead. With no stored row it is a creation, and takes the save
+  stamp.
+- **A set's deletion** takes the deletion stamp.
+- **A copy kept with its own time** by a hand import is recorded present at
+  that time, or now if later (record 0164's rule).
+
+## Items, in order
+
+Items 1 to 3 stand whatever happens to the phone's data layer. Items 4 to 6
+are the part a later convergence of the phone onto `LampLibrary` would redo.
+
+### 1. Core: a note's saves and deletions take the stamp
+
+- `saveVerseNote(_:preserveLastModified: Bool = false)`, returning the note
+  as stored: by default through `saveHeld(db, .note, id, …, held: .nothing)`;
+  with `preserveLastModified`, the note's own second, presence at
+  `max(now, second × 1000)`.
+- `setPersonalVerseNote` returns what the save returned; `deleteVerseNote`
+  records the deletion with the row's second, before the row goes, in one
+  write.
+- `resolveNoteConflict` passes `preserveLastModified: true` until item 2.
+- Lean: no new definition; prose in `SyncMerge.lean` and
+  `Verification/README.md` says "a writing or a note". Coverage boundaries
+  for `LampLibrary.swift` and `LampPersonalLedgerStore.swift` name notes.
+- Tests, `LampNoteSaveStampTests.swift` (also in `Scripts/linux/tests.txt`):
+  an edit of a note dated ahead is stored after it, and again a second
+  later; presence is exact and a clock deletion after it deletes; deleting a
+  carried note dated ahead deletes it on a second library, also through a
+  blank `setPersonalVerseNote`; a save after a deletion is dated after it.
+  Each fails with the old dating.
+- No app source change; run the Mac's full suite before pushing.
+- Record: new, "a note's edit is saved over whatever is stored" (no held
+  check: a verse holds one note, so a refused edit has nowhere to go). 0162's
+  last sentence amended.
+
+### 2. Core: a note's conflict choice and hand imports
+
+- `resolveNoteConflict` saves through `saveHeld` with `datedAfter` the later
+  of both copies; `resolutionDate` goes.
+- `mergeImportedNotes` records a hand-imported note present at its own
+  second or now, in its write. `importPersonalDevotional(forSync: false)`
+  does the same for writings (`LampLibrary.swift` ~3020, the path record
+  0164 missed; the Mac calls it from `LibraryModel.swift:821`).
+- Tests: a resolved note is dated now, not a second ahead, and a clock
+  deletion after it deletes it; a hand-imported note or writing dated ahead
+  is compared exactly.
+- Record: 0164's first consequence amended (core's note choice follows; the
+  phone's after item 4).
+
+### 3. Core: highlight sets
+
+- `LampPersonalSaveStamp.contents(now:storedSecond:)` and a store function
+  beside `saveHeld` for it. `saveHighlightSet` through `saveHeld(.nothing)`;
+  `saveVerseHighlight` by the contents rule (the save stamp when it creates
+  the set); `deleteHighlightSet` with the deletion stamp; a hand-imported set
+  recorded at its own time or now.
+- Lean: `contentsStamp`, its conformance table, and theorems that a
+  contents change never dates the set back, is kept where recorded, and
+  leaves a later rename dated after the copy.
+- Tests, `LampHighlightSetStampTests.swift`: a rename of a set dated ahead is
+  stored after it and wins at import; a highlight added leaves an ahead
+  second where it was; thirty highlights leave it within a second of the
+  clock; a rename after such a highlight is still after the ahead second;
+  deleting a set dated ahead deletes it on a second library.
+- Record: new, "a set's own edits are stamped as saves; a change to its
+  highlights only keeps its second from going back". Considered: the full
+  stamp for every highlight; the clock.
+
+### 4. Phone: notes, after 1 and 2 are on origin
+
+- `saveChapterNotes` writes each changed note through `saveHeld(.nothing)`,
+  and records deletions with the row's second before the row goes.
+- `saveNoteEntry` splits into a save made here (stamped) and a copy kept
+  with its own time (the hand import). `deleteNoteEntry` and
+  `resetPersonalModule` use the deletion stamp.
+- `resolveConflict`'s three choices are saved with `datedAfter` both copies,
+  as `saveDevotionalChoice` does for writings.
+- Tests: a panel edit of a note dated ahead is stored after it; a note dated
+  ahead and taken out is deleted by the ledger; each choice is dated after
+  both copies and deleted by a clock deletion made after it.
+- A small core commit updates the `ModuleDatabase.swift` coverage entry,
+  pushed just before.
+
+### 5. Phone: highlight sets (may wait for convergence)
+
+`renameHighlightSets` and `saveHighlightSet` through core's save, and
+`updateHighlightSetModified` through the contents function. Its faults are
+mild: the Mac keeps the larger of its own second and the incoming one, so a
+phone that moves its own second back doesn't lower the Mac's.
+
+### 6. Core, after 4: drop `resolutionTimestamp`
+
+Nothing calls it then: it goes with `resolvedRecordRevision`, its theorems,
+conformance table and coverage entries, and the README's counts.
+
+## Left as they are
+
+- An edit over a newer synced note replaces it without a word, on both
+  apps. The stamp makes that edit win everywhere, where before it won only
+  on the device that made it.
+- A highlight added on one device after a rename on another outvotes the
+  rename, since one second serves both. A separate time for the name would
+  be a format change.
+- A tie on a set's second keeps each device's own name, with no conflict.
+- A theme's name has no time: core's import always takes the incoming name;
+  the phone only when the incoming set is newer.
+- `deleteVerseNote` records a deletion when no row is stored, so a blank
+  save of a note never stored here can delete another device's unsynced
+  copy. The phone records only when a row was deleted.
+
+## Fit with `CoreExtractionPlan.md`
+
+- That plan keeps the stamp rules out as a new decision owned by their own
+  plan, and the phone's data layer out as a separate, later track. This is
+  that plan for notes and sets.
+- Its step 5 (the pass into core) calls `LampLibrary`'s import and delete
+  functions and does not edit them; the signatures it uses stay. Items 1
+  and 2 touch only prose and rule lists in `coverage.json` and the README;
+  item 3 and item 6 change counts, so whoever pushes second regenerates them
+  (`check.sh --record`) rather than merging by hand.
+
+## Records
+
+- New with item 1 (no held check for notes) and item 3 (a set's two rules).
+- Amended as each lands: 0162's last sentence, 0164's first consequence.
+- Numbers: the next free on origin, checked again before pushing.
