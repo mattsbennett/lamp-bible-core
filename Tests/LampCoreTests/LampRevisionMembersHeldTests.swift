@@ -3,11 +3,9 @@ import LampModuleKit
 import Testing
 @testable import LampCore
 
-/// `lamp-bible-core/Documentation/decisions/0017`: a revision this device
-/// compacted away is claimed as held, on the evidence of the retired list
-/// compaction writes as it deletes — so the plan stops downloading it on
-/// every pass.
-///
+/// Compaction records the revisions it retires as it deletes them. This
+/// device claims those revisions as held so the plan stops downloading
+/// them on every pass.
 struct LampRevisionMembersHeldTests {
     private let workspace = "Workspaces/Writing/W1-abc"
 
@@ -65,13 +63,13 @@ struct LampRevisionMembersHeldTests {
     }
 
     /// There is no name parsing left to test: a claim matches the name
-    /// compaction wrote down, folded. These are the two names the store
-    /// itself writes and accepts, and both must be claimable once retired —
-    /// the parser that used to derive an id from a name could not see the
-    /// second, and fetched it for ever.
+    /// compaction wrote down, folded. The parser that used to derive an id
+    /// from a name missed the second form and fetched it for ever. A leading
+    /// combining mark must also survive the split from the folder.
     @Test(arguments: [
         "1700000001000-7A1C9E42-3B55-4D21-9A7E-0C2F5B8D6E11.json",
         "7A1C9E42-3B55-4D21-9A7E-0C2F5B8D6E11.json",
+        "\u{301}history.json",
     ])
     func claimsEitherNameTheStoreWrites(name: String) async throws {
         let root = library()
@@ -84,7 +82,8 @@ struct LampRevisionMembersHeldTests {
         )
         let list = workspace.appendingPathComponent(".lamp/retired-revisions.json")
         let existing = (try? String(contentsOf: list, encoding: .utf8)) ?? ""
-        try Data((existing + "\(UUID().uuidString) \(name);\n").utf8).write(to: list)
+        let encoded = try #require(name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed))
+        try Data((existing + "\(UUID().uuidString) \(encoded);\n").utf8).write(to: list)
 
         let member = "Workspaces/Writing/W1/Revisions/\(name)"
         let claimed = await LampWorkspaceSources.revisionMembersHeldWithoutAFile(
@@ -134,6 +133,7 @@ struct LampRevisionMembersHeldTests {
     /// folder for the same reason.
     @Test(arguments: [
         ("Workspaces/Writing/W1/Context/book.pdf", true),
+        ("Workspaces/Writing/W1/Context/\u{301}history.pdf", true),
         ("Workspaces/Writing/W1/Context/sources/deep/book.pdf", true),
         ("Workspaces/Skills/my-skill/Context/index.json", false),
         ("Workspaces/Devotionals/W1/Context/book.pdf", false),
@@ -147,6 +147,8 @@ struct LampRevisionMembersHeldTests {
     }
 
     @Test func namesTheWorkspaceAmemberBelongsTo() {
+        let path = "Workspaces/Writing/\u{301}W1/Revisions/1-A.json"
+        #expect(LampWorkspaceSources.workspaceIdentifier(ofRevisionAt: path) == "\u{301}W1")
         #expect(
             LampWorkspaceSources.workspaceIdentifier(
                 ofRevisionAt: "Workspaces/Writing/W1-abc/Revisions/1-A.json"
@@ -196,7 +198,7 @@ struct LampRevisionMembersHeldTests {
     /// Two missing members whose names fold alike are both left alone.
     ///
     /// A folded match would otherwise claim both on one retirement, and the
-    /// pass checks `0013`'s case collisions among the planned downloads —
+    /// pass checks for case collisions among the planned downloads —
     /// which a claim has already taken them out of. So the collision would
     /// go unreported and the other member, which may be a revision a
     /// demotion needs, would be dropped in silence.

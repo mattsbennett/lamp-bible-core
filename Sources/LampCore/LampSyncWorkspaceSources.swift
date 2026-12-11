@@ -107,6 +107,12 @@ public enum LampWorkspaceSources {
         return reachesWithoutALink(relativePath, under: context)
     }
 
+    // A leading combining mark can join the preceding slash into one Character.
+    private static func pathComponents(_ path: String, omittingEmptySubsequences: Bool = false) -> [String] {
+        path.unicodeScalars.split(separator: "/", omittingEmptySubsequences: omittingEmptySubsequences)
+            .map { String(String.UnicodeScalarView($0)) }
+    }
+
     /// Whether `relativePath` is reached from `context` through folders, none
     /// of them a link — the context folder itself included. The gather
     /// follows no links, so neither may anything that
@@ -118,8 +124,8 @@ public enum LampWorkspaceSources {
               root.isSymbolicLink != true
         else { return false }
         var step = context
-        for component in relativePath.split(separator: "/").dropLast() {
-            step = step.appendingPathComponent(String(component))
+        for component in pathComponents(relativePath, omittingEmptySubsequences: true).dropLast() {
+            step = step.appendingPathComponent(component)
             guard let link = try? step.resourceValues(forKeys: [.isSymbolicLinkKey]),
                   link.isSymbolicLink != true
             else { return false }
@@ -266,7 +272,7 @@ public enum LampWorkspaceSources {
         var at = workspace.appendingPathComponent("context", isDirectory: true)
         var info = stat()
         if lstat(at.path, &info) == 0, (info.st_mode & S_IFMT) != S_IFDIR { return true }
-        let parts = relativePath.split(separator: "/").map(String.init)
+        let parts = pathComponents(relativePath, omittingEmptySubsequences: true)
         for (index, part) in parts.enumerated() {
             at = at.appendingPathComponent(part)
             guard lstat(at.path, &info) == 0 else { return false }
@@ -440,7 +446,7 @@ public enum LampWorkspaceSources {
     /// megabytes a device may reasonably decline to hold. Nested names are
     /// allowed, unlike revisions, because a reader's sources come in folders.
     public static func namesAsource(_ path: String) -> Bool {
-        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        let parts = pathComponents(path)
         // The writing folder is required, as `namesARevision` requires it. A
         // custom skill is published by copying its whole tree under
         // `Workspaces/Skills/<skill>`, so a skill that keeps its own
@@ -466,7 +472,7 @@ public enum LampWorkspaceSources {
     /// sync restoring it. Only `Writing` carries the write-once,
     /// compaction-only history this claim reasons about.
     static func namesARevision(_ path: String) -> Bool {
-        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        let parts = pathComponents(path)
         guard parts.count == 5,
               parts[0] == portableDirectoryName,
               parts[1] == WritingFolder.perFile.rawValue,
@@ -531,7 +537,7 @@ public enum LampWorkspaceSources {
         var claimed: Set<String> = []
         for path in missing {
             guard let identifier = workspaceIdentifier(ofRevisionAt: path),
-                  let name = path.split(separator: "/").last
+                  let name = pathComponents(path).last
             else { continue }
             let names = claimable[identifier] ?? {
                 let workspace = root.appendingPathComponent(identifier, isDirectory: true)
@@ -548,7 +554,7 @@ public enum LampWorkspaceSources {
             // the name itself, and a matcher that parsed the convention broke
             // on the convention's second shape.
             guard spellings[LampDevotionalAgentRevisionStore.foldedName(path)] == 1 else { continue }
-            let folded = LampDevotionalAgentRevisionStore.foldedName(String(name))
+            let folded = LampDevotionalAgentRevisionStore.foldedName(name)
             if names.contains(folded) { claimed.insert(path) }
         }
         return claimed
@@ -557,7 +563,7 @@ public enum LampWorkspaceSources {
     /// The workspace a published revision belongs to, from its path.
     static func workspaceIdentifier(ofRevisionAt path: String) -> String? {
         guard namesARevision(path) else { return nil }
-        return String(path.split(separator: "/", omittingEmptySubsequences: false)[2])
+        return pathComponents(path)[2]
     }
 
     /// The writing workspaces' folder under `Workspaces/`. A portable backup
@@ -596,9 +602,7 @@ public enum LampWorkspaceSources {
             includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
             options: [.skipsHiddenFiles]
         ).filter { url in
-            guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else {
-                return false
-            }
+            let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
             return values.isDirectory == true && values.isSymbolicLink != true
         }
     }

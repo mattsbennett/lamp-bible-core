@@ -92,6 +92,30 @@ struct LampSyncLibraryPassInstallChecksTests {
         #expect(try await client.store.revision(path: path) == published)
     }
 
+    @Test func aDocumentsOnlyPassSkipsRevisionInventory() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let other = try Client(sharing: client.store)
+        defer { other.remove() }
+        let path = "Workspaces/Writing/W1/Revisions/1-A.json"
+        let file = other.root.appendingPathComponent("1-A.json")
+        try Data("{}".utf8).write(to: file)
+        let publisher = RecordingParticipant(documentsRoot: other.root.appendingPathComponent("Documents"))
+        publisher.candidates = [LampSyncLocalFiles.Candidate(path: path, kind: .workspaceFile, url: file)]
+        _ = try await other.pass(participant: publisher)
+        try #require(other.lastOutcome?.written?.bundle.manifest.entry(at: path)?.isMember == true)
+
+        // Looking up the revision inventory's root migrates this old folder.
+        // The participant keeps its documents elsewhere, so it never needs that lookup.
+        let old = client.library.rootURL.appendingPathComponent("AgentWorkspaces/Devotionals/W1")
+        try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+        let participant = RecordingParticipant(
+            documentsRoot: client.root.appendingPathComponent("Documents"), syncsWorkspaceFiles: false
+        )
+        _ = try await client.pass(participant: participant)
+        #expect(FileManager.default.fileExists(atPath: old.path))
+    }
+
     #if !canImport(Darwin)
     /// Off Apple, a pass told no domain for its settings, with no bundle
     /// identifier to take for one, stops with a reason before it reads the

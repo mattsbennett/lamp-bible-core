@@ -57,6 +57,25 @@ struct LampWorkspaceFileOpeningTests {
         }
     }
 
+    @Test func aDistinctSiblingWithAnEquivalentNameIsOutside() throws {
+        let root = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let workspace = root.appendingPathComponent("Caf\u{e9}", isDirectory: true)
+        let sibling = root.appendingPathComponent("Cafe\u{301}", isDirectory: true)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: false)
+        // Some volumes resolve both spellings to the same directory.
+        guard !FileManager.default.fileExists(atPath: sibling.path) else { return }
+        try FileManager.default.createDirectory(at: sibling, withIntermediateDirectories: false)
+        let file = sibling.appendingPathComponent("notes.md")
+        try "original".write(to: file, atomically: true, encoding: .utf8)
+
+        #expect(LampWorkspaceTextFileStore.relativePath(of: file, in: workspace) == nil)
+        #expect(throws: (any Error).self) {
+            try LampWorkspaceTextFileStore.writeOpened("changed", to: file, in: workspace)
+        }
+        #expect(try String(contentsOf: file, encoding: .utf8) == "original")
+    }
+
     /// `..` must not be a way out, however the path is spelled.
     @Test func climbingOutWithDotDotIsRefused() throws {
         let workspace = try makeWorkspace()

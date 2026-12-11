@@ -741,7 +741,7 @@ public struct LampSyncLibraryPass {
             result.gathered.withheld.formUnion(offloaded.intersection(members))
         }
 
-        if participant != nil {
+        if syncsWorkspaceFiles {
             result.gathered.heldWithoutAFile.formUnion(
                 await LampWorkspaceSources.revisionMembersHeldWithoutAFile(
                     members: manifest.members.map(\.path),

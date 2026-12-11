@@ -35,7 +35,7 @@ public enum LampWorkspaceTextFileStore {
         let trimmed = proposedName.trimmingCharacters(in: .whitespacesAndNewlines)
             .precomposedStringWithCanonicalMapping
         guard !trimmed.isEmpty,
-              !trimmed.hasPrefix("."),
+              trimmed.unicodeScalars.first != ".",
               !trimmed.hasSuffix("."),
               !trimmed.contains("/"),
               !trimmed.contains("\\"),
@@ -47,7 +47,8 @@ public enum LampWorkspaceTextFileStore {
         let source = URL(fileURLWithPath: trimmed)
         let filename = source.pathExtension.isEmpty ? "\(trimmed).md" : trimmed
         let candidate = URL(fileURLWithPath: filename)
-        guard candidate.lastPathComponent == filename,
+        guard LampWritingWorkspaceLayout.isDocumentName(filename),
+              candidate.lastPathComponent == filename,
               !candidate.deletingPathExtension().lastPathComponent.isEmpty,
               markdownExtensions.contains(candidate.pathExtension.lowercased()),
               !reservedMarkdownStems.contains(
@@ -155,8 +156,9 @@ public enum LampWorkspaceTextFileStore {
         let file = url.standardizedFileURL.resolvingSymlinksInPath()
         let workspaceComponents = workspace.pathComponents
         let fileComponents = file.pathComponents
+        // A filesystem can keep two canonically equivalent folder names side by side.
         guard fileComponents.count > workspaceComponents.count,
-              Array(fileComponents.prefix(workspaceComponents.count)) == workspaceComponents
+              fileComponents.starts(with: workspaceComponents, by: { $0.utf8.elementsEqual($1.utf8) })
         else { return nil }
         return fileComponents.dropFirst(workspaceComponents.count).joined(separator: "/")
     }

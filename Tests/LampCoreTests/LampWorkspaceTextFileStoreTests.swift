@@ -95,6 +95,7 @@ struct LampWorkspaceTextFileStoreTests {
         #expect(LampWorkspaceTextFileStore.normalizedMarkdownFilename("research.markdown") == "research.markdown")
         #expect(LampWorkspaceTextFileStore.normalizedMarkdownFilename("notes.txt") == nil)
         #expect(LampWorkspaceTextFileStore.normalizedMarkdownFilename("../notes.md") == nil)
+        #expect(LampWorkspaceTextFileStore.normalizedMarkdownFilename(".\u{301}notes.md") == nil)
         #expect(LampWorkspaceTextFileStore.normalizedMarkdownFilename("draft.md") == nil)
         #expect(LampWorkspaceTextFileStore.normalizedMarkdownFilename("draft.markdown") == nil)
         #expect(LampWorkspaceTextFileStore.normalizedMarkdownFilename("AGENTS.md") == nil)

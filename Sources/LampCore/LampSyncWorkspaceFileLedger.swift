@@ -455,7 +455,8 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
     /// a pass carried out is not this device's own deletion, and a document a
     /// pass brought is one whose removal later is.
     public mutating func noteSynced(_ key: String, modified: Int64?) {
-        guard synced != nil else { return }
+        // Even if the first listing failed, the pass knows the document it installed.
+        if synced == nil, modified != nil { synced = [:] }
         synced?[key] = modified
     }
 

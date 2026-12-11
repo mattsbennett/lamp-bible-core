@@ -95,8 +95,7 @@ struct LampWorkspaceFileLedgerTests {
     }
 
     /// While offloads are outstanding, sync can be turned off and back on to
-    /// the server they went to, and pointed nowhere else (owner's decision,
-    /// `decisions/0021`).
+    /// the server they went to, and pointed nowhere else.
     ///
     /// The server is the one written down when the first offload began, not
     /// one inferred from records: a record is a memory of a past upload, and
@@ -160,10 +159,13 @@ struct LampWorkspaceFileLedgerTests {
         let elsewhere = fixture.library.appendingPathComponent("elsewhere", isDirectory: true)
         try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
         try write("a file of the same name", to: elsewhere.appendingPathComponent("history.pdf"))
+        try write("another file", to: elsewhere.appendingPathComponent("\u{301}history.pdf"))
         try FileManager.default.createSymbolicLink(
             at: context.appendingPathComponent("notes"), withDestinationURL: elsewhere
         )
 
+        #expect(!LampWorkspaceSources.isHere("notes/\u{301}history.pdf", inContextOf: fixture.workspace))
+        #expect(LampWorkspaceSources.destinationIsObstructed("notes/\u{301}history.pdf", inContextOf: fixture.workspace))
         #expect(await LampWorkspaceSources.offloadedSourceNames(in: fixture.workspace) == ["notes/history.pdf"])
         #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library)?.count == 1)
     }
@@ -187,6 +189,27 @@ struct LampWorkspaceFileLedgerTests {
             "unreadable, which is not the same"
         )
     }
+
+    #if canImport(Darwin)
+    // Only Darwin lets a FileManager override the URL listing. Return a child
+    // that disappeared after the listing, before its attributes could be read.
+    @Test func anUnreadableChildMakesTheInventoryUnknown() async throws {
+        final class MissingChild: FileManager, @unchecked Sendable {
+            override func contentsOfDirectory(
+                at url: URL, includingPropertiesForKeys keys: [URLResourceKey]?,
+                options mask: FileManager.DirectoryEnumerationOptions
+            ) throws -> [URL] {
+                [url.appendingPathComponent("gone", isDirectory: true)]
+            }
+        }
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let inventory = await LampWorkspaceSources.sourcesOnlyOnTheServer(
+            inLibraryAt: fixture.library, fileManager: MissingChild()
+        )
+        #expect(inventory == nil)
+    }
+    #endif
 
     /// A ledger in a folder Lamp may not search is unreadable, not absent:
     /// asking whether it exists answers no, and an empty ledger then would
@@ -467,6 +490,35 @@ struct LampWorkspaceFileLedgerTests {
         ledger.noteChanges(present: [key: 2])
         ledger.noteChanges(present: [key: 2, fresh: 3])
         #expect(ledger.contextPaths(withAct: .leaving).isEmpty)
+    }
+
+    @Test(.enabled(if: geteuid() != 0, "root is not refused by permission bits"))
+    func aFailedFirstListingStillRecordsTheLandedDocument() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let workspace = fixture.workspace
+        let landed = Date(timeIntervalSince1970: 1_700_000_000)
+        let file = workspace.appendingPathComponent("outline.md")
+        try write("Outline", to: file)
+        try write("Other", to: workspace.appendingPathComponent("other.md"))
+        // The pass can write the ledger but cannot list the workspace.
+        do {
+            try FileManager.default.setAttributes([.posixPermissions: 0o300], ofItemAtPath: workspace.path)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: workspace.path) }
+            #expect(throws: (any Error).self) {
+                try LampWorkspaceSources.workspaceFiles(in: workspace, fileManager: .default)
+            }
+            await LampWorkspaceFileLedger.didSync(
+                document: "outline.md", in: workspace, modified: landed, fileManager: .default
+            )
+        }
+        let key = LampWorkspaceFileLedger.documentKey("outline.md")
+        var ledger = LampWorkspaceFileLedger.load(in: workspace)
+        #expect(ledger.synced == [key: LampWorkspaceFileLedger.milliseconds(landed)])
+        try FileManager.default.removeItem(at: file)
+        let files = try LampWorkspaceSources.workspaceFiles(in: workspace, fileManager: .default)
+        let deleted = ledger.noteChanges(present: files.mapValues(\.modified))
+        #expect(deleted == [key])
     }
 
     /// Trashed by the writer after a pass put it there and before the pass
