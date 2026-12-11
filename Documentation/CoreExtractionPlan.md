@@ -146,7 +146,12 @@ values handed to the pass.
    (`LampBundledSkills.swift`, which the settings codec's keys now come
    from), and a workspace's skills are core's `LampWorkspaceSkillStore`, with
    `LampWorkspaceFile` for bounded reads; the bundled catalog's files stay
-   the Mac's. A pass deletes a skill's file and reads its save time itself.
+   the Mac's. A pass deletes a skill's file and reads its save time itself. Left as it
+   is: a skill's file names are published in NFC and saved as Swift strings,
+   so on a volume that keeps two spellings of one name (Linux), a deletion
+   from elsewhere of a decomposed name, or a save of both spellings at once,
+   reaches only one. Only a file named by hand off Apple has such a name;
+   the tree a skill is copied by is keyed to the byte.
 5. The workspace file ledger, its queries and `WorkspaceTextFileStore`.
 6. The sources' store and the offload model; nothing offloads off Apple
    (0159), so its tests are Apple's.

@@ -137,7 +137,11 @@ public enum LampWorkspaceFile {
     public static func openFolder(
         of relative: String, in workspace: URL, creating: Bool
     ) -> Result<(folder: Int32, name: String), FolderRefusal> {
-        var parts = relative.split(separator: "/").map(String.init)
+        // On the slash's code point, never as Characters: a part that
+        // starts with a combining mark is one Character with the slash
+        // before it, which would hand `openat` a name with a slash in it,
+        // where only the last part is kept from following a link.
+        var parts = relative.unicodeScalars.split(separator: "/").map { String(String.UnicodeScalarView($0)) }
         guard let name = parts.popLast(), !parts.contains(".."), name != "..", name != "." else { return .failure(.failed(relative)) }
         switch openWorkspace(workspace, creating: creating) {
         case .failure(let refusal): return .failure(refusal)

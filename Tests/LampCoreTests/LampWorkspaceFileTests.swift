@@ -44,4 +44,27 @@ struct LampWorkspaceFileTests {
         #expect(LampWorkspaceFile.digest(at: "small", in: folder, budget: budget)?.hasPrefix("large:") == true)
         #expect(budget.spent == 10)
     }
+
+    /// A part that starts with a combining mark is still its own part: as
+    /// Characters it joins the slash before it, and the folder before it,
+    /// here a link out of the workspace, would be opened through.
+    @Test func aPartStartingWithACombiningMarkIsWalkedOnItsOwn() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lamp-workspace-file-\(UUID().uuidString)", isDirectory: true)
+        let workspace = root.appendingPathComponent("workspace", isDirectory: true)
+        let outside = root.appendingPathComponent("outside", isDirectory: true)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: outside.appendingPathComponent("\u{301}b", isDirectory: true), withIntermediateDirectories: true
+        )
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createSymbolicLink(
+            at: workspace.appendingPathComponent("a"), withDestinationURL: outside
+        )
+
+        let opened = LampWorkspaceFile.openFolder(of: "a/\u{301}b/x.md", in: workspace, creating: false)
+
+        if case .success(let found) = opened { close(found.folder) }
+        #expect({ if case .failure = opened { return true } else { return false } }(), "walked through the link")
+    }
 }
