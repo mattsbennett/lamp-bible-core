@@ -405,7 +405,7 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
             // before any picture is placed: the pass installs modules first,
             // and may install one the gather never saw, from the listing.
             if installed.kind == .commentary {
-                await commentaryMediaPlacement().add(commentary: installed.id)
+                try await commentaryMediaPlacement().add(commentary: installed.id)
             }
             return nil
         case .deck:
@@ -584,7 +584,7 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
     /// folder core gives a commentary in a library (`libraryFolders`), which
     /// only commentaries write to.
     private func installCommentaryMedia(from url: URL, remotePath: String) async throws {
-        let commentaryMediaPlacement = await commentaryMediaPlacement()
+        let commentaryMediaPlacement = try await commentaryMediaPlacement()
         guard let destination = commentaryMediaPlacement.destination(forRemotePath: remotePath),
               let moduleID = remotePath.split(separator: "/").dropFirst().first.map(String.init),
               commentaryMediaPlacement.isStillNamedAsItself(moduleID)
@@ -637,10 +637,12 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
     /// The gather's placement, or, where no gather set one, one made once
     /// from the commentaries installed here and the folders on disk: an
     /// installed commentary with no pictures yet still owns its folder's
-    /// spelling.
-    private func commentaryMediaPlacement() async -> LampCommentaryMediaPlacement {
+    /// spelling. Where they cannot be read it throws and keeps nothing:
+    /// taken as none, a picture could make a folder an installed
+    /// commentary's spelling owns.
+    private func commentaryMediaPlacement() async throws -> LampCommentaryMediaPlacement {
         if let set = placement.existing { return set }
-        let here = ((try? await library.installedModules()) ?? []).filter { $0.kind == .commentary }.map(\.id)
+        let here = try await library.installedModules().filter { $0.kind == .commentary }.map(\.id)
         return placement.current {
             LampCommentaryMediaPlacement(
                 libraryRoot: library.rootURL, commentariesHere: here, remotePaths: [], fileManager: fileManager
