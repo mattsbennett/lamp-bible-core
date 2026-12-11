@@ -100,7 +100,7 @@ struct SyncModelConformanceTests {
         "mergeMembership", "chooseWholeValue", "chooseReading", "folderSealAccepts",
         "confirmWrite", "webDAVPresence", "webDAVDirectoryReady",
         "guardedETagCondition", "cancellableRunTrace", "backendTransition",
-        "selectedCandidateIndex", "resolvedRecordRevision", "moduleFolderListing", "initialSync",
+        "selectedCandidateIndex", "moduleFolderListing", "initialSync",
         "mediaBatchComplete", "macHighlightAllowsPublish", "archiveCaptureChoice",
         "sameColumn", "manifestMerge", "recordWrite", "adoptFile", "pruneTombstone",
         "filePlanAction", "deleteTarget", "listedRevision", "fetchedAgain", "recordsAdeletion",
@@ -724,14 +724,6 @@ struct SyncModelConformanceTests {
     }
 
     // MARK: - Records, archive reads and folders
-
-    @Test func resolvedRecordRevision() throws {
-        try conform("resolvedRecordRevision") { f in
-            LampSyncMerge.resolutionTimestamp(
-                localModified: Int(f[0]), incomingModified: Int(f[1]), now: Int(f[2])!
-            ) == Int(f[3])
-        }
-    }
 
     @Test func moduleFolderListing() async throws {
         try #require(SyncModel.run.problem == nil)

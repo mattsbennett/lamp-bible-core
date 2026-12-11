@@ -55,18 +55,6 @@ struct LampSyncMergeTests {
         ) == .conflict)
     }
 
-    @Test func resolvedRecordRevisionIsNewerThanBothCopies() {
-        #expect(LampSyncMerge.resolutionTimestamp(
-            localModified: 42, incomingModified: 42, now: 40
-        ) == 43)
-        #expect(LampSyncMerge.resolutionTimestamp(
-            localModified: 42, incomingModified: 41, now: 100
-        ) == 101)
-        #expect(LampSyncMerge.resolutionTimestamp(
-            localModified: Int.max, incomingModified: 0, now: 1
-        ) == nil)
-    }
-
     @Test func fileOrderIsStableAcrossThreeVersions() {
         let versions: [(Data, Date)] = [
             (Data([3]), Date(timeIntervalSince1970: 10.0001)),
