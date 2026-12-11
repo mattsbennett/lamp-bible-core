@@ -262,6 +262,23 @@ struct LampSyncFormatFourMoveTests {
         #expect(store.data("Devotionals/writing.lamp") == Data("someone's".utf8))
     }
 
+    /// A legacy media folder whose name no path may hold is left behind,
+    /// not listed into, so the move still runs.
+    @Test func aMediaFolderNoPathMayHoldIsLeftAndTheLibraryMoves() async throws {
+        let store = MoveStore()
+        store.refusesBackslashes = true
+        store.put("Devotionals/devotionals.lamp", try writingCollection(id: "devotionals"), "\"a\"")
+        store.put("DevotionalMedia/old\\group/w/map.png", Data("picture".utf8), "\"m\"")
+        store.put(LampSyncSettingsStore.path, try LampSyncSettingsBundle(manifest: try formatThreeManifest([
+            ("Devotionals/devotionals.lamp", 5, "\"a\"", nil, nil),
+        ])).encoded(version: 3), "\"bundle3\"")
+
+        let snapshot = try #require(try await LampSyncSettingsStore.read(from: store, patience: .immediate))
+
+        #expect(snapshot.bundle.manifest.paths == ["Writing/writing.lamp"])
+        #expect(store.data("DevotionalMedia/old\\group/w/map.png") == Data("picture".utf8))
+    }
+
     /// Once another device has moved the library, a file at a new path may
     /// be one a format-4 device published since, and is never written over,
     /// even where it differs.
@@ -693,6 +710,8 @@ private class MoveStore: LampSyncRemoteStore, @unchecked Sendable {
     private(set) var writeCount = 0
     var beforeBundleWrite: (() throws -> Void)?
     var beforeReading: [String: () throws -> Void] = [:]
+    /// As WebDAV's request builder, which refuses a path with a backslash.
+    var refusesBackslashes = false
     private var counter = 0
 
     func put(_ path: String, _ data: Data, _ revision: String) { files[path] = (data, revision) }
@@ -700,6 +719,7 @@ private class MoveStore: LampSyncRemoteStore, @unchecked Sendable {
     func revision(of path: String) -> String? { files[path]?.1 }
 
     func list(directory: String) async throws -> [LampSyncRemoteEntry]? {
+        if refusesBackslashes, directory.unicodeScalars.contains("\\") { throw URLError(.badURL) }
         let prefix = directory.isEmpty || LampPath.hasSuffix("/", in: directory) ? directory : directory + "/"
         var entries: [String: LampSyncRemoteEntry] = [:]
         for path in files.keys {

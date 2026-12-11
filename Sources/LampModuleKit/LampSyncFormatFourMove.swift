@@ -137,7 +137,10 @@ public enum LampSyncFormatFourMove {
         in store: any LampSyncRemoteStore, beside manifest: LampSyncLibraryManifest
     ) async throws -> (unaccounted: [String], putBack: Set<String>) {
         func visible(_ entries: [LampSyncRemoteEntry]?) -> [LampSyncRemoteEntry] {
-            (entries ?? []).filter { $0.name.unicodeScalars.first != "." }
+            // A name no path may hold is left where it is: listing inside it
+            // would be refused (WebDAV's request builder throws), failing
+            // the whole move for one entry it would not carry anyway.
+            (entries ?? []).filter { $0.name.unicodeScalars.first != "." && LampPath.isComponent($0.name) }
         }
         var found: [(path: String, revision: String?)] = []
         let folder = LampSyncFolderLayout.FormatThree.writingFolder

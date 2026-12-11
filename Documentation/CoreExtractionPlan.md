@@ -18,6 +18,13 @@ reached the items that wait for a real app.
   re-uploads nor deletes. That is a separate track, cheaper now that the
   phone could take core's `LampSyncLibraryPass` instead of keeping its own
   (owner, 2026-12-10).
+  Until then the phone's own path handling lags core's one rule (record
+  0168): `LibrarySyncPass` filters removal records with `hasPrefix(folder +
+  "/")` and lists media by Character prefix, and `ModuleSyncManager` knows
+  a `.lamp` file by `hasSuffix`. A module whose ID starts with a joining
+  scalar (or ends with one before `.lamp`) can come back after removal,
+  download again each pass, or be refused there. Such IDs are rare; the
+  phone takes `LampPath` at those sites in its track.
 - **The writing save rule and its stamps**, which `WritingSaveStampPlan.md`
   owns: a new decision, not a move.
 - **The Move** (`LibrarySyncController`'s archive-era migration). A new
