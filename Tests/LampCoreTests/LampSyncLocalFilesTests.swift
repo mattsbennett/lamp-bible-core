@@ -649,10 +649,14 @@ final class CountingFileManager: FileManager, @unchecked Sendable {
         return try super.contentsOfDirectory(atPath: path)
     }
 
+    // Linux's Foundation declares this one in an extension, where it cannot
+    // be overridden, so there only listings by path are counted.
+    #if canImport(Darwin)
     override func contentsOfDirectory(
         at url: URL, includingPropertiesForKeys keys: [URLResourceKey]?, options mask: FileManager.DirectoryEnumerationOptions = []
     ) throws -> [URL] {
         lock.withLock { _listings += 1 }
         return try super.contentsOfDirectory(at: url, includingPropertiesForKeys: keys, options: mask)
     }
+    #endif
 }
