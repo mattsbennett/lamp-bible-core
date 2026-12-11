@@ -1,7 +1,8 @@
 # Notes and highlight sets: the save stamp
 
-Status: items 1 (record 0165), 2 and 3 (record 0166, without the contents
-rule, which moved to item 5) done; item 4, the phone's notes, is next. Follows
+Status: items 1 (record 0165), 2, 3 (record 0166, without the contents
+rule, which moved to item 5) and 4 done; item 6 next. Item 5 waits for the
+phone's data layer to move onto core. Follows
 `WritingSaveStampPlan.md`, whose rule (records 0162 to 0164) this brings to
 verse notes and highlight sets.
 
@@ -198,6 +199,10 @@ are the part a later convergence of the phone onto `LampLibrary` would redo.
   `max(last_modified)` of its rows (`LibrarySyncPass.swift` ~1689), so a
   note stamped ahead can keep such a module after it was deleted elsewhere:
   the keeping direction, as for any copy dated ahead; follow-up A is the fix.
+- Landed. A note the Markdown import brings has no time of its own, so it
+  is a save made here; one from a file that gives its time keeps it. Left
+  from review: a custom notes module (not the collection) whose notes run
+  ahead can outlive its deletion elsewhere, as above (follow-up A).
 
 ### 5. Phone: highlight sets (may wait for convergence)
 

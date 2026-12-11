@@ -36,9 +36,8 @@ import's is reported as failed, and an undo's leaves the writing.
 
 ## Consequences
 
-- A note's conflict choice followed in core with record 0165's plan (item 2
-  of `NotesHighlightsSaveStampPlan.md`); the phone's still uses
-  `resolutionTimestamp` until that plan's item 4. A writing imported by hand
+- A note's conflict choice followed in core and on the phone with record
+  0165's plan (items 2 and 4 of `NotesHighlightsSaveStampPlan.md`). A writing imported by hand
   through `importPersonalDevotional` was still recorded at the clock, in a
   write of its own, until the same item.
 - A copy an import keeps with the file's own time (an update) is recorded at
