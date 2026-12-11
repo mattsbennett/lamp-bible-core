@@ -1,8 +1,9 @@
 # Notes and highlight sets: the save stamp
 
 Status: items 1 (record 0165), 2, 3 (record 0166, without the contents
-rule, which moved to item 5), 4 and 6 done. Item 5 waits for the phone's
-data layer to move onto core; follow-ups A and B for extraction step 5. Follows
+rule, which moved to item 5), 4 and 6 done; follow-up B in part (record
+0167); follow-up A built and held back (see there). Item 5 waits for the
+phone's data layer to move onto core. Follows
 `WritingSaveStampPlan.md`, whose rule (records 0162 to 0164) this brings to
 verse notes and highlight sets.
 
@@ -176,6 +177,27 @@ are the part a later convergence of the phone onto `LampLibrary` would redo.
   kind. Precedent: a skill file has a save time only when its bytes differ
   from what was agreed (`WorkspaceSkillStore.skillFileSavedAt`). Changes the
   modelled `filePlanAction` and the exhaustive file-pass check.
+  **Built and held back (2026-12-11), not landed.** The engine weighed a
+  listed copy held as agreed without its save time (`weighedSaveTime`: its
+  digest the one last uploaded or installed, nothing pending, from a
+  revision a manifest recorded), leaving the plan and `filePlanAction`
+  unchanged; the system model ran every sequence again with B's clock far
+  ahead (an informed deletion of B's agreed copy then sticks, where without
+  weighing 637 runs failed). Two review rounds showed the weak point is
+  "a manifest recorded this exact revision", which this client's records
+  can't establish: `pendingRevision == nil` isn't it (a pass that finds the
+  server in step clears it without any bundle naming the revision); a
+  `namedRevision` set on install and confirmation isn't either (a WebDAV
+  listing can show a revision before its uploader's manifest names it; an
+  in-step fetch with no ETag leaves old provenance on newer bytes; an upload
+  is confirmed even where the closing manifest kept another revision; and
+  the phone's `ModuleDatabase.libraryRecords` would drop the field between
+  passes). The current manifest's last write as the evidence fails the other
+  way: an older agreed copy after a newer write and its deletion keeps its
+  time. Each gap loses an edit made after a deletion, while the fault A
+  fixes only brings a deleted file back, so it waits for a shape whose
+  evidence comes from the manifest a pass reads, not this client's records.
+  The patch is kept outside the repos.
 - **B.** Skip a ledger-queued set deletion when its path is held by a
   different set, or the listed revision isn't the one this client last had:
   closes the older hole of a replacement published before the Mac deleted,
