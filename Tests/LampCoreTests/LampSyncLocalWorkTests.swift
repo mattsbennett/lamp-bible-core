@@ -298,19 +298,30 @@ struct LampSyncLocalWorkTests {
 
     /// Two names a Swift string takes for one, `café` composed and
     /// decomposed, which a volume telling them apart holds as two files:
-    /// their marks share a key, and a change to either still moves it.
-    @Test func twoSpellingsOfOneNameEachMoveTheirKey() {
-        let composed = "Own/caf\u{E9}.md", decomposed = "Own/cafe\u{301}.md"
-        func marks(_ first: Int64, _ second: Int64) -> [String: Int64] {
-            var marks: [String: Int64] = [:]
-            LampSyncLocalWork.add(first, at: composed, to: &marks)
-            LampSyncLocalWork.add(second, at: decomposed, to: &marks)
-            return marks
-        }
+    /// two keys, so each file's mark is its own and the two swapping names
+    /// moves the marks. A name in ASCII is its own key.
+    @Test func twoSpellingsOfOneNameAreTwoKeys() throws {
+        let composed = try #require(LampSyncLocalWork.key(
+            ofPath: "/library/Presentations/caf\u{E9}.lampdeck", inside: "/library"
+        ))
+        let decomposed = try #require(LampSyncLocalWork.key(
+            ofPath: "/library/Presentations/cafe\u{301}.lampdeck", inside: "/library"
+        ))
 
-        #expect(marks(1, 2).count == 1, "one key, as a dictionary of strings has it")
-        #expect(marks(1, 2) != marks(5, 2), "the first file's edit moved nothing")
-        #expect(marks(1, 2) != marks(1, 5), "the second file's edit moved nothing")
+        #expect(composed != decomposed)
+        var before: [String: Int64] = [:], swapped: [String: Int64] = [:]
+        before[composed] = 1; before[decomposed] = 2
+        swapped[composed] = 2; swapped[decomposed] = 1
+        #expect(before != swapped, "the two swapping names moved nothing")
+        #expect(LampSyncLocalWork.key(ofPath: "/library/Presentations/sunday.lampdeck", inside: "/library")
+                == "Presentations/sunday.lampdeck")
+    }
+
+    /// A folder beside the library whose name is the library's in another
+    /// spelling is not inside it.
+    @Test func aSiblingSpelledLikeTheLibraryIsNotInIt() {
+        #expect(LampSyncLocalWork.key(ofPath: "/libraries/cafe\u{301}/Own/one.md", inside: "/libraries/caf\u{E9}") == nil)
+        #expect(LampSyncLocalWork.key(ofPath: "/libraries/caf\u{E9}/Own/one.md", inside: "/libraries/caf\u{E9}") != nil)
     }
 
     // MARK: - A pass leaves no work behind

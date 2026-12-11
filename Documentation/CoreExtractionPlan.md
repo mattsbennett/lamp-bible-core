@@ -78,9 +78,14 @@ line numbers as of 2026-12-10, is the planner's report beside the plans
 3. Done: gathering what a `LampLibrary` holds is core's `LampSyncLocalFiles`
    extension, with `LampCommentaryMediaPlacement`, and the library's marks
    are core's `LampSyncLocalWork.marks(inLibraryAt:fileManager:)`. The Mac
-   keeps its workspaces' gather and marks. The reasons the moved gather
-   gives for a picture left alone still say "this Mac"; a client off the
-   Mac rewords them.
+   keeps its workspaces' gather and marks. Left as they are:
+   - The reasons the moved gather gives for a picture left alone still say
+     "this Mac"; a client off the Mac rewords them.
+   - The library's marks are keyed to the byte, so two spellings of one
+     name, which Linux holds as two files, are two keys. The Mac's
+     workspace marks and the gathers' own lists still key by Swift string,
+     which takes the two for one; APFS holds them as one name, and item 7
+     moves the workspaces.
 4. The pass library, with the workspace participant's install half.
 5. The pass, with core's own install checks over a `LampLibrary` on Linux.
 

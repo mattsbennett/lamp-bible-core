@@ -158,7 +158,7 @@ public enum LampSyncLocalWork {
             guard values.isRegularFile == true,
                   let date = values.contentModificationDate,
                   let key = key(for: url, from: root) else { continue }
-            add(milliseconds(date), at: key, to: &marks)
+            marks[key] = milliseconds(date)
         }
         return marks
     }
@@ -190,7 +190,7 @@ public enum LampSyncLocalWork {
             ]), values.isRegularFile == true, values.isSymbolicLink != true,
                   let date = values.contentModificationDate,
                   let key = key(for: url, from: root) else { continue }
-            add(milliseconds(date), at: key, to: &marks)
+            marks[key] = milliseconds(date)
         }
         return marks
     }
@@ -213,28 +213,19 @@ public enum LampSyncLocalWork {
                   values.isDirectory == true, values.isSymbolicLink != true,
                   let date = values.contentModificationDate,
                   let key = key(for: url, from: root) else { continue }
-            add(milliseconds(date), at: key, to: &marks)
+            marks[key] = milliseconds(date)
         }
         return marks
     }
 
-    /// One file's mark, added to whatever another file already gave its
-    /// key. A Swift string compares by canonical equivalence, so `café`
-    /// composed and decomposed are one key, though a volume that tells the
-    /// two apart, as Linux's usually do, holds both. Added, a change to
-    /// either still moves the key's value; kept apart by overwriting, an
-    /// edit to the one overwritten would go unseen.
-    static func add(_ time: Int64, at key: String, to marks: inout [String: Int64]) {
-        marks[key] = (marks[key] ?? 0) &+ time
-    }
-
-    /// Whether nothing from below `root` down to `tree` is a link. Apple's
-    /// enumerator names what it finds through a link by the link's target,
-    /// which falls outside `root` anyway; this does not lean on that.
+    /// Whether nothing from below `root` down to `tree` is a link, and
+    /// `tree` is inside `root` at all. Apple's enumerator names what it finds
+    /// through a link by the link's target, which falls outside `root`
+    /// anyway; this does not lean on that.
     static func isReachedWithoutALink(_ tree: URL, from root: URL, fileManager: FileManager) -> Bool {
-        let inside = root.path + "/"
         var url = tree.standardizedFileURL
-        while url.path.hasPrefix(inside) {
+        guard relativePath(of: url.path, inside: root.path) != nil else { return false }
+        while relativePath(of: url.path, inside: root.path) != nil {
             if (try? fileManager.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType == .typeSymbolicLink {
                 return false
             }
@@ -246,10 +237,35 @@ public enum LampSyncLocalWork {
     /// Where something is, as the library would say it: the path inside the
     /// library root, or nil for anything that is not inside it.
     private static func key(for url: URL, from root: URL) -> String? {
-        let prefix = root.path + "/"
-        let path = url.standardizedFileURL.path
-        guard path.hasPrefix(prefix) else { return nil }
-        return String(path.dropFirst(prefix.count))
+        key(ofPath: url.standardizedFileURL.path, inside: root.path)
+    }
+
+    /// `key(for:from:)` over the paths themselves. Exact to the byte. A Swift
+    /// string compares by canonical equivalence, so `café` composed and
+    /// decomposed are one string, though a volume that tells them apart, as
+    /// Linux's usually do, holds both: as one key, one file's mark would hide
+    /// the other's, and two such files swapping names would move nothing. So
+    /// a path that either normalization would change carries its bytes after
+    /// it, and two spellings are two keys. Any other path, which is every
+    /// name in ASCII, is its own key. Apple hands back a file URL's path
+    /// decomposed, so there a name is spelled one way only.
+    static func key(ofPath path: String, inside root: String) -> String? {
+        guard let relative = relativePath(of: path, inside: root) else { return nil }
+        let path = String(decoding: relative, as: UTF8.self)
+        guard !path.utf8.elementsEqual(path.precomposedStringWithCanonicalMapping.utf8)
+                || !path.utf8.elementsEqual(path.decomposedStringWithCanonicalMapping.utf8)
+        else { return path }
+        // After a NUL, which no path holds, so no file's own name is the key.
+        return path + "\u{0}" + path.utf8.map { String($0, radix: 16) }.joined(separator: ".")
+    }
+
+    /// `path` below `root`, compared byte for byte, so a sibling folder
+    /// spelled another way is never taken for the library's own.
+    private static func relativePath(of path: String, inside root: String) -> String.UTF8View.SubSequence? {
+        let prefix = Array((root + "/").utf8)
+        let bytes = path.utf8
+        guard bytes.starts(with: prefix) else { return nil }
+        return bytes.dropFirst(prefix.count)
     }
 
     private static func milliseconds(_ date: Date) -> Int64 {
