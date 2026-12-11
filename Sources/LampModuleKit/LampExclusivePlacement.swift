@@ -179,7 +179,10 @@ public struct LampExclusivePlacement: Sendable {
             failure = moveExclusively(incoming)
         }
         if Self.isUnsupported(failure) {
-            if let held = try held(incoming, at: destination) { return (held, nil) }
+            if let held = try held(incoming, at: destination) {
+                placed = held == .alreadyHere
+                return (held, nil)
+            }
             failure = moves.plainRename(incoming.path, destination.path)
         }
         if failure == 0 {
@@ -189,6 +192,11 @@ public struct LampExclusivePlacement: Sendable {
         guard failure == EEXIST, let held = try held(incoming, at: destination) else {
             throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO)
         }
+        // Put there by someone else while this staged: the folder did
+        // change, and its date says so, so it is not put back. Otherwise
+        // anything else they added beside it would wait, unseen, for an
+        // unrelated change.
+        placed = held == .alreadyHere
         return (held, nil)
     }
 

@@ -220,6 +220,37 @@ struct LampExclusivePlacementTests {
         #expect(place.nothingStaged)
     }
 
+    /// Staged beside its place for another volume, the file found the same
+    /// picture put there meanwhile, with another beside it: the folder did
+    /// change, so its date is not put back, or the other would wait unseen
+    /// by anything that reads the folder's date. Found by Codex.
+    @Test func aMatchPutThereWhileStagingBesideLeavesTheFolderItsDate() throws {
+        let place = try Place()
+        defer { place.remove() }
+        try FileManager.default.createDirectory(at: place.folder, withIntermediateDirectories: true)
+        let old = Date(timeIntervalSince1970: 1_600_000_000)
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: place.folder.path)
+        let staging = place.staging.lastPathComponent
+        let destination = place.folder.appendingPathComponent("one.png")
+        let folder = place.folder
+        let moves = LampExclusivePlacement.Moves(
+            rename: { from, to in
+                if from.contains("/\(staging)/") { return EXDEV }
+                try? Data("theirs".utf8).write(to: destination)
+                try? Data("another".utf8).write(to: folder.appendingPathComponent("two.png"))
+                return EEXIST
+            },
+            link: { _, _ in EIO }
+        )
+        let placement = LampExclusivePlacement(stagingFolder: place.staging, moves: moves)
+
+        #expect(try placement.place(copyOf: place.source, at: destination) == .alreadyHere)
+        #expect(try place.contents(place.folder) == ["one.png", "two.png"])
+        let date = try FileManager.default.attributesOfItem(atPath: place.folder.path)[.modificationDate] as? Date
+        #expect(date != old)
+        #expect(place.nothingStaged)
+    }
+
     /// Where the C library has no exclusive rename, the link is what says
     /// the staging folder is on another volume, and the file is staged
     /// beside its place and goes in from there all the same. Found by Codex.

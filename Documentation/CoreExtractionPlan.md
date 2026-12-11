@@ -63,6 +63,27 @@ decision that lives only in an app can't be held to the Lean model
 | 7 | The writing workspace, then one `WritingReviewSession` for both apps; `LampWorkspaceSync` follows, closing item 5's participant | L | per piece | Mac and phone |
 | 8 | When Windows is real: the agent runtime and the MCP handler, behind a process seam, probably a target of their own. Android needs the phone's remote-client logic in core instead | L | separate plans | — |
 
+## Item 5's steps
+
+Each lands in core and the Mac together, green alone. The detail, with
+line numbers as of 2026-12-10, is the planner's report beside the plans
+(`Personal Repos/lamp-core-extraction-item5-plan.md`).
+
+1. Done: `LampFileModification` is `LampModuleKit`'s, and the Mac's pass
+   library places pictures through core's `LampExclusivePlacement`.
+2. The deck ledger and the Mac's half of `LampSyncBundleLedgers`.
+3. The Mac's `LampSyncLocalFiles` extension and `CommentaryMediaPlacement`,
+   and the library half of `LampSyncLocalWork`.
+4. The pass library, with the workspace participant's install half.
+5. The pass, with core's own install checks over a `LampLibrary` on Linux.
+
+The Mac's workspace files and writing documents reach the pass through a
+participant it hands in (`LampSyncPassParticipant`), which item 7 removes.
+Without one, core's pass declines `.writingDocument` as it does
+`.workspaceFile`, so a client without one syncs a writing's documents only
+from item 7 (owner, 2026-12-10). The moved pass stays `@MainActor`, as the
+Mac's is, and takes a logging closure, since core has no logger.
+
 ## Constraints
 
 - **Coverage.** `Sources/LampCore/LampSync*.swift` is a coverage pattern: a
