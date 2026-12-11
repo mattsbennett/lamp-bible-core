@@ -151,6 +151,12 @@
       ],
       "boundary": "`macSettings` has no merge of its own: the newer copy stands. The shared keys go through the preference ledger, which wins where both carry a key."
     },
+    "Sources/LampCore/LampSyncLocalFiles.swift": {
+      "boundary": "Gathers what a `LampLibrary` holds as `LampSyncFilePlan.Local`: each installed module placed by `LampInstalledModuleFile.syncPath()`, never its storage-key filename; the collections under the IDs the phone uses; a writing's, a note's, a book's and a commentary's pictures, and its decks and review marks, by the layout's paths. `LampCommentaryMediaPlacement` decides only where a commentary's pictures may go on this volume, by core's `LampBookMediaFiles` rules, and refuses one it cannot place rather than guess whose a folder is (`decisions/0013`). It decides nothing about what syncs; the plan does (`filePlanAction`). A client gathers what it keeps beside the library itself: the Mac its workspaces."
+    },
+    "Sources/LampCore/LampSyncLocalWork.swift": {
+      "boundary": "When a client starts a pass, not what a pass does: the modification times of everything a library publishes that no ledger records — modules installed and removed, a commentary's pictures, decks, review marks — so work done here is published without anyone pressing Sync. It decides nothing. A source left out of it is not lost but late: it waits for the next pass, and what that pass then does to it is `filePlanAction`'s. A client adds the marks of what it keeps beside the library; the kinds are held to core's own by the Mac's `everyKindOfSyncedFileIsReadFromSomewhere`, which reads both halves."
+    },
     "Sources/LampCore/LampSyncPlanProgress.swift": {
       "rules": [
         "planMarkIsSet",
@@ -1169,10 +1175,10 @@
       "boundary": "Sentences for sync errors shown to the person. Core's errors now carry their own descriptions; this decides nothing."
     },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncLocalFiles.swift": {
-      "boundary": "Gathers what the Mac holds as `LampSyncFilePlan.Local`: each installed module placed by core's `LampInstalledModuleFile.syncPath()`, never its storage-key filename, and a digest of the bytes on disk. It decides nothing; the plan does (`filePlanAction`)."
+      "boundary": "Gathers the files of the Mac's writing workspaces as `LampSyncFilePlan.Local`, from what its exporter placed (`LampWorkspaceSync.WorkspaceExportRecord`): workspace files, and each writing's documents under their names in NFC. What the library holds is core's gather (`Sources/LampCore/LampSyncLocalFiles.swift`). It decides nothing; the plan does (`filePlanAction`)."
     },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncLocalWork.swift": {
-      "boundary": "When the Mac starts a pass, not what a pass does: the modification times of everything it publishes that no ledger records — modules installed and removed, a commentary's pictures, decks, workspaces and skills — so work done here is published without anyone pressing Sync. It decides nothing. A source left out of it is not lost but late: it waits for the next pass, and what that pass then does to it is `filePlanAction`'s. The kinds are held to core's own by `everyKindOfSyncedFileIsReadFromSomewhere` in the Mac's tests."
+      "boundary": "When the Mac starts a pass, not what a pass does: core's marks for the library, and the modification times of the Mac's own skills and each workspace's files and skill selection, so work done here is published without anyone pressing Sync. It decides nothing. A source left out of it is not lost but late: it waits for the next pass, and what that pass then does to it is `filePlanAction`'s. The kinds are held to core's own by `everyKindOfSyncedFileIsReadFromSomewhere` in the Mac's tests, over both halves."
     },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncMacPass.swift": {
       "rules": [

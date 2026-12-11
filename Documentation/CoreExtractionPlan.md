@@ -75,8 +75,12 @@ line numbers as of 2026-12-10, is the planner's report beside the plans
    a client's prune in as `afterRemovingDecks`, and applying the bundle's
    ledgers to a `LampLibrary` is core's `LampSyncBundleLedgers`. The Mac
    keeps decks to and from a backup, and the prune.
-3. The Mac's `LampSyncLocalFiles` extension and `CommentaryMediaPlacement`,
-   and the library half of `LampSyncLocalWork`.
+3. Done: gathering what a `LampLibrary` holds is core's `LampSyncLocalFiles`
+   extension, with `LampCommentaryMediaPlacement`, and the library's marks
+   are core's `LampSyncLocalWork.marks(inLibraryAt:fileManager:)`. The Mac
+   keeps its workspaces' gather and marks. The reasons the moved gather
+   gives for a picture left alone still say "this Mac"; a client off the
+   Mac rewords them.
 4. The pass library, with the workspace participant's install half.
 5. The pass, with core's own install checks over a `LampLibrary` on Linux.
 
