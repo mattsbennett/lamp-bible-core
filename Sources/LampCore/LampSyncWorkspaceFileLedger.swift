@@ -1,0 +1,605 @@
+import Foundation
+import LampModuleKit
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
+
+/// What sync last saw of a workspace's own files, and which have been deleted
+/// or added since, so that a deletion reaches other devices instead of being undone
+/// by their copies. Times are milliseconds since 1970.
+///
+/// Workspace files change outside Lamp too — agents and Finder delete them —
+/// so deletions are found by comparing with the last sync rather than recorded
+/// as they happen.
+///
+/// Keys are Swift strings. Canonically equivalent names share a key even
+/// on filesystems that can store both spellings.
+public struct LampWorkspaceFileLedger: Codable, Equatable {
+    public static let portableFilename = "DeletedFiles.json"
+    private static let localFilename = "sync-files.json"
+
+    var formatVersion = 1
+    /// Files present after the last sync, with their modification times. Nil
+    /// until a first sync, which records what's there and nothing more: a device
+    /// first syncing after an upgrade must not treat its files as new.
+    public var synced: [String: Int64]?
+    public var deletedAt: [String: Int64] = [:]
+    /// When context files appeared here. Context files are links to shared
+    /// objects whose modification times are those of whichever copy came
+    /// first, so a file added again could look older than its own deletion.
+    public var presentSince: [String: Int64] = [:]
+    /// What this reader has done to each source, by key: let it go to the
+    /// server, or asked for it back. One act per path, or none.
+    ///
+    /// **Local only** — it is not in `Portable`, because it is this device's
+    /// housekeeping and no other device's business. Whether the file is
+    /// *here* is never stored: it is observed, every time, from the disk.
+    /// Everything the feature shows or withholds is a function of the two
+    /// (`decisions/0021`, "one act per path").
+    ///
+    /// This replaced a set of offloaded keys and a dictionary of fetch times
+    /// whose value meant "asked at" until the file arrived and "landed at"
+    /// after. Four review rounds found defects in that pair, nearly all of
+    /// one shape: two representations that had to agree and did not. A key
+    /// cannot be both offloaded and wanted now, because it holds one value.
+    ///
+    /// Recorded rather than inferred, which is the fourth time that
+    /// distinction has had to be made (`decisions/0016`, `0017`, `0018`).
+    /// Withholding every absent source looked equivalent and is not: it
+    /// cannot tell a file this device offloaded from one it has never seen, so a
+    /// new device withheld every source in the library and could never fetch
+    /// one. Absence is not a fact about intent.
+    public var acts: [String: SourceAct] = [:]
+
+    /// When each context file was first seen **here**, by this device — attached
+    /// here, or installed by a pass. Local only, like `acts`.
+    ///
+    /// Kept apart from `presentSince`, which is portable and settles
+    /// deletions across devices: an arrival here is this device's fact, and
+    /// stamping the shared one on every download would move when other devices
+    /// judge a deletion to have happened. It is what the sweep's grace runs
+    /// from. A pass installs a source *between* the gather's note and the
+    /// record of what is now present, so the gather never sees it arrive —
+    /// both places stamp this.
+    public var arrivedAt: [String: Int64] = [:]
+
+    /// The quarantine marker each offloaded source carried, kept while it is
+    /// away and put back when it is downloaded. Local only.
+    ///
+    /// No store carries extended attributes, so a source downloaded from the
+    /// server comes back without the mark macOS uses to treat a file as having
+    /// come from outside. For a document that changes nothing; for a script
+    /// attached as a source, which an agent in the workspace might run, it
+    /// would turn a file macOS checks into one it does not. Keeping the mark
+    /// is cheaper than keeping every downloaded PDF on disk.
+    public var quarantine: [String: String] = [:]
+
+    /// The digest of each source as it left, so the copy that comes back can
+    /// be told from another: the quarantine mark goes only onto the same
+    /// bytes, and a copy that differs is said (`decisions/0022`).
+    public var offloadedDigest: [String: String] = [:]
+
+    /// What a pass found about sources that came back, for the next look at
+    /// the ledgers to say and clear: `changed` where the copy that came back
+    /// is not the one that left, `unmarked` where its quarantine would not
+    /// take. Nothing is deleted for either.
+    var returnNotices: [String: ReturnNotice] = [:]
+
+    enum ReturnNotice: String, Codable, Sendable { case changed, unmarked }
+
+    /// Sources away from this device that the server's manifest neither counts
+    /// nor records the deletion of — a tombstone expired, or an older
+    /// manifest restored. Drawn as no longer on the server for the reader to
+    /// remove from the list; never forgotten on absence alone, which is the
+    /// inference `decisions/0018` refuses.
+    public var unaccounted: Set<String> = []
+
+    /// Which file a request to offload was made about, as its place on disk
+    /// (`device:inode`). A file attached later at the same path — the first
+    /// one deleted in Finder and another dropped in under its name, between
+    /// two passes or before the first — is not the one the reader chose, and
+    /// carrying the request over to it would send away a file nobody asked
+    /// about. Absent for a request from before this was kept.
+    public var leavingFile: [String: String] = [:]
+
+    public static func place(of identity: LampFileIdentity) -> String {
+        "\(identity.device):\(identity.inode)"
+    }
+
+    public enum SourceAct: String, Codable, Equatable, Sendable {
+        /// The reader asked for this source to go back to the server. Its
+        /// file is still here: the offload happens after the next sync
+        /// finishes, alongside the inactivity sweep, so that every deletion
+        /// happens at one moment, with a fresh look at the server and nothing
+        /// else running (owner's decision, `decisions/0021`). The only act a
+        /// present file keeps.
+        case leaving
+        /// This device let the file go; the server keeps it. Withheld while no
+        /// file is here.
+        case offloaded
+        /// The reader asked for it back. Not withheld, so a pass fetches it;
+        /// drawn as on its way until it arrives.
+        case wanted
+    }
+
+    /// Decoded field by field, because a ledger written before a field
+    /// existed must still be read.
+    ///
+    /// Swift's synthesized `Decodable` demands every key, default value or
+    /// not, and `load` answers a *fresh* ledger when decoding throws — so
+    /// adding `offloaded` silently discarded every `sync-files.json` on
+    /// disk, losing what each workspace had last synced. A file removed
+    /// before the next pass would then have come back. Each field is
+    /// optional here so the next one added cannot do it again.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        formatVersion = try container.decodeIfPresent(Int.self, forKey: .formatVersion) ?? 1
+        synced = try container.decodeIfPresent([String: Int64].self, forKey: .synced)
+        deletedAt = try container.decodeIfPresent(
+            [String: Int64].self, forKey: .deletedAt
+        ) ?? [:]
+        presentSince = try container.decodeIfPresent(
+            [String: Int64].self, forKey: .presentSince
+        ) ?? [:]
+        acts = try container.decodeIfPresent(
+            [String: SourceAct].self, forKey: .acts
+        ) ?? [:]
+        arrivedAt = try container.decodeIfPresent(
+            [String: Int64].self, forKey: .arrivedAt
+        ) ?? [:]
+        quarantine = try container.decodeIfPresent(
+            [String: String].self, forKey: .quarantine
+        ) ?? [:]
+        leavingFile = try container.decodeIfPresent(
+            [String: String].self, forKey: .leavingFile
+        ) ?? [:]
+        offloadedDigest = try container.decodeIfPresent(
+            [String: String].self, forKey: .offloadedDigest
+        ) ?? [:]
+        returnNotices = try container.decodeIfPresent(
+            [String: ReturnNotice].self, forKey: .returnNotices
+        ) ?? [:]
+        unaccounted = try container.decodeIfPresent(
+            Set<String>.self, forKey: .unaccounted
+        ) ?? []
+    }
+
+    public init() {}
+
+    public struct Portable: Codable, Equatable {
+        var formatVersion = 1
+        var deletedAt: [String: Int64]
+        var presentSince: [String: Int64]
+
+        @LampWritingWorkspaceFiles
+        public func write(to url: URL) throws {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(self).write(to: url, options: .atomic)
+        }
+    }
+
+    /// In NFC, as core names a document: macOS can hand a name back
+    /// decomposed, and one name spelled two ways is one file.
+    public static func documentKey(_ filename: String) -> String {
+        "Documents/" + filename.precomposedStringWithCanonicalMapping
+    }
+
+    /// A key as `documentKey` now spells it. A ledger written before that
+    /// can hold a document's key decomposed.
+    public static func normalized(_ key: String) -> String {
+        key.hasPrefix("Documents/") ? documentKey(String(key.dropFirst("Documents/".count))) : key
+    }
+    public static func contextKey(_ relativePath: String) -> String { "Context/" + relativePath }
+    /// Records a deletion made on purpose, for a key whose file is already
+    /// gone.
+    ///
+    /// The counterpart to `noteChanges` no longer inferring one for a context
+    /// file: the act writes it down, and nothing else does. Stamped with when
+    /// it was recorded, because context files' modification times are not
+    /// comparable across devices.
+    public mutating func recordDeletion(of key: String, now: Date = Date()) {
+        let key = Self.normalized(key)
+        deletedAt[key] = max(deletedAt[key] ?? .min, Self.milliseconds(now))
+        synced?[key] = nil
+        presentSince[key] = nil
+        // Neither on the server for this device nor on its way here.
+        acts[key] = nil
+        quarantine[key] = nil
+        offloadedDigest[key] = nil
+    }
+
+    /// This device lets a source go. Noted before the file is unlinked, so a
+    /// crash between the two reads as "offloaded, and still here" — which the
+    /// next gather clears, because the file is present — rather than as a
+    /// file gone and unrecorded.
+    ///
+    /// Returns what the last sync recorded for the key, so a caller whose
+    /// unlink then fails can put it back.
+    @discardableResult
+    public mutating func noteOffloaded(_ key: String) -> Int64? {
+        let key = Self.normalized(key)
+        let baseline = synced?[key]
+        acts[key] = .offloaded
+        synced?[key] = nil
+        return baseline
+    }
+
+    /// The reader asked for a source back.
+    public mutating func noteWanted(_ key: String) {
+        acts[key] = .wanted
+    }
+
+    /// The reader asked for a source to go back to the server, after the
+    /// next sync.
+    public mutating func noteLeaving(_ key: String, file: String? = nil) {
+        acts[key] = .leaving
+        leavingFile[key] = file
+    }
+
+    /// Whatever this device had done to the source no longer applies: it
+    /// stayed, or another device deleted it, or the server no longer counts
+    /// it. Neither "on the server" nor "on its way".
+    ///
+    /// `baseline`, where given, is what the last sync had recorded before an
+    /// offload that did not go through; it is put back so the attempt leaves
+    /// nothing behind.
+    public mutating func forgetAct(_ key: String, restoring baseline: Int64? = nil) {
+        let key = Self.normalized(key)
+        acts[key] = nil
+        quarantine[key] = nil
+        offloadedDigest[key] = nil
+        if let baseline { synced?[key] = baseline }
+    }
+
+    /// The context paths holding `act`, relative to the context directory.
+    func contextPaths(withAct act: SourceAct) -> [String] {
+        let prefix = Self.contextKey("")
+        return acts
+            .filter { $0.value == act && $0.key.hasPrefix(prefix) }
+            .map { String($0.key.dropFirst(prefix.count)) }
+            .filter { !$0.isEmpty }
+            .sorted()
+    }
+
+    /// Every context path this device has done anything to, with what.
+    public func contextActs() -> [String: SourceAct] {
+        let prefix = Self.contextKey("")
+        var paths: [String: SourceAct] = [:]
+        for (key, act) in acts where key.hasPrefix(prefix) {
+            let path = String(key.dropFirst(prefix.count))
+            if !path.isEmpty { paths[path] = act }
+        }
+        return paths
+    }
+
+    public static func isContextKey(_ key: String) -> Bool { key.hasPrefix("Context/") }
+    public static func isDocumentKey(_ key: String) -> Bool { key.hasPrefix("Documents/") }
+
+    /// Whether a source arrived here recently enough to be left alone.
+    ///
+    /// The sweep's grace, by **arrival**, however the file came: a download
+    /// the reader asked for, an attachment, another device's copy. Not by when
+    /// anything was asked for — a download that took longer than the grace
+    /// itself arrived already expired — and not by any of the writing's
+    /// activity clocks, none of which an attachment moves: a PDF attached to
+    /// a six-month-old writing, in preparation for working on it, was
+    /// otherwise offloaded two passes later.
+    ///
+    /// Read from `arrivedAt`, which both the gather and a pass's import
+    /// stamp; `synced[key] == nil` covers anything neither has recorded yet.
+    public func isNewHere(_ key: String, now: Date, grace: TimeInterval) -> Bool {
+        let key = Self.normalized(key)
+        guard let synced, synced[key] != nil else { return true }
+        guard let arrived = arrivedAt[key] else { return false }
+        return arrived >= Self.milliseconds(now.addingTimeInterval(-grace))
+    }
+
+    public static func milliseconds(_ date: Date) -> Int64 {
+        Int64((date.timeIntervalSince1970 * 1_000).rounded(.down))
+    }
+
+    public var isEmpty: Bool { deletedAt.isEmpty && presentSince.isEmpty }
+    public var portable: Portable { Portable(deletedAt: deletedAt, presentSince: presentSince) }
+
+    public static func load(in workspace: URL) -> LampWorkspaceFileLedger {
+        guard let data = try? Data(contentsOf: url(in: workspace)),
+              let ledger = try? JSONDecoder().decode(LampWorkspaceFileLedger.self, from: data)
+        else { return LampWorkspaceFileLedger() }
+        return ledger
+    }
+
+    /// The ledger, or nil where one is there and could not be read.
+    ///
+    /// `load` answers a fresh ledger for both "no ledger yet" and "a ledger
+    /// that would not read", which is right for a pass — there is nothing to
+    /// carry forward either way. It is wrong for the lock on where sync
+    /// points: a ledger that would not read may be holding the last offload,
+    /// and reading it as empty would lift the lock while the only copy sat on
+    /// the server.
+    ///
+    /// "No ledger" only where reading it says the file does not exist.
+    /// Asking `fileExists` first answered false for a ledger in a folder Lamp
+    /// had lost permission to search — and an empty ledger then.
+    public static func loadIfReadable(in workspace: URL) -> LampWorkspaceFileLedger? {
+        let data: Data
+        do {
+            data = try Data(contentsOf: url(in: workspace))
+        } catch {
+            #if canImport(Darwin)
+            if (error as? CocoaError)?.code == .fileReadNoSuchFile {
+                return LampWorkspaceFileLedger()
+            }
+            #else
+            // Foundation can report a generic read error for a missing path.
+            // Confirm ENOENT without mistaking an inaccessible path for absence.
+            var info = stat()
+            if fstatat(AT_FDCWD, url(in: workspace).path, &info, 0) != 0, errno == ENOENT {
+                return LampWorkspaceFileLedger()
+            }
+            #endif
+            return nil
+        }
+        return try? JSONDecoder().decode(LampWorkspaceFileLedger.self, from: data)
+    }
+
+    public struct UnreadableLedger: LocalizedError {
+        public init() {}
+
+        public var errorDescription: String? {
+            "This writing's sync record could not be read, so Lamp left it alone rather than write over it."
+        }
+    }
+
+    @LampWritingWorkspaceFiles
+    public func save(in workspace: URL) throws {
+        let destination = Self.url(in: workspace)
+        // Never over one that is there and will not read: it may hold the
+        // last offload, and the lock on where sync points depends on it
+        // reading as unknown. Every mutation goes through here, so the button
+        // that would have written a fresh ledger over it now fails instead.
+        guard Self.loadIfReadable(in: workspace) != nil else { throw UnreadableLedger() }
+        try FileManager.default.createDirectory(
+            at: destination.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        // A binding outlives nothing but its request. What is kept about a
+        // source that left goes when a copy is checked (`checkReturns`), or
+        // with the source (`forgetAct`, `recordDeletion`) — not with the act,
+        // which a gather answers before an interrupted import's copy has
+        // been checked.
+        var saved = self
+        saved.leavingFile = leavingFile.filter { acts[$0.key] == .leaving }
+        saved.unaccounted = unaccounted.filter { acts[$0] == .offloaded || acts[$0] == .wanted }
+        try encoder.encode(saved).write(to: destination, options: .atomic)
+    }
+
+    public static func portable(in url: URL) -> Portable? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(Portable.self, from: data)
+    }
+
+    private static func url(in workspace: URL) -> URL {
+        LampAgentChatTranscriptStore.directory(in: workspace).appendingPathComponent(localFilename)
+    }
+
+    /// Compares the files present now with those at the last sync, and
+    /// returns the keys found deleted since.
+    @discardableResult
+    public mutating func noteChanges(present: [String: Int64], now: Date = Date()) -> [String] {
+        let present = Dictionary(present.map { (Self.normalized($0.key), $0.value) }, uniquingKeysWith: max)
+        let time = Self.milliseconds(now)
+        guard let recorded = self.synced else {
+            // The first pass records what is there and nothing more: a device
+            // first syncing after an upgrade must not treat its files as new.
+            // Except for the sweep's grace, which is this device's own and costs
+            // nothing to give: everything here counts as arriving now, so a
+            // source attached to a workspace that had never synced is not
+            // offloaded at the next opportunity. The portable `presentSince`
+            // is left alone, as before.
+            self.synced = present
+            for key in present.keys where Self.isContextKey(key) && arrivedAt[key] == nil {
+                arrivedAt[key] = time
+            }
+            return []
+        }
+        let synced = Dictionary(recorded.map { (Self.normalized($0.key), $0.value) }, uniquingKeysWith: max)
+        var deleted: [String] = []
+        for (key, modified) in synced where present[key] == nil {
+            // **A missing context file is not a deletion.** Absence is not a
+            // fact about intent: a source may be gone because the reader
+            // removed it, because this device offloaded it to free space, or
+            // because something in the workspace tidied up — and inferring
+            // "delete it everywhere" from any of those is how a reader loses
+            // an 86 MB source they never meant to touch. It is the same
+            // mistake `decisions/0016` and `0017` were written about, in a
+            // third place: only the code that did the removing can say why.
+            //
+            // So a context deletion is recorded by the act that makes it
+            // (`WorkspaceContextFileStore.deleteContextFile`), and a context
+            // file that is merely absent is left to the gather, which
+            // withholds it: present on the server, absent here, fetched when
+            // asked for. A document keeps the old behaviour — its deletion
+            // covers the last version this device had, so a later edit made
+            // elsewhere survives it.
+            guard !Self.isContextKey(key) else { continue }
+            deletedAt[key] = max(deletedAt[key] ?? .min, modified)
+            deleted.append(key)
+        }
+        for key in present.keys where synced[key] == nil && Self.isContextKey(key) {
+            presentSince[key] = max(presentSince[key] ?? .min, time)
+            arrivedAt[key] = time
+        }
+        // A file here answers whatever was done to its path — an offload whose
+        // unlink never happened, a download that has landed — except a
+        // request to offload it, which is about a file that is here.
+        for key in present.keys where Self.isContextKey(key) && acts[key] != .leaving {
+            acts[key] = nil
+        }
+        // And a request to offload a file that has since gone goes with it:
+        // a file attached later at that path is another file, which nobody
+        // asked to send away. Any such request, synced or not — one made
+        // about a file attached since the last pass has no synced entry. An
+        // offload notes `.offloaded` before it unlinks, so its own removal
+        // never reads as this. A file replaced between two passes is caught
+        // by `leavingFile` instead.
+        for (key, act) in acts
+        where act == .leaving && Self.isContextKey(key) && present[Self.normalized(key)] == nil {
+            acts[key] = nil
+        }
+        self.synced = present
+        return deleted
+    }
+
+    /// A document a pass put here or removed, as the last sync's: a removal
+    /// a pass carried out is not this device's own deletion, and a document a
+    /// pass brought is one whose removal later is.
+    public mutating func noteSynced(_ key: String, modified: Int64?) {
+        guard synced != nil else { return }
+        synced?[key] = modified
+    }
+
+    /// Puts back the quarantine of every source here that left with one, and
+    /// forgets those that went back. One that will not take stays, to be
+    /// tried after the next pass.
+    /// Checks each source that has come back against what left: the same
+    /// bytes get their quarantine mark back; a different copy is said, and
+    /// marked with nothing — the mark was about the file that left, not
+    /// about whatever now has its name. Neither case deletes anything: a
+    /// missing mark is a thing to say, not a reason to throw away a file the
+    /// reader may have put there (`decisions/0022`).
+    ///
+    /// What left is kept until a copy at the path has been checked, whenever
+    /// that is: on the import that brought it, or — where that import failed
+    /// after writing it — at the next gather, before the act is answered. A
+    /// copy that differs is said only by the import, which knows it came from
+    /// the server; at a gather it may be a file the reader put there, and its
+    /// entries are simply dropped.
+    @LampWritingWorkspaceFiles
+    public mutating func checkReturns(inContextOf workspace: URL, sayChanged: Bool) {
+        let context = workspace.appendingPathComponent("context", isDirectory: true)
+        let prefix = Self.contextKey("")
+        for (key, left) in offloadedDigest where key.hasPrefix(prefix) {
+            let path = String(key.dropFirst(prefix.count))
+            guard LampWorkspaceSources.isHere(path, inContextOf: workspace) else { continue }
+            let file = context.appendingPathComponent(path)
+            guard let digest = try? LampSyncContentRevision.digest(forFileAt: file) else { continue }
+            defer {
+                offloadedDigest[key] = nil
+                quarantine[key] = nil
+            }
+            guard digest == left else {
+                if sayChanged { returnNotices[key] = .changed }
+                continue
+            }
+            #if canImport(Darwin)
+            guard let mark = quarantine[key] else { continue }
+            // After consolidation, which may have swapped the download for a
+            // link to an object already in the store: a mark set before it
+            // would be on a copy that no longer exists. The object is
+            // read-only, and macOS will not write an attribute to a file this
+            // process cannot write, so the owner's write bit is lifted for the
+            // one call and put back.
+            var info = stat()
+            guard lstat(file.path, &info) == 0 else { continue }
+            // One inode can be more than this source: consolidation links
+            // identical files to one stored object, which is the object's
+            // link and this path's — two — and any more are other sources.
+            // Marking a shared inode marks them all, so where they already
+            // carry something else, or nothing, this one goes unmarked and
+            // is said.
+            if info.st_nlink > 2, Self.quarantineMark(of: file) != mark {
+                returnNotices[key] = .unmarked
+                continue
+            }
+            let mode = info.st_mode & 0o7777
+            let lifted = mode & S_IWUSR == 0
+            if lifted { chmod(file.path, mode | S_IWUSR) }
+            let set = Data(mark.utf8).withUnsafeBytes {
+                setxattr(file.path, "com.apple.quarantine", $0.baseAddress, $0.count, 0, XATTR_NOFOLLOW)
+            }
+            if lifted { chmod(file.path, mode) }
+            if set != 0 { returnNotices[key] = .unmarked }
+            #else
+            // This device cannot restore an Apple quarantine mark.
+            if quarantine[key] != nil { returnNotices[key] = .unmarked }
+            #endif
+        }
+    }
+
+    static func quarantineMark(of file: URL) -> String? {
+        #if canImport(Darwin)
+        let size = getxattr(file.path, "com.apple.quarantine", nil, 0, 0, XATTR_NOFOLLOW)
+        guard size > 0 else { return nil }
+        var value = [UInt8](repeating: 0, count: size)
+        guard getxattr(file.path, "com.apple.quarantine", &value, size, 0, XATTR_NOFOLLOW) == size
+        else { return nil }
+        return String(decoding: value, as: UTF8.self)
+        #else
+        return nil
+        #endif
+    }
+
+    public mutating func recordSynced(_ present: [String: Int64], now: Date = Date()) {
+        // What the pass has just installed arrives here now. It went in
+        // after the gather's note and goes into `synced` here, so nothing
+        // else would ever see it arrive — and without this a source
+        // downloaded into a closed, idle writing reads as settled and the
+        // sweep can take it straight back.
+        let time = Self.milliseconds(now)
+        let before = synced ?? [:]
+        for key in present.keys where before[key] == nil && Self.isContextKey(key) {
+            arrivedAt[key] = time
+            if acts[key] != .leaving { acts[key] = nil }
+        }
+        synced = present
+    }
+
+    public mutating func merge(_ portable: Portable?) {
+        guard let portable else { return }
+        deletedAt.merge(portable.deletedAt) { max($0, $1) }
+        presentSince.merge(portable.presentSince) { max($0, $1) }
+    }
+
+    public func isDeleted(_ key: String, modified: Int64) -> Bool {
+        guard let deleted = deletedAt[key] else { return false }
+        return deleted >= max(modified, presentSince[key] ?? .min)
+    }
+
+    /// Whether this workspace held the document at the last sync. Read on
+    /// the workspace's owner.
+    @LampWritingWorkspaceFiles
+    static func lastSyncHeld(document name: String, in workspace: URL) -> Bool {
+        let key = LampWorkspaceFileLedger.documentKey(name)
+        return LampWorkspaceFileLedger.load(in: workspace).synced.map { synced in
+            synced.keys.contains { LampWorkspaceFileLedger.normalized($0) == key }
+        } == true
+    }
+
+    /// Noted in the workspace's ledger, on its owner, so a source asked for
+    /// back at the same moment is not written over. Use the modification
+    /// date the pass read as it left the file, or nil if it removed the
+    /// file. A ledger that cannot be written leaves the next comparison
+    /// to find the change.
+    @LampWritingWorkspaceFiles
+    static func didSync(
+        document name: String, in workspace: URL, modified: Date?, fileManager: FileManager
+    ) {
+        var ledger = LampWorkspaceFileLedger.load(in: workspace)
+        // A workspace a pass has just made has no baseline yet, and with
+        // none a document removed before the next export would never be
+        // seen to go: the first comparison only records what is there.
+        if ledger.synced == nil, let files = try? LampWorkspaceSources.workspaceFiles(in: workspace, fileManager: fileManager) {
+            ledger.noteChanges(present: files.mapValues(\.modified))
+        }
+        ledger.noteSynced(
+            LampWorkspaceFileLedger.documentKey(name),
+            modified: modified.map(LampWorkspaceFileLedger.milliseconds)
+        )
+        try? ledger.save(in: workspace)
+    }
+}

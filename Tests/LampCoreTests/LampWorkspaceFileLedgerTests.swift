@@ -1,0 +1,490 @@
+import Foundation
+import LampModuleKit
+import Testing
+@testable import LampCore
+
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
+
+struct LampWorkspaceFileLedgerTests {
+    private struct Fixture {
+        let library: URL
+        let workspace: URL
+
+        init() throws {
+            library = FileManager.default.temporaryDirectory
+                .appendingPathComponent("lamp-workspace-ledger-\(UUID().uuidString)", isDirectory: true)
+            workspace = LampWritingWorkspace.root(libraryRootURL: library)
+                .appendingPathComponent("talk-123", isDirectory: true)
+            try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        }
+
+        func remove() { try? FileManager.default.removeItem(at: library) }
+    }
+
+    private func write(_ text: String, to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: url)
+    }
+
+    @Test func aMissingLedgerIsEmptyAndAnUnreadableLedgerIsUnknown() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let file = LampAgentChatTranscriptStore.directory(in: fixture.workspace)
+            .appendingPathComponent("sync-files.json")
+
+        #expect(LampWorkspaceFileLedger.loadIfReadable(in: fixture.workspace) == LampWorkspaceFileLedger())
+
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true)
+        #expect(LampWorkspaceFileLedger.loadIfReadable(in: fixture.workspace) == nil)
+    }
+
+    /// A folder at an offloaded file's path does not count as the file
+    /// being here.
+    ///
+    /// Counting it lifted the withholding, so the next pass tried to install
+    /// the server's copy over a directory and broke the workspace's import.
+    @Test func afolderAtAnOffloadedPathKeepsItWithheld() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let context = fixture.workspace.appendingPathComponent("context")
+        let member = try LampWritingWorkspaceLayout.contextPath(
+            folder: fixture.workspace.lastPathComponent, relativePath: "history.pdf"
+        )
+        var ledger = LampWorkspaceFileLedger.load(in: fixture.workspace)
+        ledger.noteOffloaded(LampWorkspaceFileLedger.contextKey("history.pdf"))
+        try await ledger.save(in: fixture.workspace)
+        try FileManager.default.createDirectory(
+            at: context.appendingPathComponent("history.pdf", isDirectory: true),
+            withIntermediateDirectories: true
+        )
+
+        #expect(await LampWorkspaceSources.offloadedSources(inLibraryAt: fixture.library).contains(member))
+    }
+
+    /// Only the manifest of the server the offloads went to may settle them.
+    ///
+    /// Another server's manifest never counted them; forgetting them on its
+    /// word made them vanish while their only copy sat on the server they
+    /// went to. And within that server, a missing record is no reason to
+    /// keep a row: another device's deletion reaps the record, and requiring
+    /// one left the source drawn as on the server for ever.
+    @Test func onlyTheHoldingServersManifestSettlesAnOffload() async throws {
+        let held = "webdav:https://nas.example.com/s/"
+        #expect(LampWorkspaceSources.mayReconcileOffloads(withManifestOf: held, heldBy: held))
+        #expect(!LampWorkspaceSources.mayReconcileOffloads(withManifestOf: "webdav:https://other/", heldBy: held))
+
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let path = try LampWritingWorkspaceLayout.contextPath(
+            folder: fixture.workspace.lastPathComponent, relativePath: "history.pdf"
+        )
+        var ledger = LampWorkspaceFileLedger.load(in: fixture.workspace)
+        ledger.noteOffloaded(LampWorkspaceFileLedger.contextKey("history.pdf"))
+        try await ledger.save(in: fixture.workspace)
+        // No record at all: reaped when another device deleted it.
+
+        let gone = await LampWorkspaceSources.forgetActsNoLongerOnTheServer(
+            inLibraryAt: fixture.library, deleted: [path]
+        )
+        #expect(gone == [path])
+        #expect(await LampWorkspaceSources.offloadedSourceNames(in: fixture.workspace).isEmpty)
+    }
+
+    /// While offloads are outstanding, sync can be turned off and back on to
+    /// the server they went to, and pointed nowhere else (owner's decision,
+    /// `decisions/0021`).
+    ///
+    /// The server is the one written down when the first offload began, not
+    /// one inferred from records: a record is a memory of a past upload, and
+    /// an old server holding one may since have lost or replaced the file.
+    @Test func syncCannotLeaveTheServerTheOffloadsWentTo() {
+        let held = "webdav:https://nas.example.com/s/"
+        let other = "webdav:https://other.example.com/s/"
+        #expect(LampWorkspaceSources.mayPointSync(at: nil, heldBy: held), "off changes no server")
+        #expect(LampWorkspaceSources.mayPointSync(at: held, heldBy: held), "and back on returns to it")
+        #expect(!LampWorkspaceSources.mayPointSync(at: other, heldBy: held), "but nowhere else")
+        #expect(LampWorkspaceSources.mayPointSync(at: other, heldBy: nil), "and with nothing held, anywhere")
+    }
+
+    /// Download All is the way out: every offloaded source is asked back, and
+    /// the list the lock is shown from holds until they have arrived, not
+    /// merely been asked for — one on its way still exists only on the old
+    /// server.
+    @Test func downloadAllAsksForEverySourceAndTheLockHoldsUntilTheyArrive() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let context = fixture.workspace.appendingPathComponent("context")
+        var ledger = LampWorkspaceFileLedger.load(in: fixture.workspace)
+        for name in ["a.pdf", "b.pdf"] {
+            ledger.noteOffloaded(LampWorkspaceFileLedger.contextKey(name))
+        }
+        try await ledger.save(in: fixture.workspace)
+
+        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library)?.count == 2)
+
+        let asked = await LampWorkspaceSources.askForEverySourceOnTheServer(inLibraryAt: fixture.library)
+        #expect(asked == 2)
+        #expect(await LampWorkspaceSources.awaitedSourceNames(in: fixture.workspace) == ["a.pdf", "b.pdf"])
+        #expect(
+            await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library)?.count == 2,
+            "asked for is not here"
+        )
+
+        try write("a", to: context.appendingPathComponent("a.pdf"))
+        try write("b", to: context.appendingPathComponent("b.pdf"))
+        #expect(
+            await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library)?.isEmpty == true,
+            "arrived"
+        )
+    }
+
+    /// A folder on the way replaced by a link does not make an offloaded
+    /// source look present.
+    ///
+    /// The leaf is a regular file through the link, but the gather follows
+    /// no links and has no source there. Counting it as here would hide the
+    /// Download row and lift the lock on the server with nothing restored.
+    @Test func anOffloadedSourceBehindALinkedFolderIsStillOnTheServer() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let context = fixture.workspace.appendingPathComponent("context")
+        try FileManager.default.createDirectory(at: context, withIntermediateDirectories: true)
+        var ledger = LampWorkspaceFileLedger.load(in: fixture.workspace)
+        ledger.noteOffloaded(LampWorkspaceFileLedger.contextKey("notes/history.pdf"))
+        try await ledger.save(in: fixture.workspace)
+
+        let elsewhere = fixture.library.appendingPathComponent("elsewhere", isDirectory: true)
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        try write("a file of the same name", to: elsewhere.appendingPathComponent("history.pdf"))
+        try FileManager.default.createSymbolicLink(
+            at: context.appendingPathComponent("notes"), withDestinationURL: elsewhere
+        )
+
+        #expect(await LampWorkspaceSources.offloadedSourceNames(in: fixture.workspace) == ["notes/history.pdf"])
+        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library)?.count == 1)
+    }
+
+    /// An inventory that could not be read says so, rather than reading as
+    /// empty — which would lift the lock that guards the only copies.
+    @Test(.enabled(if: geteuid() != 0, "root is not refused by permission bits"))
+    func anUnreadableInventoryIsNotAnEmptyOne() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let writing = fixture.workspace.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: fixture.workspace, withIntermediateDirectories: true)
+        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library) == [], "readable and empty")
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: writing.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: writing.path)
+        }
+        #expect(
+            await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library) == nil,
+            "unreadable, which is not the same"
+        )
+    }
+
+    /// A ledger in a folder Lamp may not search is unreadable, not absent:
+    /// asking whether it exists answers no, and an empty ledger then would
+    /// lift the lock with sources only on the server.
+    @Test(.enabled(if: geteuid() != 0, "root is not refused by permission bits"))
+    func aledgerBehindAdeniedFolderIsUnreadable() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        var ledger = LampWorkspaceFileLedger()
+        ledger.noteOffloaded(LampWorkspaceFileLedger.contextKey("history.pdf"))
+        try FileManager.default.createDirectory(at: fixture.workspace, withIntermediateDirectories: true)
+        try await ledger.save(in: fixture.workspace)
+        let lamp = fixture.workspace.appendingPathComponent(".lamp", isDirectory: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: lamp.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: lamp.path) }
+
+        #expect(LampWorkspaceFileLedger.loadIfReadable(in: fixture.workspace) == nil)
+        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library) == nil)
+    }
+
+    /// The folder holding every workspace, unsearchable, is an inventory
+    /// that could not be read — not an empty one.
+    @Test(.enabled(if: geteuid() != 0, "root is not refused by permission bits"))
+    func aworkspaceFolderLampMayNotSearchIsUnknown() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try FileManager.default.createDirectory(at: fixture.workspace, withIntermediateDirectories: true)
+        let agentWorkspaces = fixture.workspace.deletingLastPathComponent().deletingLastPathComponent()
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: agentWorkspaces.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: agentWorkspaces.path) }
+        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library) == nil)
+    }
+
+    /// Download All leaves out a source a folder stands at: it cannot land,
+    /// and its failure would stop every other source in the workspace.
+    @Test func downloadAllLeavesOutAsourceAfolderHides() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let context = fixture.workspace.appendingPathComponent("context")
+        try FileManager.default.createDirectory(
+            at: context.appendingPathComponent("hidden.pdf", isDirectory: true), withIntermediateDirectories: true
+        )
+        var ledger = LampWorkspaceFileLedger()
+        ledger.noteOffloaded(LampWorkspaceFileLedger.contextKey("hidden.pdf"))
+        ledger.noteOffloaded(LampWorkspaceFileLedger.contextKey("other.pdf"))
+        try await ledger.save(in: fixture.workspace)
+
+        #expect(await LampWorkspaceSources.askForEverySourceOnTheServer(inLibraryAt: fixture.library) == 1)
+        #expect(await LampWorkspaceSources.awaitedSourceNames(in: fixture.workspace) == ["other.pdf"])
+    }
+
+    /// A link at a source's path stands in its way as surely as a folder:
+    /// the import refuses to write through it.
+    @Test func alinkAtAsourcesPathStandsInItsWay() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let context = fixture.workspace.appendingPathComponent("context")
+        let elsewhere = fixture.library.appendingPathComponent("elsewhere.pdf")
+        try write("x", to: elsewhere)
+        try FileManager.default.createDirectory(at: context, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            at: context.appendingPathComponent("history.pdf"), withDestinationURL: elsewhere
+        )
+        #expect(LampWorkspaceSources.destinationIsObstructed("history.pdf", inContextOf: fixture.workspace))
+        #expect(!LampWorkspaceSources.destinationIsObstructed("free.pdf", inContextOf: fixture.workspace))
+    }
+
+    /// Tool output is cleaned up whatever this device had done to it: nothing
+    /// under a tool's folder is kept for an offload mark. And a cleanup is
+    /// dated past the member's own write, so a clock behind the uploader's
+    /// cannot make it lose to it.
+    @Test func toolOutputIsCleanedUpWhateverItsMarkAndPostdatesTheWrite() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try FileManager.default.createDirectory(
+            at: fixture.workspace.appendingPathComponent("context"), withIntermediateDirectories: true
+        )
+        var ledger = LampWorkspaceFileLedger()
+        ledger.noteOffloaded(LampWorkspaceFileLedger.contextKey("deck/node_modules/away.js"))
+        try await ledger.save(in: fixture.workspace)
+        let folder = fixture.workspace.lastPathComponent
+        let away = try LampWritingWorkspaceLayout.contextPath(folder: folder, relativePath: "deck/node_modules/away.js")
+        let here = try LampWritingWorkspaceLayout.contextPath(folder: folder, relativePath: "deck/node_modules/here.js")
+        let future: Int64 = 4_102_444_800_000  // 2100, ahead of any clock here
+
+        let added = try await LampSyncRemovedModules.queueToolOutput(
+            amongMembers: [(away, 1), (here, future)], inLibraryAt: fixture.library
+        )
+        #expect(added == [away, here])
+        #expect(LampSyncRemovedModules.load(fromLibraryAt: fixture.library).removedAt[here] == future + 1)
+        // And not withheld, which would strip the tombstone its removal needs.
+        #expect(await !LampWorkspaceSources.offloadedSources(inLibraryAt: fixture.library).contains(away))
+    }
+
+    /// A context folder that is itself a link is no way to a source: the
+    /// gather never goes there.
+    @Test func alinkedContextFolderIsNotPresence() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try? FileManager.default.removeItem(at: fixture.workspace.appendingPathComponent("context"))
+        let elsewhere = fixture.library.appendingPathComponent("elsewhere-context", isDirectory: true)
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        try write("same name", to: elsewhere.appendingPathComponent("history.pdf"))
+        try FileManager.default.createDirectory(at: fixture.workspace, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            at: fixture.workspace.appendingPathComponent("context"), withDestinationURL: elsewhere
+        )
+        var ledger = LampWorkspaceFileLedger.load(in: fixture.workspace)
+        ledger.noteOffloaded(LampWorkspaceFileLedger.contextKey("history.pdf"))
+        try await ledger.save(in: fixture.workspace)
+
+        #expect(await LampWorkspaceSources.offloadedSourceNames(in: fixture.workspace) == ["history.pdf"])
+    }
+
+    /// A ledger that is there and will not read keeps the lock: it may hold
+    /// the last offload, and reading it as empty would lift the lock while
+    /// the only copy sat on the server.
+    @Test func anUnreadableLedgerKeepsTheLock() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        var ledger = LampWorkspaceFileLedger.load(in: fixture.workspace)
+        ledger.noteOffloaded(LampWorkspaceFileLedger.contextKey("history.pdf"))
+        try await ledger.save(in: fixture.workspace)
+        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library)?.count == 1)
+
+        try Data("not a ledger".utf8).write(
+            to: fixture.workspace.appendingPathComponent(".lamp/sync-files.json")
+        )
+        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library) == nil)
+    }
+
+    /// A folder linked to another folder inside the context directory is not
+    /// a way to an offloaded source: it resolves inside, and the gather still
+    /// follows no links.
+    @Test func afolderLinkedWithinTheContextDirectoryIsNotPresence() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let context = fixture.workspace.appendingPathComponent("context")
+        let other = context.appendingPathComponent("other", isDirectory: true)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        try write("same name", to: other.appendingPathComponent("history.pdf"))
+        try FileManager.default.createSymbolicLink(
+            at: context.appendingPathComponent("maps"), withDestinationURL: other
+        )
+        var ledger = LampWorkspaceFileLedger.load(in: fixture.workspace)
+        ledger.noteOffloaded(LampWorkspaceFileLedger.contextKey("maps/history.pdf"))
+        try await ledger.save(in: fixture.workspace)
+
+        #expect(await LampWorkspaceSources.offloadedSourceNames(in: fixture.workspace) == ["maps/history.pdf"])
+    }
+
+    /// A ledger written before `offloaded` existed still decodes.
+    ///
+    /// Adding a property to a `Codable` struct does **not** make its key
+    /// optional: Swift's synthesized `Decodable` still demands it, and
+    /// `load` answers a *fresh* ledger when decoding fails. Every
+    /// `sync-files.json` on disk would have been discarded on the first
+    /// launch after this change, losing `synced` — so a file removed before
+    /// the next sync would have come back. A reviewer caught it.
+    @Test func readsAledgerWrittenBeforeOffloadingExisted() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try FileManager.default.createDirectory(
+            at: fixture.workspace.appendingPathComponent(".lamp"), withIntermediateDirectories: true
+        )
+        // Exactly the shape an older build wrote: no `offloaded` key.
+        let old = """
+            {
+              "formatVersion": 1,
+              "synced": { "Context/map.txt": 1000 },
+              "deletedAt": { "Context/gone.txt": 2000 },
+              "presentSince": { "Context/map.txt": 1000 }
+            }
+            """
+        try Data(old.utf8).write(
+            to: fixture.workspace.appendingPathComponent(".lamp/sync-files.json")
+        )
+
+        let ledger = LampWorkspaceFileLedger.load(in: fixture.workspace)
+
+        #expect(ledger.synced?["Context/map.txt"] == 1_000, "what was present survived")
+        #expect(ledger.deletedAt["Context/gone.txt"] == 2_000, "and what was deleted")
+        #expect(ledger.acts.isEmpty)
+    }
+
+    /// One act per path, by construction, and each verb is an assignment.
+    @Test func eachSourceHoldsOneActAndEachVerbSetsIt() {
+        let key = LampWorkspaceFileLedger.contextKey("history.pdf")
+        var ledger = LampWorkspaceFileLedger()
+        ledger.synced = [key: 7]
+
+        let baseline = ledger.noteOffloaded(key)
+        #expect(baseline == 7)
+        #expect(ledger.acts[key] == .offloaded)
+        #expect(ledger.synced?[key] == nil)
+
+        ledger.noteWanted(key)
+        #expect(ledger.acts[key] == .wanted, "asking back replaces the offload; it cannot be both")
+
+        ledger.forgetAct(key, restoring: baseline)
+        #expect(ledger.acts[key] == nil)
+        #expect(ledger.synced?[key] == 7, "an attempt that did not go through leaves nothing behind")
+
+        ledger.noteWanted(key)
+        ledger.recordDeletion(of: key)
+        #expect(ledger.acts[key] == nil, "a deleted source is neither on the server nor on its way")
+
+        ledger.noteOffloaded(key)
+        ledger.noteChanges(present: [key: 1])
+        #expect(ledger.acts[key] == nil, "a file here answers whatever was done to its path")
+    }
+
+    /// What a pass installs arrives here, though the gather never sees it.
+    ///
+    /// A pass installs sources between the gather's note and the record of
+    /// what is now present, so the gather's own stamp never runs for them —
+    /// and a source downloaded into a closed, idle writing read as settled,
+    /// and the next sweep could take it straight back.
+    @Test func asourceApassInstalledArrivesNow() {
+        let key = LampWorkspaceFileLedger.contextKey("downloaded.pdf")
+        var ledger = LampWorkspaceFileLedger()
+        ledger.synced = [:]
+        ledger.noteWanted(key)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+        ledger.recordSynced([key: 1], now: now)
+
+        #expect(ledger.arrivedAt[key] == LampWorkspaceFileLedger.milliseconds(now))
+        #expect(
+            ledger.isNewHere(key, now: now, grace: 60),
+            "left alone for the grace, like anything else that has just arrived"
+        )
+        #expect(ledger.acts[key] == nil, "and the ask is answered")
+    }
+
+    /// The portable timestamp that settles deletions is not moved by an
+    /// arrival here. Another Mac judges a deletion against it, and a download
+    /// on this device is not a fact about when the source came to be.
+    @Test func anArrivalHereLeavesTheSharedTimestampAlone() {
+        let key = LampWorkspaceFileLedger.contextKey("downloaded.pdf")
+        var ledger = LampWorkspaceFileLedger()
+        ledger.synced = [:]
+        ledger.presentSince[key] = 5
+        ledger.recordSynced([key: 1], now: Date(timeIntervalSince1970: 1_800_000_000))
+        #expect(ledger.presentSince[key] == 5)
+    }
+
+    /// A source attached to a workspace that had never synced still gets the
+    /// grace. The first pass records what is there and returns, and used to
+    /// return before stamping anything.
+    @Test func thefirstPassStillStampsArrival() {
+        let key = LampWorkspaceFileLedger.contextKey("attached.pdf")
+        var ledger = LampWorkspaceFileLedger()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        ledger.noteChanges(present: [key: 1], now: now)
+        #expect(ledger.arrivedAt[key] == LampWorkspaceFileLedger.milliseconds(now))
+        #expect(ledger.presentSince[key] == nil, "the shared timestamp is still not touched")
+    }
+
+    /// A request to offload a file goes when the file does: a file attached
+    /// at the same path later is not the one the reader asked about.
+    @Test func arequestToOffloadGoesWithItsFile() {
+        let key = LampWorkspaceFileLedger.contextKey("big.pdf")
+        var ledger = LampWorkspaceFileLedger()
+        ledger.noteChanges(present: [key: 1])
+        ledger.noteLeaving(key)
+        ledger.noteChanges(present: [key: 1])
+        #expect(ledger.contextPaths(withAct: .leaving) == ["big.pdf"])
+
+        ledger.noteChanges(present: [:])
+        ledger.noteChanges(present: [key: 2])
+        #expect(ledger.contextPaths(withAct: .leaving).isEmpty)
+
+        // Attached since the last pass, asked about, and gone before the
+        // next: never synced, and still not carried over to a newcomer.
+        let fresh = LampWorkspaceFileLedger.contextKey("fresh.pdf")
+        ledger.noteLeaving(fresh)
+        ledger.noteChanges(present: [key: 2])
+        ledger.noteChanges(present: [key: 2, fresh: 3])
+        #expect(ledger.contextPaths(withAct: .leaving).isEmpty)
+    }
+
+    /// Trashed by the writer after a pass put it there and before the pass
+    /// noted it synced: still held at the last sync, so the next export sees
+    /// the writer's deletion and publishes it, rather than the pass taking
+    /// the document back.
+    @Test func aDocumentTrashedBeforeItIsNotedSyncedStaysTheWritersDeletion() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let landed = Date(timeIntervalSince1970: 1_700_000_000)
+
+        await LampWorkspaceFileLedger.didSync(
+            document: "outline.md", in: fixture.workspace, modified: landed, fileManager: .default
+        )
+
+        let key = LampWorkspaceFileLedger.documentKey("outline.md")
+        #expect(LampWorkspaceFileLedger.load(in: fixture.workspace).synced?[key]
+            == LampWorkspaceFileLedger.milliseconds(landed))
+        #expect(await LampWorkspaceFileLedger.lastSyncHeld(document: "outline.md", in: fixture.workspace))
+    }
+}

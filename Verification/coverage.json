@@ -333,6 +333,17 @@
       ],
       "boundary": "A write-ahead journal for the settings a pass brings down: staged in the library, applied to UserDefaults, cleared, and replayed at launch and before each pass after a crash. The runtime guarantee depends on the property-list write, the UserDefaults flush and the journal's removal surviving interruption in that order."
     },
+    "Sources/LampCore/LampSyncWorkspaceFileLedger.swift": {
+      "rules": [
+        "tombstoneDeletes",
+        "workspaceDeletionTime",
+        "documentDeletionSparesALaterEdit"
+      ],
+      "boundary": "Records what sync last held, dates inferred document deletions and explicit source removals, and compares them against modification and attachment times. The local offload acts and quarantine notices are device bookkeeping. Ledger keys use Swift strings, so canonically equivalent spellings share a key."
+    },
+    "Sources/LampCore/LampSyncWorkspaceSources.swift": {
+      "boundary": "Inventories workspace files, reads source attachment times and offload acts from the ledger, and claims missing revisions only when the local revision store names them as retired. It also updates local offload bookkeeping. The pass decides what to download and delete."
+    },
     "Sources/LampCore/LampWritingReview.swift": {
       "rules": [
         "Review",
@@ -1208,7 +1219,7 @@
       "rules": [
         "aPartialTreeImportIsCompletedByTheNextPass"
       ],
-      "boundary": "The Mac's writing workspaces as core's pass takes them (`LampSyncPassParticipant`). Gathered: each workspace's files and documents at their published paths, by the workspace exporter; the sources it has offloaded and the revisions compaction folded away, from each workspace's ledger; and when each source was attached here. Taken in: the workspace files a pass staged, together as a tree by `LampWorkspaceSync`'s importer, so a tree left partial is completed by the next pass; a source deleted elsewhere, through its store; and, for a writing's documents, what the workspace file ledger says the last sync held and the editor's record of what a pass wrote. Which body a document keeps is core's (`LampWritingDocumentStore`); this decides nothing."
+      "boundary": "The Mac's adapter supplies workspace candidates through the exporter, takes staged workspace files in together through the importer, and removes sources deleted elsewhere through their store. It tells the editor what document bodies a pass is about to write. Core reads and writes the workspace ledger and decides which body a document keeps."
     },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/PresentationDeckSyncSupport.swift": {
       "rules": [
@@ -1218,11 +1229,9 @@
     },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/SyncSupport.swift": {
       "rules": [
-        "tombstoneDeletes",
-        "workspaceDeletionTime",
-        "documentDeletionSparesALaterEdit",
         "mergeFile"
-      ]
+      ],
+      "boundary": "Exports and imports the Mac's portable workspace trees, queuing inferred document deletions for manifest tombstones and applying the ledger's deletion decisions during import. Core owns the workspace ledger and source queries."
     },
     "../lamp-bible-ios/Lamp Bible/Data/ModuleDatabase.swift": {
       "rules": [

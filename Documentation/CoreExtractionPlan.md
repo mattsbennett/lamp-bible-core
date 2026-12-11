@@ -152,7 +152,14 @@ values handed to the pass.
    from elsewhere of a decomposed name, or a save of both spellings at once,
    reaches only one. Only a file named by hand off Apple has such a name;
    the tree a skill is copied by is keyed to the byte.
-5. The workspace file ledger, its queries and `WorkspaceTextFileStore`.
+5. Done: the workspace file ledger (`LampSyncWorkspaceFileLedger.swift`),
+   its source and offload queries (`LampWorkspaceSources`) and a workspace's
+   documents on disk (`LampWorkspaceTextFileStore`) are core's; a pass asks
+   them itself whether the last sync held a document, notes it synced, and
+   reads offloads, sources and revisions held without a file. The Mac's
+   `LampWorkspaceSync` keeps the exporter and importer. Ledger keys are
+   still Swift strings, so two spellings of one name share a key (as the
+   marks, item 5).
 6. The sources' store and the offload model; nothing offloads off Apple
    (0159), so its tests are Apple's.
 7. The exporter and importer, the gather's workspace half, and what a pass

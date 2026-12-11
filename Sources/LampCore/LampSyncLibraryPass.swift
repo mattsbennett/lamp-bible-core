@@ -734,19 +734,22 @@ public struct LampSyncLibraryPass {
         // place tonight that has had to be said
         // (`lamp-bible-core/Documentation/decisions/0016`, `0017`, `0018`).
         let offloaded = syncsWorkspaceFiles
-            ? await participant?.offloadedSources() ?? []
+            ? await LampWorkspaceSources.offloadedSources(inLibraryAt: library.rootURL, fileManager: fileManager)
             : []
         if !offloaded.isEmpty {
             let members = Set(manifest.members.lazy.map(\.path))
             result.gathered.withheld.formUnion(offloaded.intersection(members))
         }
 
-        result.gathered.heldWithoutAFile.formUnion(
-            await participant?.membersHeldWithoutAFile(
-                members: manifest.members.map(\.path),
-                heldAsFiles: Set(described.files.map(\.path))
-            ) ?? []
-        )
+        if participant != nil {
+            result.gathered.heldWithoutAFile.formUnion(
+                await LampWorkspaceSources.revisionMembersHeldWithoutAFile(
+                    members: manifest.members.map(\.path),
+                    heldAsFiles: Set(described.files.map(\.path)),
+                    inLibraryAt: library.rootURL, fileManager: fileManager
+                )
+            )
+        }
         // Said to the pass rather than only to the person: a path left out of
         // the locals reads as one this device does not hold, so the plan used to
         // fetch the server's copy and install it over the file it could not
@@ -804,7 +807,9 @@ public struct LampSyncLibraryPass {
         // would otherwise have the queued deletion win: the path tombstoned,
         // the server's copy reaped, and a later pass deleting the
         // replacement here. A file that is present again is not deleted.
-        let heldSources = Set(described.files.lazy.map(\.path).filter { participant?.namesASource($0) == true })
+        let heldSources = participant != nil
+            ? Set(described.files.lazy.map(\.path).filter { LampWorkspaceSources.namesAsource($0) })
+            : []
         // And a skill's files: one removed and made again under its name
         // before the next pass is the new skill, not the old one's deletion.
         let heldSkillFiles = Set(described.files.lazy.map(\.path).filter {
@@ -958,7 +963,7 @@ public struct LampSyncLibraryPass {
         // at a path another Mac deleted supersedes that deletion rather than
         // being taken for the copy it deleted.
         let sourceTimes = syncsWorkspaceFiles
-            ? await participant?.sourceAttachmentTimes() ?? [:]
+            ? await LampWorkspaceSources.sourceAttachmentTimes(inLibraryAt: library.rootURL, fileManager: fileManager)
             : [:]
         result.gathered.savedAt = LampSyncSavedAt.paths(
             notesLastSaved: LampSyncSavedAt.lastSaved(.note, in: personal),

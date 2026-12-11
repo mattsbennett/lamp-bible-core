@@ -42,46 +42,143 @@ struct LampWritingWorkspaceOwnershipTests {
         "treeDigest": "reads a skill tree to compare it, writing nothing",
     ]
 
-    private func skillStoreDeclarations() throws -> [(name: String, isOwned: Bool)] {
-        let source = try source("Sources/LampCore/LampWorkspaceSkillStore.swift")
-        let start = try #require(source.range(of: "public enum LampWorkspaceSkillStore {"))
-        let end = try #require(source.range(of: "\n}\n", range: start.upperBound..<source.endIndex))
+    private struct Surface {
+        let file: String
+        let declaration: String
+        let exemptions: [String: String]
+        var indent = "    "
+    }
+
+    private static let surfaces: [Surface] = [
+        Surface(
+            file: "LampWorkspaceSkillStore.swift",
+            declaration: "public enum LampWorkspaceSkillStore {",
+            exemptions: skillStoreExemptions
+        ),
+        Surface(
+            file: "LampSyncWorkspaceSources.swift",
+            declaration: "public enum LampWorkspaceSources {",
+            exemptions: [
+                "namesAsource": "reads a published path after the gather has described the workspace, opening nothing",
+                "mayReconcileOffloads": "compares two server names it is handed and opens nothing",
+                "mayPointSync": """
+                    compares two server names it is handed and opens nothing. Settings call it on the main actor \
+                    as a change is made, and a hop to the owner there would cost a frame.
+                    """,
+                "claimableRevisionMembers": """
+                    compares two sets of paths it is handed and opens nothing. Its name is distinct from \
+                    `revisionMembersHeldWithoutAFile`, which reads the workspace's history on the owner.
+                    """,
+                "isHere": "checks file presence, writing nothing",
+                "reachesWithoutALink": "checks path components for links, writing nothing",
+                "destinationIsObstructed": "checks the types of files along a path, writing nothing",
+                "workspaces": "lists directories after the shared workspace root handles legacy migration under its own lock",
+                "workspaceFiles": "lists files and reads their modification times, writing nothing",
+                "isPortableDocument": "checks a filename and opens nothing",
+                "childFiles": "lists plain files in a directory, writing nothing",
+                "childFilesIfPresent": "lists plain files in a directory that exists, writing nothing",
+                "modificationTime": "reads a file's modification time, writing nothing",
+                "isSafeDirectory": "checks whether a path is a plain directory, writing nothing",
+            ]
+        ),
+        Surface(
+            file: "LampSyncWorkspaceFileLedger.swift",
+            declaration: "public struct LampWorkspaceFileLedger:",
+            exemptions: [
+                "place": "formats an identity it is handed",
+                "documentKey": "normalizes a filename into a key",
+                "normalized": "normalizes a key",
+                "contextKey": "makes a ledger key from a path",
+                "isContextKey": "checks a key prefix",
+                "isDocumentKey": "checks a key prefix",
+                "milliseconds": "converts a date to a timestamp",
+                "load": "reads a ledger file, writing nothing",
+                "loadIfReadable": "reads a ledger file, writing nothing",
+                "portable": "reads a portable ledger file, writing nothing",
+                "isDeleted": "compares timestamps in memory",
+                "isNewHere": "compares timestamps in memory",
+                "contextActs": "reads source acts in memory",
+                "recordDeletion": "changes only the in-memory ledger",
+                "noteOffloaded": "changes only the in-memory ledger",
+                "noteWanted": "changes only the in-memory ledger",
+                "noteLeaving": "changes only the in-memory ledger",
+                "forgetAct": "changes only the in-memory ledger",
+                "noteChanges": "changes only the in-memory ledger",
+                "noteSynced": "changes only the in-memory ledger",
+                "recordSynced": "changes only the in-memory ledger",
+                "merge": "changes only the in-memory ledger",
+            ]
+        ),
+        Surface(
+            file: "LampSyncWorkspaceFileLedger.swift",
+            declaration: "public struct Portable: Codable, Equatable {",
+            exemptions: [:],
+            indent: "        "
+        ),
+        Surface(
+            file: "LampWorkspaceTextFileStore.swift",
+            declaration: "public enum LampWorkspaceTextFileStore {",
+            exemptions: [
+                "isMarkdown": "checks a path extension and opens nothing",
+                "normalizedMarkdownFilename": "normalizes a filename and opens nothing",
+                "snapshots": "lists and reads documents, writing nothing",
+                "relativePath": "resolves where a file sits in the workspace, writing nothing",
+                "openableSnapshot": "reads one text file, writing nothing",
+                "createMarkdownDocument": "ensures the directory exists and creates one document without overwriting a file",
+                "write": "writes one document's body atomically",
+                "writeOpened": "writes one opened document's body atomically",
+            ]
+        ),
+    ]
+
+    private func declarations(on surface: Surface) throws -> [(name: String, isOwned: Bool)] {
+        let source = try source("Sources/LampCore/\(surface.file)")
+        let start = try #require(source.range(of: surface.declaration))
+        let closingIndent = surface.indent.dropLast(4)
+        let end = try #require(source.range(of: "\n\(closingIndent)}\n", range: start.upperBound..<source.endIndex))
         let lines = source[start.upperBound..<end.lowerBound].components(separatedBy: "\n")
-        let prefix = "public static func "
+        let prefixes = ["public static func ", "public mutating func ", "public func "]
         var declarations: [(name: String, isOwned: Bool)] = []
         for (index, line) in lines.enumerated() {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard trimmed.hasPrefix(prefix) else { continue }
-            let name = trimmed.dropFirst(prefix.count).prefix { $0 != "(" && $0 != "<" && !$0.isWhitespace }
-            let previous = index > 0 ? lines[index - 1].trimmingCharacters(in: .whitespaces) : ""
-            declarations.append((String(name), previous == "@LampWritingWorkspaceFiles"))
+            guard line.hasPrefix(surface.indent) else { continue }
+            let declaration = line.dropFirst(surface.indent.count)
+            guard let prefix = prefixes.first(where: { declaration.hasPrefix($0) }) else { continue }
+            let name = declaration.dropFirst(prefix.count).prefix { $0 != "(" && $0 != "<" && !$0.isWhitespace }
+            let previous = index > 0 ? lines[index - 1] : ""
+            declarations.append((String(name), previous == surface.indent + "@LampWritingWorkspaceFiles"))
         }
         return declarations
     }
 
-    @Test func everySkillStoreFunctionHasAnOwnerOrAnExemption() throws {
-        let unowned = try skillStoreDeclarations()
-            .filter { !$0.isOwned && Self.skillStoreExemptions[$0.name] == nil }
-            .map(\.name)
-        #expect(
-            unowned.isEmpty,
-            """
-            Annotate each LampWorkspaceSkillStore function with @LampWritingWorkspaceFiles \
-            or give its exemption a reason. Missing: \(unowned.joined(separator: ", "))
-            """
-        )
+    @Test func everyWorkspaceFileFunctionHasAnOwnerOrAnExemption() throws {
+        for surface in Self.surfaces {
+            let unowned = try declarations(on: surface)
+                .filter { !$0.isOwned && surface.exemptions[$0.name] == nil }
+                .map(\.name)
+            #expect(
+                unowned.isEmpty,
+                """
+                Annotate each function in \(surface.declaration) with @LampWritingWorkspaceFiles \
+                or give its exemption a reason. Missing: \(unowned.joined(separator: ", "))
+                """
+            )
+        }
     }
 
-    @Test func everySkillStoreExemptionNamesADeclaration() throws {
-        let declared = Set(try skillStoreDeclarations().map(\.name))
-        let stale = Set(Self.skillStoreExemptions.keys).subtracting(declared).sorted()
-        #expect(stale.isEmpty, "Stale skill store exemptions: \(stale.joined(separator: ", "))")
+    @Test func everyExemptionNamesADeclaration() throws {
+        for surface in Self.surfaces {
+            let declared = Set(try declarations(on: surface).map(\.name))
+            let stale = Set(surface.exemptions.keys).subtracting(declared).sorted()
+            #expect(stale.isEmpty, "Stale exemptions in \(surface.declaration) \(stale.joined(separator: ", "))")
+        }
     }
 
     /// A workspace tree writer or a read serialised with it names the owner
     /// on the line before its declaration.
     @Test(arguments: [
         ("Sources/LampCore/LampSyncRemovedModules.swift", "static func queueToolOutput("),
+        ("Sources/LampCore/LampSyncWorkspaceFileLedger.swift", "static func lastSyncHeld("),
+        ("Sources/LampCore/LampSyncWorkspaceFileLedger.swift", "static func didSync("),
     ])
     func eachWriterIsOnTheOwner(file: String, declaration: String) throws {
         let source = try source(file)

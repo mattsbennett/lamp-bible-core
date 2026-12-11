@@ -751,18 +751,29 @@ extension LampSyncLibrarySideTests {
 
     /// What a participant is told, and when. A body arriving is said before
     /// it lands, so whatever watches the folder never reads a pass's work as
-    /// an edit, and the body kept as a copy is said too; the document is said
-    /// to be synced after; and one the last sync held that is gone now was
-    /// deleted here, so it is not brought back.
+    /// an edit, and the body kept as a copy is said too; the ledger records
+    /// the file's date after intake. A document held at the last sync and
+    /// gone now was deleted here, so it is not brought back.
     @Test func aParticipantIsToldOfEachDocumentBeforeItLands() async throws {
         let (library, root, workspace) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }
         let participant = RecordingParticipant(documentsRoot: root.appendingPathComponent("Documents", isDirectory: true))
-        let pass = LampSyncLibrarySide(library: library, workspace: workspace, participant: participant) { _ in Data() }
+        let fileManager = RestoringDocumentFileManager()
+        let pass = LampSyncLibrarySide(
+            library: library, workspace: workspace, fileManager: fileManager, participant: participant
+        ) { _ in Data() }
         let path = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "outline.md")
         let named = try #require(LampWritingWorkspaceLayout.document(ofPath: path))
-        let outline = participant.documentsRoot
-            .appendingPathComponent(named.folder, isDirectory: true).appendingPathComponent("outline.md")
+        let documentWorkspace = participant.documentsRoot.appendingPathComponent(named.folder, isDirectory: true)
+        let outline = documentWorkspace.appendingPathComponent(named.name)
+        let key = LampWorkspaceFileLedger.documentKey(named.name)
+        func synced() -> [String: Int64]? {
+            LampWorkspaceFileLedger.load(in: documentWorkspace).synced
+        }
+        func expectSyncedDate() throws {
+            let landed = try #require(LampFileModification.date(of: outline))
+            #expect(synced()?[key] == LampWorkspaceFileLedger.milliseconds(landed))
+        }
         func arriving(_ text: String) throws -> URL {
             let url = workspace.appendingPathComponent(UUID().uuidString)
             try Data(text.utf8).write(to: url)
@@ -770,27 +781,26 @@ extension LampSyncLibrarySideTests {
         }
 
         _ = try await pass.install(path, from: try arriving("first"), agreedDigest: nil)
-        #expect(participant.events == [
-            "said first at \(path), holding nothing", "synced \(named.folder)/outline.md",
-        ])
-        // Synced at the date of what the pass left, read by core, so a
-        // participant need not look again after the writer may have acted.
-        #expect(participant.syncedDates.last == LampFileModification.date(of: outline))
+        #expect(participant.events == ["said first at \(path), holding nothing"])
+        #expect(participant.ledgerBaselines.last == .some(nil), "the ledger had no baseline when the body was said")
+        try expectSyncedDate()
 
         // Edited here since "first" was agreed: the server's body takes the
         // name, said while this one still stands there, and this one is kept
         // as a copy, said before the copy is there.
         participant.events = []
         try Data("mine".utf8).write(to: outline)
+        let beforeReplacement = synced()
         _ = try await pass.install(
             path, from: try arriving("theirs"), agreedDigest: LampSyncContentRevision.digest(for: Data("first".utf8))
         )
         #expect(participant.events.first == "said theirs at \(path), holding mine")
-        #expect(participant.syncedDates.last == LampFileModification.date(of: outline))
-        #expect(participant.events.contains {
+        #expect(participant.events.count == 2)
+        #expect(participant.events.last.map {
             $0.hasPrefix("said mine at ") && !$0.contains(" at \(path),") && $0.hasSuffix("holding nothing")
-        })
-        #expect(participant.events.last == "synced \(named.folder)/outline.md")
+        } == true)
+        #expect(Array(participant.ledgerBaselines.suffix(2)) == [beforeReplacement, beforeReplacement])
+        try expectSyncedDate()
         #expect(try String(contentsOf: outline, encoding: .utf8) == "theirs")
 
         // Deleted elsewhere, edited here since: kept as a copy, said before
@@ -801,27 +811,29 @@ extension LampSyncLibrarySideTests {
         #expect(participant.events.first.map {
             $0.hasPrefix("said edited again at ") && !$0.contains(" at \(path),") && $0.hasSuffix("holding nothing")
         } == true, "\(participant.events)")
-        #expect(participant.events.last == "synced \(named.folder)/outline.md")
-        #expect(participant.syncedDates.last == .some(nil), "nothing left at the name")
+        #expect(participant.events.count == 1)
+        let afterDeletion = try #require(synced())
+        #expect(afterDeletion[key] == nil, "nothing left at the name")
         _ = try await pass.install(path, from: try arriving("theirs"), agreedDigest: nil)
 
         // Gone now, and held at the last sync: deleted here, left deleted.
         participant.events = []
+        let lastSynced = try #require(synced()?[key])
         try FileManager.default.removeItem(at: outline)
-        participant.heldAtLastSync = true
         await #expect(throws: LampSyncLibrarySide.PassError.deletedHereDuringThePass(path)) {
             _ = try await pass.install(path, from: try arriving("again"), agreedDigest: nil)
         }
         #expect(participant.events.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: outline.path))
+        #expect(synced()?[key] == lastSynced)
 
-        // Put back by the writer while the participant was asked: there
-        // after all, so taken in as any other.
-        participant.whileAsked = { try? Data("put back".utf8).write(to: outline) }
+        // Put back after the first existence check: the check after the
+        // ledger read sees the file again, so this intake can go ahead.
+        fileManager.restoreAfterChecking(outline)
         _ = try await pass.install(path, from: try arriving("again"), agreedDigest: nil)
-        participant.whileAsked = nil
-        #expect(FileManager.default.fileExists(atPath: outline.path))
-        #expect(participant.events.last == "synced \(named.folder)/outline.md")
+        #expect(participant.events.first == "said again at \(path), holding put back")
+        #expect(try String(contentsOf: outline, encoding: .utf8) == "again")
+        try expectSyncedDate()
     }
 
     /// Without a gather, the pictures' placement still counts the
@@ -957,6 +969,25 @@ final class Outcome: @unchecked Sendable {
     func set(_ value: String) { lock.withLock { _value = value } }
 }
 
+private final class RestoringDocumentFileManager: FileManager, @unchecked Sendable {
+    private let lock = NSLock()
+    private var documentToRestore: URL?
+
+    func restoreAfterChecking(_ url: URL) {
+        lock.withLock { documentToRestore = url }
+    }
+
+    override func fileExists(atPath path: String) -> Bool {
+        let existed = super.fileExists(atPath: path)
+        lock.withLock {
+            guard let url = documentToRestore, url.path == path else { return }
+            documentToRestore = nil
+            try? Data("put back".utf8).write(to: url)
+        }
+        return existed
+    }
+}
+
 /// A participant that writes down what it is told, and what stood at a
 /// document's path as it was told.
 final class RecordingParticipant: LampSyncPassParticipant, @unchecked Sendable {
@@ -965,10 +996,8 @@ final class RecordingParticipant: LampSyncPassParticipant, @unchecked Sendable {
     let syncsWorkspaceFiles: Bool
     private let lock = NSLock()
     private var _events: [String] = []
-    private var _held = false
     private var _staged: URL?
-    private var _synced: [Date?] = []
-    private var _whileAsked: (@Sendable () -> Void)?
+    private var _ledgerBaselines: [[String: Int64]?] = []
 
     init(documentsRoot: URL, syncsWorkspaceFiles: Bool = true) {
         self.documentsRoot = documentsRoot
@@ -980,10 +1009,7 @@ final class RecordingParticipant: LampSyncPassParticipant, @unchecked Sendable {
         set { lock.withLock { _events = newValue } }
     }
 
-    var heldAtLastSync: Bool {
-        get { lock.withLock { _held } }
-        set { lock.withLock { _held = newValue } }
-    }
+    var ledgerBaselines: [[String: Int64]?] { lock.withLock { _ledgerBaselines } }
 
     var staged: URL? { lock.withLock { _staged } }
 
@@ -998,25 +1024,19 @@ final class RecordingParticipant: LampSyncPassParticipant, @unchecked Sendable {
         lock.withLock { _events.append("removed source \(folder)/\(relativePath)") }
     }
 
-    /// Run while `lastSyncHeld` is being answered, as if the writer acted
-    /// while the participant was busy.
-    var whileAsked: (@Sendable () -> Void)? {
-        get { lock.withLock { _whileAsked } }
-        set { lock.withLock { _whileAsked = newValue } }
-    }
-
-    func lastSyncHeld(document name: String, inFolder folder: String) async -> Bool {
-        whileAsked?()
-        return heldAtLastSync
-    }
-
     func willTakeIn(_ body: Data, at path: String) {
-        let standing = LampWritingWorkspaceLayout.document(ofPath: path).flatMap { named in
-            try? String(contentsOf: documentsRoot.appendingPathComponent(named.folder, isDirectory: true)
-                .appendingPathComponent(named.name), encoding: .utf8)
+        let document = LampWritingWorkspaceLayout.document(ofPath: path)
+        let workspace = document.map { documentsRoot.appendingPathComponent($0.folder, isDirectory: true) }
+        let standing: String?
+        if let document, let workspace {
+            standing = try? String(contentsOf: workspace.appendingPathComponent(document.name), encoding: .utf8)
+        } else {
+            standing = nil
         }
+        let baseline = workspace.flatMap { LampWorkspaceFileLedger.load(in: $0).synced }
         lock.withLock {
             _events.append("said \(String(decoding: body, as: UTF8.self)) at \(path), holding \(standing ?? "nothing")")
+            _ledgerBaselines.append(baseline)
         }
     }
 
@@ -1038,18 +1058,4 @@ final class RecordingParticipant: LampSyncPassParticipant, @unchecked Sendable {
         if let whileGathering { await whileGathering() }
         return candidates
     }
-    func offloadedSources() async -> Set<String> { [] }
-    func membersHeldWithoutAFile(members: [String], heldAsFiles: Set<String>) async -> Set<String> { [] }
-    func namesASource(_ path: String) -> Bool { false }
-    func sourceAttachmentTimes() async -> [String: Int64] { [:] }
-
-    func didSync(document name: String, inFolder folder: String, modified: Date?) async {
-        lock.withLock {
-            _events.append("synced \(folder)/\(name)")
-            _synced.append(modified)
-        }
-    }
-
-    /// The date each `didSync` was given, in order.
-    var syncedDates: [Date?] { lock.withLock { _synced } }
 }

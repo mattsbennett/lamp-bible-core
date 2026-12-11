@@ -32,23 +32,11 @@ public protocol LampSyncPassParticipant: Sendable {
     func takeInWorkspaceFiles(stagedIn folder: URL) async throws
     /// Removes a workspace's source deleted on another device.
     func removeContextFile(folder: String, relativePath: String) async throws
-    /// Whether the last sync held the document `name` in `folder`, so that
-    /// one here then and gone now was deleted here. Async, so a participant
-    /// can read its records on whatever owns them.
-    func lastSyncHeld(document name: String, inFolder folder: String) async -> Bool
     /// Said of a body about to land at a document's path, or at a copy's
     /// kept beside it, before it is written: whatever watches the folder must
     /// not take a pass's work for an edit. A copy's is said under the
     /// document store's lock, so it must not wait on anything.
     func willTakeIn(_ body: Data, at path: String)
-    /// A document as the pass left it is the last sync's: what a pass put
-    /// there or took away is not this device's change. `modified` is the
-    /// date the pass found on what it left, read straight after, or nil for
-    /// nothing there; a participant records that, never the folder as it is
-    /// when this arrives, since the writer may have trashed the document in
-    /// between, and that deletion is theirs to publish. Async, so a
-    /// participant can write its records on whatever owns them.
-    func didSync(document name: String, inFolder folder: String, modified: Date?) async
 
     // What a pass gathers from it (`LampSyncLibraryPass`).
 
@@ -59,15 +47,6 @@ public protocol LampSyncPassParticipant: Sendable {
     /// paths, staged in `folder` where a published shape is not the stored
     /// one. Only documents where `syncsWorkspaceFiles` is false.
     func workspaceCandidates(stagingIn folder: URL) async throws -> [LampSyncLocalFiles.Candidate]
-    /// Sources dropped here to free space and still on the server, which a
-    /// pass takes no part in.
-    func offloadedSources() async -> Set<String>
-    /// Members whose history the client holds without a file at their path.
-    func membersHeldWithoutAFile(members: [String], heldAsFiles: Set<String>) async -> Set<String>
-    /// Whether a published path is one of a workspace's sources.
-    func namesASource(_ path: String) -> Bool
-    /// When each source was attached here, by published path.
-    func sourceAttachmentTimes() async -> [String: Int64]
 }
 
 /// A library's side of a pass over `LampLibrary`: installing one file,
@@ -1073,7 +1052,7 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
     }
 
     /// One of a writing's documents, taken in by core's rule, and noted by
-    /// the participant as synced, so that removing it here later is seen as
+    /// the ledger as synced, so that removing it here later is seen as
     /// this device's own deletion.
     private func takeInDocument(_ path: String, from url: URL, agreedDigest: String?) async throws {
         guard let participant else { throw PassError.unsupported(path) }
@@ -1086,10 +1065,10 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
         if let document = LampWritingWorkspaceLayout.document(ofPath: path) {
             let workspace = documentStore.rootURL.appendingPathComponent(document.folder, isDirectory: true)
             let file = workspace.appendingPathComponent(document.name).path
-            // Asked again after the participant answers, which may wait: a
+            // Asked again after reading the ledger on the workspace's owner: a
             // document put back meanwhile is taken in as any other.
             if !fileManager.fileExists(atPath: file),
-               await participant.lastSyncHeld(document: document.name, inFolder: document.folder),
+               await LampWorkspaceFileLedger.lastSyncHeld(document: document.name, in: workspace),
                !fileManager.fileExists(atPath: file) {
                 throw PassError.deletedHereDuringThePass(path)
             }
@@ -1164,11 +1143,14 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
         await noteSynced(path, participant, at: landed)
     }
 
-    /// Tells the participant a document is as the last sync had it: what a
+    /// Records in the ledger a document as the last sync had it: what a
     /// pass put here or took away is not a change this device made.
     private func noteSynced(_ path: String, _ participant: any LampSyncPassParticipant, at modified: Date?) async {
         guard let document = LampWritingWorkspaceLayout.document(ofPath: path) else { return }
-        await participant.didSync(document: document.name, inFolder: document.folder, modified: modified)
+        let workspace = participant.documentsRoot.appendingPathComponent(document.folder, isDirectory: true)
+        await LampWorkspaceFileLedger.didSync(
+            document: document.name, in: workspace, modified: modified, fileManager: fileManager
+        )
     }
 
     /// The date of what a pass left at a document's path, or nil for
