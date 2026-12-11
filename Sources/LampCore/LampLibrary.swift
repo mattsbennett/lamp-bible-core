@@ -2633,14 +2633,16 @@ public actor LampLibrary {
     /// is none), checked and written in one transaction, so no other writer
     /// to the database — another library, sync, the phone's own threads —
     /// can land between the two. Returns the stored copy as read back, or nil
-    /// if it had changed.
+    /// if it had changed. Kept with its own time, it is recorded present at
+    /// that time, or now if that is later.
     func savePersonalDevotional(
         _ devotional: LampDevotional,
         preserveLastModified: Bool,
         onlyOver current: LampDevotional?
     ) throws -> LampDevotional? {
         guard case .written(_, let stored) = try writePersonalDevotional(
-            devotional, preserveLastModified: preserveLastModified, condition: .some(current)
+            devotional, preserveLastModified: preserveLastModified, condition: .some(current),
+            recordingPresence: preserveLastModified
         ) else { return nil }
         return stored
     }
@@ -2659,7 +2661,9 @@ public actor LampLibrary {
         preserveLastModified: Bool,
         condition: LampDevotional??,
         notNewerThan: Date? = nil,
-        mustBeStored: Bool = false
+        mustBeStored: Bool = false,
+        datedAfter: Int? = nil,
+        recordingPresence: Bool = false
     ) throws -> PersonalDevotionalWrite {
         let title = devotional.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasAuthoredContent = [
@@ -2795,8 +2799,17 @@ public actor LampLibrary {
             // A copy carried in by sync is written as it comes, with its own
             // time, and nothing held is checked.
             if preserveLastModified {
-                assert(notNewerThan == nil && !mustBeStored, "a copy from sync is never held")
+                assert(notNewerThan == nil && !mustBeStored && datedAfter == nil, "a copy from sync is never held")
                 let saved = try writeRow(db, stamp: nil)
+                if recordingPresence {
+                    // At its own time, where that is ahead of the clock: a
+                    // presence left behind the second it is stored as is not
+                    // read as the record of this save.
+                    let own = saved.lastModified.map(LampPersonalSaveStamp.stamp(of:)) ?? 0
+                    try LampPersonalLedgerStore.recordSave(
+                        db, .devotional, saved.id, at: max(Self.nowMilliseconds(), own)
+                    )
+                }
                 return .written(saved: saved, stored: try readBack(db, saved.id))
             }
             // An edit made here is checked against the copy it holds, dated
@@ -2805,14 +2818,7 @@ public actor LampLibrary {
             // stored copy's second is read alone: a row read whole here was a
             // whole writing decoded inside the write, for a save that may be
             // refused.
-            // Saturated: a revision past either end of the range is no reason
-            // to trap, and still compares as the earliest or latest second.
-            let heldSecond = notNewerThan.map { revision -> Int in
-                let second = revision.timeIntervalSince1970.rounded(.down)
-                if second >= Double(Int.max) { return .max }
-                if second <= Double(Int.min) { return .min }
-                return Int(second)
-            }
+            let heldSecond = notNewerThan.map(Self.wholeSecond)
             let held: LampPersonalLedgerStore.Held = if mustBeStored {
                 .copy(savedAt: heldSecond)
             } else if let heldSecond {
@@ -2823,7 +2829,7 @@ public actor LampLibrary {
             var written: LampDevotional?
             let outcome = try LampPersonalLedgerStore.saveHeld(
                 db, .devotional, identifier, storedSecondStatement: Self.heldWritingRevisionStatement,
-                held: held, now: Self.nowMilliseconds(),
+                held: held, datedAfter: datedAfter, now: Self.nowMilliseconds(),
                 write: { stamp in written = try writeRow(db, stamp: stamp) }
             )
             switch outcome {
@@ -3037,14 +3043,6 @@ public actor LampLibrary {
         }.map { LampPersonalDeletionLedger.Entry(presentSince: $0["present_since"], deletedAt: $0["deleted_at"]) }
     }
 
-    /// Records writings the person chose to import as present now, so sync
-    /// keeps them, even ones deleted before.
-    func recordPersonalDevotionalsPresent(_ ids: [String]) throws {
-        guard !ids.isEmpty else { return }
-        try openUserDatabase().write { db in
-            for id in ids { try Self.recordPresence(db, .devotional, id) }
-        }
-    }
 
     // MARK: - Sync conflicts
 
@@ -3200,20 +3198,19 @@ public actor LampLibrary {
                 arguments: [itemKey]
             )
         }.map(makePersonalDevotional)
-        let stamp = try resolutionDate(
-            local: local?.lastModified,
-            incoming: incoming.lastModified,
-            kind: .devotional,
-            itemKey: itemKey
-        )
         let chosen: LampDevotional? = switch side {
         case .thisDevice: local
         case .otherDevice: incoming
         }
         guard let chosen else { return nil }
-        let saved = try savePersonalDevotional(
-            chosen.withLastModified(stamp), preserveLastModified: true
-        )
+        // Saved as an edit made here is: dated after both copies and any
+        // deletion, and recorded present at that time. Dated a second ahead
+        // with no presence, as before, a deletion made just after the choice
+        // on another device was outranked by it.
+        let seconds = [local?.lastModified, incoming.lastModified].compactMap { $0.map(Self.wholeSecond) }
+        guard case .written(let saved, _) = try writePersonalDevotional(
+            chosen, preserveLastModified: false, condition: nil, datedAfter: seconds.max()
+        ) else { preconditionFailure("a choice is saved over whatever is stored") }
         return .devotional(saved)
     }
 
@@ -6265,6 +6262,15 @@ public actor LampLibrary {
 
     private static func nowMilliseconds() -> Int64 {
         Int64((Date().timeIntervalSince1970 * 1_000).rounded(.down))
+    }
+
+    /// A time's whole second, saturated: one past either end of the range is
+    /// no reason to trap, and still compares as the earliest or latest.
+    static func wholeSecond(_ date: Date) -> Int {
+        let second = date.timeIntervalSince1970.rounded(.down)
+        if second >= Double(Int.max) { return .max }
+        if second <= Double(Int.min) { return .min }
+        return Int(second)
     }
 
     /// Old spellings of a set's id that this device can safely read as its

@@ -20,6 +20,7 @@ public struct LampSlidePicture: View {
     let store: LampPresentationDeckStore
     @Environment(\.lampSlidePictureShelf) private var shelf
     @Environment(\.lampSlidePicturesAhead) private var ahead
+    @Environment(\.lampSlidePictureChangePause) private var changePause
     @Environment(\.displayScale) private var scale
     @Environment(\.layoutDirection) private var direction
     @Environment(\.legibilityWeight) private var legibilityWeight
@@ -46,7 +47,8 @@ public struct LampSlidePicture: View {
                             direction: direction, legibilityWeight: legibilityWeight, dynamicTypeSize: dynamicTypeSize
                         ),
                         shelf: shelf ?? .shared,
-                        ahead: ahead
+                        ahead: ahead,
+                        changePause: changePause
                     )
                 }
             }
@@ -68,6 +70,9 @@ private struct LampSlidePictureShown: View {
     /// The list drawing its slides ahead, where it does: told what this
     /// row asks for.
     let ahead: LampSlidePictures.Ahead?
+    /// Waited out before a slide whose earlier picture is on show is drawn
+    /// again, where it is set (`lampSlidePictureChangePause`).
+    let changePause: (@Sendable () async -> Bool)?
     @State private var shown: LampSlidePictures.Picture?
     @State private var waiter = LampSlidePictures.Waiter()
 
@@ -78,6 +83,9 @@ private struct LampSlidePictureShown: View {
         var request: LampSlidePictures.Request
         var changes: Int
         var moved: Int
+        /// Whether a changed slide waits out a pause: a row whose pause is
+        /// taken away draws at once what it waited for.
+        var pauses: Bool
     }
 
     /// Whether two slides are one slide, by their ids' bytes.
@@ -125,7 +133,7 @@ private struct LampSlidePictureShown: View {
             shelf.unmount(waiter)
             ahead?.gone(waiter)
         }
-        .task(id: Asked(request: request, changes: changes, moved: waiter.moved)) {
+        .task(id: Asked(request: request, changes: changes, moved: waiter.moved, pauses: changePause != nil)) {
             // Gone before its first turn: nothing to note as on show.
             guard !Task.isCancelled else { return }
             shelf.mount(waiter)
@@ -138,6 +146,12 @@ private struct LampSlidePictureShown: View {
                 // is drawn again now.
                 guard await !LampSlidePictures.isStillKept(request, on: shelf, following: waiter.reads),
                       !Task.isCancelled else { return }
+            }
+            // The slide changed while its last picture is on show, as one
+            // being typed into does: drawn again once the changes pause.
+            if let changePause, let showing = waiter.showing, shown != nil,
+               sameSlide(showing.request.slide, request.slide), showing.request != request {
+                guard await changePause(), !Task.isCancelled else { return }
             }
             guard let drawn = await LampSlidePictures.picture(request, on: shelf, for: waiter, drawn: { drawn in
                 if !Task.isCancelled { show(drawn) }
@@ -372,12 +386,26 @@ extension LampSlidePictures {
 }
 
 extension EnvironmentValues {
+    /// Waited out before a slide whose earlier picture is on show is drawn
+    /// again; false, or cancelled, and it isn't. Nil, the default, draws
+    /// it at once. For a list beside an editor, such as the Mac's Slide
+    /// Studio strip, so a slide being typed into is drawn once the typing
+    /// pauses rather than at every keystroke.
+    public var lampSlidePictureChangePause: (@Sendable () async -> Bool)? {
+        get { self[LampSlidePictureChangePauseKey.self] }
+        set { self[LampSlidePictureChangePauseKey.self] = newValue }
+    }
+
     /// The shelf slide pictures are kept on (`LampSlidePictures.Shelf`):
     /// nil for the shared one. A test sets its own.
     public var lampSlidePictureShelf: LampSlidePictures.Shelf? {
         get { self[LampSlidePictureShelfKey.self] }
         set { self[LampSlidePictureShelfKey.self] = newValue }
     }
+}
+
+private struct LampSlidePictureChangePauseKey: EnvironmentKey {
+    static let defaultValue: (@Sendable () async -> Bool)? = nil
 }
 
 private struct LampSlidePictureShelfKey: EnvironmentKey {

@@ -152,6 +152,37 @@ struct LampSyncConflictTests {
         #expect(kept > there)
     }
 
+    /// A choice is saved as an edit made here is: dated now, after both
+    /// copies, and recorded present at that time. Dated a second ahead with
+    /// no presence, as before, it outranked a deletion made just after it on
+    /// the other device, which still held the copy it chose against.
+    @Test func aDeletionElsewhereJustAfterAChoiceDeletesIt() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let file = try await collide(devices, here: "Written here", there: "Written there")
+        _ = try await devices.a.importPersonalDevotional(from: file, forSync: true)
+        let conflict = try #require(try await devices.a.pendingSyncConflicts().first)
+
+        let before = Int(Date().timeIntervalSince1970)
+        let resolved = try #require(
+            try await devices.a.resolveSyncConflict(id: conflict.id, keeping: .otherDevice)
+        )
+        let after = Int(Date().timeIntervalSince1970)
+        let second = Int(try #require(resolved.lastModified).timeIntervalSince1970)
+        // In the second it was made, not the one after: exactly, unless the
+        // clock turned a second meanwhile.
+        #expect(before == after ? second == before : second <= after, "dated now, not ahead of the clock")
+        let presence = try #require(
+            try await devices.a.personalDeletionLedger().entry(.devotional, "w")?.presentSince
+        )
+        #expect(presence >= Int64(second) * 1_000, "recorded as the second it is stored as")
+
+        try await devices.b.deletePersonalDevotional(id: "w")
+        try await devices.a.mergePersonalDeletionLedger(try await devices.b.personalDeletionLedger())
+        try await devices.a.applyPersonalDeletionLedger()
+        #expect(try await devices.a.personalDevotional(id: "w") == nil)
+    }
+
     @Test func theSameDisagreementArrivingTwiceIsStillOneConflict() async throws {
         let devices = try Devices()
         defer { devices.remove() }

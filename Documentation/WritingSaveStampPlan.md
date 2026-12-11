@@ -1,7 +1,7 @@
 # A writing's save stamp: one rule for saves and deletions, in core
 
-Status: items 1 (record 0162), 2 and 3 (record 0163) done. Item 4, conflict
-choices and restores, is next.
+Status: done. Items 1 (record 0162), 2, 3 (record 0163), 4 (record 0164),
+5 and 6 landed; item 6's fold was left, for the reason given there.
 
 ## Why
 
@@ -289,6 +289,26 @@ Changes:
   deleted. It fails when presence is left at the clock.
 - The phone lands the same day as core.
 
+Landed: a conflict's choice goes through `saveHeld` with the other copy's
+second as `datedAfter`, on both apps. The import stamps its chosen
+conflicts, restores and undos with `LampPersonalSaveStamp.save`, and both
+stores record an imported copy present at its own time or now, whichever is
+later, in the write; the end-of-import mark does nothing. `keepAsCopy`
+already went through core with item 3. A note's conflict
+choice still uses `resolutionTimestamp`.
+
+Left, from review:
+
+- **A stale choice.** If sync replaces a pending conflict's copy while its
+  sheet is open, the choice still saves the copy it showed, now dated after
+  the newer one. The cost is that the newer edit is replaced, as by any later
+  save. This was already so before, with the choice dated further ahead, on
+  both apps; checking the shown copies in the choice's transaction belongs
+  with a reworked conflict sheet.
+- **The clock in the tests.** The "dated now" checks are exact unless the
+  clock turns a second during the call, when they only bound the second;
+  nothing here takes an injected clock.
+
 ### 5. Phone only: one "(your edits)" copy per save line
 
 - The Mac avoids a second copy by remembering the copy it wrote and saving over
@@ -303,12 +323,42 @@ Changes:
 - Test: two keeps in one line leave one copy. It fails with the remembered id
   removed.
 
+Landed (iOS `fa9e12e`): `WritingSaveLine` remembers the copy it kept, and a
+later keep writes over it with `.copy(savedAt:)`; edited elsewhere or
+deleted, it's left and a new copy is made, as on the Mac. Taking in the
+newer version forgets it.
+
+Left, from review:
+
+- **Two copies after a race.** A save queued as the view goes, while a keep
+  is reading the editor, is skipped only when the copy holds its very text.
+  Otherwise it becomes a copy of its own: an editor's reply can come after
+  typing it doesn't hold, so which is newer can't be told. Nothing is lost.
+- **A picture in a refused copy's folder.** The copy is checked before any
+  picture goes in, and a refused write takes back what it added, but a pass
+  in the moment between can publish one: a duplicate of the person's own.
+- **The tests share the app's database and media**, as the rest of
+  `WritingConditionalSaveTests` does, with publishing turned off.
+
 ### 6. Optional, Mac
 
 - Fold `saveHeldWriting`'s two library calls into one core transaction, using
   item 2's "any copy or none".
 - Reword `LibraryModel`'s comment that describes a save stamped behind a copy
   dated ahead.
+
+Landed: the comment (`absorbDevotional`) now says that was so when saves
+were dated by the clock alone. **The fold is left.** `saveHeldWriting` makes
+one call, one transaction, on every save but a put-back. Only after
+`.notStored` does it ask `mayPutBack` and save again, and that second call
+is itself checked and written in one transaction (`ifNotNewerThan`, a copy
+or none). A newer copy landing between the two calls is refused by that
+check. A deletion landing between them is put back by the second, stamped
+after it: the put-back rule (record 0163), an edit written after a deletion
+arrived wins, which one transaction gives a deletion arriving just before it
+too. Folding them only moves that moment by the time between two calls. It
+would need a core call that also says whether it put the writing back, which
+nothing else wants.
 
 Notes and highlight sets have the same shape. The core functions take a kind,
 so they can follow later; they are not in this plan.

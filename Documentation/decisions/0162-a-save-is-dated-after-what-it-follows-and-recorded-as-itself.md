@@ -25,8 +25,8 @@ copy it removed whichever way the ledger reads it, and so does a deletion an
 older app stamps by the clock alone.
 Stamps run up to a few seconds ahead after a burst of saves, and settle once
 saves are more than a second apart. The format is unchanged, so older apps
-read the data as before. This does not change the stamp for notes,
-highlights, conflict choices or restores.
+read the data as before. This does not change the stamp for notes or
+highlights; record 0164 brings a writing's conflict choices and restores to it.
 
 ## Consequences
 

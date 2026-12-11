@@ -247,6 +247,164 @@ final class LampSlidePictureListTests {
         #expect(shelf.drawn == 2)
     }
 
+    // MARK: - What the Mac strip checked
+
+    /// A flat colour, as a PNG of `side` points.
+    private func png(_ colour: NSColor, side: Int = 32) throws -> Data {
+        let image = NSImage(size: NSSize(width: side, height: side * 9 / 16), flipped: false) { rect in
+            colour.setFill()
+            rect.fill()
+            return true
+        }
+        return try #require(image.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0) }?
+            .representation(using: .png, properties: [:]))
+    }
+
+    /// The colour at the middle of a picture, as 8-bit red and blue.
+    private func centre(_ image: CGImage) throws -> (r: Int, b: Int) {
+        var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        let context = try #require(CGContext(
+            data: &bytes, width: image.width, height: image.height, bitsPerComponent: 8,
+            bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let offset = ((image.height / 2) * image.width + image.width / 2) * 4
+        return (Int(bytes[offset]), Int(bytes[offset + 2]))
+    }
+
+    @Test("A design's still is among the files a slide's picture is drawn from, its page not")
+    // Async, as every test here is: the suite lets its hooks go on the
+    // main actor as it ends.
+    func aDesignsStillIsDrawnFrom() async {
+        let slide = LampPresentationSlide(
+            layout: .title, blocks: [.init(kind: .title, text: "Designed")],
+            design: .init(page: "Assets/page.html", still: "Assets/still.png", drawn: .init(with: "w"))
+        )
+        #expect(LampSlidePictures.drawnPaths(of: slide) == ["Assets/still.png"])
+    }
+
+    @Test("A picture arriving under a slide on show is seen at the next sweep")
+    func aPictureArrivingIsSeenAtASweep() async throws {
+        try await withRevisionsHeld {
+            let request = request(slide(over: "arriving.png"))
+            // Held: a row let go is no row on show.
+            let row = try await showing(request)
+            defer { withExtendedLifetime(row) {} }
+            #expect(LampSlidePictures.kept(request, on: shelf) != nil, "kept drawn without its picture")
+            try png(.systemTeal).write(to: root.appendingPathComponent("Presentations/Assets/arriving.png"))
+            await shelf.sweep()
+            #expect(LampSlidePictures.kept(request, on: shelf) == nil, "the arrived picture wasn't seen")
+        }
+    }
+
+    @Test("A slide with one picture still missing is drawn again when another is replaced")
+    func aChangeIsSeenWhileAnotherFileIsMissing() async throws {
+        try await withRevisionsHeld {
+            let side = root.appendingPathComponent("Presentations/Assets/side.png")
+            try png(.systemTeal).write(to: side)
+            let slide = LampPresentationSlide(layout: .titleAndBody, blocks: [
+                .init(kind: .image, assetPath: "Assets/behind.png", altText: "B", placement: .background),
+                .init(kind: .title, text: "Words"),
+                .init(kind: .image, assetPath: "Assets/side.png", altText: "S"),
+            ])
+            let request = request(slide)
+            _ = try #require(await ask(request).value)
+            #expect(LampSlidePictures.kept(request, on: shelf) != nil)
+            try png(.systemOrange).write(to: side)
+            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(90)], ofItemAtPath: side.path)
+            _ = await LampSlidePictures.files(of: request)
+            #expect(LampSlidePictures.kept(request, on: shelf) == nil, "the side picture was replaced")
+        }
+    }
+
+    @Test("The video a slide's picture plays is watched by whether it is there and its size")
+    func thePictureBehindsVideoIsWatched() async throws {
+        try await withRevisionsHeld {
+            try png(.systemTeal).write(to: root.appendingPathComponent("Presentations/Assets/still.png"))
+            let slide = LampPresentationSlide(layout: .title, blocks: [
+                .init(kind: .image, assetPath: "Assets/still.png", altText: "S", placement: .background, video: "Assets/loop.mp4"),
+                .init(kind: .title, text: "Over a loop"),
+            ])
+            let request = request(slide)
+            _ = try #require(await ask(request).value)
+            #expect(LampSlidePictures.kept(request, on: shelf) != nil)
+            let video = root.appendingPathComponent("Presentations/Assets/loop.mp4")
+            let date = Date().addingTimeInterval(-600)
+            try Data(repeating: 1, count: 100).write(to: video)
+            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: video.path)
+            _ = await LampSlidePictures.files(of: request)
+            #expect(LampSlidePictures.kept(request, on: shelf) == nil, "the video arrived")
+            _ = try #require(await ask(request).value)
+            #expect(LampSlidePictures.kept(request, on: shelf) != nil)
+            // Another size, the same date.
+            try Data(repeating: 1, count: 200).write(to: video)
+            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: video.path)
+            _ = await LampSlidePictures.files(of: request)
+            #expect(LampSlidePictures.kept(request, on: shelf) == nil, "the video's size changed")
+        }
+    }
+
+    @Test("A picture replaced by one of another size that kept its date is drawn as the new picture")
+    func aReplacementKeepingItsDateIsDrawnAgain() async throws {
+        try await withRevisionsHeld {
+            let file = root.appendingPathComponent("Presentations/Assets/kept-date.png")
+            let date = Date(timeIntervalSince1970: 1_700_000_000)
+            let slide = LampPresentationSlide(layout: .blank, blocks: [
+                .init(kind: .image, assetPath: "Assets/kept-date.png", altText: "K", placement: .background),
+            ])
+            let red = try png(.systemRed, side: 24)
+            let blue = try png(.systemBlue, side: 48)
+            #expect(red.count != blue.count)
+            try red.write(to: file)
+            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+            let request = request(slide)
+            let before = try centre(try #require(await ask(request).value).image)
+            #expect(before.r > 180 && before.b < 120, "drawn red: \(before)")
+            try blue.write(to: file)
+            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+            _ = await LampSlidePictures.files(of: request)
+            #expect(LampSlidePictures.kept(request, on: shelf) == nil)
+            let after = try centre(try #require(await ask(request).value).image)
+            #expect(after.b > 180 && after.r < 120, "drawn blue: \(after)")
+        }
+    }
+
+    // MARK: - The Mac's picture shapes
+
+    @Test("A slide whose whole picture a cache let go is drawn without reading it on the main thread")
+    func aWholePictureLetGoIsNotReadOnTheMainThread() async throws {
+        let url = try photo("whole.png", width: 1_600)
+        let request = request(slide(over: "whole.png"))
+        turns.held = true
+        let asked = ask(request)
+        await until({ self.turns.waitingCount == 1 }, "lined up")
+        // Let go after it was read and before its turn, as a cache short
+        // of memory lets it go, its reduced copy and reading kept.
+        LampPresentationAssetImageCache.forgetWholePicture(of: url)
+        turns.held = false
+        _ = try #require(await asked.value)
+        #expect(shelf.drawn == 1)
+        #expect(LampPresentationAssetImageCache.wholeReadsOnMain(of: url) == 0, "read whole on the main thread for its shape")
+    }
+
+    #if !canImport(UIKit)
+    @Test("A slide whose picture's shape a cache let go too has it read off the main thread before it is drawn")
+    func aShapeLetGoIsReadOffTheMainThread() async throws {
+        let url = try photo("shape.png", width: 1_600)
+        let request = request(slide(over: "shape.png"))
+        turns.held = true
+        let asked = ask(request)
+        await until({ self.turns.waitingCount == 1 }, "lined up")
+        LampPresentationAssetImageCache.forgetWholePicture(of: url)
+        LampPresentationAssetImageCache.forgetAppKitSize(of: url)
+        turns.held = false
+        _ = try #require(await asked.value)
+        #expect(shelf.drawn == 1)
+        #expect(LampPresentationAssetImageCache.wholeReadsOnMain(of: url) == 0, "read whole on the main thread for its shape")
+    }
+    #endif
+
     // MARK: - The row
 
     private func host(_ view: some View, width: CGFloat = 320) -> NSHostingView<AnyView> {
@@ -468,6 +626,31 @@ final class LampSlidePictureListTests {
         let shown = try groundShare(try settled(view), ground)
         #expect(view.fittingSize.height == 180, "the row changed its height as its picture arrived")
         #expect(shown < 0.5, "the picture never arrived: \(shown * 100)% of the row is its ground")
+    }
+
+    @Test("A changed slide on show waits out the pause it is given before it is drawn again", .timeLimit(.minutes(1)))
+    func aChangedSlideWaitsOutItsPause() async throws {
+        try photo("typed.png", red: 0.9)
+        let first = slide(over: "typed.png", title: "Typed")
+        var typed = first
+        typed.blocks[1].text = "Typed on"
+        let pace = Pace()
+        let drawn = recordDrawn()
+        func row(_ slide: LampPresentationSlide) -> some View {
+            LampSlidePicture(slide: slide, style: style, store: store)
+                .environment(\.lampSlidePictureChangePause, { await pace.wait() })
+        }
+        let view = host(row(first))
+        await until({ self.lastKept(drawn) }, "kept the first picture")
+        #expect(!pace.waiting, "paused before its first picture")
+        view.rootView = AnyView(
+            row(typed).environment(\.lampSlidePictureShelf, shelf).frame(width: 320).fixedSize(horizontal: false, vertical: true)
+        )
+        await until({ pace.waiting || self.shelf.drawn == 2 }, "paused or drawn")
+        #expect(pace.waiting && turns.waitingCount == 0 && shelf.drawn == 1, "drawn again without waiting out its pause")
+        pace.go()
+        await until({ drawn().count == 2 && self.lastKept(drawn) }, "drawn again after the pause")
+        #expect(drawn().last?.slide == typed)
     }
 
     @Test("A changed slide keeps its last picture on show while the new one is drawn")

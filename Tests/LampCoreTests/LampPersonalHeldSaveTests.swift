@@ -35,11 +35,13 @@ struct LampPersonalHeldSaveTests {
     }
 
     private func save(
-        _ content: String, held: LampPersonalLedgerStore.Held, in queue: DatabaseQueue, at now: Int64? = nil
+        _ content: String, held: LampPersonalLedgerStore.Held, in queue: DatabaseQueue, at now: Int64? = nil,
+        datedAfter: Int? = nil
     ) throws -> LampPersonalLedgerStore.HeldSave {
         try queue.write { db in
             try LampPersonalLedgerStore.saveHeld(
-                db, .devotional, "W1", storedSecondStatement: Self.secondOf, held: held, now: now ?? self.now
+                db, .devotional, "W1", storedSecondStatement: Self.secondOf, held: held,
+                datedAfter: datedAfter, now: now ?? self.now
             ) { stamp in
                 try db.execute(
                     sql: "INSERT OR REPLACE INTO devotional_entries (id, content, last_modified) VALUES ('W1', ?, ?)",
@@ -58,6 +60,26 @@ struct LampPersonalHeldSaveTests {
 
     private func entry(_ queue: DatabaseQueue) throws -> LampPersonalDeletionLedger.Entry? {
         try queue.read { try LampPersonalLedgerStore.entry($0, .devotional, "W1") }
+    }
+
+    /// A choice between two copies is dated after the other one too, the
+    /// later of the two, and recorded as itself; after one dated so late that
+    /// no stamp comes after it, nothing is written, so the person is told
+    /// rather than shown the same disagreement again.
+    @Test func aChoiceIsDatedAfterBothCopies() throws {
+        let queue = try database()
+        try store("here", second: 1_790_000_100, in: queue)
+        guard case .saved(let stamp) = try save("chosen", held: .nothing, in: queue, datedAfter: 1_790_000_300)
+        else { Issue.record("not saved"); return }
+        #expect(stamp == 1_790_000_301_001)
+        #expect(try stored(queue)?.second == 1_790_000_301)
+        #expect(try entry(queue)?.presentSince == stamp)
+
+        #expect(throws: LampLibraryError.self) {
+            try save("too late", held: .nothing, in: queue, datedAfter: .max)
+        }
+        #expect(try stored(queue)?.content == "chosen")
+        #expect(try entry(queue)?.presentSince == stamp)
     }
 
     /// A save over the copy it holds goes in, dated after it and recorded

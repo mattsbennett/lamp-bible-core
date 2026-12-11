@@ -191,21 +191,6 @@ public struct LampPresentationSlideCanvas: View {
     @State private var clipRuns = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
-    @Environment(\.lampSlidePicturesOffMain) private var picturesOffMain
-    /// What this slide last read its pictures for off the main thread,
-    /// where it reads them there (`PicturesToRead.key`), and how many times:
-    /// asked again where the caches have since let them go, as they do when
-    /// memory runs short, and drawn whole, reading on the main thread, after
-    /// `picturesAskedAtMost`, so pictures that can't be read or kept don't
-    /// keep a slide asking.
-    @State private var picturesAsked: PicturesAsked?
-
-    struct PicturesAsked: Equatable {
-        var key: String
-        var times: Int
-    }
-
-    static let picturesAskedAtMost = 3
     /// The reading direction around the slide, kept inside a composed
     /// slide's frames though they are placed from its left.
     @Environment(\.layoutDirection) var layoutDirection
@@ -400,16 +385,9 @@ public struct LampPresentationSlideCanvas: View {
                 geometry.size.height / 900
             )
             let pictureURL = plan.background.flatMap(assetURL)
-            // A small slide in a list draws its ground alone until its
-            // pictures are read, off the main thread (`lampSlidePicturesOffMain`).
-            let ask = picturesOffMain && compact ? picturesToRead(size: geometry.size, scale: displayScale) : nil
-            let times = ask.flatMap { ask in picturesAsked.flatMap { $0.key == ask.key ? $0.times : nil } } ?? 0
-            let waits = ask != nil && times < Self.picturesAskedAtMost && !picturesRead(unit: unit)
             ZStack {
                 background
-                if waits {
-                    EmptyView()
-                } else if let pictureURL, let picture = backdropPicture(at: pictureURL, unit: unit) {
+                if let pictureURL, let picture = backdropPicture(at: pictureURL, unit: unit) {
                     LampPresentationVideoFrame(playback: playback(of: plan.background)) { frame in
                         focusedFill(frame?.image ?? picture, at: pictureURL, size: geometry.size, pictureSize: frame?.size)
                     }
@@ -425,30 +403,17 @@ public struct LampPresentationSlideCanvas: View {
                         }
                     }
                 }
-                if !waits {
-                    streamed(plan.background)
-                    words(
-                        unit: unit,
-                        over: backdropSource.flatMap { source in
-                            LampPresentationAssetImageCache
-                                .backdrop(at: source, aspectRatio: style.aspectRatio, look: backdropLook)
-                                .map { _ in source }
-                        }
-                    )
-                }
+                streamed(plan.background)
+                words(
+                    unit: unit,
+                    over: backdropSource.flatMap { source in
+                        LampPresentationAssetImageCache
+                            .backdrop(at: source, aspectRatio: style.aspectRatio, look: backdropLook)
+                            .map { _ in source }
+                    }
+                )
             }
             .clipped()
-            .task(id: waits ? ask.map { "\($0.key)#\(times)" } : nil) {
-                guard waits, let ask else { return }
-                await LampSlidePictureReads.read { cancelled in Self.read(ask, cancelled: cancelled) }
-                // Scrolled past before it was read: asked again if it
-                // comes back.
-                guard !Task.isCancelled else { return }
-                // Counted toward the limit only while a read leaves the
-                // slide short: one a cache let go again after a read that
-                // served is asked for afresh (Codex, round 4).
-                picturesAsked = PicturesAsked(key: ask.key, times: picturesRead(unit: unit) ? 0 : times + 1)
-            }
         }
         .background(background)
         .task(id: clipToPlay) {
@@ -1614,8 +1579,11 @@ public struct LampPresentationSlideCanvas: View {
     /// behind it. Nothing is read to answer.
     func picturesRead(unit: CGFloat, scale: CGFloat? = nil) -> Bool {
         let box = pictureBox(unit: unit, scale: scale)
+        // The picture behind and its shape, which the Mac asks AppKit for
+        // and the drawing crops it by (`focusedFill`).
         if let background = plan.background, let still = assetURL(background),
-           !LampPresentationAssetImageCache.isRead(at: still, tint: background.tint, theme: style.theme, covering: box) {
+           !LampPresentationAssetImageCache.isRead(at: still, tint: background.tint, theme: style.theme, covering: box)
+            || !LampPresentationAssetImageCache.isSizeRead(at: still) {
             return false
         }
         if let source = backdropSource,
@@ -1644,10 +1612,6 @@ public struct LampPresentationSlideCanvas: View {
         var theme: LampPresentationTheme
         /// The pixels the pictures are read to cover.
         var box: CGSize?
-        /// What they are read for: the slide's size and scale, the files as
-        /// they stand and how each is drawn. Asked again when it changes, so
-        /// a file replaced at its place is read again off the main thread.
-        var key: String
     }
 
     /// What this small slide, `size` large at `scale`, reads its pictures
@@ -1658,29 +1622,20 @@ public struct LampPresentationSlideCanvas: View {
         let background = plan.background
         let still = background.flatMap(assetURL)
         let held = imageBlock.flatMap { $0.kind == .chart ? nil : assetURL($0) }
-        let look = backdropLook
-        let tint = { (tint: LampPresentationImageTint?) in LampPresentationTint.key(tint, theme: style.theme) }
         return PicturesToRead(
             still: still, stillTint: background?.tint,
             movie: background.flatMap(movieURL), ground: backdropGround,
-            aspectRatio: style.aspectRatio, look: look,
+            aspectRatio: style.aspectRatio, look: backdropLook,
             held: held, heldTint: imageBlock?.tint, theme: style.theme,
-            box: pictureBox(unit: unit, scale: scale),
-            key: [
-                "\(size.width)x\(size.height)@\(scale)",
-                still.map(LampPresentationAssetImageCache.revisionKey) ?? "-", tint(background?.tint),
-                held.map(LampPresentationAssetImageCache.revisionKey) ?? "-", tint(imageBlock?.tint),
-                look.washKey, look.softened ? "soft" : "sharp",
-                look.focus.map { "\($0.x),\($0.y)" } ?? "-",
-            ].joined(separator: "|")
+            box: pictureBox(unit: unit, scale: scale)
         )
     }
 
     /// Reads into the caches the slide's drawing looks in what `pictures`
     /// names: the reading of the picture behind it and the pictures
-    /// themselves, at its size. Off the main thread, for a slide in a list
-    /// (`lampSlidePicturesOffMain`); stops between pictures once
-    /// `cancelled`.
+    /// themselves, at its size. Off the main thread, before a slide list's
+    /// picture of it is drawn (`LampSlidePictures`); stops between pictures
+    /// once `cancelled`.
     ///
     /// Read as it was drawn, on the main thread, each new thumbnail of a
     /// deck of 89 photos took about 45 ms there, most of it reading its
