@@ -405,7 +405,10 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
             // before any picture is placed: the pass installs modules first,
             // and may install one the gather never saw, from the listing.
             if installed.kind == .commentary {
-                try await commentaryMediaPlacement().add(commentary: installed.id)
+                // Only into a placement already made: one made later, when a
+                // picture needs it, reads this commentary as installed, and an
+                // install already done here must not fail over that read.
+                placement.existing?.add(commentary: installed.id)
             }
             return nil
         case .deck:
