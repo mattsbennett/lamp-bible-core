@@ -357,7 +357,7 @@ keeps a deleted deck (`deckPullNeverKeepsADeletedDeck`), whatever order copies
 arrive in (`deckPullIgnoresArrivalOrder`). The ledgers travel in the settings
 bundle and are joined, never replaced (`LampSyncBundleLedgers`).
 
-A writing saved or deleted on a device is dated by one stamp in milliseconds:
+A writing or a note saved or deleted on a device is dated by one stamp in milliseconds:
 stored as its second, recorded in the ledger as itself. A save is stamped in a
 later second than the stored copy it replaces and the deletion it follows,
 past that second's first millisecond (`saveStamp`), so a device's successive saves never tie in `decide`

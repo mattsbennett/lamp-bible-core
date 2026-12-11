@@ -371,7 +371,7 @@ struct LampLibraryTests {
         try await source.saveVerseNote(LampVerseNote(
             id: "personal-notes:43003016", reference: 43_003_016,
             content: "Remote note", lastModified: Date(timeIntervalSince1970: 1_700_000_000)
-        ))
+        ), preserveLastModified: true)
         _ = try await source.saveVerseHighlight(
             translationID: "TEST", reference: 43_003_016,
             startOffset: 0, endOffset: 4, color: "#ffcc00"
@@ -554,13 +554,13 @@ struct LampLibraryTests {
             reference: 43_003_016,
             content: "remote note",
             lastModified: timestamp
-        ))
+        ), preserveLastModified: true)
         try await target.saveVerseNote(LampVerseNote(
             id: "personal-notes:43003016",
             reference: 43_003_016,
             content: "local note",
             lastModified: timestamp
-        ))
+        ), preserveLastModified: true)
         let noteDocument = try await source.personalNotesDocument(bookNumber: 43)
         let noteURL = fixtureURL.appendingPathComponent(noteDocument.suggestedJSONFilename)
         try noteDocument.jsonData.write(to: noteURL)
@@ -1920,7 +1920,7 @@ struct LampLibraryTests {
             verseReferences: [43_003_016, 43_003_017],
             footnotes: [LampVerseFootnote(id: "1", kind: "explanation", content: "A saved footnote.")],
             lastModified: Date(timeIntervalSince1970: 1_700_000_000)
-        ))
+        ), preserveLastModified: true)
         _ = try await sourceLibrary.saveVerseHighlight(
             translationID: "TEST",
             reference: 43_003_016,
@@ -2079,7 +2079,7 @@ struct LampLibraryTests {
             title: "The Gospel",
             content: "A newer imported observation.",
             lastModified: Date(timeIntervalSince1970: 1_700_000_001)
-        ))
+        ), preserveLastModified: true)
         let updatedNotesDocument = try await sourceLibrary.personalNotesDocument(bookNumber: 43)
         let updatedNotesURL = fixtureURL.appendingPathComponent("updated-notes.json")
         try updatedNotesDocument.jsonData.write(to: updatedNotesURL)

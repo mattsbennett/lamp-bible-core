@@ -91,7 +91,7 @@ struct LampDevotionalSyncRoundTripTests {
             case .notes:
                 try await library.saveVerseNote(LampVerseNote(
                     id: "tie-\(index)", reference: 1_001_001, content: "Note \(index)", lastModified: time
-                ))
+                ), preserveLastModified: true)
             case .highlights:
                 _ = try await library.saveHighlightSet(LampHighlightSet(
                     id: "tie-\(index)", name: "Highlights", translationID: "KJV", created: time

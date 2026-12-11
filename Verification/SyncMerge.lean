@@ -1488,9 +1488,10 @@ Since 15 October a sync run no longer stops on an equal-time disagreement over
 a note or a writing. `LampLibrary`'s personal import keeps this device's copy,
 stashes the other device's whole for the person to choose from, and carries on
 with the rest; an import someone asked for still stops, because someone is
-there to tell. Choosing later stamps the kept copy past both
-(`resolvedRecordRevision`), so neither device raises the same disagreement
-again. -/
+there to tell. Choosing later stamps the kept copy past both, so neither
+device raises the same disagreement again: in core as a save, by `saveStamp`
+over the later of the two seconds (`aSaveIsDatedAfterTheStoredCopy`), and on
+the phone, for a note, still by `resolvedRecordRevision`. -/
 
 inductive ImportOutcome where
   | keepLocal | takeIncoming | setAside | stop
@@ -1842,7 +1843,7 @@ pushing it there would also outrank an edit made after it elsewhere. So a
 device's saves never tie with each other in `decide`, the ledger compares each
 one exactly, and a deletion outranks the copy it removed whichever way the
 ledger reads it. `LampPersonalSaveStamp`, used for
-a writing's saves and deletions. -/
+a writing's and a note's saves and deletions. -/
 
 def saveStamp (now : Nat) (storedSecond deletedAt : Option Nat) : Nat :=
   match later storedSecond (deletedAt.map (· / 1000)) with

@@ -152,6 +152,25 @@ struct LampWritingSaveStampTests {
         #expect(try await other.personalDevotional(id: "W1")?.content == "edited there")
     }
 
+    /// A writing the person imports from a file keeps the file's time, and
+    /// is recorded present at it, in the same write, where it's ahead of the
+    /// clock: at the clock, a presence behind the second it's stored as isn't
+    /// read as its record.
+    @Test func aHandImportedWritingDatedAheadIsRecordedAsItself() async throws {
+        let (library, root) = library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (source, sourceRoot) = self.library()
+        defer { try? FileManager.default.removeItem(at: sourceRoot) }
+        try await source.savePersonalDevotional(writing("theirs", modified: ahead), preserveLastModified: true)
+        let url = sourceRoot.appendingPathComponent("W1.json")
+        try await source.personalDevotionalDocument(id: "W1").jsonData.write(to: url)
+
+        _ = try await library.importPersonalDevotional(from: url)
+        #expect(try await storedSecond(library) == ahead)
+        let presence = try #require(try await library.personalDeletionLedger().entry(.devotional, "W1")?.presentSince)
+        #expect(presence >= Int64(ahead) * 1_000)
+    }
+
     /// The rule itself, at its edges: a malformed second at either end of the
     /// range saturates rather than traps, one far in the past never outranks
     /// the clock, and none past the latest stamp is followed.

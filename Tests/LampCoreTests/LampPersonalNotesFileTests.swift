@@ -35,13 +35,13 @@ struct LampPersonalNotesFileTests {
             verseReferences: [43_003_017],
             footnotes: [LampVerseFootnote(id: "a", kind: "note", content: "Chrysostom.")],
             lastModified: moment
-        ))
+        ), preserveLastModified: true)
         try await library.saveVerseNote(LampVerseNote(
             id: "personal-notes:43011035", reference: 43_011_035,
             content: "He wept at the ![](media/8A1F) tomb.",
             mediaJSON: #"[{"id":"8A1F","type":"image","filename":"tomb.png","mimeType":"image/png"}]"#,
             lastModified: moment
-        ))
+        ), preserveLastModified: true)
         let out = root.appendingPathComponent("notes.lamp")
         try await library.exportPersonalModule(.notes, format: .lamp, to: out)
         return try Data(contentsOf: out)

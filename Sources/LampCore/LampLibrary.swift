@@ -2963,6 +2963,16 @@ public actor LampLibrary {
         let devotionals = try personalDevotionalCandidates(from: sourceURL)
         let existing = Dictionary(uniqueKeysWithValues: try personalDevotionals().map { ($0.id, $0) })
         let queue = try openUserDatabase()
+        /// Written as it comes, with its own time; one the person asked to
+        /// import is recorded present in the same write, at that time or now
+        /// if later: at the clock, in a write of its own, a presence behind
+        /// the second it is stored as isn't read as its record.
+        func saveImported(_ devotional: LampDevotional) throws -> LampDevotional {
+            guard case .written(let saved, _) = try writePersonalDevotional(
+                devotional, preserveLastModified: true, condition: nil, recordingPresence: !forSync
+            ) else { preconditionFailure("an unconditional save is never refused") }
+            return saved
+        }
         let imported: [LampDevotional] = try devotionals.compactMap { devotional in
             if forSync, try queue.read({ db in
                 try Self.isDeleted(
@@ -2980,7 +2990,7 @@ public actor LampLibrary {
                     var enriched = local
                     enriched.mediaJSON = local.mediaJSON ?? devotional.mediaJSON
                     enriched.contentJSON = local.contentJSON ?? devotional.contentJSON
-                    return try savePersonalDevotional(enriched, preserveLastModified: true)
+                    return try saveImported(enriched)
                 }
                 let decision = LampSyncMerge.decide(
                     localModified: local.lastModified.map { Int($0.timeIntervalSince1970) },
@@ -3015,12 +3025,7 @@ public actor LampLibrary {
                     break
                 }
             }
-            return try savePersonalDevotional(devotional, preserveLastModified: true)
-        }
-        if !forSync, !imported.isEmpty {
-            try queue.write { db in
-                for devotional in imported { try Self.recordPresence(db, .devotional, devotional.id) }
-            }
+            return try saveImported(devotional)
         }
         return imported
     }
@@ -3227,20 +3232,17 @@ public actor LampLibrary {
                 arguments: [itemKey]
             )
         }.map(makeVerseNote)
-        let stamp = try resolutionDate(
-            local: local?.lastModified,
-            incoming: incoming.lastModified,
-            kind: .note,
-            itemKey: itemKey
-        )
         let chosen: LampVerseNote? = switch side {
         case .thisDevice: local
         case .otherDevice: incoming
         }
         guard let chosen else { return nil }
-        let saved = chosen.withLastModified(stamp)
-        try saveVerseNote(saved)
-        return .note(saved)
+        // Saved as an edit made here is: dated after both copies and any
+        // deletion, and recorded present at that time. Dated a second ahead
+        // with presence at the clock, as before, a deletion made just after
+        // the choice on another device lost to it.
+        let seconds = [local?.lastModified, incoming.lastModified].compactMap { $0.map(Self.wholeSecond) }
+        return .note(try writeVerseNote(chosen, preserveLastModified: false, datedAfter: seconds.max()))
     }
 
     /// Where a note sits, as a person names it: a verse, or for verse 0, the
@@ -3249,24 +3251,6 @@ public actor LampLibrary {
         let (book, chapter, verse) = LampBibleReferenceFormatter.components(of: reference)
         let name = LampBibleReferenceFormatter.bookName(book)
         return verse == 0 ? "\(name) \(chapter)" : "\(name) \(chapter):\(verse)"
-    }
-
-    private func resolutionDate(
-        local: Date?,
-        incoming: Date?,
-        kind: LampSyncConflict.Kind,
-        itemKey: String
-    ) throws -> Date {
-        guard let timestamp = LampSyncMerge.resolutionTimestamp(
-            localModified: local.map { Int($0.timeIntervalSince1970) },
-            incomingModified: incoming.map { Int($0.timeIntervalSince1970) },
-            now: Int(Date().timeIntervalSince1970)
-        ) else {
-            throw LampLibraryError.invalidPersonalContent(
-                "One copy of this \(kind.rawValue) has a change time Lamp can’t date a choice after, so nothing was changed."
-            )
-        }
-        return Date(timeIntervalSince1970: TimeInterval(timestamp))
     }
 
     /// Forget a conflict without choosing, leaving this device's copy as it is.
@@ -4183,7 +4167,28 @@ public actor LampLibrary {
         }
     }
 
-    public func saveVerseNote(_ note: LampVerseNote) throws {
+    /// A note's stored second, for its saves' and deletions' stamps.
+    static let noteSecondStatement = "SELECT last_modified FROM personal_notes WHERE id = ?"
+
+    /// Saves a note made here, over whatever is stored: dated after the
+    /// stored copy and any deletion of it, and recorded present at that very
+    /// time (`saveStamp`), as a writing is. No copy is held and checked, as a
+    /// writing's editor holds one: a verse holds one note, so an edit refused
+    /// over a newer one would have nowhere to go. Returns the note as stored.
+    ///
+    /// `preserveLastModified` keeps the note's own time, for a copy that
+    /// isn't a save made here (one planted by a test, say). It is recorded
+    /// present at that time, or now if that is later.
+    @discardableResult
+    public func saveVerseNote(_ note: LampVerseNote, preserveLastModified: Bool = false) throws -> LampVerseNote {
+        try writeVerseNote(note, preserveLastModified: preserveLastModified)
+    }
+
+    /// `datedAfter`: another copy's second the save must come after too, as
+    /// a conflict's choice must come after both copies.
+    private func writeVerseNote(
+        _ note: LampVerseNote, preserveLastModified: Bool, datedAfter: Int? = nil
+    ) throws -> LampVerseNote {
         let queue = try openUserDatabase()
         let referencesData = try JSONEncoder().encode(note.verseReferences)
         let referencesJSON = String(decoding: referencesData, as: UTF8.self)
@@ -4194,28 +4199,45 @@ public actor LampLibrary {
         }
         let footnotesData = try JSONSerialization.data(withJSONObject: footnotes, options: [.sortedKeys])
         let footnotesJSON = String(decoding: footnotesData, as: UTF8.self)
-        try queue.write { db in
-            try db.execute(sql: """
-                INSERT OR REPLACE INTO personal_notes (
-                    id, module_id, verse_id, book, chapter, verse,
-                    title, content, verse_refs_json, footnotes_json, media_json,
-                    last_modified
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, arguments: [
-                    note.id,
-                    note.moduleID,
-                    note.reference,
-                    note.bookNumber,
-                    note.chapterNumber,
-                    note.verseNumber,
-                    note.title,
-                    note.content,
-                    referencesJSON,
-                    footnotesJSON,
-                    note.mediaJSON,
-                    Int(note.lastModified.timeIntervalSince1970),
-                ])
-            try Self.recordPresence(db, .note, note.id)
+        return try queue.write { db in
+            func writeRow(second: Int) throws {
+                try db.execute(sql: """
+                    INSERT OR REPLACE INTO personal_notes (
+                        id, module_id, verse_id, book, chapter, verse,
+                        title, content, verse_refs_json, footnotes_json, media_json,
+                        last_modified
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, arguments: [
+                        note.id,
+                        note.moduleID,
+                        note.reference,
+                        note.bookNumber,
+                        note.chapterNumber,
+                        note.verseNumber,
+                        note.title,
+                        note.content,
+                        referencesJSON,
+                        footnotesJSON,
+                        note.mediaJSON,
+                        second,
+                    ])
+            }
+            if preserveLastModified {
+                let second = Self.wholeSecond(note.lastModified)
+                try writeRow(second: second)
+                let own = LampPersonalSaveStamp.stamp(of: Date(timeIntervalSince1970: Double(second)))
+                try Self.recordPresence(db, .note, note.id, at: max(Self.nowMilliseconds(), own))
+                return note.withLastModified(Date(timeIntervalSince1970: Double(second)))
+            }
+            var stored = note
+            _ = try LampPersonalLedgerStore.saveHeld(
+                db, .note, note.id, storedSecondStatement: Self.noteSecondStatement,
+                held: .nothing, datedAfter: datedAfter, now: Self.nowMilliseconds()
+            ) { stamp in
+                try writeRow(second: Int(stamp / 1_000))
+                stored = note.withLastModified(Date(timeIntervalSince1970: Double(stamp / 1_000)))
+            }
+            return stored
         }
     }
 
@@ -4258,8 +4280,7 @@ public actor LampLibrary {
             // rebuilds the note rather than updating the text in place.
             mediaJSON: mediaJSON ?? existing?.mediaJSON
         )
-        try saveVerseNote(note)
-        return note
+        return try saveVerseNote(note)
     }
 
     public func deleteVerseNote(id: String) throws {
@@ -4270,8 +4291,13 @@ public actor LampLibrary {
             )
         }
         try queue.write { db in
+            // After the save it removes (`deletionStamp`), read before the
+            // row goes: by the clock alone, deleting a note dated ahead fell
+            // inside its second, which the ledger reads as before the save.
+            try LampPersonalLedgerStore.recordDeletion(
+                db, .note, id, storedSecondStatement: Self.noteSecondStatement, now: Self.nowMilliseconds()
+            )
             try db.execute(sql: "DELETE FROM personal_notes WHERE id = ?", arguments: [id])
-            try Self.recordDeletion(db, .note, id)
         }
         // The note's attachments go with it — but only once nothing else is
         // using them. The folder is named for the verse, and `saveVerseNote`
@@ -5480,6 +5506,7 @@ public actor LampLibrary {
                         continue
                     }
                 }
+                let storedSecond = incomingTimestamp > 0 ? incomingTimestamp : importTimestamp
                 // This is INSERT OR REPLACE, so a column left out of it is a
                 // column emptied; `incomingMedia` above is what goes in.
                 try db.execute(sql: """
@@ -5499,9 +5526,14 @@ public actor LampLibrary {
                         referencesJSON,
                         footnotesJSON,
                         incomingMedia,
-                        incomingTimestamp > 0 ? incomingTimestamp : importTimestamp,
+                        storedSecond,
                     ])
-                if !forSync { try Self.recordPresence(db, .note, id) }
+                // At its own time, where that is ahead of the clock: a presence
+                // behind the second it is stored as isn't read as its record.
+                if !forSync {
+                    let own = LampPersonalSaveStamp.stamp(of: Date(timeIntervalSince1970: Double(storedSecond)))
+                    try Self.recordPresence(db, .note, id, at: max(Self.nowMilliseconds(), own))
+                }
                 importedCount += 1
             }
         }

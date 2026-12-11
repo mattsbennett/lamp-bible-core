@@ -176,14 +176,14 @@ struct LampNoteMediaTests {
             id: "personal-notes:43011035", reference: 43_011_035,
             content: "![](media/8A1F) He wept.",
             mediaJSON: mediaJSON, lastModified: Date(timeIntervalSince1970: 1_000)
-        ))
+        ), preserveLastModified: true)
         // The same note arriving from another device, newer, and — as a
         // study document always is — with no media of its own.
         try await source.saveVerseNote(LampVerseNote(
             id: "personal-notes:43011035", reference: 43_011_035,
             content: "He wept, and the tomb was opened.",
             lastModified: Date(timeIntervalSince1970: 2_000)
-        ))
+        ), preserveLastModified: true)
 
         let document = try await source.personalNotesDocument(bookNumber: 43)
         let documentURL = sourceRoot.appendingPathComponent(document.suggestedJSONFilename)
@@ -683,12 +683,12 @@ struct LampNoteMediaTests {
         try await mine.saveVerseNote(LampVerseNote(
             id: "personal-notes:43011035", reference: 43_011_035,
             content: "Written here.", lastModified: moment
-        ))
+        ), preserveLastModified: true)
         try await theirs.saveVerseNote(LampVerseNote(
             id: "personal-notes:43011035", reference: 43_011_035,
             content: "He wept at the ![](media/8A1F) tomb.",
             mediaJSON: mediaJSON, lastModified: moment
-        ))
+        ), preserveLastModified: true)
 
         let exported = there.appendingPathComponent("notes.lamp")
         try await theirs.exportPersonalModule(.notes, format: .lamp, to: exported)
