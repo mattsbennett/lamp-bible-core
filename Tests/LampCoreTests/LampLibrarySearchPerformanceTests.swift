@@ -361,7 +361,7 @@ struct LampLibrarySearchPerformanceTests {
             try await library.saveVerseNote(LampVerseNote(
                 id: id, reference: 43_013_034, title: title, content: content,
                 footnotes: footnote.map { [LampVerseFootnote(id: "1", content: $0)] } ?? [], lastModified: modified
-            ))
+            ), preserveLastModified: true)
         }
         try await save("beloved", "The beloved disciple.")
         try await save("command", "Love one another, as I have loved you.")

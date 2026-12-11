@@ -1,6 +1,6 @@
 # Notes and highlight sets: the save stamp
 
-Status: planned 2026-12-11; awaiting the owner's go for core. Follows
+Status: item 1 (record 0165) done; item 2 next. Follows
 `WritingSaveStampPlan.md`, whose rule (records 0162 to 0164) this brings to
 verse notes and highlight sets.
 

@@ -244,8 +244,8 @@ struct LampSyncConflictTests {
                 lastModified: moment
             )
         }
-        try await devices.a.saveVerseNote(note(here))
-        try await devices.b.saveVerseNote(note(there))
+        try await devices.a.saveVerseNote(note(here), preserveLastModified: true)
+        try await devices.b.saveVerseNote(note(there), preserveLastModified: true)
         let document = try await devices.b.personalNotesDocument(bookNumber: reference / 1_000_000)
         let file = devices.root.appendingPathComponent(document.suggestedJSONFilename)
         try document.jsonData.write(to: file)

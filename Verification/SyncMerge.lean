@@ -1842,7 +1842,7 @@ pushing it there would also outrank an edit made after it elsewhere. So a
 device's saves never tie with each other in `decide`, the ledger compares each
 one exactly, and a deletion outranks the copy it removed whichever way the
 ledger reads it. `LampPersonalSaveStamp`, used for
-a writing's saves and deletions. -/
+a writing's and a note's saves and deletions. -/
 
 def saveStamp (now : Nat) (storedSecond deletedAt : Option Nat) : Nat :=
   match later storedSecond (deletedAt.map (· / 1000)) with
