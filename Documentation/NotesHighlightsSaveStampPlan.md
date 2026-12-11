@@ -1,6 +1,6 @@
 # Notes and highlight sets: the save stamp
 
-Status: item 1 (record 0165) done; item 2 next. Follows
+Status: items 1 (record 0165) and 2 done; item 3 next. Follows
 `WritingSaveStampPlan.md`, whose rule (records 0162 to 0164) this brings to
 verse notes and highlight sets.
 
@@ -130,6 +130,10 @@ are the part a later convergence of the phone onto `LampLibrary` would redo.
   is compared exactly.
 - Record: 0164's first consequence amended (core's note choice follows; the
   phone's after item 4).
+- Landed. Left from review: the "dated now" check on the choice is exact
+  unless the clock turns a second during the call, when it only bounds the
+  second; nothing here takes an injected clock (as in the writing plan's
+  item 4).
 
 ### 3. Core: highlight sets
 

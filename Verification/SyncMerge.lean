@@ -1488,9 +1488,10 @@ Since 15 October a sync run no longer stops on an equal-time disagreement over
 a note or a writing. `LampLibrary`'s personal import keeps this device's copy,
 stashes the other device's whole for the person to choose from, and carries on
 with the rest; an import someone asked for still stops, because someone is
-there to tell. Choosing later stamps the kept copy past both
-(`resolvedRecordRevision`), so neither device raises the same disagreement
-again. -/
+there to tell. Choosing later stamps the kept copy past both, so neither
+device raises the same disagreement again: in core as a save, by `saveStamp`
+over the later of the two seconds (`aSaveIsDatedAfterTheStoredCopy`), and on
+the phone, for a note, still by `resolvedRecordRevision`. -/
 
 inductive ImportOutcome where
   | keepLocal | takeIncoming | setAside | stop

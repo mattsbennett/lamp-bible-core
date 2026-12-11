@@ -111,6 +111,26 @@ struct LampNoteSaveStampTests {
         #expect(try await library.personalDeletionLedger().isDeleted(.note, id, itemModified: ahead))
     }
 
+    /// A note the person imports from a file keeps the file's time, and is
+    /// recorded present at it where it's ahead of the clock: at the clock, a
+    /// presence behind the second it's stored as isn't read as its record,
+    /// and a deletion made in that second lost to it.
+    @Test func aHandImportedNoteDatedAheadIsRecordedAsItself() async throws {
+        let (library, root) = library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (source, sourceRoot) = self.library()
+        defer { try? FileManager.default.removeItem(at: sourceRoot) }
+        try await source.saveVerseNote(note("theirs", modified: ahead), preserveLastModified: true)
+        let document = try await source.personalNotesDocument(bookNumber: 43)
+        let url = sourceRoot.appendingPathComponent(document.suggestedJSONFilename)
+        try document.jsonData.write(to: url)
+
+        _ = try await library.importPersonalStudyData(from: url)
+        #expect(try await storedSecond(library) == ahead)
+        let presence = try #require(try await library.personalDeletionLedger().entry(.note, id)?.presentSince)
+        #expect(presence >= Int64(ahead) * 1_000)
+    }
+
     /// A note written again after a deletion is dated after it, so the save
     /// survives the deletion and beats the copy that was deleted.
     @Test func aNoteSavedAfterADeletionIsDatedAfterIt() async throws {

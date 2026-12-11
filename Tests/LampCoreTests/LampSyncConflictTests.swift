@@ -283,6 +283,37 @@ struct LampSyncConflictTests {
         #expect(try await devices.a.verseNotes(reference: 43_003_016).map(\.content) == ["Written here"])
     }
 
+    /// A note's choice is saved as an edit made here is: dated now, after
+    /// both copies, and recorded present at that time. Dated a second ahead
+    /// with its presence at the clock, as before, it outranked a deletion
+    /// made just after it on the other device.
+    @Test func aDeletionElsewhereJustAfterANoteChoiceDeletesIt() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let file = try await collideNotes(devices, here: "Written here", there: "Written there")
+        _ = try await devices.a.importPersonalStudyData(from: file, forSync: true)
+        let conflict = try #require(try await devices.a.pendingSyncConflicts().first)
+
+        let before = Int(Date().timeIntervalSince1970)
+        _ = try await devices.a.resolveSyncConflict(id: conflict.id, keeping: .otherDevice)
+        let after = Int(Date().timeIntervalSince1970)
+        let kept = try #require(try await devices.a.verseNotes(reference: 43_003_016).first)
+        #expect(kept.content == "Written there")
+        let second = Int(kept.lastModified.timeIntervalSince1970)
+        // In the second it was made, not the one after: exactly, unless the
+        // clock turned a second meanwhile.
+        #expect(before == after ? second == before : second <= after, "dated now, not ahead of the clock")
+        let presence = try #require(
+            try await devices.a.personalDeletionLedger().entry(.note, kept.id)?.presentSince
+        )
+        #expect(presence >= Int64(second) * 1_000, "recorded as the second it is stored as")
+
+        try await devices.b.deleteVerseNote(id: kept.id)
+        try await devices.a.mergePersonalDeletionLedger(try await devices.b.personalDeletionLedger())
+        try await devices.a.applyPersonalDeletionLedger()
+        #expect(try await devices.a.verseNotes(reference: 43_003_016).isEmpty)
+    }
+
     @Test func keepingTheOtherDevicesNoteAdoptsItAndDatesItLater() async throws {
         let devices = try Devices()
         defer { devices.remove() }
