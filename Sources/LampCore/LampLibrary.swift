@@ -2680,26 +2680,9 @@ public actor LampLibrary {
         }
         let identifier = devotional.id.isEmpty ? UUID().uuidString : devotional.id
         try validateIdentifier(identifier)
-        let queue = try openUserDatabase()
-        return try queue.write { db -> PersonalDevotionalWrite in
-            if let condition {
-                let stored = try Row.fetchOne(
-                    db, sql: "SELECT * FROM personal_devotionals WHERE id = ?", arguments: [identifier]
-                ).map(makePersonalDevotional)
-                guard stored == condition else { return .refused }
-            }
-            if notNewerThan != nil || mustBeStored {
-                // The stored copy's second alone: a row read whole here was a
-                // whole writing decoded inside the write, for a save that may
-                // be refused.
-                let row = try Row.fetchOne(db, sql: Self.heldWritingRevisionStatement, arguments: [identifier])
-                if mustBeStored, row == nil { return .notStored }
-                let storedSecond: Int? = row?["last_modified"]
-                if let notNewerThan, let storedSecond,
-                   storedSecond > Int(notNewerThan.timeIntervalSince1970.rounded(.down)) {
-                    return .refused
-                }
-            }
+        /// Writes the row, dated by `stamp` (milliseconds), or with the
+        /// writing's own time when there is none.
+        func writeRow(_ db: Database, stamp: Int64?) throws -> LampDevotional {
             let prior = try Row.fetchOne(
                 db, sql: "SELECT content, content_json, media_json FROM personal_devotionals WHERE id = ?",
                 arguments: [identifier]
@@ -2708,11 +2691,6 @@ public actor LampLibrary {
             let storedContentJSON: String? = prior?["content_json"]
             let storedMediaJSON: String? = prior?["media_json"]
             let now = Date()
-            // An edit made here is dated after the stored copy it replaces
-            // and the deletion it follows, and recorded present at that very
-            // time, so the two never tie or disagree. A copy carried in by
-            // sync keeps its own time.
-            let stamp: Int64? = preserveLastModified ? nil : try Self.writingSaveStamp(db, identifier)
             let created = devotional.created ?? now
             // A conditional save — an import's, an undo's — writes exactly
             // what it is given, so a copy with no media or blocks can be put
@@ -2795,23 +2773,74 @@ public actor LampLibrary {
                     Int(created.timeIntervalSince1970),
                     storedSecond,
                 ])
-            if let stamp {
-                try Self.recordPresence(db, .devotional, saved.id, at: stamp)
-            }
-            // Read back for a caller that is handed the copy as stored.
-            let stored = condition == nil && !mustBeStored ? nil : try Row.fetchOne(
-                db, sql: "SELECT * FROM personal_devotionals WHERE id = ?", arguments: [saved.id]
+            return saved
+        }
+
+        /// The copy as stored, for a caller that is handed it.
+        func readBack(_ db: Database, _ id: String) throws -> LampDevotional? {
+            guard condition != nil || mustBeStored else { return nil }
+            return try Row.fetchOne(
+                db, sql: "SELECT * FROM personal_devotionals WHERE id = ?", arguments: [id]
             ).map(makePersonalDevotional)
-            return .written(saved: saved, stored: stored)
+        }
+
+        let queue = try openUserDatabase()
+        return try queue.write { db -> PersonalDevotionalWrite in
+            if let condition {
+                let stored = try Row.fetchOne(
+                    db, sql: "SELECT * FROM personal_devotionals WHERE id = ?", arguments: [identifier]
+                ).map(makePersonalDevotional)
+                guard stored == condition else { return .refused }
+            }
+            // A copy carried in by sync is written as it comes, with its own
+            // time, and nothing held is checked.
+            if preserveLastModified {
+                assert(notNewerThan == nil && !mustBeStored, "a copy from sync is never held")
+                let saved = try writeRow(db, stamp: nil)
+                return .written(saved: saved, stored: try readBack(db, saved.id))
+            }
+            // An edit made here is checked against the copy it holds, dated
+            // after the stored copy and the deletion it follows, and recorded
+            // present at that very time, in one step both apps share. The
+            // stored copy's second is read alone: a row read whole here was a
+            // whole writing decoded inside the write, for a save that may be
+            // refused.
+            // Saturated: a revision past either end of the range is no reason
+            // to trap, and still compares as the earliest or latest second.
+            let heldSecond = notNewerThan.map { revision -> Int in
+                let second = revision.timeIntervalSince1970.rounded(.down)
+                if second >= Double(Int.max) { return .max }
+                if second <= Double(Int.min) { return .min }
+                return Int(second)
+            }
+            let held: LampPersonalLedgerStore.Held = if mustBeStored {
+                .copy(savedAt: heldSecond)
+            } else if let heldSecond {
+                .copyOrNone(savedAt: heldSecond)
+            } else {
+                .nothing
+            }
+            var written: LampDevotional?
+            let outcome = try LampPersonalLedgerStore.saveHeld(
+                db, .devotional, identifier, storedSecondStatement: Self.heldWritingRevisionStatement,
+                held: held, now: Self.nowMilliseconds(),
+                write: { stamp in written = try writeRow(db, stamp: stamp) }
+            )
+            switch outcome {
+            case .newer: return .refused
+            case .notStored: return .notStored
+            case .saved: break
+            }
+            guard let saved = written else { preconditionFailure("a save that went in wrote its row") }
+            return .written(saved: saved, stored: try readBack(db, saved.id))
         }
     }
 
     public func deletePersonalDevotional(id: String) throws {
         let queue = try openUserDatabase()
         try queue.write { db in
-            let stamp = try Self.writingDeletionStamp(db, id)
+            try Self.recordWritingDeletion(db, id)
             try db.execute(sql: "DELETE FROM personal_devotionals WHERE id = ?", arguments: [id])
-            try Self.recordDeletion(db, .devotional, id, at: stamp)
         }
     }
 
@@ -2823,35 +2852,17 @@ public actor LampLibrary {
                 db, sql: "SELECT * FROM personal_devotionals WHERE id = ?", arguments: [id]
             ).map(makePersonalDevotional)
             guard stored == current else { return false }
-            let stamp = try Self.writingDeletionStamp(db, id)
+            try Self.recordWritingDeletion(db, id)
             try db.execute(sql: "DELETE FROM personal_devotionals WHERE id = ?", arguments: [id])
-            try Self.recordDeletion(db, .devotional, id, at: stamp)
             return true
         }
     }
 
-    /// A save of writing `id` made here: after the stored copy's second and
-    /// the deletion the ledger records, read inside the save.
-    private static func writingSaveStamp(_ db: Database, _ id: String) throws -> Int64 {
-        let storedSecond: Int? = try Row.fetchOne(
-            db, sql: heldWritingRevisionStatement, arguments: [id]
-        )?["last_modified"]
-        return LampPersonalSaveStamp.save(
-            now: nowMilliseconds(), storedSecond: storedSecond,
-            deletedAt: try LampPersonalLedgerStore.entry(db, .devotional, id)?.deletedAt
-        )
-    }
-
-    /// A deletion of writing `id` made here: after the save it removes,
-    /// read before the row goes.
-    private static func writingDeletionStamp(_ db: Database, _ id: String) throws -> Int64 {
-        let storedSecond: Int? = try Row.fetchOne(
-            db, sql: heldWritingRevisionStatement, arguments: [id]
-        )?["last_modified"]
-        return LampPersonalSaveStamp.deletion(
-            now: nowMilliseconds(),
-            presentSince: try LampPersonalLedgerStore.entry(db, .devotional, id)?.presentSince,
-            storedSecond: storedSecond
+    /// Records a deletion of writing `id` made here, after the save it
+    /// removes: read before the row goes.
+    private static func recordWritingDeletion(_ db: Database, _ id: String) throws {
+        try LampPersonalLedgerStore.recordDeletion(
+            db, .devotional, id, storedSecondStatement: heldWritingRevisionStatement, now: nowMilliseconds()
         )
     }
 

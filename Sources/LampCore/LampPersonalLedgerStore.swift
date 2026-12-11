@@ -2,9 +2,10 @@ import Foundation
 import GRDB
 
 /// The deletion ledger as a table, `personal_sync_ledger`: reading an item's
-/// entry and recording a save or a deletion of it, inside the caller's
-/// transaction. Public because the phone keeps the same table in its own
-/// database and records into it the same way.
+/// entry, recording a save or a deletion of it, and the whole of a save of an
+/// item a device holds, inside the caller's transaction. Public because the
+/// phone keeps the same table, and its writings in a table of the same shape,
+/// in its own database, and saves into them the same way.
 public enum LampPersonalLedgerStore {
     /// The item's entry, if the ledger has one.
     public static func entry(
@@ -33,6 +34,80 @@ public enum LampPersonalLedgerStore {
                     COALESCE(deleted_at, 0) + 1
                 )
             """, arguments: [kind.rawValue, key, time])
+    }
+
+    /// What a save of an item already on this device holds of it.
+    public enum Held: Equatable, Sendable {
+        /// The copy stored at this second, or, given nil, whatever copy is
+        /// stored. Refused as `.newer` when the copy stored was saved in a
+        /// later second, and as `.notStored` when none is: the item was
+        /// deleted, here or by sync, while it was held, and saving it would
+        /// bring it back on every device.
+        case copy(savedAt: Int?)
+        /// The copy stored at this second, or none: an item deleted on
+        /// another device while it was held is saved back.
+        case copyOrNone(savedAt: Int)
+        /// Nothing: saved over whatever is stored.
+        case nothing
+    }
+
+    /// How a held save came out.
+    public enum HeldSave: Equatable, Sendable {
+        /// Written, stamped `stamp` (milliseconds): stored as its second,
+        /// and recorded present at it.
+        case saved(stamp: Int64)
+        /// A copy saved in a later second is stored; nothing was written.
+        case newer
+        /// No copy is stored, and `held` needed one; nothing was written.
+        case notStored
+    }
+
+    /// A save of item `key` made on this device, checked against what is
+    /// held, stamped, written and recorded, all in the caller's transaction.
+    ///
+    /// `storedSecondStatement` reads the item's stored second, taking its key
+    /// as the one argument: a statement of the caller's own, for its own table
+    /// and index. `write` writes the item with the stamp it is given, stored
+    /// as that stamp's second. The stamp is after the stored copy and any
+    /// deletion of the item (`saveStamp`); the save is refused, writing and
+    /// recording nothing, by the same order sync merges by (`decide`).
+    public static func saveHeld(
+        _ db: Database, _ kind: LampPersonalItemKind, _ key: String,
+        storedSecondStatement: String, held: Held, now: Int64,
+        write: (_ stamp: Int64) throws -> Void
+    ) throws -> HeldSave {
+        let row = try Row.fetchOne(db, sql: storedSecondStatement, arguments: [key])
+        let storedSecond: Int? = row?[0]
+        switch held {
+        case .copy(let savedAt):
+            guard row != nil else { return .notStored }
+            if let savedAt, let storedSecond, storedSecond > savedAt { return .newer }
+        case .copyOrNone(let savedAt):
+            if let storedSecond, storedSecond > savedAt { return .newer }
+        case .nothing:
+            break
+        }
+        let stamp = LampPersonalSaveStamp.save(
+            now: now, storedSecond: storedSecond, deletedAt: try entry(db, kind, key)?.deletedAt
+        )
+        try write(stamp)
+        try recordSave(db, kind, key, at: stamp)
+        return .saved(stamp: stamp)
+    }
+
+    /// A deletion of item `key` made on this device, recorded after the save
+    /// it removes (`deletionStamp`). Called before the item's row is deleted,
+    /// in the same transaction: its stored second is read through
+    /// `storedSecondStatement`, as for `saveHeld`.
+    public static func recordDeletion(
+        _ db: Database, _ kind: LampPersonalItemKind, _ key: String,
+        storedSecondStatement: String, now: Int64
+    ) throws {
+        let storedSecond: Int? = try Row.fetchOne(db, sql: storedSecondStatement, arguments: [key])?[0]
+        let stamp = LampPersonalSaveStamp.deletion(
+            now: now, presentSince: try entry(db, kind, key)?.presentSince, storedSecond: storedSecond
+        )
+        try recordDeletion(db, kind, key, at: stamp)
     }
 
     /// Records a deletion of the item at `time`, keeping the later of it and

@@ -79,9 +79,12 @@
       "rules": [
         "stampSet",
         "stampCleared",
-        "later"
+        "later",
+        "decide",
+        "saveStamp",
+        "deletionStamp"
       ],
-      "boundary": "The ledger as a SQLite table, in the caller's transaction. Its upserts keep the later of each time and never record a save at or before the deletion it undoes, or a deletion at or before the save, as `stampSet` and `stampCleared`. SQLite itself is assumed."
+      "boundary": "The ledger as a SQLite table, in the caller's transaction. Its upserts keep the later of each time and never record a save at or before the deletion it undoes, or a deletion at or before the save, as `stampSet` and `stampCleared`. A held save over a stored copy saved in a later second is refused by the order sync merges by (`decide`) before anything is written; whether a save that needs a stored copy and finds none is refused, or a copy-or-none save puts the item back, is not modelled and is held by LampPersonalHeldSaveTests and LampWritingSaveOverNewerTests. A save is stamped by `saveStamp`, a deletion by `deletionStamp`. Which table holds the item, and how its second is read, is the caller's statement. SQLite itself is assumed."
     },
     "Sources/LampCore/LampPersonalSaveStamp.swift": {
       "rules": [
