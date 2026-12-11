@@ -101,11 +101,54 @@ struct LampSyncLibraryPassInstallChecksTests {
         defer { client.remove() }
         #expect(Bundle.main.bundleIdentifier == nil, "a test process names none here")
         await #expect(throws: LampSyncLibraryPass.PassError.noSettingsDomain) {
-            _ = try await client.pass(defaultsDomain: nil)
+            _ = try await client.pass(defaultsDomain: .some(nil))
         }
         #expect(client.store.paths.isEmpty && client.store.asked.isEmpty)
     }
     #endif
+
+    /// A second pass over a library while one runs stops before it begins:
+    /// both would load the same records, and the last to save would erase
+    /// what the other recorded.
+    @Test func asecondPassOverOneLibraryWaitsItsTurn() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let participant = RecordingParticipant(documentsRoot: client.root.appendingPathComponent("Documents", isDirectory: true))
+        let second = Outcome()
+        participant.whileGathering = { @MainActor in
+            do {
+                _ = try await client.pass()
+                second.set("ran")
+            } catch {
+                second.set(String(describing: error))
+            }
+        }
+        _ = try await client.pass(participant: participant)
+        #expect(second.value == String(describing: LampSyncLibraryPass.PassError.alreadyRunning))
+        _ = try await client.pass()
+    }
+
+    /// A client with no workspaces keeps a document's review record though
+    /// the document's deletion is queued here: whether the record goes is
+    /// weighed against the document, which this client does not sync.
+    @Test func withoutWorkspacesADocumentsMarksAreNotWeighedAgainstIt() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        _ = try await client.library.savePersonalDevotional(LampDevotional(
+            id: "w", moduleID: "personal-devotionals", moduleName: "My Writing",
+            title: "Advent", content: "A writing with an outline.", isEditable: true
+        ))
+        let store = LampWritingReviewStore(rootURL: client.library.rootURL)
+        try store.save(LampWritingReview(writingID: "w", document: "outline.md"))
+        let document = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "outline.md")
+        try LampSyncRemovedModules.update(inLibraryAt: client.library.rootURL) { $0.record(document, at: 1_000) }
+        // The key the store keeps the record under, which is not the name.
+        let key = try #require(try store.reviewed().first?.documentKey)
+
+        _ = try await client.pass()
+
+        #expect(try store.review(writingID: "w", documentKey: key) != nil)
+    }
 
     /// Something added, never a change to what both sides hold, so taking
     /// the other device's copy in is a merge with no conflict.

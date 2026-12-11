@@ -920,6 +920,14 @@ enum CommentaryFixture {
     }
 }
 
+/// What a test learns from inside a pass, read after it.
+final class Outcome: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _value: String?
+    var value: String? { lock.withLock { _value } }
+    func set(_ value: String) { lock.withLock { _value = value } }
+}
+
 /// A participant that writes down what it is told, and what stood at a
 /// document's path as it was told.
 final class RecordingParticipant: LampSyncPassParticipant, @unchecked Sendable {
@@ -991,7 +999,17 @@ final class RecordingParticipant: LampSyncPassParticipant, @unchecked Sendable {
     }
     private var _candidates: [LampSyncLocalFiles.Candidate] = []
 
-    func workspaceCandidates(stagingIn folder: URL) async throws -> [LampSyncLocalFiles.Candidate] { candidates }
+    /// Run as the gather asks for the workspaces' files.
+    var whileGathering: (@MainActor @Sendable () async -> Void)? {
+        get { lock.withLock { _whileGathering } }
+        set { lock.withLock { _whileGathering = newValue } }
+    }
+    private var _whileGathering: (@MainActor @Sendable () async -> Void)?
+
+    func workspaceCandidates(stagingIn folder: URL) async throws -> [LampSyncLocalFiles.Candidate] {
+        if let whileGathering { await whileGathering() }
+        return candidates
+    }
     func offloadedSources() async -> Set<String> { [] }
     func membersHeldWithoutAFile(members: [String], heldAsFiles: Set<String>) async -> Set<String> { [] }
     func queueToolOutput(amongMembers members: [(path: String, presentSince: Int64?)]) async throws -> [String] { [] }

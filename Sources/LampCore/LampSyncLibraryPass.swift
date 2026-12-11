@@ -64,6 +64,8 @@ public struct LampSyncLibraryPass {
         /// Off Apple, no domain was named for the settings to be kept in,
         /// and there is no bundle identifier to take for one.
         case noSettingsDomain
+        /// Another pass over the same library has not finished.
+        case alreadyRunning
 
         public var errorDescription: String? {
             switch self {
@@ -73,6 +75,8 @@ public struct LampSyncLibraryPass {
                 "The server did not give the sync file a strong ETag, so it could not be written over safely. Nothing was changed. It answered: \(seen)."
             case .noSettingsDomain:
                 "Sync stopped before reading the server: this app named nowhere for its settings to be kept. Nothing was changed."
+            case .alreadyRunning:
+                "Sync is already running for this library. Nothing was changed."
             }
         }
     }
@@ -98,7 +102,9 @@ public struct LampSyncLibraryPass {
     let workspace: URL
     let defaults: UserDefaults
     /// The domain `defaults` keeps its values in, for the settings' own
-    /// writes: a suite's name, or the app's bundle identifier.
+    /// reads and writes: a suite's name, or for `.standard` the app's
+    /// bundle identifier. Named by the caller, never assumed, so a suite is
+    /// never read as the app's own.
     let defaultsDomain: String?
     /// Where the book positions and bookmarks a pass publishes are kept.
     let readingState: LampBookReadingStateStore
@@ -127,7 +133,7 @@ public struct LampSyncLibraryPass {
         preferenceSource: String,
         workspace: URL,
         defaults: UserDefaults,
-        defaultsDomain: String? = Bundle.main.bundleIdentifier,
+        defaultsDomain: String?,
         readingState: LampBookReadingStateStore? = nil,
         fileManager: FileManager = .default,
         participant: (any LampSyncPassParticipant)? = nil,
@@ -159,7 +165,15 @@ public struct LampSyncLibraryPass {
     /// Whether this pass carries the client's workspace files.
     private var syncsWorkspaceFiles: Bool { participant?.syncsWorkspaceFiles == true }
 
+    /// The libraries a pass is running over, by root. One at a time a
+    /// library: two passes would load the same records, and the one that
+    /// saved last would erase what the other recorded.
+    private static var running: Set<String> = []
+
     public func run() async throws -> Result {
+        let key = library.rootURL.standardizedFileURL.path
+        guard Self.running.insert(key).inserted else { throw PassError.alreadyRunning }
+        defer { Self.running.remove(key) }
         #if !canImport(Darwin)
         // Apple reads the whole of the defaults without one; elsewhere there
         // is nothing to read without a name, and a settings read stops.
@@ -818,11 +832,15 @@ public struct LampSyncLibraryPass {
         // the folder any more, so looking only at the files there could
         // never take its deletion back — and a document that came back
         // after a failed pass would lose its marks on the server.
-        var toWeigh = ((try? reviewStore.reviewed()) ?? []).map {
+        // Only where this client syncs the documents: a record's fate is
+        // weighed against its document, which a client with no workspaces
+        // neither holds nor deletes, so it would drop marks on a document
+        // still live everywhere.
+        var toWeigh = participant == nil ? [] : ((try? reviewStore.reviewed()) ?? []).map {
             (writingID: $0.writingID, documentKey: $0.documentKey)
         }
         let queued = Set(removals.keys).union(result.gathered.deletedLocally.keys)
-        for path in queued {
+        for path in queued where participant != nil {
             guard let target = LampSyncFolderLayout.reviewTarget(ofPath: path),
                   target.documentKey != nil,
                   !toWeigh.contains(where: {
