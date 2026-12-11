@@ -136,7 +136,9 @@ values handed to the pass.
    Mac's `WritingWorkspaceFiles` is its name for it), where a workspace is
    is core's `LampWritingWorkspace`, and queuing tool output for removal is
    core's `LampSyncRemovedModules.queueToolOutput`.
-2. Revision history, a leaf (it is in the `lamp-mcp` helper too).
+2. Done: a writing's revision history is core's
+   `LampDevotionalAgentRevisionStore.swift` (the store, its records and
+   compaction); the Mac's names are typealiases of it.
 3. Chat transcripts: their format, store and merge.
 4. Skills: the table, the choices and `WorkspaceSkillStore`; the bundled
    catalog's files stay the Mac's.
@@ -146,17 +148,26 @@ values handed to the pass.
 7. The exporter and importer, the gather's workspace half, and what a pass
    wrote (`WorkspaceDocumentsTakenIn`); the participant goes.
 
-**The review (core and both apps).** One core engine with an adapter in each
-app's `WritingReviewSession.swift`, extracted from the Mac's. The two apps
+**The review (core and the Mac).** One core engine with an adapter in each
+app's `WritingReviewSession.swift`, extracted from the Mac's. Item 7 puts it
+in core and the Mac adopts it; the phone adopting it, and sharing the work
+line, belong to the phone's own track (What stays out), and change no phone
+file here. The two apps
 differ in where a clear is written, which texts a write carries from, how
 `clear(range:)` reaches over block syntax, and where restores owed are kept
 (on disk on the Mac, in memory on the phone); which to keep is the owner's
-call before the phone adopts the engine.
+call before the phone adopts the engine. The owner chose the Mac's for the
+first three (2026-12-11): a clear written on its own with no draw from a
+record being written (0032), carried from the editor's own text, reaching
+over block syntax. The phone keeps its restores owed in memory until the
+owner says otherwise.
 
-1. The work line and a save's carry (`LampWritingReviewWork`), both apps.
+1. The work line and a save's carry (`LampWritingReviewWork`), the Mac's.
 2. The session engine, with the Mac's adapter.
-3. The phone adopts the engine.
-4. One record of restores owed, if the owner wants it.
+
+In the phone's track: the phone takes the work line and the engine, with the
+owner's choices above, and, if the owner wants it, one record of restores
+owed.
 
 Stays out of item 7: the agent runtime and what prepares a workspace for an
 agent (item 8), the chat panes and both editors' bridges, and the Mac
