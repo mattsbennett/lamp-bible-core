@@ -1012,7 +1012,6 @@ final class RecordingParticipant: LampSyncPassParticipant, @unchecked Sendable {
     }
     func offloadedSources() async -> Set<String> { [] }
     func membersHeldWithoutAFile(members: [String], heldAsFiles: Set<String>) async -> Set<String> { [] }
-    func queueToolOutput(amongMembers members: [(path: String, presentSince: Int64?)]) async throws -> [String] { [] }
     func namesASource(_ path: String) -> Bool { false }
     func sourceAttachmentTimes() async -> [String: Int64] { [:] }
     func skillFileSavedAt(

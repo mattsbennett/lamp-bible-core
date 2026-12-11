@@ -165,3 +165,50 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
         return path
     }
 }
+
+/// Removing tool output from a writing's sources, on the workspaces' owner.
+public extension LampSyncRemovedModules {
+    /// Queues for removal every member that is a tool's output under a
+    /// writing's sources (`LampWritingWorkspaceLayout.isToolOutput`) and is
+    /// not queued yet, as a reader's removal of it would be. Such files are
+    /// no longer gathered (`decisions/0023`), and a member left on the server
+    /// with nothing here would be planned as a download on every pass.
+    ///
+    /// Written only when something was added: this file's date is what tells
+    /// a client it has work to publish, and rewriting it on every pass is how
+    /// the Mac once synced every six seconds. Returns what was added.
+    ///
+    /// Dated past the member's own write, however this device's clock reads: a
+    /// deletion dated before the write it means to remove loses to it, and
+    /// the file would be fetched instead of removed.
+    ///
+    /// On `LampWritingWorkspaceFiles`, as the reader's own removals are queued,
+    /// so neither overwrites the other's entry.
+    @discardableResult
+    @LampWritingWorkspaceFiles
+    static func queueToolOutput(
+        amongMembers members: [(path: String, presentSince: Int64?)],
+        inLibraryAt libraryRoot: URL,
+        at date: Date = Date(),
+        fileManager: FileManager = .default
+    ) throws -> [String] {
+        // Offloaded or not: tool output is not a source, and nothing under
+        // it is kept for an act. None is gathered or offloaded any more, and
+        // keeping one an older build had offloaded cost two review rounds a
+        // check that could delete the wrong copy (`decisions/0023`).
+        let toolOutput = members.filter { member in
+            LampWritingWorkspaceLayout.contextFile(ofPath: member.path).map {
+                LampWritingWorkspaceLayout.isToolOutput(relativePath: $0.relativePath)
+            } ?? false
+        }
+        guard !toolOutput.isEmpty else { return [] }
+        let now = Int64(date.timeIntervalSince1970 * 1_000)
+        return try update(inLibraryAt: libraryRoot, fileManager: fileManager) { records in
+            let fresh = toolOutput.filter { records.removedAt[$0.path] == nil }.sorted { $0.path < $1.path }
+            for member in fresh {
+                records.record(member.path, at: max(now, (member.presentSince ?? .min) &+ 1))
+            }
+            return fresh.map(\.path)
+        }
+    }
+}

@@ -1,7 +1,7 @@
 # The tests core runs on Linux, by name, as check.sh --record last wrote
 # them. check.sh fails where one is no longer listed, or where fewer
 # than the floor ran.
-# floor 3395
+# floor 3409
 LampCoreTests.AgentRemoteModelConformanceTests/admit()
 LampCoreTests.AgentRemoteModelConformanceTests/approvalAnswer()
 LampCoreTests.AgentRemoteModelConformanceTests/channelOpens()
@@ -1715,6 +1715,8 @@ LampCoreTests.LampTextSearchTests/countsCopiesThatOverlap()
 LampCoreTests.LampTextSearchTests/findsWhatTheScanFound()
 LampCoreTests.LampTextSearchTests/locatesUntrimmedPiecesAsTheReferenceDoes()
 LampCoreTests.LampTextSearchTests/locatesWhatTheReferenceLocates()
+LampCoreTests.LampToolOutputQueueTests/aRemovalIsDatedPastTheMembersWrite()
+LampCoreTests.LampToolOutputQueueTests/toolOutputIsQueuedOnceAndTheQueueWrittenOnlyWhenItGrows()
 LampCoreTests.LampTranslationBookNameTests/aTranslationsOwnNamesNameItsBooks(source:book:)
 LampCoreTests.LampTranslationBookNameTests/itsNamesComeBeforeTheEnglishOnes()
 LampCoreTests.LampTranslationBookNameTests/withoutATranslationsNamesOnlyEnglishIsRead()
@@ -2102,6 +2104,18 @@ LampCoreTests.LampWritingWorkspaceLayoutTests/aKnownIdentifierKeepsItsFolderName
 LampCoreTests.LampWritingWorkspaceLayoutTests/aNameIsOnePathHoweverItIsSpelled()
 LampCoreTests.LampWritingWorkspaceLayoutTests/onlyTheDocumentsOfAWritingWorkspaceAreDocuments()
 LampCoreTests.LampWritingWorkspaceLayoutTests/theWritersOwnFilesAreDocumentsAndLampsAreNot()
+LampCoreTests.LampWritingWorkspaceOwnershipTests/eachWriterIsOnTheOwner(file:declaration:)
+LampCoreTests.LampWritingWorkspaceOwnershipTests/theOwnerIsItsOwnActor()
+LampCoreTests.LampWritingWorkspaceTests/aWorkspaceInBothFoldersIsLeftWhereItWas()
+LampCoreTests.LampWritingWorkspaceTests/aknownIdentifierKeepsItsFolderName()
+LampCoreTests.LampWritingWorkspaceTests/anEarlierLibrarysWorkspacesAreMovedOnTheFirstAsk()
+LampCoreTests.LampWritingWorkspaceTests/anOldFolderThatAppearsLaterIsMovedToo()
+LampCoreTests.LampWritingWorkspaceTests/anidentifierCannotClimbOutOfTheWorkspacesFolder()
+LampCoreTests.LampWritingWorkspaceTests/anidentifierWithNothingUsableStillNamesAFolder()
+LampCoreTests.LampWritingWorkspaceTests/awritingWithNoWorkspaceHasNone()
+LampCoreTests.LampWritingWorkspaceTests/identifiersThatReadAlikeStillGetTheirOwnFolder()
+LampCoreTests.LampWritingWorkspaceTests/thedraftAndItsContextAreReadFromTheWorkspace()
+LampCoreTests.LampWritingWorkspaceTests/thepathIsUnderTheLibrarysAgentWorkspaces()
 LampCoreTests.MergedCollectionKindsMatchInstallTests/akindKeptAsAFileIsNotClaimedAsMerged(kind:)
 LampCoreTests.MergedCollectionKindsMatchInstallTests/everyMergedKindIsOneInstallFoldsIntoTheLibrary()
 LampCoreTests.OrphanedDeckSweepTests/adeckEditedSinceTheWritingWentIsKept()

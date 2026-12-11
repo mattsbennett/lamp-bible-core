@@ -790,9 +790,10 @@ public struct LampSyncLibraryPass {
         // (`decisions/0023`). Once; the file is written only when something
         // is added.
         let toolOutput = syncsWorkspaceFiles
-            ? try await participant?.queueToolOutput(
-                amongMembers: manifest.members.map { (path: $0.path, presentSince: $0.presentSince) }
-            ) ?? []
+            ? try await LampSyncRemovedModules.queueToolOutput(
+                amongMembers: manifest.members.map { (path: $0.path, presentSince: $0.presentSince) },
+                inLibraryAt: library.rootURL, fileManager: fileManager
+            )
             : []
         if !toolOutput.isEmpty {
             log(.info, "Queued \(toolOutput.count) tool-output file(s) for removal from the server", nil)

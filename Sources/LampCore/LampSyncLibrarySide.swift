@@ -67,9 +67,6 @@ public protocol LampSyncPassParticipant: Sendable {
     func offloadedSources() async -> Set<String>
     /// Members whose history the client holds without a file at their path.
     func membersHeldWithoutAFile(members: [String], heldAsFiles: Set<String>) async -> Set<String>
-    /// Members that are a tool's output, queued as the reader's removals
-    /// would be, and the paths queued.
-    func queueToolOutput(amongMembers members: [(path: String, presentSince: Int64?)]) async throws -> [String]
     /// Whether a published path is one of a workspace's sources.
     func namesASource(_ path: String) -> Bool
     /// When each source was attached here, by published path.

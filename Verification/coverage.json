@@ -296,7 +296,7 @@
       "rules": [
         "filePlanAction"
       ],
-      "boundary": "Modules removed here, written down as they go, for the engine's `Gathered.deletedLocally`. A module leaves no other trace, so without it a removed module is a member nobody holds and is fetched back. What a local deletion becomes, a tombstone and a reap, is the plan's. The Mac also queues the removal of tool output under a writing's sources through it, from its own workspace code."
+      "boundary": "Modules removed here, written down as they go, for the engine's `Gathered.deletedLocally`. A module leaves no other trace, so without it a removed module is a member nobody holds and is fetched back. What a local deletion becomes, a tombstone and a reap, is the plan's. Tool output under a writing's sources is queued for removal through it too, on the workspaces' owner, dated past each member's own write, and written only when something is added."
     },
     "Sources/LampCore/LampSyncSavedAt.swift": {
       "rules": [
@@ -1200,7 +1200,7 @@
       "rules": [
         "aPartialTreeImportIsCompletedByTheNextPass"
       ],
-      "boundary": "The Mac's writing workspaces as core's pass takes them (`LampSyncPassParticipant`). Gathered: each workspace's files and documents at their published paths, by the workspace exporter; the sources it has offloaded and the revisions compaction folded away, from each workspace's ledger; tool output queued for removal; when each source was attached and when a skill's file was saved here. Taken in: the workspace files a pass staged, together as a tree by `LampWorkspaceSync`'s importer, so a tree left partial is completed by the next pass; a source and a skill's file deleted elsewhere, through their own stores; and, for a writing's documents, what the workspace file ledger says the last sync held and the editor's record of what a pass wrote. Which body a document keeps is core's (`LampWritingDocumentStore`); this decides nothing."
+      "boundary": "The Mac's writing workspaces as core's pass takes them (`LampSyncPassParticipant`). Gathered: each workspace's files and documents at their published paths, by the workspace exporter; the sources it has offloaded and the revisions compaction folded away, from each workspace's ledger; when each source was attached and when a skill's file was saved here. Taken in: the workspace files a pass staged, together as a tree by `LampWorkspaceSync`'s importer, so a tree left partial is completed by the next pass; a source and a skill's file deleted elsewhere, through their own stores; and, for a writing's documents, what the workspace file ledger says the last sync held and the editor's record of what a pass wrote. Which body a document keeps is core's (`LampWritingDocumentStore`); this decides nothing."
     },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/PresentationDeckSyncSupport.swift": {
       "rules": [

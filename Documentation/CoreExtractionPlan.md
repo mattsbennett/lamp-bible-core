@@ -120,6 +120,49 @@ decision that lives only in an app can't be held to the Lean model
 | 7 | The writing workspace, then one `WritingReviewSession` for both apps; `LampWorkspaceSync` follows, closing item 5's participant | L | per piece | Mac and phone |
 | 8 | When Windows is real: the agent runtime and the MCP handler, behind a process seam, probably a target of their own. Android needs the phone's remote-client logic in core instead | L | separate plans | — |
 
+## Item 7's steps
+
+Two tracks that don't depend on each other. The detail, with line numbers
+as of 2026-12-11, is the planner's report beside the plans
+(`Personal Repos/lamp-core-extraction-item7-plan.md`).
+
+**The workspace (core and the Mac).** Each step lands in both, green alone;
+the Mac keeps its names as typealiases. Each makes some of
+`LampSyncPassParticipant`'s requirements core's own, and the last deletes it:
+the device's name and whether this Mac syncs workspace files (0024) become
+values handed to the pass.
+
+1. Done: the workspaces' owner is core's `LampWritingWorkspaceFiles` (the
+   Mac's `WritingWorkspaceFiles` is its name for it), where a workspace is
+   is core's `LampWritingWorkspace`, and queuing tool output for removal is
+   core's `LampSyncRemovedModules.queueToolOutput`.
+2. Revision history, a leaf (it is in the `lamp-mcp` helper too).
+3. Chat transcripts: their format, store and merge.
+4. Skills: the table, the choices and `WorkspaceSkillStore`; the bundled
+   catalog's files stay the Mac's.
+5. The workspace file ledger, its queries and `WorkspaceTextFileStore`.
+6. The sources' store and the offload model; nothing offloads off Apple
+   (0159), so its tests are Apple's.
+7. The exporter and importer, the gather's workspace half, and what a pass
+   wrote (`WorkspaceDocumentsTakenIn`); the participant goes.
+
+**The review (core and both apps).** One core engine with an adapter in each
+app's `WritingReviewSession.swift`, extracted from the Mac's. The two apps
+differ in where a clear is written, which texts a write carries from, how
+`clear(range:)` reaches over block syntax, and where restores owed are kept
+(on disk on the Mac, in memory on the phone); which to keep is the owner's
+call before the phone adopts the engine.
+
+1. The work line and a save's carry (`LampWritingReviewWork`), both apps.
+2. The session engine, with the Mac's adapter.
+3. The phone adopts the engine.
+4. One record of restores owed, if the owner wants it.
+
+Stays out of item 7: the agent runtime and what prepares a workspace for an
+agent (item 8), the chat panes and both editors' bridges, and the Mac
+editor's document model and the phone's Files sheet, which are a refactor of
+a view rather than a move.
+
 ## Constraints
 
 - **Coverage.** `Sources/LampCore/LampSync*.swift` is a coverage pattern: a
