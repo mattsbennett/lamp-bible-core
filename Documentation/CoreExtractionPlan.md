@@ -116,11 +116,14 @@ Nothing that takes `NSAttributedString`, `NSParagraphStyle`, `NSFont` or
    (`LampReaderLocation`, `LampReaderTab`, `LampReaderTabCollection`,
    `LampReaderTabSessionStore`), kept in whatever `UserDefaults` the app
    names; the Mac's suite of its own is its `ReaderTabSessionStore.store`.
-3. The verse's offsets and layout (`ReaderVerseLayout`,
-   `LampVerseOffsetUnits`, the `LampVerseOffsets` extension), the footnote
-   marks' placement and the note links; their drawing stays on the Mac as
-   extensions. These keep their names, so this one must land in both repos
-   at once, and the decision records that cite them follow.
+3. Done: a verse's layout and markers are core's `LampReaderVerseLayout.swift`
+   (`LampReaderVerseLayout`, `LampVerseOffsetUnits`, the `LampVerseOffsets`
+   extension, `LampReaderFootnoteMarks`' placement, `LampReaderNoteLink`,
+   `LampReaderOpenedNote`, `LampReaderPoetryLayout`). What draws them into
+   AppKit text (the layout's paragraph styles and `draw`, the marks'
+   `label` and `insert`) stays on the Mac as extensions of the core types.
+   The decision records that name `ReaderSupport.swift` (0098, 0101, 0107,
+   0118) are history and keep their wording.
 4. The apparatus loader, with `CommentaryModuleRevision`'s value.
 
 ## Constraints
