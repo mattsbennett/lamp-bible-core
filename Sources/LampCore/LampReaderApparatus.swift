@@ -59,8 +59,12 @@ public struct LampReaderHeldApparatus: Equatable, Sendable {
     public func apparatus(
         for verse: LampVerse, in translationID: String?, revision: LampModuleRevision?
     ) -> LampVerseApparatus? {
-        guard let translationID, translationID == self.translationID, revision == self.revision,
-              texts[verse.id] == verse.text else { return nil }
+        // Byte for byte: a marker's offset counts code points, and Swift
+        // takes a composed and a decomposed accent for one text; so with an
+        // id, where two spelled apart are two translations.
+        guard let translationID, let held = self.translationID,
+              translationID.utf8.elementsEqual(held.utf8), revision == self.revision,
+              let text = texts[verse.id], text.utf8.elementsEqual(verse.text.utf8) else { return nil }
         return verses[verse.id]
     }
 
@@ -106,9 +110,18 @@ public enum LampReaderApparatusLoader {
         var result: [Int: LampVerseApparatus] = [:]
         for chapter in chapters where seen.insert(chapter).inserted {
             try Task.checkCancellation()
-            let read = try? await read(chapter)
+            let notes: [LampVerseApparatus]?
+            do {
+                notes = try await read(chapter)
+            } catch is CancellationError {
+                // A read given up is the caller's to hear, never a chapter
+                // with no notes.
+                throw CancellationError()
+            } catch {
+                notes = nil
+            }
             try Task.checkCancellation()
-            for verse in read ?? [] where !verse.isEmpty {
+            for verse in notes ?? [] where !verse.isEmpty {
                 result[verse.reference] = verse
             }
         }
@@ -121,17 +134,26 @@ public enum LampReaderApparatusLoader {
         of chapters: [LampChapter], revision: LampModuleRevision?, library: LampLibrary
     ) async throws -> LampReaderHeldApparatus {
         guard let translationID = chapters.first?.translationID else { return LampReaderHeldApparatus() }
-        let places = chapters.filter { $0.translationID == translationID }.map { Chapter(book: $0.book.id, number: $0.number) }
+        let places = chapters.filter { $0.translationID.utf8.elementsEqual(translationID.utf8) }.map { Chapter(book: $0.book.id, number: $0.number) }
         let verses = try await apparatus(in: places, translationID: translationID, library: library)
         // The text each was read beside, read now from the same file.
         var texts: [Int: String] = [:]
         for place in Set(places) {
             try Task.checkCancellation()
-            guard let chapter = try? await library.chapter(
-                moduleID: translationID, bookNumber: place.book, chapterNumber: place.number
-            ) else { continue }
+            let chapter: LampChapter?
+            do {
+                chapter = try await library.chapter(
+                    moduleID: translationID, bookNumber: place.book, chapterNumber: place.number
+                )
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                chapter = nil
+            }
+            guard let chapter else { continue }
             for verse in chapter.verses where verses[verse.id] != nil { texts[verse.id] = verse.text }
         }
+        try Task.checkCancellation()
         return LampReaderHeldApparatus(translationID: translationID, revision: revision, verses: verses, texts: texts)
     }
 

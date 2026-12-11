@@ -1,7 +1,7 @@
 # The tests core runs on Linux, by name, as check.sh --record last wrote
 # them. check.sh fails where one is no longer listed, or where fewer
 # than the floor ran.
-# floor 3387
+# floor 3393
 LampCoreTests.AgentRemoteModelConformanceTests/admit()
 LampCoreTests.AgentRemoteModelConformanceTests/approvalAnswer()
 LampCoreTests.AgentRemoteModelConformanceTests/channelOpens()
@@ -1255,6 +1255,12 @@ LampCoreTests.LampProseUnderlineTests/strikethroughAndUnderlineStandTogether()
 LampCoreTests.LampProseUnderlineTests/theEditorsFallbackTagsAreTheirStyles()
 LampCoreTests.LampProseUnderlineTests/theTagIsReadAsABrowserReadsIt()
 LampCoreTests.LampProseUnderlineTests/underlinedWordsAreMarkedAndTheTagsAreNotDrawn()
+LampCoreTests.LampReaderApparatusTests/aChapterThatFailsToReadHasNone()
+LampCoreTests.LampReaderApparatusTests/aMarkNamingNoNoteIsNotNumbered()
+LampCoreTests.LampReaderApparatusTests/aVerseWhoseNotesHaveNoMarksKeepsCoresEndMark()
+LampCoreTests.LampReaderApparatusTests/aVerseWithOnlyCrossReferencesIsLoaded()
+LampCoreTests.LampReaderApparatusTests/apparatusIsDrawnOnlyOverTheTranslationItWasReadIn()
+LampCoreTests.LampReaderApparatusTests/eachChapterIsReadOnce()
 LampCoreTests.LampReaderCitationFormatterTests/citationTranslationNamesOnlyDropTheStrongsSuffix()
 LampCoreTests.LampReaderCitationFormatterTests/formatsCleanReaderCitations()
 LampCoreTests.LampReaderFootnoteMarkTests/countsCharactersWhereTheTextViewCountsUnits()

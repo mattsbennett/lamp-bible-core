@@ -100,7 +100,12 @@ reached the items that wait for a real app.
   windows' tabs are kept (`ReaderTabSessionStore.store`) and how it reads a
   module file's revision (`init?(fileAt:)`). The phone has its own copies
   of some of these (`StrongsParser.swift`, `ReaderMarkers.swift`,
-  `ReaderNoteSheet.swift`), not yet replaced. The decision records that
+  `ReaderNoteSheet.swift`), not yet replaced. Left as it is: the apparatus
+  and the verse text it is drawn beside are two reads of the library, and
+  the revision is the caller's, read before them; a translation installed
+  again between them can pair one edition's markers with the other's text
+  until the next read. Closing it needs both read in one snapshot of the
+  library, with the revision. The decision records that
   name `ReaderSupport.swift` (0098, 0101, 0107, 0112, 0118) are history and
   keep their wording.
 

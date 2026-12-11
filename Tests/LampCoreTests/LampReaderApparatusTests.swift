@@ -196,4 +196,36 @@ struct LampReaderApparatusTests {
         }
         #expect(loaded.keys.sorted() == [43_002_001])
     }
+
+    /// Held apparatus is drawn only over the text and the translation it was
+    /// read with, byte for byte: a marker's offset counts code points, which
+    /// a decomposed accent has more of than a composed one, though Swift
+    /// takes the two texts for one.
+    @Test func heldApparatusAnswersOnlyForTheSameBytes() {
+        let reference = 43_001_001
+        let composed = "The caf\u{E9} was open."
+        let decomposed = "The cafe\u{301} was open."
+        let notes = LampVerseApparatus(
+            translationID: "T\u{E9}", reference: reference, footnotes: [], footnoteReferences: [], crossReferences: []
+        )
+        let held = LampReaderHeldApparatus(
+            translationID: "T\u{E9}", verses: [reference: notes], texts: [reference: composed]
+        )
+        func verse(_ text: String) -> LampVerse {
+            LampVerse(id: reference, number: 1, text: text, beginsParagraph: false)
+        }
+        #expect(held.apparatus(for: verse(composed), in: "T\u{E9}", revision: nil) == notes)
+        #expect(held.apparatus(for: verse(decomposed), in: "T\u{E9}", revision: nil) == nil, "another text")
+        #expect(held.apparatus(for: verse(composed), in: "Te\u{301}", revision: nil) == nil, "another translation")
+    }
+
+    /// A chapter read given up is the caller's to hear, never a chapter with
+    /// no notes.
+    @Test func aReadGivenUpIsNotAChapterWithNoNotes() async {
+        await #expect(throws: CancellationError.self) {
+            _ = try await LampReaderApparatusLoader.apparatus(in: [.init(book: 1, number: 1)]) { _ in
+                throw CancellationError()
+            }
+        }
+    }
 }
