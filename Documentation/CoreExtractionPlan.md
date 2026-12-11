@@ -142,8 +142,11 @@ values handed to the pass.
 3. Done: chat transcripts' format, store and merge, their file names and
    `LampInstallIdentity` are core's `LampAgentChatTranscriptStore.swift`;
    the chat queue, continuation and run summaries stay the Mac's runtime.
-4. Skills: the table, the choices and `WorkspaceSkillStore`; the bundled
-   catalog's files stay the Mac's.
+4. Done: Lamp's skills' table and the reader's choices are LampModuleKit's
+   (`LampBundledSkills.swift`, which the settings codec's keys now come
+   from), and a workspace's skills are core's `LampWorkspaceSkillStore`, with
+   `LampWorkspaceFile` for bounded reads; the bundled catalog's files stay
+   the Mac's. A pass deletes a skill's file and reads its save time itself.
 5. The workspace file ledger, its queries and `WorkspaceTextFileStore`.
 6. The sources' store and the offload model; nothing offloads off Apple
    (0159), so its tests are Apple's.

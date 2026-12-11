@@ -720,6 +720,35 @@ extension LampSyncLibrarySideTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).sorted() == ["workspace"])
     }
 
+    @Test(arguments: [false, true])
+    func aSkillFileIsDeletedOnlyWhenTheClientSyncsWorkspaceFiles(syncsWorkspaceFiles: Bool) async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let participant = RecordingParticipant(documentsRoot: workspace, syncsWorkspaceFiles: syncsWorkspaceFiles)
+        let defaults = try #require(UserDefaults(suiteName: root.lastPathComponent))
+        defer { defaults.removePersistentDomain(forName: root.lastPathComponent) }
+        let pass = LampSyncLibrarySide(
+            library: library, workspace: workspace, defaults: defaults, participant: participant
+        ) { _ in Data() }
+        let path = try LampWritingWorkspaceLayout.skillPath(name: "word-study", relativePath: "SKILL.md")
+        let skill = LampWorkspaceSkillStore.catalogDirectory(in: root).appendingPathComponent("word-study")
+        let file = skill.appendingPathComponent("SKILL.md")
+        let agreed = Data("agreed".utf8)
+        let digest = LampSyncContentRevision.digest(for: agreed)
+        try FileManager.default.createDirectory(at: skill, withIntermediateDirectories: true)
+        try agreed.write(to: file)
+
+        if syncsWorkspaceFiles {
+            try await pass.deleteLocally(path, agreedDigest: digest)
+            #expect(!FileManager.default.fileExists(atPath: file.path))
+        } else {
+            await #expect(throws: LampSyncLibrarySide.PassError.unsupported(path)) {
+                try await pass.deleteLocally(path, agreedDigest: digest)
+            }
+            #expect(try Data(contentsOf: file) == agreed)
+        }
+    }
+
     /// What a participant is told, and when. A body arriving is said before
     /// it lands, so whatever watches the folder never reads a pass's work as
     /// an edit, and the body kept as a copy is said too; the document is said
@@ -933,6 +962,7 @@ final class Outcome: @unchecked Sendable {
 final class RecordingParticipant: LampSyncPassParticipant, @unchecked Sendable {
     let documentsRoot: URL
     let deviceName = "Test device"
+    let syncsWorkspaceFiles: Bool
     private let lock = NSLock()
     private var _events: [String] = []
     private var _held = false
@@ -940,7 +970,10 @@ final class RecordingParticipant: LampSyncPassParticipant, @unchecked Sendable {
     private var _synced: [Date?] = []
     private var _whileAsked: (@Sendable () -> Void)?
 
-    init(documentsRoot: URL) { self.documentsRoot = documentsRoot }
+    init(documentsRoot: URL, syncsWorkspaceFiles: Bool = true) {
+        self.documentsRoot = documentsRoot
+        self.syncsWorkspaceFiles = syncsWorkspaceFiles
+    }
 
     var events: [String] {
         get { lock.withLock { _events } }
@@ -965,10 +998,6 @@ final class RecordingParticipant: LampSyncPassParticipant, @unchecked Sendable {
         lock.withLock { _events.append("removed source \(folder)/\(relativePath)") }
     }
 
-    func removeSkillFile(name: String, relativePath: String, agreedDigest: String?) async throws {
-        lock.withLock { _events.append("removed skill \(name)/\(relativePath)") }
-    }
-
     /// Run while `lastSyncHeld` is being answered, as if the writer acted
     /// while the participant was busy.
     var whileAsked: (@Sendable () -> Void)? {
@@ -991,7 +1020,6 @@ final class RecordingParticipant: LampSyncPassParticipant, @unchecked Sendable {
         }
     }
 
-    let syncsWorkspaceFiles = true
     /// What the gather is given as this client's workspace files.
     var candidates: [LampSyncLocalFiles.Candidate] {
         get { lock.withLock { _candidates } }
@@ -1014,9 +1042,6 @@ final class RecordingParticipant: LampSyncPassParticipant, @unchecked Sendable {
     func membersHeldWithoutAFile(members: [String], heldAsFiles: Set<String>) async -> Set<String> { [] }
     func namesASource(_ path: String) -> Bool { false }
     func sourceAttachmentTimes() async -> [String: Int64] { [:] }
-    func skillFileSavedAt(
-        _ path: String, digest: String, agreed: LampSyncFileRecords, source: String, deletedAt: Int64?, now: Int64
-    ) -> Int64? { nil }
 
     func didSync(document name: String, inFolder folder: String, modified: Date?) async {
         lock.withLock {

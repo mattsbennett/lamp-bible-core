@@ -244,7 +244,7 @@ public struct LampSyncLibraryPass {
             existingSetIDs: try await library.highlightSets().map(\.id)
         )
         let passLibrary = LampSyncLibrarySide(
-            library: library, workspace: staging, fileManager: fileManager, learned: learned,
+            library: library, workspace: staging, fileManager: fileManager, defaults: defaults, learned: learned,
             highlightSetIDsByModule: setIDsByModule,
             participant: participant,
             log: log
@@ -974,20 +974,20 @@ public struct LampSyncLibraryPass {
         result.gathered.savedAt.merge(sourceTimes) { _, source in source }
         // A skill file changed here since it was last agreed with the server
         // is saved "now", raised past any deletion of it, so an edit another
-        // Mac's removal never saw outlives the removal. One that is the agreed
-        // copy has no save time and goes with a removal: its modification
-        // time cannot say, since a download dates a file when it arrives and
+        // device's removal never saw outlives the removal. The agreed copy
+        // has no save time and goes with a removal: its modification time
+        // cannot say, since a download dates a file when it arrives and
         // would outrank a removal made before it (`decisions/0049`). The same
         // test the deletion applies to the live file
         // (`LampWritingDocumentMerge.keepsOnDeletion`), so the plan and the
         // act agree.
         // Judged by the digest of the copy this pass sends, not the live
         // file: an edit made after staging is the next pass's to publish.
-        if syncsWorkspaceFiles, let participant {
+        if syncsWorkspaceFiles {
             let now = Int64(Date().timeIntervalSince1970 * 1_000)
             for file in described.files {
                 guard LampWritingWorkspaceLayout.skillFile(ofPath: file.path) != nil,
-                      let saved = participant.skillFileSavedAt(
+                      let saved = LampWorkspaceSkillStore.skillFileSavedAt(
                           file.path, digest: file.digest, agreed: agreed, source: source,
                           deletedAt: manifest.entry(at: file.path)?.deletedAt, now: now
                       )

@@ -23,10 +23,40 @@ struct LampWritingWorkspaceOwnershipTests {
         #expect(source[..<declaration.lowerBound].hasSuffix("@globalActor\n"))
     }
 
-    /// Each of core's writers of a workspace's tree is on the owner, the line
-    /// before it says so.
+    /// A workspace tree writer or a read serialised with it names the owner
+    /// on the line before its declaration.
     @Test(arguments: [
         ("Sources/LampCore/LampSyncRemovedModules.swift", "static func queueToolOutput("),
+        ("Sources/LampCore/LampWorkspaceSkillStore.swift", "static func restoreSkillCopies("),
+        ("Sources/LampCore/LampWorkspaceSkillStore.swift", "static func skillCopyDigests("),
+        ("Sources/LampCore/LampWorkspaceSkillStore.swift", "static func skillCopyPaths("),
+        ("Sources/LampCore/LampWorkspaceSkillStore.swift", "static func tickedSkillNames("),
+        ("Sources/LampCore/LampWorkspaceSkillStore.swift", "static func catalogSkills("),
+        ("Sources/LampCore/LampWorkspaceSkillStore.swift", "static func enabledSkillNames("),
+        ("Sources/LampCore/LampWorkspaceSkillStore.swift", "static func builtInSkillsOff("),
+        ("Sources/LampCore/LampWorkspaceSkillStore.swift", "static func setBuiltInSkill("),
+        ("Sources/LampCore/LampWorkspaceSkillStore.swift", "static func migrateWorkspaceSkills("),
+        ("Sources/LampCore/LampWorkspaceSkillStore.swift", "static func migrateAllWorkspaces("),
+        (
+            "Sources/LampCore/LampWorkspaceSkillStore.swift",
+            "static func saveSkill(\n        name: String,\n        description: String,\n        instructions: String,\n        in libraryRootURL:"
+        ),
+        ("Sources/LampCore/LampWorkspaceSkillStore.swift", "static func enableSkill("),
+        ("Sources/LampCore/LampWorkspaceSkillStore.swift", "static func disableSkill("),
+        ("Sources/LampCore/LampWorkspaceSkillStore.swift", "static func synchronizeWorkspace("),
+        ("Sources/LampCore/LampWorkspaceSkillStore.swift", "static func markdownFiles(\n        ofSkill"),
+        ("Sources/LampCore/LampWorkspaceSkillStore.swift", "static func saveReference("),
+        (
+            "Sources/LampCore/LampWorkspaceSkillStore.swift",
+            "static func saveSkill(\n        name: String,\n        description: String,\n        instructions: String,\n        references:"
+        ),
+        ("Sources/LampCore/LampWorkspaceSkillStore.swift", "static func removeReference("),
+        ("Sources/LampCore/LampWorkspaceSkillStore.swift", "static func deleteSkill("),
+        ("Sources/LampCore/LampWorkspaceSkillStore.swift", "static func removeDeletedSkillFile("),
+        ("Sources/LampCore/LampWorkspaceSkillStore.swift", "static func installReaderSkills("),
+        ("Sources/LampCore/LampWorkspaceSkillStore.swift", "static func synchronizeAllEnabledWorkspaces("),
+        ("Sources/LampCore/LampWorkspaceSkillStore.swift", "static func applySelectionData("),
+        ("Sources/LampCore/LampWorkspaceSkillStore.swift", "static func importLegacySkill("),
     ])
     func eachWriterIsOnTheOwner(file: String, declaration: String) throws {
         let source = try source(file)

@@ -33,16 +33,7 @@ public enum LampPortableSettingsCodec {
         "books.fontSize", "books.lineSpacing", "books.typeface",
         LampPreferenceDefaults.aiFeaturesKey,
         LampPreferenceDefaults.writingReviewMarksKey,
-        // The Mac's Settings for Lamp's own skills, one boolean each, absent
-        // meaning on. Named by the Mac's `LampSkillChoices.keys`, which a Mac
-        // test holds to this list.
-        "agent.skills.off.build-lamp-deck",
-        "agent.skills.off.original-languages", "agent.skills.readerOff.original-languages",
-        "agent.skills.off.sola-scriptura", "agent.skills.readerOff.sola-scriptura",
-        // The reader's own skills a reader chat is given, as a sorted list of
-        // names; absent meaning none.
-        "agent.skills.readerNames",
-    ]
+    ] + LampSkillChoices.keys
 
     public static func encode(from defaults: UserDefaults) throws -> Data {
         var settings: [String: Any] = [:]

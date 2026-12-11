@@ -64,6 +64,16 @@ public enum LampWritingWorkspace {
     static let workspacesFolder = "AgentWorkspaces"
     static let writingFolder = "Writing"
 
+    /// Whether this path names a workspace in the writing workspace layout.
+    public static func isWritingWorkspace(_ workspace: URL) -> Bool {
+        let folder = workspace.standardizedFileURL
+        let id = folder.lastPathComponent
+        let writing = folder.deletingLastPathComponent()
+        let workspaces = writing.deletingLastPathComponent()
+        return !id.isEmpty && id != "/" && id != ".." && writing.lastPathComponent == writingFolder
+            && workspaces.lastPathComponent == workspacesFolder
+    }
+
     /// `AgentWorkspaces/Writing/<folder>`: the steps from a library down to
     /// a writing's workspace, worked out with nothing moved or made, for a
     /// reader that must leave the library as it is, as Slide Studio drawing

@@ -32,9 +32,6 @@ public protocol LampSyncPassParticipant: Sendable {
     func takeInWorkspaceFiles(stagedIn folder: URL) async throws
     /// Removes a workspace's source deleted on another device.
     func removeContextFile(folder: String, relativePath: String) async throws
-    /// Removes a skill's file deleted on another device; one edited here
-    /// since `agreedDigest` is kept.
-    func removeSkillFile(name: String, relativePath: String, agreedDigest: String?) async throws
     /// Whether the last sync held the document `name` in `folder`, so that
     /// one here then and gone now was deleted here. Async, so a participant
     /// can read its records on whatever owns them.
@@ -71,12 +68,6 @@ public protocol LampSyncPassParticipant: Sendable {
     func namesASource(_ path: String) -> Bool
     /// When each source was attached here, by published path.
     func sourceAttachmentTimes() async -> [String: Int64]
-    /// When a skill's file was saved here, judged by `digest` against what
-    /// was last agreed, or nil for the agreed copy.
-    func skillFileSavedAt(
-        _ path: String, digest: String, agreed: LampSyncFileRecords, source: String,
-        deletedAt: Int64?, now: Int64
-    ) -> Int64?
 }
 
 /// A library's side of a pass over `LampLibrary`: installing one file,
@@ -84,8 +75,8 @@ public protocol LampSyncPassParticipant: Sendable {
 ///
 /// Each install is the same library call the archive pass made for that
 /// kind of file; a file arrives on its own rather than inside a
-/// library-sized archive. What a client keeps beside the library, the Mac's
-/// workspaces, goes through its `LampSyncPassParticipant`.
+/// library-sized archive. The client supplies its workspace support through
+/// `LampSyncPassParticipant`. Core's skill store applies skill deletions.
 public struct LampSyncLibrarySide: LampSyncPassLibrary {
     /// The kinds `install` merges *into* the library rather than keeping as
     /// a file of their own.
@@ -306,6 +297,7 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
     private let library: LampLibrary
     private let workspace: URL
     private let fileManager: FileManager
+    private let defaults: UserDefaults
     private let learned: Learned
     /// Module ID to highlight set ID, the inverse of what the records keep.
     /// A tombstone names a module path; deleting the set it stands for needs
@@ -329,6 +321,7 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
         library: LampLibrary,
         workspace: URL,
         fileManager: FileManager = .default,
+        defaults: UserDefaults = .standard,
         learned: Learned = Learned(),
         highlightSetIDsByModule: [String: String] = [:],
         placement: Placement = Placement(),
@@ -347,6 +340,7 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
         self.library = library
         self.workspace = workspace
         self.fileManager = fileManager
+        self.defaults = defaults
         self.learned = learned
         self.readRemote = readRemote
     }
@@ -1029,10 +1023,13 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
     /// rather than removed (`LampWritingDocumentStore.remove`).
     public func deleteLocally(_ path: String, agreedDigest: String?) async throws {
         if case .skillFile(let name, let relativePath) = LampSyncLocalDeletion.target(of: path) {
-            // The participant's, against the live file: one edited here
+            // Against the live file: one edited here
             // since it was last agreed is kept.
-            guard let participant else { throw PassError.unsupported(path) }
-            try await participant.removeSkillFile(name: name, relativePath: relativePath, agreedDigest: agreedDigest)
+            guard participant?.syncsWorkspaceFiles == true else { throw PassError.unsupported(path) }
+            try await LampWorkspaceSkillStore.removeDeletedSkillFile(
+                name: name, relativePath: relativePath, in: library.rootURL,
+                agreedDigest: agreedDigest, defaults: defaults, fileManager: fileManager
+            )
             return
         }
         guard case .writingDocument = LampSyncLocalDeletion.target(of: path) else {
