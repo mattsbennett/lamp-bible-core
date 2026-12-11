@@ -741,6 +741,9 @@ extension LampSyncLibrarySideTests {
         #expect(participant.events == [
             "said first at \(path), holding nothing", "synced \(named.folder)/outline.md",
         ])
+        // Synced at the date of what the pass left, read by core, so a
+        // participant need not look again after the writer may have acted.
+        #expect(participant.syncedDates.last == LampFileModification.date(of: outline))
 
         // Edited here since "first" was agreed: the server's body takes the
         // name, said while this one still stands there, and this one is kept
@@ -766,6 +769,7 @@ extension LampSyncLibrarySideTests {
             $0.hasPrefix("said edited again at ") && !$0.contains(" at \(path),") && $0.hasSuffix("holding nothing")
         } == true, "\(participant.events)")
         #expect(participant.events.last == "synced \(named.folder)/outline.md")
+        #expect(participant.syncedDates.last == .some(nil), "nothing left at the name")
         try await pass.install(path, from: try arriving("theirs"), agreedDigest: nil)
 
         // Gone now, and held at the last sync: deleted here, left deleted.
@@ -893,6 +897,7 @@ final class RecordingParticipant: LampSyncPassParticipant, @unchecked Sendable {
     private var _events: [String] = []
     private var _held = false
     private var _staged: URL?
+    private var _synced: [Date?] = []
 
     init(documentsRoot: URL) { self.documentsRoot = documentsRoot }
 
@@ -935,7 +940,13 @@ final class RecordingParticipant: LampSyncPassParticipant, @unchecked Sendable {
         }
     }
 
-    func didSync(document name: String, inFolder folder: String) async {
-        lock.withLock { _events.append("synced \(folder)/\(name)") }
+    func didSync(document name: String, inFolder folder: String, modified: Date?) async {
+        lock.withLock {
+            _events.append("synced \(folder)/\(name)")
+            _synced.append(modified)
+        }
     }
+
+    /// The date each `didSync` was given, in order.
+    var syncedDates: [Date?] { lock.withLock { _synced } }
 }

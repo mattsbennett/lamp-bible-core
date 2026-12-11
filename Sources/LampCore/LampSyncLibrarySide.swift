@@ -44,10 +44,14 @@ public protocol LampSyncPassParticipant: Sendable {
     /// not take a pass's work for an edit. A copy's is said under the
     /// document store's lock, so it must not wait on anything.
     func willTakeIn(_ body: Data, at path: String)
-    /// A document as its folder now has it, there or not, is the last sync's:
-    /// what a pass put there or took away is not this device's change. Async,
-    /// so a participant can write its records on whatever owns them.
-    func didSync(document name: String, inFolder folder: String) async
+    /// A document as the pass left it is the last sync's: what a pass put
+    /// there or took away is not this device's change. `modified` is the
+    /// date the pass found on what it left, read straight after, or nil for
+    /// nothing there; a participant records that, never the folder as it is
+    /// when this arrives, since the writer may have trashed the document in
+    /// between, and that deletion is theirs to publish. Async, so a
+    /// participant can write its records on whatever owns them.
+    func didSync(document name: String, inFolder folder: String, modified: Date?) async
 }
 
 /// A library's side of a pass over `LampLibrary`: installing one file,
@@ -1122,7 +1126,12 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
     /// pass put here or took away is not a change this device made.
     private func noteSynced(_ path: String, _ participant: any LampSyncPassParticipant) async {
         guard let document = LampWritingWorkspaceLayout.document(ofPath: path) else { return }
-        await participant.didSync(document: document.name, inFolder: document.folder)
+        let modified = LampFileModification.date(
+            of: participant.documentsRoot
+                .appendingPathComponent(document.folder, isDirectory: true)
+                .appendingPathComponent(document.name)
+        )
+        await participant.didSync(document: document.name, inFolder: document.folder, modified: modified)
     }
 
     private func documentStore(_ participant: any LampSyncPassParticipant) -> LampWritingDocumentStore {
