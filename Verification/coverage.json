@@ -151,6 +151,13 @@
       ],
       "boundary": "`macSettings` has no merge of its own: the newer copy stands. The shared keys go through the preference ledger, which wins where both carry a key."
     },
+    "Sources/LampCore/LampSyncLibraryPass.swift": {
+      "rules": [
+        "aQuietRoundConverges",
+        "publishedContentIsNeverLost"
+      ],
+      "boundary": "One Design B pass over a `LampLibrary`: it gathers everything the library holds, and what a client keeps beside it through its `LampSyncPassParticipant`, and runs core's `LampSyncBundlePass` over it, with the settings, ledgers and records around the run, and hands the client what it did. Without a participant it plans no workspace file and no writing's document. The decisions are core's; the order is the engine's. Held by `LampSyncEditableInstallChecks` over a real library (`LampSyncLibraryPassInstallChecksTests`), on Linux too."
+    },
     "Sources/LampCore/LampSyncLibrarySide.swift": {
       "rules": [
         "aPartialTreeImportIsCompletedByTheNextPass",
@@ -1170,7 +1177,7 @@
         "landing",
         "settleByBytes"
       ],
-      "boundary": "Schedules the Mac's passes, holds its credentials, status, probes and offloads, and runs the Move; the pass itself is `LampSyncMacPass`. Its writes call the shared decisions; the byte comparison that settles an undecidable write is settleByBytes."
+      "boundary": "Schedules the Mac's passes, holds its credentials, status, probes and offloads, and runs the Move; the pass itself is core's `LampSyncLibraryPass`, handed the Mac's workspaces as `LampSyncWorkspaceParticipant`. Its writes call the shared decisions; the byte comparison that settles an undecidable write is settleByBytes."
     },
     "../lamp-bible-macos/Sources/LampBibleMac/App/SyncConflictRow.swift": {
       "rules": [
@@ -1188,13 +1195,6 @@
     "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncLocalWork.swift": {
       "boundary": "When the Mac starts a pass, not what a pass does: core's marks for the library, and the modification times of the Mac's own skills and each workspace's files and skill selection, so work done here is published without anyone pressing Sync. It decides nothing. A source left out of it is not lost but late: it waits for the next pass, and what that pass then does to it is `filePlanAction`'s. The kinds are held to core's own by `everyKindOfSyncedFileIsReadFromSomewhere` in the Mac's tests, over both halves."
     },
-    "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncMacPass.swift": {
-      "rules": [
-        "aQuietRoundConverges",
-        "publishedContentIsNeverLost"
-      ],
-      "boundary": "One Design B pass over the Mac's library: it gathers everything the Mac holds and runs core's `LampSyncBundlePass` over it, with the settings, ledgers and records around the run, and hands the controller what it did. The decisions are core's; the order is the engine's."
-    },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncMoveOffer.swift": {
       "boundary": "What the person is told before a move or a join. Which one is offered is core's `earlierLibrary`; the move itself is core's `LampSyncLibraryMigration`."
     },
@@ -1202,7 +1202,7 @@
       "rules": [
         "aPartialTreeImportIsCompletedByTheNextPass"
       ],
-      "boundary": "The Mac's writing workspaces as core's pass library takes them in (`LampSyncPassParticipant`): the workspace files a pass staged, taken in together as a tree by `LampWorkspaceSync`'s importer, so a tree left partial is completed by the next pass; a source and a skill's file deleted elsewhere, through their own stores; and, for a writing's documents, what the workspace file ledger says the last sync held and the editor's record of what a pass wrote. Which body a document keeps is core's (`LampWritingDocumentStore`); this decides nothing."
+      "boundary": "The Mac's writing workspaces as core's pass takes them (`LampSyncPassParticipant`). Gathered: each workspace's files and documents at their published paths, by the workspace exporter; the sources it has offloaded and the revisions compaction folded away, from each workspace's ledger; tool output queued for removal; when each source was attached and when a skill's file was saved here. Taken in: the workspace files a pass staged, together as a tree by `LampWorkspaceSync`'s importer, so a tree left partial is completed by the next pass; a source and a skill's file deleted elsewhere, through their own stores; and, for a writing's documents, what the workspace file ledger says the last sync held and the editor's record of what a pass wrote. Which body a document keeps is core's (`LampWritingDocumentStore`); this decides nothing."
     },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/PresentationDeckSyncSupport.swift": {
       "rules": [

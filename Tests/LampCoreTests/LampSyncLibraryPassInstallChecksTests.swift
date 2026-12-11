@@ -1,0 +1,283 @@
+import Foundation
+import LampModuleKit
+import Testing
+@testable import LampCore
+
+/// Core's checks of what a pass promises about an editable collection
+/// (`LampSyncEditableInstallChecks`), run against `LampSyncLibraryPass` over
+/// a real `LampLibrary`, as a client with no workspaces runs it: taking
+/// another device's unchanged copy sends nothing back, a change made here
+/// while the pass downloads is sent, and so is one waiting to go up when the
+/// other device's copy arrives. The Mac runs the first two through its
+/// controller; these run anywhere core does, Linux included.
+@MainActor
+struct LampSyncLibraryPassInstallChecksTests {
+    enum Collection: String, CaseIterable, Sendable {
+        case notes, highlights, writing
+
+        /// The kind its file is published as.
+        var kind: LampSyncFileKind {
+            switch self {
+            case .notes: .module(.notes)
+            case .highlights: .module(.highlights)
+            case .writing: .module(.devotionals)
+            }
+        }
+    }
+
+    @Test(arguments: Collection.allCases)
+    func anUnchangedInstallSendsNothing(_ collection: Collection) async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let device = try await client.holding(collection)
+        try await LampSyncEditableInstallChecks.anUnchangedInstallSendsNothing(device)
+    }
+
+    @Test(arguments: Collection.allCases)
+    func aChangeMadeWhileThePassDownloadsIsSent(_ collection: Collection) async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let device = try await client.holding(collection)
+        let library = client.library
+        try await LampSyncEditableInstallChecks.anEditDuringAPassIsSent(device) {
+            client.store.beforeDownload(device.path) { try await Self.addSomething(to: collection, in: library) }
+        }
+        #expect(!client.store.isArmed(device.path), "the change was made, during a download")
+        #expect(try await Self.holdsTheAddition(collection, in: library), "and is still here")
+        #expect(try await Self.holdsTheAddition(collection, in: client.reading(device.path)), "and is in what went up")
+    }
+
+    /// A change made here after the other device published, before the
+    /// pass: what the gather exports is it, and the pass sends it.
+    @Test(arguments: Collection.allCases)
+    func aChangeWaitingToGoUpIsSent(_ collection: Collection) async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let device = try await client.holding(collection)
+        let library = client.library
+        try await LampSyncEditableInstallChecks.aPendingPublicationIsSent(device) {
+            try await Self.addSomething(to: collection, in: library)
+        }
+        #expect(try await Self.holdsTheAddition(collection, in: client.reading(device.path)), "it is in what went up")
+    }
+
+    /// A writing's document another device published, to a client with no
+    /// workspaces: not planned, so neither taken in, which would fail, nor
+    /// deleted, and the pass goes on.
+    @Test func aClientWithoutWorkspacesLeavesAWritingsDocumentsAlone() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let other = try Client(sharing: client.store)
+        defer { other.remove() }
+        let path = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "outline.md")
+        let body = other.root.appendingPathComponent("outline.md")
+        try Data("An outline.".utf8).write(to: body)
+        let participant = RecordingParticipant(documentsRoot: other.root.appendingPathComponent("Documents", isDirectory: true))
+        participant.candidates = [LampSyncLocalFiles.Candidate(path: path, kind: .writingDocument, url: body)]
+        _ = try await other.pass(participant: participant)
+        let published = try #require(try await client.store.revision(path: path))
+
+        for _ in 0..<2 { #expect(try await client.pass().isEmpty) }
+
+        #expect(try await client.store.revision(path: path) == published)
+    }
+
+    /// Something added, never a change to what both sides hold, so taking
+    /// the other device's copy in is a merge with no conflict.
+    private static func addSomething(to collection: Collection, in library: LampLibrary) async throws {
+        switch collection {
+        case .notes:
+            try await library.setPersonalVerseNote(reference: 1_001_002, content: "Added while the pass downloaded.")
+        case .highlights:
+            try await library.saveVerseHighlight(
+                translationID: "KJVs", reference: 19_001_002, startOffset: 0, endOffset: 5, setID: "set-1"
+            )
+        case .writing:
+            _ = try await library.savePersonalDevotional(LampDevotional(
+                id: "epiphany", moduleID: "personal-devotionals", moduleName: "My Writing",
+                title: "Epiphany", content: "Added while the pass downloaded.", isEditable: true
+            ))
+        }
+    }
+
+    private static func holdsTheAddition(_ collection: Collection, in library: LampLibrary) async throws -> Bool {
+        switch collection {
+        case .notes: try await !library.verseNotes(reference: 1_001_002).isEmpty
+        case .highlights: try await !library.verseHighlights(translationID: "KJVs", reference: 19_001_002).isEmpty
+        case .writing: try await library.personalDevotionals().contains { $0.id == "epiphany" }
+        }
+    }
+
+    // MARK: - A client
+
+    /// A library with no modules and no workspaces, its own defaults, and a
+    /// server another device also writes to.
+    @MainActor
+    final class Client {
+        let root: URL
+        let library: LampLibrary
+        let store: MemoryStore
+        private let suiteName = "LampSyncLibraryPassInstallChecksTests.\(UUID().uuidString)"
+        private let defaults: UserDefaults
+        private let source = LampSyncFileRecords.webDAVSource(URL(string: "https://dav.example.com/sync/")!)
+
+        init(sharing store: MemoryStore = MemoryStore()) throws {
+            self.store = store
+            root = FileManager.default.temporaryDirectory
+                .appendingPathComponent("lamp-library-pass-checks-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            library = LampLibrary(rootURL: root.appendingPathComponent("Library", isDirectory: true))
+            defaults = try #require(UserDefaults(suiteName: suiteName))
+        }
+
+        func remove() {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        /// One whole pass, answering the paths it took in.
+        func pass(participant: (any LampSyncPassParticipant)? = nil) async throws -> Set<String> {
+            let workspace = root.appendingPathComponent("pass-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: workspace) }
+            let outcome = try await LampSyncLibraryPass(
+                library: library, store: store, source: source, preferenceSource: source,
+                workspace: workspace, defaults: defaults, participant: participant
+            ).run().outcome
+            return Set(outcome.installed + outcome.reconciled)
+        }
+
+        /// The client holding one collection of `collection`'s kind,
+        /// published by one pass, and the device core's checks drive.
+        func holding(_ collection: Collection) async throws -> LampSyncEditableInstallChecks.Device {
+            switch collection {
+            case .notes:
+                try await library.setPersonalVerseNote(reference: 1_001_001, content: "In the beginning.")
+            case .highlights:
+                _ = try await library.saveHighlightSet(LampHighlightSet(id: "set-1", name: "Psalms", translationID: "KJVs"))
+                try await library.saveVerseHighlight(
+                    translationID: "KJVs", reference: 19_001_001, startOffset: 0, endOffset: 7, setID: "set-1"
+                )
+                // A theme too, which the set's own row doesn't carry.
+                try await library.saveHighlightTheme(LampHighlightTheme(
+                    setID: "set-1", color: "FFCC00", style: .highlight, name: "Promises"
+                ))
+            case .writing:
+                _ = try await library.savePersonalDevotional(LampDevotional(
+                    id: "advent", moduleID: "personal-devotionals", moduleName: "My Writing",
+                    title: "Advent", content: "A new writing.", isEditable: true
+                ))
+            }
+            _ = try await pass()
+            let paths = store.paths.filter { LampSyncFolderLayout.kind(of: $0) == collection.kind }
+            let path = try #require(paths.count == 1 ? paths.first : nil, "one \(collection) file: \(paths)")
+            return LampSyncEditableInstallChecks.Device(path: path, store: store) { [self] in
+                try await pass()
+            }
+        }
+
+        /// The file on the server at `path`, taken into a library of its own.
+        func reading(_ path: String) async throws -> LampLibrary {
+            let folder = root.appendingPathComponent("sent-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appendingPathComponent("sent.lamp")
+            try #require(store.body(at: path)).write(to: file)
+            let library = LampLibrary(rootURL: folder.appendingPathComponent("Library", isDirectory: true))
+            do {
+                _ = try await library.importPersonalStudyData(from: file)
+            } catch {
+                _ = try await library.importPersonalDevotional(from: file)
+            }
+            return library
+        }
+    }
+
+    /// A WebDAV server with strong revisions, conditional writes and folder
+    /// listings of what is directly in a folder.
+    final class MemoryStore: LampSyncRemoteStore, @unchecked Sendable {
+        private let lock = NSLock()
+        private var bodies: [String: Data] = [:]
+        private var revisions: [String: String] = [:]
+        private var counter = 0
+        private var hooks: [String: @Sendable () async throws -> Void] = [:]
+
+        var paths: [String] { lock.withLock { bodies.keys.sorted() } }
+
+        func body(at path: String) -> Data? { lock.withLock { bodies[path] } }
+
+        /// Runs `hook` once, before the next download of `path`, which only
+        /// a pass's own download makes.
+        func beforeDownload(_ path: String, _ hook: @escaping @Sendable () async throws -> Void) {
+            lock.withLock { hooks[path] = hook }
+        }
+
+        func isArmed(_ path: String) -> Bool { lock.withLock { hooks[path] != nil } }
+
+        func list(directory: String) async throws -> [LampSyncRemoteEntry]? {
+            let prefix = directory.isEmpty ? "" : (directory.hasSuffix("/") ? directory : directory + "/")
+            return lock.withLock {
+                var files: [LampSyncRemoteEntry] = []
+                var folders: Set<String> = []
+                for path in bodies.keys.sorted() where path.hasPrefix(prefix) {
+                    let rest = path.dropFirst(prefix.count)
+                    if let slash = rest.firstIndex(of: "/") {
+                        folders.insert(String(rest[..<slash]))
+                    } else {
+                        files.append(LampSyncRemoteEntry(
+                            path: path, name: String(rest), isDirectory: false,
+                            revision: revisions[path], modifiedAt: nil, size: Int64(bodies[path]?.count ?? 0)
+                        ))
+                    }
+                }
+                let entries = files + folders.sorted().map {
+                    LampSyncRemoteEntry(
+                        path: prefix + $0, name: $0, isDirectory: true, revision: nil, modifiedAt: nil, size: nil
+                    )
+                }
+                return entries.isEmpty ? nil : entries
+            }
+        }
+
+        func read(path: String) async throws -> LampSyncRemoteFile? {
+            lock.withLock { bodies[path].map { LampSyncRemoteFile(data: $0, revision: revisions[path]) } }
+        }
+
+        func read(path: String, into url: URL) async throws -> LampSyncDownloadedFile? {
+            if let hook = lock.withLock({ hooks.removeValue(forKey: path) }) { try await hook() }
+            guard let file = try await read(path: path) else { return nil }
+            try file.data.write(to: url, options: .atomic)
+            return LampSyncDownloadedFile(url: url, revision: file.revision)
+        }
+
+        func revision(path: String) async throws -> String? { lock.withLock { revisions[path] } }
+
+        func write(fileAt url: URL, to path: String, condition: LampSyncWriteCondition) async throws -> String? {
+            try await write(Data(contentsOf: url), to: path, condition: condition)
+        }
+
+        func write(_ data: Data, to path: String, condition: LampSyncWriteCondition) async throws -> String? {
+            try lock.withLock {
+                switch condition {
+                case .ifAbsent where bodies[path] != nil:
+                    throw LampSyncConditionalWrite.WriteError.conflict
+                case .ifRevision(let expected) where revisions[path] != expected:
+                    throw LampSyncConditionalWrite.WriteError.conflict
+                default: break
+                }
+                counter += 1
+                bodies[path] = data
+                revisions[path] = "\"\(counter)\""
+                return revisions[path]
+            }
+        }
+
+        func delete(path: String, condition: LampSyncWriteCondition) async throws {
+            try lock.withLock {
+                if case .ifRevision(let expected) = condition, revisions[path] != expected {
+                    throw LampSyncConditionalWrite.WriteError.conflict
+                }
+                bodies[path] = nil
+                revisions[path] = nil
+            }
+        }
+    }
+}

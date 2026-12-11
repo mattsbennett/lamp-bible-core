@@ -585,7 +585,7 @@ struct LampSyncLibrarySideTests {
         try Data("not a real module".utf8).write(to: scratch)
 
         // Unreadable content, so nothing is learned — and nothing is claimed.
-        try? await LampSyncLibrarySide(
+        _ = try? await LampSyncLibrarySide(
             library: library, workspace: workspace, learned: learned
         ) { _ in Data() }.install("Highlights/esvs-highlights.lamp", from: scratch)
 
@@ -774,7 +774,7 @@ extension LampSyncLibrarySideTests {
         } == true, "\(participant.events)")
         #expect(participant.events.last == "synced \(named.folder)/outline.md")
         #expect(participant.syncedDates.last == .some(nil), "nothing left at the name")
-        try await pass.install(path, from: try arriving("theirs"), agreedDigest: nil)
+        _ = try await pass.install(path, from: try arriving("theirs"), agreedDigest: nil)
 
         // Gone now, and held at the last sync: deleted here, left deleted.
         participant.events = []
@@ -982,6 +982,24 @@ final class RecordingParticipant: LampSyncPassParticipant, @unchecked Sendable {
             _events.append("said \(String(decoding: body, as: UTF8.self)) at \(path), holding \(standing ?? "nothing")")
         }
     }
+
+    let syncsWorkspaceFiles = true
+    /// What the gather is given as this client's workspace files.
+    var candidates: [LampSyncLocalFiles.Candidate] {
+        get { lock.withLock { _candidates } }
+        set { lock.withLock { _candidates = newValue } }
+    }
+    private var _candidates: [LampSyncLocalFiles.Candidate] = []
+
+    func workspaceCandidates(stagingIn folder: URL) async throws -> [LampSyncLocalFiles.Candidate] { candidates }
+    func offloadedSources() async -> Set<String> { [] }
+    func membersHeldWithoutAFile(members: [String], heldAsFiles: Set<String>) async -> Set<String> { [] }
+    func queueToolOutput(amongMembers members: [(path: String, presentSince: Int64?)]) async throws -> [String] { [] }
+    func namesASource(_ path: String) -> Bool { false }
+    func sourceAttachmentTimes() async -> [String: Int64] { [:] }
+    func skillFileSavedAt(
+        _ path: String, digest: String, agreed: LampSyncFileRecords, source: String, deletedAt: Int64?, now: Int64
+    ) -> Int64? { nil }
 
     func didSync(document name: String, inFolder folder: String, modified: Date?) async {
         lock.withLock {

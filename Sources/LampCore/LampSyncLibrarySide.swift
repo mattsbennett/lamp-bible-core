@@ -52,6 +52,34 @@ public protocol LampSyncPassParticipant: Sendable {
     /// between, and that deletion is theirs to publish. Async, so a
     /// participant can write its records on whatever owns them.
     func didSync(document name: String, inFolder folder: String, modified: Date?) async
+
+    // What a pass gathers from it (`LampSyncLibraryPass`).
+
+    /// Whether this pass carries the client's workspace files: a document
+    /// is carried either way, and a workspace's other files only if so.
+    var syncsWorkspaceFiles: Bool { get }
+    /// The workspaces' files and documents as candidates at their published
+    /// paths, staged in `folder` where a published shape is not the stored
+    /// one. Only documents where `syncsWorkspaceFiles` is false.
+    func workspaceCandidates(stagingIn folder: URL) async throws -> [LampSyncLocalFiles.Candidate]
+    /// Sources dropped here to free space and still on the server, which a
+    /// pass takes no part in.
+    func offloadedSources() async -> Set<String>
+    /// Members whose history the client holds without a file at their path.
+    func membersHeldWithoutAFile(members: [String], heldAsFiles: Set<String>) async -> Set<String>
+    /// Members that are a tool's output, queued as the reader's removals
+    /// would be, and the paths queued.
+    func queueToolOutput(amongMembers members: [(path: String, presentSince: Int64?)]) async throws -> [String]
+    /// Whether a published path is one of a workspace's sources.
+    func namesASource(_ path: String) -> Bool
+    /// When each source was attached here, by published path.
+    func sourceAttachmentTimes() async -> [String: Int64]
+    /// When a skill's file was saved here, judged by `digest` against what
+    /// was last agreed, or nil for the agreed copy.
+    func skillFileSavedAt(
+        _ path: String, digest: String, agreed: LampSyncFileRecords, source: String,
+        deletedAt: Int64?, now: Int64
+    ) -> Int64?
 }
 
 /// A library's side of a pass over `LampLibrary`: installing one file,
