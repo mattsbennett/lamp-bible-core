@@ -342,7 +342,7 @@
       "boundary": "Records what sync last held, dates inferred document deletions and explicit source removals, and compares them against modification and attachment times. The local offload acts and quarantine notices are device bookkeeping. Ledger keys use Swift strings, so canonically equivalent spellings share a key."
     },
     "Sources/LampCore/LampSyncWorkspaceSources.swift": {
-      "boundary": "Inventories workspace files, reads source attachment times and offload acts from the ledger, and claims missing revisions only when the local revision store names them as retired. It also updates local offload bookkeeping. The pass decides what to download and delete."
+      "boundary": "Inventories workspace files, reads source attachment times and offload acts from the ledger, and claims missing revisions only when the local revision store names them as retired. The server lock checks every offloaded or wanted act against readable regular files reached without links. An incomplete listing, unreadable ledger or unresolved act makes the inventory unknown and preserves the lock. Swift tests cover these filesystem checks. The pass decides what to download and delete."
     },
     "Sources/LampCore/LampWritingReview.swift": {
       "rules": [

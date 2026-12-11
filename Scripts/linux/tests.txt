@@ -1,7 +1,7 @@
 # The tests core runs on Linux, by name, as check.sh --record last wrote
 # them. check.sh fails where one is no longer listed, or where fewer
 # than the floor ran.
-# floor 3618
+# floor 3621
 LampCoreTests.AgentRemoteModelConformanceTests/admit()
 LampCoreTests.AgentRemoteModelConformanceTests/approvalAnswer()
 LampCoreTests.AgentRemoteModelConformanceTests/channelOpens()
@@ -1708,6 +1708,7 @@ LampCoreTests.LampSyncLibraryPassInstallChecksTests/aChangeMadeWhileThePassDownl
 LampCoreTests.LampSyncLibraryPassInstallChecksTests/aChangeWaitingToGoUpIsSent(_:)
 LampCoreTests.LampSyncLibraryPassInstallChecksTests/aClientWithoutWorkspacesLeavesAWritingsDocumentsAlone()
 LampCoreTests.LampSyncLibraryPassInstallChecksTests/aDocumentsOnlyPassSkipsRevisionInventory()
+LampCoreTests.LampSyncLibraryPassInstallChecksTests/aPassReadsWorkspaceRecordsWhereTheParticipantKeepsThem()
 LampCoreTests.LampSyncLibraryPassInstallChecksTests/anUnchangedInstallSendsNothing(_:)
 LampCoreTests.LampSyncLibraryPassInstallChecksTests/asecondPassOverOneLibraryWaitsItsTurn()
 LampCoreTests.LampSyncLibraryPassInstallChecksTests/withoutASettingsDomainThePassStopsBeforeItBegins()
@@ -1899,6 +1900,7 @@ LampCoreTests.LampWorkspaceFileLedgerTests/aledgerBehindAdeniedFolderIsUnreadabl
 LampCoreTests.LampWorkspaceFileLedgerTests/alinkAtAsourcesPathStandsInItsWay()
 LampCoreTests.LampWorkspaceFileLedgerTests/alinkedContextFolderIsNotPresence()
 LampCoreTests.LampWorkspaceFileLedgerTests/anArrivalHereLeavesTheSharedTimestampAlone()
+LampCoreTests.LampWorkspaceFileLedgerTests/anInteriorMarkSurvivesTheLedgerAndSourceInventory()
 LampCoreTests.LampWorkspaceFileLedgerTests/anOffloadedSourceBehindALinkedFolderIsStillOnTheServer()
 LampCoreTests.LampWorkspaceFileLedgerTests/anUnreadableInventoryIsNotAnEmptyOne()
 LampCoreTests.LampWorkspaceFileLedgerTests/anUnreadableLedgerKeepsTheLock()
@@ -2560,6 +2562,7 @@ LampCoreTests.UnlistedMemberRevisionsTests/aLeadingMarkStaysInTheListedFilename(
 LampCoreTests.UnlistedMemberRevisionsTests/aListingWithoutRevisionsAsksOnlyForWhatIsThere()
 LampCoreTests.UnlistedMemberRevisionsTests/doesNotLetAnameFromElsewhereAnswer()
 LampCoreTests.UnlistedMemberRevisionsTests/matchesAlistingWhosePathsCarryTheSharePrefix()
+LampCoreTests.UnlistedMemberRevisionsTests/remoteParentsAreSeparatedEvenBeforeAMark()
 LampCoreTests.UnlistedMemberRevisionsTests/theRequestsAreOnePerFolder()
 LampCoreTests.WritingDocumentReviewFateRevivalTests/alivingDocumentCancelsTheDeletionOfItsMarks()
 LampCoreTests.WritingDocumentReviewFateTests/adeletionMadeHereTakesTheMarksWithIt()

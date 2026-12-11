@@ -142,12 +142,7 @@ public enum LampWorkspaceSources {
     public static func sourcesNotHere(
         in workspace: URL, fileManager: FileManager = .default
     ) -> [String: LampWorkspaceSourceAct] {
-        sourcesNotHere(in: workspace, ledger: LampWorkspaceFileLedger.load(in: workspace), fileManager: fileManager)
-    }
-
-    private static func sourcesNotHere(
-        in workspace: URL, ledger: LampWorkspaceFileLedger, fileManager: FileManager
-    ) -> [String: LampWorkspaceSourceAct] {
+        let ledger = LampWorkspaceFileLedger.load(in: workspace)
         var notHere: [String: LampWorkspaceSourceAct] = [:]
         for (path, act) in ledger.contextActs()
         where act != .leaving && !LampWritingWorkspaceLayout.hasPartStartingWithMark(path)
@@ -332,6 +327,7 @@ public enum LampWorkspaceSources {
     /// While there are any, sync may not be pointed at another server.
     /// These sources exist only on the server they were offloaded to, so
     /// a different one could neither give them back nor be told to remove them.
+    /// Nil means the inventory is incomplete and the existing lock must stay.
     @LampWritingWorkspaceFiles
     public static func sourcesOnlyOnTheServer(
         inLibraryAt libraryRoot: URL,
@@ -355,10 +351,22 @@ public enum LampWorkspaceSources {
         for workspace in workspaces {
             // Use the ledger we checked. A second read could fail and look empty.
             guard let ledger = load(workspace) else { return nil }
-            for path in sourcesNotHere(in: workspace, ledger: ledger, fileManager: fileManager).keys {
-                if let member = try? LampWritingWorkspaceLayout.contextPath(
+            // The pane can omit names it cannot display. The lock must
+            // account for every outstanding act, even a malformed key.
+            for (key, act) in ledger.acts where act == .offloaded || act == .wanted {
+                guard let path = LampWorkspaceFileLedger.contextPath(forKey: key),
+                      !path.unicodeScalars.contains(where: { $0 == "\\" || $0 == "\0" }),
+                      LampPath.components(path, omittingEmptySubsequences: false).allSatisfy({
+                          !$0.isEmpty && $0.unicodeScalars.first != "."
+                      })
+                else { return nil }
+                let file = workspace.appendingPathComponent("context").appendingPathComponent(path)
+                if isHere(path, inContextOf: workspace, fileManager: fileManager),
+                   fileManager.isReadableFile(atPath: file.path) { continue }
+                guard let member = try? LampWritingWorkspaceLayout.contextPath(
                     folder: workspace.lastPathComponent, relativePath: path
-                ) { members.append(member) }
+                ) else { return nil }
+                members.append(member)
             }
         }
         return members.sorted()
@@ -640,12 +648,13 @@ public enum LampWorkspaceSources {
         return try fileManager.contentsOfDirectory(
             at: root,
             includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
-            options: [.skipsHiddenFiles]
+            options: requireComplete ? [] : [.skipsHiddenFiles]
         ).filter { url in
-            guard !LampWritingWorkspaceLayout.startsWithMark(url.lastPathComponent) else { return false }
             // Only the server lock needs a complete inventory. Losing one
             // child must not erase every other source's attachment time.
-            if !requireComplete { return isSafeDirectory(url) }
+            if !requireComplete {
+                return !LampWritingWorkspaceLayout.startsWithMark(url.lastPathComponent) && isSafeDirectory(url)
+            }
             let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
             return values.isDirectory == true && values.isSymbolicLink != true
         }
