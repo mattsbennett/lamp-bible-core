@@ -1,7 +1,8 @@
 # A writing's save stamp: one rule for saves and deletions, in core
 
-Status: item 1 done (record 0162). Item 2 next; item 3 is the phone's half and
-lands after items 1 and 2 are on origin.
+Status: items 1 (record 0162) and 2 done. Item 3, the phone's half, is next:
+`LampPersonalLedgerStore.saveHeld` and its `recordDeletion(storedSecondStatement:)`
+are what it calls.
 
 ## Why
 
