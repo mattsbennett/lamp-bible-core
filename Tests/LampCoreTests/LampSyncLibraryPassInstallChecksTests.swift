@@ -107,9 +107,10 @@ struct LampSyncLibraryPassInstallChecksTests {
     }
     #endif
 
-    /// A second pass over a library while one runs stops before it begins:
-    /// both would load the same records, and the last to save would erase
-    /// what the other recorded.
+    /// A second pass over a library while one runs stops before it begins,
+    /// through a link to it too: both would load the same records, and the
+    /// last to save would erase what the other recorded. Another library's
+    /// pass goes ahead.
     @Test func asecondPassOverOneLibraryWaitsItsTurn() async throws {
         let client = try Client()
         defer { client.remove() }
@@ -138,6 +139,18 @@ struct LampSyncLibraryPassInstallChecksTests {
         }
         _ = try await client.pass(participant: participant)
         #expect(second.value == String(describing: LampSyncLibraryPass.PassError.alreadyRunning), "through a link")
+        let another = try Client()
+        defer { another.remove() }
+        participant.whileGathering = { @MainActor in
+            do {
+                _ = try await another.pass()
+                second.set("ran")
+            } catch {
+                second.set(String(describing: error))
+            }
+        }
+        _ = try await client.pass(participant: participant)
+        #expect(second.value == "ran", "another library")
         _ = try await client.pass()
     }
 

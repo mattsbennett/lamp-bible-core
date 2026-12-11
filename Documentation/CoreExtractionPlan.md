@@ -74,6 +74,15 @@ reached the items that wait for a real app.
     there; how that platform keeps its preferences, and whether it carries
     the plist at all, is decided in its plan before it runs this pass (as
     item 3 says).
+  - A pass is run as the Mac's controller runs it: a fresh value each
+    time, one at a time a library, each library with defaults of its own,
+    and a settings journal recovered into the suite that left it. A second
+    pass over a library stops before it begins, and each run stages in a
+    folder of its own; beyond that, a caller that overlaps passes over two
+    libraries sharing one defaults domain, opens a library through a link
+    before its root exists, or changes suites between passes on one library
+    gets what it asked for. Found by review, round 6, as one class: a
+    caller doing what the Mac never does.
   - A participant is told a kept copy's body before the copy is written,
     and if another writer takes the copy's freshly chosen name in that
     instant, the body it was told never lands. The editor's baseline for

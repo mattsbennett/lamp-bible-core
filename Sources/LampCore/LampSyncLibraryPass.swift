@@ -165,12 +165,11 @@ public struct LampSyncLibraryPass {
     /// Whether this pass carries the client's workspace files.
     private var syncsWorkspaceFiles: Bool { participant?.syncsWorkspaceFiles == true }
 
-    /// The libraries a pass is running over, by root. One at a time a
-    /// library: two passes would load the same records, and the one that
-    /// saved last would erase what the other recorded.
-    /// By the root's resolved path, byte for byte: a link to the library is
-    /// the library, and two folders whose names differ only in how a letter
-    /// is written are two.
+    /// The libraries a pass is running over. One at a time a library: two
+    /// passes would load the same records, and the one that saved last would
+    /// erase what the other recorded. By the root's resolved path, byte for
+    /// byte: a link to the library is the library, and two folders whose
+    /// names differ only in how a letter is written are two.
     private static var running: Set<Data> = []
 
     public func run() async throws -> Result {
@@ -210,8 +209,12 @@ public struct LampSyncLibraryPass {
         // set it has.
         records.seedHighlightModuleIDs(seedHighlightModuleIDs, in: source)
 
-        let exports = workspace.appendingPathComponent("Exports", isDirectory: true)
-        let staging = workspace.appendingPathComponent("Staging", isDirectory: true)
+        // A folder of this run's own, so a pass run again never takes in
+        // what an earlier run staged, and gone when the run is.
+        let thisRun = workspace.appendingPathComponent("run-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fileManager.removeItem(at: thisRun) }
+        let exports = thisRun.appendingPathComponent("Exports", isDirectory: true)
+        let staging = thisRun.appendingPathComponent("Staging", isDirectory: true)
         let settings = LampSyncBundleSettings(
             defaults: defaults, libraryRoot: library.rootURL,
             source: preferenceSource, domainName: defaultsDomain, fileManager: fileManager
@@ -702,6 +705,8 @@ public struct LampSyncLibraryPass {
                 gatheredSoFar + workspaces, fileManager: fileManager, digests: digests
             )
         }.value
+        // The detached gather does not hear a cancellation; the pass does.
+        try Task.checkCancellation()
         result.gathered.local = described.files
         // A revision this device compacted away leaves no file at its path, and
         // a member with no local copy is downloaded — then written back by
