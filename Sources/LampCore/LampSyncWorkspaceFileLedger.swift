@@ -268,8 +268,12 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
         return paths
     }
 
-    static func contextPath(forKey key: String) -> String? {
+    public static func contextPath(forKey key: String) -> String? {
         LampPath.removingPrefix("Context/", from: key)
+    }
+
+    public static func documentName(forKey key: String) -> String? {
+        LampPath.removingPrefix("Documents/", from: key)
     }
 
     public static func isContextKey(_ key: String) -> Bool { key.utf8.starts(with: "Context/".utf8) }

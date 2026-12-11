@@ -451,13 +451,6 @@ extension LampSyncLocalFiles {
     ///
     /// A folder that cannot be listed falls back to asking after each of its
     /// members, so a server that refuses a listing behaves as it did.
-    /// The last path component, which is how a listing's entries are
-    /// matched to the members of the folder that was listed.
-    static func lastComponent(of path: String) -> String {
-        guard let name = path.unicodeScalars.split(separator: "/").last else { return "" }
-        return String(String.UnicodeScalarView(name))
-    }
-
     public static func revisionsOfUnlistedMembers(
         _ paths: [String], from store: any LampSyncRemoteStore
     ) async -> [String: String] {

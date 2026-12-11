@@ -39,6 +39,13 @@ public struct LampSyncLocalFile: Equatable, Sendable {
 /// keeps its modules, collections, attachments, pictures, decks and
 /// workspaces is the part each answers for itself.
 public enum LampSyncLocalFiles {
+    /// Match a listing to its members even when a leading mark joins the
+    /// preceding slash into one Character.
+    package static func lastComponent(of path: String) -> String {
+        guard let name = path.unicodeScalars.split(separator: "/").last else { return "" }
+        return String(String.UnicodeScalarView(name))
+    }
+
     /// A file to describe: its remote path, what kind of thing it is, and
     /// where its bytes are.
     public struct Candidate: Equatable, Sendable {

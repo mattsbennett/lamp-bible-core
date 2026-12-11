@@ -90,6 +90,8 @@ struct LampWritingWorkspaceOwnershipTests {
                 "documentKey": "normalizes a filename into a key",
                 "normalized": "normalizes a key",
                 "contextKey": "makes a ledger key from a path",
+                "contextPath": "extracts a relative path from a ledger key",
+                "documentName": "extracts a filename from a ledger key",
                 "isContextKey": "checks a key prefix",
                 "isDocumentKey": "checks a key prefix",
                 "milliseconds": "converts a date to a timestamp",

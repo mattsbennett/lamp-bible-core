@@ -47,6 +47,16 @@ struct LampWorkspaceFileLedgerTests {
         #expect(LampWorkspaceFileLedger.normalized(legacy).utf8.elementsEqual(legacy.utf8))
     }
 
+    @Test func aLeadingMarkSurvivesLedgerKeyExtraction() {
+        let name = "\u{301}outline.md"
+        let document = LampWorkspaceFileLedger.documentKey(name)
+        let context = LampWorkspaceFileLedger.contextKey(name)
+        #expect(LampWorkspaceFileLedger.documentName(forKey: document) == name)
+        #expect(LampWorkspaceFileLedger.documentName(forKey: context) == nil)
+        #expect(LampWorkspaceFileLedger.contextPath(forKey: context) == name)
+        #expect(LampWorkspaceFileLedger.contextPath(forKey: document) == nil)
+    }
+
     @Test func aLeadingMarkSurvivesTheLedgerAndSourceInventory() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

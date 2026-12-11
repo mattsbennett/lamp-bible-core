@@ -95,8 +95,7 @@ public enum LampWebDAVDirectoryParser {
                 if let href {
                     let encodedPath = URLComponents(string: href)?.percentEncodedPath ?? href
                     let path = encodedPath.removingPercentEncoding ?? encodedPath
-                    let name = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                        .split(separator: "/").last.map(String.init) ?? ""
+                    let name = LampSyncLocalFiles.lastComponent(of: path)
                     if !name.isEmpty {
                         items.append(LampWebDAVItem(
                             path: path,

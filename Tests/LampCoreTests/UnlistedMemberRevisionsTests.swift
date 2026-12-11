@@ -55,17 +55,28 @@ struct UnlistedMemberRevisionsTests {
         )
     }
 
-    @Test func aLeadingMarkStaysInTheListedFilename() async {
-        let directory = "Workspaces/Writing/w1/Context"
-        let name = "\u{301}outline.pdf"
+    @Test func aLeadingMarkStaysInTheListedFilename() async throws {
+        let directory = "Workspaces/Writing/w1/Revisions"
+        let name = "\u{301}x.json"
         let path = directory + "/" + name
+        let response = """
+            <d:multistatus xmlns:d="DAV:">
+              <d:response><d:href>/sync/\(directory)/%CC%81x.json</d:href>
+                <d:propstat><d:prop><d:getetag>"etag"</d:getetag></d:prop></d:propstat>
+              </d:response>
+            </d:multistatus>
+            """
+        let items = try LampWebDAVDirectoryParser.parse(Data(response.utf8))
+        let item = try #require(items.first)
+        #expect(item.name == name)
         let entry = LampSyncRemoteEntry(
-            path: path, name: name, isDirectory: false, revision: "etag", modifiedAt: nil, size: nil
+            path: item.path, name: item.name, isDirectory: item.isDirectory,
+            revision: item.etag, modifiedAt: item.lastModified, size: item.size
         )
         let store = CountingStore(listings: [directory: [entry]])
         let revisions = await LampSyncLocalFiles.revisionsOfUnlistedMembers([path], from: store)
         #expect(store.listed == [directory])
-        #expect(revisions == [path: "etag"])
+        #expect(revisions == [path: "\"etag\""])
         #expect(store.asked.isEmpty)
     }
 

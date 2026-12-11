@@ -163,7 +163,27 @@ values handed to the pass.
    apart by Unicode scalar, never by Character, where a combining mark
    after a slash would join it; the ledger's own normalizing of a stored
    document key is left as it is, as changing it would rewrite keys already
-   on disk.
+   on disk. The Mac's own workspace path splits outside the ledger (13, in
+   its chat, terminal, import and editor code) still go by Character.
+   **Before step 6: a sync-concurrency pass**, planned first (owner,
+   2026-12-11). Step 5's fourth review found defects in the code it moved,
+   all in the app as it ships; steps 6 and 7 touch the same code, so they
+   wait for a plan:
+   - A source replaced between passes, with no inventory between, keeps
+     its old attachment time; with an unreadable ledger a gathered source
+     has none. Either way another device's tombstone can delete the
+     replacement though its digest differs from the last agreed copy.
+   - A source deleted, then attached again with its old modification date
+     before the workspace's first sync, still reads as deleted, and the
+     importer can remove it.
+   - The editor compares the disk text and saves (`writeOpened`, under the
+     document store's per-file lock) as two steps: an intake between them
+     is overwritten, and the next pass can publish the stale text.
+   - A document's trash compares and moves on the workspace actor, outside
+     that lock, so an editor save between them is trashed; import undo
+     leans on the same comparison.
+   - A new document is created outside the lock, so an intake that found
+     it absent can replace it without a kept copy.
 6. The sources' store and the offload model; nothing offloads off Apple
    (0159), so its tests are Apple's.
 7. The exporter and importer, the gather's workspace half, and what a pass
