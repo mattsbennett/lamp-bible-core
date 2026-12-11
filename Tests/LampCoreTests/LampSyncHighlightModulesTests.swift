@@ -43,6 +43,27 @@ struct LampSyncHighlightModulesTests {
         #expect(queued == ["Highlights/set-highlights.lamp": 5_000])
     }
 
+    /// A deleted set's path that another set here now publishes (the phone
+    /// names a new set on a translation by the module ID the old one had)
+    /// queues nothing: asked of that path for good, the old set's deletion
+    /// tombstoned the new set's file and reaped it.
+    @Test func aDeletedSetsPathThatAnotherSetPublishesQueuesNothing() {
+        var ledger = LampPersonalDeletionLedger()
+        ledger.set(.init(presentSince: 100, deletedAt: 500), kind: .highlightSet, key: "old")
+        let moduleIDs = ["old": "esvs-highlights", "new": "esvs-highlights"]
+
+        let held = LampSyncHighlightModules.queuedDeletions(
+            in: ledger, moduleIDs: moduleIDs, held: ["Highlights/esvs-highlights.lamp"], lastModified: ["new": 900]
+        )
+        #expect(held.isEmpty)
+        // Not gathered yet (made after the gather, or its export failed): the
+        // path is still the other set's.
+        let unheld = LampSyncHighlightModules.queuedDeletions(
+            in: ledger, moduleIDs: moduleIDs, held: [], lastModified: ["new": 900]
+        )
+        #expect(unheld.isEmpty)
+    }
+
     @Test func aMintedIdentityIsDerivedFromTheSetAndSafeForAPath() {
         #expect(LampSyncHighlightModules.mintedModuleID(forSet: "ESVs") == "esvs-highlights")
         #expect(

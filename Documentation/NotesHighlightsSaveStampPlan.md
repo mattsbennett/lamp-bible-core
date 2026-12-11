@@ -169,7 +169,7 @@ are the part a later convergence of the phone onto `LampLibrary` would redo.
   with the phone's. What landed: a set's own edit takes the save stamp for
   its second; highlights still move it to the clock. Record 0166.
 
-### Follow-ups found in item 3's review (wait for extraction step 5)
+### Follow-ups found in item 3's review (after extraction step 5)
 
 - **A.** In the file plan, a held copy that is exactly the deleted revision
   and unchanged since goes, whatever its time says, on both apps and every
@@ -180,6 +180,13 @@ are the part a later convergence of the phone onto `LampLibrary` would redo.
   different set, or the listed revision isn't the one this client last had:
   closes the older hole of a replacement published before the Mac deleted,
   unseen by it.
+  Landed in part (record 0167): `queuedDeletions` skips a path another
+  existing set publishes. The second half, holding a set's queued deletion
+  back while the server lists a copy this client never had, was built and
+  taken out after review: the plan then took the server's file as a member,
+  so an older copy of the deleted set it adopted outlived the deletion for
+  good, and a pending upload on the folder provider, or a WebDAV GET without
+  an ETag, kept the deletion waiting for ever. It needs another shape.
 
 ### 4. Phone: notes, after 1 and 2 are on origin
 

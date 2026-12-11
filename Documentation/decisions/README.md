@@ -358,3 +358,6 @@ and highlight sets save stamp plan of 2026-12-11
 
 0166 (a set's own edit is dated after its copy; its ledger times stay on the
 clock) is item 3 of the same plan.
+
+0167 (a deleted set's path that another set publishes is not deleted) is
+follow-up B of the same plan.
