@@ -405,24 +405,18 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
     @discardableResult
     public mutating func noteChanges(in workspace: URL, fileManager: FileManager = .default) throws -> [String] {
         let files = try LampWorkspaceSources.workspaceFiles(in: workspace, fileManager: fileManager)
-        return noteChanges(present: files.mapValues(\.modified), now: Date()) { path in
-            LampWorkspaceSources.isReadableSource(path, in: workspace, fileManager: fileManager)
-        }
+        return noteChanges(present: files.mapValues(\.modified), in: workspace, fileManager: fileManager)
     }
 
-    /// Compares an already verified inventory with the last sync and returns
-    /// the keys found deleted since. Use `noteChanges(in:fileManager:)` for a disk gather.
+    /// Metadata alone can establish a baseline, but it cannot answer an offload.
     @discardableResult
-    public mutating func noteChanges(present: [String: Int64], now: Date = Date()) -> [String] {
-        noteChanges(present: present, now: now, answersAct: { _ in true })
-    }
-
-    private mutating func noteChanges(
-        present: [String: Int64], now: Date, answersAct: (String) -> Bool
+    public mutating func noteChanges(
+        present: [String: Int64], in workspace: URL? = nil, fileManager: FileManager = .default,
+        now: Date = Date()
     ) -> [String] {
         let present = Dictionary(present.map { (Self.normalized($0.key), $0.value) }, uniquingKeysWith: max)
         let time = Self.milliseconds(now)
-        reconcileActs(present: present, answersAct: answersAct)
+        reconcileActs(present: present, in: workspace, fileManager: fileManager)
         let firstInventory = self.synced == nil || partialBaseline
         let recorded = self.synced ?? [:]
         let synced = Dictionary(recorded.map { (Self.normalized($0.key), $0.value) }, uniquingKeysWith: max)
@@ -462,12 +456,16 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
         return deleted
     }
 
-    private mutating func reconcileActs(present: [String: Int64], answersAct: (String) -> Bool) {
+    private mutating func reconcileActs(
+        present: [String: Int64], in workspace: URL?, fileManager: FileManager
+    ) {
         // A readable file answers whatever was done to its path — an offload whose
         // unlink never happened, a download that has landed — except a
         // request to offload it, which is about a file that is here.
         for (key, act) in acts where act != .leaving && present[key] != nil {
-            guard let path = Self.validSourcePath(forKey: key), answersAct(path) else { continue }
+            guard let workspace, let path = Self.contextPath(forKey: key),
+                  LampWorkspaceSources.isReadableSource(path, in: workspace, fileManager: fileManager)
+            else { continue }
             acts[key] = nil
         }
         // And a request to offload a file that has since gone goes with it:
@@ -516,7 +514,7 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
         let context = workspace.appendingPathComponent("context", isDirectory: true)
         for (key, left) in offloadedDigest {
             guard let path = Self.contextPath(forKey: key) else { continue }
-            guard LampWorkspaceSources.isHere(path, inContextOf: workspace) else { continue }
+            guard LampWorkspaceSources.isReadableSource(path, in: workspace) else { continue }
             let file = context.appendingPathComponent(path)
             guard let digest = try? LampSyncContentRevision.digest(forFileAt: file) else { continue }
             defer {
@@ -575,7 +573,11 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
         #endif
     }
 
-    public mutating func recordSynced(_ present: [String: Int64], now: Date = Date()) {
+    public mutating func recordSynced(
+        _ present: [String: Int64], in workspace: URL? = nil, fileManager: FileManager = .default,
+        now: Date = Date()
+    ) {
+        reconcileActs(present: present, in: workspace, fileManager: fileManager)
         // What the pass has just installed arrives here now. It went in
         // after the gather's note and goes into `synced` here, so nothing
         // else would ever see it arrive — and without this a source
@@ -585,7 +587,6 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
         let before = synced ?? [:]
         for key in present.keys where before[key] == nil && Self.isContextKey(key) {
             arrivedAt[key] = time
-            if acts[key] != .leaving { acts[key] = nil }
         }
         partialBaseline = false
         synced = present

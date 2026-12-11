@@ -120,7 +120,7 @@ struct LampWorkspaceFileLedgerTests {
 
     @Test(arguments: ["Documents/history.pdf", "Context/", "Context/../history.pdf",
                       "Context//history.pdf", "Context/history.pdf\0other", "Context/a\\b.pdf"])
-    func aMalformedOutstandingKeyMakesTheInventoryUnknown(_ key: String) async throws {
+    func aMalformedOutstandingKeyIsKnownButHasNoMember(_ key: String) async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
         try write("outside", to: fixture.workspace.appendingPathComponent("history.pdf"))
@@ -128,7 +128,11 @@ struct LampWorkspaceFileLedgerTests {
         var ledger = LampWorkspaceFileLedger()
         ledger.noteOffloaded(key)
         try await ledger.save(in: fixture.workspace)
-        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library).isComplete == false)
+        let inventory = await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library)
+        #expect(!inventory.isComplete)
+        #expect(!inventory.hasReadFailure)
+        #expect(inventory.unrepresentableCount == 1)
+        #expect(inventory.hasOutstandingActs && inventory.members.isEmpty)
     }
 
     @Test(arguments: [LampWorkspaceFileLedger.SourceAct.offloaded, .wanted])
@@ -137,16 +141,20 @@ struct LampWorkspaceFileLedgerTests {
         defer { fixture.remove() }
         let key = "Context/a\\b.pdf"
         try write("here", to: fixture.workspace.appendingPathComponent("context/a\\b.pdf"))
+        #expect(!LampWorkspaceSources.isReadableSource("a\\b.pdf", in: fixture.workspace))
         var ledger = LampWorkspaceFileLedger()
         ledger.acts[key] = act
+        ledger.offloadedDigest[key] = "original"
         try await ledger.save(in: fixture.workspace)
         try #require(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library).isComplete == false)
 
+        await ledger.checkReturns(inContextOf: fixture.workspace, sayChanged: false)
         try ledger.noteChanges(in: fixture.workspace)
         try await ledger.save(in: fixture.workspace)
         let reloaded = try #require(LampWorkspaceFileLedger.loadIfReadable(in: fixture.workspace))
         #expect(reloaded.synced?[key] != nil)
         #expect(reloaded.acts[key] == act)
+        #expect(reloaded.offloadedDigest[key] == "original")
         #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library).isComplete == false)
     }
 
@@ -161,6 +169,7 @@ struct LampWorkspaceFileLedgerTests {
 
         let inventory = await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library)
         #expect(!inventory.isComplete)
+        #expect(inventory.unrepresentableCount == 1)
         #expect(inventory.members == ["Workspaces/Writing/talk-123/Context/history.pdf"])
     }
 
@@ -189,6 +198,30 @@ struct LampWorkspaceFileLedgerTests {
         try reloaded.noteChanges(in: fixture.workspace)
         #expect(reloaded.acts["Context/history.pdf"] == nil)
         #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library).isConfirmedEmpty)
+    }
+
+    @Test(.enabled(if: geteuid() != 0, "root is not refused by permission bits"))
+    func downloadAllSkipsUnreadableAndMalformedSourcesAndStillAsksForTheRest() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let file = fixture.workspace.appendingPathComponent("context/blocked.pdf")
+        try write("local", to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path) }
+        var ledger = LampWorkspaceFileLedger()
+        for name in ["blocked.pdf", "a\\b.pdf", "away.pdf"] {
+            ledger.noteOffloaded("Context/" + name)
+        }
+        try await ledger.save(in: fixture.workspace)
+
+        #expect(await LampWorkspaceSources.askForEverySourceOnTheServer(inLibraryAt: fixture.library) == 1)
+        let saved = try #require(LampWorkspaceFileLedger.loadIfReadable(in: fixture.workspace))
+        #expect(saved.acts["Context/blocked.pdf"] == .offloaded)
+        #expect(saved.acts["Context/a\\b.pdf"] == .offloaded)
+        #expect(saved.acts["Context/away.pdf"] == .wanted)
+        let inventory = await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library)
+        #expect(inventory.unreadableMembers == ["Workspaces/Writing/talk-123/Context/blocked.pdf"])
+        #expect(inventory.unrepresentableCount == 1)
     }
 
     @Test func anInteriorMarkSurvivesTheLedgerAndSourceInventory() async throws {
@@ -439,6 +472,8 @@ struct LampWorkspaceFileLedgerTests {
             inLibraryAt: fixture.library, fileManager: MissingChild()
         )
         #expect(!inventory.isComplete)
+        #expect(inventory.hasReadFailure)
+        #expect(inventory.unrepresentableCount == 0)
         #expect(inventory.members == ["Workspaces/Writing/talk-123/Context/history.pdf"])
     }
     #endif
@@ -651,7 +686,9 @@ struct LampWorkspaceFileLedgerTests {
 
         ledger.noteOffloaded(key)
         ledger.noteChanges(present: [key: 1])
-        #expect(ledger.acts[key] == nil, "a file here answers whatever was done to its path")
+        #expect(ledger.acts[key] == .offloaded, "metadata alone cannot answer an act")
+        ledger.recordSynced([key: 1])
+        #expect(ledger.acts[key] == .offloaded)
     }
 
     /// What a pass installs arrives here, though the gather never sees it.
@@ -660,14 +697,17 @@ struct LampWorkspaceFileLedgerTests {
     /// what is now present, so the gather's own stamp never runs for them —
     /// and a source downloaded into a closed, idle writing read as settled,
     /// and the next sweep could take it straight back.
-    @Test func asourceApassInstalledArrivesNow() {
+    @Test func asourceApassInstalledArrivesNow() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try write("download", to: fixture.workspace.appendingPathComponent("context/downloaded.pdf"))
         let key = LampWorkspaceFileLedger.contextKey("downloaded.pdf")
         var ledger = LampWorkspaceFileLedger()
         ledger.synced = [:]
         ledger.noteWanted(key)
         let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-        ledger.recordSynced([key: 1], now: now)
+        ledger.recordSynced([key: 1], in: fixture.workspace, now: now)
 
         #expect(ledger.arrivedAt[key] == LampWorkspaceFileLedger.milliseconds(now))
         #expect(
@@ -701,14 +741,17 @@ struct LampWorkspaceFileLedgerTests {
         #expect(ledger.presentSince[key] == nil, "the shared timestamp is still not touched")
     }
 
-    @Test func theFirstInventoryReconcilesActsWithoutInferringChanges() {
+    @Test func theFirstInventoryReconcilesActsWithoutInferringChanges() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try write("returned", to: fixture.workspace.appendingPathComponent("context/back.pdf"))
         var ledger = LampWorkspaceFileLedger()
         ledger.noteLeaving("Context/gone.pdf")
         ledger.noteLeaving("Context/still.pdf")
         ledger.noteWanted("Context/back.pdf")
         ledger.noteOffloaded("Context/away.pdf")
         let present: [String: Int64] = ["Context/still.pdf": 1, "Context/back.pdf": 2]
-        let deleted = ledger.noteChanges(present: present, now: Date(timeIntervalSince1970: 10))
+        let deleted = ledger.noteChanges(present: present, in: fixture.workspace, now: Date(timeIntervalSince1970: 10))
         #expect(ledger.contextActs() == ["still.pdf": .leaving, "away.pdf": .offloaded])
         #expect(deleted.isEmpty && ledger.deletedAt.isEmpty && ledger.presentSince.isEmpty)
         #expect(ledger.synced == present)

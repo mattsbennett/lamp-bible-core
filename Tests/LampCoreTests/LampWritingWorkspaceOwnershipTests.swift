@@ -71,6 +71,7 @@ struct LampWritingWorkspaceOwnershipTests {
                     `revisionMembersHeldWithoutAFile`, which reads the workspace's history on the owner.
                     """,
                 "isHere": "checks file presence, writing nothing",
+                "isReadableSource": "checks a source path and read access, writing nothing",
                 "reachesWithoutALink": "checks path components for links, writing nothing",
                 "destinationIsObstructed": "checks the types of files along a path, writing nothing",
                 "workspaces": "lists directories after the shared workspace root handles legacy migration under its own lock",

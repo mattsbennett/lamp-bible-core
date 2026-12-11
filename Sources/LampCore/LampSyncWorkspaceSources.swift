@@ -145,9 +145,11 @@ public enum LampWorkspaceSources {
         let ledger = LampWorkspaceFileLedger.load(in: workspace)
         var notHere: [String: LampWorkspaceSourceAct] = [:]
         for (path, act) in ledger.contextActs()
-        where act != .leaving && !LampWritingWorkspaceLayout.hasPartStartingWithMark(path)
-            && !isHere(path, inContextOf: workspace, fileManager: fileManager) {
-            notHere[path] = LampWorkspaceSourceAct(act)
+        where act != .leaving && !LampWritingWorkspaceLayout.hasPartStartingWithMark(path) {
+            switch sourcePresence(path, in: workspace, fileManager: fileManager) {
+            case .invalid, .readable: continue
+            case .absent, .unreadable: notHere[path] = LampWorkspaceSourceAct(act)
+            }
         }
         return notHere
     }
@@ -171,7 +173,7 @@ public enum LampWorkspaceSources {
         in workspace: URL, fileManager: FileManager = .default
     ) -> [String] {
         LampWorkspaceFileLedger.load(in: workspace).contextPaths(withAct: .leaving)
-            .filter { isHere($0, inContextOf: workspace, fileManager: fileManager) }
+            .filter { isReadableSource($0, in: workspace, fileManager: fileManager) }
     }
 
     /// The sources one workspace has let go to the server and does not hold.
@@ -268,9 +270,11 @@ public enum LampWorkspaceSources {
     ///
     /// By the importer's rules: every folder on the way, the context folder
     /// included, a real folder and not a link; and at the path itself
-    /// nothing, or a plain file — a link there is refused by the import as
-    /// surely as a folder is.
+    /// nothing, or a readable plain file. The importer reads an existing
+    /// copy before deciding whether to replace it.
     public static func destinationIsObstructed(_ relativePath: String, inContextOf workspace: URL) -> Bool {
+        guard LampWorkspaceFileLedger.validSourcePath(forKey: LampWorkspaceFileLedger.contextKey(relativePath)) != nil
+        else { return true }
         var at = workspace.appendingPathComponent("context", isDirectory: true)
         var info = stat()
         // Only confirmed absence leaves room for the import.
@@ -281,7 +285,9 @@ public enum LampWorkspaceSources {
             at = at.appendingPathComponent(part)
             guard lstat(at.path, &info) == 0 else { return errno != ENOENT && errno != ENOTDIR }
             let kind = info.st_mode & S_IFMT
-            if index == parts.count - 1 { return kind != S_IFREG }
+            if index == parts.count - 1 {
+                return kind != S_IFREG || !isReadableSource(relativePath, in: workspace)
+            }
             if kind != S_IFDIR { return true }
         }
         return false
@@ -323,16 +329,33 @@ public enum LampWorkspaceSources {
 
     public struct ServerSourceInventory: Sendable, Equatable {
         public let members: [String]
-        public let isComplete: Bool
+        /// Members with a local copy the importer cannot read.
+        public let unreadableMembers: Set<String>
+        /// Outstanding acts with no valid published member name.
+        public let unrepresentableCount: Int
+        public let hasReadFailure: Bool
 
-        public var isConfirmedEmpty: Bool { isComplete && members.isEmpty }
+        public var hasOutstandingActs: Bool { !members.isEmpty || unrepresentableCount > 0 }
+        public var isComplete: Bool { !hasReadFailure && unrepresentableCount == 0 }
+        public var isConfirmedEmpty: Bool { isComplete && !hasOutstandingActs }
     }
 
-    /// A listing can see a regular file's metadata even when Lamp cannot read it.
-    public static func isReadableSource(_ path: String, in workspace: URL, fileManager: FileManager = .default) -> Bool {
-        guard isHere(path, inContextOf: workspace, fileManager: fileManager) else { return false }
+    private enum SourcePresence { case invalid, absent, unreadable, readable }
+
+    /// Only a valid key and a readable regular file reached without links
+    /// can answer an act. A listing alone sees even an unreadable file.
+    private static func sourcePresence(
+        _ path: String, in workspace: URL, fileManager: FileManager
+    ) -> SourcePresence {
+        let key = LampWorkspaceFileLedger.contextKey(path)
+        guard LampWorkspaceFileLedger.validSourcePath(forKey: key) != nil else { return .invalid }
+        guard isHere(path, inContextOf: workspace, fileManager: fileManager) else { return .absent }
         let file = workspace.appendingPathComponent("context").appendingPathComponent(path)
-        return fileManager.isReadableFile(atPath: file.path)
+        return fileManager.isReadableFile(atPath: file.path) ? .readable : .unreadable
+    }
+
+    public static func isReadableSource(_ path: String, in workspace: URL, fileManager: FileManager = .default) -> Bool {
+        sourcePresence(path, in: workspace, fileManager: fileManager) == .readable
     }
 
     /// Every source this device has only on the server — let go, or asked back
@@ -341,7 +364,7 @@ public enum LampWorkspaceSources {
     /// While there are any, sync may not be pointed at another server.
     /// These sources exist only on the server they were offloaded to, so
     /// a different one could neither give them back nor be told to remove them.
-    /// Known members establish a lock even when the inventory is incomplete.
+    /// Known acts establish a lock even when they cannot be named as members.
     /// Only a complete inventory can establish that none remain.
     @LampWritingWorkspaceFiles
     public static func sourcesOnlyOnTheServer(
@@ -350,7 +373,7 @@ public enum LampWorkspaceSources {
     ) -> ServerSourceInventory {
         let root = LampWritingWorkspace.root(libraryRootURL: libraryRoot, fileManager: fileManager)
         guard let all = try? workspaceChildren(under: root, fileManager: fileManager, options: []) else {
-            return ServerSourceInventory(members: [], isComplete: false)
+            return ServerSourceInventory(members: [], unreadableMembers: [], unrepresentableCount: 0, hasReadFailure: true)
         }
         return sourcesOnlyOnTheServer(in: all, fileManager: fileManager, load: LampWorkspaceFileLedger.loadIfReadable)
     }
@@ -360,36 +383,43 @@ public enum LampWorkspaceSources {
         in workspaces: [URL], fileManager: FileManager, load: (URL) -> LampWorkspaceFileLedger?
     ) -> ServerSourceInventory {
         var members: [String] = []
-        var isComplete = true
+        var unreadableMembers: Set<String> = []
+        var unrepresentableCount = 0
+        var hasReadFailure = false
         for workspace in workspaces {
             guard let values = try? workspace.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else {
-                isComplete = false
+                hasReadFailure = true
                 continue
             }
             guard values.isDirectory == true, values.isSymbolicLink != true else { continue }
             // Use the ledger we checked. A second read could fail and look empty.
             guard let ledger = load(workspace) else {
-                isComplete = false
+                hasReadFailure = true
                 continue
             }
             // The pane can omit names it cannot display. The lock must
             // account for every outstanding act, even a malformed key.
             for (key, act) in ledger.acts where act == .offloaded || act == .wanted {
-                guard let path = LampWorkspaceFileLedger.validSourcePath(forKey: key) else {
-                    isComplete = false
+                guard let path = LampWorkspaceFileLedger.contextPath(forKey: key) else {
+                    unrepresentableCount += 1
                     continue
                 }
-                if isReadableSource(path, in: workspace, fileManager: fileManager) { continue }
-                guard let member = try? LampWritingWorkspaceLayout.contextPath(
+                let presence = sourcePresence(path, in: workspace, fileManager: fileManager)
+                if presence == .readable { continue }
+                guard presence != .invalid, let member = try? LampWritingWorkspaceLayout.contextPath(
                     folder: workspace.lastPathComponent, relativePath: path
                 ) else {
-                    isComplete = false
+                    unrepresentableCount += 1
                     continue
                 }
                 members.append(member)
+                if presence == .unreadable { unreadableMembers.insert(member) }
             }
         }
-        return ServerSourceInventory(members: members.sorted(), isComplete: isComplete)
+        return ServerSourceInventory(
+            members: members.sorted(), unreadableMembers: unreadableMembers,
+            unrepresentableCount: unrepresentableCount, hasReadFailure: hasReadFailure
+        )
     }
 
     /// Asks for every source this device has let go to the server. The way out
@@ -409,7 +439,12 @@ public enum LampWorkspaceSources {
                 // Not one something stands in the way of: it cannot land, and
                 // its failure would stop the whole workspace's import, keeping
                 // every other source behind it away too. Its row says so.
-                if destinationIsObstructed(path, inContextOf: workspace) { continue }
+                guard sourcePresence(path, in: workspace, fileManager: fileManager) == .absent,
+                      (try? LampWritingWorkspaceLayout.contextPath(
+                          folder: workspace.lastPathComponent, relativePath: path
+                      )) != nil,
+                      !destinationIsObstructed(path, inContextOf: workspace)
+                else { continue }
                 ledger.noteWanted(LampWorkspaceFileLedger.contextKey(path))
                 asked += 1
             }
