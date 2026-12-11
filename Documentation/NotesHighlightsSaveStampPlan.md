@@ -1,8 +1,8 @@
 # Notes and highlight sets: the save stamp
 
 Status: items 1 (record 0165), 2, 3 (record 0166, without the contents
-rule, which moved to item 5) and 4 done; item 6 next. Item 5 waits for the
-phone's data layer to move onto core. Follows
+rule, which moved to item 5), 4 and 6 done. Item 5 waits for the phone's
+data layer to move onto core; follow-ups A and B for extraction step 5. Follows
 `WritingSaveStampPlan.md`, whose rule (records 0162 to 0164) this brings to
 verse notes and highlight sets.
 
@@ -220,7 +220,9 @@ phone that moves its own second back doesn't lower the Mac's.
 ### 6. Core, after 4: drop `resolutionTimestamp`
 
 Nothing calls it then: it goes with `resolvedRecordRevision`, its theorems,
-conformance table and coverage entries, and the README's counts.
+conformance table and coverage entries, and the README's counts. Landed: the two theorems that a choice wins where it was made and on the
+other device keep their names, restated over `saveStamp`; the Linux floor
+drops by the two tests that went.
 
 ## Left as they are
 

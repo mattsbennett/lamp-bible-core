@@ -822,20 +822,6 @@ theorem oneResolvedConflictCannotReleaseOther (expected observed : Option Nat) :
     editableModuleExportAllowed [2] expected observed = false := by
   simp [editableModuleExportAllowed]
 
-def resolvedRecordRevision (device incoming now : Nat) : Nat :=
-  max now (max device incoming) + 1
-
-theorem resolvedRecordRevisionExceedsBoth (device incoming now : Nat) :
-    device < resolvedRecordRevision device incoming now ∧
-    incoming < resolvedRecordRevision device incoming now := by
-  constructor
-  · apply Nat.lt_succ_of_le
-    exact Nat.le_trans (Nat.le_max_left device incoming)
-      (Nat.le_max_right now (max device incoming))
-  · apply Nat.lt_succ_of_le
-    exact Nat.le_trans (Nat.le_max_right device incoming)
-      (Nat.le_max_right now (max device incoming))
-
 -- A resolved choice and any locally retained newer row need publication.
 -- The local marker survives failed writes and disappears only after success.
 def pendingPublicationAfterMerge (previous localKept : Bool) : Bool :=
@@ -1488,10 +1474,10 @@ Since 15 October a sync run no longer stops on an equal-time disagreement over
 a note or a writing. `LampLibrary`'s personal import keeps this device's copy,
 stashes the other device's whole for the person to choose from, and carries on
 with the rest; an import someone asked for still stops, because someone is
-there to tell. Choosing later stamps the kept copy past both, so neither
-device raises the same disagreement again: in core as a save, by `saveStamp`
-over the later of the two seconds (`aSaveIsDatedAfterTheStoredCopy`), and on
-the phone, for a note, still by `resolvedRecordRevision`. -/
+there to tell. Choosing later saves the kept copy past both, by `saveStamp`
+over the later of the two seconds, so neither device raises the same
+disagreement again (`resolvedChoiceWinsWhereItWasMade`,
+`resolvedChoiceWinsOnTheOtherDevice`, after the save stamp below). -/
 
 inductive ImportOutcome where
   | keepLocal | takeIncoming | setAside | stop
@@ -1522,18 +1508,6 @@ theorem setAsideNeverTakesTheIncomingCopy (current incoming : Int) (same : Bool)
     decide current incoming same = .conflict := by
   unfold portableImportOutcome
   split <;> simp_all
-
-theorem resolvedChoiceWinsWhereItWasMade (device incoming now : Nat) (same : Bool) :
-    decide (resolvedRecordRevision device incoming now) incoming same = .local := by
-  have h := (resolvedRecordRevisionExceedsBoth device incoming now).2
-  apply newerLocalWins
-  exact_mod_cast h
-
-theorem resolvedChoiceWinsOnTheOtherDevice (device incoming now : Nat) (same : Bool) :
-    decide incoming (resolvedRecordRevision device incoming now) same = .incoming := by
-  have h := (resolvedRecordRevisionExceedsBoth device incoming now).2
-  apply newerIncomingWins
-  exact_mod_cast h
 
 /-! ## Preferences: disputes set aside, first meetings
 
@@ -1865,6 +1839,23 @@ theorem aSaveIsDatedAfterTheStoredCopy (now s : Nat) (d : Option Nat) :
 theorem aSaveIsDatedAfterTheDeletion (now : Nat) (stored : Option Nat) (d : Nat) :
     d < saveStamp now stored (some d) := by
   cases stored <;> simp [saveStamp, later] <;> omega
+
+-- A choice between two copies, saved past the later of their seconds, wins
+-- where it was made and on the other device, so neither raises the same
+-- disagreement again.
+theorem resolvedChoiceWinsWhereItWasMade (now device incoming : Nat) (d : Option Nat) (same : Bool) :
+    decide ((saveStamp now (some (max device incoming)) d / 1000 : Nat) : Int) incoming same = .local := by
+  have h := aSaveIsDatedAfterTheStoredCopy now (max device incoming) d
+  have hm : incoming ≤ max device incoming := Nat.le_max_right _ _
+  apply newerLocalWins
+  omega
+
+theorem resolvedChoiceWinsOnTheOtherDevice (now device incoming : Nat) (d : Option Nat) (same : Bool) :
+    decide incoming ((saveStamp now (some (max device incoming)) d / 1000 : Nat) : Int) same = .incoming := by
+  have h := aSaveIsDatedAfterTheStoredCopy now (max device incoming) d
+  have hm : incoming ≤ max device incoming := Nat.le_max_right _ _
+  apply newerIncomingWins
+  omega
 
 -- A copy recorded at or after the start of its second, with any deletion
 -- before that record, is kept.
@@ -6145,12 +6136,6 @@ def highlightName : MacHighlightExport → String
   | .ready => "ready" | .empty => "empty" | .failed => "failed"
 
 #eval show IO Unit from do
-  for device in [0, 1, 3] do
-    for incoming in [0, 1, 3] do
-      for now in [0, 2, 5] do
-        IO.println <| conformanceLine "resolvedRecordRevision"
-          [toString device, toString incoming, toString now,
-           toString (resolvedRecordRevision device incoming now)]
   let kinds : List ModuleFolderEntry := [⟨false, true⟩, ⟨false, false⟩, ⟨true, true⟩, ⟨true, false⟩]
   let mut listings : List (Option (Option (List ModuleFolderEntry))) := [none, some none, some (some [])]
   for a in kinds do

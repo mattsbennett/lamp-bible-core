@@ -1,7 +1,7 @@
 # The tests core runs on Linux, by name, as check.sh --record last wrote
 # them. check.sh fails where one is no longer listed, or where fewer
 # than the floor ran.
-# floor 3353
+# floor 3351
 LampCoreTests.AgentRemoteModelConformanceTests/admit()
 LampCoreTests.AgentRemoteModelConformanceTests/approvalAnswer()
 LampCoreTests.AgentRemoteModelConformanceTests/channelOpens()
@@ -2255,7 +2255,6 @@ LampCoreTests.SyncModelConformanceTests/probeWorkIsSpelledOnce()
 LampCoreTests.SyncModelConformanceTests/queuedDeletionStamp()
 LampCoreTests.SyncModelConformanceTests/recordDecision()
 LampCoreTests.SyncModelConformanceTests/recordsAdeletion()
-LampCoreTests.SyncModelConformanceTests/resolvedRecordRevision()
 LampCoreTests.SyncModelConformanceTests/reviewFate()
 LampCoreTests.SyncModelConformanceTests/reviewFollow()
 LampCoreTests.SyncModelConformanceTests/reviewMerge()
@@ -2976,7 +2975,6 @@ LampModuleKitTests.LampSyncLocalFileTests/localsCarryWhatThisClientLastUploaded(
 LampModuleKitTests.LampSyncMergeTests/fileOrderIsStableAcrossThreeVersions()
 LampModuleKitTests.LampSyncMergeTests/recordDecisionMatchesVerifiedCases()
 LampModuleKitTests.LampSyncMergeTests/recordSetMergesEveryKeyAndReportsConflicts()
-LampModuleKitTests.LampSyncMergeTests/resolvedRecordRevisionIsNewerThanBothCopies()
 LampModuleKitTests.LampSyncModuleFilesTests/aQuotedListingMatchesTheBareTokenAnUploadRecorded()
 LampModuleKitTests.LampSyncModuleFilesTests/aggregateJSONKeepsModulesWithoutCanonicalSuccessors()
 LampModuleKitTests.LampSyncModuleFilesTests/canonicalFormatWinsAndInstalledPathBreaksTies()

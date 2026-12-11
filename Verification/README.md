@@ -329,10 +329,10 @@ disagreement that remains is set aside on a sync run: this device's copy stays,
 the other is stashed for the person to choose, and the import carries on
 (`portableImportOutcome`, `syncImportNeverStops`). An import someone asked for
 still stops with an error (`requestedImportStopsOnDisagreement`). Choosing a
-version later stamps it past both copies, so the device that chose prefers it,
-and so does the other (`resolvedChoiceWinsWhereItWasMade`,
-`resolvedChoiceWinsOnTheOtherDevice`). Neither raises the same disagreement
-again.
+version later saves it past both copies, by the save stamp over the later of
+their seconds, so the device that chose prefers it, and so does the other
+(`resolvedChoiceWinsWhereItWasMade`, `resolvedChoiceWinsOnTheOtherDevice`).
+Neither raises the same disagreement again.
 
 The phone keeps unresolved note and writing conflicts in its module database
 across restarts. A module with an unsettled conflict is held back by the pass,
@@ -605,7 +605,7 @@ those copies out, and names them.
 
 **Still outside the model.**
 
-- 53 tables ask 69 of the model's 197 definitions directly, and reach 114
+- 52 tables ask 68 of the model's 196 definitions directly, and reach 113
   counting the rules those call. Of the rest:
   - Counterexamples (`uploadBeforeRead`, `earlyBackendWipe` and the like,
     listed under `modelOnly`) show what a rule prevents, and have no Swift

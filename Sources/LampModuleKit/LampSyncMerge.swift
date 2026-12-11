@@ -66,18 +66,6 @@ public enum LampSyncMerge {
         return sameContent ? .local : .conflict
     }
 
-    /// A user-selected value must be newer than both conflicting copies so
-    /// another device does not surface the same equal-time conflict again.
-    /// Malformed revisions at Int.max cannot be advanced safely.
-    public static func resolutionTimestamp(
-        localModified: Int?,
-        incomingModified: Int?,
-        now: Int
-    ) -> Int? {
-        let latest = max(now, max(localModified ?? 0, incomingModified ?? 0))
-        return latest == Int.max ? nil : latest + 1
-    }
-
     /// Merge every key once, retaining a local value while a conflict awaits
     /// resolution. Duplicate input keys keep the first record, matching the
     /// legacy note merge and avoiding a crash on malformed remote data.
