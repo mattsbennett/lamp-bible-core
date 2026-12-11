@@ -153,6 +153,9 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
             lock.withLock { _placement = placement }
         }
 
+        /// The one set or made so far, if any.
+        var existing: LampCommentaryMediaPlacement? { lock.withLock { _placement } }
+
         /// The gather's, or one made here once from the folders on disk, for
         /// a pass library used without a gather.
         func current(orMake make: () -> LampCommentaryMediaPlacement) -> LampCommentaryMediaPlacement {
@@ -402,7 +405,7 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
             // before any picture is placed: the pass installs modules first,
             // and may install one the gather never saw, from the listing.
             if installed.kind == .commentary {
-                commentaryMediaPlacement.add(commentary: installed.id)
+                await commentaryMediaPlacement().add(commentary: installed.id)
             }
             return nil
         case .deck:
@@ -581,6 +584,7 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
     /// folder core gives a commentary in a library (`libraryFolders`), which
     /// only commentaries write to.
     private func installCommentaryMedia(from url: URL, remotePath: String) async throws {
+        let commentaryMediaPlacement = await commentaryMediaPlacement()
         guard let destination = commentaryMediaPlacement.destination(forRemotePath: remotePath),
               let moduleID = remotePath.split(separator: "/").dropFirst().first.map(String.init),
               commentaryMediaPlacement.isStillNamedAsItself(moduleID)
@@ -630,12 +634,16 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
     /// beside its place. Hidden, and nothing `LampSyncLocalWork` reads.
     public static let stagingFolderName = ".lamp-sync-staging"
 
-    /// The gather's placement, or one made from the folders on disk where
-    /// no gather set one.
-    private var commentaryMediaPlacement: LampCommentaryMediaPlacement {
-        placement.current {
+    /// The gather's placement, or, where no gather set one, one made once
+    /// from the commentaries installed here and the folders on disk: an
+    /// installed commentary with no pictures yet still owns its folder's
+    /// spelling.
+    private func commentaryMediaPlacement() async -> LampCommentaryMediaPlacement {
+        if let set = placement.existing { return set }
+        let here = ((try? await library.installedModules()) ?? []).filter { $0.kind == .commentary }.map(\.id)
+        return placement.current {
             LampCommentaryMediaPlacement(
-                libraryRoot: library.rootURL, commentariesHere: [], remotePaths: [], fileManager: fileManager
+                libraryRoot: library.rootURL, commentariesHere: here, remotePaths: [], fileManager: fileManager
             )
         }
     }
@@ -1010,7 +1018,7 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
             path: path, agreedDigest: agreedDigest, localDevice: participant.deviceName,
             beforeKeeping: sayingCopy(of: path, to: participant)
         )
-        await noteSynced(path, participant)
+        await noteSynced(path, participant, at: landedDate(of: path, participant))
     }
 
     /// The store's `beforeKeeping`, telling the participant of a kept copy's
@@ -1050,8 +1058,12 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
         // and the deletion would then be dated after a write it never saw.
         if let document = LampWritingWorkspaceLayout.document(ofPath: path) {
             let workspace = documentStore.rootURL.appendingPathComponent(document.folder, isDirectory: true)
-            if !fileManager.fileExists(atPath: workspace.appendingPathComponent(document.name).path),
-               await participant.lastSyncHeld(document: document.name, inFolder: document.folder) {
+            let file = workspace.appendingPathComponent(document.name).path
+            // Asked again after the participant answers, which may wait: a
+            // document put back meanwhile is taken in as any other.
+            if !fileManager.fileExists(atPath: file),
+               await participant.lastSyncHeld(document: document.name, inFolder: document.folder),
+               !fileManager.fileExists(atPath: file) {
                 throw PassError.deletedHereDuringThePass(path)
             }
         }
@@ -1082,6 +1094,9 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
             downloaded: body, path: path, agreedDigest: agreedDigest, localDevice: participant.deviceName,
             beforeKeeping: sayingCopy(of: path, to: participant)
         )
+        // Read now, before anything below waits: by the time it is done the
+        // writer may have trashed the document, which is theirs to publish.
+        let landed = landedDate(of: path, participant)
         // This device's body went to a copy and the other device's now
         // stands at the name. The record stays here, but it was made of
         // the words that left: carried onto the body that arrived, a
@@ -1119,19 +1134,26 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
         // now stands there. The copy carries none, which loses the marks
         // on a body the writer is about to merge by hand — a smaller
         // wrong than marks that say the wrong person wrote the words.
-        await noteSynced(path, participant)
+        await noteSynced(path, participant, at: landed)
     }
 
     /// Tells the participant a document is as the last sync had it: what a
     /// pass put here or took away is not a change this device made.
-    private func noteSynced(_ path: String, _ participant: any LampSyncPassParticipant) async {
+    private func noteSynced(_ path: String, _ participant: any LampSyncPassParticipant, at modified: Date?) async {
         guard let document = LampWritingWorkspaceLayout.document(ofPath: path) else { return }
-        let modified = LampFileModification.date(
-            of: participant.documentsRoot
-                .appendingPathComponent(document.folder, isDirectory: true)
-                .appendingPathComponent(document.name)
-        )
         await participant.didSync(document: document.name, inFolder: document.folder, modified: modified)
+    }
+
+    /// The date of what a pass left at a document's path, or nil for
+    /// nothing there, read straight after the store returns.
+    private func landedDate(of path: String, _ participant: any LampSyncPassParticipant) -> Date? {
+        LampWritingWorkspaceLayout.document(ofPath: path).flatMap { document in
+            LampFileModification.date(
+                of: participant.documentsRoot
+                    .appendingPathComponent(document.folder, isDirectory: true)
+                    .appendingPathComponent(document.name)
+            )
+        }
     }
 
     private func documentStore(_ participant: any LampSyncPassParticipant) -> LampWritingDocumentStore {

@@ -392,6 +392,9 @@ struct LampSyncLibrarySideTests {
     func aPictureThatKeepsFailingToGoInIsNoLocalWork(stagedBeside: Bool) async throws {
         let (library, root, workspace) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }
+        // A library that has been opened, as a real one has: its first
+        // read makes its folders, which is not a picture's doing.
+        _ = try await library.installedModules()
         let folder = root.appendingPathComponent("Media/Commentaries/R", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let old = Date(timeIntervalSince1970: 1_600_000_000)
@@ -754,6 +757,7 @@ extension LampSyncLibrarySideTests {
             path, from: try arriving("theirs"), agreedDigest: LampSyncContentRevision.digest(for: Data("first".utf8))
         )
         #expect(participant.events.first == "said theirs at \(path), holding mine")
+        #expect(participant.syncedDates.last == LampFileModification.date(of: outline))
         #expect(participant.events.contains {
             $0.hasPrefix("said mine at ") && !$0.contains(" at \(path),") && $0.hasSuffix("holding nothing")
         })
@@ -781,6 +785,34 @@ extension LampSyncLibrarySideTests {
         }
         #expect(participant.events.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: outline.path))
+
+        // Put back by the writer while the participant was asked: there
+        // after all, so taken in as any other.
+        participant.whileAsked = { try? Data("put back".utf8).write(to: outline) }
+        _ = try await pass.install(path, from: try arriving("again"), agreedDigest: nil)
+        participant.whileAsked = nil
+        #expect(FileManager.default.fileExists(atPath: outline.path))
+        #expect(participant.events.last == "synced \(named.folder)/outline.md")
+    }
+
+    /// Without a gather, the pictures' placement still counts the
+    /// commentaries installed here: `R`, with no pictures yet, owns the
+    /// folder `r` would share on a volume that folds case, so `r`'s picture
+    /// has nowhere to go.
+    @Test func withoutAGatherAnInstalledCommentaryStillOwnsItsFolder() async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try await library.install(from: try CommentaryFixture.lamp(id: "R", pictures: ["one.png"], in: workspace))
+        let pass = passLibrary(library, workspace: workspace)
+        try await pass.install(
+            "Commentaries/r.lamp", from: try CommentaryFixture.lamp(id: "r", pictures: ["one.png"], in: workspace)
+        )
+        let picture = workspace.appendingPathComponent("downloaded-picture")
+        try Data("r's".utf8).write(to: picture)
+
+        await #expect(throws: LampSyncLibrarySide.PassError.unsupported("CommentaryMedia/r/one.png")) {
+            try await pass.install("CommentaryMedia/r/one.png", from: picture)
+        }
     }
 
     /// A workspace's files are staged as they arrive, at their published
@@ -898,6 +930,7 @@ final class RecordingParticipant: LampSyncPassParticipant, @unchecked Sendable {
     private var _held = false
     private var _staged: URL?
     private var _synced: [Date?] = []
+    private var _whileAsked: (@Sendable () -> Void)?
 
     init(documentsRoot: URL) { self.documentsRoot = documentsRoot }
 
@@ -928,7 +961,17 @@ final class RecordingParticipant: LampSyncPassParticipant, @unchecked Sendable {
         lock.withLock { _events.append("removed skill \(name)/\(relativePath)") }
     }
 
-    func lastSyncHeld(document name: String, inFolder folder: String) async -> Bool { heldAtLastSync }
+    /// Run while `lastSyncHeld` is being answered, as if the writer acted
+    /// while the participant was busy.
+    var whileAsked: (@Sendable () -> Void)? {
+        get { lock.withLock { _whileAsked } }
+        set { lock.withLock { _whileAsked = newValue } }
+    }
+
+    func lastSyncHeld(document name: String, inFolder folder: String) async -> Bool {
+        whileAsked?()
+        return heldAtLastSync
+    }
 
     func willTakeIn(_ body: Data, at path: String) {
         let standing = LampWritingWorkspaceLayout.document(ofPath: path).flatMap { named in
