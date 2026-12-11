@@ -274,6 +274,17 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
         LampPath.removingPrefix("Context/", from: key)
     }
 
+    /// A literal file on disk cannot settle an act whose key is malformed.
+    static func validSourcePath(forKey key: String) -> String? {
+        guard let path = contextPath(forKey: key),
+              !path.unicodeScalars.contains(where: { $0 == "\\" || $0 == "\0" }),
+              LampPath.components(path, omittingEmptySubsequences: false).allSatisfy({
+                  !$0.isEmpty && $0.unicodeScalars.first != "."
+              })
+        else { return nil }
+        return path
+    }
+
     public static func documentName(forKey key: String) -> String? {
         LampPath.removingPrefix("Documents/", from: key)
     }
@@ -395,7 +406,7 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
     public mutating func noteChanges(in workspace: URL, fileManager: FileManager = .default) throws -> [String] {
         let files = try LampWorkspaceSources.workspaceFiles(in: workspace, fileManager: fileManager)
         return noteChanges(present: files.mapValues(\.modified), now: Date()) { path in
-            LampWorkspaceSources.answersAct(path, in: workspace, fileManager: fileManager)
+            LampWorkspaceSources.isReadableSource(path, in: workspace, fileManager: fileManager)
         }
     }
 
@@ -456,7 +467,7 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
         // unlink never happened, a download that has landed — except a
         // request to offload it, which is about a file that is here.
         for (key, act) in acts where act != .leaving && present[key] != nil {
-            guard let path = Self.contextPath(forKey: key), answersAct(path) else { continue }
+            guard let path = Self.validSourcePath(forKey: key), answersAct(path) else { continue }
             acts[key] = nil
         }
         // And a request to offload a file that has since gone goes with it:

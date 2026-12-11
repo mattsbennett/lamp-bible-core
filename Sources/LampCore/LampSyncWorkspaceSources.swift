@@ -329,7 +329,7 @@ public enum LampWorkspaceSources {
     }
 
     /// A listing can see a regular file's metadata even when Lamp cannot read it.
-    static func answersAct(_ path: String, in workspace: URL, fileManager: FileManager) -> Bool {
+    public static func isReadableSource(_ path: String, in workspace: URL, fileManager: FileManager = .default) -> Bool {
         guard isHere(path, inContextOf: workspace, fileManager: fileManager) else { return false }
         let file = workspace.appendingPathComponent("context").appendingPathComponent(path)
         return fileManager.isReadableFile(atPath: file.path)
@@ -375,16 +375,11 @@ public enum LampWorkspaceSources {
             // The pane can omit names it cannot display. The lock must
             // account for every outstanding act, even a malformed key.
             for (key, act) in ledger.acts where act == .offloaded || act == .wanted {
-                guard let path = LampWorkspaceFileLedger.contextPath(forKey: key),
-                      !path.unicodeScalars.contains(where: { $0 == "\\" || $0 == "\0" }),
-                      LampPath.components(path, omittingEmptySubsequences: false).allSatisfy({
-                          !$0.isEmpty && $0.unicodeScalars.first != "."
-                      })
-                else {
+                guard let path = LampWorkspaceFileLedger.validSourcePath(forKey: key) else {
                     isComplete = false
                     continue
                 }
-                if answersAct(path, in: workspace, fileManager: fileManager) { continue }
+                if isReadableSource(path, in: workspace, fileManager: fileManager) { continue }
                 guard let member = try? LampWritingWorkspaceLayout.contextPath(
                     folder: workspace.lastPathComponent, relativePath: path
                 ) else {

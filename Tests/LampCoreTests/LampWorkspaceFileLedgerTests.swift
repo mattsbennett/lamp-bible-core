@@ -131,6 +131,25 @@ struct LampWorkspaceFileLedgerTests {
         #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library).isComplete == false)
     }
 
+    @Test(arguments: [LampWorkspaceFileLedger.SourceAct.offloaded, .wanted])
+    func aGatherKeepsAMalformedActEvenWhenItsLiteralFileExists(_ act: LampWorkspaceFileLedger.SourceAct) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let key = "Context/a\\b.pdf"
+        try write("here", to: fixture.workspace.appendingPathComponent("context/a\\b.pdf"))
+        var ledger = LampWorkspaceFileLedger()
+        ledger.acts[key] = act
+        try await ledger.save(in: fixture.workspace)
+        try #require(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library).isComplete == false)
+
+        try ledger.noteChanges(in: fixture.workspace)
+        try await ledger.save(in: fixture.workspace)
+        let reloaded = try #require(LampWorkspaceFileLedger.loadIfReadable(in: fixture.workspace))
+        #expect(reloaded.synced?[key] != nil)
+        #expect(reloaded.acts[key] == act)
+        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library).isComplete == false)
+    }
+
     @Test(arguments: ["history.pdf", "Context/notes/\u{301}maps/book.pdf"])
     func anIncompleteInventoryKeepsKnownOffloads(_ otherKey: String) async throws {
         let fixture = try Fixture()
