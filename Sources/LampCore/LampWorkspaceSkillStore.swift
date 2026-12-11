@@ -237,22 +237,40 @@ public enum LampWorkspaceSkillStore {
     private static func replaceCopy(
         named name: String, in folder: Int32, with source: URL, near workspace: URL, fileManager: FileManager
     ) throws {
+        var keep = false
         #if canImport(Darwin)
         let staging = try fileManager.url(
             for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: workspace, create: true
         )
-        #else
-        // Stage beside the workspace so the copy can still be moved by rename.
-        let staging = workspace.deletingLastPathComponent()
-            .appendingPathComponent(".lamp-skill-\(UUID().uuidString)", isDirectory: true)
-        try fileManager.createDirectory(at: staging, withIntermediateDirectories: false)
-        #endif
-        var keep = false
         defer { if !keep { try? fileManager.removeItem(at: staging) } }
         try safeCopyDirectory(from: source, to: staging.appendingPathComponent("new", isDirectory: true), fileManager: fileManager)
         let stage = open(staging.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard stage >= 0 else { throw unsafeSkillStorageError() }
         defer { close(stage) }
+        #else
+        // A mounted provider folder needs its stage on that same mount.
+        let stageName = ".lamp-skill-\(UUID().uuidString)"
+        guard mkdirat(folder, stageName, 0o700) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        let stage = openat(folder, stageName, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard stage >= 0 else {
+            _ = unlinkat(folder, stageName, AT_REMOVEDIR)
+            throw unsafeSkillStorageError()
+        }
+        // Keep Foundation's copy and cleanup rooted at the opened stage.
+        let staging = URL(fileURLWithPath: "/proc/self/fd/\(stage)", isDirectory: true)
+        let newCopy = staging.appendingPathComponent("new", isDirectory: true)
+        defer {
+            if !keep {
+                try? fileManager.removeItem(at: newCopy)
+                try? fileManager.removeItem(at: staging.appendingPathComponent("old", isDirectory: true))
+                _ = unlinkat(folder, stageName, AT_REMOVEDIR)
+            }
+            close(stage)
+        }
+        try safeCopyDirectory(from: source, to: newCopy, fileManager: fileManager)
+        #endif
         if let failure = moveIntoPlace(named: name, in: folder, from: stage) {
             // The old copy couldn't be moved back either: the staging folder,
             // which holds it, is kept rather than removed with it.
@@ -1771,25 +1789,25 @@ public enum LampWorkspaceSkillStore {
             == directoryContents(rhs, fileManager: fileManager)
     }
 
-    private static func directoryContents(
+    static func directoryContents(
         _ directory: URL,
         fileManager: FileManager
-    ) throws -> [String: Data] {
+    ) throws -> [Data: Data] {
         guard isSafeDirectory(directory, fileManager: fileManager),
               let enumerator = fileManager.enumerator(
                 at: directory,
                 includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
                 options: []
               ) else { throw unsafeSkillStorageError() }
-        let prefix = directory.standardizedFileURL.path + "/"
-        var contents: [String: Data] = [:]
+        let prefix = (directory.standardizedFileURL.path + "/").utf8
+        var contents: [Data: Data] = [:]
         for case let item as URL in enumerator {
             let values = try item.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
             if values.isSymbolicLink == true { throw unsafeSkillStorageError() }
             guard values.isRegularFile == true else { continue }
-            let path = item.standardizedFileURL.path
-            guard path.hasPrefix(prefix) else { throw unsafeSkillStorageError() }
-            contents[String(path.dropFirst(prefix.count))] = try Data(contentsOf: item)
+            let path = item.standardizedFileURL.path.utf8
+            guard path.starts(with: prefix) else { throw unsafeSkillStorageError() }
+            contents[Data(path.dropFirst(prefix.count))] = try Data(contentsOf: item)
         }
         return contents
     }

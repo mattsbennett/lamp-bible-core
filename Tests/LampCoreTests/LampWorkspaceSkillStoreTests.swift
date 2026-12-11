@@ -13,6 +13,25 @@ import Android
 #endif
 
 struct LampWorkspaceSkillStoreTests {
+    #if os(Linux)
+    @Test func directoryComparisonKeepsBothUnicodeSpellings() throws {
+        let fileManager = FileManager.default
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let references = fixture.root.appendingPathComponent("references", isDirectory: true)
+        try fileManager.createDirectory(at: references, withIntermediateDirectories: true)
+
+        let paths = ["caf\u{E9}.md", "cafe\u{301}.md"]
+        let bytes = Data("Same reference.".utf8)
+        for path in paths {
+            try bytes.write(to: references.appendingPathComponent(path))
+        }
+
+        let contents = try LampWorkspaceSkillStore.directoryContents(fixture.root, fileManager: fileManager)
+        #expect(contents.count == 2)
+    }
+    #endif
+
     /// Removing a skill queues each file it publishes, by its published
     /// path, before anything goes; then it leaves the catalog, every
     /// writing's selection and every writing's folders.
