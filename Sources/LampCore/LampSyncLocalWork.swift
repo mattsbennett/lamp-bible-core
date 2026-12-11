@@ -126,6 +126,9 @@ public enum LampSyncLocalWork {
     /// Hidden files are included. A workspace keeps some of what it syncs
     /// inside `.lamp`, and a tree that skipped them would call a library
     /// unchanged when it was not.
+    ///
+    /// A tree reached through a link, at `tree` or on the way to it from
+    /// `root`, has no marks: what it points at is not this library's.
     public static func fileMarks(
         under tree: URL,
         from root: URL,
@@ -133,7 +136,8 @@ public enum LampSyncLocalWork {
     ) -> [String: Int64] {
         let root = root.standardizedFileURL
         var marks: [String: Int64] = [:]
-        guard let walker = fileManager.enumerator(
+        guard isReachedWithoutALink(tree, from: root, fileManager: fileManager),
+              let walker = fileManager.enumerator(
             at: tree,
             includingPropertiesForKeys: [
                 .contentModificationDateKey, .isRegularFileKey, .isSymbolicLinkKey,
@@ -154,7 +158,7 @@ public enum LampSyncLocalWork {
             guard values.isRegularFile == true,
                   let date = values.contentModificationDate,
                   let key = key(for: url, from: root) else { continue }
-            marks[key] = milliseconds(date)
+            add(milliseconds(date), at: key, to: &marks)
         }
         return marks
     }
@@ -186,7 +190,7 @@ public enum LampSyncLocalWork {
             ]), values.isRegularFile == true, values.isSymbolicLink != true,
                   let date = values.contentModificationDate,
                   let key = key(for: url, from: root) else { continue }
-            marks[key] = milliseconds(date)
+            add(milliseconds(date), at: key, to: &marks)
         }
         return marks
     }
@@ -209,9 +213,34 @@ public enum LampSyncLocalWork {
                   values.isDirectory == true, values.isSymbolicLink != true,
                   let date = values.contentModificationDate,
                   let key = key(for: url, from: root) else { continue }
-            marks[key] = milliseconds(date)
+            add(milliseconds(date), at: key, to: &marks)
         }
         return marks
+    }
+
+    /// One file's mark, added to whatever another file already gave its
+    /// key. A Swift string compares by canonical equivalence, so `café`
+    /// composed and decomposed are one key, though a volume that tells the
+    /// two apart, as Linux's usually do, holds both. Added, a change to
+    /// either still moves the key's value; kept apart by overwriting, an
+    /// edit to the one overwritten would go unseen.
+    static func add(_ time: Int64, at key: String, to marks: inout [String: Int64]) {
+        marks[key] = (marks[key] ?? 0) &+ time
+    }
+
+    /// Whether nothing from below `root` down to `tree` is a link. Apple's
+    /// enumerator names what it finds through a link by the link's target,
+    /// which falls outside `root` anyway; this does not lean on that.
+    static func isReachedWithoutALink(_ tree: URL, from root: URL, fileManager: FileManager) -> Bool {
+        let inside = root.path + "/"
+        var url = tree.standardizedFileURL
+        while url.path.hasPrefix(inside) {
+            if (try? fileManager.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType == .typeSymbolicLink {
+                return false
+            }
+            url = url.deletingLastPathComponent()
+        }
+        return true
     }
 
     /// Where something is, as the library would say it: the path inside the

@@ -270,6 +270,49 @@ struct LampSyncLocalWorkTests {
         #expect(LampSyncLocalWork.mark(of: tree.appendingPathComponent("absent.md")) == nil)
     }
 
+    /// A tree reached through a link has no marks, whether the link is the
+    /// tree itself or a folder on the way to it: what it points at is not
+    /// this library's, and its changes are no work to publish.
+    @Test func aTreeReachedThroughALinkHasNoMarks() throws {
+        let library = try makeLibrary()
+        defer { try? fileManager.removeItem(at: library) }
+        let outside = fileManager.temporaryDirectory
+            .appendingPathComponent("lamp-outside-\(UUID().uuidString)", isDirectory: true)
+        try write("c", to: outside.appendingPathComponent("deeper/three.md"))
+        defer { try? fileManager.removeItem(at: outside) }
+        let linked = library.appendingPathComponent("Linked", isDirectory: true)
+        try fileManager.createSymbolicLink(at: linked, withDestinationURL: outside)
+
+        #expect(!LampSyncLocalWork.isReachedWithoutALink(linked, from: library, fileManager: fileManager))
+        #expect(!LampSyncLocalWork.isReachedWithoutALink(
+            linked.appendingPathComponent("deeper", isDirectory: true), from: library, fileManager: fileManager
+        ))
+        #expect(LampSyncLocalWork.isReachedWithoutALink(
+            library.appendingPathComponent("Presentations", isDirectory: true), from: library, fileManager: fileManager
+        ))
+        #expect(LampSyncLocalWork.fileMarks(under: linked, from: library, fileManager: fileManager).isEmpty)
+        #expect(LampSyncLocalWork.fileMarks(
+            under: linked.appendingPathComponent("deeper", isDirectory: true), from: library, fileManager: fileManager
+        ).isEmpty)
+    }
+
+    /// Two names a Swift string takes for one, `café` composed and
+    /// decomposed, which a volume telling them apart holds as two files:
+    /// their marks share a key, and a change to either still moves it.
+    @Test func twoSpellingsOfOneNameEachMoveTheirKey() {
+        let composed = "Own/caf\u{E9}.md", decomposed = "Own/cafe\u{301}.md"
+        func marks(_ first: Int64, _ second: Int64) -> [String: Int64] {
+            var marks: [String: Int64] = [:]
+            LampSyncLocalWork.add(first, at: composed, to: &marks)
+            LampSyncLocalWork.add(second, at: decomposed, to: &marks)
+            return marks
+        }
+
+        #expect(marks(1, 2).count == 1, "one key, as a dictionary of strings has it")
+        #expect(marks(1, 2) != marks(5, 2), "the first file's edit moved nothing")
+        #expect(marks(1, 2) != marks(1, 5), "the second file's edit moved nothing")
+    }
+
     // MARK: - A pass leaves no work behind
 
     /// The property that makes the six-second check safe, and the one the
