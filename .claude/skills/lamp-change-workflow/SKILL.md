@@ -1,19 +1,19 @@
 ---
 name: lamp-change-workflow
-description: The order of work for a substantial change to Lamp — plan with Fable, implement, review with Codex's Sol, fix what it finds, and go back to the planner when evidence contradicts the plan. Use for a feature, a refactor, a performance pass, a cross-repo change, or when a measurement or a repeated review finding contradicts a plan already in flight. Run only the steps asked for: a request to plan stops at the plan, and a request to review stops at verified findings. Not for a typo, a mechanical edit, or a question. Triggers on "plan this", "scalability pass", "refactor", "review this change", "the plan says X but the measurement says Y".
+description: The order of work for a substantial change to Lamp — plan, implement, review, fix what it finds, and go back to the planner when evidence contradicts the plan. Use for a feature, a refactor, a performance pass, a cross-repo change, or when a measurement or a repeated review finding contradicts a plan already in flight. Run only the steps asked for: a request to plan stops at the plan, and a request to review stops at verified findings. Not for a typo, a mechanical edit, or a question. Triggers on "plan this", "scalability pass", "refactor", "review this change", "the plan says X but the measurement says Y".
 ---
 
 # How a change gets made in Lamp
 
-Four roles, and they are different models on purpose: **Fable plans, Opus
-implements, Codex's Sol reviews, and measurement arbitrates.** Codex reads a
-diff closely; Fable argues about shape. Neither is asked to do the other's
-job.
+Four roles: **a planner plans, an implementer implements, a reviewer
+reviews, and measurement arbitrates.** Each is a separate run on purpose:
+the reviewer reads a diff closely without having written it, and the planner
+argues about shape. Neither is asked to do the other's job.
 
-**Always the latest variant of each.** The roles are fixed, the versions are
-not. Every version string below is an example of the *form* of a name on the
-day it was written, never a pin: check what the newest Fable, Opus and Sol
-are and use those.
+**Which model and tool fill each role, at what effort, and how each is run,
+is the user's choice**, kept in their own instructions (`~/.claude/CLAUDE.md`),
+not in this skill. Where they name none, use the newest model the harness
+offers.
 
 The arrow that matters is the one back to the planner. The reviewer checks
 the diff for defects and you check it against the plan; nobody checks the
@@ -24,19 +24,10 @@ written down and its claims verified. "Review this change" ends with the
 findings verified and reported, not fixed. Implementing, fixing and
 committing need a request to make the change.
 
-## 1. Plan — the latest Fable, high effort
+## 1. Plan
 
-```
-Agent(
-  subagent_type: "Plan",
-  model: "fable",
-  effort: "high",
-  description: "Plan <the change>",
-  prompt: <brief>
-)
-```
-
-`description` is required. Keep the agent's id: step 5 resumes it.
+Run the planner the user's instructions name, read-only, with a brief. Keep
+a way back to it (its id or session) if it can be resumed: step 5 does.
 
 The brief is the whole input. It must carry:
 
@@ -61,14 +52,14 @@ that it is done, and any fact a later item rests on. A section that only says
 what used to be believed is deleted once its content is folded into the items.
 
 Then **verify every load-bearing claim against the code before acting.**
-Fable has been right about a shape and wrong about a detail in the same
+A planner has been right about a shape and wrong about a detail in the same
 report. A claim that fails verification stops that item: go to step 5 rather
 than working around it.
 
-## 2. Implement — the latest Opus, high effort
+## 2. Implement
 
-A heading does not change the model. **Confirm the session is running the
-latest Opus at high effort before editing**, and if it is not, say so and ask
+A heading does not change the model. **If the user's instructions name a
+model for implementing and this session isn't running it, say so and ask**
 rather than implementing anyway.
 
 One item at a time, each landing green. Per item:
@@ -149,9 +140,9 @@ One item at a time, each landing green. Per item:
 - **Measure again after**, on this Mac as before. This is where a performance change's real defects
   appear, and where a benchmark that measures the wrong thing gets caught.
 
-## 3. Review — Codex, the latest Sol, xhigh
+## 3. Review
 
-**Before Codex sees the diff, check it against the classes reviews keep
+**Before the reviewer sees the diff, check it against the classes reviews keep
 finding.** Each has cost several rounds:
 
 - **Ids and inputs compare by bytes.** Swift's `String` `==` takes
@@ -174,42 +165,21 @@ finding.** Each has cost several rounds:
   signals, count work instead of timing it, and inject a clock where time
   is the subject. Encodes in tests go through `LampVideoEncodeGate`.
 
-Find the current model rather than remembering one:
+Run the reviewer the user's instructions name, on the diff you actually
+mean: the change's own commits against the base before it, never a working
+tree that holds a peer's work in progress.
 
-```
-codex debug models < /dev/null        # slugs, newest first, with supported efforts
-```
-
-Then review the diff you actually mean:
-
-```
-codex exec review --base <sha-before-the-change> \
-  -m gpt-6.2-sol -c model_reasoning_effort="xhigh" < /dev/null
-```
-
-- `--uncommitted` covers staged, unstaged **and untracked** changes. These
-  are shared checkouts, so check `git status` first: it will review a peer's
-  work in progress along with yours. Prefer `--base` or `--commit <sha>`.
-- `< /dev/null` is required, or the run hangs on "Reading additional input
-  from stdin".
-- A prompt cannot be combined with `--uncommitted`, `--commit` or `--base`.
-  For a focused question (reviewing a document, say), pass the prompt as the
-  sole argument to `codex exec` instead.
 - **Tell the reviewer what is already decided, and what the change
   covers.** Before the first review, state which inputs, callers and
   conditions the change covers. Where those limits, or recorded ones, would
-  matter to a review, run `codex exec` from a checkout at the change's last
-  commit with a prompt instead of `--base`: what the change is and covers,
-  the limits under "already decided, don't raise these", quoted from the
-  records and the files' headers, then the raw diff (`rtk proxy git diff`,
-  as rtk rewrites `git diff`). Carry them forward in later briefs. Tried on
-  process win 1's first round, it found both of `--base`'s findings and two
-  more, and raised no listed limit; with no limits to give, `--base` is
-  simpler.
-- If a `review_model` is set in `~/.codex/config.toml` it governs reviews,
-  whatever `-m` says.
-- Codex reviews the diff, **not the plan**. Checking the change against the
-  plan is your job, not the reviewer's.
+  matter to a review, give the reviewer a brief with the diff: what the
+  change is and covers, the limits under "already decided, don't raise
+  these", quoted from the records and the files' headers, then the raw
+  diff. Carry them forward in later briefs. Tried on process win 1's first
+  round, it found both of the plain review's findings and two more, and
+  raised no listed limit; with no limits to give, a plain review is simpler.
+- The reviewer reviews the diff, **not the plan**. Checking the change
+  against the plan is your job, not the reviewer's.
 
 ## 4. Fix what the review finds — after checking it
 
@@ -221,16 +191,16 @@ opinions. For each, decide and say which:
 - **Not a defect** — say why, in the record if someone will raise it again.
 
 **After verifying each finding and before deciding on another round, write
-one line per finding:** `Codex P-level | my P-level | ordinary-use trigger,
-or "none: needs …"`. Codex tags P0 (drop everything) through P3 (nice to
-have); that is its opinion. Judge your P-level independently, from the
+one line per finding:** `reviewer's P-level | my P-level | ordinary-use
+trigger, or "none: needs …"`. Findings are ranked P0 (drop everything)
+through P3 (nice to have); the reviewer's rank is its opinion. Judge your P-level independently, from the
 trigger and the cost of the failure, never by copying the tag: a reviewer
 ranks what it can construct, not what use reaches. Use `—` for your P-level
 when verification shows no defect within what the change covers.
 
 **If two review rounds verify defects in the same class, stop and send the
 evidence to whoever wrote the plan (step 5) before running another round:**
-the lead decides for a plan the lead wrote, Fable for a plan Fable wrote.
+the lead decides for a plan the lead wrote, the planner for a plan it wrote.
 Another round won't fix it. A repeated report already dispositioned as
 outside what the change covers is not a verified defect and doesn't count.
 After that decision, a fix in that class is taken only if it removes a state
@@ -274,7 +244,7 @@ A P1 that is truly unreachable is resolved by dispositioning it as not a
 defect, with the evidence. If a later round repeats a finding already shown
 to be unreachable, cite that disposition. It does not reopen the loop.
 
-## 5. When the evidence contradicts the plan — back to Fable
+## 5. When the evidence contradicts the plan — back to the planner
 
 Go back when:
 
@@ -295,10 +265,10 @@ evidence and ask for a plan update:
 - the options you can see, your inclination, and your doubt about it;
 - what would be lost under each.
 
-`SendMessage` to the planner's id resumes it with its context; a measurement
-that arrives while it is still thinking should be sent the same way rather
-than letting it conclude without it. If the planner is gone, launch a fresh
-one with the full brief. Then verify the revised plan's claims as in step 1,
+Resume the planner with its context where it can be resumed; a measurement
+that arrives while it is still thinking should be sent to it the same way
+rather than letting it conclude without it. If it can't be resumed, start a
+fresh one with the full brief. Then verify the revised plan's claims as in step 1,
 update the plan document and the records, and resume.
 
 ## 6. Record it
