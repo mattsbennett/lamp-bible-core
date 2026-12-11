@@ -76,8 +76,18 @@ struct LampSyncLibraryPassInstallChecksTests {
         participant.candidates = [LampSyncLocalFiles.Candidate(path: path, kind: .writingDocument, url: body)]
         _ = try await other.pass(participant: participant)
         let published = try #require(try await client.store.revision(path: path))
+        let folder = String(path[..<path.lastIndex(of: "/")!])
+        client.store.forgetAsked()
 
-        for _ in 0..<2 { #expect(try await client.pass().isEmpty) }
+        for _ in 0..<2 {
+            #expect(try await client.pass().isEmpty)
+            let outcome = try #require(client.lastOutcome)
+            #expect(outcome.failures.isEmpty, "\(outcome.failures)")
+            #expect(!outcome.fetchedAgain.contains(path) && !outcome.deferred.contains(path))
+        }
+        // Nor asked after: on a folder provider that would open the file,
+        // and on iCloud download it.
+        #expect(!client.store.asked.contains { $0 == path || $0.hasPrefix(folder) }, "\(client.store.asked)")
 
         #expect(try await client.store.revision(path: path) == published)
     }
@@ -119,6 +129,8 @@ struct LampSyncLibraryPassInstallChecksTests {
         let store: MemoryStore
         private let suiteName = "LampSyncLibraryPassInstallChecksTests.\(UUID().uuidString)"
         private let defaults: UserDefaults
+        /// What the last pass did.
+        private(set) var lastOutcome: LampSyncBundlePass.Outcome?
         private let source = LampSyncFileRecords.webDAVSource(URL(string: "https://dav.example.com/sync/")!)
 
         init(sharing store: MemoryStore = MemoryStore()) throws {
@@ -143,6 +155,7 @@ struct LampSyncLibraryPassInstallChecksTests {
                 library: library, store: store, source: source, preferenceSource: source,
                 workspace: workspace, defaults: defaults, participant: participant
             ).run().outcome
+            lastOutcome = outcome
             return Set(outcome.installed + outcome.reconciled)
         }
 
@@ -199,6 +212,12 @@ struct LampSyncLibraryPassInstallChecksTests {
         private var revisions: [String: String] = [:]
         private var counter = 0
         private var hooks: [String: @Sendable () async throws -> Void] = [:]
+        private var _asked: [String] = []
+
+        /// Every folder listed and file asked after or read, since the last
+        /// `forgetAsked`.
+        var asked: [String] { lock.withLock { _asked } }
+        func forgetAsked() { lock.withLock { _asked = [] } }
 
         var paths: [String] { lock.withLock { bodies.keys.sorted() } }
 
@@ -215,6 +234,7 @@ struct LampSyncLibraryPassInstallChecksTests {
         func list(directory: String) async throws -> [LampSyncRemoteEntry]? {
             let prefix = directory.isEmpty ? "" : (directory.hasSuffix("/") ? directory : directory + "/")
             return lock.withLock {
+                _asked.append(directory)
                 var files: [LampSyncRemoteEntry] = []
                 var folders: Set<String> = []
                 for path in bodies.keys.sorted() where path.hasPrefix(prefix) {
@@ -238,7 +258,10 @@ struct LampSyncLibraryPassInstallChecksTests {
         }
 
         func read(path: String) async throws -> LampSyncRemoteFile? {
-            lock.withLock { bodies[path].map { LampSyncRemoteFile(data: $0, revision: revisions[path]) } }
+            lock.withLock {
+                _asked.append(path)
+                return bodies[path].map { LampSyncRemoteFile(data: $0, revision: revisions[path]) }
+            }
         }
 
         func read(path: String, into url: URL) async throws -> LampSyncDownloadedFile? {
@@ -248,7 +271,12 @@ struct LampSyncLibraryPassInstallChecksTests {
             return LampSyncDownloadedFile(url: url, revision: file.revision)
         }
 
-        func revision(path: String) async throws -> String? { lock.withLock { revisions[path] } }
+        func revision(path: String) async throws -> String? {
+            lock.withLock {
+                _asked.append(path)
+                return revisions[path]
+            }
+        }
 
         func write(fileAt url: URL, to path: String, condition: LampSyncWriteCondition) async throws -> String? {
             try await write(Data(contentsOf: url), to: path, condition: condition)

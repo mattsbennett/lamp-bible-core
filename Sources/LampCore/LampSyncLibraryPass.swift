@@ -947,6 +947,7 @@ public struct LampSyncLibraryPass {
                 .filter { !($0.kind?.isListed ?? true) && !withheld.contains($0.path) }
                 // A kind this device does not sync costs no listing either.
                 .filter { $0.kind != .workspaceFile || syncsWorkspaceFiles }
+                .filter { $0.kind != .writingDocument || participant != nil }
                 // Nor does a commentary's picture: the plan decides one by
                 // whether this device holds it, never by its revision
                 // (`LampSyncFilePlan.change` for media), and on a folder
