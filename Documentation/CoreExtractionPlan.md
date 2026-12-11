@@ -139,7 +139,9 @@ values handed to the pass.
 2. Done: a writing's revision history is core's
    `LampDevotionalAgentRevisionStore.swift` (the store, its records and
    compaction); the Mac's names are typealiases of it.
-3. Chat transcripts: their format, store and merge.
+3. Done: chat transcripts' format, store and merge, their file names and
+   `LampInstallIdentity` are core's `LampAgentChatTranscriptStore.swift`;
+   the chat queue, continuation and run summaries stay the Mac's runtime.
 4. Skills: the table, the choices and `WorkspaceSkillStore`; the bundled
    catalog's files stay the Mac's.
 5. The workspace file ledger, its queries and `WorkspaceTextFileStore`.
