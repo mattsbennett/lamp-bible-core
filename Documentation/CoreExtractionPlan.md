@@ -89,7 +89,11 @@ line numbers as of 2026-12-10, is the planner's report beside the plans
 4. Done: the pass library is core's `LampSyncLibrarySide`, which takes
    a client's workspaces through `LampSyncPassParticipant` and its log
    through a closure. The Mac's participant is `LampSyncWorkspaceParticipant`;
-   its gather half comes with step 5.
+   its gather half comes with step 5. Left as it is: a participant is
+   told a kept copy's body before the copy is written, and if another
+   writer takes the copy's freshly chosen name in that instant, the body it
+   was told never lands. The editor's baseline for that copy is wrong until
+   it reads the file again; nothing in Lamp races for those names.
 5. The pass, with core's own install checks over a `LampLibrary` on Linux.
 
 The Mac's workspace files and writing documents reach the pass through a
