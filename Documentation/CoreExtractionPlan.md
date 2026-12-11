@@ -86,7 +86,10 @@ line numbers as of 2026-12-10, is the planner's report beside the plans
      workspace marks and the gathers' own lists still key by Swift string,
      which takes the two for one; APFS holds them as one name, and item 7
      moves the workspaces.
-4. The pass library, with the workspace participant's install half.
+4. Done: the pass library is core's `LampSyncLibrarySide`, which takes
+   a client's workspaces through `LampSyncPassParticipant` and its log
+   through a closure. The Mac's participant is `LampSyncWorkspaceParticipant`;
+   its gather half comes with step 5.
 5. The pass, with core's own install checks over a `LampLibrary` on Linux.
 
 The Mac's workspace files and writing documents reach the pass through a

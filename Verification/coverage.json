@@ -151,6 +151,14 @@
       ],
       "boundary": "`macSettings` has no merge of its own: the newer copy stands. The shared keys go through the preference ledger, which wins where both carry a key."
     },
+    "Sources/LampCore/LampSyncLibrarySide.swift": {
+      "rules": [
+        "aPartialTreeImportIsCompletedByTheNextPass",
+        "anEditDuringAPassSurvives",
+        "recordingTheDownloadedBytesNeverSettles"
+      ],
+      "boundary": "A library's install, merge and removal of single files for a pass, through the same library calls the archive pass made. Merges import by value, and what goes back up is the re-export from the merged library. Record decisions are core's (`decide`, `importOutcome`); the file-level ones are the plan's (`filePlanAction`). An editable collection's install answers its own export as agreed only while the collection is as the gather left it, told for notes and writings by the library's revision for their kind, and the user database it counts in, read before the export, around the import in one turn of the library, and after the export; and for a highlight set by everything its module carries but the module ID it is published as, keyed by the set's ID: its fields, its themes and its document, or none for a set with no highlights; otherwise the bytes that arrived, so a change made during the pass goes up next pass (`anEditDuringAPassSurvives`). Held by core's `LampSyncEditableInstallChecks`, run against the Mac's whole pass. Left open: a save by another process (`lamp-mcp`) while the import runs, from the revision's read before the file is unpacked and checked to the last write of its rows, reads as part of the import, so that change waits for the collection's next edit. The window is the import's own length, not the download's, and the library's own writes in this process are kept out of it; closing it would need the import to take its reads inside its writes. A client's workspaces go through its `LampSyncPassParticipant`; without one, a workspace's files, a writing's documents, its sources and a skill's files are refused as unsupported. With one, a document's body is said to it before it lands, and one the last sync held that is gone now stays deleted."
+    },
     "Sources/LampCore/LampSyncLocalFiles.swift": {
       "boundary": "Gathers what a `LampLibrary` holds as `LampSyncFilePlan.Local`: each installed module placed by `LampInstalledModuleFile.syncPath()`, never its storage-key filename; the collections under the IDs the phone uses; a writing's, a note's, a book's and a commentary's pictures, and its decks and review marks, by the layout's paths. `LampCommentaryMediaPlacement` decides only where a commentary's pictures may go on this volume, by core's `LampBookMediaFiles` rules, and refuses one it cannot place rather than guess whose a folder is (`decisions/0013`). It decides nothing about what syncs; the plan does (`filePlanAction`). A client gathers what it keeps beside the library itself: the Mac its workspaces."
     },
@@ -1187,16 +1195,14 @@
       ],
       "boundary": "One Design B pass over the Mac's library: it gathers everything the Mac holds and runs core's `LampSyncBundlePass` over it, with the settings, ledgers and records around the run, and hands the controller what it did. The decisions are core's; the order is the engine's."
     },
-    "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncMacPassLibrary.swift": {
-      "boundary": "The Mac's install, merge and removal of single files for its pass, through the same library calls the archive pass made. Merges import by value, and what goes back up is the re-export from the merged library. Record decisions are core's (`decide`, `importOutcome`); the file-level ones are the plan's (`filePlanAction`). An editable collection's install answers its own export as agreed only while the collection is as the gather left it, told for notes and writings by the library's revision for their kind, and the user database it counts in, read before the export, around the import in one turn of the library, and after the export; and for a highlight set by everything its module carries but the module ID it is published as, keyed by the set's ID: its fields, its themes and its document, or none for a set with no highlights; otherwise the bytes that arrived, so a change made during the pass goes up next pass (`anEditDuringAPassSurvives`). Held by core's `LampSyncEditableInstallChecks`, run against the Mac's whole pass. Left open: a save by another process (`lamp-mcp`) while the import runs, from the revision's read before the file is unpacked and checked to the last write of its rows, reads as part of the import, so that change waits for the collection's next edit. The window is the import's own length, not the download's, and the library's own writes in this process are kept out of it; closing it would need the import to take its reads inside its writes.",
-      "rules": [
-        "aPartialTreeImportIsCompletedByTheNextPass",
-        "anEditDuringAPassSurvives",
-        "recordingTheDownloadedBytesNeverSettles"
-      ]
-    },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncMoveOffer.swift": {
       "boundary": "What the person is told before a move or a join. Which one is offered is core's `earlierLibrary`; the move itself is core's `LampSyncLibraryMigration`."
+    },
+    "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncWorkspaceParticipant.swift": {
+      "rules": [
+        "aPartialTreeImportIsCompletedByTheNextPass"
+      ],
+      "boundary": "The Mac's writing workspaces as core's pass library takes them in (`LampSyncPassParticipant`): the workspace files a pass staged, taken in together as a tree by `LampWorkspaceSync`'s importer, so a tree left partial is completed by the next pass; a source and a skill's file deleted elsewhere, through their own stores; and, for a writing's documents, what the workspace file ledger says the last sync held and the editor's record of what a pass wrote. Which body a document keeps is core's (`LampWritingDocumentStore`); this decides nothing."
     },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/PresentationDeckSyncSupport.swift": {
       "rules": [
