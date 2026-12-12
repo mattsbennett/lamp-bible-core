@@ -31,16 +31,17 @@ public enum LampWorkspaceSources {
 
     public enum Removal: String { case absent, changed, remove }
 
-    /// Only a successful lookup can establish absence. A local removal
-    /// clears the baseline even if the same bytes have since returned.
+    /// Only a successful lookup can establish absence. An intervening import
+    /// can inventory identical bytes under a new attachment.
     public static func sourceRemoval(
-        expected: String?, inventoried: Bool, live: Result<String?, Error>
+        expected: String?, gathered: LampSyncSourceAttachment?, current: LampSyncSourceAttachment?,
+        inventoried: Bool, live: Result<String?, Error>
     ) -> Removal {
         switch live {
         case .success(nil): return .absent
         case .failure: return .changed
         case .success(let digest?):
-            return inventoried && digest == expected ? .remove : .changed
+            return inventoried && gathered == current && digest == expected ? .remove : .changed
         }
     }
 
@@ -60,14 +61,17 @@ public enum LampWorkspaceSources {
         inLibraryAt libraryRoot: URL,
         fileManager: FileManager = .default
     ) -> [String: Int64] {
-        sourceAttachmentTimes(
+        sourceInventory(
             under: LampWritingWorkspace.root(libraryRootURL: libraryRoot, fileManager: fileManager),
             fileManager: fileManager
-        )
+        ).times
     }
 
     @LampWritingWorkspaceFiles
-    static func sourceAttachmentTimes(under root: URL, fileManager: FileManager) -> [String: Int64] {
+    static func sourceInventory(
+        under root: URL, fileManager: FileManager
+    ) -> (times: [String: Int64], attachments: [String: LampSyncSourceAttachment]) {
+        var attachments: [String: LampSyncSourceAttachment] = [:]
         var times: [String: Int64] = [:]
         for workspace in (try? workspaces(under: root, fileManager: fileManager)) ?? [] {
             let ledger = LampWorkspaceFileLedger.load(in: workspace)
@@ -95,11 +99,14 @@ public enum LampWorkspaceSources {
                 guard let relative = LampWorkspaceFileLedger.contextPath(forKey: key) else { continue }
                 guard let path = try? LampWritingWorkspaceLayout.contextPath(
                     folder: folder, relativePath: relative
-                ), times[path] == nil else { continue }
-                times[path] = now
+                ) else { continue }
+                attachments[path] = LampSyncSourceAttachment(
+                    presentSince: ledger.presentSince[key], arrivedAt: ledger.arrivedAt[key]
+                )
+                if times[path] == nil { times[path] = now }
             }
         }
-        return times
+        return (times, attachments)
     }
 
     /// Whether a source is **here**: a regular file at its path under the

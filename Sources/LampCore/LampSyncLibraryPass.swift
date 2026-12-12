@@ -754,9 +754,12 @@ public struct LampSyncLibraryPass {
                     under: root
                 )
             )
-            sourceTimes = await LampWorkspaceSources.sourceAttachmentTimes(under: root, fileManager: fileManager)
+            let inventory = await LampWorkspaceSources.sourceInventory(under: root, fileManager: fileManager)
+            sourceTimes = inventory.times
+            result.gathered.sourceAttachments = inventory.attachments
         } else {
             sourceTimes = [:]
+            result.gathered.sourceAttachments = [:]
         }
         // Said to the pass rather than only to the person: a path left out of
         // the locals reads as one this device does not hold, so the plan used to
@@ -815,20 +818,16 @@ public struct LampSyncLibraryPass {
         // would otherwise have the queued deletion win: the path tombstoned,
         // the server's copy reaped, and a later pass deleting the
         // replacement here. A file that is present again is not deleted.
-        var heldSources: [String: String] = [:]
-        if participant != nil {
-            for file in described.files where LampWorkspaceSources.namesAsource(file.path) {
-                heldSources[file.path] = file.digest
-            }
-        }
-        passLibrary.gathered.sourceDigests = heldSources
+        let heldSources = participant == nil ? [] : Set(
+            described.files.lazy.map(\.path).filter(LampWorkspaceSources.namesAsource)
+        )
         // And a skill's files: one removed and made again under its name
         // before the next pass is the new skill, not the old one's deletion.
         let heldSkillFiles = Set(described.files.lazy.map(\.path).filter {
             LampWritingWorkspaceLayout.skillFile(ofPath: $0) != nil
         })
         let restored = removals.keys.filter {
-            heldDocuments.contains($0) || heldSources[$0] != nil || heldSkillFiles.contains($0)
+            heldDocuments.contains($0) || heldSources.contains($0) || heldSkillFiles.contains($0)
         }
         if !restored.isEmpty {
             try LampSyncRemovedModules.forget(

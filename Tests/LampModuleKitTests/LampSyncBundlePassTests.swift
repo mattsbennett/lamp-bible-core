@@ -1601,6 +1601,7 @@ struct LampSyncBundlePassTests {
         records.recordUpload(deck, in: source, digest: LampSyncContentRevision.digest(for: Data("mine".utf8)),
                              revision: "\"d1\"")
         records.confirmRecorded([deck: "\"d1\""], in: source)
+        let agreed = try #require(records.record(deck, in: source))
         // Taking the other module comes first; the person saves the deck then.
         store.beforeRead = { read, _ in
             if read == other { try? Data("edited during the pass".utf8).write(to: url) }
@@ -1615,6 +1616,8 @@ struct LampSyncBundlePassTests {
         #expect(library.installed == [other])
         #expect(library.deleted.isEmpty)
         #expect(outcome.changedDuringPass == [deck])
+        #expect(outcome.reaped == [deck])
+        #expect(records.record(deck, in: source) == agreed)
         #expect(outcome.failures.isEmpty)
     }
 

@@ -3624,8 +3624,10 @@ theorem aSaveAfterTheDeletionSurvives (changed : Bool) (last : Option Nat) (r d 
         { uploadAction (.ifRevision r) with supersede := some d } := by
   simp [filePlanAction, entryIsMember, deletesRevision, savedAfter, after]
 
--- A local removal clears the inventory entry, even when the writer
--- puts back the same bytes before the owner acts.
+-- An import can recreate an inventory entry for identical bytes. Compare
+-- both its portable stamp and its local arrival with the gathered pair.
+abbrev SourceAttachmentStamp := Option (Option Nat × Option Nat)
+
 inductive LiveSource where
   | absent | unreadable | verified (digest : Nat)
 
@@ -3633,21 +3635,24 @@ inductive SourceRemoval where
   | absent | changed | remove
   deriving DecidableEq
 
-def sourceRemoval (expected : Option Nat) (inventoried : Bool) (live : LiveSource) : SourceRemoval :=
+def sourceRemoval (expected : Option Nat) (gathered current : SourceAttachmentStamp)
+    (inventoried : Bool) (live : LiveSource) : SourceRemoval :=
   match live with
   | .absent => .absent
   | .unreadable => .changed
   | .verified digest =>
-    if inventoried ∧ expected = some digest then .remove else .changed
+    if inventoried ∧ gathered = current ∧ expected = some digest then .remove else .changed
 
-theorem onlyThePlannedSourceGoes (expected : Option Nat) (inventoried : Bool) (digest : Nat) :
-    sourceRemoval expected inventoried (.verified digest) = .remove ↔
-      inventoried ∧ expected = some digest := by
+theorem onlyThePlannedSourceGoes (expected : Option Nat) (gathered current : SourceAttachmentStamp)
+    (inventoried : Bool) (digest : Nat) :
+    sourceRemoval expected gathered current inventoried (.verified digest) = .remove ↔
+      inventoried ∧ gathered = current ∧ expected = some digest := by
   simp [sourceRemoval]
 
-theorem anUnreadableSourceIsNotAbsent (expected : Option Nat) (inventoried : Bool) :
-    sourceRemoval expected inventoried .unreadable = .changed ∧
-    sourceRemoval expected inventoried .absent = .absent := ⟨rfl, rfl⟩
+theorem anUnreadableSourceIsNotAbsent (expected : Option Nat) (gathered current : SourceAttachmentStamp)
+    (inventoried : Bool) :
+    sourceRemoval expected gathered current inventoried .unreadable = .changed ∧
+    sourceRemoval expected gathered current inventoried .absent = .absent := ⟨rfl, rfl⟩
 
 /-! ### A deleted writing's documents
 
@@ -6010,13 +6015,21 @@ def fieldName (fresh : Nat) : Option PrefField → String
       IO.println <| conformanceLine "landing" [conditionName c, optNat s, landingName (landing c s)]
 
 #eval show IO Unit from do
+  let attachments : List SourceAttachmentStamp :=
+    [none, some (none, none), some (none, some 1), some (some 2, some 1), some (some 2, some 3)]
+  let fields := fun (stamp : SourceAttachmentStamp) => match stamp with
+    | none => ["missing", "-"]
+    | some (p, a) => [optNat p, optNat a]
   for expected in [none, some 1, some 2] do
     for inventoried in [false, true] do
-      for (name, live) in [("absent", LiveSource.absent), ("unreadable", .unreadable),
-                           ("1", .verified 1)] do
-        let answer := match sourceRemoval expected inventoried live with
-          | .absent => "absent" | .changed => "changed" | .remove => "remove"
-        IO.println <| conformanceLine "sourceRemoval" [optNat expected, toString inventoried, name, answer]
+      for gathered in attachments do
+        for current in attachments do
+          for (name, live) in [("absent", LiveSource.absent), ("unreadable", .unreadable),
+                               ("1", .verified 1)] do
+            let answer := match sourceRemoval expected gathered current inventoried live with
+              | .absent => "absent" | .changed => "changed" | .remove => "remove"
+            IO.println <| conformanceLine "sourceRemoval"
+              ([optNat expected, toString inventoried, name] ++ fields gathered ++ fields current ++ [answer])
   let stamps := [none, some 900, some 1000, some 1200]
   for (name, arrival) in [("discovered", SourceArrival.discovered),
                           ("first", .first false), ("return", .first true), ("downloaded", .downloaded)] do

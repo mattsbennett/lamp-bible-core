@@ -280,10 +280,15 @@ struct SyncModelConformanceTests {
             case "unreadable": .failure(CocoaError(.fileReadUnknown))
             default: .success(f[2])
             }
+            func stamp(_ index: Int) -> LampSyncSourceAttachment? {
+                guard f[index] != "missing" else { return nil }
+                return LampSyncSourceAttachment(presentSince: Int64(f[index]), arrivedAt: Int64(f[index + 1]))
+            }
             let result = LampWorkspaceSources.sourceRemoval(
-                expected: f[0] == "-" ? nil : f[0], inventoried: f[1] == "true", live: live
+                expected: f[0] == "-" ? nil : f[0], gathered: stamp(3), current: stamp(5),
+                inventoried: f[1] == "true", live: live
             )
-            return result.rawValue == f[3]
+            return result.rawValue == f[7]
         }
     }
 

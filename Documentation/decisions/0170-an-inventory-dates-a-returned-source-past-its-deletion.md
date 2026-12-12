@@ -29,13 +29,15 @@ reading it.
 
 The engine's check precedes the hand-off to the workspace owner. Before
 a manifest removal the owner checks the live digest against the gather.
-A readable ledger must still list the source, since removing it clears
-that entry even if identical bytes return. An unreadable ledger stays
+A readable ledger must still list the source with the same portable and
+local arrival stamps. An import can list a fresh attachment of identical
+bytes before the owner acts. An unreadable ledger stays
 untouched and the digest check still applies. Confirmed absence settles
 the act. An unreadable or changed source waits for another pass and keeps
 its record even when the server copy goes. On volumes without trustworthy
-file identity the owner checks the bytes again before removal. Another
-process can still change the path between the last check and the unlink.
+file identity the owner checks the bytes again. On every volume it checks
+the route and identity immediately before a nonrecursive unlink. Another
+process can still change the path between that check and the unlink.
 
 These checks cover manifest removal only. Intake can still overwrite a
 source attached mid-pass, and the portable ledger still applies during

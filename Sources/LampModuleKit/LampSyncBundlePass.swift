@@ -67,6 +67,25 @@ public extension LampSyncPassLibrary {
     }
 }
 
+/// The actual ledger stamps, without the planning fallback for an undated source.
+public struct LampSyncSourceAttachment: Equatable, Sendable {
+    public let presentSince: Int64?
+    public let arrivedAt: Int64?
+
+    public init(presentSince: Int64?, arrivedAt: Int64?) {
+        self.presentSince = presentSince
+        self.arrivedAt = arrivedAt
+    }
+}
+
+/// Workspace owners need the gathered copy as well as the last agreement.
+package protocol LampSyncSourceLibrary: LampSyncPassLibrary {
+    func sourceAttachments() async -> [String: LampSyncSourceAttachment]
+    func deleteLocally(
+        _ path: String, agreedDigest: String?, gatheredDigest: String?, attachment: LampSyncSourceAttachment?
+    ) async throws
+}
+
 /// One Design B pass: read the bundle, work out what moved, move it, and
 /// record what happened in a single bundle update.
 ///
@@ -191,6 +210,7 @@ public struct LampSyncBundlePass {
     public struct Gathered {
         /// Every local file: its remote path, its kind and its digest.
         public var local: [LampSyncLocalFile] = []
+        package var sourceAttachments: [String: LampSyncSourceAttachment]?
         /// What this client has deleted since its last pass, by remote path.
         public var deletedLocally: [String: Int64] = [:]
         /// Revisions for paths no folder listing reaches — writing
@@ -329,6 +349,15 @@ public struct LampSyncBundlePass {
         // Only now: the library has had the other devices' deletions applied
         // to it, so this is what it actually holds.
         let gathered = try await gathering()
+        let sourceLibrary = library as? any LampSyncSourceLibrary
+        // A direct bundle caller supplies just the files. Take the same
+        // inventory here, before any download can change it.
+        let attachments: [String: LampSyncSourceAttachment]
+        if let inventory = gathered.sourceAttachments {
+            attachments = inventory
+        } else {
+            attachments = await sourceLibrary?.sourceAttachments() ?? [:]
+        }
 
         func folded(_ path: String) -> String { Self.folded(path) }
         // A refusal has to be known before the listing, which asks the
@@ -810,14 +839,17 @@ public struct LampSyncBundlePass {
         // 5. Drop what was deleted elsewhere.
         var unresolved = Set<String>()
         for path in plan.deleteLocally.sorted() {
-            guard unchangedSincePlanned(path) else {
-                outcome.changedDuringPass.append(path)
-                continue
-            }
             do {
-                try await library.deleteLocally(
-                    path, agreedDigest: records.record(path, in: source)?.uploadedDigest
-                )
+                guard unchangedSincePlanned(path) else { throw ChangedDuringPass() }
+                let agreed = records.record(path, in: source)?.uploadedDigest
+                if let sourceLibrary {
+                    try await sourceLibrary.deleteLocally(
+                        path, agreedDigest: agreed, gatheredDigest: filesByPath[path]?.digest,
+                        attachment: attachments[path]
+                    )
+                } else {
+                    try await library.deleteLocally(path, agreedDigest: agreed)
+                }
                 records.forget(path, in: source)
                 outcome.deletedLocally.append(path)
             } catch is ChangedDuringPass {

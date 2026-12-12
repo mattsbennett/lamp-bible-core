@@ -365,12 +365,15 @@ bundle and are joined, never replaced (`LampSyncBundleLedgers`).
 
 An inventory dates a returned source past any deletion it knows
 (`sourceAttachment`). On the first listing only a removal here proves a
-return. Downloads leave the portable time alone. A second removal covers
+return. An incomplete listing retains each unresolved source baseline.
+Downloads leave the portable time alone. A second removal covers
 the attachment in the ledger and the manifest queue (`sourceDeletionTime`).
 
 On a manifest removal the owner checks that the gathered bytes are still
-there and the inventory still lists them (`sourceRemoval`). Only confirmed
-absence settles a missing file. An unreadable file counts as changed. An
+there and the inventory still lists the same attachment (`sourceRemoval`).
+Both its portable stamp and its local arrival must match the gather, even
+if an import has put identical bytes back in the inventory. Only confirmed
+absence settles a missing file. A failed read counts as changed. An
 unreadable ledger cannot disprove the inventory and stays untouched.
 
 A writing or a note saved or deleted on a device is dated by one stamp in milliseconds:

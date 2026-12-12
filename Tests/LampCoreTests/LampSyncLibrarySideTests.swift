@@ -1227,7 +1227,9 @@ final class RecordingParticipant: LampSyncPassParticipant, LampDocumentPublicati
         }
     }
 
-    func removeContextFile(folder: String, relativePath: String, expecting digest: String?) async throws {
+    func removeContextFile(
+        folder: String, relativePath: String, expecting digest: String?, attachment: LampSyncSourceAttachment?
+    ) async throws {
         lock.withLock { _events.append("removed source \(folder)/\(relativePath) expecting \(digest ?? "absent")") }
     }
 

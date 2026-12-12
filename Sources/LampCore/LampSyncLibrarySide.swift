@@ -31,7 +31,9 @@ public protocol LampSyncPassParticipant: Sendable {
     /// published paths, together: a workspace is a tree with one importer.
     func takeInWorkspaceFiles(stagedIn folder: URL) async throws
     /// Removes a workspace's source deleted on another device.
-    func removeContextFile(folder: String, relativePath: String, expecting digest: String?) async throws
+    func removeContextFile(
+        folder: String, relativePath: String, expecting digest: String?, attachment: LampSyncSourceAttachment?
+    ) async throws
 
     // What a pass gathers from it (`LampSyncLibraryPass`).
 
@@ -51,7 +53,7 @@ public protocol LampSyncPassParticipant: Sendable {
 /// kind of file; a file arrives on its own rather than inside a
 /// library-sized archive. The client supplies its workspace support through
 /// `LampSyncPassParticipant`. Core's skill store applies skill deletions.
-public struct LampSyncLibrarySide: LampSyncPassLibrary {
+public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// The kinds `install` merges *into* the library rather than keeping as
     /// a file of their own.
     ///
@@ -175,14 +177,6 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
         /// Each highlight set's state (`highlightState`), by set ID, whatever
         /// module it is published as; nil until a gather read highlights.
         private var highlights: [String: String]?
-
-        private var sources: [String: String] = [:]
-
-        /// A source can change on the hop from the engine to its owner.
-        var sourceDigests: [String: String] {
-            get { lock.withLock { sources } }
-            set { lock.withLock { sources = newValue } }
-        }
 
         func gathered(_ kind: LampPersonalItemKind, at revision: LampLibrary.PersonalRevision) {
             lock.withLock { revisions[kind] = revision }
@@ -963,13 +957,7 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
             // Asked without knowing what was last agreed: kept as a copy if
             // it is there at all, which loses nothing.
             try await deleteLocally(path, agreedDigest: nil)
-        case .contextFile(let folder, let relativePath):
-            // The participant's, whose sources they are.
-            guard let participant else { throw PassError.unsupported(path) }
-            try await participant.removeContextFile(
-                folder: folder, relativePath: relativePath, expecting: gathered.sourceDigests[path]
-            )
-        case .skillFile:
+        case .contextFile, .skillFile:
             // Asked without knowing what was last agreed: kept if it is there
             // at all, which loses nothing.
             try await deleteLocally(path, agreedDigest: nil)
@@ -1006,6 +994,25 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
     /// with the server on: a document edited here since is kept as a copy
     /// rather than removed (`LampWritingDocumentStore.remove`).
     public func deleteLocally(_ path: String, agreedDigest: String?) async throws {
+        try await deleteLocally(path, agreedDigest: agreedDigest, gatheredDigest: nil, attachment: nil)
+    }
+
+    package func sourceAttachments() async -> [String: LampSyncSourceAttachment] {
+        guard let participant, participant.syncsWorkspaceFiles else { return [:] }
+        return await LampWorkspaceSources.sourceInventory(
+            under: participant.documentsRoot, fileManager: fileManager
+        ).attachments
+    }
+
+    package func deleteLocally(
+        _ path: String, agreedDigest: String?, gatheredDigest: String?, attachment: LampSyncSourceAttachment?
+    ) async throws {
+        if case .contextFile(let folder, let relativePath) = LampSyncLocalDeletion.target(of: path) {
+            guard let participant else { throw PassError.unsupported(path) }
+            return try await participant.removeContextFile(
+                folder: folder, relativePath: relativePath, expecting: gatheredDigest, attachment: attachment
+            )
+        }
         if case .skillFile(let name, let relativePath) = LampSyncLocalDeletion.target(of: path) {
             // Against the live file: one edited here
             // since it was last agreed is kept.
