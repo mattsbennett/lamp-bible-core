@@ -434,11 +434,10 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
     }
 
     /// A filtered file list can omit a link, an unreadable entry or a
-    /// name the layout no longer supports. Keep the last known date until
-    /// absence is confirmed. Otherwise the next complete listing dates an
-    /// unchanged source past a deletion it should still respect.
+    /// name the layout no longer supports. Keep its last known date until
+    /// an unfiltered directory listing confirms the document is gone.
     /// Compare names as ledger keys, including decomposed names on Linux.
-    private func retainingUnresolvedFiles(
+    private func retainingUnresolvedDocuments(
         in present: [String: Int64], workspace: URL?, fileManager: FileManager
     ) -> [String: Int64] {
         var baseline = present
@@ -448,18 +447,7 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
             else { return nil }
             return Set(entries)
         }()
-        for (key, modified) in synced ?? [:] where present[key] == nil {
-            if Self.isContextKey(key) {
-                // A caller supplying a complete inventory without a workspace
-                // already knows what was absent.
-                guard let workspace else { continue }
-                if let path = Self.validSourcePath(forKey: key),
-                   (try? LampWritingDocumentStore.openedFileIsPresent(
-                       at: workspace.appendingPathComponent("context").appendingPathComponent(path), in: workspace
-                   )) == false { continue }
-                baseline[key] = modified
-                continue
-            }
+        for (key, modified) in synced ?? [:] where present[key] == nil && !Self.isContextKey(key) {
             // Also ask the volume about the stored spelling. A differently
             // cased directory entry can still resolve to this file.
             var info = stat()
@@ -481,7 +469,7 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
         present: [String: Int64], in workspace: URL? = nil, fileManager: FileManager = .default,
         now: Date = Date()
     ) -> [String] {
-        let present = retainingUnresolvedFiles(
+        let present = retainingUnresolvedDocuments(
             in: Dictionary(present.map { (Self.normalized($0.key), $0.value) }, uniquingKeysWith: max),
             workspace: workspace, fileManager: fileManager
         )
@@ -660,7 +648,7 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
         }
         partialBaseline = false
         removedBeforeInventory.removeAll()
-        synced = retainingUnresolvedFiles(in: present, workspace: workspace, fileManager: fileManager)
+        synced = retainingUnresolvedDocuments(in: present, workspace: workspace, fileManager: fileManager)
     }
 
     public mutating func merge(_ portable: Portable?) {

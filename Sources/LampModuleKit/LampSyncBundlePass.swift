@@ -80,7 +80,6 @@ public struct LampSyncSourceAttachment: Equatable, Sendable {
 
 /// Workspace owners need the gathered copy as well as the last agreement.
 package protocol LampSyncSourceLibrary: LampSyncPassLibrary {
-    func sourceAttachments() async -> [String: LampSyncSourceAttachment]
     func deleteLocally(
         _ path: String, agreedDigest: String?, gatheredDigest: String?, attachment: LampSyncSourceAttachment?
     ) async throws
@@ -349,15 +348,6 @@ public struct LampSyncBundlePass {
         // Only now: the library has had the other devices' deletions applied
         // to it, so this is what it actually holds.
         let gathered = try await gathering()
-        let sourceLibrary = library as? any LampSyncSourceLibrary
-        // A direct bundle caller supplies just the files. Take the same
-        // inventory here, before any download can change it.
-        let attachments: [String: LampSyncSourceAttachment]
-        if let inventory = gathered.sourceAttachments {
-            attachments = inventory
-        } else {
-            attachments = await sourceLibrary?.sourceAttachments() ?? [:]
-        }
 
         func folded(_ path: String) -> String { Self.folded(path) }
         // A refusal has to be known before the listing, which asks the
@@ -842,10 +832,15 @@ public struct LampSyncBundlePass {
             do {
                 guard unchangedSincePlanned(path) else { throw ChangedDuringPass() }
                 let agreed = records.record(path, in: source)?.uploadedDigest
-                if let sourceLibrary {
+                if let sourceLibrary = library as? any LampSyncSourceLibrary {
+                    // A later inventory could date a new attachment of the
+                    // same bytes. Defer if the caller gathered no inventory.
+                    if gathered.sourceAttachments == nil, case .contextFile = LampSyncLocalDeletion.target(of: path) {
+                        throw ChangedDuringPass()
+                    }
                     try await sourceLibrary.deleteLocally(
                         path, agreedDigest: agreed, gatheredDigest: filesByPath[path]?.digest,
-                        attachment: attachments[path]
+                        attachment: gathered.sourceAttachments?[path]
                     )
                 } else {
                     try await library.deleteLocally(path, agreedDigest: agreed)

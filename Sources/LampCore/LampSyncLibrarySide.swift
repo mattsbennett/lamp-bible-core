@@ -997,13 +997,6 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         try await deleteLocally(path, agreedDigest: agreedDigest, gatheredDigest: nil, attachment: nil)
     }
 
-    package func sourceAttachments() async -> [String: LampSyncSourceAttachment] {
-        guard let participant, participant.syncsWorkspaceFiles else { return [:] }
-        return await LampWorkspaceSources.sourceInventory(
-            under: participant.documentsRoot, fileManager: fileManager
-        ).attachments
-    }
-
     package func deleteLocally(
         _ path: String, agreedDigest: String?, gatheredDigest: String?, attachment: LampSyncSourceAttachment?
     ) async throws {

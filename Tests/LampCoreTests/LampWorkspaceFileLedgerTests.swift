@@ -65,36 +65,6 @@ struct LampWorkspaceFileLedgerTests {
         #expect(ledger.presentSince[key] == 60_000)
     }
 
-    @Test(arguments: [false, true])
-    func anIncompleteListingDoesNotMakeAnOldSourceAReturn(_ importing: Bool) throws {
-        let fixture = try Fixture()
-        defer { fixture.remove() }
-        let key = "Context/notes/map.pdf"
-        let file = fixture.workspace.appendingPathComponent("context/notes/map.pdf")
-        try write("old", to: file)
-        var ledger = LampWorkspaceFileLedger()
-        let now = Date(timeIntervalSince1970: 10)
-        ledger.noteChanges(present: [key: 1], in: fixture.workspace, now: now)
-        ledger.deletedAt[key] = 20_000
-
-        // The walk missed the file. A direct lookup still finds it.
-        if importing {
-            ledger.recordSynced([:], in: fixture.workspace, now: now)
-        } else {
-            ledger.noteChanges(present: [:], in: fixture.workspace, now: now)
-        }
-        #expect(ledger.synced?[key] == 1)
-        ledger.noteChanges(present: [key: 1], in: fixture.workspace, now: now)
-        #expect(ledger.presentSince[key] == nil)
-        #expect(ledger.isDeleted(key, modified: 1))
-
-        try FileManager.default.removeItem(at: file)
-        ledger.noteChanges(present: [:], in: fixture.workspace, now: now)
-        try write("back", to: file)
-        ledger.noteChanges(present: [key: 1], in: fixture.workspace, now: now)
-        #expect(ledger.presentSince[key] == 20_001)
-    }
-
     @Test func aLegacyRemovalBeforeInventoryStillCounts() throws {
         let json = Data(#"{"deletedAt":{"Context/map.pdf":2000}}"#.utf8)
         var ledger = try JSONDecoder().decode(LampWorkspaceFileLedger.self, from: json)
