@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(Synchronization)
 import Synchronization
+#endif
 import Testing
 @testable import LampCore
 @testable import LampModuleKit
