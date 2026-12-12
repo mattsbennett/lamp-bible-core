@@ -1,7 +1,7 @@
 # The tests core runs on Linux, by name, as check.sh --record last wrote
 # them. check.sh fails where one is no longer listed, or where fewer
 # than the floor ran.
-# floor 3655
+# floor 3657
 LampCoreTests.AgentRemoteModelConformanceTests/admit()
 LampCoreTests.AgentRemoteModelConformanceTests/approvalAnswer()
 LampCoreTests.AgentRemoteModelConformanceTests/channelOpens()
@@ -1923,6 +1923,7 @@ LampCoreTests.LampWorkspaceFileLedgerTests/downloadAllAsksForEverySourceAndTheLo
 LampCoreTests.LampWorkspaceFileLedgerTests/downloadAllLeavesOutAsourceAfolderHides()
 LampCoreTests.LampWorkspaceFileLedgerTests/downloadAllSkipsUnreadableAndMalformedSourcesAndStillAsksForTheRest()
 LampCoreTests.LampWorkspaceFileLedgerTests/eachSourceHoldsOneActAndEachVerbSetsIt()
+LampCoreTests.LampWorkspaceFileLedgerTests/onlyConfirmedDocumentAbsenceAdvancesTheLedger()
 LampCoreTests.LampWorkspaceFileLedgerTests/onlyTheHoldingServersManifestSettlesAnOffload()
 LampCoreTests.LampWorkspaceFileLedgerTests/readsAledgerWrittenBeforeOffloadingExisted()
 LampCoreTests.LampWorkspaceFileLedgerTests/serverInventoryUsesTheLedgerItChecked()
@@ -3247,6 +3248,7 @@ LampModuleKitTests.LampSyncFormatFourMoveTests/aFormatThreeVersionMergesAsFormat
 LampModuleKitTests.LampSyncFormatFourMoveTests/aFormatThreeVersionsFilesAreCopiedAndUpdateWritesFormatFour()
 LampModuleKitTests.LampSyncFormatFourMoveTests/aMarkedDotDoesNotMakeAnEarlierLibrary()
 LampModuleKitTests.LampSyncFormatFourMoveTests/aMarkedWritingArrivingLateIsCopiedOnRead()
+LampModuleKitTests.LampSyncFormatFourMoveTests/aMediaFolderNoPathMayHoldIsLeftAndTheLibraryMoves()
 LampModuleKitTests.LampSyncFormatFourMoveTests/aMemberThatArrivesLateIsCopiedWhenItDoes()
 LampModuleKitTests.LampSyncFormatFourMoveTests/aModuleCalledWritingIsLeftBehindAndTheCollectionMoves()
 LampModuleKitTests.LampSyncFormatFourMoveTests/aMovedCollectionFromAnotherSQLiteIsReplacedWhileTheBundleStandsAsRead()

@@ -264,10 +264,8 @@ public enum LampWritingWorkspaceLayout {
         else { return nil }
         let folder = components[writing.count]
         let rest = Array(components[(writing.count + 2)...])
-        guard !folder.isEmpty, folder.unicodeScalars.first != ".",
-              !folder.unicodeScalars.contains("\\"), !folder.unicodeScalars.contains("\u{0}"),
-              !rest.isEmpty,
-              rest.allSatisfy(LampPath.isComponent)
+        guard LampSyncFolderLayout.isSafeComponent(folder),
+              rest.allSatisfy(LampSyncFolderLayout.isSafeComponent)
         else { return nil }
         return (folder, rest.joined(separator: "/").precomposedStringWithCanonicalMapping)
     }

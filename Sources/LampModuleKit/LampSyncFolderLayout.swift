@@ -536,7 +536,7 @@ public enum LampSyncFolderLayout {
 
     /// No empty, relative or hidden component. Hidden covers iCloud's
     /// `.name.icloud` placeholders and Finder's `.DS_Store`.
-    private static func isSafeComponent(_ component: String) -> Bool {
+    static func isSafeComponent(_ component: String) -> Bool {
         LampPath.isComponent(component) && component.unicodeScalars.first != "."
     }
 

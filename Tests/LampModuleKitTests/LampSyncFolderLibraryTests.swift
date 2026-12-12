@@ -72,6 +72,16 @@ struct LampSyncFolderLibraryTests {
         }
     }
 
+    @Test(arguments: ["\u{301}maps/.DS_Store", "\u{301}maps/.\u{301}hidden/book.pdf"])
+    func hiddenChildrenHaveNoPublishedSourcePath(_ relative: String) {
+        let path = "Workspaces/Writing/w/Context/" + relative
+        #expect(LampSyncFolderLayout.kind(of: path) == nil)
+        #expect(LampWritingWorkspaceLayout.contextFile(ofPath: path) == nil)
+        #expect(throws: LampSyncFolderLayout.PathError.self) {
+            try LampWritingWorkspaceLayout.contextPath(folder: "w", relativePath: relative)
+        }
+    }
+
     @Test func legacyManifestPathsSurviveWithoutBecomingWork() throws {
         let legacy = WorkspacePathExamples.unsafe.filter { !$0.isEmpty } + ["BookMedia/b/../\u{301}photo.jpg"]
         var records = legacy.map { path in
