@@ -215,7 +215,8 @@ public struct LampWritingReviewStore: Sendable {
     public func removeIfUnchanged(_ source: LampWritingReview) throws {
         let url = try url(writingID: source.writingID, document: source.document)
         try Self.locks.holding(url) {
-            guard try review(writingID: source.writingID, document: source.document) == source else { return }
+            let current = try review(writingID: source.writingID, document: source.document)
+            guard try current.encoded() == source.encoded() else { return }
             try removeFile(at: url)
         }
     }

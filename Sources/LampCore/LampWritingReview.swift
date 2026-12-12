@@ -951,7 +951,7 @@ public struct LampWritingReview: Codable, Equatable, Sendable {
     /// hashed here, so a caller off the main actor pays for it there.
     public func carryingToText(_ text: String, from known: [String], at date: Date = Date()) -> LampWritingReview {
         guard !marks.isEmpty else { return self }
-        return carried(to: text, from: known.filter { $0 != text }, at: date)
+        return carried(to: text, from: known.filter { !$0.utf8.elementsEqual(text.utf8) }, at: date)
     }
 
     /// The record with everything in `range` of `text` cleared. A mark only

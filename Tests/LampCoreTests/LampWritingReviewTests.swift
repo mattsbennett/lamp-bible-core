@@ -445,6 +445,17 @@ struct LampWritingReviewTests {
         #expect(marked(carried, in: typed) == ["alpha", "beta"])
     }
 
+    @Test func aSpellingChangeBeforeRepeatedWordsCarriesTheMarkedCopy() throws {
+        let before = "Café\n" + padded("Echo") + padded("Other")
+        let submitted = "Café\n" + padded("Echo") + padded("Echo")
+        let saved = submitted.decomposedStringWithCanonicalMapping
+        let review = empty.markingAssistantChange(from: before, to: submitted)
+        let original = try #require(review.highlightedRanges(in: submitted).first)
+        #expect(original == (submitted as NSString).range(of: "Echo", options: .backwards))
+        let carried = review.carryingToText(saved, from: [submitted, saved])
+        #expect(carried.highlightedRanges(in: saved) == [NSRange(location: original.location + 1, length: 4)])
+    }
+
     /// H1: a piece with its own known text is taken from it, not from an
     /// older text where its words happen to stand once.
     @Test func aPieceIsTakenFromItsOwnTextBeforeAnyOther() {
@@ -625,6 +636,26 @@ struct LampWritingReviewStoreTests {
         #expect(try store.url(writingID: "w-1").path.hasSuffix("WritingReview/w-1.json"))
         #expect(try store.review(writingID: "w-1") == review)
         #expect(try store.writingIDs() == ["w-1"])
+    }
+
+    @Test func aRenameRetainsAConcurrentChangeToTheSpellingOfAMark() throws {
+        let store = try temporaryStore()
+        defer { try? FileManager.default.removeItem(at: store.rootURL) }
+        let id = UUID()
+        func review(_ spelling: String) -> LampWritingReview {
+            let piece = LampWritingReview.Piece(text: spelling, before: "", after: "", hint: 0)
+            let mark = LampWritingReview.Mark(id: id, pieces: [piece], markedAt: Date(timeIntervalSince1970: 1), turnID: nil)
+            return LampWritingReview(writingID: "w", document: "outline.md", marks: [mark])
+        }
+        let copied = review("é")
+        let updated = review("e\u{301}")
+        try store.save(copied)
+        try store.save(updated)
+        try store.removeIfUnchanged(copied)
+        let current = try store.review(writingID: "w", document: "outline.md")
+        #expect(try current.encoded() == updated.encoded())
+        try store.removeIfUnchanged(updated)
+        #expect(try store.review(writingID: "w", document: "outline.md").isEmpty)
     }
 
     @Test func aDownloadedCopyIsMergedNotPutOver() throws {

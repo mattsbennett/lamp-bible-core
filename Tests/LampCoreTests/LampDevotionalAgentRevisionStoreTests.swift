@@ -35,6 +35,31 @@ struct LampDevotionalAgentRevisionStoreTests {
         #expect(revisions[1].providerName == "Codex")
     }
 
+    @Test func anIncomingPublicationCanRetryUnderAProvenCaseAlias() throws {
+        typealias Store = LampDevotionalAgentRevisionStore
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let event = UUID()
+        func file(_ path: String, after: String = "é") throws -> LampDevotionalAgentRevision? {
+            try Store.record(
+                kind: .incomingChange, documentPath: path, before: "A", after: after,
+                observedCompanion: true, eventID: event, in: root
+            )
+        }
+        try Data("é".utf8).write(to: root.appendingPathComponent("Outline.md"))
+        _ = try file("outline.md")
+        if FileManager.default.fileExists(atPath: root.appendingPathComponent("outline.md").path) {
+            let retry = try #require(try file("Outline.md"))
+            #expect(retry.id == event && retry.resolvedDocumentPath == "outline.md")
+            #expect(throws: CocoaError.self) { try file("Outline.md", after: "e\u{301}") }
+        } else {
+            #expect(throws: CocoaError.self) { try file("Outline.md") }
+        }
+        #expect(throws: CocoaError.self) { try file("another.md") }
+        #expect(try Store.revisions(in: root, documentPath: "outline.md").map(\.id) == [event])
+    }
+
     @Test func observedCompanionsKeepAliasRewritesExactSpellingAndEmptyRemoval() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

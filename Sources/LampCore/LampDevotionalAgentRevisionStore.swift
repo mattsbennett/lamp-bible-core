@@ -117,11 +117,18 @@ public struct LampDevotionalAgentRevision: Codable, Equatable, Identifiable, Sen
     }
 
     fileprivate func matches(
-        kind: LampDevotionalAgentRevisionKind, path: String, before: String, after: String
+        kind: LampDevotionalAgentRevisionKind, path: String, before: String, after: String,
+        observedIn workspace: URL? = nil
     ) -> Bool {
-        self.kind == kind && resolvedDocumentPath.utf8.elementsEqual(path.utf8)
-            && beforeMarkdown.utf8.elementsEqual(before.utf8)
-            && afterMarkdown.utf8.elementsEqual(after.utf8)
+        guard self.kind == kind, beforeMarkdown.utf8.elementsEqual(before.utf8),
+              afterMarkdown.utf8.elementsEqual(after.utf8) else { return false }
+        if resolvedDocumentPath.utf8.elementsEqual(path.utf8) { return true }
+        // Overlapping editors can file one installation under different
+        // spellings. Only the local publication route can prove an alias.
+        guard kind == .incomingChange, let workspace,
+              resolvedDocumentPath.caseInsensitiveCompare(path) == .orderedSame else { return false }
+        return LampDocumentPublication.route(workspace.appendingPathComponent(resolvedDocumentPath))
+            == LampDocumentPublication.route(workspace.appendingPathComponent(path))
     }
 
     public var resolvedDocumentPath: String {
@@ -675,8 +682,10 @@ public enum LampDevotionalAgentRevisionStore {
         }
         if let eventID, let entry = stored.first(where: { $0.revision.id == eventID }) {
             let previous = entry.revision
-            guard previous.matches(kind: kind, path: documentPath, before: beforeMarkdown, after: afterMarkdown)
-            else { throw CocoaError(.fileWriteFileExists) }
+            guard previous.matches(
+                kind: kind, path: documentPath, before: beforeMarkdown, after: afterMarkdown,
+                observedIn: observed ? workspace : nil
+            ) else { throw CocoaError(.fileWriteFileExists) }
             return previous
         }
         // A larger merge lists the originals, not the intermediate merge.
