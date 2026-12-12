@@ -266,15 +266,9 @@ struct SyncModelConformanceTests {
         // the start of that second, a deletion recorded earlier in it beat
         // a later save.
         try conform("tombstoneSecondsCopy") { f in
-            let entry = LampPersonalDeletionLedger.Entry(presentSince: Int64(f[0]), deletedAt: Int64(f[1]))
-            let modified = Int(f[2])
-            var contribution = LampPersonalDeletionLedger()
-            contribution.set(entry, kind: .devotional, key: "w")
-            if let modified { contribution.accountForStoredWriting("w", modified: modified) }
-            let deleted = f[3] == "true"
-            return entry.isDeleted(itemModified: modified) == deleted
-                && contribution.isDeleted(.devotional, "w", itemModified: nil) == deleted
-                && contribution.entry(.devotional, "w") == .init(presentSince: Int64(f[4]), deletedAt: entry.deletedAt)
+            LampPersonalDeletionLedger.Entry(
+                presentSince: Int64(f[0]), deletedAt: Int64(f[1])
+            ).isDeleted(itemModified: Int(f[2])) == (f[3] == "true")
         }
         try conform("tombstoneMerge") { f in
             let merged = LampPersonalDeletionLedger.Entry(presentSince: Int64(f[0]), deletedAt: Int64(f[1]))

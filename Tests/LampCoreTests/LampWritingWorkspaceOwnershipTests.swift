@@ -208,7 +208,6 @@ struct LampWritingWorkspaceOwnershipTests {
     /// on the line before its declaration.
     @Test(arguments: [
         ("Sources/LampCore/LampSyncRemovedModules.swift", "static func queueToolOutput("),
-        ("Sources/LampCore/LampSyncLibraryPass.swift", "func sweepDocuments("),
         ("Sources/LampCore/LampSyncLibrarySide.swift", "private func takeInDocument("),
         ("Sources/LampCore/LampSyncLibrarySide.swift", "private func removeDocument("),
         ("Sources/LampCore/LampWritingDocumentStore.swift", "static func writeOpened(\n"),

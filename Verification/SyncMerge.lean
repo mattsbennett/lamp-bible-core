@@ -1788,49 +1788,6 @@ def planMarkIsSet (m : Tombstone) : Bool :=
 def stampSet (now : Nat) (m : Tombstone) : Tombstone :=
   mergeTombstone m ⟨some (max now ((m.deletedAt.map (· + 1)).getD now)), none⟩
 
--- A collection can arrive before the matching ledger. Only supply a
--- presence when the stored writing changes the verdict a peer would see.
-def writingContribution (m : Tombstone) (seconds : Option Nat) : Tombstone :=
-  match seconds with
-  | none => m
-  | some s =>
-    if tombstoneDeletes m none && !tombstoneDeletesSecondsCopy m (some s)
-    then stampSet (s * 1000) m else m
-
-theorem aPeerSeesTheStoredWritingVerdict (m : Tombstone) (seconds : Option Nat) :
-    tombstoneDeletes (writingContribution m seconds) none =
-      tombstoneDeletesSecondsCopy m seconds := by
-  cases seconds with
-  | none => rfl
-  | some s =>
-    cases raw : tombstoneDeletes m none with
-    | false =>
-      simp only [writingContribution, raw, Bool.false_and, Bool.false_eq_true, ite_false]
-      symm
-      rcases m with ⟨p, d⟩
-      cases d with
-      | none =>
-        cases p <;> simp [tombstoneDeletesSecondsCopy, tombstoneDeletes] <;> split <;> rfl
-      | some d =>
-        have h : ¬ (later p none).getD 0 ≤ d := of_decide_eq_false raw
-        cases p with
-        | none => simp [later] at h
-        | some p =>
-          simp [later] at h
-          simp only [tombstoneDeletesSecondsCopy]
-          split
-          · exact saveAfterDeletionSurvives p d (by omega)
-          · exact editAfterDeletionSurvives (some p) d _ (by omega)
-    | true =>
-      cases held : tombstoneDeletesSecondsCopy m (some s) with
-      | true => simp [writingContribution, held, raw]
-      | false =>
-        simp only [writingContribution, raw, held, Bool.not_false, Bool.and_self, ite_true]
-        rcases m with ⟨p, d⟩
-        cases p <;> cases d <;>
-          simp only [stampSet, mergeTombstone, later, Option.map, Option.getD, tombstoneDeletes] <;>
-          first | rfl | exact decide_eq_false (by omega)
-
 def stampCleared (now : Nat) (m : Tombstone) : Tombstone :=
   mergeTombstone m ⟨none, some (max now ((m.presentSince.map (· + 1)).getD now))⟩
 
@@ -6006,8 +5963,7 @@ def fieldName (fresh : Nat) : Option PrefField → String
     for d in ms do
       for c in seconds do
         IO.println <| conformanceLine "tombstoneSecondsCopy"
-          [optNat p, optNat d, optNat c, toString (tombstoneDeletesSecondsCopy ⟨p, d⟩ c),
-            optNat (writingContribution ⟨p, d⟩ c).presentSince]
+          [optNat p, optNat d, optNat c, toString (tombstoneDeletesSecondsCopy ⟨p, d⟩ c)]
   let few := [none, some 1, some 2]
   for ap in few do
     for ad in few do

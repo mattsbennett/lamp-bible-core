@@ -214,7 +214,7 @@ extension LampSyncBundleLedgers {
         readingState: LampBookReadingStateStore = LampBookReadingStateStore()
     ) async throws -> Contribution {
         Contribution(
-            personal: try await library.personalDeletionContribution(),
+            personal: try await library.personalDeletionLedger(),
             decks: try LampPresentationDeckSync.deletions(
                 in: library.rootURL, fileManager: fileManager
             ),

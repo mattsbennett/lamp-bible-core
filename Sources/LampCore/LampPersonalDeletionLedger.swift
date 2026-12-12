@@ -98,16 +98,6 @@ public struct LampPersonalDeletionLedger: Equatable, Sendable {
         entries[kind] ?? [:]
     }
 
-    /// A synced writing can arrive before the ledger recording its save.
-    /// If the row alone defeats a deletion, carry that fact to peers that
-    /// don't hold the row yet. Use its second and the smallest adjustment
-    /// past the deletion, so repeated passes never advance the clock.
-    mutating func accountForStoredWriting(_ id: String, modified: Int) {
-        guard let entry = entry(.devotional, id), entry.isDeleted(itemModified: nil),
-              !entry.isDeleted(itemModified: modified) else { return }
-        recordPresence(.devotional, id, at: LampPersonalSaveStamp.startOfSecond(Int64(modified)))
-    }
-
     public mutating func set(_ entry: Entry, kind: LampPersonalItemKind, key: String) {
         entries[kind, default: [:]][key] = entry
     }
