@@ -71,7 +71,7 @@ struct LampWorkspaceFileOpeningTests {
 
         #expect(LampWorkspaceTextFileStore.relativePath(of: file, in: workspace) == nil)
         #expect(throws: (any Error).self) {
-            try LampWorkspaceTextFileStore.writeOpened("changed", to: file, in: workspace)
+            try LampWorkspaceTextFileStore.writeOpened("changed", to: file, in: workspace, expecting: .text("original"))
         }
         #expect(try String(contentsOf: file, encoding: .utf8) == "original")
     }
@@ -287,7 +287,7 @@ struct LampWorkspaceFileOpeningTests {
         let outside = workspace.deletingLastPathComponent()
             .appendingPathComponent("escape-\(UUID().uuidString).md")
         #expect(throws: (any Error).self) {
-            try LampWorkspaceTextFileStore.writeOpened("x", to: outside, in: workspace)
+            try LampWorkspaceTextFileStore.writeOpened("x", to: outside, in: workspace, expecting: .absent)
         }
         #expect(!FileManager.default.fileExists(atPath: outside.path))
     }

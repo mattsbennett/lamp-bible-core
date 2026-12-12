@@ -233,15 +233,6 @@ public enum LampWorkspaceTextFileStore {
         try LampWritingDocumentStore.writeOpened(contents, to: fileURL, in: workspaceURL, expecting: expectation)
     }
 
-    /// Compatibility for the Mac editor while it still compares before calling.
-    public static func writeOpened(
-        _ contents: String,
-        to fileURL: URL,
-        in workspaceURL: URL
-    ) throws {
-        _ = try writeOpened(contents, to: fileURL, in: workspaceURL, expecting: .force)
-    }
-
     // MARK: - Deleting a document
 
     /// Moves one of the writer's documents to the Trash, on the writer's word.

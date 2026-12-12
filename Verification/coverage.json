@@ -1013,7 +1013,7 @@
       "conformance": [
         "openedDocumentSave"
       ],
-      "boundary": "An opened save supplies the expected text, absence or intentional force. The Mac editor still compares separately and calls the compatibility overload, which forwards as force. LampWorkspaceFileOpeningTests check nested paths, links, UTF-8 decoding, byte-order marks and preservation of unchanged bytes and dates. Import undo compares exact bytes separately."
+      "boundary": "An opened save supplies the expected text, absence or intentional force. LampWorkspaceFileOpeningTests check nested paths, links, UTF-8 decoding, byte-order marks and preservation of unchanged bytes and dates. Import undo compares exact bytes separately."
     },
     "Sources/LampCore/LampWritingDocumentStore.swift": {
       "rules": [
@@ -1219,6 +1219,12 @@
         "resolvedChoiceWinsOnTheOtherDevice"
       ],
       "boundary": "Shows a set-aside conflict and passes the person's choice to LampLibrary.resolveSyncConflict; the choice itself is core's."
+    },
+    "../lamp-bible-macos/Sources/LampBibleMac/Library/DevotionalEditorView.swift": {
+      "rules": [
+        "openedDocumentSave"
+      ],
+      "boundary": "The Mac editor expects the persisted text for edits and revision restores. Keep Mine expects the version shown, and Keep It expects absence. Core compares and writes under the document lock. WorkspaceConflictTests, WorkspaceDiskChangeTests and PageReleaseReadsTests check the page hand-off, conflict answers, close and Trash preparation, history, review carry and restore settlement on the main actor."
     },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncErrorText.swift": {
       "boundary": "Sentences for sync errors shown to the person. Core's errors now carry their own descriptions; this decides nothing."
