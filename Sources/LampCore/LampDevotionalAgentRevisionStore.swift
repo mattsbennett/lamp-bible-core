@@ -345,9 +345,12 @@ public actor LampDevotionalAgentRevisionHistory {
 
     public func revisions(
         in workspace: URL,
-        documentPath: String = LampDevotionalAgentRevisionStore.primaryDocumentPath
+        documentPath: String = LampDevotionalAgentRevisionStore.primaryDocumentPath,
+        includingAliases: (@Sendable (String) -> Bool)? = nil
     ) throws -> [LampDevotionalAgentRevision] {
-        try LampDevotionalAgentRevisionStore.revisions(in: workspace, documentPath: documentPath)
+        try LampDevotionalAgentRevisionStore.revisions(
+            in: workspace, documentPath: documentPath, includingAliases: includingAliases
+        )
     }
 
     @discardableResult
@@ -412,12 +415,20 @@ public enum LampDevotionalAgentRevisionStore {
     /// The history to show for one document, newest first.
     public static func revisions(
         in workspace: URL,
-        documentPath: String = primaryDocumentPath
+        documentPath: String = primaryDocumentPath,
+        includingAliases: ((String) -> Bool)? = nil
     ) throws -> [LampDevotionalAgentRevision] {
-        currentRevisions(
-            try storedRevisions(in: workspace).map(\.revision),
-            documentPath: documentPath
-        )
+        let revisions = try storedRevisions(in: workspace).map(\.revision)
+        // Revision members are write-once. Let the reader prove older
+        // spellings, once per distinct path, without rewriting any member
+        // or changing how recording and compaction group revisions.
+        var paths: Set<String> = [documentPath]
+        if let includingAliases {
+            for path in Set(revisions.map(\.resolvedDocumentPath)) where path != documentPath && includingAliases(path) {
+                paths.insert(path)
+            }
+        }
+        return currentRevisions(revisions, documentPaths: paths)
     }
 
     /// What the agent changed during one turn of a chat, by document,
@@ -488,11 +499,11 @@ public enum LampDevotionalAgentRevisionStore {
     /// What `revisions` answers, from history that has already been read.
     private static func currentRevisions(
         _ revisions: [LampDevotionalAgentRevision],
-        documentPath: String
+        documentPaths: Set<String>
     ) -> [LampDevotionalAgentRevision] {
         LampDevotionalAgentRevisionCompactor
             .removingReplaced(revisions)
-            .filter { $0.resolvedDocumentPath == documentPath && !$0.isNoOp }
+            .filter { documentPaths.contains($0.resolvedDocumentPath) && !$0.isNoOp }
             .sorted {
                 ($0.effectiveDate, $0.createdAt, $0.id.uuidString)
                     > ($1.effectiveDate, $1.createdAt, $1.id.uuidString)
@@ -566,7 +577,7 @@ public enum LampDevotionalAgentRevisionStore {
         // read it, compaction read it again, and an autosave read it once more
         // before calling in — megabytes of JSON three times over, for one save.
         let stored = try storedRevisions(in: workspace)
-        let latest = currentRevisions(stored.map(\.revision), documentPath: documentPath).first
+        let latest = currentRevisions(stored.map(\.revision), documentPaths: [documentPath]).first
 
         // File notifications and polling can report the same atomic replacement
         // more than once. A change that lands on the state the latest revision
