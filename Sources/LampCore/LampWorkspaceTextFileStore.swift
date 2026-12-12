@@ -159,7 +159,12 @@ public enum LampWorkspaceTextFileStore {
         return fileComponents.dropFirst(workspaceComponents.count).joined(separator: "/")
     }
 
-    /// Opens any readable text file inside the workspace, at any depth.
+    static func isEditableText(_ text: String) -> Bool {
+        !text.utf8.contains(0)
+    }
+
+    /// Opens any readable text file inside the workspace, at any depth,
+    /// provided the route to it does not go through a symbolic link.
     ///
     /// The document tabs list only the writing's companions on purpose —
     /// infrastructure, context and skills would bury them — but anything in the
@@ -170,19 +175,14 @@ public enum LampWorkspaceTextFileStore {
         at url: URL,
         in workspaceURL: URL
     ) throws -> LampWorkspaceTextFileSnapshot {
-        guard relativePath(of: url, in: workspaceURL) != nil else {
+        guard relativePath(of: url, in: workspaceURL) != nil,
+              (try? LampWritingDocumentStore.openedFileIsPresent(at: url, in: workspaceURL)) == true else {
             throw CocoaError(.fileReadNoPermission, userInfo: [
-                NSLocalizedDescriptionKey: "Only files inside this writing's workspace can be opened here.",
-            ])
-        }
-        let values = try url.resourceValues(forKeys: [.isRegularFileKey])
-        guard values.isRegularFile == true else {
-            throw CocoaError(.fileReadUnknown, userInfo: [
-                NSLocalizedDescriptionKey: "\(url.lastPathComponent) is not a file.",
+                NSLocalizedDescriptionKey: "Choose a file inside this writing's workspace without going through a symbolic link.",
             ])
         }
         guard let contents = try? String(contentsOf: url, encoding: .utf8),
-              !contents.unicodeScalars.contains(where: { $0.value == 0 }) else {
+              isEditableText(contents) else {
             throw CocoaError(.fileReadInapplicableStringEncoding, userInfo: [
                 NSLocalizedDescriptionKey: "\(url.lastPathComponent) is not a text file, so it can't be edited here.",
             ])

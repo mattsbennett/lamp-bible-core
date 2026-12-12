@@ -65,6 +65,13 @@ public struct LampExclusivePlacement: Sendable {
             rename: LampPlatformFile.renameExclusive,
             link: LampPlatformFile.link
         )
+
+        /// Publish only where nothing is. The caller removes the staging
+        /// name afterwards since a hard link leaves both names in place.
+        package func moveExclusively(_ from: URL, to destination: URL) -> Int32 {
+            let failure = rename(from.path, destination.path)
+            return LampExclusivePlacement.isUnsupported(failure) ? link(from.path, destination.path) : failure
+        }
     }
 
     public enum Outcome: Equatable, Sendable {
@@ -164,11 +171,7 @@ public struct LampExclusivePlacement: Sendable {
         // An exclusive rename, or a link where there is none. Either may be
         // the one to say the staging folder is on another volume: the link
         // does where the C library has no exclusive rename.
-        func moveExclusively(_ from: URL) -> Int32 {
-            let failure = moves.rename(from.path, destination.path)
-            return Self.isUnsupported(failure) ? moves.link(from.path, destination.path) : failure
-        }
-        var failure = moveExclusively(incoming)
+        var failure = moves.moveExclusively(incoming, to: destination)
         if failure == EXDEV {
             folderDate = (try? fileManager.attributesOfItem(atPath: folder.path))?[.modificationDate] as? Date
             let beside = folder.appendingPathComponent("\(stagingFolder.lastPathComponent)-\(UUID().uuidString)")
@@ -176,7 +179,7 @@ public struct LampExclusivePlacement: Sendable {
             incoming = beside
             // A copy on the destination's volume: a file of its own.
             moved = FileIdentity(of: incoming)
-            failure = moveExclusively(incoming)
+            failure = moves.moveExclusively(incoming, to: destination)
         }
         if Self.isUnsupported(failure) {
             if let held = try held(incoming, at: destination) {

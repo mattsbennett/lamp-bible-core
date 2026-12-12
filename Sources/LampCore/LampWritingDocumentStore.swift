@@ -292,14 +292,29 @@ public struct LampWritingDocumentStore: Sendable {
     /// Hold the intake lock from the first observation through publication.
     static func writeOpened(
         _ contents: String, to url: URL, in workspace: URL,
-        expecting expectation: LampWorkspaceTextFileStore.Expectation
+        expecting expectation: LampWorkspaceTextFileStore.Expectation,
+        beforePublishing: ((URL) throws -> Void)? = nil
     ) throws -> LampWorkspaceTextFileStore.SaveResult {
         try locks.holding(url) {
+            guard LampWorkspaceTextFileStore.isEditableText(contents) else {
+                throw CocoaError(.fileWriteInapplicableStringEncoding)
+            }
             let current = try openedText(at: url, in: workspace)
             let result = openedDocumentSave(contents, current: current, expecting: expectation)
             if case .saved = result {
-                // Exclusive creation also protects a file made outside this process.
-                try Data(contents.utf8).write(to: url, options: current == nil ? .withoutOverwriting : .atomic)
+                let data = Data(contents.utf8)
+                if current == nil {
+                    // Readers outside the lock must see the whole file on first sight.
+                    // Another process may claim the name while we stage it.
+                    let staged = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString)")
+                    try data.write(to: staged, options: .withoutOverwriting)
+                    defer { try? FileManager.default.removeItem(at: staged) }
+                    try beforePublishing?(staged)
+                    let failure = LampExclusivePlacement.Moves.system.moveExclusively(staged, to: url)
+                    guard failure == 0 else { throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO) }
+                } else {
+                    try data.write(to: url, options: .atomic)
+                }
             }
             return result
         }
@@ -321,9 +336,16 @@ public struct LampWritingDocumentStore: Sendable {
         return .saved(previous: current)
     }
 
-    /// Recheck the route even for a missing leaf. A link to another file in
-    /// this workspace would also take us outside the lock for this path.
     private static func openedText(at url: URL, in workspace: URL) throws -> String? {
+        guard try openedFileIsPresent(at: url, in: workspace) else { return nil }
+        let text = try String(contentsOf: url, encoding: .utf8)
+        guard LampWorkspaceTextFileStore.isEditableText(text) else { throw CocoaError(.fileReadInapplicableStringEncoding) }
+        return text
+    }
+
+    /// Check the original route on open and again on save, even for a missing
+    /// leaf. A link within the workspace would bypass the target's lock.
+    static func openedFileIsPresent(at url: URL, in workspace: URL) throws -> Bool {
         guard url.isFileURL, workspace.isFileURL,
               !url.path.utf8.contains(0), !url.pathComponents.contains(".."),
               !workspace.path.utf8.contains(0), !workspace.pathComponents.contains(".."),
@@ -344,15 +366,12 @@ public struct LampWritingDocumentStore: Sendable {
             return true
         }
         var parent = workspace
-        guard try present(parent, directory: true) else { return nil }
+        guard try present(parent, directory: true) else { return false }
         for part in LampPath.components(path).dropLast() {
             parent = parent.appendingPathComponent(part, isDirectory: true)
-            guard try present(parent, directory: true) else { return nil }
+            guard try present(parent, directory: true) else { return false }
         }
-        guard try present(url, directory: false) else { return nil }
-        let text = try String(contentsOf: url, encoding: .utf8)
-        guard !text.utf8.contains(0) else { throw CocoaError(.fileReadInapplicableStringEncoding) }
-        return text
+        return try present(url, directory: false)
     }
 
     private static let locks = FileLocks()

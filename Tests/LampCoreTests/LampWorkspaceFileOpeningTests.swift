@@ -115,6 +115,72 @@ struct LampWorkspaceFileOpeningTests {
         #expect(try String(contentsOf: file, encoding: .utf8) == "after")
     }
 
+    @Test func aDirectoryLinkWithinTheWorkspaceCannotOpenAnEditableTab() throws {
+        let workspace = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let directory = workspace.appendingPathComponent("deck")
+        let file = directory.appendingPathComponent("notes.md")
+        try Data("original".utf8).write(to: file)
+        let link = workspace.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: directory)
+        let alias = link.appendingPathComponent("notes.md")
+
+        #expect(try LampWorkspaceTextFileStore.openableSnapshot(at: file, in: workspace).contents == "original")
+        #expect(throws: CocoaError.self) {
+            try LampWorkspaceTextFileStore.openableSnapshot(at: alias, in: workspace)
+        }
+        #expect(throws: CocoaError.self) {
+            try LampWorkspaceTextFileStore.writeOpened("edit", to: alias, in: workspace, expecting: .force)
+        }
+        #expect(try Data(contentsOf: file) == Data("original".utf8))
+    }
+
+    @Test func submittedNullCannotReplaceOrRecreateText() throws {
+        let workspace = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let file = workspace.appendingPathComponent("notes.md")
+        #expect(throws: CocoaError.self) {
+            try LampWorkspaceTextFileStore.writeOpened("a\0b", to: file, in: workspace, expecting: .absent)
+        }
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        try Data("original".utf8).write(to: file)
+        for expectation in [LampWorkspaceTextFileStore.Expectation.text("original"), .force] {
+            #expect(throws: CocoaError.self) {
+                try LampWorkspaceTextFileStore.writeOpened("a\0b", to: file, in: workspace, expecting: expectation)
+            }
+            #expect(try Data(contentsOf: file) == Data("original".utf8))
+        }
+        #expect(try LampWorkspaceTextFileStore.writeOpened("edit", to: file, in: workspace, expecting: .force)
+            == .saved(previous: "original"))
+    }
+
+    @Test func recreationPublishesTheCompleteStagedFileExclusively() throws {
+        let workspace = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let file = workspace.appendingPathComponent("notes.md")
+        let text = "first line\nlast line"
+        var staged: LampExclusivePlacement.FileIdentity?
+        let result = try LampWritingDocumentStore.writeOpened(text, to: file, in: workspace, expecting: .force) { url in
+            #expect(try Data(contentsOf: url) == Data(text.utf8))
+            #expect(!FileManager.default.fileExists(atPath: file.path))
+            #expect(try LampWorkspaceTextFileStore.snapshots(in: workspace).isEmpty)
+            staged = try #require(LampExclusivePlacement.FileIdentity(of: url))
+        }
+        #expect(result == .saved(previous: nil))
+        #expect(staged != nil)
+        #expect(LampExclusivePlacement.FileIdentity(of: file) == staged)
+        #expect(try Data(contentsOf: file) == Data(text.utf8))
+
+        try FileManager.default.removeItem(at: file)
+        #expect(throws: (any Error).self) {
+            try LampWritingDocumentStore.writeOpened(text, to: file, in: workspace, expecting: .absent) { _ in
+                try Data("other".utf8).write(to: file, options: .withoutOverwriting)
+            }
+        }
+        #expect(try Data(contentsOf: file) == Data("other".utf8))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: workspace.path).sorted() == ["deck", "notes.md"])
+    }
+
     @Test func identicalTextPreservesBytesAndDateAndForceReturnsTheDisplacedText() throws {
         let workspace = try makeWorkspace()
         defer { try? FileManager.default.removeItem(at: workspace) }
