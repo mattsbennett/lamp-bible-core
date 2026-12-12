@@ -365,7 +365,9 @@ bundle and are joined, never replaced (`LampSyncBundleLedgers`).
 
 An inventory dates a returned source past any deletion it knows
 (`sourceAttachment`). On the first listing only a removal here proves a
-return. An incomplete listing retains each unresolved source baseline.
+return. A listing replaces the source baselines with what it found, so a context
+folder that could not be listed in part dates its unchanged sources as
+returns once it can be (a recorded limit).
 Downloads leave the portable time alone. A second removal covers
 the attachment in the ledger and the manifest queue (`sourceDeletionTime`).
 
