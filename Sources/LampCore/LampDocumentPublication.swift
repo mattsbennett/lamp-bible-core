@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 import LampModuleKit
 
@@ -45,7 +46,7 @@ public struct LampDocumentPublication: Equatable, Sendable {
     private final class Registry: @unchecked Sendable {
         let lock = NSLock()
         var routes: [Data: Route] = [:]
-        var deliveries: [UUID: Delivery] = [:]
+        var deliveries: [UUID: Subscriber] = [:]
     }
 
     private static let registry = Registry()
@@ -110,16 +111,35 @@ public struct LampDocumentPublication: Equatable, Sendable {
     /// *all* document locks, including the primary when keeping a copy.
     public typealias Delivery = @Sendable (Self) -> (@Sendable () -> Void)?
 
+    private struct Subscriber: Sendable {
+        let deliver: Delivery
+        let pending: DispatchGroup
+    }
+
     public final class Subscription: Sendable {
         private let id = UUID()
+        private let pending = DispatchGroup()
 
         public init(_ deliver: @escaping Delivery) {
-            registry.lock.withLock { registry.deliveries[id] = deliver }
+            registry.lock.withLock { registry.deliveries[id] = Subscriber(deliver: deliver, pending: pending) }
         }
 
-        deinit {
-            _ = registry.lock.withLock { registry.deliveries.removeValue(forKey: id) }
+        /// Detach at the same boundary as a generation's subscriber snapshot.
+        /// Wait only for reservations, never for work deferred until unlock.
+        public func finish() async {
+            let reservations = unsubscribe()
+            await withCheckedContinuation { continuation in
+                reservations.notify(queue: .global()) { continuation.resume() }
+            }
         }
+
+        @discardableResult
+        func unsubscribe() -> DispatchGroup {
+            _ = registry.lock.withLock { registry.deliveries.removeValue(forKey: id) }
+            return pending
+        }
+
+        deinit { unsubscribe() }
     }
 
     /// A document operation is synchronous. Scope the callbacks to this
@@ -173,11 +193,13 @@ public struct LampDocumentPublication: Equatable, Sendable {
                 generation: next, modified: modified
             )
             registry.routes[key]?.watch?.change = change
+            for subscriber in registry.deliveries.values { subscriber.pending.enter() }
             return (change, registry.deliveries.values)
         }
         beforeDelivery()
-        for deliver in deliveries {
-            if let action = deliver(change) { DocumentLocks.afterUnlock(action) }
+        for subscriber in deliveries {
+            if let action = subscriber.deliver(change) { DocumentLocks.afterUnlock(action) }
+            subscriber.pending.leave()
         }
         notify?(change)
         return change

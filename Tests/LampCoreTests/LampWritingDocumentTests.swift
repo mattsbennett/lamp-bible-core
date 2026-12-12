@@ -169,6 +169,29 @@ struct LampWritingDocumentStoreTests {
         }
     }
 
+    @Test func unsubscribingBetweenCommitAndDeliveryWaitsForTheReservation() async throws {
+        let store = try temporaryStore()
+        defer { try? FileManager.default.removeItem(at: store.rootURL) }
+        let url = try store.url(writingID: "w", name: "outline.md")
+        let events = LockedValue<[UInt64]>([])
+        let listener = LampDocumentPublication.Subscription { change in
+            if change.url == url { events.withLock { $0.append(change.generation) } }
+            return nil
+        }
+        let change = LampWritingDocumentStore.locks.holding(url) {
+            LampDocumentPublication.record(
+                at: url, from: .init(at: url, data: Data("old".utf8)), to: nil, source: .remoteRemoval,
+                beforeDelivery: {
+                    #expect(events.withLock { $0.isEmpty })
+                    #expect(listener.unsubscribe().wait(timeout: .now()) == .timedOut)
+                }
+            )
+        }
+        await listener.finish()
+        _ = try store.takeIn(downloaded: Data("later".utf8), path: path, agreedDigest: nil, localDevice: "Mac")
+        #expect(events.withLock { $0 } == [change.generation])
+    }
+
     @Test func deliveryReservesUnderLockAndDrainsOutsideTheOutermostLock() throws {
         let store = try temporaryStore()
         defer { try? FileManager.default.removeItem(at: store.rootURL) }
