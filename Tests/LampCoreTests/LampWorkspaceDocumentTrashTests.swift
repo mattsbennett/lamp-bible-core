@@ -90,6 +90,27 @@ struct LampWorkspaceDocumentTrashTests {
         #expect(FileManager.default.fileExists(atPath: elsewhere.path))
     }
 
+    @Test func trashAcceptsTheListedTextWithNullButUndoStillRequiresExactBytes() async throws {
+        let root = try workspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("notes.md")
+        let text = "a\0b"
+        try Data(("\u{FEFF}" + text).utf8).write(to: file)
+        let listed = try #require(try LampWorkspaceTextFileStore.snapshots(in: root).first)
+        #expect(listed.contents == text)
+        let trasher = Trasher()
+        await #expect(throws: LampWorkspaceTextFileStore.TrashRefusal.fileChanged("notes.md")) {
+            try await LampWorkspaceTextFileStore.moveToTrash(
+                file, in: root, expectingBytes: Data(text.utf8), trash: { try trasher.trash($0) }
+            )
+        }
+        #expect(trasher.trashed.isEmpty)
+        try await LampWorkspaceTextFileStore.moveToTrash(
+            file, in: root, expecting: listed.contents, trash: { try trasher.trash($0) }
+        )
+        #expect(trasher.trashed == [file])
+    }
+
     /// A file with a byte-order mark reads as the editor read it, so it is
     /// not taken to have changed; one that no longer reads as text is.
     @Test func theFileIsComparedAsTheEditorReadsIt() async throws {

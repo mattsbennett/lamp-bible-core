@@ -136,6 +136,31 @@ struct LampWorkspaceFileOpeningTests {
         #expect(try Data(contentsOf: file) == Data("keep".utf8))
     }
 
+    @Test(arguments: [
+        ("a\0b", "ab"),
+        ("before", "a\0b"),
+        ("\u{FEFF}before", "after"),
+        ("before", "\u{FEFF}after"),
+    ])
+    func theMacWriterSavesTheSubmittedUTF8(original: String, edit: String) throws {
+        let workspace = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let file = workspace.appendingPathComponent("notes.md")
+        try Data(original.utf8).write(to: file)
+        try LampWorkspaceTextFileStore.writeOpened(edit, to: file, in: workspace)
+        #expect(try Data(contentsOf: file) == Data(edit.utf8))
+    }
+
+    @Test func theMacWriterReplacesAnEquivalentSpelling() throws {
+        let workspace = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let file = workspace.appendingPathComponent("notes.md")
+        try Data("Cafe\u{301}".utf8).write(to: file)
+        let submitted = "Caf\u{e9}"
+        try LampWorkspaceTextFileStore.writeOpened(submitted, to: file, in: workspace)
+        #expect(try Data(contentsOf: file) == Data(submitted.utf8))
+    }
+
     @Test func aDirectoryLinkWithinTheWorkspaceCannotOpenAnEditableTab() throws {
         let workspace = try makeWorkspace()
         defer { try? FileManager.default.removeItem(at: workspace) }
@@ -247,7 +272,8 @@ struct LampWorkspaceFileOpeningTests {
         try (signature + Data("initial".utf8)).write(to: file)
         #expect(try LampWorkspaceTextFileStore.snapshots(in: workspace).first?.contents == "initial")
         let edit = "Cafe\u{301}\u{FEFF}."
-        try LampWorkspaceTextFileStore.writeOpened(edit, to: file, in: workspace)
+        #expect(try LampWorkspaceTextFileStore.writeOpened(edit, to: file, in: workspace, expecting: .force)
+            == .saved(previous: "initial"))
         #expect(try Data(contentsOf: file) == signature + Data(edit.utf8))
         let opened = try LampWorkspaceTextFileStore.openableSnapshot(at: file, in: workspace)
         #expect(opened.contents.utf8.elementsEqual(edit.utf8))
@@ -264,6 +290,29 @@ struct LampWorkspaceFileOpeningTests {
         #expect(try LampWorkspaceTextFileStore.writeOpened(revised, to: file, in: workspace, expecting: .text(literal))
             == .saved(previous: literal))
         #expect(try Data(contentsOf: file) == signature + Data((literal + " edited").utf8))
+    }
+
+    @Test(arguments: [true, false])
+    func aLiteralLeadingMarkDoesNotHideAConflict(removed: Bool) throws {
+        let workspace = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let file = workspace.appendingPathComponent("notes.md")
+        try Data("\u{FEFF}\u{FEFF}text".utf8).write(to: file)
+        let opened = try LampWorkspaceTextFileStore.openableSnapshot(at: file, in: workspace)
+        if removed {
+            try FileManager.default.removeItem(at: file)
+        } else {
+            try Data("incoming".utf8).write(to: file)
+        }
+        let result = try LampWorkspaceTextFileStore.writeOpened(
+            opened.contents + " edited", to: file, in: workspace, expecting: .text(opened.contents)
+        )
+        #expect(result == (removed ? .removed : .changed("incoming")))
+        if removed {
+            #expect(!FileManager.default.fileExists(atPath: file.path))
+        } else {
+            #expect(try Data(contentsOf: file) == Data("incoming".utf8))
+        }
     }
 
     @Test func aLiteralLeadingMarkCannotBecomeASignature() throws {
@@ -283,7 +332,7 @@ struct LampWorkspaceFileOpeningTests {
         let original = Data("original".utf8)
         try original.write(to: file)
         #expect {
-            try LampWorkspaceTextFileStore.writeOpened(submitted, to: file, in: workspace)
+            try LampWorkspaceTextFileStore.writeOpened(submitted, to: file, in: workspace, expecting: .force)
         } throws: { ($0 as? CocoaError)?.code == .fileWriteInapplicableStringEncoding }
         #expect(try Data(contentsOf: file) == original)
         #expect(throws: CocoaError.self) {
@@ -352,6 +401,9 @@ struct LampWorkspaceFileOpeningTests {
         defer { try? FileManager.default.removeItem(at: workspace) }
         let outside = workspace.deletingLastPathComponent()
             .appendingPathComponent("escape-\(UUID().uuidString).md")
+        #expect {
+            try LampWorkspaceTextFileStore.writeOpened("x", to: outside, in: workspace)
+        } throws: { ($0 as? CocoaError)?.code == .fileWriteNoPermission }
         #expect(throws: (any Error).self) {
             try LampWorkspaceTextFileStore.writeOpened("x", to: outside, in: workspace, expecting: .absent)
         }

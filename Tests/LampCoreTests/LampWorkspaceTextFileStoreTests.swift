@@ -66,6 +66,11 @@ struct LampWorkspaceTextFileStoreTests {
         try LampWorkspaceTextFileStore.write("# Revised", to: outline, in: workspace)
         #expect(try String(contentsOf: outline, encoding: .utf8) == "# Revised")
 
+        let draft = workspace.appendingPathComponent("draft.md")
+        try Data("\u{FEFF}old".utf8).write(to: draft)
+        try LampWorkspaceTextFileStore.write("restored", to: draft, in: workspace)
+        #expect(try Data(contentsOf: draft) == Data("restored".utf8))
+
         let marked = workspace.appendingPathComponent("\u{301}notes.md")
         try LampWorkspaceTextFileStore.write("Notes", to: marked, in: workspace)
         #expect(try Data(contentsOf: marked) == Data("Notes".utf8))

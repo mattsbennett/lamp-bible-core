@@ -123,7 +123,7 @@ public enum LampWorkspaceTextFileStore {
                   supportedExtensions.contains(url.pathExtension.lowercased()),
                   !excluded.contains(url.lastPathComponent.lowercased()),
                   // The Mac treats an omitted companion as removed. Keep listing
-                  // valid UTF-8 containing NUL even though a save must refuse it.
+                  // valid UTF-8 containing NUL even though a conditional save refuses it.
                   let data = try? Data(contentsOf: url),
                   let contents = editorText(data) else {
                 return nil
@@ -139,14 +139,17 @@ public enum LampWorkspaceTextFileStore {
         to fileURL: URL,
         in workspaceURL: URL
     ) throws {
-        guard fileURL.deletingLastPathComponent().standardizedFileURL.path.utf8
-                .elementsEqual(workspaceURL.standardizedFileURL.path.utf8),
+        let workspace = workspaceURL.standardizedFileURL.resolvingSymlinksInPath()
+        let parent = fileURL.deletingLastPathComponent()
+            .standardizedFileURL
+            .resolvingSymlinksInPath()
+        guard parent == workspace,
               supportedExtensions.contains(fileURL.pathExtension.lowercased()) else {
             throw CocoaError(.fileWriteNoPermission, userInfo: [
                 NSLocalizedDescriptionKey: "Workspace documents must be Markdown or text files stored at the top level of the writing workspace.",
             ])
         }
-        _ = try writeOpened(contents, to: fileURL, in: workspaceURL, expecting: .force)
+        try LampWritingDocumentStore.writeOpened(contents, to: fileURL)
     }
 
     // MARK: - Opening a file by hand
@@ -252,13 +255,19 @@ public enum LampWorkspaceTextFileStore {
         try LampWritingDocumentStore.writeOpened(contents, to: fileURL, in: workspaceURL, expecting: expectation)
     }
 
-    /// Compatibility for the Mac editor while it still compares before calling.
+    /// The Mac compares separately and records the submitted spelling as saved.
+    /// It cannot yet recover edits rejected by the conditional writer.
     public static func writeOpened(
         _ contents: String,
         to fileURL: URL,
         in workspaceURL: URL
     ) throws {
-        _ = try writeOpened(contents, to: fileURL, in: workspaceURL, expecting: .force)
+        guard relativePath(of: fileURL, in: workspaceURL) != nil else {
+            throw CocoaError(.fileWriteNoPermission, userInfo: [
+                NSLocalizedDescriptionKey: "Only files inside this writing's workspace can be saved here.",
+            ])
+        }
+        try LampWritingDocumentStore.writeOpened(contents, to: fileURL)
     }
 
     // MARK: - Deleting a document
@@ -325,7 +334,7 @@ public enum LampWorkspaceTextFileStore {
         // Read as the editor reads it, so a byte-order mark it drops is not
         // a change.
         if let expected {
-            guard let held = try? editableFile(at: fileURL).text, held == expected else {
+            guard let data = try? Data(contentsOf: fileURL), editorText(data) == expected else {
                 throw TrashRefusal.fileChanged(name)
             }
         }

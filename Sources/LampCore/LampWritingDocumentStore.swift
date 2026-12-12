@@ -288,6 +288,13 @@ public struct LampWritingDocumentStore: Sendable {
         (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
     }
 
+    /// The Mac editor still writes its exact submission, serialized with intake.
+    static func writeOpened(_ contents: String, to url: URL) throws {
+        try locks.holding(url) {
+            try contents.write(to: url, atomically: true, encoding: .utf8)
+        }
+    }
+
     /// A hand-opened file can be nested and need not have a document name.
     /// Hold the intake lock from the first observation through publication.
     static func writeOpened(
@@ -298,11 +305,11 @@ public struct LampWritingDocumentStore: Sendable {
         try locks.holding(url) {
             let current = try openedFileIsPresent(at: url, in: workspace)
                 ? LampWorkspaceTextFileStore.editableFile(at: url) : nil
-            let data = try LampWorkspaceTextFileStore.editableData(
-                contents, preservingSignature: current?.hasSignature == true
-            )
             let result = openedDocumentSave(contents, current: current?.text, expecting: expectation)
             if case .saved = result {
+                let data = try LampWorkspaceTextFileStore.editableData(
+                    contents, preservingSignature: current?.hasSignature == true
+                )
                 if current == nil {
                     // Readers outside the lock must see the whole file on first sight.
                     // Another process may claim the name while we stage it.
