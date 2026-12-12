@@ -264,7 +264,29 @@ record being written (0032), carried from the editor's own text, reaching
 over block syntax. The phone keeps its restores owed in memory until the
 owner says otherwise.
 
-1. The work line and a save's carry (`LampWritingReviewWork`), the Mac's.
+1. Done: the work line and a save's carry (`LampWritingReviewWork`) are
+   core's. What holds the app open while work waits is the caller's (the
+   Mac counts pending writes; the phone will take a background task), and
+   so is the check that a save is still what's stored (the Mac compares
+   the Markdown; the phone, the revision). Each library keeps its own save
+   generations (`Saves`), and a carry can say whether it wrote. A late
+   fill reports that it was dropped.
+
+   **Work line hardening, with the backlogs above.** R1's review found
+   behaviour the Mac's code already had, moved unchanged:
+   - An edit, then a details-only save, both before either carry runs:
+     the first carry is overtaken and the second has no text the marks
+     were anchored in, so they're stranded.
+   - Save generations are keyed by `String`, so two writings whose IDs
+     differ only in normalization share a counter.
+   - A fill can be accepted just as the place times out, and then report
+     true for work that's dropped.
+   - A carry checks the marks file exists before its stored check awaits,
+     so a sync deleting the file meanwhile has it written back empty.
+   - A carry's generations are held weakly, so a library released with
+     carries queued lets an overtaken one run.
+   - A prose write with no document isn't in the line, so `drained()`
+     doesn't wait for it.
 2. The session engine, with the Mac's adapter.
 
 In the phone's track: the phone takes the work line and the engine, with the
