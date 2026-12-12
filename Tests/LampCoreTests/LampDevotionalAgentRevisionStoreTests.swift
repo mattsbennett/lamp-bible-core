@@ -405,6 +405,25 @@ struct LampAgentRevisionStoreCompactionTests {
         #expect(try Store.revisions(in: workspace).map(\.id) == [early.id, late.id])
     }
 
+    @Test func anEditInsideAnImportedRunCannotChangeTheUndoBaseline() throws {
+        let workspace = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let turn = UUID()
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        func edit(_ sequence: UInt64, _ before: String, _ after: String) -> LampDevotionalAgentRevision {
+            .init(createdAt: date, kind: .agentEdit, beforeMarkdown: before, afterMarkdown: after,
+                  turnID: turn, sequence: sequence)
+        }
+        let run = LampDevotionalAgentRevisionCompactor.merge(edit(1, "A", "B"), edit(3, "B", "C"))
+        let inside = edit(2, "X", "A")
+        try publish(run, named: "run", in: workspace)
+        try publish(inside, named: "inside", in: workspace)
+        #expect(try Store.stateBefore(turn: turn, in: workspace)["draft.md"] == "A")
+        try Store.compact(in: workspace, now: date)
+        #expect(try Store.stateBefore(turn: turn, in: workspace)["draft.md"] == "A")
+        #expect(try Store.revisions(in: workspace).map(\.id) == [run.id, inside.id])
+    }
+
     @Test func syncedRetriesKeepOneBoundaryByFilename() throws {
         let workspace = try makeWorkspace()
         defer { try? FileManager.default.removeItem(at: workspace) }
@@ -426,6 +445,8 @@ struct LampAgentRevisionStoreCompactionTests {
         try Store.compact(in: workspace, now: date.addingTimeInterval(4))
         #expect(try Store.revisions(in: workspace).map(\.afterMarkdown) == ["C", "M", "B"])
         #expect(try revisionFiles(in: workspace).map(\.lastPathComponent).sorted() == ["a.json", "first.json", "second.json"])
+        // The recovery between the edits keeps both originals out of the sync claims.
+        #expect(Store.retiredRevisions(in: workspace).map(\.publishedName) == ["z.json"])
     }
 
     @Test func conflictingProtectedCopiesAreNeverDiscarded() throws {
@@ -442,6 +463,23 @@ struct LampAgentRevisionStoreCompactionTests {
         }
         #expect(throws: CocoaError.self) { try Store.compact(in: workspace) }
         #expect(try revisionFiles(in: workspace).count == 2)
+    }
+
+    @Test func anImportedMergeCannotRetireAProtectedEvent() throws {
+        let workspace = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let event = UUID()
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        try Store.record(kind: .recoveredTyping, before: "original", after: "typed", eventID: event,
+                         in: workspace, createdAt: date)
+        let merge = LampDevotionalAgentRevision(createdAt: date, kind: .userEdit,
+                                                beforeMarkdown: "A", afterMarkdown: "C",
+                                                updatedAt: date, replacedRevisionIDs: [event, UUID()])
+        try publish(merge, named: "imported", in: workspace)
+        #expect(throws: CocoaError.self) { try Store.revisions(in: workspace) }
+        #expect(throws: CocoaError.self) { try Store.compact(in: workspace, now: date) }
+        #expect(try revisionFiles(in: workspace).count == 2)
+        #expect(Store.retiredRevisions(in: workspace).isEmpty)
     }
 
     @Test func protectedRetryCannotReplaceUnreadableHistory() throws {

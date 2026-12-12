@@ -36,14 +36,19 @@ public struct LampDevotionalAgentRevision: Codable, Equatable, Identifiable, Sen
     public let sequence: UInt64?
     fileprivate let orderDate: Date?
     fileprivate let orderID: UUID?
-    fileprivate var position: (Date, UInt64, String, String) {
-        (orderDate ?? effectiveDate, sequence ?? 0, (orderID ?? id).uuidString, id.uuidString)
+    fileprivate var end: Event {
+        Event(date: orderDate ?? effectiveDate, sequence: sequence ?? 0, id: orderID ?? id)
     }
+    fileprivate var position: (Event, String) { (end, id.uuidString) }
     // Undo needs the start of a run even when two runs share their end.
-    fileprivate struct Event: Codable, Equatable, Sendable {
+    fileprivate struct Event: Codable, Comparable, Sendable {
         let date: Date
         let sequence: UInt64
         let id: UUID
+
+        static func < (lhs: Self, rhs: Self) -> Bool {
+            (lhs.date, lhs.sequence, lhs.id.uuidString) < (rhs.date, rhs.sequence, rhs.id.uuidString)
+        }
     }
     fileprivate var firstEvent: Event?
     fileprivate var start: Event {
@@ -51,10 +56,7 @@ public struct LampDevotionalAgentRevision: Codable, Equatable, Identifiable, Sen
         firstEvent ?? Event(date: updatedAt == nil ? orderDate ?? createdAt : createdAt,
                             sequence: sequence ?? 0, id: orderID ?? id)
     }
-    fileprivate var undoPosition: (Date, UInt64, String, String) {
-        let event = start
-        return (event.date, event.sequence, event.id.uuidString, id.uuidString)
-    }
+    fileprivate var undoPosition: (Event, String) { (start, id.uuidString) }
     public let createdAt: Date
     public let kind: LampDevotionalAgentRevisionKind
     public let providerName: String?
@@ -327,6 +329,8 @@ public enum LampDevotionalAgentRevisionCompactor {
               // before the *earlier* turn, and undoing the later one would
               // put the draft back further than it was asked to.
               earlier.turnID == later.turnID,
+              // Runs sorted by their last event can still overlap after sync.
+              earlier.end < later.start,
               later.beforeMarkdown == earlier.afterMarkdown
         else { return false }
         let gap = later.createdAt.timeIntervalSince(earlier.effectiveDate)
@@ -1295,6 +1299,16 @@ public enum LampDevotionalAgentRevisionStore {
                   let revision = try? decoder.decode(LampDevotionalAgentRevision.self, from: data)
             else { return nil }
             return StoredRevision(url: url, revision: revision)
+        }
+        // A merge can arrive after the protected event whose ID it claims.
+        // Reject the collision before compaction can retire that event.
+        let protectedIDs = Set(decoded.lazy.filter { $0.revision.kind.isProtected }.map { $0.revision.id })
+        if !protectedIDs.isEmpty {
+            for entry in decoded {
+                if let replaced = entry.revision.replacedRevisionIDs, !protectedIDs.isDisjoint(with: replaced) {
+                    throw CocoaError(.fileWriteFileExists)
+                }
+            }
         }
         // A retry on another device can give the same event a second date.
         // Reads, retries, compaction and duplicate cleanup all keep the first

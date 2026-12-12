@@ -180,6 +180,13 @@ struct SyncVerificationCoverageTests {
         }
     }
 
+    @Test func revisionBoundaryExplainsHowOrderingAffectsSync() throws {
+        let path = "Sources/LampCore/LampDevotionalAgentRevisionStore.swift"
+        let boundary = try #require(try manifest().sources[path]?.boundary)
+        #expect(boundary.contains("event order determines which edits are adjacent"))
+        #expect(boundary.contains("retirement claims as inputs to the sync plan"))
+    }
+
     @Test func everyNamedRuleIsInTheModel() throws {
         let manifest = try manifest()
         let names = try modelNames()

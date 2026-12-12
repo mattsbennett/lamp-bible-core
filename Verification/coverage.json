@@ -10,7 +10,7 @@
   ],
   "sources": {
     "Sources/LampCore/LampDevotionalAgentRevisionStore.swift": {
-      "boundary": "Swift tests cover local recording order, retries, compaction, protected snapshots and agent turn attribution. Workspace sync carries revision files as members. Their local history order does not decide membership, retirement claims or the sync plan."
+      "boundary": "Workspace sync carries revision files as members. Local event order determines which edits are adjacent, so compaction can retire different originals. Swift tests cover compaction and the resulting retirement claims as inputs to the sync plan, which can skip downloads for claimed revisions. Swift tests also cover retries, protected snapshots and agent turn attribution."
     },
     "Sources/LampCore/LampLibrary.swift": {
       "rules": [
