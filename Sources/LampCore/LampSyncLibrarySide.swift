@@ -1089,7 +1089,7 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
                 .appendingPathComponent($0.folder, isDirectory: true)
                 .appendingPathComponent($0.name)
             }
-            .flatMap { try? LampWorkspaceTextFileStore.editableFile(at: $0).text }
+            .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
         // A copy this pass makes holds the body that was already here,
         // which is the writer's. The poll would find it as a document that
         // appeared from nothing and mark the whole of it as the assistant's
