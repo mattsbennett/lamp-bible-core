@@ -1,7 +1,7 @@
 # The tests core runs on Linux, by name, as check.sh --record last wrote
 # them. check.sh fails where one is no longer listed, or where fewer
 # than the floor ran.
-# floor 3718
+# floor 3721
 LampCoreTests.AgentRemoteModelConformanceTests/admit()
 LampCoreTests.AgentRemoteModelConformanceTests/approvalAnswer()
 LampCoreTests.AgentRemoteModelConformanceTests/channelOpens()
@@ -1918,6 +1918,7 @@ LampCoreTests.LampWorkspaceDocumentTrashTests/aDocumentOfTheWritingsOwnIsMoved()
 LampCoreTests.LampWorkspaceDocumentTrashTests/aFileThatChangedSinceItWasReadIsLeftAlone()
 LampCoreTests.LampWorkspaceDocumentTrashTests/theFileIsComparedAsTheEditorReadsIt()
 LampCoreTests.LampWorkspaceDocumentTrashTests/trashAcceptsKnownTextWithNullButUndoStillRequiresExactBytes()
+LampCoreTests.LampWorkspaceDocumentTrashTests/trashExcludesAnEditThroughTheMoveAndTheNextSaveSeesRemoval()
 LampCoreTests.LampWorkspaceDocumentTrashTests/whatIsNotTheWritersOwnDocumentIsRefused()
 LampCoreTests.LampWorkspaceFileLedgerTests/aDocumentTrashedBeforeItIsNotedSyncedStaysTheWritersDeletion()
 LampCoreTests.LampWorkspaceFileLedgerTests/aFailedFirstListingStillRecordsTheLandedDocument()
@@ -2064,7 +2065,9 @@ LampCoreTests.LampWritingDocumentStoreTests/anOpenedFileSaveDuringIntakeSurvives
 LampCoreTests.LampWritingDocumentStoreTests/anOpenedSaveRespectsRemovalAndAnInterveningCreation()
 LampCoreTests.LampWritingDocumentStoreTests/anUnreadableHeldDateRefusesReplacementAndDeletion()
 LampCoreTests.LampWritingDocumentStoreTests/anUnsafePreimageCannotPublishAnEditOrRemoval()
+LampCoreTests.LampWritingDocumentStoreTests/creationAndIntakeRespectTheFirstHolder(createFirst:)
 LampCoreTests.LampWritingDocumentStoreTests/creationAndRemovalAdvanceOnlyTheirOwnRoute()
+LampCoreTests.LampWritingDocumentStoreTests/creationChecksFoldedNamesAfterTakingTheLock()
 LampCoreTests.LampWritingDocumentStoreTests/deliveryReservesUnderLockAndDrainsOutsideTheOutermostLock()
 LampCoreTests.LampWritingDocumentStoreTests/documentLocksReleaseVanishedFilesAfterTheLastHolder()
 LampCoreTests.LampWritingDocumentStoreTests/onlyDocumentsAreListed()

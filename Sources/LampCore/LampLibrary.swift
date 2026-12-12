@@ -2496,9 +2496,29 @@ public actor LampLibrary {
     /// once any writing has ever been deleted, the launch pass included,
     /// where this actor is already competing with the reader's first chapter.
     public func personalDevotionalIDs() throws -> Set<String> {
+        try openUserDatabase().read(Self.personalDevotionalIDs)
+    }
+
+    private static func personalDevotionalIDs(_ db: Database) throws -> Set<String> {
+        Set(try String.fetchAll(db, sql: "SELECT id FROM personal_devotionals"))
+    }
+
+    typealias DocumentSweepCheck = @LampWritingWorkspaceFiles @Sendable () throws -> (
+        deleted: Set<String>, held: Set<String>
+    )
+
+    /// Open the connection here, but take the snapshot on the workspace
+    /// owner. Awaiting the library there would let an import place files
+    /// between the read and the sweep.
+    func documentSweepCheck(for candidates: Set<String>) throws -> DocumentSweepCheck {
         let queue = try openUserDatabase()
-        return try queue.read { db in
-            Set(try String.fetchAll(db, sql: "SELECT id FROM personal_devotionals"))
+        return {
+            try queue.read { db in
+                let deleted = try candidates.filter {
+                    try LampPersonalLedgerStore.entry(db, .devotional, $0)?.isDeleted(itemModified: nil) == true
+                }
+                return (deleted, try Self.personalDevotionalIDs(db))
+            }
         }
     }
 

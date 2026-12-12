@@ -419,6 +419,23 @@ public struct LampSyncLibraryPass {
         var observation: Observation?
     }
 
+    /// An import can restore a writing and place its files while the pass
+    /// waits for this actor. Check both the ledger and the held IDs here,
+    /// then list and remove in the same turn, taking each file's lock.
+    @LampWritingWorkspaceFiles
+    static func sweepDocuments(
+        for participant: any LampSyncPassParticipant, members: [String: Int64],
+        recheck: LampLibrary.DocumentSweepCheck?
+    ) throws -> (LampWritingDocumentStore, [String: Int64]) {
+        let store = LampWritingDocumentStore(rootURL: participant.documentsRoot)
+        guard let current = try recheck?() else { return (store, [:]) }
+        let deletions = try store.deletions(
+            deleted: current.deleted, held: current.held, members: members,
+            now: Int64(Date().timeIntervalSince1970 * 1_000)
+        )
+        return (store, deletions)
+    }
+
     /// Everything this device holds, as remote paths with digests.
     ///
     /// Every kind the archive used to carry has a home here: the installed
@@ -679,24 +696,14 @@ public struct LampSyncLibraryPass {
             now: Int64(Date().timeIntervalSince1970 * 1_000)
         )
         candidates += LampSyncLocalFiles.writingReviews(inLibraryAt: library.rootURL, fileManager: fileManager)
-        // Sweep documents before gathering workspaces. Keep the listing and
-        // removals in one turn so imports, editor saves and Trash cannot
-        // interleave. Each file still takes its own lock.
-        @LampWritingWorkspaceFiles
-        func sweepDocuments(
-            for participant: any LampSyncPassParticipant
-        ) throws -> (LampWritingDocumentStore, [String: Int64]) {
-            let store = LampWritingDocumentStore(rootURL: participant.documentsRoot)
-            let deletions = try store.deletions(
-                deleted: deletedWritings, held: heldWritings, members: manifestTimes,
-                now: Int64(Date().timeIntervalSince1970 * 1_000)
-            )
-            return (store, deletions)
-        }
+        // Sweep documents before gathering workspaces.
         let documentStore: LampWritingDocumentStore?
         let documentDeletions: [String: Int64]
         if let participant {
-            (documentStore, documentDeletions) = try await sweepDocuments(for: participant)
+            let recheck = deletedWritings.isEmpty ? nil : try await library.documentSweepCheck(for: deletedWritings)
+            (documentStore, documentDeletions) = try await Self.sweepDocuments(
+                for: participant, members: manifestTimes, recheck: recheck
+            )
         } else {
             (documentStore, documentDeletions) = (nil, [:])
         }
