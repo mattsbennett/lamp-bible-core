@@ -24,16 +24,6 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
     /// Remote path to when it was removed here, in milliseconds since 1970.
     public private(set) var removedAt: [String: Int64] = [:]
 
-    // A verified rename retires the old review even while the server
-    // still names the old document. Digest keys need the original name.
-    private(set) var renamedReviews: [String: String]?
-
-    mutating func retireReview(_ path: String, document: String, at time: Int64) {
-        record(path, at: time)
-        if renamedReviews == nil { renamedReviews = [:] }
-        renamedReviews?[path] = document
-    }
-
     public init() {}
 
     public static func url(inLibraryAt libraryRoot: URL) -> URL {
@@ -59,7 +49,6 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
     /// told must follow it, or the moved copy comes back.
     func atFormatFourPaths() -> Self {
         var moved = Self()
-        moved.renamedReviews = renamedReviews
         for (path, time) in removedAt {
             let renamed = LampSyncFolderLayout.formatFourPath(ofFormatThree: path)
             moved.record(renamed.flatMap { $0 == path ? nil : $0 } ?? path, at: time)
@@ -122,8 +111,6 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
                 guard let at = carried[path], let removed = removedAt[path], removed <= at else { continue }
             }
             removedAt[path] = nil
-            renamedReviews?[path] = nil
-            if renamedReviews?.isEmpty == true { renamedReviews = nil }
         }
     }
 

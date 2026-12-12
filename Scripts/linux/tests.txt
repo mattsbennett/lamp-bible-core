@@ -1,7 +1,7 @@
 # The tests core runs on Linux, by name, as check.sh --record last wrote
 # them. check.sh fails where one is no longer listed, or where fewer
 # than the floor ran.
-# floor 3710
+# floor 3713
 LampCoreTests.AgentRemoteModelConformanceTests/admit()
 LampCoreTests.AgentRemoteModelConformanceTests/approvalAnswer()
 LampCoreTests.AgentRemoteModelConformanceTests/channelOpens()
@@ -354,8 +354,10 @@ LampCoreTests.LampCrossReferenceReaderTests/aPassageNamesItsTranslation()
 LampCoreTests.LampCrossReferenceReaderTests/aTranslationWithCrossReferencesReadsEachBack()
 LampCoreTests.LampCrossReferenceReaderTests/aTranslationWrittenBeforeCrossReferencesReadsSearchesAndImports()
 LampCoreTests.LampCrossReferenceReaderTests/theChapterReadIsThePerVerseReads(_:)
+LampCoreTests.LampDevotionalAgentRevisionStoreTests/emptyCompanionChangesSurviveCompaction()
 LampCoreTests.LampDevotionalAgentRevisionStoreTests/identicalLatestRevisionIsDeduplicated()
 LampCoreTests.LampDevotionalAgentRevisionStoreTests/legacyRevisionWithoutDocumentPathBelongsToDraft()
+LampCoreTests.LampDevotionalAgentRevisionStoreTests/observedCompanionsKeepAliasRewritesExactSpellingAndEmptyRemoval()
 LampCoreTests.LampDevotionalAgentRevisionStoreTests/revisionsAreDurableOrderedAndReversible()
 LampCoreTests.LampDevotionalAgentRevisionStoreTests/revisionsAreScopedToEachMarkdownDocument()
 LampCoreTests.LampDevotionalAgentRevisionStoreTests/synchronizedDraftRoundTrips()
@@ -2063,6 +2065,7 @@ LampCoreTests.LampWritingDocumentStoreTests/anOpenedSaveRespectsRemovalAndAnInte
 LampCoreTests.LampWritingDocumentStoreTests/anUnreadableHeldDateRefusesReplacementAndDeletion()
 LampCoreTests.LampWritingDocumentStoreTests/anUnsafePreimageCannotPublishAnEditOrRemoval()
 LampCoreTests.LampWritingDocumentStoreTests/creationAndRemovalAdvanceOnlyTheirOwnRoute()
+LampCoreTests.LampWritingDocumentStoreTests/deliveryReservesUnderLockAndDrainsOutsideTheOutermostLock()
 LampCoreTests.LampWritingDocumentStoreTests/documentLocksReleaseVanishedFilesAfterTheLastHolder()
 LampCoreTests.LampWritingDocumentStoreTests/onlyDocumentsAreListed()
 LampCoreTests.LampWritingDocumentStoreTests/onlyTheServerMovedReplacesTheCopyHere()

@@ -4187,11 +4187,9 @@ structure ReviewPlace where
   model said the same wrong thing as the code and its table agreed. -/
   documentWritten : Option Nat
   asked : Option Nat
-  renamed : Bool
 
 def reviewFate (p : ReviewPlace) (now : Nat) : ReviewFate :=
   if p.held then (if p.asked.isSome then .cancelled else .none)
-  else if p.renamed && p.asked.isSome then .deleted (p.asked.getD now)
   else match p.deletedHere with
     | some at_ =>
       let stands :=
@@ -4216,24 +4214,16 @@ theorem adocumentThatIsHereNeverLosesItsMarks (p : ReviewPlace) (now : Nat) (h :
   · exact Or.inr hasked
   · exact Or.inl hasked
 
-/-- A verified rename retires only the old spelling, even while the
-library still names it. A local return of that name wins as above. -/
-theorem aCopiedReviewRetiresItsOldSpelling (p : ReviewPlace) (now at_ : Nat)
-    (held : p.held = false) (renamed : p.renamed = true) (asked : p.asked = some at_) :
-    reviewFate p now = .deleted at_ := by
-  simp [reviewFate, held, renamed, asked]
-
-/-- Apart from a verified rename, a document the library holds never loses its marks either, whatever
+/-- A document the library holds never loses its marks either, whatever
 deletion of them was asked for before: another device making it again
 after a deletion this one acknowledged brings its marks with it, and
 the tombstone would delete them as the same pass fetches the document. -/
 theorem adocumentTheLibraryHoldsTakesBackTheDeletionOfItsMarks
     (p : ReviewPlace) (now : Nat)
     (held : p.held = false) (mine : p.deletedHere = Option.none)
-    (renamed : p.renamed = false)
     (named : p.documentNamed = true) (member : p.documentIsMember = true) :
     reviewFate p now = .cancelled ∨ reviewFate p now = .none := by
-  simp [reviewFate, held, mine, named, member, renamed]
+  simp [reviewFate, held, mine, named, member]
   by_cases hasked : p.asked = Option.none
   · exact Or.inr hasked
   · exact Or.inl hasked
@@ -6490,19 +6480,18 @@ def reviewFateName : ReviewFate → String
           for member in [false, true] do
             for written in [Option.none, some 100, some 300] do
               for asked in [Option.none, some 200] do
-                for renamed in [false, true] do
-                  if !named && member then continue
-                  let place : ReviewPlace :=
-                    { held := held, deletedHere := mine, deletedRevisionStands := stands,
-                      documentNamed := named, documentIsMember := member,
-                      documentWritten := written, asked := asked, renamed := renamed }
-                  IO.println <| conformanceLine "reviewFate"
-                    [toString held,
-                     (match mine with | some v => toString v | none => "-"),
-                     toString stands, toString named, toString member,
-                     (match written with | some v => toString v | none => "-"),
-                     (match asked with | some v => toString v | none => "-"),
-                     toString renamed, reviewFateName (reviewFate place 500)]
+                if !named && member then continue
+                let place : ReviewPlace :=
+                  { held := held, deletedHere := mine, deletedRevisionStands := stands,
+                    documentNamed := named, documentIsMember := member,
+                    documentWritten := written, asked := asked }
+                IO.println <| conformanceLine "reviewFate"
+                  [toString held,
+                   (match mine with | some v => toString v | none => "-"),
+                   toString stands, toString named, toString member,
+                   (match written with | some v => toString v | none => "-"),
+                   (match asked with | some v => toString v | none => "-"),
+                   reviewFateName (reviewFate place 500)]
 
 def documentDecisionName : DocumentDecision → String
   | .keep => "keep" | .take => "take" | .takeKeepingHeld => "takeKeepingHeld"

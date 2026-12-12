@@ -804,8 +804,7 @@ public struct LampSyncLibraryPass {
         if !toolOutput.isEmpty {
             log(.info, "Queued \(toolOutput.count) tool-output file(s) for removal from the server", nil)
         }
-        let queue = LampSyncRemovedModules.load(fromLibraryAt: library.rootURL, fileManager: fileManager)
-        let removals = queue.removedAt
+        let removals = LampSyncRemovedModules.load(fromLibraryAt: library.rootURL, fileManager: fileManager).removedAt
         // Sources too, now that one can be deleted. A reader who removes a
         // source and attaches another at the same name before the next pass
         // would otherwise have the queued deletion win: the path tombstoned,
@@ -884,7 +883,7 @@ public struct LampSyncLibraryPass {
                   let reviewPath = try? LampSyncFolderLayout.writingReviewPath(
                       writingID: kept.writingID, documentKey: key
                   ),
-                  let name = queue.renamedReviews?[reviewPath] ?? LampWritingDocumentReview.place(
+                  let name = LampWritingDocumentReview.place(
                       of: reviewPath,
                       record: (try? reviewStore.review(
                           writingID: kept.writingID, documentKey: key
@@ -911,7 +910,6 @@ public struct LampSyncLibraryPass {
                 // that overtakes a deletion of the document.
                 documentWritten: entry?.presentSince,
                 asked: result.gathered.deletedLocally[reviewPath],
-                renamed: queue.renamedReviews?[reviewPath] != nil,
                 now: Int64(Date().timeIntervalSince1970 * 1_000)
             ) {
             case .deleted(let at):

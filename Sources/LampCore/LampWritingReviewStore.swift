@@ -215,12 +215,7 @@ public struct LampWritingReviewStore: Sendable {
     public func removeIfUnchanged(_ source: LampWritingReview) throws {
         let url = try url(writingID: source.writingID, document: source.document)
         try Self.locks.holding(url) {
-            guard let document = source.document, FileManager.default.fileExists(atPath: url.path),
-                  try review(writingID: source.writingID, document: document) == source else { return }
-            let path = try LampSyncFolderLayout.writingReviewPath(writingID: source.writingID, document: document)
-            try LampSyncRemovedModules.update(inLibraryAt: rootURL) {
-                $0.retireReview(path, document: document, at: Int64(Date().timeIntervalSince1970 * 1_000))
-            }
+            guard try review(writingID: source.writingID, document: source.document) == source else { return }
             try removeFile(at: url)
         }
     }
@@ -467,8 +462,11 @@ public enum LampWritingDocumentReview {
     /// server's copy on the next pass, for ever, by a device that will
     /// never hold the document it belongs to.
     ///
-    /// Sync alone cannot infer a rename from the words. An editor that
-    /// proved the same file changed spelling can move the marks itself.
+    /// A rename is a deletion and a new document, here as everywhere else
+    /// in sync: the marks of the name that went are gone, and the name
+    /// that arrived has none. Carrying them across would mean deciding
+    /// that two documents are one from their words alone, which no part of
+    /// Lamp does.
     @discardableResult
     public static func removed(
         _ document: String, writingID: String,
@@ -510,8 +508,9 @@ extension LampWritingDocumentReview {
     ///   uploaded yet** — one device's document upload failing while its
     ///   review upload succeeded is enough.
     ///
-    /// Absence alone never deletes a record. A verified change of spelling
-    /// retires the old record after the editor has copied the marks.
+    /// So absence is never taken for deletion. A record is deleted only
+    /// where a deletion of its document is known and still stands, or
+    /// where the library itself has let the document go.
     public enum Fate: Equatable, Sendable {
         /// Delete the record here and record the deletion at this time.
         case deleted(at: Int64)
@@ -526,8 +525,7 @@ extension LampWritingDocumentReview {
     /// revision it deleted; `document` what the library's manifest says
     /// of the document, nil where it names none; `documentWritten` when
     /// the library last saw **the document**; `asked` a deletion of the
-    /// record already queued. A verified rename distinguishes the old
-    /// record from the one now holding the marks.
+    /// record already queued.
     ///
     /// `documentWritten` is the document's, never the record's. Whether
     /// a deletion of the document still stands is a question about the
@@ -542,15 +540,11 @@ extension LampWritingDocumentReview {
         document: (revision: String?, isMember: Bool)?,
         documentWritten: Int64?,
         asked: Int64?,
-        renamed: Bool = false,
         now: Int64
     ) -> Fate {
         // The document is here, so its marks are its own, and any
         // deletion asked for earlier is taken back.
         if held { return asked == nil ? .none : .cancelled }
-        // The editor copied these marks to the verified new spelling.
-        // A stale server member cannot cancel the old record's retirement.
-        if renamed, let asked { return .deleted(at: asked) }
         if let deletedHere {
             // A deletion this device made. It stands unless the library
             // holds a newer write of the document than the one deleted,

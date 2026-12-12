@@ -649,7 +649,7 @@ public enum LampDevotionalAgentRevisionStore {
         createdAt: Date = Date()
     ) throws -> LampDevotionalAgentRevision? {
         guard eventID == nil || kind.isProtected else { throw CocoaError(.fileWriteUnknown) }
-        // Different observers may report the same transition. The last
+        // Accepted observations already exclude duplicate looks. The last
         // record under this spelling might predate edits under a case alias.
         // An empty file appearing or disappearing is a real turn change too.
         let observed = observedCompanion && documentPath != primaryDocumentPath && !continuingLatest
@@ -685,20 +685,10 @@ public enum LampDevotionalAgentRevisionStore {
         }
         // Only published revisions reach this reader. Recovered typing
         // does not establish what a later autosave is continuing from.
-        lazy var latest: LampDevotionalAgentRevision? = {
-            let published = stored.compactMap { $0.revision.kind == .recoveredTyping ? nil : $0.revision }
-            guard observed else { return currentRevisions(published, documentPaths: [documentPath]).first }
-            // A different spelling or a hidden run can separate two
-            // genuine observations with identical endpoints.
-            let route = LampDocumentPublication.route(workspace.appendingPathComponent(documentPath))
-            let paths = Set(published.map(\.resolvedDocumentPath)).filter {
-                $0 == documentPath || ($0.caseInsensitiveCompare(documentPath) == .orderedSame
-                    && LampDocumentPublication.route(workspace.appendingPathComponent($0)) == route)
-            }
-            return LampDevotionalAgentRevisionCompactor.removingReplaced(published)
-                .filter { paths.contains($0.resolvedDocumentPath) }
-                .max { $0.position < $1.position }
-        }()
+        lazy var latest = currentRevisions(
+            stored.compactMap { $0.revision.kind == .recoveredTyping ? nil : $0.revision },
+            documentPaths: [documentPath]
+        ).first
 
         // File notifications and polling can report the same atomic replacement
         // more than once. A change that lands on the state the latest revision
@@ -721,19 +711,14 @@ public enum LampDevotionalAgentRevisionStore {
         // undo. The tagged record is written instead, replacing the
         // untagged one it is otherwise identical to, so the history still
         // holds one record of the change and that one says whose it was.
-        // An observer needs an exact match on both sides. Two empty
-        // strings alone cannot distinguish an appearance from a removal.
-        if !kind.isProtected, !observed || (kind == .agentEdit && !presence),
-           let latest, latest.afterMarkdown == afterMarkdown,
-           continuingLatest || (latest.kind == kind && kind != .restoration),
-           !observed || (latest.beforeMarkdown.utf8.elementsEqual(beforeMarkdown.utf8)
-               && latest.afterMarkdown.utf8.elementsEqual(afterMarkdown.utf8)) {
+        if !kind.isProtected, !observed, let latest, latest.afterMarkdown == afterMarkdown,
+           continuingLatest || (latest.kind == kind && kind != .restoration) {
             guard !continuingLatest, kind == .agentEdit, turnID != nil,
                   latest.turnID == nil, latest.beforeMarkdown == beforeMarkdown
             else { return nil }
             return try replace(
                 latest, with: turnID, before: beforeMarkdown, after: afterMarkdown,
-                kind: kind, providerName: providerName, documentPath: latest.resolvedDocumentPath,
+                kind: kind, providerName: providerName, documentPath: documentPath,
                 stored: stored, in: workspace, createdAt: createdAt
             )
         }

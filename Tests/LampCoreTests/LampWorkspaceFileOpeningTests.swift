@@ -110,6 +110,18 @@ struct LampWorkspaceFileOpeningTests {
     @Test func companionMetadataDistinguishesAbsenceFromFailure() throws {
         let workspace = try makeWorkspace()
         defer { try? FileManager.default.removeItem(at: workspace) }
+        let directory = workspace.appendingPathComponent("archive.md")
+        let target = workspace.appendingPathComponent("draft.txt")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        try Data("draft".utf8).write(to: target)
+        try FileManager.default.createSymbolicLink(
+            at: workspace.appendingPathComponent("link.md"), withDestinationURL: target
+        )
+        var unreadable: [URL] = []
+        let files = try LampWorkspaceTextFileStore.snapshots(in: workspace, unreadable: { unreadable.append($0) })
+        #expect(files.map(\.url) == [target])
+        #expect(unreadable.isEmpty)
+
         let gone = workspace.appendingPathComponent("gone.md", isDirectory: false)
         #expect(try !LampWorkspaceTextFileStore.isRegularCompanion(gone))
         let invalid = workspace.appendingPathComponent(String(repeating: "x", count: 512) + ".md", isDirectory: false)

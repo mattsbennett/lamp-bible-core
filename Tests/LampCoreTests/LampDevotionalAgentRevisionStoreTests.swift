@@ -79,21 +79,6 @@ struct LampDevotionalAgentRevisionStoreTests {
         #expect(!merged.isNoOp)
     }
 
-    @Test(arguments: [false, true])
-    func overlappingCompanionObservationsKeepOnlyTheTaggedChange(_ taggedFirst: Bool) throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let turn = UUID()
-        for tagged in [taggedFirst, !taggedFirst] {
-            try LampDevotionalAgentRevisionStore.record(
-                kind: .agentEdit, turnID: tagged ? turn : nil, documentPath: "outline.md",
-                before: "A", after: "B", observedCompanion: true, in: root
-            )
-        }
-        let records = try LampDevotionalAgentRevisionStore.revisions(in: root, documentPath: "outline.md")
-        #expect(records.map(\.turnID) == [turn])
-    }
-
     @Test func identicalLatestRevisionIsDeduplicated() throws {
         let workspace = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)

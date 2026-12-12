@@ -125,11 +125,16 @@ public enum LampWorkspaceTextFileStore {
         ).compactMap { url in
             guard supportedExtensions.contains(url.pathExtension.lowercased()),
                   !excluded.contains(url.lastPathComponent.lowercased()) else { return nil }
-            return try LampWritingDocumentStore.locks.holding(url) {
+            return LampWritingDocumentStore.locks.holding(url) {
                 // Do not use file attributes cached by the directory walk.
                 let file = workspaceURL.appendingPathComponent(url.lastPathComponent, isDirectory: false)
-                guard (try? isRegularCompanion(file)) == true,
-                      let data = try? Data(contentsOf: file),
+                do {
+                    guard try isRegularCompanion(file) else { return nil }
+                } catch {
+                    unreadable(file)
+                    return nil
+                }
+                guard let data = try? Data(contentsOf: file),
                       let contents = editableText(in: data) else {
                     unreadable(file)
                     return nil
