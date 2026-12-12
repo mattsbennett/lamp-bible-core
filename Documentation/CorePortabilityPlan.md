@@ -187,6 +187,18 @@ before the change and passes after it.
   until a non-Apple client ships.
 - northtail can't check Windows, which needs a Windows runner.
 
+### Workspace sync off Apple
+
+Workspace sync came into core with extraction item 7's last step. Its tests showed two gaps
+off Apple. Their tests are guarded to Apple, each with its reason, until the gaps close:
+
+- **Joining-scalar names.** A source path that starts with a joining scalar doesn't keep its
+  exact spelling through gather, merge and workspace import.
+- **Save and deletion ordering.** A context file's save and the import's deletion check
+  don't interleave as they do on Apple, so the save that should survive doesn't.
+
+No client syncs a workspace off Apple yet.
+
 ## Where Windows and Android need more than Linux
 
 **Windows**
