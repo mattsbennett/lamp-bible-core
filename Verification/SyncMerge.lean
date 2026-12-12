@@ -1675,6 +1675,33 @@ theorem equalTimeFavoursDeletion (t : Nat) :
     tombstoneDeletes ⟨some t, some t⟩ (some t) = true := by
   simp [tombstoneDeletes, later]
 
+/- An inventory dates a source discovered after known absence.
+A first inventory has that evidence only where this device removed the
+source. Times here have a representable successor. -/
+inductive SourceArrival where
+  | discovered | first (removedHere : Bool) | downloaded
+
+def sourceAttachment (arrival : SourceArrival) (now : Nat) (t : Tombstone) : Tombstone :=
+  match arrival with
+  | .downloaded | .first false => t
+  | .discovered | .first true =>
+    let floor := (t.deletedAt.map Nat.succ).getD 0
+    ⟨some (max (t.presentSince.getD 0) (max now floor)), t.deletedAt⟩
+
+theorem reattachmentSurvives (p : Option Nat) (now d : Nat) (copy : Option Nat) :
+    tombstoneDeletes (sourceAttachment .discovered now ⟨p, some d⟩) copy = false := by
+  cases copy <;> simp only [sourceAttachment, tombstoneDeletes, later, Option.map, Option.getD] <;>
+    apply decide_eq_false <;> omega
+
+theorem aReturnAfterLocalRemovalCounts (now : Nat) (t : Tombstone) :
+    sourceAttachment (.first true) now t = sourceAttachment .discovered now t := rfl
+
+theorem firstInventoryKeepsPresence (now : Nat) (t : Tombstone) :
+    sourceAttachment (.first false) now t = t := rfl
+
+theorem downloadKeepsPresence (now : Nat) (t : Tombstone) :
+    sourceAttachment .downloaded now t = t := rfl
+
 /-! #### A copy whose time is known only to the second
 
 The personal ledger keeps `presentSince` and `deletedAt` in **milliseconds**,
@@ -1744,10 +1771,19 @@ theorem anExactSaveStillCounts (p d : Nat) (h : d < p) :
 
 -- A workspace document's deletion is stamped with the last version this Mac
 -- had, so an edit made elsewhere after that survives it. A context file's
--- times are not comparable across Macs, so its deletion is stamped when the
--- deletion was noticed.
+-- shared object date says nothing about its attachment. Start with the
+-- time of removal and cover the portable evidence below.
 def workspaceDeletionTime (isContext : Bool) (lastSeenModified noticed : Nat) : Nat :=
   if isContext then noticed else lastSeenModified
+
+-- Both the portable ledger and the manifest queue cover the attachment being removed.
+def sourceDeletionTime (t : Tombstone) (noticed : Nat) : Nat :=
+  max (t.deletedAt.getD 0) (max (t.presentSince.getD 0) (workspaceDeletionTime true 0 noticed))
+
+theorem removingAnAttachmentCoversItsStamp (p : Nat) (d : Option Nat) (noticed : Nat) :
+    p ≤ sourceDeletionTime ⟨some p, d⟩ noticed := by
+  simp only [sourceDeletionTime, Option.getD]
+  omega
 
 theorem documentDeletionRemovesTheVersionSeen (seen noticed : Nat) :
     tombstoneDeletes ⟨none, some (workspaceDeletionTime false seen noticed)⟩ (some seen) = true := by
@@ -3587,6 +3623,31 @@ theorem aSaveAfterTheDeletionSurvives (changed : Bool) (last : Option Nat) (r d 
       (some ⟨changed, last, some s⟩) none (some r) =
         { uploadAction (.ifRevision r) with supersede := some d } := by
   simp [filePlanAction, entryIsMember, deletesRevision, savedAfter, after]
+
+-- A local removal clears the inventory entry, even when the writer
+-- puts back the same bytes before the owner acts.
+inductive LiveSource where
+  | absent | unreadable | verified (digest : Nat)
+
+inductive SourceRemoval where
+  | absent | changed | remove
+  deriving DecidableEq
+
+def sourceRemoval (expected : Option Nat) (inventoried : Bool) (live : LiveSource) : SourceRemoval :=
+  match live with
+  | .absent => .absent
+  | .unreadable => .changed
+  | .verified digest =>
+    if inventoried ∧ expected = some digest then .remove else .changed
+
+theorem onlyThePlannedSourceGoes (expected : Option Nat) (inventoried : Bool) (digest : Nat) :
+    sourceRemoval expected inventoried (.verified digest) = .remove ↔
+      inventoried ∧ expected = some digest := by
+  simp [sourceRemoval]
+
+theorem anUnreadableSourceIsNotAbsent (expected : Option Nat) (inventoried : Bool) :
+    sourceRemoval expected inventoried .unreadable = .changed ∧
+    sourceRemoval expected inventoried .absent = .absent := ⟨rfl, rfl⟩
 
 /-! ### A deleted writing's documents
 
@@ -5949,6 +6010,23 @@ def fieldName (fresh : Nat) : Option PrefField → String
       IO.println <| conformanceLine "landing" [conditionName c, optNat s, landingName (landing c s)]
 
 #eval show IO Unit from do
+  for expected in [none, some 1, some 2] do
+    for inventoried in [false, true] do
+      for (name, live) in [("absent", LiveSource.absent), ("unreadable", .unreadable),
+                           ("1", .verified 1)] do
+        let answer := match sourceRemoval expected inventoried live with
+          | .absent => "absent" | .changed => "changed" | .remove => "remove"
+        IO.println <| conformanceLine "sourceRemoval" [optNat expected, toString inventoried, name, answer]
+  let stamps := [none, some 900, some 1000, some 1200]
+  for (name, arrival) in [("discovered", SourceArrival.discovered),
+                          ("first", .first false), ("return", .first true), ("downloaded", .downloaded)] do
+    for p in stamps do
+      for d in stamps do
+        if name != "return" || d.isSome then
+          let result := sourceAttachment arrival 1000 ⟨p, d⟩
+          IO.println <| conformanceLine "sourceAttachment"
+            [name, optNat p, optNat d, optNat result.presentSince, optNat result.deletedAt,
+             toString (sourceDeletionTime result 1000)]
   let times := [none, some 0, some 1, some 2]
   for p in times do
     for d in times do

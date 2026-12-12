@@ -10,9 +10,8 @@ import Glibc
 /// or added since, so that a deletion reaches other devices instead of being undone
 /// by their copies. Times are milliseconds since 1970.
 ///
-/// Workspace files change outside Lamp too — agents and Finder delete them —
-/// so deletions are found by comparing with the last sync rather than recorded
-/// as they happen.
+/// An inventory can discover a document deletion or a source attachment.
+/// Only explicit removal deletes a source.
 ///
 /// Keys are Swift strings. Canonically equivalent names share a key even
 /// on filesystems that can store both spellings.
@@ -26,6 +25,9 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
     /// A pass can land documents even when it cannot list the workspace.
     /// Those documents have a baseline, but the first inventory is still due.
     private var partialBaseline = false
+    /// A deletion received from elsewhere says nothing about whether this
+    /// Mac's first sight of the file is a return. Only a removal here does.
+    private var removedBeforeInventory: Set<String> = []
     public var deletedAt: [String: Int64] = [:]
     /// When context files appeared here. Context files are links to shared
     /// objects whose modification times are those of whichever copy came
@@ -139,6 +141,12 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
         deletedAt = try container.decodeIfPresent(
             [String: Int64].self, forKey: .deletedAt
         ) ?? [:]
+        // Older importers always took inventory before merging deletions.
+        if synced == nil || partialBaseline {
+            removedBeforeInventory = try container.decodeIfPresent(
+                Set<String>.self, forKey: .removedBeforeInventory
+            ) ?? Set(deletedAt.keys.filter(Self.isContextKey))
+        }
         presentSince = try container.decodeIfPresent(
             [String: Int64].self, forKey: .presentSince
         ) ?? [:]
@@ -194,22 +202,39 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
         key.hasPrefix("Documents/") ? documentKey(String(key.dropFirst("Documents/".count))) : key
     }
     public static func contextKey(_ relativePath: String) -> String { "Context/" + relativePath }
-    /// Records a deletion made on purpose, for a key whose file is already
-    /// gone.
-    ///
-    /// The counterpart to `noteChanges` no longer inferring one for a context
-    /// file: the act writes it down, and nothing else does. Stamped with when
-    /// it was recorded, because context files' modification times are not
-    /// comparable across devices.
-    public mutating func recordDeletion(of key: String, now: Date = Date()) {
+
+    /// Date a return past the deletion even on a slow clock. Local offload
+    /// grace still starts when we saw the file. At the maximum timestamp
+    /// no attachment can win, so leave the portable stamp alone.
+    private mutating func recordAttachment(_ key: String, at time: Int64) {
+        arrivedAt[key] = time
+        var stamp = max(time, presentSince[key] ?? .min)
+        if let deletion = deletedAt[key] {
+            guard deletion < .max else { return }
+            stamp = max(stamp, deletion + 1)
+        }
+        presentSince[key] = stamp
+    }
+
+    /// Record an explicit removal and return its time for the manifest queue.
+    @discardableResult
+    public mutating func recordDeletion(of key: String, now: Date = Date()) -> Int64 {
         let key = Self.normalized(key)
-        deletedAt[key] = max(deletedAt[key] ?? .min, Self.milliseconds(now))
+        var deletion = max(deletedAt[key] ?? .min, Self.milliseconds(now))
+        if Self.isContextKey(key) {
+            // A reattachment can be ahead of this clock. Cover it on
+            // removal too, or an older backup can put it right back.
+            deletion = max(deletion, presentSince[key] ?? .min)
+            if synced == nil || partialBaseline { removedBeforeInventory.insert(key) }
+        }
+        deletedAt[key] = deletion
         synced?[key] = nil
         presentSince[key] = nil
         // Neither on the server for this device nor on its way here.
         acts[key] = nil
         quarantine[key] = nil
         offloadedDigest[key] = nil
+        return deletion
     }
 
     /// This device lets a source go. Noted before the file is unlinked, so a
@@ -475,15 +500,15 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
             deleted.append(key)
         }
         for key in present.keys where synced[key] == nil && Self.isContextKey(key) {
-            // The first inventory grants local offload grace. Its sources
-            // may predate a deletion elsewhere, so leave portable times alone.
-            if firstInventory {
+            // Only a removal here proves a return on the first listing.
+            // Other files may predate a deletion received from elsewhere.
+            if firstInventory && !removedBeforeInventory.contains(key) {
                 if arrivedAt[key] == nil { arrivedAt[key] = time }
             } else {
-                presentSince[key] = max(presentSince[key] ?? .min, time)
-                arrivedAt[key] = time
+                recordAttachment(key, at: time)
             }
         }
+        removedBeforeInventory.removeAll()
         partialBaseline = false
         self.synced = present
         return deleted
@@ -622,6 +647,7 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
             arrivedAt[key] = time
         }
         partialBaseline = false
+        removedBeforeInventory.removeAll()
         synced = retainingUnresolvedDocuments(in: present, workspace: workspace, fileManager: fileManager)
     }
 

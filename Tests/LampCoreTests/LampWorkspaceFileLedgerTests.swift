@@ -30,6 +30,72 @@ struct LampWorkspaceFileLedgerTests {
         try Data(text.utf8).write(to: url)
     }
 
+    @Test(arguments: [false, true])
+    @LampWritingWorkspaceFiles
+    func aReturnBeforeInventoryOutlivesOnlyTheRemovalMadeHere(_ partial: Bool) throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let key = "Context/notes/map.pdf"
+        let remote = "Context/remote.pdf"
+        let old = "Context/old.pdf"
+        var ledger = LampWorkspaceFileLedger()
+        if partial { ledger.noteSynced("Documents/outline.md", modified: 1) }
+        ledger.recordDeletion(of: key, now: Date(timeIntervalSince1970: 20))
+        var other = LampWorkspaceFileLedger()
+        other.recordDeletion(of: remote, now: Date(timeIntervalSince1970: 20))
+        ledger.merge(other.portable)
+        try ledger.save(in: fixture.workspace)
+        ledger = try #require(LampWorkspaceFileLedger.loadIfReadable(in: fixture.workspace))
+        let files: [String: Int64] = [key: 1, old: 2, remote: 3]
+        ledger.noteChanges(present: files, now: Date(timeIntervalSince1970: 10))
+        #expect(ledger.arrivedAt == [key: 10_000, old: 10_000, remote: 10_000])
+        #expect(ledger.presentSince == [key: 20_001])
+        #expect(ledger.deletedAt == [key: 20_000, remote: 20_000])
+        #expect(!ledger.isDeleted(key, modified: 1))
+        #expect(ledger.isDeleted(remote, modified: 3))
+        let portable = ledger.portable
+        ledger.noteChanges(present: [:], now: Date(timeIntervalSince1970: 30))
+        #expect(ledger.portable == portable)
+        ledger.recordSynced([key: 1], now: Date(timeIntervalSince1970: 40))
+        ledger.noteChanges(present: [key: 1], now: Date(timeIntervalSince1970: 50))
+        #expect(ledger.arrivedAt[key] == 40_000)
+        #expect(ledger.portable == portable)
+        ledger.noteChanges(present: [:])
+        ledger.noteChanges(present: [key: 1], now: Date(timeIntervalSince1970: 60))
+        #expect(ledger.presentSince[key] == 60_000)
+    }
+
+    @Test func aLegacyRemovalBeforeInventoryStillCounts() throws {
+        let json = Data(#"{"deletedAt":{"Context/map.pdf":2000}}"#.utf8)
+        var ledger = try JSONDecoder().decode(LampWorkspaceFileLedger.self, from: json)
+        ledger.noteChanges(present: ["Context/map.pdf": 1], now: Date(timeIntervalSince1970: 1))
+        #expect(ledger.presentSince == ["Context/map.pdf": 2_001])
+    }
+
+    @Test func aReturnAfterInventoryCoversDeletionEvenOnASlowClock() {
+        let key = "Context/map.pdf"
+        var ledger = LampWorkspaceFileLedger()
+        ledger.noteChanges(present: [:])
+        ledger.deletedAt[key] = 2_000
+        let now = Date(timeIntervalSince1970: 1)
+        ledger.noteChanges(present: [key: 1], now: now)
+        #expect(ledger.presentSince[key] == 2_001)
+        #expect(ledger.recordDeletion(of: key, now: now) == 2_001)
+        #expect(ledger.deletedAt[key] == 2_001)
+    }
+
+    @Test func anImpossibleReturnLeavesTheStampAloneAndCompletesInventory() {
+        let key = "Context/map.pdf"
+        var ledger = LampWorkspaceFileLedger()
+        ledger.synced = [:]
+        ledger.deletedAt[key] = .max
+        ledger.presentSince[key] = 8
+        ledger.noteChanges(present: [key: 1], now: Date(timeIntervalSince1970: 1))
+        #expect(ledger.presentSince[key] == 8)
+        #expect(ledger.synced == [key: 1])
+        #expect(ledger.arrivedAt[key] == 1_000)
+    }
+
     @Test func aMissingLedgerIsEmptyAndAnUnreadableLedgerIsUnknown() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

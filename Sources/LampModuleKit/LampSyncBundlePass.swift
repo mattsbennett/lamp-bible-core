@@ -808,6 +808,7 @@ public struct LampSyncBundlePass {
         }
 
         // 5. Drop what was deleted elsewhere.
+        var unresolved = Set<String>()
         for path in plan.deleteLocally.sorted() {
             guard unchangedSincePlanned(path) else {
                 outcome.changedDuringPass.append(path)
@@ -819,6 +820,9 @@ public struct LampSyncBundlePass {
                 )
                 records.forget(path, in: source)
                 outcome.deletedLocally.append(path)
+            } catch is ChangedDuringPass {
+                unresolved.insert(path)
+                outcome.changedDuringPass.append(path)
             } catch {
                 outcome.failures.append("\(path): \(error.localizedDescription)")
             }
@@ -882,7 +886,9 @@ public struct LampSyncBundlePass {
         for (path, revision) in plan.reap.sorted(by: { $0.key < $1.key }) {
             do {
                 try await store.delete(path: path, condition: .ifRevision(revision))
-                records.forget(path, in: source)
+                // Reaping the server copy says nothing about a local
+                // removal refused by its owner. Keep that record for retry.
+                if !unresolved.contains(path) { records.forget(path, in: source) }
                 outcome.reaped.append(path)
                 // A deletion queued here whose file is now gone has nothing
                 // left to do; the model's pass drops it the same way.
@@ -926,7 +932,7 @@ public struct LampSyncBundlePass {
         // insist on it, and forgetting blindly broke it. Past the window the
         // retry has given up and the record has no other use.
         let now = self.now()
-        let actedOn = Set(outcome.reaped)
+        let actedOn = unresolved.union(outcome.reaped)
             .union(outcome.deferred)
             .union(outcome.settled)
             .union(outcome.tombstoned)
@@ -1214,6 +1220,11 @@ public struct LampSyncBundlePass {
               listed.map({ LampSyncConditionalWrite.namesSameRevision($0, revision) }) ?? true
         else { return deletedAt }
         return max(deletedAt, written + 1)
+    }
+
+    public struct ChangedDuringPass: LocalizedError {
+        public init() {}
+        public var errorDescription: String? { "A source changed during sync. Lamp will check it again." }
     }
 
     /// Whether a queued deletion is left out of this pass: where the pass

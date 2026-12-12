@@ -110,7 +110,7 @@ struct SyncModelConformanceTests {
         "preferenceStamp", "bundleRead", "earlierLibrary", "mayClaim", "archiveKeeper", "entryFate",
         "macMigrationStep", "writeOutcome", "passTrace",
         "formatFourPath", "formatFourEntry", "formatFourMoveStep", "formatFourCopy", "fetchedForMerge",
-        "saveStamp", "deletionStamp",
+        "saveStamp", "deletionStamp", "sourceAttachment", "sourceRemoval",
         "planMark", "planStamp", "planApply", "planVersionMerge", "planContribution",
         "readingPosition", "readingStamp", "readingVersionMerge", "readingContribution",
         "reviewMerge", "reviewFollow", "documentMerge", "documentDeletion", "openedDocumentSave",
@@ -247,6 +247,45 @@ struct SyncModelConformanceTests {
     // MARK: - Archive index and reuse
 
     // MARK: - Deletion ledgers
+
+    @Test func sourceAttachment() throws {
+        let key = "Context/map.pdf"
+        let now = Date(timeIntervalSince1970: 1)
+        try conform("sourceAttachment") { f in
+            var ledger = LampWorkspaceFileLedger()
+            if f[0] == "return" {
+                ledger.recordDeletion(of: key, now: Date(timeIntervalSince1970: 0))
+            }
+            ledger.deletedAt[key] = Int64(f[2])
+            ledger.presentSince[key] = Int64(f[1])
+            switch f[0] {
+            case "discovered":
+                ledger.synced = [:]
+                ledger.noteChanges(present: [key: 7], now: now)
+            case "first", "return": ledger.noteChanges(present: [key: 7], now: now)
+            case "downloaded": ledger.recordSynced([key: 7], now: now)
+            default: return false
+            }
+            let attached = ledger.portable
+            let queued = ledger.recordDeletion(of: key, now: now)
+            return queued == Int64(f[5]) && ledger.arrivedAt[key] == 1_000 && attached.presentSince[key] == Int64(f[3])
+                && attached.deletedAt[key] == Int64(f[4]) && ledger.deletedAt[key] == Int64(f[5])
+        }
+    }
+
+    @Test func sourceRemoval() throws {
+        try conform("sourceRemoval") { f in
+            let live: Result<String?, Error> = switch f[2] {
+            case "absent": .success(nil)
+            case "unreadable": .failure(CocoaError(.fileReadUnknown))
+            default: .success(f[2])
+            }
+            let result = LampWorkspaceSources.sourceRemoval(
+                expected: f[0] == "-" ? nil : f[0], inventoried: f[1] == "true", live: live
+            )
+            return result.rawValue == f[3]
+        }
+    }
 
     @Test func deletionLedgers() throws {
         // Decks keep no saves of their own; the copy's date stands in, and

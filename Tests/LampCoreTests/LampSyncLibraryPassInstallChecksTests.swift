@@ -140,6 +140,48 @@ struct LampSyncLibraryPassInstallChecksTests {
         #expect(client.store.body(at: replaced) == Data("replacement".utf8))
     }
 
+    @Test func restoringASourceCancelsOnlyTheInspectedRemoval() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let participant = RecordingParticipant(documentsRoot: client.root.appendingPathComponent("Custom"))
+        let file = client.root.appendingPathComponent("map.pdf")
+        try Data("map".utf8).write(to: file)
+        let paths = ["map.pdf", "other.pdf"].map { "Workspaces/Writing/W1/Context/" + $0 }
+        let library = client.library.rootURL
+        try LampSyncRemovedModules.update(inLibraryAt: library) { queue in
+            for path in paths { queue.record(path, at: 100) }
+        }
+        participant.candidates = paths.map { LampSyncLocalFiles.Candidate(path: $0, kind: .workspaceFile, url: file) }
+        participant.whileGathering = {
+            do {
+                try LampSyncRemovedModules.update(inLibraryAt: library) { $0.record(paths[0], at: 200) }
+            } catch { Issue.record(error) }
+        }
+        _ = try await client.pass(participant: participant)
+        #expect(client.lastOutcome?.tombstoned.isEmpty == true)
+        #expect(LampSyncRemovedModules.load(fromLibraryAt: library).removedAt == [paths[0]: 200])
+    }
+
+    @Test func aManifestRemovalCarriesTheGatheredDigest() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let participant = RecordingParticipant(documentsRoot: client.root.appendingPathComponent("Custom"))
+        let path = "Workspaces/Writing/W1/Context/map.pdf"
+        let deletion: Int64 = 4_000_000_000_000
+        try LampSyncRemovedModules.update(inLibraryAt: client.library.rootURL) { $0.record(path, at: deletion) }
+        _ = try await client.pass(participant: participant)
+        try #require(client.lastOutcome?.written?.bundle.manifest.entry(at: path)?.deletedAt == deletion)
+
+        // No upload record exists for this file. Only the gather knows its bytes.
+        let file = client.root.appendingPathComponent("map.pdf")
+        let data = Data("map".utf8)
+        try data.write(to: file)
+        participant.candidates = [.init(path: path, kind: .workspaceFile, url: file)]
+        _ = try await client.pass(participant: participant)
+        let digest = LampSyncContentRevision.digest(for: data)
+        #expect(participant.events.contains("removed source W1/map.pdf expecting \(digest)"))
+    }
+
     @Test func aDocumentsOnlyPassSkipsRevisionInventory() async throws {
         let client = try Client()
         defer { client.remove() }

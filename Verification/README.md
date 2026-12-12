@@ -363,6 +363,16 @@ keeps a deleted deck (`deckPullNeverKeepsADeletedDeck`), whatever order copies
 arrive in (`deckPullIgnoresArrivalOrder`). The ledgers travel in the settings
 bundle and are joined, never replaced (`LampSyncBundleLedgers`).
 
+An inventory dates a returned source past any deletion it knows
+(`sourceAttachment`). On the first listing only a removal here proves a
+return. Downloads leave the portable time alone. A second removal covers
+the attachment in the ledger and the manifest queue (`sourceDeletionTime`).
+
+On a manifest removal the owner checks that the gathered bytes are still
+there and the inventory still lists them (`sourceRemoval`). Only confirmed
+absence settles a missing file. An unreadable file counts as changed. An
+unreadable ledger cannot disprove the inventory and stays untouched.
+
 A writing or a note saved or deleted on a device is dated by one stamp in milliseconds:
 stored as its second, recorded in the ledger as itself. A save is stamped in a
 later second than the stored copy it replaces and the deletion it follows,
@@ -702,7 +712,7 @@ digests can differ between devices.
 | Phone provider switching | `LampSyncBackendTransition`, `LampSyncEngine`, local recovery record | `deferredBackendWipe`, `backendActivationOccurs`, `backendTransition` and `cancellableRunTrace` (conformance), `pendingBackendMarker` | Two local databases remain separate; sync is suspended until a failed rollback can be recovered |
 | Personal deletions (notes, writing, highlights, themes, sets) | `LampPersonalDeletionLedger`, `LampLibrary` ledger merge and apply, `LampSyncBundleLedgers` | `tombstoneDeletes` and `mergeTombstone` (conformance: `tombstone`, `tombstoneMerge`), `mergeTombstone_comm`, `mergeTombstone_assoc`, `mergeTombstone_idem`, `exchangedLedgersAgree`, `editAfterDeletionSurvives`, `equalTimeFavoursDeletion` | Device clocks are assumed comparable; the SQL upsert is the Swift `merged(with:)` rule |
 | Slide decks | `LampPresentationDeckDeletionLedger`, `LampPresentationDeckPortablePull`, macOS `LampPresentationDeckSync` | `tombstoneDeletes` (conformance: `tombstone`), `deckPull`, `deckPullNeverKeepsADeletedDeck`, `deckPullIgnoresArrivalOrder` | Assets have no ledger and are kept while any deck names them |
-| Workspace files | Core’s `LampWorkspaceFileLedger` and `LampWorkspaceSources`, the Mac’s `LampWorkspaceSync` | `tombstoneDeletes`, `workspaceDeletionTime`, `documentDeletionSparesALaterEdit`, `mergeFile` | Swift tests check that the inventory confirms a supported document’s absence before inferring deletion. Sources require explicit removal. |
+| Workspace files | Core’s `LampWorkspaceFileLedger` and `LampWorkspaceSources`, the Mac’s `LampWorkspaceSync` | `tombstoneDeletes`, `workspaceDeletionTime`, `documentDeletionSparesALaterEdit`, `sourceAttachment`, `sourceDeletionTime`, `sourceRemoval`, `mergeFile` | Swift tests check that the inventory confirms a supported document’s absence before inferring deletion. Sources require explicit removal. |
 | Opened documents | `LampWorkspaceTextFileStore` and `LampWritingDocumentStore` | `openedDocumentSave` (conformance), `onlyForceBypassesExpectation`, `identicalTextNeverRewrites`, `unreadableNeverSaves` | Bodies represent decoded editor text. Swift tests check path safety, exact no-op spelling, exclusive recreation, locked publication generations, review preimages and ledger dates. Mac companion saves supply text or absence expectations. Swift tests cover refusal, conflict answers and review carry. |
 | Conflicts set aside and resolved | `LampSyncMerge.importOutcome`, `LampSyncConflict`, `LampLibrary.resolveSyncConflict` | `portableImportOutcome` (conformance: `importOutcome`), `syncImportNeverStops`, `resolvedChoiceWinsWhereItWasMade`, `resolvedChoiceWinsOnTheOtherDevice`, `sameColumn` | Choosing in the UI and the stored payload are Swift; JSON classification is JSONSerialization's |
 | Two devices exchanging whole content (system model) | the per-item orders of `LampSyncMerge` and the deletion ledgers, over `LampSyncConditionalWrite` | `serverNeverLosesAlongRun`, `agreesAlongRun`, `publishedContentIsNeverLost`, `refusedPublishChangesNothing`, `pullThenPublishIsAccepted`, `aQuietRoundConverges`, `conditionalPublishKeepsTheOtherEdit`, `unconditionalPublishLosesTheOtherEdit` | The server honours conditions and issues new revisions; steps are atomic; storage is durable; equal-time record disagreements and baseless settings merges are not joins |

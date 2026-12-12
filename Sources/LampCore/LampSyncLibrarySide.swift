@@ -31,7 +31,7 @@ public protocol LampSyncPassParticipant: Sendable {
     /// published paths, together: a workspace is a tree with one importer.
     func takeInWorkspaceFiles(stagedIn folder: URL) async throws
     /// Removes a workspace's source deleted on another device.
-    func removeContextFile(folder: String, relativePath: String) async throws
+    func removeContextFile(folder: String, relativePath: String, expecting digest: String?) async throws
 
     // What a pass gathers from it (`LampSyncLibraryPass`).
 
@@ -175,6 +175,14 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
         /// Each highlight set's state (`highlightState`), by set ID, whatever
         /// module it is published as; nil until a gather read highlights.
         private var highlights: [String: String]?
+
+        private var sources: [String: String] = [:]
+
+        /// A source can change on the hop from the engine to its owner.
+        var sourceDigests: [String: String] {
+            get { lock.withLock { sources } }
+            set { lock.withLock { sources = newValue } }
+        }
 
         func gathered(_ kind: LampPersonalItemKind, at revision: LampLibrary.PersonalRevision) {
             lock.withLock { revisions[kind] = revision }
@@ -958,7 +966,9 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
         case .contextFile(let folder, let relativePath):
             // The participant's, whose sources they are.
             guard let participant else { throw PassError.unsupported(path) }
-            try await participant.removeContextFile(folder: folder, relativePath: relativePath)
+            try await participant.removeContextFile(
+                folder: folder, relativePath: relativePath, expecting: gathered.sourceDigests[path]
+            )
         case .skillFile:
             // Asked without knowing what was last agreed: kept if it is there
             // at all, which loses nothing.

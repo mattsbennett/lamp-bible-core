@@ -699,6 +699,11 @@ public struct LampSyncLibraryPass {
         let gatheredSoFar = candidates
         let fileManager = self.fileManager
         let participant = self.participant
+        // A removal queued while the participant gathers may postdate
+        // the copy it returns. Only the earlier queue can be cancelled.
+        let inspected = LampSyncRemovedModules.load(
+            fromLibraryAt: library.rootURL, fileManager: fileManager
+        ).removedAt
         let described = try await Task.detached {
             let workspaces = try await participant?.workspaceCandidates(stagingIn: exports) ?? []
             return LampSyncLocalFiles.describe(
@@ -810,19 +815,25 @@ public struct LampSyncLibraryPass {
         // would otherwise have the queued deletion win: the path tombstoned,
         // the server's copy reaped, and a later pass deleting the
         // replacement here. A file that is present again is not deleted.
-        let heldSources = participant != nil
-            ? Set(described.files.lazy.map(\.path).filter { LampWorkspaceSources.namesAsource($0) })
-            : []
+        var heldSources: [String: String] = [:]
+        if participant != nil {
+            for file in described.files where LampWorkspaceSources.namesAsource(file.path) {
+                heldSources[file.path] = file.digest
+            }
+        }
+        passLibrary.gathered.sourceDigests = heldSources
         // And a skill's files: one removed and made again under its name
         // before the next pass is the new skill, not the old one's deletion.
         let heldSkillFiles = Set(described.files.lazy.map(\.path).filter {
             LampWritingWorkspaceLayout.skillFile(ofPath: $0) != nil
         })
         let restored = removals.keys.filter {
-            heldDocuments.contains($0) || heldSources.contains($0) || heldSkillFiles.contains($0)
+            heldDocuments.contains($0) || heldSources[$0] != nil || heldSkillFiles.contains($0)
         }
         if !restored.isEmpty {
-            try LampSyncRemovedModules.forget(restored, inLibraryAt: library.rootURL, fileManager: fileManager)
+            try LampSyncRemovedModules.forget(
+                restored, carried: inspected, inLibraryAt: library.rootURL, fileManager: fileManager
+            )
         }
         // A document deleted on its own, rather than with its writing.
         // Its marks go with it: a record left behind is fetched from the

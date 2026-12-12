@@ -29,6 +29,21 @@ public enum LampWorkspaceSources {
         return claimed
     }
 
+    public enum Removal: String { case absent, changed, remove }
+
+    /// Only a successful lookup can establish absence. A local removal
+    /// clears the baseline even if the same bytes have since returned.
+    public static func sourceRemoval(
+        expected: String?, inventoried: Bool, live: Result<String?, Error>
+    ) -> Removal {
+        switch live {
+        case .success(nil): return .absent
+        case .failure: return .changed
+        case .success(let digest?):
+            return inventoried && digest == expected ? .remove : .changed
+        }
+    }
+
     /// When each source this library holds appeared here, by published path.
     ///
     /// `LampSyncFilePlan` needs it to tell a *replacement* from the copy a

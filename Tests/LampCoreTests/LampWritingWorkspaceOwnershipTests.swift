@@ -70,6 +70,7 @@ struct LampWritingWorkspaceOwnershipTests {
                     compares two sets of paths it is handed and opens nothing. Its name is distinct from \
                     `revisionMembersHeldWithoutAFile`, which reads the workspace's history on the owner.
                     """,
+                "sourceRemoval": "compares a gathered digest and live observation in memory",
                 "isHere": "checks file presence, writing nothing",
                 "isReadableSource": "checks a source path and read access, writing nothing",
                 "reachesWithoutALink": "checks path components for links, writing nothing",

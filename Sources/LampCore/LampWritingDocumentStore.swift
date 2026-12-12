@@ -265,13 +265,26 @@ public struct LampWritingDocumentStore: Sendable {
     public static func removeDownloaded(
         at url: URL, fileManager: FileManager, ifDeleted: (Int64) -> Bool = { _ in true }
     ) throws -> LampDocumentPublication? {
+        try removeDownloaded(at: url, unlinkSource: { _ in
+            try fileManager.removeItem(at: url)
+        }, ifDeleted: ifDeleted)
+    }
+
+    /// The source store checks identity immediately before its verified
+    /// unlink. Publish the transition only once the unlink succeeds.
+    @discardableResult
+    @LampWritingWorkspaceFiles
+    public static func removeDownloaded(
+        at url: URL, unlinkSource: (Data) throws -> Void,
+        ifDeleted: (Int64) -> Bool
+    ) throws -> LampDocumentPublication? {
         try locks.holding(url) {
             guard try regularFileIsPresent(at: url),
                   ifDeleted(LampWorkspaceFileLedger.milliseconds(try requiredDate(of: url))) else { return nil }
             // Pruning hashes this same preimage, which can be a large context attachment.
             let held = try readForRemoval(url, .mappedIfSafe)
             let before = LampDocumentPublication.Observation(at: url, data: held)
-            try fileManager.removeItem(at: url)
+            try unlinkSource(held)
             return LampDocumentPublication.record(at: url, from: before, to: nil, source: .remoteRemoval)
         }
     }
