@@ -7,8 +7,7 @@ import LampModuleKit
 /// lives in `LampModuleKit` beside the pass engine. This is the half that
 /// knows a `LampLibrary`: its installed modules, its editable collections,
 /// the files a writing or a note embeds, the pictures a book or a commentary
-/// shows, its decks and its review marks. A client gathers anything it keeps
-/// beside the library itself; the Mac gathers its workspaces' files.
+/// shows, its decks, review marks and writing workspaces.
 extension LampSyncLocalFiles {
     public static func installedModules(
         _ modules: [LampInstalledModuleFile]
@@ -831,5 +830,49 @@ public final class LampCommentaryMediaPlacement: @unchecked Sendable {
     /// is, so the two cannot drift.
     public static func volumeKey(_ name: String) -> String {
         name.precomposedStringWithCanonicalMapping.folding(options: [.caseInsensitive], locale: nil)
+    }
+}
+
+extension LampSyncLocalFiles {
+    /// The exporter maps workspace files to their published paths. It
+    /// snapshots documents, custom skills and selections, encodes ledgers
+    /// and transcripts, and records revisions and context files in place.
+    /// The owner keeps this reading together with the ledger update.
+    /// Documents are gathered even when the other files are disabled.
+    @LampWritingWorkspaceFiles
+    public static func workspaceFiles(
+        inLibraryAt libraryRoot: URL,
+        stagingIn scratch: URL,
+        includingWorkspaceFiles: Bool = true,
+        fileManager: FileManager = .default
+    ) throws -> [Candidate] {
+        try fileManager.createDirectory(at: scratch, withIntermediateDirectories: true)
+        let record = LampWorkspaceSync.WorkspaceExportRecord()
+        try LampWorkspaceSync.exportPortableWorkspaces(
+            from: libraryRoot, to: scratch, writingFolder: .perFile,
+            recording: record, includingWorkspaceFiles: includingWorkspaceFiles, fileManager: fileManager
+        )
+        return record.placed.compactMap { path, url, isFixedAtItsPath in
+            switch LampSyncFolderLayout.kind(of: path) {
+            case .workspaceFile where includingWorkspaceFiles:
+                return Candidate(
+                    path: path, kind: .workspaceFile, url: url,
+                    isFixedAtItsPath: isFixedAtItsPath
+                )
+            case .writingDocument:
+                // Published under its name in NFC, as the phone names it: a
+                // name macOS hands back decomposed is the same document.
+                guard let document = LampWritingWorkspaceLayout.document(ofPath: path),
+                      let published = try? LampWritingWorkspaceLayout.documentPath(
+                          folder: document.folder, name: document.name
+                      ) else { return nil }
+                return Candidate(
+                    path: published, kind: .writingDocument, url: url,
+                    isFixedAtItsPath: isFixedAtItsPath
+                )
+            default:
+                return nil
+            }
+        }
     }
 }

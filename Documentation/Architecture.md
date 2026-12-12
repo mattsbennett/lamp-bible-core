@@ -76,17 +76,17 @@ a `LampSyncRemoteStore` (WebDAV or a folder) and a `LampSyncPassLibrary`.
 - It runs the engine with `LampSyncLibrarySide` as its library.
 - It applies and contributes the bundle's settings (`LampSyncBundleSettings`)
   and ledgers (`LampSyncBundleLedgers`), and saves the records.
-- What a client keeps beside the library goes through its
-  `LampSyncPassParticipant`. Without one, workspace files and a writing's
-  documents are neither gathered nor planned.
+- Every pass gathers and plans writing documents. The client's workspace
+  setting controls the other files. `LampWorkspaceSync` exports their
+  published paths and imports staged trees on `LampWritingWorkspaceFiles`.
 - `LampSyncLocalWork` gives the marks a client compares to start a pass when
   something no ledger records has changed.
 - `LampSyncEditableInstallChecks` hold what a pass promises about an
   editable collection. Core runs them over `LampSyncLibraryPass` on a real
   library, on Linux too, and each app over its own whole pass.
 
-The Mac runs `LampSyncLibraryPass` from `LibrarySyncController`, with its
-writing workspaces as `LampSyncWorkspaceParticipant`; the controller keeps
+The Mac runs `LampSyncLibraryPass` from `LibrarySyncController`, passing
+its device name and workspace setting. The controller keeps
 scheduling, credentials, status, offloads and the move from the older
 layout. The phone runs `LampSyncBundlePass` through its own pass over its
 own data layer, and its settings database and provider switch still use

@@ -5,7 +5,7 @@ import Testing
 
 /// Core's checks of what a pass promises about an editable collection
 /// (`LampSyncEditableInstallChecks`), run against `LampSyncLibraryPass` over
-/// a real `LampLibrary`, as a client with no workspaces runs it: taking
+/// a real `LampLibrary`: taking
 /// another device's unchanged copy sends nothing back, a change made here
 /// while the pass downloads is sent, and so is one waiting to go up when the
 /// other device's copy arrives. The Mac runs the first two through its
@@ -61,54 +61,79 @@ struct LampSyncLibraryPassInstallChecksTests {
         #expect(try await Self.holdsTheAddition(collection, in: client.reading(device.path)), "it is in what went up")
     }
 
-    /// A writing's document another device published, to a client with no
-    /// workspaces: not planned, so neither taken in, which would fail, nor
-    /// deleted, and the pass goes on.
-    @Test func aClientWithoutWorkspacesLeavesAWritingsDocumentsAlone() async throws {
+    // Preserve the Linux test inventory identifiers for the old pass configurations.
+    @Test("A documents-only pass takes in a writing's documents and leaves other workspace files alone")
+    func aClientWithoutWorkspacesLeavesAWritingsDocumentsAlone() async throws {
         let client = try Client()
         defer { client.remove() }
         let other = try Client(sharing: client.store)
         defer { other.remove() }
         let path = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "outline.md")
-        let body = other.root.appendingPathComponent("outline.md")
-        try Data("An outline.".utf8).write(to: body)
-        let participant = RecordingParticipant(documentsRoot: other.root.appendingPathComponent("Documents", isDirectory: true))
-        participant.candidates = [LampSyncLocalFiles.Candidate(path: path, kind: .writingDocument, url: body)]
-        _ = try await other.pass(participant: participant)
+        let origin = LampWritingWorkspace.url(libraryRootURL: other.library.rootURL, writingID: "w")
+        let destination = LampWritingWorkspace.url(libraryRootURL: client.library.rootURL, writingID: "w")
+        let body = Data("An outline.".utf8)
+        try FileManager.default.createDirectory(at: origin.appendingPathComponent("context"), withIntermediateDirectories: true)
+        try body.write(to: origin.appendingPathComponent("outline.md"))
+        try body.write(to: origin.appendingPathComponent("context/map.pdf"))
+        _ = try await other.pass(syncsWorkspaceFiles: true)
         let published = try #require(try await client.store.revision(path: path))
-        let folder = String(path[..<path.lastIndex(of: "/")!])
         client.store.forgetAsked()
-
-        for _ in 0..<2 {
-            #expect(try await client.pass().isEmpty)
-            let outcome = try #require(client.lastOutcome)
-            #expect(outcome.failures.isEmpty, "\(outcome.failures)")
-            #expect(!outcome.fetchedAgain.contains(path) && !outcome.deferred.contains(path))
-        }
-        // Nor asked after: on a folder provider that would open the file,
-        // and on iCloud download it.
-        #expect(!client.store.asked.contains { $0 == path || $0.hasPrefix(folder) }, "\(client.store.asked)")
-
+        #expect(try await client.pass().contains(path))
+        #expect(try Data(contentsOf: destination.appendingPathComponent("outline.md")) == body)
+        #expect(!FileManager.default.fileExists(atPath: destination.appendingPathComponent("context/map.pdf").path))
+        #expect(!client.store.asked.contains { $0.contains("/Context/") })
+        #expect(try await client.pass().isEmpty)
         #expect(try await client.store.revision(path: path) == published)
     }
 
-    @Test func aPassReadsWorkspaceRecordsWhereTheParticipantKeepsThem() async throws {
+    @Test func aPassPublishesTheKeptCopyWithTheClientsName() async throws {
         let client = try Client()
         defer { client.remove() }
-        let participant = RecordingParticipant(documentsRoot: client.root.appendingPathComponent("Documents"))
-        let workspace = participant.documentsRoot.appendingPathComponent("W1", isDirectory: true)
+        let other = try Client(sharing: client.store)
+        defer { other.remove() }
+        let origin = LampWritingWorkspace.url(libraryRootURL: other.library.rootURL, writingID: "w")
+        let destination = LampWritingWorkspace.url(libraryRootURL: client.library.rootURL, writingID: "w")
+        try FileManager.default.createDirectory(at: origin, withIntermediateDirectories: true)
+        try Data("agreed".utf8).write(to: origin.appendingPathComponent("outline.md"))
+        _ = try await other.pass()
+        _ = try await client.pass()
+        try Data("mine".utf8).write(to: destination.appendingPathComponent("outline.md"))
+        try Data("theirs".utf8).write(to: origin.appendingPathComponent("outline.md"))
+        _ = try await other.pass()
+
+        let receiver = PublicationRecorder()
+        let editor = LampWorkspaceDocumentsTakenIn(in: destination)
+        _ = try await client.pass(receiver: receiver)
+
+        let changes = receiver.changes
+        try #require(changes.map(\.source) == [.keptCopy, .download])
+        #expect(changes[0].url.lastPathComponent.contains("Test device"))
+        #expect(changes[0].installed == Data("mine".utf8))
+        #expect(changes[1].installed == Data("theirs".utf8))
+        for change in changes {
+            let observed = editor.changes(at: change.url, after: 0, through: change.generation)
+            #expect(observed.map(\.id) == [change.id])
+        }
+    }
+
+    @Test("A pass reads workspace records at the same root as its exporter")
+    func aPassReadsWorkspaceRecordsWhereTheParticipantKeepsThem() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let workspace = client.documentsRoot.appendingPathComponent("W1", isDirectory: true)
         let away = "Workspaces/Writing/W1/Context/away.pdf"
         let retired = "Workspaces/Writing/W1/Revisions/1-A.json"
         let replaced = "Workspaces/Writing/W1/Context/replaced.pdf"
-        let file = client.root.appendingPathComponent("body")
-        try Data("original".utf8).write(to: file)
-        participant.candidates = [away, retired].map {
-            LampSyncLocalFiles.Candidate(path: $0, kind: .workspaceFile, url: file)
+        let source = workspace.appendingPathComponent("context/away.pdf")
+        let revision = workspace.appendingPathComponent(".lamp/revisions/1-A.json")
+        for file in [source, revision] {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("original".utf8).write(to: file)
         }
         // Keep the tombstone inside the retention window without reading the clock.
         let deletion: Int64 = 4_000_000_000_000
         try LampSyncRemovedModules.update(inLibraryAt: client.library.rootURL) { $0.record(replaced, at: deletion) }
-        _ = try await client.pass(participant: participant)
+        _ = try await client.pass(syncsWorkspaceFiles: true)
         let manifest = try #require(client.lastOutcome?.written?.bundle.manifest)
         try #require(manifest.entry(at: away)?.isMember == true)
         try #require(manifest.entry(at: retired)?.isMember == true)
@@ -116,6 +141,8 @@ struct LampSyncLibraryPassInstallChecksTests {
 
         // Retire the uploaded revision, offload one source and attach a
         // replacement after the other source's deletion.
+        try FileManager.default.removeItem(at: source)
+        try FileManager.default.removeItem(at: revision)
         _ = try LampDevotionalAgentRevisionStore.record(
             kind: .userEdit, before: "A", after: "A B", in: workspace,
             createdAt: Date(timeIntervalSince1970: 1_700_000_000)
@@ -131,9 +158,8 @@ struct LampSyncLibraryPassInstallChecksTests {
             at: replacement.deletingLastPathComponent(), withIntermediateDirectories: true
         )
         try Data("replacement".utf8).write(to: replacement)
-        participant.candidates = [LampSyncLocalFiles.Candidate(path: replaced, kind: .workspaceFile, url: replacement)]
         client.store.forgetAsked()
-        let taken = try await client.pass(participant: participant)
+        let taken = try await client.pass(syncsWorkspaceFiles: true)
         #expect(client.lastOutcome?.failures.isEmpty == true)
         #expect(!client.store.asked.contains(away))
         #expect(!taken.contains(retired))
@@ -143,40 +169,33 @@ struct LampSyncLibraryPassInstallChecksTests {
     @Test func restoringASourceCancelsOnlyTheInspectedRemoval() async throws {
         let client = try Client()
         defer { client.remove() }
-        let participant = RecordingParticipant(documentsRoot: client.root.appendingPathComponent("Custom"))
-        let file = client.root.appendingPathComponent("map.pdf")
-        try Data("map".utf8).write(to: file)
+        let folder = client.documentsRoot.appendingPathComponent("W1/context")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for name in ["map.pdf", "other.pdf"] {
+            try Data("map".utf8).write(to: folder.appendingPathComponent(name))
+        }
         let paths = ["map.pdf", "other.pdf"].map { "Workspaces/Writing/W1/Context/" + $0 }
         let library = client.library.rootURL
         try LampSyncRemovedModules.update(inLibraryAt: library) { queue in
             for path in paths { queue.record(path, at: 100) }
         }
-        participant.candidates = paths.map { LampSyncLocalFiles.Candidate(path: $0, kind: .workspaceFile, url: file) }
-        participant.whileGathering = {
+        _ = try await client.pass(syncsWorkspaceFiles: true) {
             do {
                 try LampSyncRemovedModules.update(inLibraryAt: library) { $0.record(paths[0], at: 200) }
             } catch { Issue.record(error) }
         }
-        _ = try await client.pass(participant: participant)
         #expect(client.lastOutcome?.tombstoned.isEmpty == true)
         #expect(LampSyncRemovedModules.load(fromLibraryAt: library).removedAt == [paths[0]: 200])
     }
 
     @Test func aManifestRemovalCarriesTheGatheredDigest() async throws {
-        try await checkManifestRemoval(customRoot: false)
-        try await checkManifestRemoval(customRoot: true)
-    }
-
-    private func checkManifestRemoval(customRoot: Bool) async throws {
         let client = try Client()
         defer { client.remove() }
-        let root = customRoot ? client.root.appendingPathComponent("Custom")
-            : LampWritingWorkspace.root(libraryRootURL: client.library.rootURL)
-        let participant = RecordingParticipant(documentsRoot: root)
+        let root = client.documentsRoot
         let path = "Workspaces/Writing/W1/Context/map.pdf"
         let deletion: Int64 = 4_000_000_000_000
         try LampSyncRemovedModules.update(inLibraryAt: client.library.rootURL) { $0.record(path, at: deletion) }
-        _ = try await client.pass(participant: participant)
+        _ = try await client.pass(syncsWorkspaceFiles: true)
         try #require(client.lastOutcome?.written?.bundle.manifest.entry(at: path)?.deletedAt == deletion)
 
         // No upload record exists for this file. Only the gather knows its bytes.
@@ -188,8 +207,7 @@ struct LampSyncLibraryPassInstallChecksTests {
         try ledger.noteChanges(in: folder)
         try await ledger.save(in: folder)
         try #require(ledger.synced?["Context/map.pdf"] != nil)
-        participant.candidates = [.init(path: path, kind: .workspaceFile, url: file)]
-        _ = try await client.pass(participant: participant)
+        _ = try await client.pass(syncsWorkspaceFiles: true)
         #expect(client.lastOutcome?.deletedLocally == [path])
         #expect(!FileManager.default.fileExists(atPath: file.path))
         #expect(LampWorkspaceFileLedger.load(in: folder).synced?["Context/map.pdf"] == nil)
@@ -201,22 +219,16 @@ struct LampSyncLibraryPassInstallChecksTests {
         let other = try Client(sharing: client.store)
         defer { other.remove() }
         let path = "Workspaces/Writing/W1/Revisions/1-A.json"
-        let file = other.root.appendingPathComponent("1-A.json")
+        let file = other.documentsRoot.appendingPathComponent("W1/.lamp/revisions/1-A.json")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("{}".utf8).write(to: file)
-        let publisher = RecordingParticipant(documentsRoot: other.root.appendingPathComponent("Documents"))
-        publisher.candidates = [LampSyncLocalFiles.Candidate(path: path, kind: .workspaceFile, url: file)]
-        _ = try await other.pass(participant: publisher)
+        _ = try await other.pass(syncsWorkspaceFiles: true)
         try #require(other.lastOutcome?.written?.bundle.manifest.entry(at: path)?.isMember == true)
 
-        // Looking up the revision inventory's root migrates this old folder.
-        // The participant keeps its documents elsewhere, so it never needs that lookup.
-        let old = client.library.rootURL.appendingPathComponent("AgentWorkspaces/Devotionals/W1")
-        try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
-        let participant = RecordingParticipant(
-            documentsRoot: client.root.appendingPathComponent("Documents"), syncsWorkspaceFiles: false
-        )
-        _ = try await client.pass(participant: participant)
-        #expect(FileManager.default.fileExists(atPath: old.path))
+        client.store.forgetAsked()
+        _ = try await client.pass()
+        #expect(!client.store.asked.contains { $0.contains("/Revisions") })
+        #expect(!FileManager.default.fileExists(atPath: client.documentsRoot.appendingPathComponent("W1/.lamp/revisions").path))
     }
 
     #if !canImport(Darwin)
@@ -241,9 +253,8 @@ struct LampSyncLibraryPassInstallChecksTests {
     @Test func asecondPassOverOneLibraryWaitsItsTurn() async throws {
         let client = try Client()
         defer { client.remove() }
-        let participant = RecordingParticipant(documentsRoot: client.root.appendingPathComponent("Documents", isDirectory: true))
         let second = Outcome()
-        participant.whileGathering = { @MainActor in
+        _ = try await client.pass { @MainActor in
             do {
                 _ = try await client.pass()
                 second.set("ran")
@@ -251,12 +262,11 @@ struct LampSyncLibraryPassInstallChecksTests {
                 second.set(String(describing: error))
             }
         }
-        _ = try await client.pass(participant: participant)
         #expect(second.value == String(describing: LampSyncLibraryPass.PassError.alreadyRunning))
         // Through a link to the library too.
         let link = client.root.appendingPathComponent("link", isDirectory: true)
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: client.library.rootURL)
-        participant.whileGathering = { @MainActor in
+        _ = try await client.pass { @MainActor in
             do {
                 _ = try await client.pass(through: link)
                 second.set("ran")
@@ -264,11 +274,10 @@ struct LampSyncLibraryPassInstallChecksTests {
                 second.set(String(describing: error))
             }
         }
-        _ = try await client.pass(participant: participant)
         #expect(second.value == String(describing: LampSyncLibraryPass.PassError.alreadyRunning), "through a link")
         let another = try Client()
         defer { another.remove() }
-        participant.whileGathering = { @MainActor in
+        _ = try await client.pass { @MainActor in
             do {
                 _ = try await another.pass()
                 second.set("ran")
@@ -276,15 +285,12 @@ struct LampSyncLibraryPassInstallChecksTests {
                 second.set(String(describing: error))
             }
         }
-        _ = try await client.pass(participant: participant)
         #expect(second.value == "ran", "another library")
         _ = try await client.pass()
     }
 
-    /// A client with no workspaces keeps a document's review record though
-    /// the document's deletion is queued here: whether the record goes is
-    /// weighed against the document, which this client does not sync.
-    @Test func withoutWorkspacesADocumentsMarksAreNotWeighedAgainstIt() async throws {
+    @Test("A documents-only pass weighs a review record against the document's deletion")
+    func withoutWorkspacesADocumentsMarksAreNotWeighedAgainstIt() async throws {
         let client = try Client()
         defer { client.remove() }
         _ = try await client.library.savePersonalDevotional(LampDevotional(
@@ -294,22 +300,16 @@ struct LampSyncLibraryPassInstallChecksTests {
         let store = LampWritingReviewStore(rootURL: client.library.rootURL)
         try store.save(LampWritingReview(writingID: "w", document: "outline.md"))
         let document = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "outline.md")
-        try LampSyncRemovedModules.update(inLibraryAt: client.library.rootURL) { $0.record(document, at: 1_000) }
-        // The key the store keeps the record under, which is not the name.
         let key = try #require(try store.reviewed().first?.documentKey)
-        // And the record's own deletion, queued by an earlier pass that did
-        // sync documents and stopped before publishing it.
         let record = try LampSyncFolderLayout.writingReviewPath(writingID: "w", documentKey: key)
         _ = try await client.pass()
-        try LampSyncRemovedModules.update(inLibraryAt: client.library.rootURL) { $0.record(record, at: 1_000) }
+        try #require(client.store.body(at: record) != nil)
+        try LampSyncRemovedModules.update(inLibraryAt: client.library.rootURL) { $0.record(document, at: 4_000_000_000_000) }
 
         _ = try await client.pass()
 
-        #expect(try store.review(writingID: "w", documentKey: key) != nil)
-        #expect(client.store.body(at: record) != nil, "still on the server")
-        #expect(client.lastOutcome?.tombstoned.contains(record) == false)
-        #expect(LampSyncRemovedModules.load(fromLibraryAt: client.library.rootURL).removedAt[record] != nil,
-                "still queued, for a pass that syncs documents")
+        #expect(try store.review(writingID: "w", documentKey: key) == nil)
+        #expect(client.lastOutcome?.tombstoned.contains(record) == true)
     }
 
     /// Something added, never a change to what both sides hold, so taking
@@ -367,18 +367,23 @@ struct LampSyncLibraryPassInstallChecksTests {
             try? FileManager.default.removeItem(at: root)
         }
 
+        var documentsRoot: URL { LampWritingWorkspace.root(libraryRootURL: library.rootURL) }
+
         /// One whole pass, answering the paths it took in.
         func pass(
-            participant: (any LampSyncPassParticipant)? = nil, defaultsDomain: String?? = .none,
-            through link: URL? = nil
+            syncsWorkspaceFiles: Bool = false, defaultsDomain: String?? = .none,
+            through link: URL? = nil, receiver: PublicationRecorder? = nil,
+            whileGathering: (@MainActor @Sendable () async -> Void)? = nil
         ) async throws -> Set<String> {
             let workspace = root.appendingPathComponent("pass-\(UUID().uuidString)", isDirectory: true)
             defer { try? FileManager.default.removeItem(at: workspace) }
-            let outcome = try await LampSyncLibraryPass(
-                library: link.map { LampLibrary(rootURL: $0) } ?? library, store: store, source: source, preferenceSource: source,
-                workspace: workspace, defaults: defaults, defaultsDomain: defaultsDomain ?? suiteName,
-                participant: participant
-            ).run().outcome
+            let outcome = try await LampSyncLibraryPass.$beforeWorkspaceGather.withValue(whileGathering) {
+                try await LampSyncLibraryPass(
+                    library: link.map { LampLibrary(rootURL: $0) } ?? library, store: store, source: source, preferenceSource: source,
+                    workspace: workspace, defaults: defaults, defaultsDomain: defaultsDomain ?? suiteName,
+                    deviceName: "Test device", syncsWorkspaceFiles: syncsWorkspaceFiles, receiver: receiver
+                ).run().outcome
+            }
             lastOutcome = outcome
             return Set(outcome.installed + outcome.reconciled)
         }

@@ -25,10 +25,8 @@ import LampModuleKit
 /// and of each folder in it, and a listing of the decks and of the review
 /// marks. Nothing is opened, read or hashed.
 ///
-/// This is the library's half. A client that publishes files of its own
-/// beside the library adds their marks to these; the Mac adds its
-/// workspaces and skills, read with `fileMarks(under:from:fileManager:)` and
-/// `mark(of:)`.
+/// The overload taking the workspace setting adds documents and, when
+/// enabled, the other workspace files and custom skills.
 public enum LampSyncLocalWork {
     /// Directories whose *membership* is the change. A module is installed
     /// and removed as whole files, so the directory's own date moves and the
@@ -270,5 +268,67 @@ public enum LampSyncLocalWork {
 
     private static func milliseconds(_ date: Date) -> Int64 {
         Int64(date.timeIntervalSince1970 * 1_000)
+    }
+}
+
+extension LampSyncLocalWork {
+    /// Add workspaces to the library marks. When the other files are
+    /// disabled, only a document change should start a workspace sync.
+    public static func marks(
+        inLibraryAt libraryRoot: URL,
+        includingWorkspaceFiles: Bool,
+        fileManager: FileManager = .default
+    ) -> [String: Int64] {
+        marks(inLibraryAt: libraryRoot, fileManager: fileManager).merging(
+            workspaceMarks(
+                inLibraryAt: libraryRoot, includingWorkspaceFiles: includingWorkspaceFiles,
+                fileManager: fileManager
+            )
+        ) { first, _ in first }
+    }
+
+    /// The workspaces' half: the custom skills, and each workspace's own
+    /// files and skill selection.
+    public static func workspaceMarks(
+        inLibraryAt libraryRoot: URL,
+        includingWorkspaceFiles: Bool,
+        fileManager: FileManager = .default
+    ) -> [String: Int64] {
+        let root = libraryRoot.standardizedFileURL
+        var marks: [String: Int64] = [:]
+
+        // The custom skills, which sync as one catalog for every workspace.
+        // Walked, since a skill is a small folder of files somebody edits.
+        if includingWorkspaceFiles {
+            marks.merge(
+                fileMarks(under: LampWorkspaceSkillStore.catalogDirectory(in: root), from: root, fileManager: fileManager)
+            ) { first, _ in first }
+        }
+
+        // Each workspace's own files, by the same reading the export takes:
+        // the documents a person wrote and the context they gathered. Not the
+        // bookkeeping a pass writes beside them — the file ledger, the
+        // compacted revisions — because a pass writing those would leave work
+        // behind for the next pass to find, and the two would chase each
+        // other for as long as the app was open.
+        for workspace in (try? LampWorkspaceSources.workspaces(in: root, fileManager: fileManager)) ?? [] {
+            let files = (try? LampWorkspaceSources.workspaceFiles(
+                in: workspace, fileManager: fileManager
+            )) ?? [:]
+            for (key, file) in files
+            where includingWorkspaceFiles || LampWorkspaceFileLedger.isDocumentKey(key) {
+                marks["\(LampWorkspaceSync.portableDirectoryName)/\(workspace.lastPathComponent)/\(key)"] =
+                    file.modified
+            }
+            // Which skills the writing has, its own and Lamp's: ticking one
+            // writes only this file, and nothing else recorded it, so a tick
+            // waited for some other change to be published.
+            if includingWorkspaceFiles,
+               let time = mark(of: LampWorkspaceSkillStore.selectionURL(in: workspace)) {
+                marks["\(LampWorkspaceSync.portableDirectoryName)/\(workspace.lastPathComponent)/\(LampWorkspaceSkillStore.selectionFilename)"] = time
+            }
+        }
+
+        return marks
     }
 }

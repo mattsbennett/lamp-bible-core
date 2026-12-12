@@ -206,7 +206,7 @@ public struct LampDocumentPublication: Equatable, Sendable {
     }
 }
 
-/// A participant may also need the completed transition in its own memory.
+/// A client may also need the completed transition in its own memory.
 /// Called synchronously under the destination lock. Never wait for an actor,
 /// do file work, or enter another document lock here.
 public protocol LampDocumentPublicationReceiver: Sendable {

@@ -233,8 +233,13 @@ values handed to the pass.
      turn into a crash.
    - An offload batch ignores cancellation.
    - A server file that's missing is charged to the read budget.
-7. The exporter and importer, the gather's workspace half, and what a pass
-   wrote (`WorkspaceDocumentsTakenIn`); the participant goes.
+7. Done: the workspace exporter and importer, the gather's workspace half
+   and local work (`LampWorkspaceSync`), and the publications an editor
+   observes (`LampWorkspaceDocumentsTakenIn`) are core's.
+   `LampSyncPassParticipant` is gone: the pass takes the device name and
+   whether workspace files sync as values, resolves the workspace root
+   itself, and calls core's exporter and importer. The phone, which
+   implements `LampSyncPassLibrary`, never used it.
 
 **The review (core and the Mac).** One core engine with an adapter in each
 app's `WritingReviewSession.swift`, extracted from the Mac's. Item 7 puts it

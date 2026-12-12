@@ -1937,7 +1937,7 @@ private actor OpenedPartWay {
 /// record of uploading or downloading — what a pass would see had nothing
 /// changed on the server since. Which of them the server really holds is
 /// `serverAsUploaded`'s to say.
-private func everythingRecorded(in source: String, library: URL) -> LampServerObservation {
+func everythingRecorded(in source: String, library: URL) -> LampServerObservation {
     let records = LampSyncFileRecords.load(fromLibraryAt: library)
     let members = (records.sources[source]?.files ?? [:]).filter { $0.value.uploadedDigest != nil }.keys
     return LampServerObservation(source: source, members: Set(members))
@@ -1946,7 +1946,7 @@ private func everythingRecorded(in source: String, library: URL) -> LampServerOb
 /// A server holding, at each path this Mac has a record for, the bytes it
 /// uploaded: the local file as it is when this is called, where its digest is
 /// the recorded one. What `offloadSources` reads back to decide.
-private func serverAsUploaded(in source: String, library: URL, account: String = "") -> LampOffloadServer {
+func serverAsUploaded(in source: String, library: URL, account: String = "") -> LampOffloadServer {
     let records = LampSyncFileRecords.load(fromLibraryAt: library)
     var held: [String: Data] = [:]
     for (path, record) in records.sources[source]?.files ?? [:] {

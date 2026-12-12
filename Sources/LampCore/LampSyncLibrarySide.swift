@@ -13,42 +13,13 @@ public typealias LampSyncLog = @Sendable (
     _ level: LampSyncLogLevel, _ message: String, _ privateDetail: String?
 ) -> Void
 
-/// What a client keeps beside a library that a pass also carries, handed to
-/// `LampSyncLibrarySide`: the Mac's writing workspaces, their files and their
-/// documents. A pass without one declines all of them, and a writing's
-/// documents with them: core has no workspace of its own yet.
-///
-/// No extension gives any of these a default, so a conforming actor's own
-/// method is the one called.
-public protocol LampSyncPassParticipant: Sendable {
-    /// Where each writing's documents are, one folder a writing: the root of
-    /// its `LampWritingDocumentStore`.
-    var documentsRoot: URL { get }
-    /// What this device's edits are kept under when another device changed
-    /// or deleted the same document.
-    var deviceName: String { get }
-    /// Takes in the workspace files a pass staged in `folder`, at their
-    /// published paths, together: a workspace is a tree with one importer.
-    func takeInWorkspaceFiles(stagedIn folder: URL) async throws
-
-    // What a pass gathers from it (`LampSyncLibraryPass`).
-
-    /// Whether this pass carries the client's workspace files: a document
-    /// is carried either way, and a workspace's other files only if so.
-    var syncsWorkspaceFiles: Bool { get }
-    /// The workspaces' files and documents as candidates at their published
-    /// paths, staged in `folder` where a published shape is not the stored
-    /// one. Only documents where `syncsWorkspaceFiles` is false.
-    func workspaceCandidates(stagingIn folder: URL) async throws -> [LampSyncLocalFiles.Candidate]
-}
-
 /// A library's side of a pass over `LampLibrary`: installing one file,
 /// merging the ones both sides changed, and removing one deleted elsewhere.
 ///
 /// Each install is the same library call the archive pass made for that
 /// kind of file; a file arrives on its own rather than inside a
-/// library-sized archive. The client supplies its workspace support through
-/// `LampSyncPassParticipant`. Core's stores apply skill and source deletions.
+/// library-sized archive. Documents are always carried. Other workspace
+/// files travel as a tree when the client enables them.
 public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// The kinds `install` merges *into* the library rather than keeping as
     /// a file of their own.
@@ -282,13 +253,14 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     let gathered = Gathered()
     private let beforePlacingAPicture: (@Sendable (URL) -> Void)?
     private let exclusiveMoves: ExclusiveMoves
-    private let participant: (any LampSyncPassParticipant)?
+    private let deviceName: String
+    private let syncsWorkspaceFiles: Bool
+    private let receiver: (any LampDocumentPublicationReceiver)?
     private let log: LampSyncLog
 
     /// `workspace` is a scratch directory for this pass; `readRemote` fetches
-    /// a path's bytes, which only writing attachments need. Without a
-    /// `participant`, workspace files and a writing's documents are refused
-    /// as unsupported.
+    /// a path's bytes, which only writing attachments need. The device name
+    /// labels a kept copy. Editors subscribe to completed publications.
     public init(
         library: LampLibrary,
         workspace: URL,
@@ -297,13 +269,17 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         learned: Learned = Learned(),
         highlightSetIDsByModule: [String: String] = [:],
         placement: Placement = Placement(),
-        participant: (any LampSyncPassParticipant)? = nil,
+        deviceName: String = "This device",
+        syncsWorkspaceFiles: Bool = false,
+        receiver: (any LampDocumentPublicationReceiver)? = nil,
         log: @escaping LampSyncLog = { _, _, _ in },
         beforePlacingAPicture: (@Sendable (URL) -> Void)? = nil,
         exclusiveMoves: ExclusiveMoves = .system,
         readRemote: @escaping (String) async throws -> Data
     ) {
-        self.participant = participant
+        self.deviceName = deviceName
+        self.syncsWorkspaceFiles = syncsWorkspaceFiles
+        self.receiver = receiver
         self.log = log
         self.exclusiveMoves = exclusiveMoves
         self.placement = placement
@@ -438,7 +414,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         case .workspaceFile:
             // Staged, not installed: a workspace is a tree with one importer,
             // so what arrives is gathered and taken in by `finishInstalling`.
-            guard participant != nil else { throw PassError.unsupported(path) }
+            guard syncsWorkspaceFiles else { throw PassError.unsupported(path) }
             try stageWorkspaceFile(from: url, remotePath: path)
             return nil
         case .noteMedia where LampSyncLocalFiles.isNoteModuleMedia(path):
@@ -692,7 +668,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     }
 
     /// Where a pass gathers the workspace files it has downloaded, at their
-    /// published paths, for the participant to take in.
+    /// published paths, for the workspace importer.
     private var workspaceStaging: URL {
         workspace.appendingPathComponent("IncomingWorkspaces", isDirectory: true)
     }
@@ -715,8 +691,10 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// enabled skills and its file ledger, and a document imported without
     /// them would be judged against nothing.
     public func finishInstalling() async throws {
-        guard let participant, fileManager.fileExists(atPath: workspaceStaging.path) else { return }
-        try await participant.takeInWorkspaceFiles(stagedIn: workspaceStaging)
+        guard syncsWorkspaceFiles, fileManager.fileExists(atPath: workspaceStaging.path) else { return }
+        try await LampWorkspaceSync.importPortableWorkspaces(
+            from: workspaceStaging, into: library.rootURL, writingFolder: .perFile, fileManager: fileManager
+        )
     }
 
     // MARK: - Merging
@@ -997,16 +975,16 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         _ path: String, agreedDigest: String?, gatheredDigest: String?, attachment: LampSyncSourceAttachment?
     ) async throws {
         if case .contextFile(let folder, let relativePath) = LampSyncLocalDeletion.target(of: path) {
-            guard let participant, participant.syncsWorkspaceFiles else { throw PassError.unsupported(path) }
+            guard syncsWorkspaceFiles else { throw PassError.unsupported(path) }
             return try await removeContextFile(
                 folder: folder, relativePath: relativePath, expecting: gatheredDigest,
-                attachment: attachment, participant: participant
+                attachment: attachment
             )
         }
         if case .skillFile(let name, let relativePath) = LampSyncLocalDeletion.target(of: path) {
             // Against the live file: one edited here
             // since it was last agreed is kept.
-            guard participant?.syncsWorkspaceFiles == true else { throw PassError.unsupported(path) }
+            guard syncsWorkspaceFiles else { throw PassError.unsupported(path) }
             try await LampWorkspaceSkillStore.removeDeletedSkillFile(
                 name: name, relativePath: relativePath, in: library.rootURL,
                 agreedDigest: agreedDigest, defaults: defaults, fileManager: fileManager
@@ -1016,19 +994,18 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         guard case .writingDocument = LampSyncLocalDeletion.target(of: path) else {
             return try await deleteLocally(path)
         }
-        guard let participant else { throw PassError.unsupported(path) }
-        try await removeDocument(path, agreedDigest: agreedDigest, participant: participant)
+        try await removeDocument(path, agreedDigest: agreedDigest)
     }
 
-    /// Resolve the participant's root on the owner before checking the file.
+    /// Resolve the workspace root on the owner before checking the file.
     /// The store checks the live attachment before unlinking, settles the
     /// ledger even for an absent source and prunes the last shared link.
     @LampWritingWorkspaceFiles
     private func removeContextFile(
         folder: String, relativePath: String, expecting digest: String?,
-        attachment: LampSyncSourceAttachment?, participant: any LampSyncPassParticipant
+        attachment: LampSyncSourceAttachment?
     ) throws {
-        let root = participant.documentsRoot
+        let root = documentsRoot
         try LampWorkspaceContextFileStore.removeDeletedSource(
             relativePath: relativePath, expecting: digest, attachment: attachment,
             in: root.appendingPathComponent(folder, isDirectory: true), documentsRoot: root,
@@ -1038,12 +1015,11 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
 
     @LampWritingWorkspaceFiles
     private func removeDocument(
-        _ path: String, agreedDigest: String?, participant: any LampSyncPassParticipant
+        _ path: String, agreedDigest: String?
     ) throws {
-        let store = documentStore(participant)
-        let receiver = participant as? any LampDocumentPublicationReceiver
+        let store = LampWritingDocumentStore(rootURL: documentsRoot)
         _ = try store.removeDocument(
-            path: path, agreedDigest: agreedDigest, localDevice: participant.deviceName, notify: receiver?.didPublish
+            path: path, agreedDigest: agreedDigest, localDevice: deviceName, notify: receiver?.didPublish
         )
         noteSynced(path, in: store, at: nil)
     }
@@ -1067,8 +1043,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// this device's own deletion.
     @LampWritingWorkspaceFiles
     private func takeInDocument(_ path: String, from url: URL, agreedDigest: String?) async throws {
-        guard let participant else { throw PassError.unsupported(path) }
-        let documentStore = self.documentStore(participant)
+        let documentStore = LampWritingDocumentStore(rootURL: documentsRoot)
         // Here at the last sync and gone now: deleted on this device since the
         // pass gathered, which the next pass records. Taken in, it would come
         // back, and the ledger would forget it was ever deleted. Thrown, not
@@ -1088,9 +1063,8 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             }
         }
         let body = try Data(contentsOf: url)
-        let receiver = participant as? any LampDocumentPublicationReceiver
         let intake = try documentStore.takeInDocument(
-            downloaded: body, path: path, agreedDigest: agreedDigest, localDevice: participant.deviceName,
+            downloaded: body, path: path, agreedDigest: agreedDigest, localDevice: deviceName,
             notify: receiver?.didPublish
         )
         try Self.afterDocumentIntake?(intake)
@@ -1147,8 +1121,9 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         )
     }
 
-    private func documentStore(_ participant: any LampSyncPassParticipant) -> LampWritingDocumentStore {
-        LampWritingDocumentStore(rootURL: participant.documentsRoot)
+    /// Resolve on each access so a legacy workspace is migrated before use.
+    private var documentsRoot: URL {
+        LampWritingWorkspace.root(libraryRootURL: library.rootURL, fileManager: fileManager)
     }
 
     private func removeFile(named filename: String, from directory: URL) throws {

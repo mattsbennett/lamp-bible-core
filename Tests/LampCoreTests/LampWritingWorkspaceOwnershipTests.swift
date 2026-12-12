@@ -57,6 +57,11 @@ struct LampWritingWorkspaceOwnershipTests {
 
     private static let workspaceFiles: [Surface] = [
         Surface(
+            file: "LampWorkspaceSync.swift",
+            declaration: "public enum LampWorkspaceSync {",
+            exemptions: [:]
+        ),
+        Surface(
             file: "LampSyncWorkspaceSources.swift",
             declaration: "public enum LampWorkspaceSources {",
             exemptions: [
@@ -213,6 +218,16 @@ struct LampWritingWorkspaceOwnershipTests {
     /// A workspace tree writer or a read serialised with it names the owner
     /// on the line before its declaration.
     @Test(arguments: [
+        ("Sources/LampCore/LampSyncLocalFiles.swift", "public static func workspaceFiles("),
+        ("Sources/LampCore/LampWorkspaceSync.swift", "private static func exportConversations("),
+        ("Sources/LampCore/LampWorkspaceSync.swift", "private static func importConversations("),
+        ("Sources/LampCore/LampWorkspaceSync.swift", "static func recordDocumentDeletions("),
+        ("Sources/LampCore/LampWorkspaceSync.swift", "private static func copyTree("),
+        ("Sources/LampCore/LampWorkspaceSync.swift", "private static func mergeTree("),
+        ("Sources/LampCore/LampWorkspaceSync.swift", "private static func copyPreservingModificationDate(\n        from source: URL,\n        to destination: URL,\n        recordingUnder"),
+        ("Sources/LampCore/LampWorkspaceSync.swift", "private static func copyPreservingModificationDate(\n        from source: URL,\n        to destination: URL,\n        fileManager"),
+        ("Sources/LampCore/LampWorkspaceSync.swift", "private static func mergeDocument("),
+        ("Sources/LampCore/LampWorkspaceSync.swift", "private static func mergeFile("),
         ("Sources/LampCore/LampSyncRemovedModules.swift", "static func queueToolOutput("),
         ("Sources/LampCore/LampSyncLibrarySide.swift", "private func takeInDocument("),
         ("Sources/LampCore/LampSyncLibrarySide.swift", "private func removeContextFile("),

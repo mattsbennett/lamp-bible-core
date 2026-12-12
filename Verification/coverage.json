@@ -159,7 +159,7 @@
         "aQuietRoundConverges",
         "publishedContentIsNeverLost"
       ],
-      "boundary": "One Design B pass over a `LampLibrary`: it gathers everything the library holds, and what a client keeps beside it through its `LampSyncPassParticipant`, and runs core's `LampSyncBundlePass` over it, with the settings, ledgers and records around the run, and hands the client what it did. Without a participant it plans no workspace file and no writing's document. The decisions are core's; the order is the engine's. Held by `LampSyncEditableInstallChecks` over a real library (`LampSyncLibraryPassInstallChecksTests`), on Linux too."
+      "boundary": "One Design B pass over a LampLibrary gathers and plans writing documents on every run. The client supplies its device name for kept copies and a flag for the other workspace files. The deleted-writing sweep still uses each document lock outside the workspace owner. The exporter runs on that owner before the gather hashes the files. The pass runs LampSyncBundlePass with settings, ledgers and records around it. LampSyncLibraryPassInstallChecksTests exercise a real library."
     },
     "Sources/LampCore/LampSyncLibrarySide.swift": {
       "rules": [
@@ -167,13 +167,13 @@
         "anEditDuringAPassSurvives",
         "recordingTheDownloadedBytesNeverSettles"
       ],
-      "boundary": "A library's install, merge and removal of single files for a pass, through the same library calls the archive pass made. Merges import by value, and what goes back up is the re-export from the merged library. Record decisions are core's (`decide`, `importOutcome`); the file-level ones are the plan's (`filePlanAction`). An editable collection's install answers its own export as agreed only while the collection is as the gather left it, told for notes and writings by the library's revision for their kind, and the user database it counts in, read before the export, around the import in one turn of the library, and after the export; and for a highlight set by everything its module carries but the module ID it is published as, keyed by the set's ID: its fields, its themes and its document, or none for a set with no highlights; otherwise the bytes that arrived, so a change made during the pass goes up next pass (`anEditDuringAPassSurvives`). Held by core's `LampSyncEditableInstallChecks`, run against the Mac's whole pass. Left open: a save by another process (`lamp-mcp`) while the import runs, from the revision's read before the file is unpacked and checked to the last write of its rows, reads as part of the import, so that change waits for the collection's next edit. The window is the import's own length, not the download's, and the library's own writes in this process are kept out of it; closing it would need the import to take its reads inside its writes. A client's workspaces go through its `LampSyncPassParticipant`; without one, a workspace's files, a writing's documents, its sources and a skill's files are refused as unsupported. With one, a document the last sync held that is gone now stays deleted. Intake and remote removal enter LampWritingWorkspaceFiles before the document lock. The locked intake result supplies the actual review preimage and landed date, including the date of a kept file. Only completed changes reach a participating receiver. Ledger and review work run after unlocking. LampSyncLibrarySideTests exercise a save before ledger notification and both sides of publication. For a client syncing workspace files, core's skill store applies skill file deletions against the live bytes. The pass sends the gathered digest and attachment stamps directly to the context store for a manifest removal."
+      "boundary": "A library's install, merge and removal of single files for a pass, through the same library calls the archive pass made. Merges import by value, and what goes back up is the re-export from the merged library. Record decisions are core's (`decide`, `importOutcome`); the file-level ones are the plan's (`filePlanAction`). An editable collection's install answers its own export as agreed only while the collection is as the gather left it, told for notes and writings by the library's revision for their kind, and the user database it counts in, read before the export, around the import in one turn of the library, and after the export; and for a highlight set by everything its module carries but the module ID it is published as, keyed by the set's ID: its fields, its themes and its document, or none for a set with no highlights; otherwise the bytes that arrived, so a change made during the pass goes up next pass (`anEditDuringAPassSurvives`). Held by core's `LampSyncEditableInstallChecks`, run against the Mac's whole pass. Left open: a save by another process (`lamp-mcp`) while the import runs, from the revision's read before the file is unpacked and checked to the last write of its rows, reads as part of the import, so that change waits for the collection's next edit. The window is the import's own length, not the download's, and the library's own writes in this process are kept out of it; closing it would need the import to take its reads inside its writes. The importer takes staged workspace files in together when enabled. On every pass, a document the last sync held that is gone now stays deleted. Intake and remote removal enter LampWritingWorkspaceFiles before the document lock. The locked intake result supplies the actual review preimage and landed date, including the date of a kept file. Only completed changes reach subscribers and the optional receiver. Ledger and review work run after unlocking. LampSyncLibrarySideTests exercise a save before ledger notification and both sides of publication. For a client syncing workspace files, core's skill store applies skill file deletions against the live bytes. The pass sends the gathered digest and attachment stamps directly to the context store for a manifest removal."
     },
     "Sources/LampCore/LampSyncLocalFiles.swift": {
-      "boundary": "Gathers what a `LampLibrary` holds as `LampSyncFilePlan.Local`: each installed module placed by `LampInstalledModuleFile.syncPath()`, never its storage-key filename; the collections under the IDs the phone uses; a writing's, a note's, a book's and a commentary's pictures, and its decks and review marks, by the layout's paths. `LampCommentaryMediaPlacement` decides only where a commentary's pictures may go on this volume, by core's `LampBookMediaFiles` rules, and refuses one it cannot place rather than guess whose a folder is (`decisions/0013`). It decides nothing about what syncs; the plan does (`filePlanAction`). A client gathers what it keeps beside the library itself: the Mac its workspaces."
+      "boundary": "Gathers what a `LampLibrary` holds as `LampSyncFilePlan.Local`: each installed module placed by `LampInstalledModuleFile.syncPath()`, never its storage-key filename; the collections under the IDs the phone uses; a writing's, a note's, a book's and a commentary's pictures, and its decks and review marks, by the layout's paths. `LampCommentaryMediaPlacement` decides only where a commentary's pictures may go on this volume, by core's `LampBookMediaFiles` rules, and refuses one it cannot place rather than guess whose a folder is (`decisions/0013`). It decides nothing about what syncs; the plan does (`filePlanAction`). The workspace exporter records each published path and the file to hash. The gather publishes document names in NFC, retaining the original spelling for reads. Only documents are offered when the other workspace files are disabled."
     },
     "Sources/LampCore/LampSyncLocalWork.swift": {
-      "boundary": "When a client starts a pass, not what a pass does: the modification times of everything a library publishes that no ledger records — modules installed and removed, a commentary's pictures, decks, review marks — so work done here is published without anyone pressing Sync. It decides nothing. A source left out of it is not lost but late: it waits for the next pass, and what that pass then does to it is `filePlanAction`'s. A client adds the marks of what it keeps beside the library; the kinds are held to core's own by the Mac's `everyKindOfSyncedFileIsReadFromSomewhere`, which reads both halves."
+      "boundary": "When a client starts a pass, not what a pass does: the modification times of everything a library publishes that no ledger records — modules installed and removed, a commentary's pictures, decks, review marks — so work done here is published without anyone pressing Sync. It decides nothing. A source left out of it is not lost but late: it waits for the next pass, and what that pass then does to it is `filePlanAction`'s. The workspace overload adds documents and, when enabled, skills, selections and context files. LampWorkspaceLocalWorkTests cover both halves. LampWorkspaceFileDeletionSyncTests cover inventory keys with leading marks."
     },
     "Sources/LampCore/LampSyncPlanProgress.swift": {
       "rules": [
@@ -293,7 +293,7 @@
         "tombstoneDeletes",
         "deckPullIgnoresArrivalOrder"
       ],
-      "boundary": "A library's record of its deleted decks, and its carrying out: a deck deleted elsewhere after this copy was saved goes, and one saved here since stays, by `LampPresentationDeckPortablePull`'s plan. A writing's decks go once the personal ledger says the writing went, dated at the writing's deletion but never later than the sweep. What a client keeps beside its decks is its own, handed in as `afterRemovingDecks`."
+      "boundary": "A library's record of its deleted decks, and its carrying out: a deck deleted elsewhere after this copy was saved goes, and one saved here since stays, by `LampPresentationDeckPortablePull`'s plan. A writing's decks go once the personal ledger says the writing went, dated at the writing's deletion but never later than the sweep. What a client keeps beside its decks is its own, handed in as `afterRemovingDecks`. The portable workspace backup includes decks and their assets. Import applies the same deck plan and merges assets without pruning them."
     },
     "Sources/LampCore/LampSyncRemovedModules.swift": {
       "rules": [
@@ -427,6 +427,19 @@
         "reviewFate"
       ],
       "boundary": "Where a device keeps its writings' review marks: one file for a writing's own prose, named as it always has been, and one for each document beside it. A copy a pass downloaded is merged only into the record of the very place it arrived — the same writing and the same document — and refused otherwise. A write that changes a record prunes the retirements past their lifetime, and one that changes nothing writes nothing, so a prune never makes a write of its own. Taking a copy in follows: it lets go of what the incoming copy has already pruned. So two devices of one build settle on the pruned bytes after a single upload, and against a build that does not prune the entries come back once and then nothing moves; a prune by age on taking in would instead be sent and handed back on every pass. The merge itself compares no identity at all, so a file that reached the wrong place would take its marks into another's, and each place's marks are anchored in its own words. Which file a document's record is named is outside the model: that a document's name may be too long to keep, and is then written as a digest of itself with the name carried in the record, is a fact about file names rather than about merging. So is the sweep that takes a deleted writing's documents' records with it. A document's marks follow its body: to the copy that body is kept as when both sides changed it, and out of the library when the document is deleted, each with the deletion of the record left behind so other devices drop it. A rename is a deletion and a new document, as it is everywhere else in sync, so its marks are gone rather than guessed across from the words. What becomes of a document's record is decided here and nowhere else: a record belongs to its document and goes when the document goes, and absence is never taken for deletion — a library naming no document means both that it was deleted and that it has not been published yet."
+    },
+    "Sources/LampCore/LampSyncError.swift": {
+      "boundary": "Shared errors preserve the unsafe archive path failure and the Mac adapter's classification of a remote write refusal. No merge decision is made here."
+    },
+    "Sources/LampCore/LampWorkspaceSync.swift": {
+      "rules": [
+        "mergeFile",
+        "aPartialTreeImportIsCompletedByTheNextPass"
+      ],
+      "boundary": "The workspace owner exports and imports portable trees. An export records inferred document deletions and stages mutable files. Tree walks remove directory prefixes by exact bytes. Import takes staged files together, leaving a failed import for retry. The portable ledger still judges source deletions in both layouts and document deletions in backups. The manifest governs per-file document removals. Portable document and context changes publish through the locked store. LampWorkspaceFileDeletionSyncTests cover both layouts and names starting with a combining mark."
+    },
+    "Sources/LampCore/LampWorkspaceDocumentsTakenIn.swift": {
+      "boundary": "One subscription per editor queues completed changes by local route and generation, including kept copies and removals. The delivery reserves body pairs under the document lock and spills older pairs after unlocking. Independent consumption, opening and exit are local observation details outside the merge model."
     },
     "Sources/LampCore/LampWorkspaceContextFileStore.swift": {
       "boundary": "Remote context removal through the source store publishes absence under the document lock. Object pruning and ledger work remain outside the lock. Explicit context removal queues the deletion time returned by the ledger. Manifest removal rechecks the source on the workspace owner. A readable ledger must still list the gathered attachment. An unreadable ledger stays untouched. Lookup and publication read failures count as changed. On untrusted volumes the store rechecks the digest. On every volume it then checks the route and identity immediately before a nonrecursive unlink. Swift tests cover the hand-off, shared objects and offload acts. Another process can still change the file in the final syscall gap."
@@ -1233,7 +1246,7 @@
         "landing",
         "settleByBytes"
       ],
-      "boundary": "Schedules the Mac's passes, holds its credentials, status, probes and offloads, and runs the Move; the pass itself is core's `LampSyncLibraryPass`, handed the Mac's workspaces as `LampSyncWorkspaceParticipant`. Its writes call the shared decisions; the byte comparison that settles an undecidable write is settleByBytes."
+      "boundary": "Schedules the Mac's passes, holds its credentials, status, probes and offloads, and runs the Move; the pass itself is core's `LampSyncLibraryPass`, given this Mac's name and workspace setting. Its writes call the shared decisions; the byte comparison that settles an undecidable write is settleByBytes."
     },
     "../lamp-bible-macos/Sources/LampBibleMac/App/SyncConflictRow.swift": {
       "rules": [
@@ -1254,35 +1267,17 @@
     "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncErrorText.swift": {
       "boundary": "Sentences for sync errors shown to the person. Core's errors now carry their own descriptions; this decides nothing."
     },
-    "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncLocalFiles.swift": {
-      "boundary": "Gathers the files of the Mac's writing workspaces as `LampSyncFilePlan.Local`, from what its exporter placed (`LampWorkspaceSync.WorkspaceExportRecord`): workspace files, and each writing's documents under their names in NFC. What the library holds is core's gather (`Sources/LampCore/LampSyncLocalFiles.swift`). It decides nothing; the plan does (`filePlanAction`). The export record preserves source path spelling when removing its staging root."
-    },
-    "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncLocalWork.swift": {
-      "boundary": "When the Mac starts a pass, not what a pass does: core's marks for the library, and the modification times of the Mac's own skills and each workspace's files and skill selection, so work done here is published without anyone pressing Sync. It decides nothing. A source left out of it is not lost but late: it waits for the next pass, and what that pass then does to it is `filePlanAction`'s. The kinds are held to core's own by `everyKindOfSyncedFileIsReadFromSomewhere` in the Mac's tests, over both halves. Workspace marks include skill references and inventory keys with leading marks."
-    },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncMoveOffer.swift": {
       "boundary": "What the person is told before a move or a join. Which one is offered is core's `earlierLibrary`; the move itself is core's `LampSyncLibraryMigration`."
     },
-    "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncWorkspaceParticipant.swift": {
-      "rules": [
-        "aPartialTreeImportIsCompletedByTheNextPass"
-      ],
-      "boundary": "The Mac's adapter supplies workspace candidates through the exporter and takes staged workspace files in together through the importer. The document store publishes downloads and kept copies to active library-scoped subscriptions. A remote removal has its own generation. Core reads and writes the workspace ledger and decides which body a document keeps."
-    },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/PresentationDeckSyncSupport.swift": {
-      "rules": [
-        "deckPull"
-      ],
-      "boundary": "The Mac's half of deck sync: decks to and from a backup, through core's `LampPresentationDeckPortablePull`, and pruning the pictures no deck names once decks have gone. The deletion ledger is core's `LampPresentationDeckSync`."
+      "boundary": "The Mac prunes assets after deck removal, keeping those held by Studio or a writing import's undo history. The portable deck backup and its merge are in LampSyncPresentationDecks."
     },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/WritingImportWorkspaceSupport.swift": {
       "boundary": "An exclusive descriptor-relative rename publishes a document only on success. Swift tests cover a collision at the rename and the separate Trash publication on byte-checked undo. Source removal queues the deletion time returned by the ledger."
     },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/SyncSupport.swift": {
-      "rules": [
-        "mergeFile"
-      ],
-      "boundary": "Exports and imports the Mac's portable workspace trees, queuing inferred document deletions for manifest tombstones and applying the ledger's deletion decisions during import. Portable document and context merges and removals publish through the document store on the workspace owner. Core owns the workspace ledger and source queries. Both tree walks and the export record derive relative paths by exact directory bytes. WorkspaceFileDeletionSyncTests cover marked names in gather, merge and removal, including the portable deletion ledger."
+      "boundary": "The Mac forwards workspace queries to core and adapts WebDAV storage errors for its clients. The exporter, importer and ledger decisions are in core."
     },
     "../lamp-bible-ios/Lamp Bible/Data/ModuleDatabase.swift": {
       "rules": [

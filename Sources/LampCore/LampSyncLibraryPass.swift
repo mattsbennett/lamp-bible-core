@@ -6,12 +6,9 @@ import LampModuleKit
 /// engine's run, and the settings, ledgers and records around it.
 ///
 /// A client supplies what it holds as inputs — its defaults, its digests,
-/// what it keeps beside the library (`participant`), where its log goes and
-/// what holds its quitting while the records are written — and applies what
-/// comes back: status, reports, the reading state and notifications are its
-/// own. Without a participant, workspace files and a writing's documents
-/// are neither gathered nor planned. On the main actor, as the Mac's
-/// controller is, so the pass runs where it always has.
+/// the device name for kept copies, whether it syncs the other workspace
+/// files, where its log goes and what holds its quitting while the records
+/// are written. Every pass gathers and plans a writing's documents.
 @MainActor
 public struct LampSyncLibraryPass {
     /// What the pass did, for the controller to show and keep.
@@ -109,8 +106,9 @@ public struct LampSyncLibraryPass {
     /// Where the book positions and bookmarks a pass publishes are kept.
     let readingState: LampBookReadingStateStore
     let fileManager: FileManager
-    /// What the client keeps beside the library, or nil for nothing.
-    let participant: (any LampSyncPassParticipant)?
+    let deviceName: String
+    let syncsWorkspaceFiles: Bool
+    let receiver: (any LampDocumentPublicationReceiver)?
     /// Nil where the library's filesystem keeps no identity worth trusting.
     let digests: LampSyncDigestCache?
     /// A highlight set mapping the client kept before the records did,
@@ -136,7 +134,9 @@ public struct LampSyncLibraryPass {
         defaultsDomain: String?,
         readingState: LampBookReadingStateStore? = nil,
         fileManager: FileManager = .default,
-        participant: (any LampSyncPassParticipant)? = nil,
+        deviceName: String,
+        syncsWorkspaceFiles: Bool,
+        receiver: (any LampDocumentPublicationReceiver)? = nil,
         digests: LampSyncDigestCache? = nil,
         seedHighlightModuleIDs: [String: String] = [:],
         log: @escaping LampSyncLog = { _, _, _ in },
@@ -153,7 +153,9 @@ public struct LampSyncLibraryPass {
         self.defaultsDomain = defaultsDomain
         self.readingState = readingState ?? LampBookReadingStateStore(defaults: defaults)
         self.fileManager = fileManager
-        self.participant = participant
+        self.deviceName = deviceName
+        self.syncsWorkspaceFiles = syncsWorkspaceFiles
+        self.receiver = receiver
         self.digests = digests
         self.seedHighlightModuleIDs = seedHighlightModuleIDs
         self.log = log
@@ -162,8 +164,8 @@ public struct LampSyncLibraryPass {
         self.observe = observe
     }
 
-    /// Whether this pass carries the client's workspace files.
-    private var syncsWorkspaceFiles: Bool { participant?.syncsWorkspaceFiles == true }
+    /// A test can queue another removal after the pass has read the queue.
+    @TaskLocal static var beforeWorkspaceGather: (@MainActor @Sendable () async -> Void)?
 
     /// The libraries a pass is running over. One at a time a library: two
     /// passes would load the same records, and the one that saved last would
@@ -246,7 +248,7 @@ public struct LampSyncLibraryPass {
         let passLibrary = LampSyncLibrarySide(
             library: library, workspace: staging, fileManager: fileManager, defaults: defaults, learned: learned,
             highlightSetIDsByModule: setIDsByModule,
-            participant: participant,
+            deviceName: deviceName, syncsWorkspaceFiles: syncsWorkspaceFiles, receiver: receiver,
             log: log
         ) { path in
             guard let file = try await store.read(path: path) else {
@@ -322,14 +324,8 @@ public struct LampSyncLibraryPass {
             // Off, the Mac-only part of the workspaces is what the phone has
             // always treated it as: nothing uploaded, fetched, tombstoned or
             // reaped, and what is on the server left as it is (`decisions/0024`).
-            // Without a participant, a writing's documents too: there is no
-            // workspace here to take them in.
-            plannedKinds: { [workspaceFiles = syncsWorkspaceFiles, documents = participant != nil] kind in
-                switch kind {
-                case .workspaceFile: workspaceFiles
-                case .writingDocument: documents
-                default: true
-                }
+            plannedKinds: { [syncsWorkspaceFiles] kind in
+                kind != .workspaceFile || syncsWorkspaceFiles
             },
             receiving: { snapshot in
                 let bundle = snapshot.bundle
@@ -677,15 +673,16 @@ public struct LampSyncLibraryPass {
         )
         candidates += LampSyncLocalFiles.writingReviews(inLibraryAt: library.rootURL, fileManager: fileManager)
         // And its documents, the outline and notes beside it, swept before
-        // the workspaces are gathered below for the same reason. A client
-        // with no workspaces keeps no documents.
-        let documentStore = participant.map { LampWritingDocumentStore(rootURL: $0.documentsRoot) }
-        let documentDeletions = try documentStore?.deletions(
+        // the workspaces are gathered below for the same reason.
+        let documentStore = LampWritingDocumentStore(rootURL: LampWritingWorkspace.root(
+            libraryRootURL: library.rootURL, fileManager: fileManager
+        ))
+        let documentDeletions = try documentStore.deletions(
             deleted: LampWritingReviewStore.deletedWritings(in: personalLedger),
             held: Set(writings.map(\.id)),
             members: Dictionary(manifest.members.map { ($0.path, $0.presentSince ?? 0) }, uniquingKeysWith: max),
             now: Int64(Date().timeIntervalSince1970 * 1_000)
-        ) ?? [:]
+        )
 
         // Off the main thread, which this controller otherwise holds. Hashing
         // every file is most of a pass's own work, a second and a half on a
@@ -698,14 +695,18 @@ public struct LampSyncLibraryPass {
         // trusting (`lamp-bible-core/Documentation/decisions/0007`).
         let gatheredSoFar = candidates
         let fileManager = self.fileManager
-        let participant = self.participant
-        // A removal queued while the participant gathers may postdate
+        let syncsWorkspaceFiles = self.syncsWorkspaceFiles
+        // A removal queued during the workspace export may postdate
         // the copy it returns. Only the earlier queue can be cancelled.
         let inspected = LampSyncRemovedModules.load(
             fromLibraryAt: library.rootURL, fileManager: fileManager
         ).removedAt
+        await Self.beforeWorkspaceGather?()
         let described = try await Task.detached {
-            let workspaces = try await participant?.workspaceCandidates(stagingIn: exports) ?? []
+            let workspaces = try await LampSyncLocalFiles.workspaceFiles(
+                inLibraryAt: library.rootURL, stagingIn: exports,
+                includingWorkspaceFiles: syncsWorkspaceFiles, fileManager: fileManager
+            )
             return LampSyncLocalFiles.describe(
                 gatheredSoFar + workspaces, fileManager: fileManager, digests: digests
             )
@@ -738,10 +739,9 @@ public struct LampSyncLibraryPass {
         // one. Absence is not a fact about intent, and this is the fourth
         // place tonight that has had to be said
         // (`lamp-bible-core/Documentation/decisions/0016`, `0017`, `0018`).
-        // Intake writes the participant's ledgers here, even when the
-        // participant keeps its workspaces outside the library.
         let sourceTimes: [String: Int64]
-        if syncsWorkspaceFiles, let root = documentStore?.rootURL {
+        if syncsWorkspaceFiles {
+            let root = documentStore.rootURL
             let offloaded = await LampWorkspaceSources.offloadedSources(under: root, fileManager: fileManager)
             if !offloaded.isEmpty {
                 let members = Set(manifest.members.lazy.map(\.path))
@@ -796,7 +796,7 @@ public struct LampSyncLibraryPass {
         // one still gone past the server's write of the copy this device last
         // had (core's `queuedDeletionTime`), so neither a slow clock here nor
         // an upload sent while it was deleted brings it back.
-        let heldDocuments = Set((try? documentStore?.held().keys).map(Array.init) ?? [])
+        let heldDocuments = Set((try? documentStore.held().keys).map(Array.init) ?? [])
         // A tool's output under a writing's sources — `node_modules` and the
         // like — is no longer gathered, and a copy already on the server is
         // removed from it, queued as a reader's removal would be: left there
@@ -818,7 +818,7 @@ public struct LampSyncLibraryPass {
         // would otherwise have the queued deletion win: the path tombstoned,
         // the server's copy reaped, and a later pass deleting the
         // replacement here. A file that is present again is not deleted.
-        let heldSources = participant == nil ? [] : Set(
+        let heldSources = Set(
             described.files.lazy.map(\.path).filter(LampWorkspaceSources.namesAsource)
         )
         // And a skill's files: one removed and made again under its name
@@ -847,13 +847,6 @@ public struct LampSyncLibraryPass {
         // disk is for later passes, and this one read the queue first.
         let restoredNow = Set(restored)
         for (path, removedAt) in removals where !heldDocuments.contains(path) && !restoredNow.contains(path) {
-            // Without workspaces, a document's deletion and its review
-            // record's wait in the queue for a pass that syncs documents,
-            // which weighs them against the document as it then is.
-            if participant == nil, LampSyncFolderLayout.kind(of: path) == .writingDocument
-                || LampSyncFolderLayout.reviewTarget(ofPath: path)?.documentKey != nil {
-                continue
-            }
             result.gathered.deletedLocally[path] = removedAt
         }
         // What becomes of each document's review record, decided by
@@ -871,15 +864,11 @@ public struct LampSyncLibraryPass {
         // the folder any more, so looking only at the files there could
         // never take its deletion back — and a document that came back
         // after a failed pass would lose its marks on the server.
-        // Only where this client syncs the documents: a record's fate is
-        // weighed against its document, which a client with no workspaces
-        // neither holds nor deletes, so it would drop marks on a document
-        // still live everywhere.
-        var toWeigh = participant == nil ? [] : ((try? reviewStore.reviewed()) ?? []).map {
+        var toWeigh = ((try? reviewStore.reviewed()) ?? []).map {
             (writingID: $0.writingID, documentKey: $0.documentKey)
         }
         let queued = Set(removals.keys).union(result.gathered.deletedLocally.keys)
-        for path in queued where participant != nil {
+        for path in queued {
             guard let target = LampSyncFolderLayout.reviewTarget(ofPath: path),
                   target.documentKey != nil,
                   !toWeigh.contains(where: {
@@ -1025,7 +1014,6 @@ public struct LampSyncLibraryPass {
                 .filter { !($0.kind?.isListed ?? true) && !withheld.contains($0.path) }
                 // A kind this device does not sync costs no listing either.
                 .filter { $0.kind != .workspaceFile || syncsWorkspaceFiles }
-                .filter { $0.kind != .writingDocument || participant != nil }
                 // Nor does a commentary's picture: the plan decides one by
                 // whether this device holds it, never by its revision
                 // (`LampSyncFilePlan.change` for media), and on a folder
