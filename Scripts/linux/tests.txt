@@ -1,7 +1,7 @@
 # The tests core runs on Linux, by name, as check.sh --record last wrote
 # them. check.sh fails where one is no longer listed, or where fewer
 # than the floor ran.
-# floor 3717
+# floor 3718
 LampCoreTests.AgentRemoteModelConformanceTests/admit()
 LampCoreTests.AgentRemoteModelConformanceTests/approvalAnswer()
 LampCoreTests.AgentRemoteModelConformanceTests/channelOpens()
@@ -2317,6 +2317,7 @@ LampCoreTests.LampWritingReviewTests/aFenceIndentedAsCodeNeitherOpensNorClosesOn
 LampCoreTests.LampWritingReviewTests/aForeignPieceIsNotDrawnAtItsHintWhereItsWordsRepeat()
 LampCoreTests.LampWritingReviewTests/aForeignPieceIsNotDrawnOnTheNearestCopy()
 LampCoreTests.LampWritingReviewTests/aLateCarryLeavesAMarkMadeAgainstALaterTextAlone()
+LampCoreTests.LampWritingReviewTests/aLaterEditKeepsTheMarkAfterNormalization()
 LampCoreTests.LampWritingReviewTests/aLaterTurnCarriesStandingMarksAndJoinsOnesItRunsInto()
 LampCoreTests.LampWritingReviewTests/aLineEmptiedOfItsWordsKeepsAPointThatCanBeCleared()
 LampCoreTests.LampWritingReviewTests/aLongListWrittenBackWithDashesStillPlacesAClear()
