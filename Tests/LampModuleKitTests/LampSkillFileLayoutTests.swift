@@ -43,11 +43,10 @@ struct LampSkillFileLayoutTests {
         #expect(Array(file.relativePath.utf8) == Array("R\u{00F6}mer.md".utf8))
         for relative in ["\u{0301}accent.md", "references/\u{903}folder/a.md", "references/\u{20DD}a.md"] {
             let path = "Workspaces/Skills/word-study/" + relative
-            #expect(LampWritingWorkspaceLayout.skillFile(ofPath: path) == nil)
-            #expect(LampSyncFolderLayout.kind(of: path) == nil)
-            #expect(throws: LampSyncFolderLayout.PathError.self) {
-                try LampWritingWorkspaceLayout.skillPath(name: "word-study", relativePath: relative)
-            }
+            let member = try #require(LampWritingWorkspaceLayout.skillFile(ofPath: path))
+            #expect(member.relativePath.utf8.elementsEqual(relative.utf8))
+            #expect(LampSyncFolderLayout.kind(of: path) == .workspaceFile)
+            #expect(try LampWritingWorkspaceLayout.skillPath(name: "word-study", relativePath: relative) == path)
         }
         #expect(LampWritingWorkspaceLayout.skillFile(ofPath: "Workspaces/Skills/word-study/a\\b.md") == nil)
         #expect(LampWritingWorkspaceLayout.skillFile(ofPath: "Workspaces/Skills/word-study/a\\\u{0301}b.md") == nil)

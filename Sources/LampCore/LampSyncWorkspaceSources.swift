@@ -144,8 +144,7 @@ public enum LampWorkspaceSources {
     ) -> [String: LampWorkspaceSourceAct] {
         let ledger = LampWorkspaceFileLedger.load(in: workspace)
         var notHere: [String: LampWorkspaceSourceAct] = [:]
-        for (path, act) in ledger.contextActs()
-        where act != .leaving && !LampWritingWorkspaceLayout.hasPartStartingWithMark(path) {
+        for (path, act) in ledger.contextActs() where act != .leaving {
             switch sourcePresence(path, in: workspace, fileManager: fileManager) {
             case .invalid, .readable: continue
             case .absent, .unreadable: notHere[path] = LampWorkspaceSourceAct(act)
@@ -542,8 +541,7 @@ public enum LampWorkspaceSources {
         guard parts.count >= 5, parts[0] == portableDirectoryName,
               parts[1] == WritingFolder.perFile.rawValue,
               parts[3] == "Context",
-              !parts[2].isEmpty, !parts[4].isEmpty,
-              !parts.contains(where: LampWritingWorkspaceLayout.startsWithMark)
+              !parts[2].isEmpty, !parts[4].isEmpty
         else { return false }
         return true
     }
@@ -564,7 +562,6 @@ public enum LampWorkspaceSources {
               parts[0] == portableDirectoryName,
               parts[1] == WritingFolder.perFile.rawValue,
               parts[3] == revisionsDirectoryName,
-              !parts.contains(where: LampWritingWorkspaceLayout.startsWithMark),
               LampPath.hasSuffix(".json", in: parts[4]),
               !parts[2].isEmpty, parts[4].utf8.count > ".json".utf8.count
         else { return false }
@@ -684,9 +681,7 @@ public enum LampWorkspaceSources {
     }
 
     private static func workspaces(under root: URL, fileManager: FileManager) throws -> [URL] {
-        try workspaceChildren(under: root, fileManager: fileManager, options: [.skipsHiddenFiles]).filter {
-            !LampWritingWorkspaceLayout.startsWithMark($0.lastPathComponent) && isSafeDirectory($0)
-        }
+        try workspaceChildren(under: root, fileManager: fileManager, options: [.skipsHiddenFiles]).filter(isSafeDirectory)
     }
 
     private static func workspaceChildren(
@@ -769,7 +764,7 @@ public enum LampWorkspaceSources {
         let prefix = context.standardizedFileURL.path + "/"
         for case let url as URL in enumerator {
             let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .isDirectoryKey])
-            if values.isSymbolicLink == true || LampWritingWorkspaceLayout.startsWithMark(url.lastPathComponent) {
+            if values.isSymbolicLink == true {
                 enumerator.skipDescendants()
                 continue
             }

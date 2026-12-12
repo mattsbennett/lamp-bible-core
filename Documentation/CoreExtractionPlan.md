@@ -166,14 +166,11 @@ values handed to the pass.
    reads offloads, sources and revisions held without a file. The Mac's
    `LampWorkspaceSync` keeps the exporter and importer. Ledger keys are
    still Swift strings, so two spellings of one name share a key (as the
-   marks, item 5). Paths and keys in the workspace and sync code are taken
-   apart by Unicode scalar, never by Character, where a combining mark
-   after a slash would join it; the ledger's own normalizing of a stored
-   document key is left as it is, as changing it would rewrite keys already
-   on disk. A path part that starts with a combining mark is refused where
-   names enter the shared layout (documents, sources, skills), so such a
-   file is not synced, as it could not be before. The Mac's own workspace path splits outside the ledger (13, in
-   its chat, terminal, import and editor code) still go by Character.
+   marks, item 5). A slash (U+002F) separates workspace path parts by
+   Unicode scalar, even when the next part starts with a combining mark.
+   Such names are accepted at creation and sync like any other valid name.
+   The ledger keeps its original normalization of stored document keys to
+   preserve their bytes.
    **Before step 6: a sync-concurrency pass**, planned first (owner,
    2026-12-11). Step 5's fourth review found defects in the code it moved,
    all in the app as it ships; steps 6 and 7 touch the same code, so they

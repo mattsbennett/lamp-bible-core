@@ -57,38 +57,69 @@ struct LampWorkspaceFileLedgerTests {
         #expect(LampWorkspaceFileLedger.contextPath(forKey: document) == nil)
     }
 
-    @Test("A legacy key skipped by the gather still holds the server lock")
-    func aLeadingMarkSurvivesTheLedgerAndSourceInventory() async throws {
+    @Test func aLeadingMarkSurvivesTheLedgerAndSourceInventory() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
         let paths = ["\u{301}outline.pdf", "notes/\u{903}history.pdf", "\u{20DD}notes/a.pdf"]
+        let members = paths.map { "Workspaces/Writing/talk-123/Context/" + $0 }
         var ledger = LampWorkspaceFileLedger()
-        for path in paths {
+        for (path, member) in zip(paths, members) {
             let key = LampWorkspaceFileLedger.contextKey(path)
             ledger.noteOffloaded(key)
             ledger.presentSince[key] = 42
-            let member = "Workspaces/Writing/talk-123/" + key
-            #expect(LampWritingWorkspaceLayout.contextFile(ofPath: member) == nil)
-            #expect(LampSyncFolderLayout.kind(of: member) == nil)
-            #expect(throws: LampSyncFolderLayout.PathError.self) {
-                try LampWritingWorkspaceLayout.contextPath(folder: "talk-123", relativePath: path)
-            }
+            let source = try #require(LampWritingWorkspaceLayout.contextFile(ofPath: member))
+            #expect(source.relativePath.utf8.elementsEqual(path.utf8))
+            #expect(LampSyncFolderLayout.kind(of: member) == .workspaceFile)
+            #expect(try LampWritingWorkspaceLayout.contextPath(folder: "talk-123", relativePath: path) == member)
         }
         try await ledger.save(in: fixture.workspace)
         let stored = LampWorkspaceFileLedger.load(in: fixture.workspace)
         #expect(Set(stored.contextActs().keys) == Set(paths))
-        #expect(await LampWorkspaceSources.offloadedSourceNames(in: fixture.workspace).isEmpty)
-        #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library).isComplete == false)
-        #expect(await LampWorkspaceSources.offloadedSources(inLibraryAt: fixture.library).isEmpty)
-        #expect(await LampWorkspaceSources.sourceAttachmentTimes(inLibraryAt: fixture.library).isEmpty)
+        #expect(await LampWorkspaceSources.offloadedSourceNames(in: fixture.workspace) == paths.sorted())
+        let inventory = await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library)
+        #expect(inventory.isComplete && inventory.members == members.sorted())
+        #expect(await LampWorkspaceSources.offloadedSources(inLibraryAt: fixture.library) == Set(members))
+        let times = await LampWorkspaceSources.sourceAttachmentTimes(inLibraryAt: fixture.library)
+        #expect(times == Dictionary(uniqueKeysWithValues: members.map { ($0, 42) }))
         for path in paths {
-            try write("ignored", to: fixture.workspace.appendingPathComponent("context/" + path))
+            try write("source", to: fixture.workspace.appendingPathComponent("context/" + path))
         }
         #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library).isConfirmedEmpty)
-        try write("ignored", to: fixture.workspace.appendingPathComponent("\u{301}outline.md"))
+        try write("outline", to: fixture.workspace.appendingPathComponent("\u{301}outline.md"))
         try write("kept", to: fixture.workspace.appendingPathComponent("context/notes/kept.pdf"))
         let files = try LampWorkspaceSources.workspaceFiles(in: fixture.workspace, fileManager: .default)
-        #expect(Array(files.keys) == ["Context/notes/kept.pdf"])
+        let keys = paths.map { "Context/" + $0 } + ["Documents/\u{301}outline.md", "Context/notes/kept.pdf"]
+        #expect(Set(files.keys) == Set(keys))
+    }
+
+    @Test func onlyConfirmedDocumentAbsenceAdvancesTheLedger() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let name = "\u{301}cafe\u{301}.md"
+        let key = LampWorkspaceFileLedger.documentKey(name)
+        let file = fixture.workspace.appendingPathComponent(name)
+        try write("here", to: file)
+        var ledger = LampWorkspaceFileLedger()
+        let unresolved: [String: Int64] = ["Documents/draft.md": 1, "Documents/a/b.md": 2, "Other/notes.md": 3]
+        ledger.synced = unresolved
+        ledger.synced?[key] = 4
+        ledger.synced?["Documents/gone.md"] = 5
+        ledger.synced?["Context/gone.pdf"] = 6
+        let unavailable = fixture.workspace.appendingPathComponent("unavailable")
+        let unknown = ledger.noteChanges(present: [:], in: unavailable)
+        #expect(unknown.isEmpty && ledger.deletedAt.isEmpty)
+        #expect(ledger.synced?["Documents/gone.md"] == 5)
+        // Even an inventory that skipped the live file can settle another document.
+        let deleted = ledger.noteChanges(present: [:], in: fixture.workspace)
+        #expect(deleted == ["Documents/gone.md"])
+        #expect(ledger.deletedAt == ["Documents/gone.md": 5])
+        ledger.recordSynced([:], in: fixture.workspace)
+        #expect(ledger.synced?[key] == 4)
+        try FileManager.default.removeItem(at: file)
+        let next = try ledger.noteChanges(in: fixture.workspace)
+        #expect(next == [key])
+        #expect(ledger.deletedAt[key] == 4)
+        #expect(ledger.synced == unresolved)
     }
 
     @Test(arguments: ["Context/notes/\u{301}maps/book.pdf", "Context/\u{102B}history.pdf"],
@@ -101,21 +132,23 @@ struct LampWorkspaceFileLedgerTests {
         try await ledger.save(in: fixture.workspace)
 
         let inventory = await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library)
-        #expect(!inventory.isComplete || inventory.members == ["Workspaces/Writing/talk-123/" + key])
+        #expect(inventory.isComplete && inventory.members == ["Workspaces/Writing/talk-123/" + key])
     }
 
     @Test func aMarkedWorkspaceAloneHoldsTheLock() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
         let workspace = LampWritingWorkspace.url(libraryRootURL: fixture.library, writingID: "\u{301}talk")
-        try #require(LampWritingWorkspaceLayout.startsWithMark(workspace.lastPathComponent))
+        try #require(workspace.lastPathComponent.unicodeScalars.first == "\u{301}")
         var ledger = LampWorkspaceFileLedger()
         ledger.noteWanted("Context/history.pdf")
         try await ledger.save(in: workspace)
 
         let inventory = await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library)
         let member = "Workspaces/Writing/\(workspace.lastPathComponent)/Context/history.pdf"
-        #expect(!inventory.isComplete || inventory.members == [member])
+        let folders = try LampWorkspaceSources.workspaces(in: fixture.library).map(\.lastPathComponent)
+        #expect(folders.contains(workspace.lastPathComponent))
+        #expect(inventory.isComplete && inventory.members == [member])
     }
 
     @Test(arguments: ["Documents/history.pdf", "Context/", "Context/../history.pdf",
@@ -158,7 +191,7 @@ struct LampWorkspaceFileLedgerTests {
         #expect(await LampWorkspaceSources.sourcesOnlyOnTheServer(inLibraryAt: fixture.library).isComplete == false)
     }
 
-    @Test(arguments: ["history.pdf", "Context/notes/\u{301}maps/book.pdf"])
+    @Test(arguments: ["history.pdf", "Context/notes//book.pdf"])
     func anIncompleteInventoryKeepsKnownOffloads(_ otherKey: String) async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
@@ -810,7 +843,7 @@ struct LampWorkspaceFileLedgerTests {
         #expect(ledger.synced == [key: LampWorkspaceFileLedger.milliseconds(landed)])
         try FileManager.default.removeItem(at: file)
         let files = try LampWorkspaceSources.workspaceFiles(in: workspace, fileManager: .default)
-        let deleted = ledger.noteChanges(present: files.mapValues(\.modified), now: landed)
+        let deleted = ledger.noteChanges(present: files.mapValues(\.modified), in: workspace, now: landed)
         #expect(deleted == [key])
         #expect(ledger.synced?[source] != nil)
         #expect(ledger.arrivedAt[source] == LampWorkspaceFileLedger.milliseconds(landed))

@@ -339,10 +339,10 @@
         "workspaceDeletionTime",
         "documentDeletionSparesALaterEdit"
       ],
-      "boundary": "Records what sync last held, dates inferred document deletions and explicit source removals, and compares them against modification and attachment times. The local offload acts and quarantine notices are device bookkeeping. Ledger keys use Swift strings, so canonically equivalent spellings share a key."
+      "boundary": "Records what sync last held, dates inferred document deletions and explicit source removals, and compares them against modification and attachment times. The local offload acts and quarantine notices are device bookkeeping. Ledger keys use Swift strings, so canonically equivalent spellings share a key. Swift tests check that only confirmed absence of a supported document infers deletion and unresolved keys retain their baseline through import."
     },
     "Sources/LampCore/LampSyncWorkspaceSources.swift": {
-      "boundary": "Inventories workspace files, reads source attachment times and offload acts from the ledger, and claims missing revisions only when the local revision store names them as retired. The server lock checks every offloaded or wanted act against readable regular files reached without links. Known outstanding acts establish the lock even without a valid member name. An incomplete listing or unreadable ledger prevents its release. Swift tests cover these filesystem checks. The pass decides what to download and delete. Inventory uses scalar path parts and retains the layout’s leading-mark exclusions."
+      "boundary": "Inventories workspace files, reads source attachment times and offload acts from the ledger, and claims missing revisions only when the local revision store names them as retired. The server lock checks every offloaded or wanted act against readable regular files reached without links. Known outstanding acts establish the lock even without a valid member name. An incomplete listing or unreadable ledger prevents its release. Swift tests cover these filesystem checks. The pass decides what to download and delete. Inventory splits at slash scalars and includes valid names beginning with marks."
     },
     "Sources/LampCore/LampWritingReview.swift": {
       "rules": [
@@ -688,7 +688,7 @@
         "formatThreeOfUndoesTheRename",
         "aModuleCalledWritingIsNotCarried"
       ],
-      "boundary": "Path spelling and validation are Swift's. What the plan needs from a path, whether it is media and whether its folder is listed, is the model's FileClass, and filePlanAction's table reaches it through one path of each class. The layout and format move split at every slash scalar, keeping empty parts for validation. Concrete workspace paths exercise the existing deleteTarget kinds.",
+      "boundary": "Path spelling and validation are Swift's. What the plan needs from a path, whether it is media and whether its folder is listed, is the model's FileClass, and filePlanAction's table reaches it through one path of each class. The layout and format move split at every slash scalar, keeping empty parts for validation. Concrete workspace paths with leading marks exercise the existing deleteTarget kinds.",
       "conformance": [
         "formatFourPath"
       ]
@@ -999,7 +999,7 @@
         "documentMerge",
         "documentDeletion"
       ],
-      "boundary": "What a device does with a downloaded document, given its own copy and whether both changed: the decision is modelled, with bodies as numbers. Which names are documents, the workspace folder's name and the kept copy's name are not: they are spelled once here for both apps and held by LampWritingWorkspaceLayoutTests, including that every kept copy's name is a document's. LampPath splits at U+002F and checks filesystem prefixes by standardized UTF-8 bytes. Swift string equality still identifies logical keys. The layout still excludes leading marks by category."
+      "boundary": "What a device does with a downloaded document, given its own copy and whether both changed: the decision is modelled, with bodies as numbers. Which names are documents, the workspace folder's name and the kept copy's name are not: they are spelled once here for both apps and held by LampWritingWorkspaceLayoutTests, including that every kept copy's name is a document's. LampPath splits at U+002F and checks filesystem prefixes by standardized UTF-8 bytes. Swift string equality still identifies logical keys. A leading mark is part of the name, including at creation."
     },
     "Sources/LampCore/LampWritingDocumentStore.swift": {
       "rules": [
@@ -1212,7 +1212,7 @@
       "boundary": "Gathers the files of the Mac's writing workspaces as `LampSyncFilePlan.Local`, from what its exporter placed (`LampWorkspaceSync.WorkspaceExportRecord`): workspace files, and each writing's documents under their names in NFC. What the library holds is core's gather (`Sources/LampCore/LampSyncLocalFiles.swift`). It decides nothing; the plan does (`filePlanAction`). The export record preserves source path spelling when removing its staging root."
     },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncLocalWork.swift": {
-      "boundary": "When the Mac starts a pass, not what a pass does: core's marks for the library, and the modification times of the Mac's own skills and each workspace's files and skill selection, so work done here is published without anyone pressing Sync. It decides nothing. A source left out of it is not lost but late: it waits for the next pass, and what that pass then does to it is `filePlanAction`'s. The kinds are held to core's own by `everyKindOfSyncedFileIsReadFromSomewhere` in the Mac's tests, over both halves. Workspace marks use core’s inventory keys and still filter skill paths with leading marks."
+      "boundary": "When the Mac starts a pass, not what a pass does: core's marks for the library, and the modification times of the Mac's own skills and each workspace's files and skill selection, so work done here is published without anyone pressing Sync. It decides nothing. A source left out of it is not lost but late: it waits for the next pass, and what that pass then does to it is `filePlanAction`'s. The kinds are held to core's own by `everyKindOfSyncedFileIsReadFromSomewhere` in the Mac's tests, over both halves. Workspace marks include skill references and inventory keys with leading marks."
     },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncMoveOffer.swift": {
       "boundary": "What the person is told before a move or a join. Which one is offered is core's `earlierLibrary`; the move itself is core's `LampSyncLibraryMigration`."
@@ -1233,7 +1233,7 @@
       "rules": [
         "mergeFile"
       ],
-      "boundary": "Exports and imports the Mac's portable workspace trees, queuing inferred document deletions for manifest tombstones and applying the ledger's deletion decisions during import. Core owns the workspace ledger and source queries. Both tree walks and the export record derive relative paths by exact directory bytes. WorkspaceFileDeletionSyncTests cover gather and merge."
+      "boundary": "Exports and imports the Mac's portable workspace trees, queuing inferred document deletions for manifest tombstones and applying the ledger's deletion decisions during import. Core owns the workspace ledger and source queries. Both tree walks and the export record derive relative paths by exact directory bytes. WorkspaceFileDeletionSyncTests cover marked names in gather, merge and removal, including the portable deletion ledger."
     },
     "../lamp-bible-ios/Lamp Bible/Data/ModuleDatabase.swift": {
       "rules": [

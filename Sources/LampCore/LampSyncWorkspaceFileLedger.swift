@@ -408,13 +408,46 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
         return noteChanges(present: files.mapValues(\.modified), in: workspace, fileManager: fileManager)
     }
 
-    /// Metadata alone can establish a baseline, but it cannot answer an offload.
+    /// A filtered file list can omit a link, an unreadable entry or a
+    /// name the layout no longer supports. Keep its last known date until
+    /// an unfiltered directory listing confirms the document is gone.
+    /// Compare names as ledger keys, including decomposed names on Linux.
+    private func retainingUnresolvedDocuments(
+        in present: [String: Int64], workspace: URL?, fileManager: FileManager
+    ) -> [String: Int64] {
+        var baseline = present
+        lazy var names: Set<String>? = {
+            guard let workspace, LampWorkspaceSources.isSafeDirectory(workspace),
+                  let entries = try? fileManager.contentsOfDirectory(atPath: workspace.path)
+            else { return nil }
+            return Set(entries)
+        }()
+        for (key, modified) in synced ?? [:] where present[key] == nil && !Self.isContextKey(key) {
+            // Also ask the volume about the stored spelling. A differently
+            // cased directory entry can still resolve to this file.
+            var info = stat()
+            if let workspace, let name = Self.documentName(forKey: key),
+               LampWritingWorkspaceLayout.isDocumentName(name),
+               names?.contains(name) == false,
+               lstat(workspace.appendingPathComponent(name).path, &info) != 0, errno == ENOENT {
+                continue
+            }
+            baseline[key] = modified
+        }
+        return baseline
+    }
+
+    /// Metadata alone can establish a baseline, but it cannot answer an
+    /// offload or confirm a document's absence.
     @discardableResult
     public mutating func noteChanges(
         present: [String: Int64], in workspace: URL? = nil, fileManager: FileManager = .default,
         now: Date = Date()
     ) -> [String] {
-        let present = Dictionary(present.map { (Self.normalized($0.key), $0.value) }, uniquingKeysWith: max)
+        let present = retainingUnresolvedDocuments(
+            in: Dictionary(present.map { (Self.normalized($0.key), $0.value) }, uniquingKeysWith: max),
+            workspace: workspace, fileManager: fileManager
+        )
         let time = Self.milliseconds(now)
         reconcileActs(present: present, in: workspace, fileManager: fileManager)
         let firstInventory = self.synced == nil || partialBaseline
@@ -437,7 +470,7 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
             // asked for. A document keeps the old behaviour — its deletion
             // covers the last version this device had, so a later edit made
             // elsewhere survives it.
-            guard !Self.isContextKey(key) else { continue }
+            guard Self.isDocumentKey(key) else { continue }
             deletedAt[key] = max(deletedAt[key] ?? .min, modified)
             deleted.append(key)
         }
@@ -589,7 +622,7 @@ public struct LampWorkspaceFileLedger: Codable, Equatable {
             arrivedAt[key] = time
         }
         partialBaseline = false
-        synced = present
+        synced = retainingUnresolvedDocuments(in: present, workspace: workspace, fileManager: fileManager)
     }
 
     public mutating func merge(_ portable: Portable?) {
