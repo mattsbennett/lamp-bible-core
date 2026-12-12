@@ -1,7 +1,4 @@
 import Foundation
-#if canImport(Synchronization)
-import Synchronization
-#endif
 import Testing
 @testable import LampCore
 @testable import LampModuleKit
@@ -192,8 +189,8 @@ struct LampWritingDocumentStoreTests {
         // The lock folds on every volume, even where the two files are distinct.
         let sameFile = FileManager.default.fileExists(atPath: file.path)
         let attempted = DispatchSemaphore(value: 0)
-        let contended = Mutex(false)
-        let result = Mutex<LampWorkspaceTextFileStore.SaveResult?>(nil)
+        let contended = LockedValue(false)
+        let result = LockedValue<LampWorkspaceTextFileStore.SaveResult?>(nil)
         let saves = DispatchGroup()
         // This callback runs after the pass has read "local", under its lock.
         // Release intake only when the save has tried that lock. If it
@@ -327,5 +324,17 @@ struct LampWritingDocumentStoreTests {
         let documents = try store.documents(writingID: "w")
         #expect(documents.map(\.name) == ["R\u{F6}mer.md"])
         #expect(try store.held().keys.sorted() == [try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "R\u{F6}mer.md")])
+    }
+}
+
+/// A value read and written under a lock, from the race tests' threads.
+private final class LockedValue<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Value
+    init(_ value: Value) { self.value = value }
+    func withLock<Result>(_ body: (inout Value) throws -> Result) rethrows -> Result {
+        lock.lock()
+        defer { lock.unlock() }
+        return try body(&value)
     }
 }
