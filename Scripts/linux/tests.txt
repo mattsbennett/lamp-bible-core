@@ -1,7 +1,7 @@
 # The tests core runs on Linux, by name, as check.sh --record last wrote
 # them. check.sh fails where one is no longer listed, or where fewer
 # than the floor ran.
-# floor 3657
+# floor 3658
 LampCoreTests.AgentRemoteModelConformanceTests/admit()
 LampCoreTests.AgentRemoteModelConformanceTests/approvalAnswer()
 LampCoreTests.AgentRemoteModelConformanceTests/channelOpens()
@@ -3227,6 +3227,7 @@ LampModuleKitTests.LampSyncFolderLibraryTests/anUpdateWaitsForALaggingServerRath
 LampModuleKitTests.LampSyncFolderLibraryTests/containmentRequiresTheSameDirectoryBytesAndASeparator()
 LampModuleKitTests.LampSyncFolderLibraryTests/eachModuleKindHasAFolderThatRoundTrips()
 LampModuleKitTests.LampSyncFolderLibraryTests/eachPathSaysWhatItHolds()
+LampModuleKitTests.LampSyncFolderLibraryTests/hiddenChildrenHaveNoPublishedSourcePath(_:)
 LampModuleKitTests.LampSyncFolderLibraryTests/legacyManifestPathsSurviveWithoutBecomingWork()
 LampModuleKitTests.LampSyncFolderLibraryTests/membershipComesOnlyFromTheManifest()
 LampModuleKitTests.LampSyncFolderLibraryTests/pathPartsKeepTheirSpelling(_:)

@@ -172,9 +172,27 @@ values handed to the pass.
    The ledger keeps its original normalization of stored document keys to
    preserve their bytes.
    **Before step 6: a sync-concurrency pass**, planned first (owner,
-   2026-12-11). Step 5's fourth review found defects in the code it moved,
-   all in the app as it ships; steps 6 and 7 touch the same code, so they
-   wait for a plan:
+   2026-12-11; the plan is `lamp-sync-concurrency-and-names-plan.md` beside
+   the repos). Its items 1-3 are done: the server lock counts every
+   outstanding offload, workspace paths have one rule (record 0168), and
+   names starting with a combining mark sync again. Left from their
+   reviews, each rare and erring toward keeping a lock or holding a file
+   back, never losing one:
+   - On a volume that keeps both spellings (Linux), an offload recorded in
+     one spelling is not cleared by a readable copy in the other, so the
+     copy stays held back and the lock stays.
+   - A workspace folder with the hidden flag but an ordinary name counts
+     toward the lock, but Download All and the server's tombstones don't
+     reach its acts, so only unhiding it lifts the lock.
+   - A library whose lock was lost, with a marked offload, that has since
+     switched to folder sync recovers the lock against the folder, not the
+     WebDAV server the offload went to.
+   - An unreadable source whose case differs from its act's key on a
+     case-insensitive volume still stops consolidation, so the writing's
+     workspace doesn't open until access is restored.
+   - The disabled Remove button on a blocked source says to download it,
+     where the row says to restore access.
+   Items 4-9, the races below and the source times, are next:
    - A source replaced between passes, with no inventory between, keeps
      its old attachment time; with an unreadable ledger a gathered source
      has none. Either way another device's tombstone can delete the
