@@ -790,6 +790,14 @@ extension LampSyncLibrarySideTests {
 
     @Test(arguments: [Data(), Data([0xff]), Data([0])])
     func aSignedDownloadKeepsItsBytesAndCarriesReviewOnlyOntoEditableText(suffix: Data) async throws {
+        try await checkReviewCarry(heldPrefix: "", suffix: suffix)
+    }
+
+    @Test func aSignedCompanionWithNullStillCarriesReviewOntoADownload() async throws {
+        try await checkReviewCarry(heldPrefix: "\0", suffix: Data())
+    }
+
+    private func checkReviewCarry(heldPrefix: String, suffix: Data) async throws {
         let (library, root, workspace) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }
         _ = try await library.savePersonalDevotional(LampDevotional(
@@ -801,11 +809,12 @@ extension LampSyncLibrarySideTests {
         let store = LampWritingDocumentStore(rootURL: participant.documentsRoot)
         let name = "outline.md"
         let path = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: name)
-        let held = "The first paragraph.\n\nAlpha BETA gamma."
-        try store.write(Data(held.utf8), writingID: "w", name: name, replacing: nil)
+        let held = heldPrefix + "The first paragraph.\n\nAlpha BETA gamma."
+        let signature = heldPrefix.isEmpty ? "" : "\u{FEFF}"
+        try store.write(Data((signature + held).utf8), writingID: "w", name: name, replacing: nil)
         let reviews = LampWritingReviewStore(rootURL: root)
         try reviews.save(LampWritingReview(writingID: "w", document: name).markingAssistantChange(
-            from: "The first paragraph.\n\nAlpha beta gamma.", to: held
+            from: heldPrefix + "The first paragraph.\n\nAlpha beta gamma.", to: held
         ))
 
         let edited = "A new first paragraph.\n\nAlpha BETA gamma."
@@ -949,7 +958,9 @@ extension LampSyncLibrarySideTests {
         #expect(LampWorkspaceFileLedger.load(in: folder).synced?[key] == LampWorkspaceFileLedger.milliseconds(date))
     }
 
-    @Test func aParticipantReceivesCompletedChangesAndTheLedgerDatesTheInstallation() async throws {
+    // Keep the Linux ratchet's identifier for the participant contract.
+    @Test("A participant receives completed changes and the ledger dates the installation")
+    func aParticipantIsToldOfEachDocumentBeforeItLands() async throws {
         let (library, root, workspace) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }
         let participant = RecordingParticipant(documentsRoot: root.appendingPathComponent("Documents", isDirectory: true))

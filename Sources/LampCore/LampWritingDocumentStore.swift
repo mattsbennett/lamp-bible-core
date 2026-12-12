@@ -158,7 +158,7 @@ public struct LampWritingDocumentStore: Sendable {
     ) throws -> String? {
         try removeDocument(
             path: path, agreedDigest: agreedDigest, localDevice: localDevice, at: date, beforeKeeping: beforeKeeping
-        ).copy?.url.lastPathComponent
+        ).copy?.url.lastPathComponent.precomposedStringWithCanonicalMapping
     }
 
     public func removeDocument(

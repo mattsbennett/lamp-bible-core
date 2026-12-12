@@ -56,8 +56,12 @@ public struct LampDocumentPublication: Equatable, Sendable {
         var parent = url.deletingLastPathComponent()
         var suffix = [url.lastPathComponent]
         while parent.pathComponents.count > 1 && !FileManager.default.fileExists(atPath: parent.path) {
+            // A trailing ".." can leave the parent unchanged. Keep the
+            // original route for the opener to reject under the lock.
+            let next = parent.deletingLastPathComponent()
+            guard next.pathComponents.count < parent.pathComponents.count else { return (parent, url.path) }
             suffix.append(parent.lastPathComponent)
-            parent.deleteLastPathComponent()
+            parent = next
         }
         return (parent, parent.resolvingSymlinksInPath().path + "/" + suffix.reversed().joined(separator: "/"))
         #else
@@ -77,7 +81,16 @@ public struct LampDocumentPublication: Equatable, Sendable {
             return Data(LampCommentaryMediaPlacement.volumeKey(location.path).utf8)
         }
         #endif
-        return Data(location.path.utf8)
+        return caseSensitiveKey(location.path)
+    }
+
+    static func caseSensitiveKey(_ path: String) -> Data {
+        #if canImport(Darwin)
+        let bytes = FileManager.default.fileSystemRepresentation(withPath: path)
+        return Data(bytes: bytes, count: strlen(bytes))
+        #else
+        return Data(path.utf8)
+        #endif
     }
 
     public static func watch(_ url: URL) -> Watch {

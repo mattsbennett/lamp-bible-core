@@ -94,6 +94,30 @@ struct LampWorkspaceFileOpeningTests {
         #expect(LampWorkspaceTextFileStore.relativePath(of: climbed, in: workspace) == nil)
     }
 
+    @Test func aMissingDirectoryBeforeDotDotIsRefused() throws {
+        let workspace = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let file = workspace.appendingPathComponent("missing/../notes.md", isDirectory: false)
+        try #require(file.pathComponents.contains(".."))
+        #if canImport(Darwin)
+        #expect(LampDocumentPublication.path(file) == file.path)
+        #endif
+        #expect {
+            try LampWorkspaceTextFileStore.observeOpened(at: file, in: workspace)
+        } throws: { ($0 as? CocoaError)?.code == .fileReadNoPermission }
+    }
+
+    @Test func companionMetadataDistinguishesAbsenceFromFailure() throws {
+        let workspace = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let gone = workspace.appendingPathComponent("gone.md", isDirectory: false)
+        #expect(try !LampWorkspaceTextFileStore.isRegularCompanion(gone))
+        let invalid = workspace.appendingPathComponent(String(repeating: "x", count: 512) + ".md", isDirectory: false)
+        #expect(throws: (any Error).self) {
+            try LampWorkspaceTextFileStore.isRegularCompanion(invalid)
+        }
+    }
+
     @Test func openingDistinguishesMissingFilesFromObservationFailures() throws {
         let workspace = try makeWorkspace()
         defer { try? FileManager.default.removeItem(at: workspace) }

@@ -1086,7 +1086,7 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
         // which came from which. This takes away what is certainly
         // wrong, not everything that might be.
         if case .takeKeepingHeldAs = intake.decision, let document = named,
-           let held = intake.observed.data, let was = LampWorkspaceTextFileStore.editableText(in: held),
+           let held = intake.observed.data, let was = LampWorkspaceTextFileStore.editorText(held),
            let arrived = LampWorkspaceTextFileStore.editableText(in: body),
            let writingID = await writingID(ofWorkspaceFolder: document.folder) {
             _ = try? LampWritingDocumentReview.carry(

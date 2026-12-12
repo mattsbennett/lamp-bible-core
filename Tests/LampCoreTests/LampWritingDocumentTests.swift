@@ -216,6 +216,28 @@ struct LampWritingDocumentStoreTests {
         #expect(watch.latest?.source == .localSave && watch.latest?.installed == Data("C".utf8))
     }
 
+    @Test func aPublicationFollowsTheFilesystemSpellingOfAnOpenedName() throws {
+        let store = try temporaryStore()
+        defer { try? FileManager.default.removeItem(at: store.rootURL) }
+        let folder = store.folderURL(writingID: "w")
+        let opened = try #require(URL(string: folder.absoluteString + "Caf%C3%A9.md"))
+        let decomposed = folder.appendingPathComponent("Cafe\u{301}.md", isDirectory: false)
+        let watch = LampDocumentPublication.watch(opened)
+        let key = LampDocumentPublication.caseSensitiveKey
+        #expect(key("A.md") != key("a.md"))
+        let path = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "Café.md")
+        let intake = try store.takeInDocument(
+            downloaded: Data("body".utf8), path: path, agreedDigest: nil, localDevice: "Mac"
+        )
+        let change = try #require(intake.publication)
+        let observed = try LampWorkspaceTextFileStore.observeOpened(at: opened, in: folder)
+        #expect(observed.generation == change.generation)
+        #expect(watch.latest == change)
+        let same = FileManager.default.fileExists(atPath: decomposed.path)
+        #expect((key(opened.path) == key(decomposed.path)) == same)
+        #expect((watch === LampDocumentPublication.watch(decomposed)) == same)
+    }
+
     @Test func anUnsafePreimageCannotPublishAnEditOrRemoval() throws {
         let store = try temporaryStore()
         defer { try? FileManager.default.removeItem(at: store.rootURL) }
@@ -411,6 +433,17 @@ struct LampWritingDocumentStoreTests {
         #expect(LampWritingDocumentStore.deletionTime(of: path, members: [path: 5_000], now: 4_000) == 5_001)
         #expect(LampWritingDocumentStore.deletionTime(of: path, members: [path: 5_000], now: 9_000) == 9_000)
         #expect(LampWritingDocumentStore.deletionTime(of: path, members: [:], now: 9_000) == 9_000)
+    }
+
+    @Test func aDeletionReturnsTheListedSpellingOfTheKeptCopy() throws {
+        let store = try temporaryStore()
+        defer { try? FileManager.default.removeItem(at: store.rootURL) }
+        let name = "Café.md"
+        let path = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: name)
+        try store.write(Data("edited".utf8), writingID: "w", name: name, replacing: nil)
+        let copy = try #require(try store.remove(path: path, agreedDigest: nil, localDevice: "Mac"))
+        let listed = try #require(try store.documents(writingID: "w").first)
+        #expect(copy.utf8.elementsEqual(listed.name.utf8))
     }
 
     /// A deletion made elsewhere never takes an edit made here since this

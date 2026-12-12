@@ -124,11 +124,10 @@ public enum LampWorkspaceTextFileStore {
         ).compactMap { url in
             guard supportedExtensions.contains(url.pathExtension.lowercased()),
                   !excluded.contains(url.lastPathComponent.lowercased()) else { return nil }
-            return LampWritingDocumentStore.locks.holding(url) {
+            return try LampWritingDocumentStore.locks.holding(url) {
                 // Do not use file attributes cached by the directory walk.
                 let file = workspaceURL.appendingPathComponent(url.lastPathComponent, isDirectory: false)
-                guard let values = try? file.resourceValues(forKeys: keys),
-                      values.isRegularFile == true, values.isSymbolicLink != true,
+                guard try isRegularCompanion(file),
                       let data = try? Data(contentsOf: file),
                       // The editor still treats an omitted companion as removed.
                       let contents = editorText(data) else { return nil }
@@ -138,6 +137,15 @@ public enum LampWorkspaceTextFileStore {
             }
         }.sorted {
             $0.url.lastPathComponent.localizedStandardCompare($1.url.lastPathComponent) == .orderedAscending
+        }
+    }
+
+    static func isRegularCompanion(_ file: URL) throws -> Bool {
+        do {
+            let values = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            return values.isRegularFile == true && values.isSymbolicLink != true
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return false
         }
     }
 
@@ -190,7 +198,7 @@ public enum LampWorkspaceTextFileStore {
     }
 
     /// The Mac editor consumes one signature. Document.text decodes all bytes.
-    private static func editorText(_ data: Data) -> String? {
+    static func editorText(_ data: Data) -> String? {
         let bytes = data.starts(with: signature) ? data.dropFirst(signature.count) : data
         return String(validating: bytes, as: UTF8.self)
     }
