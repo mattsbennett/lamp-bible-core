@@ -1028,9 +1028,10 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         folder: String, relativePath: String, expecting digest: String?,
         attachment: LampSyncSourceAttachment?, participant: any LampSyncPassParticipant
     ) throws {
+        let root = participant.documentsRoot
         try LampWorkspaceContextFileStore.removeDeletedSource(
             relativePath: relativePath, expecting: digest, attachment: attachment,
-            in: participant.documentsRoot.appendingPathComponent(folder, isDirectory: true),
+            in: root.appendingPathComponent(folder, isDirectory: true), documentsRoot: root,
             libraryRootURL: library.rootURL, fileManager: fileManager
         )
     }

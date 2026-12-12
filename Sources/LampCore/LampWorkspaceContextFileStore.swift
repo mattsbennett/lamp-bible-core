@@ -98,6 +98,9 @@ public enum LampWorkspaceContextFileStore {
         }
 
         guard values.isDirectory == true else { throw unsafeContextItemError() }
+        // Otherwise the walk would keep copying its own output.
+        guard !isContained(contextDirectory.resolvingSymlinksInPath(), in: source.resolvingSymlinksInPath())
+        else { return nil }
         let destination = availableDestination(
             named: source.lastPathComponent,
             in: contextDirectory,
@@ -173,11 +176,6 @@ public enum LampWorkspaceContextFileStore {
 
         let digests = try regularFileDigests(including: item, fileManager: fileManager)
         try fileManager.removeItem(at: item)
-        try pruneObjects(
-            withDigests: digests,
-            libraryRootURL: libraryRootURL,
-            fileManager: fileManager
-        )
 
         // **This is the act that means "delete it everywhere".** A source
         // that merely goes missing is not a deletion — the ledger used to
@@ -193,21 +191,23 @@ public enum LampWorkspaceContextFileStore {
         let members = Set(keys).compactMap { key in
             contextMember(forKey: key, folder: folder).map { (key, $0) }
         }
-        guard !members.isEmpty else { return }
-
         // Queued for the *server* first: until a source became a deletable
         // kind its removal travelled only inside the workspace tree, so every
         // device dropped its copy and the store kept the bytes for ever.
         // Queue before clearing the acts below. A crash between the
         // two would leave an offloaded child gone from the list with nothing
         // telling the server, and the lock on where sync points free to lift.
-        let now = Date()
-        try LampSyncRemovedModules.update(inLibraryAt: libraryRootURL, fileManager: fileManager) { removed in
-            for (key, member) in members {
-                removed.record(member, at: ledger.recordDeletion(of: key, now: now))
+        if !members.isEmpty {
+            let now = Date()
+            try LampSyncRemovedModules.update(inLibraryAt: libraryRootURL, fileManager: fileManager) { removed in
+                for (key, member) in members {
+                    removed.record(member, at: ledger.recordDeletion(of: key, now: now))
+                }
             }
+            try ledger.save(in: workspaceURL)
         }
-        try ledger.save(in: workspaceURL)
+        // A cleanup error must not lose the deletion the next pass needs.
+        try pruneObjects(withDigests: digests, libraryRootURL: libraryRootURL, fileManager: fileManager)
     }
 
     static func contextMember(forKey key: String, folder: String) -> String? {
@@ -678,8 +678,8 @@ public enum LampWorkspaceContextFileStore {
     /// and is unlinked straight after; `unlink(2)` will not remove a folder,
     /// whatever has been put there.
     ///
-    /// The change time notices a file rewritten at the same size with
-    /// its date put back.
+    /// Only a trusted change time notices a file rewritten at the same size
+    /// with its date put back. Refuse an identity from any other volume.
     /// It also moves when a hard-linked twin of the source is unlinked, so
     /// a workspace holding the same file twice offloads one copy now and
     /// the other on the next sweep, read afresh. That costs a pass and
@@ -696,6 +696,7 @@ public enum LampWorkspaceContextFileStore {
         libraryRootURL: URL,
         fileManager: FileManager = .default
     ) throws {
+        guard verified.read.identityIsTrusted else { throw OffloadError.untrustedVolume(verified.relativePath) }
         try unlinkVerifiedFile(verified)
         try pruneObjects(
             withDigests: [verified.digest], libraryRootURL: libraryRootURL,
@@ -769,9 +770,22 @@ public enum LampWorkspaceContextFileStore {
         libraryRootURL: URL,
         fileManager: FileManager = .default
     ) throws {
+        try removeDeletedSource(
+            relativePath: relativePath, expecting: digest, attachment: attachment,
+            in: workspaceURL, documentsRoot: nil,
+            libraryRootURL: libraryRootURL, fileManager: fileManager
+        )
+    }
+
+    @LampWritingWorkspaceFiles
+    static func removeDeletedSource(
+        relativePath: String, expecting digest: String?, attachment: LampSyncSourceAttachment?,
+        in workspaceURL: URL, documentsRoot: URL?,
+        libraryRootURL: URL, fileManager: FileManager
+    ) throws {
         let key = LampWorkspaceFileLedger.contextKey(relativePath)
         guard let context = try? validatedContextDirectory(
-            in: workspaceURL, libraryRootURL: libraryRootURL, fileManager: fileManager
+            in: workspaceURL, libraryRootURL: libraryRootURL, documentsRoot: documentsRoot, fileManager: fileManager
         ) else { throw LampSyncBundlePass.ChangedDuringPass() }
         let file = context.appendingPathComponent(relativePath)
         try beforeContextRemoval?(file)
@@ -900,13 +914,14 @@ public enum LampWorkspaceContextFileStore {
     private static func validatedContextDirectory(
         in workspaceURL: URL,
         libraryRootURL: URL,
+        documentsRoot: URL? = nil,
         fileManager: FileManager
     ) throws -> URL {
-        let devotionalRoot = LampWritingWorkspace.root(
+        let root = documentsRoot ?? LampWritingWorkspace.root(
             libraryRootURL: libraryRootURL.standardizedFileURL, fileManager: fileManager
-        ).standardizedFileURL
+        )
         let workspace = workspaceURL.standardizedFileURL
-        guard workspace.deletingLastPathComponent() == devotionalRoot,
+        guard workspace.deletingLastPathComponent().path.utf8.elementsEqual(root.standardizedFileURL.path.utf8),
               !workspace.lastPathComponent.isEmpty,
               workspace.lastPathComponent != ".",
               workspace.lastPathComponent != ".." else {
@@ -968,12 +983,19 @@ public enum LampWorkspaceContextFileStore {
                 continue
             }
             let childDestination = destination.appendingPathComponent(child.lastPathComponent)
+            // The destination can fold names the chosen folder kept distinct.
+            guard !fileManager.fileExists(atPath: childDestination.path) else {
+                reportingSkipped(childPath)
+                continue
+            }
+            var createdDirectory = false
             do {
                 if values.isDirectory == true {
                     try fileManager.createDirectory(
                         at: childDestination,
                         withIntermediateDirectories: false
                     )
+                    createdDirectory = true
                     try addDirectoryContents(
                         from: child,
                         to: childDestination,
@@ -994,8 +1016,7 @@ public enum LampWorkspaceContextFileStore {
                     reportingSkipped(childPath)
                 }
             } catch {
-                // An unreadable or unsupported entry loses only itself.
-                try? fileManager.removeItem(at: childDestination)
+                if createdDirectory { try? fileManager.removeItem(at: childDestination) }
                 reportingSkipped(childPath)
             }
         }
@@ -1035,9 +1056,6 @@ public enum LampWorkspaceContextFileStore {
                 }
                 return
             }
-            if fileManager.fileExists(atPath: destination.path) {
-                try fileManager.removeItem(at: destination)
-            }
             try fileManager.moveItem(at: temporary, to: destination)
         } catch {
             try? fileManager.removeItem(at: temporary)
@@ -1046,7 +1064,12 @@ public enum LampWorkspaceContextFileStore {
                 // A different filesystem may not support hard links. Keep the
                 // context usable, even though this individual path cannot share storage.
                 try fileManager.copyItem(at: object, to: destination)
-                try makeReadOnly(destination, fileManager: fileManager)
+                do {
+                    try makeReadOnly(destination, fileManager: fileManager)
+                } catch {
+                    try? fileManager.removeItem(at: destination)
+                    throw error
+                }
             } else if source.standardizedFileURL == destination.standardizedFileURL {
                 // Consolidation is best-effort when a filesystem cannot hard-link.
                 return

@@ -92,10 +92,27 @@ struct LampWorkspaceSourceRemovalTests {
         #expect(saved.synced?[key] == (redirect ? ledger.synced?[key] : nil))
     }
 
+    @Test @LampWritingWorkspaceFiles
+    func publicUnlinkRefusesAnUntrustedIdentity() throws {
+        let fixture = try Fixture(devotional: devotional)
+        defer { fixture.remove() }
+        let context = workspace(fixture.library).appendingPathComponent("context")
+        let file = context.appendingPathComponent("map.pdf")
+        try write("map", to: file, at: 0)
+        let verified = try #require(LampVerifiedFileRead.$distrustIdentity.withValue(true) {
+            LampVerifiedSource.verify(relativePath: "map.pdf", inContext: context)
+        })
+        try #require(!verified.read.identityIsTrusted)
+        #expect(throws: LampWorkspaceContextFileStore.OffloadError.untrustedVolume("map.pdf")) {
+            try LampWorkspaceContextFileStore.unlink(verified, libraryRootURL: fixture.library)
+        }
+        #expect(try Data(contentsOf: file) == Data("map".utf8))
+    }
+
     #if canImport(Darwin)
     // Only Apple lets the fixture override removal by URL.
-    @Test @LampWritingWorkspaceFiles
-    func aPruningFailureStillSettlesTheUnlinkedSource() throws {
+    @Test(arguments: [false, true]) @LampWritingWorkspaceFiles
+    func aPruningFailureStillSettlesTheUnlinkedSource(explicit: Bool) throws {
         struct PruningError: Error {}
         final class RefusePruning: FileManager {
             override func removeItem(at url: URL) throws {
@@ -116,6 +133,11 @@ struct LampWorkspaceSourceRemovalTests {
         ledger.noteLeaving(key)
         try ledger.save(in: folder)
         #expect(throws: PruningError.self) {
+            if explicit {
+                return try LampWorkspaceContextFileStore.removeContextItem(
+                    at: file, from: folder, libraryRootURL: fixture.library, fileManager: RefusePruning()
+                )
+            }
             try LampWorkspaceContextFileStore.removeDeletedSource(
                 relativePath: "map.pdf", expecting: digest,
                 attachment: .init(presentSince: ledger.presentSince[key], arrivedAt: ledger.arrivedAt[key]),
@@ -126,6 +148,11 @@ struct LampWorkspaceSourceRemovalTests {
         var saved = LampWorkspaceFileLedger.load(in: folder)
         #expect(saved.synced?[key] == nil)
         #expect(saved.acts[key] == nil)
+        if explicit {
+            let deletion = try #require(saved.deletedAt[key])
+            let member = try LampWritingWorkspaceLayout.contextPath(folder: devotional, relativePath: "map.pdf")
+            #expect(LampSyncRemovedModules.load(fromLibraryAt: fixture.library).removedAt[member] == deletion)
+        }
         let object = fixture.library.appendingPathComponent("AgentWorkspaces/.ContextObjects/" + digest)
         try FileManager.default.linkItem(at: object, to: file)
         try saved.noteChanges(in: folder)

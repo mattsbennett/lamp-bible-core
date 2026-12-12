@@ -126,6 +126,69 @@ struct LampWorkspaceContextFileStoreTests {
     }
 
     #if canImport(Darwin)
+    // Only Apple's FileManager lets a test supply a folder's listing by URL.
+    private final class Listing: FileManager {
+        let folder: URL
+        let children: [URL]
+
+        init(_ folder: URL, children: [URL]) {
+            self.folder = folder.standardizedFileURL
+            self.children = children
+        }
+
+        override func contentsOfDirectory(
+            at url: URL, includingPropertiesForKeys keys: [URLResourceKey]?,
+            options mask: FileManager.DirectoryEnumerationOptions
+        ) throws -> [URL] {
+            if url.path == folder.path { return children }
+            return try super.contentsOfDirectory(at: url, includingPropertiesForKeys: keys, options: mask)
+        }
+    }
+
+    @Test @LampWritingWorkspaceFiles
+    func aFolderCannotBeAttachedInsideItself() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let workspace = fixture.firstWorkspace
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        for folder in [workspace, fixture.root] {
+            // Bound the walk even if the guard regresses.
+            let added = try LampWorkspaceContextFileStore.addContextItem(
+                from: folder, to: workspace, libraryRootURL: fixture.libraryRoot,
+                fileManager: Listing(folder, children: [])
+            )
+            #expect(added == nil)
+            #expect(try contextChildren(in: workspace).isEmpty)
+        }
+    }
+
+    @Test @LampWritingWorkspaceFiles
+    func aCollidingChildLeavesTheFirstFileAndFolderIntact() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let source = fixture.sourceDirectory
+        // Two names that map to one destination, even on a case-sensitive test volume.
+        var children: [URL] = []
+        for version in ["first", "second"] {
+            let parent = source.appendingPathComponent(version)
+            let file = parent.appendingPathComponent("notes.txt")
+            let folder = parent.appendingPathComponent("maps")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(version.utf8).write(to: file)
+            try Data(version.utf8).write(to: folder.appendingPathComponent("map.pdf"))
+            children += [file, folder]
+        }
+        var skipped: [String] = []
+        let added = try #require(try LampWorkspaceContextFileStore.addContextItem(
+            from: source, to: fixture.firstWorkspace, libraryRootURL: fixture.libraryRoot,
+            fileManager: Listing(source, children: children), reportingSkipped: { skipped.append($0) }
+        ))
+        #expect(skipped == ["notes.txt", "maps"])
+        for path in ["notes.txt", "maps/map.pdf"] {
+            #expect(try Data(contentsOf: added.appendingPathComponent(path)) == Data("first".utf8))
+        }
+    }
+
     // Only Apple's FileManager lets a test override linking by URL.
     private final class LostLink: FileManager {
         override func linkItem(at source: URL, to destination: URL) throws {

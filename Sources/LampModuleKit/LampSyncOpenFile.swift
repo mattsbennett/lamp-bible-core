@@ -304,6 +304,9 @@ struct LampSyncOpenFile {
 /// next. Only the answer leaves, and it can only be made by reading —
 /// there is no public initialiser.
 public struct LampVerifiedFileRead: Equatable, Sendable {
+    // Tests can reproduce an untrusted volume on APFS without ever granting trust.
+    @TaskLocal static var distrustIdentity = false
+
     public let identity: LampFileIdentity
     public let digest: String
     /// Whether this file's identity can be trusted to say its bytes have not
@@ -426,7 +429,7 @@ public struct LampVerifiedFileRead: Equatable, Sendable {
                 return LampVerifiedFileRead(
                     identity: before,
                     digest: digest,
-                    identityIsTrusted: LampSyncIdentityTrust.trustsIdentity(
+                    identityIsTrusted: !distrustIdentity && LampSyncIdentityTrust.trustsIdentity(
                         filesystemNamed: file.filesystemName()
                     ),
                     // Unknown counts as present: a fork that could not be

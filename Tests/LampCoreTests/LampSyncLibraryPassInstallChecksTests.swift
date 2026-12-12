@@ -163,9 +163,15 @@ struct LampSyncLibraryPassInstallChecksTests {
     }
 
     @Test func aManifestRemovalCarriesTheGatheredDigest() async throws {
+        try await checkManifestRemoval(customRoot: false)
+        try await checkManifestRemoval(customRoot: true)
+    }
+
+    private func checkManifestRemoval(customRoot: Bool) async throws {
         let client = try Client()
         defer { client.remove() }
-        let root = LampWritingWorkspace.root(libraryRootURL: client.library.rootURL)
+        let root = customRoot ? client.root.appendingPathComponent("Custom")
+            : LampWritingWorkspace.root(libraryRootURL: client.library.rootURL)
         let participant = RecordingParticipant(documentsRoot: root)
         let path = "Workspaces/Writing/W1/Context/map.pdf"
         let deletion: Int64 = 4_000_000_000_000
