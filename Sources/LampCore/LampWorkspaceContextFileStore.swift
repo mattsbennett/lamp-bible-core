@@ -6,9 +6,9 @@ import Darwin
 import Glibc
 #endif
 
-/// Stores workspace context as content-addressed, read-only files. Every unique
-/// byte sequence is kept once per Lamp library; workspace paths are hard links
-/// to that shared object so filenames and directory layout remain user-facing.
+/// Stores workspace context as hard links to read-only, content-addressed
+/// objects where possible. Files with metadata the digest cannot represent
+/// can stay standalone.
 public enum LampWorkspaceContextFileStore {
     private static let agentWorkspacesDirectory = "AgentWorkspaces"
     private static let contextDirectoryName = "context"
@@ -197,7 +197,8 @@ public enum LampWorkspaceContextFileStore {
         // Queue before clearing the acts below. A crash between the
         // two would leave an offloaded child gone from the list with nothing
         // telling the server, and the lock on where sync points free to lift.
-        if !members.isEmpty {
+        try finishRemoval(of: digests, libraryRootURL: libraryRootURL, fileManager: fileManager) {
+            guard !members.isEmpty else { return }
             let now = Date()
             try LampSyncRemovedModules.update(inLibraryAt: libraryRootURL, fileManager: fileManager) { removed in
                 for (key, member) in members {
@@ -206,8 +207,6 @@ public enum LampWorkspaceContextFileStore {
             }
             try ledger.save(in: workspaceURL)
         }
-        // A cleanup error must not lose the deletion the next pass needs.
-        try pruneObjects(withDigests: digests, libraryRootURL: libraryRootURL, fileManager: fileManager)
     }
 
     static func contextMember(forKey key: String, folder: String) -> String? {
@@ -584,8 +583,12 @@ public enum LampWorkspaceContextFileStore {
             // was made about, not with its name.
             let place = LampWorkspaceFileLedger.place(of: verified.read.identity)
             if onlyWhileRequested, let chosen = ledger.leavingFile[key], chosen != place {
-                ledger.forgetAct(key)
-                try ledger.save(in: workspaceURL)
+                // A request made during read-back may belong to the replacement.
+                if let current = try? LampFileIdentity(regularFileAt: verified.file),
+                   LampWorkspaceFileLedger.place(of: current) != chosen {
+                    ledger.forgetAct(key)
+                    try ledger.save(in: workspaceURL)
+                }
                 skipped[verified.relativePath] = .withdrawn
                 continue
             }
@@ -796,7 +799,7 @@ public enum LampWorkspaceContextFileStore {
         let current = ledger.map {
             LampSyncSourceAttachment(presentSince: $0.presentSince[key], arrivedAt: $0.arrivedAt[key])
         } ?? attachment
-        var removed: String?
+        var removed: Set<String> = []
         try LampWritingDocumentStore.consolidate(at: file) {
             let live = Result<LampVerifiedSource?, Error> {
                 guard try LampWritingDocumentStore.openedFileIsPresent(at: file, in: workspaceURL) else { return nil }
@@ -826,7 +829,7 @@ public enum LampWorkspaceContextFileStore {
                         try unlinkVerifiedFile(verified)
                     }, ifDeleted: { _ in true })
                     if publication != nil {
-                        removed = verified.digest
+                        removed.insert(verified.digest)
                     } else if try LampWritingDocumentStore.openedFileIsPresent(at: file, in: workspaceURL) {
                         throw LampSyncBundlePass.ChangedDuringPass()
                     }
@@ -837,13 +840,11 @@ public enum LampWorkspaceContextFileStore {
                 }
             }
         }
-        if var ledger {
+        try finishRemoval(of: removed, libraryRootURL: libraryRootURL, fileManager: fileManager) {
+            guard var ledger else { return }
             ledger.forgetAct(key)
             ledger.noteSynced(key, modified: nil)
             try ledger.save(in: workspaceURL)
-        }
-        if let removed {
-            try pruneObjects(withDigests: [removed], libraryRootURL: libraryRootURL, fileManager: fileManager)
         }
     }
 
@@ -1030,14 +1031,18 @@ public enum LampWorkspaceContextFileStore {
         libraryRootURL: URL,
         fileManager: FileManager
     ) throws {
+        let consolidating = source.standardizedFileURL == destination.standardizedFileURL
+        #if canImport(Darwin)
+        // A matching digest says nothing about a standalone file's fork or tags.
+        if consolidating, !LampVerifiedFileRead.canDiscardMetadata(at: source) { return }
+        #endif
         let object = try ensureObject(
             for: source,
             digest: digest,
             libraryRootURL: libraryRootURL,
             fileManager: fileManager
         )
-        if source.standardizedFileURL == destination.standardizedFileURL,
-           try isSameFile(source, object, fileManager: fileManager) {
+        if consolidating, try isSameFile(source, object, fileManager: fileManager) {
             return
         }
 
@@ -1049,7 +1054,7 @@ public enum LampWorkspaceContextFileStore {
             .appendingPathComponent(".lamp-context-\(UUID().uuidString)")
         do {
             try fileManager.linkItem(at: object, to: temporary)
-            if source.standardizedFileURL == destination.standardizedFileURL {
+            if consolidating {
                 // Consolidation never exposes an absent file, even on failure.
                 guard rename(temporary.path, destination.path) == 0 else {
                     throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
@@ -1059,18 +1064,18 @@ public enum LampWorkspaceContextFileStore {
             try fileManager.moveItem(at: temporary, to: destination)
         } catch {
             try? fileManager.removeItem(at: temporary)
-            if source.standardizedFileURL != destination.standardizedFileURL,
-               !fileManager.fileExists(atPath: destination.path) {
+            if !consolidating, !fileManager.fileExists(atPath: destination.path) {
                 // A different filesystem may not support hard links. Keep the
                 // context usable, even though this individual path cannot share storage.
-                try fileManager.copyItem(at: object, to: destination)
                 do {
-                    try makeReadOnly(destination, fileManager: fileManager)
+                    try fileManager.copyItem(at: object, to: temporary)
+                    try makeReadOnly(temporary, fileManager: fileManager)
+                    try fileManager.moveItem(at: temporary, to: destination)
                 } catch {
-                    try? fileManager.removeItem(at: destination)
+                    try? fileManager.removeItem(at: temporary)
                     throw error
                 }
-            } else if source.standardizedFileURL == destination.standardizedFileURL {
+            } else if consolidating {
                 // Consolidation is best-effort when a filesystem cannot hard-link.
                 return
             } else {
@@ -1166,6 +1171,21 @@ public enum LampWorkspaceContextFileStore {
             }
         }
         return digests
+    }
+
+    // Record the deletion before cleanup. Even if recording fails, a retry
+    // cannot find the digest of a file that has already gone.
+    @LampWritingWorkspaceFiles
+    private static func finishRemoval(
+        of digests: Set<String>, libraryRootURL: URL, fileManager: FileManager, record: () throws -> Void
+    ) throws {
+        do {
+            try record()
+        } catch {
+            try? pruneObjects(withDigests: digests, libraryRootURL: libraryRootURL, fileManager: fileManager)
+            throw error
+        }
+        try pruneObjects(withDigests: digests, libraryRootURL: libraryRootURL, fileManager: fileManager)
     }
 
     @LampWritingWorkspaceFiles

@@ -997,7 +997,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         _ path: String, agreedDigest: String?, gatheredDigest: String?, attachment: LampSyncSourceAttachment?
     ) async throws {
         if case .contextFile(let folder, let relativePath) = LampSyncLocalDeletion.target(of: path) {
-            guard let participant else { throw PassError.unsupported(path) }
+            guard let participant, participant.syncsWorkspaceFiles else { throw PassError.unsupported(path) }
             return try await removeContextFile(
                 folder: folder, relativePath: relativePath, expecting: gatheredDigest,
                 attachment: attachment, participant: participant

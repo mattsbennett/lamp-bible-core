@@ -475,7 +475,7 @@ public enum LampAgentChatTranscriptStore {
             .compactMap { name -> LampAgentChatTranscript? in
                 guard let data = try? Data(contentsOf: folder.appendingPathComponent(name)),
                       let transcript = try? decode(data),
-                      !(transcript.messages.isEmpty && transcript.startedAt == nil)
+                      !transcript.messages.isEmpty || transcript.startedAt != nil || transcript.removedAt != nil
                 else { return nil }
                 return transcript
             }

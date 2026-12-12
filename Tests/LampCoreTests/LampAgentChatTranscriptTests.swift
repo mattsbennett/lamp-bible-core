@@ -33,6 +33,20 @@ struct LampAgentChatTranscriptTests {
         #expect(transcript.resumableSessionID(forInstall: "any-install") == "session-1")
     }
 
+    @Test func undoingTheOnlyLegacyTurnCountsAsWorkspaceActivity() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let question = message(.user, "Hello", at: 1)
+        let legacy = LampAgentChatTranscript(messages: [question])
+        let removed = base.addingTimeInterval(2)
+        let undone = try #require(legacy.trimmed(from: question.id, at: removed))
+        try #require(undone.messages.isEmpty && undone.startedAt == nil)
+        try LampAgentChatTranscriptStore.save(undone, providerID: "claude", in: folder)
+
+        let activity = await LampWorkspaceSourceOffload.lastActivity(ofWorkspaceAt: folder, writingSaved: base)
+        #expect(activity == removed)
+    }
+
     @Test func onlyTheOwningInstallMayResume() {
         let transcript = LampAgentChatTranscript(sessionID: "session-1", sessionInstallID: "mac-a")
 

@@ -1,6 +1,9 @@
 import Foundation
 import Testing
 @testable import LampCore
+#if canImport(Darwin)
+import Darwin
+#endif
 
 struct LampWorkspaceContextFileStoreTests {
     @Test func reusesIdenticalFilesWithinAndAcrossWorkspaces() async throws {
@@ -126,6 +129,62 @@ struct LampWorkspaceContextFileStoreTests {
     }
 
     #if canImport(Darwin)
+    @Test(arguments: [XATTR_RESOURCEFORK_NAME, "com.apple.metadata:_kMDItemUserTags", "org.example.notes"])
+    @LampWritingWorkspaceFiles
+    func consolidationKeepsStandaloneMetadata(_ name: String) throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let source = fixture.sourceDirectory.appendingPathComponent("map.pdf")
+        let bytes = Data("map".utf8)
+        try bytes.write(to: source)
+        let shared = try #require(try LampWorkspaceContextFileStore.addContextItem(
+            from: source, to: fixture.firstWorkspace, libraryRootURL: fixture.libraryRoot
+        ))
+        let context = fixture.secondWorkspace.appendingPathComponent("context")
+        try FileManager.default.createDirectory(at: context, withIntermediateDirectories: true)
+        let file = context.appendingPathComponent("map.pdf")
+        try bytes.write(to: file)
+        let value = try PropertyListSerialization.data(fromPropertyList: ["Reading"], format: .binary, options: 0)
+        let status = value.withUnsafeBytes { setxattr(file.path, name, $0.baseAddress, $0.count, 0, 0) }
+        try #require(status == 0)
+
+        try LampWorkspaceContextFileStore.consolidate(in: fixture.secondWorkspace, libraryRootURL: fixture.libraryRoot)
+
+        #expect(try !sameFile(shared, file))
+        var stored = Data(count: value.count)
+        let count = stored.withUnsafeMutableBytes { getxattr(file.path, name, $0.baseAddress, $0.count, 0, 0) }
+        #expect(count == value.count && stored == value)
+    }
+
+    @Test @LampWritingWorkspaceFiles
+    func aFailedFallbackCopyLeavesNoAttachment() throws {
+        final class InterruptedCopy: FileManager {
+            override func linkItem(at source: URL, to destination: URL) throws {
+                throw POSIXError(.EXDEV)
+            }
+
+            override func copyItem(at source: URL, to destination: URL) throws {
+                guard source.deletingLastPathComponent().lastPathComponent == ".ContextObjects" else {
+                    return try super.copyItem(at: source, to: destination)
+                }
+                try Data("part".utf8).write(to: destination)
+                let published = destination.deletingLastPathComponent().appendingPathComponent("notes.txt")
+                #expect(!self.fileExists(atPath: published.path))
+                throw POSIXError(.ENOSPC)
+            }
+        }
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try Data("partial copy".utf8).write(to: fixture.sourceDirectory.appendingPathComponent("notes.txt"))
+        var skipped: [String] = []
+        let added = try #require(try LampWorkspaceContextFileStore.addContextItem(
+            from: fixture.sourceDirectory, to: fixture.firstWorkspace, libraryRootURL: fixture.libraryRoot,
+            fileManager: InterruptedCopy(), reportingSkipped: { skipped.append($0) }
+        ))
+        #expect(skipped == ["notes.txt"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: added.path).isEmpty)
+    }
+
     // Only Apple's FileManager lets a test supply a folder's listing by URL.
     private final class Listing: FileManager {
         let folder: URL

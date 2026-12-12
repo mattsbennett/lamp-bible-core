@@ -721,6 +721,25 @@ extension LampSyncLibrarySideTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).sorted() == ["workspace"])
     }
 
+    @Test func aDocumentsOnlyParticipantCannotRemoveAnAbsentSource() async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let participant = RecordingParticipant(documentsRoot: workspace, syncsWorkspaceFiles: false)
+        let pass = LampSyncLibrarySide(library: library, workspace: workspace, participant: participant) { _ in Data() }
+        let folder = workspace.appendingPathComponent("w")
+        let path = try LampWritingWorkspaceLayout.contextPath(folder: "w", relativePath: "map.pdf")
+        let key = LampWorkspaceFileLedger.contextKey("map.pdf")
+        var ledger = LampWorkspaceFileLedger()
+        ledger.noteOffloaded(key)
+        try await ledger.save(in: folder)
+
+        await #expect(throws: LampSyncLibrarySide.PassError.unsupported(path)) {
+            try await pass.deleteLocally(path, agreedDigest: nil)
+        }
+        #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("context").path))
+        #expect(LampWorkspaceFileLedger.load(in: folder).acts[key] == .offloaded)
+    }
+
     @Test(arguments: [false, true])
     func aSkillFileIsDeletedOnlyWhenTheClientSyncsWorkspaceFiles(syncsWorkspaceFiles: Bool) async throws {
         let (library, root, workspace) = try makeLibrary()

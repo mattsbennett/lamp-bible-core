@@ -226,6 +226,7 @@ struct LampWritingWorkspaceOwnershipTests {
         ("Sources/LampCore/LampWorkspaceContextFileStore.swift", "private static func addDirectoryContents("),
         ("Sources/LampCore/LampWorkspaceContextFileStore.swift", "private static func materialize("),
         ("Sources/LampCore/LampWorkspaceContextFileStore.swift", "private static func ensureObject("),
+        ("Sources/LampCore/LampWorkspaceContextFileStore.swift", "private static func finishRemoval("),
         ("Sources/LampCore/LampWorkspaceContextFileStore.swift", "private static func pruneObjects("),
         ("Sources/LampCore/LampWorkspaceContextFileStore.swift", "private static func makeReadOnly("),
         ("Sources/LampCore/LampSyncLibrarySide.swift", "private func removeDocument("),

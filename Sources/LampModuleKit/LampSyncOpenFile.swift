@@ -328,6 +328,14 @@ public struct LampVerifiedFileRead: Equatable, Sendable {
     /// that could not be read at all, which are no less lost.
     public let hasAttributesNoStoreKeeps: Bool
 
+    /// Consolidation already has the digest. Check the same metadata as
+    /// offload without hashing the data fork again.
+    package static func canDiscardMetadata(at url: URL) -> Bool {
+        (try? LampSyncOpenFile.with(url) { file in
+            file.hasResourceFork() == false && file.hasAttributesNoStoreKeeps() == false
+        }) == true
+    }
+
     /// Extended attributes the system or an app writes for its own purposes,
     /// which a source can lose on a round trip through a store without the
     /// reader losing anything they made.

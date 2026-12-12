@@ -109,6 +109,52 @@ struct LampWorkspaceSourceRemovalTests {
         #expect(try Data(contentsOf: file) == Data("map".utf8))
     }
 
+    @Test(arguments: ["queue", "ledger", "manifest ledger"].filter { $0 == "queue" || geteuid() != 0 })
+    @LampWritingWorkspaceFiles
+    func bookkeepingFailureStillPrunesTheLastObject(_ failure: String) throws {
+        let fixture = try Fixture(devotional: devotional)
+        defer { fixture.remove() }
+        let folder = workspace(fixture.library)
+        let file = folder.appendingPathComponent("context/map.pdf")
+        try write("map", to: file, at: 0)
+        try LampWorkspaceContextFileStore.consolidate(in: folder, libraryRootURL: fixture.library)
+        let digest = try LampSyncContentRevision.digest(forFileAt: file)
+        let object = fixture.library.appendingPathComponent("AgentWorkspaces/.ContextObjects/" + digest)
+        let manager = FileManager.default
+        try #require(manager.fileExists(atPath: object.path))
+        let metadata = folder.appendingPathComponent(".lamp")
+        let key = LampWorkspaceFileLedger.contextKey("map.pdf")
+        var ledger = LampWorkspaceFileLedger()
+        try ledger.noteChanges(in: folder)
+        try ledger.save(in: folder)
+        defer { try? manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: metadata.path) }
+        if failure == "queue" {
+            try manager.createDirectory(
+                at: LampSyncRemovedModules.url(inLibraryAt: fixture.library), withIntermediateDirectories: false
+            )
+        } else {
+            try manager.setAttributes([.posixPermissions: 0o555], ofItemAtPath: metadata.path)
+        }
+
+        #expect(throws: CocoaError.self) {
+            if failure == "manifest ledger" {
+                return try LampWorkspaceContextFileStore.removeDeletedSource(
+                    relativePath: "map.pdf", expecting: digest,
+                    attachment: .init(presentSince: ledger.presentSince[key], arrivedAt: ledger.arrivedAt[key]),
+                    in: folder, libraryRootURL: fixture.library
+                )
+            }
+            try LampWorkspaceContextFileStore.removeContextItem(
+                at: file, from: folder, libraryRootURL: fixture.library
+            )
+        }
+        #expect(!manager.fileExists(atPath: file.path))
+        #expect(!manager.fileExists(atPath: object.path))
+        let member = try LampWritingWorkspaceLayout.contextPath(folder: devotional, relativePath: "map.pdf")
+        let queued = LampSyncRemovedModules.load(fromLibraryAt: fixture.library).removedAt[member]
+        #expect((queued != nil) == (failure == "ledger"))
+    }
+
     #if canImport(Darwin)
     // Only Apple lets the fixture override removal by URL.
     @Test(arguments: [false, true]) @LampWritingWorkspaceFiles
@@ -1255,6 +1301,41 @@ struct LampWorkspaceSourceRemovalTests {
         #expect(result.skipped["a.pdf"] == .couldNotReadTheServer)
         #expect(result.offloaded == ["b.pdf"])
         #expect(result.read == 12)
+    }
+
+    @Test func aReplacementRequestedDuringReadBackWaitsForTheNextPass() async throws {
+        let fixture = try Fixture(devotional: devotional)
+        defer { fixture.remove() }
+        let folder = workspace(fixture.library)
+        let file = folder.appendingPathComponent("context/map.pdf")
+        try write("map", to: file, at: 0)
+        try await LampWorkspaceContextFileStore.queueOffload(relativePath: "map.pdf", in: folder)
+        let path = try LampWritingWorkspaceLayout.contextPath(folder: devotional, relativePath: "map.pdf")
+        let source = "webdav:example"
+        let bytes = Data("map".utf8)
+        var records = LampSyncFileRecords()
+        records.recordUpload(path, in: source, digest: LampSyncContentRevision.digest(for: bytes), revision: "r1")
+        records.confirmRecorded([path: "r1"], in: source)
+        try records.save(toLibraryAt: fixture.library)
+        let server = LampOffloadServer(source: source, account: "") { _, destination in
+            try bytes.write(to: file, options: .atomic)
+            try await LampWorkspaceContextFileStore.queueOffload(relativePath: "map.pdf", in: folder)
+            try bytes.write(to: destination)
+            return true
+        }
+        let result = try await LampWorkspaceContextFileStore.offloadSources(
+            ["map.pdf"], in: folder, libraryRootURL: fixture.library,
+            observation: everythingRecorded(in: source, library: fixture.library),
+            server: server, onlyWhileRequested: true
+        )
+        #expect(result.skipped["map.pdf"] == .withdrawn)
+        #expect(try Data(contentsOf: file) == bytes)
+        let next = try await LampWorkspaceContextFileStore.offloadSources(
+            ["map.pdf"], in: folder, libraryRootURL: fixture.library,
+            observation: everythingRecorded(in: source, library: fixture.library),
+            server: serverAsUploaded(in: source, library: fixture.library), onlyWhileRequested: true
+        )
+        #expect(next.offloaded == ["map.pdf"])
     }
 
     /// A request to offload is about the file it was made about. One put in
