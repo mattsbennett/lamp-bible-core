@@ -143,7 +143,14 @@ public struct LampDevotionalAgentRevision: Codable, Equatable, Identifiable, Sen
     /// changes nothing worth showing. It is still stored, because its list of
     /// replaced ids keeps the originals from being imported back.
     public var isNoOp: Bool {
-        !kind.isProtected && beforeMarkdown == afterMarkdown
+        guard !kind.isProtected else { return false }
+        guard resolvedDocumentPath != LampDevotionalAgentRevisionStore.primaryDocumentPath else {
+            return beforeMarkdown == afterMarkdown
+        }
+        // A single observed appearance or removal of an empty file has
+        // equal text on its two sides. A merged run can still cancel out.
+        if kind == .agentEdit, beforeMarkdown.isEmpty, replacedRevisionIDs == nil { return false }
+        return beforeMarkdown.utf8.elementsEqual(afterMarkdown.utf8)
     }
 }
 
@@ -331,7 +338,7 @@ public enum LampDevotionalAgentRevisionCompactor {
               earlier.turnID == later.turnID,
               // Runs sorted by their last event can still overlap after sync.
               earlier.end < later.start,
-              later.beforeMarkdown == earlier.afterMarkdown
+              later.beforeMarkdown.utf8.elementsEqual(earlier.afterMarkdown.utf8)
         else { return false }
         let gap = later.createdAt.timeIntervalSince(earlier.effectiveDate)
         guard gap >= 0 else { return false }
@@ -629,12 +636,22 @@ public enum LampDevotionalAgentRevisionStore {
         /// state the history ends at — an autosave, where an agent edit may have
         /// landed in between. See the rebase below.
         continuingLatest: Bool = false,
+        observedCompanion: Bool = false,
         eventID: UUID? = nil,
         in workspace: URL,
         createdAt: Date = Date()
     ) throws -> LampDevotionalAgentRevision? {
         guard eventID == nil || kind.isProtected else { throw CocoaError(.fileWriteUnknown) }
-        guard kind.isProtected || beforeMarkdown != afterMarkdown else { return nil }
+        // Accepted observations already exclude duplicate looks. The last
+        // record under this spelling might predate edits under a case alias.
+        // An empty file appearing or disappearing is a real turn change too.
+        let observed = observedCompanion && documentPath != primaryDocumentPath && !continuingLatest
+        let presence = observed && kind == .agentEdit && beforeMarkdown.isEmpty && afterMarkdown.isEmpty
+        func changes(_ before: String) -> Bool {
+            if kind.isProtected || presence { return true }
+            return observed ? !before.utf8.elementsEqual(afterMarkdown.utf8) : before != afterMarkdown
+        }
+        guard changes(beforeMarkdown) else { return nil }
         mutationLock.lock()
         defer { mutationLock.unlock() }
 
@@ -687,7 +704,7 @@ public enum LampDevotionalAgentRevisionStore {
         // undo. The tagged record is written instead, replacing the
         // untagged one it is otherwise identical to, so the history still
         // holds one record of the change and that one says whose it was.
-        if !kind.isProtected, let latest, latest.afterMarkdown == afterMarkdown,
+        if !kind.isProtected, !observed, let latest, latest.afterMarkdown == afterMarkdown,
            continuingLatest || (latest.kind == kind && kind != .restoration) {
             guard !continuingLatest, kind == .agentEdit, turnID != nil,
                   latest.turnID == nil, latest.beforeMarkdown == beforeMarkdown
@@ -710,7 +727,7 @@ public enum LampDevotionalAgentRevisionStore {
         } else {
             base = beforeMarkdown
         }
-        guard kind.isProtected || base != afterMarkdown else { return nil }
+        guard changes(base) else { return nil }
 
         // Include hidden runs and every spelling in the workspace. A clock
         // can repeat or go backwards, and a merge gets a different UUID.

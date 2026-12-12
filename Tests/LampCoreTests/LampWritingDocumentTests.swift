@@ -146,6 +146,29 @@ struct LampWritingDocumentStoreTests {
         #expect(try store.documents(writingID: "w").map(\.text) == ["a"])
     }
 
+    @Test func deliveryReservesUnderLockAndDrainsOutsideTheOutermostLock() throws {
+        let store = try temporaryStore()
+        defer { try? FileManager.default.removeItem(at: store.rootURL) }
+        let url = try store.url(writingID: "w", name: "outline.md")
+        let route = LampDocumentPublication.route(url)
+        let events = LockedValue<[String]>([])
+        var listener: LampDocumentPublication.Subscription? = LampDocumentPublication.Subscription { change in
+            guard change.route == route else { return nil }
+            events.withLock { $0.append("reserved") }
+            return { events.withLock { $0.append("delivered") } }
+        }
+        try withExtendedLifetime(listener) {
+            try LampWritingDocumentStore.locks.holding(url) {
+                _ = try store.takeIn(downloaded: Data("one".utf8), path: path, agreedDigest: nil, localDevice: "Mac")
+                #expect(events.withLock { $0 } == ["reserved"])
+            }
+            #expect(events.withLock { $0 } == ["reserved", "delivered"])
+        }
+        listener = nil
+        _ = try store.takeIn(downloaded: Data("two".utf8), path: path, agreedDigest: digest("one"), localDevice: "Mac")
+        #expect(events.withLock { $0.count } == 2)
+    }
+
     @Test func aDownloadOfANewDocumentIsTaken() throws {
         let store = try temporaryStore()
         let decision = try store.takeIn(downloaded: Data("one".utf8), path: path, agreedDigest: nil, localDevice: "Mac")

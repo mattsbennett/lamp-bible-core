@@ -20,6 +20,7 @@ public struct LampDocumentPublication: Equatable, Sendable {
         }
     }
 
+    public let id = UUID()
     public let url: URL
     public let route: Data
     public let source: Source
@@ -44,6 +45,7 @@ public struct LampDocumentPublication: Equatable, Sendable {
     private final class Registry: @unchecked Sendable {
         let lock = NSLock()
         var routes: [Data: Route] = [:]
+        var deliveries: [UUID: Delivery] = [:]
     }
 
     private static let registry = Registry()
@@ -103,6 +105,50 @@ public struct LampDocumentPublication: Equatable, Sendable {
         }
     }
 
+    /// A subscriber can reserve a place in memory under the document lock.
+    /// Its returned work runs synchronously on the producer after releasing
+    /// *all* document locks, including the primary when keeping a copy.
+    public typealias Delivery = @Sendable (Self) -> (@Sendable () -> Void)?
+
+    public final class Subscription: Sendable {
+        private let id = UUID()
+
+        public init(_ deliver: @escaping Delivery) {
+            registry.lock.withLock { registry.deliveries[id] = deliver }
+        }
+
+        deinit {
+            _ = registry.lock.withLock { registry.deliveries.removeValue(forKey: id) }
+        }
+    }
+
+    /// A document operation is synchronous. Scope the callbacks to this
+    /// thread, so a child task cannot inherit a parent's lock depth.
+    final class DocumentLocks: Sendable {
+        private let files = FileLocks { LampDocumentPublication.path($0) }
+        private static let key = "LampDocumentPublication.lockScope"
+        private final class Scope {
+            var actions: [@Sendable () -> Void] = []
+        }
+
+        func holding<T>(_ url: URL, _ body: () throws -> T) rethrows -> T {
+            let thread = Thread.current.threadDictionary
+            if thread[Self.key] != nil { return try files.holding(url, body) }
+            let scope = Scope()
+            thread[Self.key] = scope
+            defer {
+                thread.removeObject(forKey: Self.key)
+                for action in scope.actions { action() }
+            }
+            return try files.holding(url, body)
+        }
+
+        fileprivate static func afterUnlock(_ action: @escaping @Sendable () -> Void) {
+            let scope = Thread.current.threadDictionary[key] as! Scope
+            scope.actions.append(action)
+        }
+    }
+
     /// Called only inside the corresponding document lock.
     static func generation(at url: URL) -> UInt64 {
         generation(for: route(url))
@@ -128,6 +174,10 @@ public struct LampDocumentPublication: Equatable, Sendable {
             )
             registry.routes[key]?.watch?.change = change
             return change
+        }
+        let deliveries = registry.lock.withLock { registry.deliveries.values }
+        for deliver in deliveries {
+            if let action = deliver(change) { DocumentLocks.afterUnlock(action) }
         }
         notify?(change)
         return change

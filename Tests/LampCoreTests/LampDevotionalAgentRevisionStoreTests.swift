@@ -35,6 +35,29 @@ struct LampDevotionalAgentRevisionStoreTests {
         #expect(revisions[1].providerName == "Codex")
     }
 
+    @Test func observedCompanionsKeepAliasRewritesExactSpellingAndEmptyRemoval() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let path = "outline.md"
+        for (name, before, after) in [
+            (path, "A", "é"), ("Outline.md", "é", "C"), (path, "C", "é"),
+            (path, "é", "e\u{301}"), (path, "", ""),
+        ] {
+            let turn = UUID()
+            try LampDevotionalAgentRevisionStore.record(
+                kind: .agentEdit, turnID: turn, documentPath: name,
+                before: before, after: after, observedCompanion: true, in: root
+            )
+            let undo = try LampDevotionalAgentRevisionStore.stateBefore(turn: turn, in: root)
+            #expect(undo[name]?.utf8.elementsEqual(before.utf8) == true)
+        }
+        let texts = LampWritingReviewTexts()
+        let place = LampWritingReviewPlace(writingID: "w", document: path)
+        texts.remember("é", for: place)
+        texts.remember("e\u{301}", for: place)
+        #expect(texts.known(for: place).count == 2)
+    }
+
     @Test func identicalLatestRevisionIsDeduplicated() throws {
         let workspace = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)

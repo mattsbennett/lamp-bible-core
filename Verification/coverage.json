@@ -1005,7 +1005,7 @@
       "boundary": "What a device does with a downloaded document, given its own copy and whether both changed: the decision is modelled, with bodies as numbers. Which names are documents, the workspace folder's name and the kept copy's name are not: they are spelled once here for both apps and held by LampWritingWorkspaceLayoutTests, including that every kept copy's name is a document's. LampPath splits at U+002F and checks filesystem prefixes by standardized UTF-8 bytes. Swift string equality still identifies logical keys. A leading mark is part of the name, including at creation."
     },
     "Sources/LampCore/LampDocumentPublication.swift": {
-      "boundary": "Swift tests exercise process-local generations for local routes, including the library root. A successful publication records the preceding observation, installed bytes or removal, source and landed date under the document lock. Watches keep one transition while retained. Neither generations nor watches are persisted or used by the server. Observer positions and delivery of ordered history are outside the merge model."
+      "boundary": "Swift tests exercise process-local generations for local routes, including the library root. A successful publication records the preceding observation, installed bytes or removal, source and landed date under the document lock. Watches keep one transition while retained. Subscribers reserve delivery under the lock and drain outside all document locks. Neither generations nor watches are persisted or used by the server. Observer positions and delivery of ordered history are outside the merge model."
     },
     "Sources/LampCore/LampWorkspaceTextFileStore.swift": {
       "rules": [
@@ -1019,7 +1019,7 @@
       "conformance": [
         "openedDocumentSave"
       ],
-      "boundary": "The conditional writer accepts expected editor text, absence or force. The model assumes an encodable submission. Hand opening and conditional saves require strict UTF-8 without NUL. Companion discovery and Trash's text comparison accept UTF-8 containing NUL. The editor and review carry consume one signature. The conditional writer decides conflicts before encoding. It preserves an existing signature and refuses a leading U+FEFF that would be lost on reopening. LampWorkspaceFileOpeningTests check these boundaries, nested paths, links, exclusive recreation and the exact observed spelling, bytes and date of a no-op. Import undo compares exact bytes separately. Listing, hand opening and conditional comparison return the generation observed with the file. A strict observation distinguishes absence from an unreadable route. A successful save distinguishes that observation from its own publication. Conditional saves use the workspace owner even for nested context files."
+      "boundary": "The conditional writer accepts expected editor text, absence or force. The model assumes an encodable submission. Hand opening and conditional saves require strict UTF-8 without NUL. Companion discovery reports unreadable files separately, including NUL. Trash's text comparison accepts UTF-8 containing NUL. The editor and review carry consume one signature. The conditional writer decides conflicts before encoding. It preserves an existing signature and refuses a leading U+FEFF that would be lost on reopening. LampWorkspaceFileOpeningTests check these boundaries, nested paths, links, exclusive recreation and the exact observed spelling, bytes and date of a no-op. Import undo compares exact bytes separately. Listing, hand opening and conditional comparison return the generation observed with the file. A strict observation distinguishes absence from an unreadable route. A successful save distinguishes that observation from its own publication. Conditional saves use the workspace owner even for nested context files."
     },
     "Sources/LampCore/LampWritingDocumentStore.swift": {
       "rules": [
@@ -1227,7 +1227,10 @@
       "boundary": "Shows a set-aside conflict and passes the person's choice to LampLibrary.resolveSyncConflict; the choice itself is core's."
     },
     "../lamp-bible-macos/Sources/LampBibleMac/Library/DevotionalEditorView.swift": {
-      "boundary": "Swift tests cover declaration evidence, filesystem alias verification and page ordering. The poll returns generations with snapshots and confirmed omissions. The Mac editor still uses its digest cache and compares separately without supplying an expectation. Its three-argument writeOpened writes the submitted UTF-8 exactly, so a download after the editor's comparison can still be overwritten. WorkspaceConflictTests and WorkspaceDiskChangeTests cover editor conflict and disk-change handling."
+      "boundary": "Swift tests cover declaration evidence, filesystem alias verification and page ordering. The poll returns generations with snapshots and confirmed omissions. The Mac editor accounts for completed publications through the generation of each read. It still compares separately without supplying an expectation. Its three-argument writeOpened writes the submitted UTF-8 exactly, so a download after the editor's comparison can still be overwritten. WorkspaceConflictTests and WorkspaceDiskChangeTests cover editor conflict and disk-change handling."
+    },
+    "../lamp-bible-macos/Sources/LampBibleMac/Library/WorkspaceObservation.swift": {
+      "boundary": "Swift tests cover independent editor positions, publication preimages, exact decoded spelling, declaration evidence and page ordering. Poll and save observations reserve ordered history before page adoption or review carry. Turn undo waits for history and refuses incomplete observations. These are local editor decisions outside the sync model."
     },
     "../lamp-bible-macos/Sources/LampBibleMac/Library/WorkspaceExit.swift": {
       "boundary": "Swift tests cover quit recovery, including protected history entries and independent local copies. Neither the page waits nor the local retry queue makes a sync decision."
@@ -1248,7 +1251,7 @@
       "rules": [
         "aPartialTreeImportIsCompletedByTheNextPass"
       ],
-      "boundary": "The Mac's adapter supplies workspace candidates through the exporter, takes staged workspace files in together through the importer, and removes sources deleted elsewhere through their store. It records completed downloads and kept copies in the editor’s library-scoped digest cache. A remote removal has its own generation. Core reads and writes the workspace ledger and decides which body a document keeps."
+      "boundary": "The Mac's adapter supplies workspace candidates through the exporter, takes staged workspace files in together through the importer, and removes sources deleted elsewhere through their store. The document store publishes downloads and kept copies to active library-scoped subscriptions. A remote removal has its own generation. Core reads and writes the workspace ledger and decides which body a document keeps."
     },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/PresentationDeckSyncSupport.swift": {
       "rules": [

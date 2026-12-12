@@ -206,12 +206,14 @@ struct LampWorkspaceFileOpeningTests {
         #expect(try Data(contentsOf: file) == Data("original".utf8))
     }
 
-    @Test func companionsWithNullStayListedButCannotBeOpenedOrCreated() throws {
+    @Test func companionsWithNullAreUnreadableAndCannotBeOpenedOrCreated() throws {
         let workspace = try makeWorkspace()
         defer { try? FileManager.default.removeItem(at: workspace) }
         let existing = workspace.appendingPathComponent("existing.md")
         try Data("a\0b".utf8).write(to: existing)
-        #expect(try LampWorkspaceTextFileStore.snapshots(in: workspace).map(\.contents) == ["a\0b"])
+        var unreadable: [URL] = []
+        #expect(try LampWorkspaceTextFileStore.snapshots(in: workspace, unreadable: { unreadable.append($0) }).isEmpty)
+        #expect(unreadable.count == 1)
         #expect(throws: CocoaError.self) {
             try LampWorkspaceTextFileStore.openableSnapshot(at: existing, in: workspace)
         }

@@ -626,11 +626,14 @@ comparison and the write can be lost.
 
 Swift tests cover ordering, retries and compaction of protected revisions
 for incoming changes, conflict answers and recovered typing. The Mac
-reads all three and files recovered typing on exit. The editor does not
-distinguish downloads from other external changes in history. Revision
+reads all three and records incoming changes without a turn and recovered
+typing on exit. Each editor accepts publications through the generation of
+its locked read. It reserves history before waiting for page text. A
+subscription reserves delivery under the lock and spills excess bodies
+after the outermost document lock is released. Revision
 files travel as workspace members under the existing sync rules.
 Swift tests also exercise declaration evidence, filesystem alias checks,
-page ordering and quit recovery. The editor has no observation cursor yet.
+page ordering and quit recovery. Undo waits for ordered history.
 The model makes no claim about observer positions or actor scheduling.
 
 The model assumes a submission the editor can save and read back. The Mac

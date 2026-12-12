@@ -209,6 +209,17 @@ public struct LampWritingReviewStore: Sendable {
         ))
     }
 
+    /// A case rename can map to two different escaped filenames. Retire
+    /// only the record that was successfully copied. When the two names
+    /// share a file its document has already changed.
+    public func removeIfUnchanged(_ source: LampWritingReview) throws {
+        let url = try url(writingID: source.writingID, document: source.document)
+        try Self.locks.holding(url) {
+            guard try review(writingID: source.writingID, document: source.document) == source else { return }
+            try removeFile(at: url)
+        }
+    }
+
     private func removeFile(at url: URL) throws {
         try Self.locks.holding(url) {
             guard FileManager.default.fileExists(atPath: url.path) else { return }
@@ -635,7 +646,7 @@ public final class LampWritingReviewTexts: @unchecked Sendable {
     public func remember(_ text: String, for place: LampWritingReviewPlace) {
         lock.withLock {
             var held = texts[place, default: []]
-            guard held.last != text else { return }
+            guard held.last?.utf8.elementsEqual(text.utf8) != true else { return }
             held.append(text)
             texts[place] = Array(held.suffix(Self.kept))
         }

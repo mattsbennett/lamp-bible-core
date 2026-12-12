@@ -107,7 +107,8 @@ public enum LampWorkspaceTextFileStore {
 
     public static func snapshots(
         in workspaceURL: URL,
-        excludingFilenames: Set<String> = []
+        excludingFilenames: Set<String> = [],
+        unreadable: (URL) -> Void = { _ in }
     ) throws -> [LampWorkspaceTextFileSnapshot] {
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(
@@ -127,10 +128,12 @@ public enum LampWorkspaceTextFileStore {
             return try LampWritingDocumentStore.locks.holding(url) {
                 // Do not use file attributes cached by the directory walk.
                 let file = workspaceURL.appendingPathComponent(url.lastPathComponent, isDirectory: false)
-                guard try isRegularCompanion(file),
+                guard (try? isRegularCompanion(file)) == true,
                       let data = try? Data(contentsOf: file),
-                      // The editor still treats an omitted companion as removed.
-                      let contents = editorText(data) else { return nil }
+                      let contents = editableText(in: data) else {
+                    unreadable(file)
+                    return nil
+                }
                 return LampWorkspaceTextFileSnapshot(
                     url: file, contents: contents, generation: LampDocumentPublication.generation(at: file)
                 )
@@ -203,7 +206,7 @@ public enum LampWorkspaceTextFileStore {
         return String(validating: bytes, as: UTF8.self)
     }
 
-    static func editableText(in data: Data) -> String? {
+    public static func editableText(in data: Data) -> String? {
         guard let text = editorText(data), !text.utf8.contains(0) else { return nil }
         return text
     }

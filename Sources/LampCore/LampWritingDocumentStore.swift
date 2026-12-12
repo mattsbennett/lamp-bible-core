@@ -519,5 +519,5 @@ public struct LampWritingDocumentStore: Sendable {
         return try present(url, directory: false)
     }
 
-    static let locks = FileLocks { LampDocumentPublication.path($0) }
+    static let locks = LampDocumentPublication.DocumentLocks()
 }
