@@ -216,6 +216,23 @@ values handed to the pass.
    Apple's. A pass removes a source for the manifest itself, so the
    participant loses that requirement; the Mac keeps the controller's
    scheduling, the editor's state and the exporter and importer.
+
+   **Sources-store hardening, a backlog of its own.** W6's third review found
+   behaviour the Mac's code already had, moved unchanged:
+   - Consolidation renames a shared object over a standalone source without
+     rechecking the source it hashed, so a concurrent outside edit is lost.
+   - Attachment reuses an object by data alone, so a file with a different
+     resource fork gets the first one's fork.
+   - Off Apple, consolidation can drop extended attributes it can't know
+     (0159); on Apple it can drop a differing quarantine mark.
+   - Consolidating a source with a pending offload request withdraws the
+     request, and a failed automatic offload forgets one.
+   - The duplicate search considers hidden files, and one unreadable
+     candidate stops an unrelated attachment.
+   - Live context files are hashed through a mapping, which a truncation can
+     turn into a crash.
+   - An offload batch ignores cancellation.
+   - A server file that's missing is charged to the read budget.
 7. The exporter and importer, the gather's workspace half, and what a pass
    wrote (`WorkspaceDocumentsTakenIn`); the participant goes.
 
