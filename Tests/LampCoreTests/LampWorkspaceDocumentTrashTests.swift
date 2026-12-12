@@ -90,14 +90,15 @@ struct LampWorkspaceDocumentTrashTests {
         #expect(FileManager.default.fileExists(atPath: elsewhere.path))
     }
 
-    @Test func trashAcceptsTheListedTextWithNullButUndoStillRequiresExactBytes() async throws {
+    @Test func trashAcceptsKnownTextWithNullButUndoStillRequiresExactBytes() async throws {
         let root = try workspace()
         defer { try? FileManager.default.removeItem(at: root) }
         let file = root.appendingPathComponent("notes.md")
         let text = "a\0b"
         try Data(("\u{FEFF}" + text).utf8).write(to: file)
-        let listed = try #require(try LampWorkspaceTextFileStore.snapshots(in: root).first)
-        #expect(listed.contents == text)
+        var unreadable: [URL] = []
+        #expect(try LampWorkspaceTextFileStore.snapshots(in: root, unreadable: { unreadable.append($0) }).isEmpty)
+        #expect(unreadable == [file])
         let trasher = Trasher()
         await #expect(throws: LampWorkspaceTextFileStore.TrashRefusal.fileChanged("notes.md")) {
             try await LampWorkspaceTextFileStore.moveToTrash(
@@ -106,7 +107,7 @@ struct LampWorkspaceDocumentTrashTests {
         }
         #expect(trasher.trashed.isEmpty)
         try await LampWorkspaceTextFileStore.moveToTrash(
-            file, in: root, expecting: listed.contents, trash: { try trasher.trash($0) }
+            file, in: root, expecting: text, trash: { try trasher.trash($0) }
         )
         #expect(trasher.trashed == [file])
     }

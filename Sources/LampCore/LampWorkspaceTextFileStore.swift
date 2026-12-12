@@ -355,6 +355,7 @@ public enum LampWorkspaceTextFileStore {
     /// document's history on. If the file holds anything else by now, or no
     /// longer reads as text, it is left where it is (`TrashRefusal`), for the
     /// caller to look again.
+    @discardableResult
     @LampWritingWorkspaceFiles
     public static func moveToTrash(
         _ fileURL: URL,
@@ -368,7 +369,7 @@ public enum LampWorkspaceTextFileStore {
             try FileManager.default.removeItem(at: url)
             #endif
         }
-    ) throws {
+    ) throws -> LampDocumentPublication {
         try LampWritingDocumentStore.locks.holding(fileURL) {
             let name = fileURL.lastPathComponent
             let workspace = workspaceURL.standardizedFileURL.resolvingSymlinksInPath()
@@ -395,7 +396,7 @@ public enum LampWorkspaceTextFileStore {
             if let expectedBytes, data != expectedBytes { throw TrashRefusal.fileChanged(name) }
             let before = LampDocumentPublication.Observation(at: fileURL, data: data)
             try trash(fileURL)
-            LampDocumentPublication.record(at: fileURL, from: before, to: nil, source: .trash)
+            return LampDocumentPublication.record(at: fileURL, from: before, to: nil, source: .trash)
         }
     }
 

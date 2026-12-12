@@ -226,6 +226,44 @@ struct LampSyncLibraryPassInstallChecksTests {
         _ = try await client.pass()
     }
 
+    @Test func aCopiedReviewDoesNotReturnUnderItsOldSpelling() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let root = client.library.rootURL
+        let store = LampWritingReviewStore(rootURL: root)
+        let old = "ébauche.md", new = "Ébauche.md"
+        let oldPath = try LampSyncFolderLayout.writingReviewPath(writingID: "w", document: old)
+        let review = LampWritingReview(writingID: "w", document: old)
+        try store.save(review)
+        let participant = RecordingParticipant(documentsRoot: client.root.appendingPathComponent("Documents"))
+        let path = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: old)
+        let file = client.root.appendingPathComponent(old)
+        try Data("A".utf8).write(to: file)
+        participant.candidates = [.init(path: path, kind: .writingDocument, url: file)]
+        _ = try await client.pass(participant: participant)
+        try #require(client.store.body(at: oldPath) != nil)
+        try #require(client.store.body(at: path) != nil)
+        var moved = review
+        moved.document = new
+        try store.save(moved)
+        let changed = review.markingAssistantChange(from: "A", to: "B")
+        try store.save(changed)
+        try store.removeIfUnchanged(review)
+        #expect(LampSyncRemovedModules.load(fromLibraryAt: root).removedAt[oldPath] == nil)
+        #expect(try store.review(writingID: "w", document: old) == changed)
+        try store.save(review)
+        try store.removeIfUnchanged(review)
+        #expect(LampSyncRemovedModules.load(fromLibraryAt: root).removedAt[oldPath] != nil)
+        participant.candidates = [.init(
+            path: try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: new),
+            kind: .writingDocument, url: file
+        )]
+        _ = try await client.pass(participant: participant)
+        #expect(client.lastOutcome?.tombstoned.contains(oldPath) == true)
+        #expect(try store.snapshot(writingID: "w", document: old).modified == nil)
+        #expect(try store.snapshot(writingID: "w", document: new).modified != nil)
+    }
+
     /// A client with no workspaces keeps a document's review record though
     /// the document's deletion is queued here: whether the record goes is
     /// weighed against the document, which this client does not sync.

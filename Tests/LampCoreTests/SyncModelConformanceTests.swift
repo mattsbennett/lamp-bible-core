@@ -1370,6 +1370,7 @@ struct SyncModelConformanceTests {
                 document: document,
                 documentWritten: time(f[5]),
                 asked: time(f[6]),
+                renamed: f[7] == "true",
                 now: 500
             )
             let name: String
@@ -1378,7 +1379,7 @@ struct SyncModelConformanceTests {
             case .cancelled: name = "cancelled"
             case .none: name = "none"
             }
-            return name == f[7]
+            return name == f[8]
         }
     }
 

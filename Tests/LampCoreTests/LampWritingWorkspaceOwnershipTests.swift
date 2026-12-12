@@ -127,6 +127,7 @@ struct LampWritingWorkspaceOwnershipTests {
                 "normalizedMarkdownFilename": "normalizes a filename and opens nothing",
                 "snapshots": "lists and reads documents, writing nothing",
                 "relativePath": "resolves where a file sits in the workspace, writing nothing",
+                "editableText": "decodes supplied bytes without opening or writing a file",
                 "observeOpened": "reads an opened route and its generation under the document lock",
                 "openableSnapshot": "reads one text file, writing nothing",
                 "createMarkdownDocument": "ensures the directory exists and creates one document without overwriting a file",

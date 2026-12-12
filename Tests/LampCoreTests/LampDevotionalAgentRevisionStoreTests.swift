@@ -58,6 +58,42 @@ struct LampDevotionalAgentRevisionStoreTests {
         #expect(texts.known(for: place).count == 2)
     }
 
+    @Test func emptyCompanionChangesSurviveCompaction() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let turn = UUID()
+        for _ in 0..<3 {
+            try LampDevotionalAgentRevisionStore.record(
+                kind: .agentEdit, turnID: turn, documentPath: "empty.md",
+                before: "", after: "", observedCompanion: true, in: root
+            )
+        }
+        try LampDevotionalAgentRevisionStore.compact(in: root)
+        #expect(try LampDevotionalAgentRevisionStore.stateBefore(turn: turn, in: root)["empty.md"] == "")
+        let records = try LampDevotionalAgentRevisionStore.revisions(in: root, documentPath: "empty.md")
+        #expect(records.count == 3)
+        let merged = LampDevotionalAgentRevision(
+            kind: .agentEdit, documentPath: "empty.md", beforeMarkdown: "", afterMarkdown: "",
+            replacedRevisionIDs: records.map(\.id), turnID: turn
+        )
+        #expect(!merged.isNoOp)
+    }
+
+    @Test(arguments: [false, true])
+    func overlappingCompanionObservationsKeepOnlyTheTaggedChange(_ taggedFirst: Bool) throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let turn = UUID()
+        for tagged in [taggedFirst, !taggedFirst] {
+            try LampDevotionalAgentRevisionStore.record(
+                kind: .agentEdit, turnID: tagged ? turn : nil, documentPath: "outline.md",
+                before: "A", after: "B", observedCompanion: true, in: root
+            )
+        }
+        let records = try LampDevotionalAgentRevisionStore.revisions(in: root, documentPath: "outline.md")
+        #expect(records.map(\.turnID) == [turn])
+    }
+
     @Test func identicalLatestRevisionIsDeduplicated() throws {
         let workspace = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
