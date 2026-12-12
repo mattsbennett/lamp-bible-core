@@ -234,6 +234,22 @@ values handed to the pass.
    itself, and calls core's exporter and importer. The phone, which
    implements `LampSyncPassLibrary`, never used it.
 
+   **Workspace import hardening, with the sources store's backlog.** W7's
+   review found behaviour the Mac's code already had, moved unchanged:
+   - Preparing a workspace on its first sync writes an empty skill
+     selection, which then outranks the incoming one.
+   - A custom skill or selection edited during a pass can be overwritten by
+     its download, since the gather hashed a snapshot.
+   - An incoming selection is written before it is validated, so a bad one
+     blocks later imports.
+   - A catalog-only import doesn't refresh enabled workspaces.
+   - An unknown deck ID is installed at the incoming filename, even over a
+     different deck.
+   - The skill importer uses the standard defaults, not the pass's.
+   - Off Apple, a decomposed document name is published in NFC and then
+     missed at intake and removal.
+   - The documents-only work poll still enumerates context files.
+
 **The review (core and the Mac).** One core engine with an adapter in each
 app's `WritingReviewSession.swift`, extracted from the Mac's. Item 7 puts it
 in core and the Mac adopts it; the phone adopting it, and sharing the work
