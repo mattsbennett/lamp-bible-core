@@ -335,7 +335,7 @@ final class FileLocks: @unchecked Sendable {
     @TaskLocal static var onContention: (@Sendable (URL) -> Void)?
 
     func holding<T>(_ url: URL, _ body: () throws -> T) rethrows -> T {
-        let key = url.standardizedFileURL.path.precomposedStringWithCanonicalMapping.lowercased()
+        let key = LampCommentaryMediaPlacement.volumeKey(url.standardizedFileURL.path)
         lock.lock()
         let fileLock = locks[key] ?? NSRecursiveLock()
         locks[key] = fileLock

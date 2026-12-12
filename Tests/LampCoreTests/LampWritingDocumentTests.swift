@@ -174,12 +174,21 @@ struct LampWritingDocumentStoreTests {
         try checkSaveDuringIntake(topLevelRestore: true)
     }
 
-    private func checkSaveDuringIntake(topLevelRestore: Bool) throws {
+    @Test func aLongSSpellingContendsWithIntakeOfStudy() throws {
+        try checkSaveDuringIntake(topLevelRestore: false, name: "study.md", openedAs: "\u{17F}tudy.md")
+    }
+
+    private func checkSaveDuringIntake(
+        topLevelRestore: Bool, name: String = "outline.md", openedAs: String? = nil
+    ) throws {
         let store = try temporaryStore()
         defer { try? FileManager.default.removeItem(at: store.rootURL) }
         let folder = store.folderURL(writingID: "w")
-        let file = folder.appendingPathComponent("outline.md")
-        try store.write(Data("local".utf8), writingID: "w", name: "outline.md", replacing: nil)
+        let path = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: name)
+        let file = folder.appendingPathComponent(openedAs ?? name)
+        try store.write(Data("local".utf8), writingID: "w", name: name, replacing: nil)
+        // The lock folds on every volume, even where the two files are distinct.
+        let sameFile = FileManager.default.fileExists(atPath: file.path)
         let attempted = DispatchSemaphore(value: 0)
         let contended = Mutex(false)
         let result = Mutex<LampWorkspaceTextFileStore.SaveResult?>(nil)
@@ -222,8 +231,8 @@ struct LampWritingDocumentStoreTests {
         if topLevelRestore {
             #expect(try Data(contentsOf: file) == Data("editor".utf8))
         } else {
-            #expect(result.withLock { $0 } == .changed("remote"))
-            #expect(try Data(contentsOf: file) == Data("remote".utf8))
+            #expect(result.withLock { $0 } == (sameFile ? .changed("remote") : .removed))
+            #expect(try Data(contentsOf: folder.appendingPathComponent(name)) == Data("remote".utf8))
         }
     }
 

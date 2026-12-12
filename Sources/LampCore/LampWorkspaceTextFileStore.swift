@@ -70,6 +70,7 @@ public enum LampWorkspaceTextFileStore {
             ])
         }
 
+        let data = try editableData(initialContents)
         var isDirectory: ObjCBool = false
         if fileManager.fileExists(atPath: workspaceURL.path, isDirectory: &isDirectory) {
             let values = try workspaceURL.resourceValues(forKeys: [.isSymbolicLinkKey])
@@ -82,16 +83,21 @@ public enum LampWorkspaceTextFileStore {
             try fileManager.createDirectory(at: workspaceURL, withIntermediateDirectories: true)
         }
 
+        try requireAvailableName(filename, in: workspaceURL, fileManager: fileManager)
+        let destination = workspaceURL.appendingPathComponent(filename)
+        try data.write(to: destination, options: .withoutOverwriting)
+        return LampWorkspaceTextFileSnapshot(url: destination, contents: initialContents)
+    }
+
+    static func requireAvailableName(
+        _ filename: String, in workspaceURL: URL, fileManager: FileManager = .default
+    ) throws {
         let existingNames = try fileManager.contentsOfDirectory(atPath: workspaceURL.path)
         guard !existingNames.contains(where: { $0.caseInsensitiveCompare(filename) == .orderedSame }) else {
             throw CocoaError(.fileWriteFileExists, userInfo: [
                 NSLocalizedDescriptionKey: "A workspace file named \(filename) already exists.",
             ])
         }
-
-        let destination = workspaceURL.appendingPathComponent(filename)
-        try Data(initialContents.utf8).write(to: destination, options: .withoutOverwriting)
-        return LampWorkspaceTextFileSnapshot(url: destination, contents: initialContents)
     }
 
     public static func snapshots(
@@ -116,7 +122,8 @@ public enum LampWorkspaceTextFileStore {
                   values.isSymbolicLink != true,
                   supportedExtensions.contains(url.pathExtension.lowercased()),
                   !excluded.contains(url.lastPathComponent.lowercased()),
-                  let contents = try? String(contentsOf: url, encoding: .utf8) else {
+                  let contents = try? String(contentsOf: url, encoding: .utf8),
+                  isEditableText(contents) else {
                 return nil
             }
             return LampWorkspaceTextFileSnapshot(url: url, contents: contents)
@@ -161,6 +168,17 @@ public enum LampWorkspaceTextFileStore {
 
     static func isEditableText(_ text: String) -> Bool {
         !text.utf8.contains(0)
+    }
+
+    static func editableData(_ text: String) throws -> Data {
+        guard isEditableText(text) else { throw CocoaError(.fileWriteInapplicableStringEncoding) }
+        #if canImport(Darwin)
+        // String(contentsOf:encoding:) consumes the first mark as a UTF-8 signature.
+        if text.unicodeScalars.first == "\u{FEFF}" {
+            return Data("\u{FEFF}".utf8) + Data(text.utf8)
+        }
+        #endif
+        return Data(text.utf8)
     }
 
     /// Opens any readable text file inside the workspace, at any depth,

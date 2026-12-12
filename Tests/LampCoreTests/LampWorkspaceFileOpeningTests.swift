@@ -135,6 +135,19 @@ struct LampWorkspaceFileOpeningTests {
         #expect(try Data(contentsOf: file) == Data("original".utf8))
     }
 
+    @Test func companionsWithNullAreNeitherListedNorCreated() throws {
+        let workspace = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        try Data("a\0b".utf8).write(to: workspace.appendingPathComponent("existing.md"))
+        #expect(try LampWorkspaceTextFileStore.snapshots(in: workspace).isEmpty)
+        #expect(throws: CocoaError.self) {
+            try LampWorkspaceTextFileStore.createMarkdownDocument(
+                named: "new.md", in: workspace, initialContents: "a\0b"
+            )
+        }
+        #expect(!FileManager.default.fileExists(atPath: workspace.appendingPathComponent("new.md").path))
+    }
+
     @Test func submittedNullCannotReplaceOrRecreateText() throws {
         let workspace = try makeWorkspace()
         defer { try? FileManager.default.removeItem(at: workspace) }
@@ -157,7 +170,9 @@ struct LampWorkspaceFileOpeningTests {
     @Test func recreationPublishesTheCompleteStagedFileExclusively() throws {
         let workspace = try makeWorkspace()
         defer { try? FileManager.default.removeItem(at: workspace) }
-        let file = workspace.appendingPathComponent("notes.md")
+        // A hand-opened file bypasses the companion name check, so only
+        // exclusive placement can protect the intervening creation below.
+        let file = workspace.appendingPathComponent("notes")
         let text = "first line\nlast line"
         var staged: LampExclusivePlacement.FileIdentity?
         let result = try LampWritingDocumentStore.writeOpened(text, to: file, in: workspace, expecting: .force) { url in
@@ -178,7 +193,41 @@ struct LampWorkspaceFileOpeningTests {
             }
         }
         #expect(try Data(contentsOf: file) == Data("other".utf8))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: workspace.path).sorted() == ["deck", "notes"])
+    }
+
+    @Test func recreationRefusesACaseVariantBeforeExclusivePlacement() throws {
+        let workspace = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let file = workspace.appendingPathComponent("Notes.md")
+        let renamed = workspace.appendingPathComponent("notes.md")
+        // Introduce the other spelling after the absence check even on
+        // volumes where it would otherwise be read as the original.
+        #expect {
+            try LampWritingDocumentStore.writeOpened("edit", to: file, in: workspace, expecting: .absent) { _ in
+                try Data("other".utf8).write(to: renamed, options: .withoutOverwriting)
+            }
+        } throws: { error in
+            (error as? CocoaError)?.code == .fileWriteFileExists
+        }
+        #expect(try Data(contentsOf: renamed) == Data("other".utf8))
         #expect(try FileManager.default.contentsOfDirectory(atPath: workspace.path).sorted() == ["deck", "notes.md"])
+    }
+
+    @Test func aSubmittedLeadingMarkSurvivesTheNextConditionalSave() throws {
+        let workspace = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let initial = "\u{FEFF}initial"
+        let file = try LampWorkspaceTextFileStore.createMarkdownDocument(
+            named: "marked.md", in: workspace, initialContents: initial
+        ).url
+        #expect(try LampWorkspaceTextFileStore.snapshots(in: workspace).first?.contents == initial)
+        let submitted = "\u{FEFF}edit"
+        #expect(try LampWorkspaceTextFileStore.writeOpened(submitted, to: file, in: workspace, expecting: .force)
+            == .saved(previous: initial))
+        #expect(try LampWorkspaceTextFileStore.openableSnapshot(at: file, in: workspace).contents == submitted)
+        #expect(try LampWorkspaceTextFileStore.writeOpened("next", to: file, in: workspace, expecting: .text(submitted))
+            == .saved(previous: submitted))
     }
 
     @Test func identicalTextPreservesBytesAndDateAndForceReturnsTheDisplacedText() throws {

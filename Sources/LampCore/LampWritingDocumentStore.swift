@@ -296,13 +296,10 @@ public struct LampWritingDocumentStore: Sendable {
         beforePublishing: ((URL) throws -> Void)? = nil
     ) throws -> LampWorkspaceTextFileStore.SaveResult {
         try locks.holding(url) {
-            guard LampWorkspaceTextFileStore.isEditableText(contents) else {
-                throw CocoaError(.fileWriteInapplicableStringEncoding)
-            }
+            let data = try LampWorkspaceTextFileStore.editableData(contents)
             let current = try openedText(at: url, in: workspace)
             let result = openedDocumentSave(contents, current: current, expecting: expectation)
             if case .saved = result {
-                let data = Data(contents.utf8)
                 if current == nil {
                     // Readers outside the lock must see the whole file on first sight.
                     // Another process may claim the name while we stage it.
@@ -310,6 +307,10 @@ public struct LampWritingDocumentStore: Sendable {
                     try data.write(to: staged, options: .withoutOverwriting)
                     defer { try? FileManager.default.removeItem(at: staged) }
                     try beforePublishing?(staged)
+                    if let name = LampPath.relativePath(of: url, under: workspace),
+                       LampWritingWorkspaceLayout.isDocumentName(name) {
+                        try LampWorkspaceTextFileStore.requireAvailableName(name, in: workspace)
+                    }
                     let failure = LampExclusivePlacement.Moves.system.moveExclusively(staged, to: url)
                     guard failure == 0 else { throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO) }
                 } else {
