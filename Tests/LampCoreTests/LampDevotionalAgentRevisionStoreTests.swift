@@ -58,6 +58,37 @@ struct LampDevotionalAgentRevisionStoreTests {
         #expect(texts.known(for: place).count == 2)
     }
 
+    @Test func normalizationOnlyDraftEditDoesNotSplitANetZeroTurn() throws {
+        typealias Store = LampDevotionalAgentRevisionStore
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let turn = UUID()
+        let words = ["A", "é", "e\u{301}", "A"]
+        for index in 1..<words.count {
+            try Store.record(
+                kind: .agentEdit, turnID: turn, before: words[index - 1], after: words[index],
+                in: root, createdAt: Date(timeIntervalSince1970: Double(index))
+            )
+        }
+        try Store.compact(in: root)
+        #expect(try Store.stateBefore(turn: turn, in: root).isEmpty)
+
+        // A companion with an unobserved spelling change has a real gap.
+        // Compaction must preserve both sides of that gap for review.
+        for index in [1, 3] {
+            try Store.record(
+                kind: .agentEdit, turnID: turn, documentPath: "outline.md",
+                before: words[index - 1], after: words[index], observedCompanion: true,
+                in: root, createdAt: Date(timeIntervalSince1970: Double(index))
+            )
+        }
+        try Store.compact(in: root)
+        let records = try Store.revisions(in: root, documentPath: "outline.md")
+        #expect(records.count == 2)
+        #expect(records.first?.beforeMarkdown.utf8.elementsEqual("e\u{301}".utf8) == true)
+        #expect(records.last?.afterMarkdown.utf8.elementsEqual("é".utf8) == true)
+    }
+
     @Test func emptyCompanionChangesSurviveCompaction() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

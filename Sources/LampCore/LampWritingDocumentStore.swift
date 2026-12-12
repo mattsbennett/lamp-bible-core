@@ -418,16 +418,14 @@ public struct LampWritingDocumentStore: Sendable {
         (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
     }
 
-    /// The Mac editor still writes its exact submission, serialized with intake.
-    @discardableResult
-    static func writeOpened(_ contents: String, to url: URL) throws -> LampWorkspaceTextFileStore.Write {
+    /// Main Prose has its own reconciliation and stores its exact submission.
+    static func writeOpened(_ contents: String, to url: URL) throws {
         try locks.holding(url) {
             let before = try LampDocumentPublication.Observation(at: url, data: Self.contents(of: url))
             let data = Data(contents.utf8)
-            guard before.data != data else { return .init(observed: before, publication: nil) }
+            guard before.data != data else { return }
             try data.write(to: url, options: .atomic)
-            let change = LampDocumentPublication.record(at: url, from: before, to: data, source: .localSave)
-            return .init(observed: before, publication: change)
+            LampDocumentPublication.record(at: url, from: before, to: data, source: .localSave)
         }
     }
 

@@ -620,18 +620,23 @@ A poll snapshot, strict opened-file observation or conditional save pairs
 the observed body or confirmed absence with its generation. Failed reads
 supply no authoritative body. A save reports its own publication separately.
 The workspace owner precedes the lock for conditional saves, including
-nested context files. The Mac editor still compares separately. Its three-argument writer saves the submitted
-UTF-8 under the lock, even for equivalent spellings. A download between the
-comparison and the write can be lost.
+nested context files. The Mac editor supplies the persisted text for edits
+and the version shown for revision restores. Keep Mine expects the version
+the writer answered. Keep It expects absence and recreates exclusively.
+The store and poll use Swift equality for conflict decisions. History and
+review retain exact decoded UTF-8 spelling. A refusal still accounts for
+the observation. An unchanged save settles with the observed spelling and
+adds no writer revision. Main Prose retains its separate reconciliation.
 
 Swift tests cover ordering, retries and compaction of protected revisions
 for incoming changes, conflict answers and recovered typing. The Mac
-reads all three and records incoming changes without a turn and recovered
-typing on exit. Each editor accepts publications through the generation of
-its locked read. It reserves history before waiting for page text. A
-subscription reserves delivery under the lock and spills excess bodies
-after the outermost document lock is released. Revision
-files travel as workspace members under the existing sync rules.
+records incoming changes and conflict answers separately without an
+assistant turn, and protects unsaved typing on exit. Each editor accepts
+publications through the generation of its locked read. It reserves
+history before waiting for page text. A subscription reserves delivery
+under the lock and spills excess bodies after the outermost document lock
+is released. Revision files travel as workspace members under the existing
+sync rules.
 Swift tests also exercise declaration evidence, filesystem alias checks,
 page ordering and quit recovery. Undo waits for ordered history.
 The model makes no claim about observer positions or actor scheduling.
@@ -698,7 +703,7 @@ digests can differ between devices.
 | Personal deletions (notes, writing, highlights, themes, sets) | `LampPersonalDeletionLedger`, `LampLibrary` ledger merge and apply, `LampSyncBundleLedgers` | `tombstoneDeletes` and `mergeTombstone` (conformance: `tombstone`, `tombstoneMerge`), `mergeTombstone_comm`, `mergeTombstone_assoc`, `mergeTombstone_idem`, `exchangedLedgersAgree`, `editAfterDeletionSurvives`, `equalTimeFavoursDeletion` | Device clocks are assumed comparable; the SQL upsert is the Swift `merged(with:)` rule |
 | Slide decks | `LampPresentationDeckDeletionLedger`, `LampPresentationDeckPortablePull`, macOS `LampPresentationDeckSync` | `tombstoneDeletes` (conformance: `tombstone`), `deckPull`, `deckPullNeverKeepsADeletedDeck`, `deckPullIgnoresArrivalOrder` | Assets have no ledger and are kept while any deck names them |
 | Workspace files | Core’s `LampWorkspaceFileLedger` and `LampWorkspaceSources`, the Mac’s `LampWorkspaceSync` | `tombstoneDeletes`, `workspaceDeletionTime`, `documentDeletionSparesALaterEdit`, `mergeFile` | Swift tests check that the inventory confirms a supported document’s absence before inferring deletion. Sources require explicit removal. |
-| Opened documents | `LampWorkspaceTextFileStore` and `LampWritingDocumentStore` | `openedDocumentSave` (conformance), `onlyForceBypassesExpectation`, `identicalTextNeverRewrites`, `unreadableNeverSaves` | Bodies represent decoded editor text. Swift tests check path safety, exact no-op spelling, exclusive recreation, locked publication generations, review preimages and ledger dates. The Mac's three-argument writer does not use this decision. |
+| Opened documents | `LampWorkspaceTextFileStore` and `LampWritingDocumentStore` | `openedDocumentSave` (conformance), `onlyForceBypassesExpectation`, `identicalTextNeverRewrites`, `unreadableNeverSaves` | Bodies represent decoded editor text. Swift tests check path safety, exact no-op spelling, exclusive recreation, locked publication generations, review preimages and ledger dates. Mac companion saves supply text or absence expectations. Swift tests cover refusal, conflict answers and review carry. |
 | Conflicts set aside and resolved | `LampSyncMerge.importOutcome`, `LampSyncConflict`, `LampLibrary.resolveSyncConflict` | `portableImportOutcome` (conformance: `importOutcome`), `syncImportNeverStops`, `resolvedChoiceWinsWhereItWasMade`, `resolvedChoiceWinsOnTheOtherDevice`, `sameColumn` | Choosing in the UI and the stored payload are Swift; JSON classification is JSONSerialization's |
 | Two devices exchanging whole content (system model) | the per-item orders of `LampSyncMerge` and the deletion ledgers, over `LampSyncConditionalWrite` | `serverNeverLosesAlongRun`, `agreesAlongRun`, `publishedContentIsNeverLost`, `refusedPublishChangesNothing`, `pullThenPublishIsAccepted`, `aQuietRoundConverges`, `conditionalPublishKeepsTheOtherEdit`, `unconditionalPublishLosesTheOtherEdit` | The server honours conditions and issues new revisions; steps are atomic; storage is durable; equal-time record disagreements and baseless settings merges are not joins |
 | Two devices running the per-file pass (system model, checked to a bound) | `filePlanAction`, `recordWrite`, `adoptFile` and `removeFile` as `LampSyncFilePlan`, `LampSyncLibraryManifest` and `LampSyncBundlePass` run them | `converges`, `quiet`, `noLostEdit`, `deletionSticks`, `neverDeleted` (system checks), `anEditDuringAPassSurvives`, `aCopyMadeDuringAPassCanBeOverwritten`, `recordingTheDownloadedBytesNeverSettles`, `anUnreportedSaveLosesAnEditMadeAfterTheDeletion` | One path; up to five steps from three starts; a copy made during a pass at a path it planned to take while holding none is installed over |

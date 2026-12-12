@@ -146,6 +146,29 @@ struct LampWritingDocumentStoreTests {
         #expect(try store.documents(writingID: "w").map(\.text) == ["a"])
     }
 
+    @Test func subscribingAfterSeeingARemovalOnlyDeliversLaterChanges() throws {
+        let store = try temporaryStore()
+        defer { try? FileManager.default.removeItem(at: store.rootURL) }
+        let url = try store.url(writingID: "w", name: "outline.md")
+        let watch = LampDocumentPublication.watch(url)
+        let events = LockedValue<[UInt64]>([])
+        var listener: LampDocumentPublication.Subscription?
+        LampWritingDocumentStore.locks.holding(url) {
+            let before = LampDocumentPublication.Observation(at: url, data: Data("old".utf8))
+            LampDocumentPublication.record(at: url, from: before, to: nil, source: .remoteRemoval, beforeDelivery: {
+                #expect(watch.latest?.generation == before.generation + 1)
+                listener = LampDocumentPublication.Subscription { change in
+                    if change.url == url { events.withLock { $0.append(change.generation) } }
+                    return nil
+                }
+            })
+            let next = LampDocumentPublication.record(
+                at: url, from: .init(at: url, data: nil), to: Data("new".utf8), source: .download
+            )
+            withExtendedLifetime(listener) { #expect(events.withLock { $0 } == [next.generation]) }
+        }
+    }
+
     @Test func deliveryReservesUnderLockAndDrainsOutsideTheOutermostLock() throws {
         let store = try temporaryStore()
         defer { try? FileManager.default.removeItem(at: store.rootURL) }
@@ -231,10 +254,10 @@ struct LampWritingDocumentStoreTests {
         let current = try LampWorkspaceTextFileStore.writeOpened("A", to: file, in: folder, expecting: .force)
         #expect(current.result == .alreadyCurrent(observed: "A") && current.publication == nil)
         #expect(current.observed == kept.observed)
-        let unchanged = try LampWorkspaceTextFileStore.writeOpened("A", to: file, in: folder)
+        let unchanged = try LampWorkspaceTextFileStore.writeOpened("A", to: file, in: folder, expecting: .text("A"))
         #expect(unchanged.observed == kept.observed && unchanged.publication == nil)
         #expect(try LampWorkspaceTextFileStore.snapshots(in: folder).first?.generation == 3)
-        let saved = try LampWorkspaceTextFileStore.writeOpened("C", to: file, in: folder)
+        let saved = try LampWorkspaceTextFileStore.writeOpened("C", to: file, in: folder, expecting: .text("A"))
         #expect(saved.observed == kept.observed && saved.publication?.generation == 4)
         #expect(watch.latest?.source == .localSave && watch.latest?.installed == Data("C".utf8))
     }
@@ -324,6 +347,7 @@ struct LampWritingDocumentStoreTests {
         #expect(locks.count == 0)
     }
 
+    @LampWritingWorkspaceFiles
     @Test func anUnsafePreimageCannotPublishAnEditOrRemoval() throws {
         let store = try temporaryStore()
         defer { try? FileManager.default.removeItem(at: store.rootURL) }
@@ -334,7 +358,7 @@ struct LampWritingDocumentStoreTests {
         try Data("other".utf8).write(to: target)
         try FileManager.default.createSymbolicLink(at: file, withDestinationURL: target)
         let watch = LampDocumentPublication.watch(file)
-        #expect(throws: CocoaError.self) { try LampWorkspaceTextFileStore.writeOpened("other", to: file, in: folder) }
+        #expect(throws: CocoaError.self) { try LampWorkspaceTextFileStore.writeOpened("other", to: file, in: folder, expecting: .text("other")) }
         #expect(throws: CocoaError.self) { try store.remove(writingID: "w", name: "outline.md") }
         #expect(watch.latest == nil)
         #expect(try FileManager.default.destinationOfSymbolicLink(atPath: file.path) == target.path)

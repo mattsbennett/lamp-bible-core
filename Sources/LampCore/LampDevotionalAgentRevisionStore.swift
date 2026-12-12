@@ -338,7 +338,9 @@ public enum LampDevotionalAgentRevisionCompactor {
               earlier.turnID == later.turnID,
               // Runs sorted by their last event can still overlap after sync.
               earlier.end < later.start,
-              later.beforeMarkdown.utf8.elementsEqual(earlier.afterMarkdown.utf8)
+              earlier.resolvedDocumentPath == LampDevotionalAgentRevisionStore.primaryDocumentPath
+                ? later.beforeMarkdown == earlier.afterMarkdown
+                : later.beforeMarkdown.utf8.elementsEqual(earlier.afterMarkdown.utf8)
         else { return false }
         // An empty endpoint can mean either absence or an empty file.
         // Without proof of presence, joining the pair could hide a creation.

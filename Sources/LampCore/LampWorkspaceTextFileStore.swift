@@ -287,11 +287,6 @@ public enum LampWorkspaceTextFileStore {
         case removed
     }
 
-    public struct Write: Sendable {
-        public let observed: LampDocumentPublication.Observation
-        public let publication: LampDocumentPublication?
-    }
-
     public struct Save: Sendable {
         public let result: SaveResult
         public let observed: LampDocumentPublication.Observation
@@ -309,22 +304,6 @@ public enum LampWorkspaceTextFileStore {
         expecting expectation: Expectation
     ) throws -> Save {
         try LampWritingDocumentStore.writeOpened(contents, to: fileURL, in: workspaceURL, expecting: expectation)
-    }
-
-    /// The Mac compares separately and records the submitted spelling as saved.
-    /// It cannot yet recover edits rejected by the conditional writer.
-    @discardableResult
-    public static func writeOpened(
-        _ contents: String,
-        to fileURL: URL,
-        in workspaceURL: URL
-    ) throws -> Write {
-        guard relativePath(of: fileURL, in: workspaceURL) != nil else {
-            throw CocoaError(.fileWriteNoPermission, userInfo: [
-                NSLocalizedDescriptionKey: "Only files inside this writing's workspace can be saved here.",
-            ])
-        }
-        return try LampWritingDocumentStore.writeOpened(contents, to: fileURL)
     }
 
     // MARK: - Deleting a document

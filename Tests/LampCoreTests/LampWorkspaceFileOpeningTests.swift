@@ -165,37 +165,11 @@ struct LampWorkspaceFileOpeningTests {
             == .saved(previous: "before"))
         #expect(try String(contentsOf: file, encoding: .utf8) == "after")
 
-        // The pushed editor can still replace an existing file or keep a removed one.
-        try LampWorkspaceTextFileStore.writeOpened("replace", to: file, in: workspace)
+        try LampWorkspaceTextFileStore.writeOpened("replace", to: file, in: workspace, expecting: .text("after"))
         #expect(try Data(contentsOf: file) == Data("replace".utf8))
         try FileManager.default.removeItem(at: file)
-        try LampWorkspaceTextFileStore.writeOpened("keep", to: file, in: workspace)
+        try LampWorkspaceTextFileStore.writeOpened("keep", to: file, in: workspace, expecting: .absent)
         #expect(try Data(contentsOf: file) == Data("keep".utf8))
-    }
-
-    @Test(arguments: [
-        ("a\0b", "ab"),
-        ("before", "a\0b"),
-        ("\u{FEFF}before", "after"),
-        ("before", "\u{FEFF}after"),
-    ])
-    func theMacWriterSavesTheSubmittedUTF8(original: String, edit: String) throws {
-        let workspace = try makeWorkspace()
-        defer { try? FileManager.default.removeItem(at: workspace) }
-        let file = workspace.appendingPathComponent("notes.md")
-        try Data(original.utf8).write(to: file)
-        try LampWorkspaceTextFileStore.writeOpened(edit, to: file, in: workspace)
-        #expect(try Data(contentsOf: file) == Data(edit.utf8))
-    }
-
-    @Test func theMacWriterReplacesAnEquivalentSpelling() throws {
-        let workspace = try makeWorkspace()
-        defer { try? FileManager.default.removeItem(at: workspace) }
-        let file = workspace.appendingPathComponent("notes.md")
-        try Data("Cafe\u{301}".utf8).write(to: file)
-        let submitted = "Caf\u{e9}"
-        try LampWorkspaceTextFileStore.writeOpened(submitted, to: file, in: workspace)
-        #expect(try Data(contentsOf: file) == Data(submitted.utf8))
     }
 
     @Test func aDirectoryLinkWithinTheWorkspaceCannotOpenAnEditableTab() throws {
@@ -441,11 +415,8 @@ struct LampWorkspaceFileOpeningTests {
         let outside = workspace.deletingLastPathComponent()
             .appendingPathComponent("escape-\(UUID().uuidString).md")
         #expect {
-            try LampWorkspaceTextFileStore.writeOpened("x", to: outside, in: workspace)
-        } throws: { ($0 as? CocoaError)?.code == .fileWriteNoPermission }
-        #expect(throws: (any Error).self) {
             try LampWorkspaceTextFileStore.writeOpened("x", to: outside, in: workspace, expecting: .absent)
-        }
+        } throws: { ($0 as? CocoaError)?.code == .fileWriteNoPermission }
         #expect(!FileManager.default.fileExists(atPath: outside.path))
     }
 }

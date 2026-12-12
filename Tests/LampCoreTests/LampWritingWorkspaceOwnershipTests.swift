@@ -132,7 +132,6 @@ struct LampWritingWorkspaceOwnershipTests {
                 "openableSnapshot": "reads one text file, writing nothing",
                 "createMarkdownDocument": "ensures the directory exists and creates one document without overwriting a file",
                 "write": "uses the document store's single-file save",
-                "writeOpened": "compares and saves under the document store's lock",
             ]
         ),
     ]

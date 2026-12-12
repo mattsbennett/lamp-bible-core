@@ -161,11 +161,11 @@ public struct LampDocumentPublication: Equatable, Sendable {
     @discardableResult
     static func record(
         at url: URL, from before: Observation, to data: Data?, source: Source,
-        notify: ((Self) -> Void)? = nil
+        beforeDelivery: () -> Void = {}, notify: ((Self) -> Void)? = nil
     ) -> Self {
         let key = before.route
         let modified = data == nil ? nil : LampFileModification.date(of: url)
-        let change = registry.lock.withLock {
+        let (change, deliveries) = registry.lock.withLock {
             let next = (registry.routes[key]?.generation ?? 0) + 1
             registry.routes[key, default: Route()].generation = next
             let change = Self(
@@ -173,9 +173,9 @@ public struct LampDocumentPublication: Equatable, Sendable {
                 generation: next, modified: modified
             )
             registry.routes[key]?.watch?.change = change
-            return change
+            return (change, registry.deliveries.values)
         }
-        let deliveries = registry.lock.withLock { registry.deliveries.values }
+        beforeDelivery()
         for deliver in deliveries {
             if let action = deliver(change) { DocumentLocks.afterUnlock(action) }
         }
