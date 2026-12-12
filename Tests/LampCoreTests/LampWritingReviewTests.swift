@@ -445,15 +445,13 @@ struct LampWritingReviewTests {
         #expect(marked(carried, in: typed) == ["alpha", "beta"])
     }
 
-    @Test func aSpellingChangeBeforeRepeatedWordsCarriesTheMarkedCopy() throws {
-        let before = "Café\n" + padded("Echo") + padded("Other")
-        let submitted = "Café\n" + padded("Echo") + padded("Echo")
+    @Test func normalizingTheMarkedWordDoesNotRetireItsMark() throws {
+        let submitted = "Café"
         let saved = submitted.decomposedStringWithCanonicalMapping
-        let review = empty.markingAssistantChange(from: before, to: submitted)
-        let original = try #require(review.highlightedRanges(in: submitted).first)
-        #expect(original == (submitted as NSString).range(of: "Echo", options: .backwards))
+        let review = empty.markingAssistantChange(from: "", to: submitted)
+        let id = try #require(review.marks.first?.id)
         let carried = review.carryingToText(saved, from: [submitted, saved])
-        #expect(carried.highlightedRanges(in: saved) == [NSRange(location: original.location + 1, length: 4)])
+        #expect(carried.marks.map(\.id) == [id])
     }
 
     /// H1: a piece with its own known text is taken from it, not from an

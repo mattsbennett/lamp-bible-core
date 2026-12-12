@@ -1,7 +1,7 @@
 # The tests core runs on Linux, by name, as check.sh --record last wrote
 # them. check.sh fails where one is no longer listed, or where fewer
 # than the floor ran.
-# floor 3714
+# floor 3717
 LampCoreTests.AgentRemoteModelConformanceTests/admit()
 LampCoreTests.AgentRemoteModelConformanceTests/approvalAnswer()
 LampCoreTests.AgentRemoteModelConformanceTests/channelOpens()
@@ -354,6 +354,7 @@ LampCoreTests.LampCrossReferenceReaderTests/aPassageNamesItsTranslation()
 LampCoreTests.LampCrossReferenceReaderTests/aTranslationWithCrossReferencesReadsEachBack()
 LampCoreTests.LampCrossReferenceReaderTests/aTranslationWrittenBeforeCrossReferencesReadsSearchesAndImports()
 LampCoreTests.LampCrossReferenceReaderTests/theChapterReadIsThePerVerseReads(_:)
+LampCoreTests.LampDevotionalAgentRevisionStoreTests/anIncomingPublicationCanRetryUnderAProvenCaseAlias()
 LampCoreTests.LampDevotionalAgentRevisionStoreTests/emptyCompanionChangesSurviveCompaction()
 LampCoreTests.LampDevotionalAgentRevisionStoreTests/identicalLatestRevisionIsDeduplicated()
 LampCoreTests.LampDevotionalAgentRevisionStoreTests/legacyRevisionWithoutDocumentPathBelongsToDraft()
@@ -2299,6 +2300,7 @@ LampCoreTests.LampWritingReviewRestoreTests/wordsTakenOutComeBackWhereTheyStood(
 LampCoreTests.LampWritingReviewStoreTests/aDeletedWritingsMarksAreDeletedWhereverThereIsAFile()
 LampCoreTests.LampWritingReviewStoreTests/aDownloadedCopyIsMergedNotPutOver()
 LampCoreTests.LampWritingReviewStoreTests/aFileIsAtItsServerPathAndSavesOnlyWhatChanged()
+LampCoreTests.LampWritingReviewStoreTests/aRenameRetainsAConcurrentChangeToTheSpellingOfAMark()
 LampCoreTests.LampWritingReviewStoreTests/anUnreadableFileIsAnErrorNotAnEmptyRecord()
 LampCoreTests.LampWritingReviewTests/aCaretIsNeverPlacedAcrossAChangeOfWords()
 LampCoreTests.LampWritingReviewTests/aCarryMovesOnlyWhatIsAnchoredInTheTextItCarriesFrom()
@@ -2341,6 +2343,7 @@ LampCoreTests.LampWritingReviewTests/clearingPartOfAMarkKeepsTheRest()
 LampCoreTests.LampWritingReviewTests/deletingAnUnmarkedDuplicateKeepsTheMarkedCopy()
 LampCoreTests.LampWritingReviewTests/emphasisWrittenBackAnotherWayStillPlacesAWord()
 LampCoreTests.LampWritingReviewTests/marksCrossIntoAWebEditorAndAClearComesBack()
+LampCoreTests.LampWritingReviewTests/normalizingTheMarkedWordDoesNotRetireItsMark()
 LampCoreTests.LampWritingReviewTests/numbersInCodeOrSuperscriptsAreNeverSpelling()
 LampCoreTests.LampWritingReviewTests/pruningDropsOnlyOldRetirements()
 LampCoreTests.LampWritingReviewTests/pruningNeverShowsWhatWasClearedAgain()
