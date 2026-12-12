@@ -2507,13 +2507,21 @@ public actor LampLibrary {
         deleted: Set<String>, held: Set<String>
     )
 
+    struct UserDatabaseReplaced: LocalizedError {
+        var errorDescription: String? { "Sync stopped because the library’s user database was replaced." }
+    }
+
     /// Open the connection here, but take the snapshot on the workspace
     /// owner. Awaiting the library there would let an import place files
     /// between the read and the sweep.
     func documentSweepCheck(for candidates: Set<String>) throws -> DocumentSweepCheck {
+        let url = userDatabaseURL
+        let identity = try LampDatabaseFileRevision.identity(of: url)
         let queue = try openUserDatabase()
         return {
-            try queue.read { db in
+            // A restore can leave the open queue reading the old file.
+            guard try LampDatabaseFileRevision.identity(of: url) == identity else { throw UserDatabaseReplaced() }
+            return try queue.read { db in
                 let deleted = try candidates.filter {
                     try LampPersonalLedgerStore.entry(db, .devotional, $0)?.isDeleted(itemModified: nil) == true
                 }

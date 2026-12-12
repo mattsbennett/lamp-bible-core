@@ -308,7 +308,7 @@ public struct LampSyncLibraryPass {
                     library: library, store: store, source: source,
                     exports: exports, staging: staging,
                     highlightModuleIDs: highlightModuleIDs, manifest: manifest,
-                    agreed: agreedAtStart,
+                    agreed: agreedAtStart, preparedPersonal: ledgers?.personal,
                     passLibrary: passLibrary, learned: learned
                 )
                 gaps = gathered.gaps
@@ -452,6 +452,7 @@ public struct LampSyncLibraryPass {
         highlightModuleIDs: [String: String],
         manifest: LampSyncLibraryManifest,
         agreed: LampSyncFileRecords,
+        preparedPersonal: LampPersonalDeletionLedger?,
         passLibrary: LampSyncLibrarySide,
         learned: LampSyncLibrarySide.Learned
     ) async throws -> GatheredLibrary {
@@ -729,6 +730,9 @@ public struct LampSyncLibraryPass {
         // The detached gather does not hear a cancellation; the pass does.
         try Task.checkCancellation()
         result.gathered.local = described.files
+        if let preparedPersonal, participant != nil {
+            result.gathered.withholdDocuments(ofWritingsDeletedIn: preparedPersonal)
+        }
         // A revision this device compacted away leaves no file at its path, and
         // a member with no local copy is downloaded — then written back by
         // the merge and deleted again by the compaction that follows it, on
@@ -1079,5 +1083,21 @@ public struct LampSyncLibraryPass {
         try await Task.detached {
             try records.save(toLibraryAt: root, fileManager: fileManager)
         }.value
+    }
+}
+
+extension LampSyncBundlePass.Gathered {
+    /// An import can restore a writing while the sweep waits or before
+    /// workspace discovery. A peer would sweep any documents sent with
+    /// the deletion this pass already prepared. Leave them for the next pass.
+    mutating func withholdDocuments(ofWritingsDeletedIn ledger: LampPersonalDeletionLedger) {
+        let deleted = LampWritingReviewStore.deletedWritings(in: ledger)
+        guard !deleted.isEmpty else { return }
+        let folders = Set(deleted.map { LampWritingWorkspaceLayout.directoryName(for: $0) })
+        for file in local where file.kind == .writingDocument {
+            if let document = LampWritingWorkspaceLayout.document(ofPath: file.path), folders.contains(document.folder) {
+                withheld.insert(file.path)
+            }
+        }
     }
 }

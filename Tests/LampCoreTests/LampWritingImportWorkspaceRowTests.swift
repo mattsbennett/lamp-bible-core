@@ -181,7 +181,8 @@ struct LampWritingImportWorkspaceRowTests {
         var ledger = LampPersonalDeletionLedger()
         for key in ids { ledger.recordDeletion(.devotional, key, at: 2_000_000_000_000) }
         try await library.mergePersonalDeletionLedger(ledger)
-        let deleted = LampWritingReviewStore.deletedWritings(in: try await library.personalDeletionLedger())
+        let prepared = try await LampSyncBundleLedgers.prepareContribution(from: library)
+        let deleted = LampWritingReviewStore.deletedWritings(in: prepared.personal)
         try #require(deleted == Set(ids))
         let check = try await library.documentSweepCheck(for: deleted)
         let paths = try ids.map { try LampWritingWorkspaceLayout.documentPath(writingID: $0, name: "remote.md") }
@@ -204,6 +205,40 @@ struct LampWritingImportWorkspaceRowTests {
         #expect(try store.documents(writingID: id).map(\.text) == ["The ark"])
         let gone = try LampWritingWorkspaceLayout.documentPath(writingID: "gone", name: "remote.md")
         #expect(Set(deletions.keys) == [gone])
+
+        // The sweep spared the import, but a peer receiving its document
+        // alongside the prepared deletion would sweep it all over again.
+        let path = try LampWritingWorkspaceLayout.documentPath(writingID: id, name: "outline.md")
+        participant.candidates = try store.held().map { .init(path: $0.key, kind: .writingDocument, url: $0.value) }
+        let remote = LampSyncLibraryPassInstallChecksTests.MemoryStore()
+        let side = LampSyncLibrarySide(library: library, workspace: root, participant: participant) { _ in Data() }
+        let pass = LampSyncBundlePass(store: remote, library: side, source: "test")
+        var records = LampSyncFileRecords()
+        func publish(_ contribution: LampSyncBundleLedgers.Contribution) async throws -> LampSyncSettingsBundle {
+            let outcome = try await pass.run(gathering: {
+                let candidates = try await participant.workspaceCandidates(stagingIn: root)
+                var gathered = LampSyncBundlePass.Gathered()
+                gathered.local = LampSyncLocalFiles.describe(candidates).files
+                try #require(gathered.local.map(\.path) == [path])
+                gathered.withholdDocuments(ofWritingsDeletedIn: contribution.personal)
+                return gathered
+            }, records: &records, contributing: { try contribution.apply(to: &$0) })
+            try #require(outcome.failures.isEmpty)
+            return try #require(outcome.written?.bundle)
+        }
+
+        let first = try await publish(prepared)
+        let stale = try #require(LampSyncBundleLedgers.personalDeletions(in: first))
+        #expect(LampWritingReviewStore.deletedWritings(in: stale).contains(id))
+        #expect(first.manifest.entry(at: path) == nil)
+        #expect(remote.body(at: path) == nil)
+        #expect(records.record(path, in: "test") == nil)
+
+        let next = try await publish(LampSyncBundleLedgers.prepareContribution(from: library))
+        let current = try #require(LampSyncBundleLedgers.personalDeletions(in: next))
+        #expect(!LampWritingReviewStore.deletedWritings(in: current).contains(id))
+        #expect(next.manifest.entry(at: path)?.isMember == true)
+        #expect(remote.body(at: path) == Data("The ark".utf8))
     }
 
     @Test func aWritingsFilesAreOneRowBesideItAndArriveWithIt() async throws {

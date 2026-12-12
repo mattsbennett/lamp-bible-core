@@ -50,6 +50,39 @@ struct LampLibrarySyncImportTests {
         #expect(now != was)
     }
 
+    @Test func aSweepCannotUseTheDatabaseReplacedWhileItWaited() async throws {
+        let (mine, myRoot) = try library()
+        let (other, otherRoot) = try library()
+        defer { for root in [myRoot, otherRoot] { try? FileManager.default.removeItem(at: root) } }
+        var ledger = LampPersonalDeletionLedger()
+        ledger.recordDeletion(.devotional, "advent", at: 1)
+        try await mine.mergePersonalDeletionLedger(ledger)
+        // SQLite can reject a moved file itself. Leave its original
+        // target in place so the old queue can still read the deletion.
+        let database = myRoot.appendingPathComponent("UserData.sqlite")
+        let previous = myRoot.appendingPathComponent("previous.sqlite")
+        try FileManager.default.moveItem(at: database, to: previous)
+        try FileManager.default.createSymbolicLink(at: database, withDestinationURL: previous)
+        let check = try await mine.documentSweepCheck(for: ["advent"])
+        try #require(try await check().deleted == ["advent"])
+
+        _ = try await other.savePersonalDevotional(LampDevotional(
+            id: "advent", moduleID: "personal-devotionals", moduleName: "My Writing",
+            title: "Advent", content: "Restored.", isEditable: true
+        ))
+        try FileManager.default.removeItem(at: database)
+        try FileManager.default.copyItem(at: otherRoot.appendingPathComponent("UserData.sqlite"), to: database)
+        let participant = RecordingParticipant(documentsRoot: myRoot.appendingPathComponent("Documents"))
+        let store = LampWritingDocumentStore(rootURL: participant.documentsRoot)
+        try #require(try store.write(Data("Restored".utf8), writingID: "advent", name: "outline.md", replacing: nil))
+
+        await #expect(throws: LampLibrary.UserDatabaseReplaced.self) {
+            _ = try await LampSyncLibraryPass.sweepDocuments(for: participant, members: [:], recheck: check)
+        }
+        #expect(try await mine.personalDevotionalIDs() == ["advent"])
+        #expect(try store.documents(writingID: "advent").map(\.text) == ["Restored"])
+    }
+
     private func copy(_ file: URL) throws -> URL {
         let copy = file.deletingLastPathComponent().appendingPathComponent("copy-\(UUID().uuidString).sqlite")
         try FileManager.default.copyItem(at: file, to: copy)
