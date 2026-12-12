@@ -122,8 +122,7 @@ public enum LampWorkspaceTextFileStore {
                   values.isSymbolicLink != true,
                   supportedExtensions.contains(url.pathExtension.lowercased()),
                   !excluded.contains(url.lastPathComponent.lowercased()),
-                  let contents = try? String(contentsOf: url, encoding: .utf8),
-                  isEditableText(contents) else {
+                  let contents = try? editableText(at: url) else {
                 return nil
             }
             return LampWorkspaceTextFileSnapshot(url: url, contents: contents)
@@ -172,13 +171,27 @@ public enum LampWorkspaceTextFileStore {
 
     static func editableData(_ text: String) throws -> Data {
         guard isEditableText(text) else { throw CocoaError(.fileWriteInapplicableStringEncoding) }
-        #if canImport(Darwin)
-        // String(contentsOf:encoding:) consumes the first mark as a UTF-8 signature.
+        // Escape a literal leading mark with the signature every reader consumes.
         if text.unicodeScalars.first == "\u{FEFF}" {
             return Data("\u{FEFF}".utf8) + Data(text.utf8)
         }
-        #endif
         return Data(text.utf8)
+    }
+
+    /// One leading UTF-8 signature is metadata on every platform.
+    static func payload(_ data: Data) -> Data {
+        let signature = "\u{FEFF}".utf8
+        return data.starts(with: signature) ? data.dropFirst(signature.count) : data
+    }
+
+    static func editableText(at url: URL) throws -> String {
+        let bytes = payload(try Data(contentsOf: url))
+        guard let text = String(validating: bytes, as: UTF8.self), isEditableText(text) else {
+            throw CocoaError(.fileReadInapplicableStringEncoding, userInfo: [
+                NSLocalizedDescriptionKey: "\(url.lastPathComponent) is not a text file, so it can't be edited here.",
+            ])
+        }
+        return text
     }
 
     /// Opens any readable text file inside the workspace, at any depth,
@@ -193,19 +206,19 @@ public enum LampWorkspaceTextFileStore {
         at url: URL,
         in workspaceURL: URL
     ) throws -> LampWorkspaceTextFileSnapshot {
-        guard relativePath(of: url, in: workspaceURL) != nil,
-              (try? LampWritingDocumentStore.openedFileIsPresent(at: url, in: workspaceURL)) == true else {
+        do {
+            guard try LampWritingDocumentStore.openedFileIsPresent(at: url, in: workspaceURL) else {
+                throw CocoaError(.fileReadNoSuchFile, userInfo: [NSURLErrorKey: url])
+            }
+            guard relativePath(of: url, in: workspaceURL) != nil else {
+                throw CocoaError(.fileWriteNoPermission)
+            }
+        } catch let error as CocoaError where error.code == .fileWriteNoPermission {
             throw CocoaError(.fileReadNoPermission, userInfo: [
                 NSLocalizedDescriptionKey: "Choose a file inside this writing's workspace without going through a symbolic link.",
             ])
         }
-        guard let contents = try? String(contentsOf: url, encoding: .utf8),
-              isEditableText(contents) else {
-            throw CocoaError(.fileReadInapplicableStringEncoding, userInfo: [
-                NSLocalizedDescriptionKey: "\(url.lastPathComponent) is not a text file, so it can't be edited here.",
-            ])
-        }
-        return LampWorkspaceTextFileSnapshot(url: url, contents: contents)
+        return try LampWorkspaceTextFileSnapshot(url: url, contents: editableText(at: url))
     }
 
     public enum Expectation: Equatable, Sendable {
@@ -217,7 +230,7 @@ public enum LampWorkspaceTextFileStore {
 
     public enum SaveResult: Equatable, Sendable {
         case saved(previous: String?)
-        case alreadyCurrent
+        case alreadyCurrent(observed: String)
         case changed(String)
         case removed
     }
@@ -297,7 +310,7 @@ public enum LampWorkspaceTextFileStore {
         // Read as the editor reads it, so a byte-order mark it drops is not
         // a change.
         if let expected {
-            guard let held = try? String(contentsOf: fileURL, encoding: .utf8), held == expected else {
+            guard let held = try? editableText(at: fileURL), held == expected else {
                 throw TrashRefusal.fileChanged(name)
             }
         }

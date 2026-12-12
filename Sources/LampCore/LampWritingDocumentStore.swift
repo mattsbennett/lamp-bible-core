@@ -30,7 +30,7 @@ public struct LampWritingDocumentStore: Sendable {
         public let modified: Date?
 
         public var id: String { name }
-        public var text: String { String(decoding: data, as: UTF8.self) }
+        public var text: String { String(decoding: LampWorkspaceTextFileStore.payload(data), as: UTF8.self) }
         public var isKeptCopy: Bool { LampWritingWorkspaceLayout.isKeptCopy(name) }
     }
 
@@ -324,7 +324,7 @@ public struct LampWritingDocumentStore: Sendable {
     private static func openedDocumentSave(
         _ submitted: String, current: String?, expecting expectation: LampWorkspaceTextFileStore.Expectation
     ) -> LampWorkspaceTextFileStore.SaveResult {
-        if current == submitted { return .alreadyCurrent }
+        if let current, current == submitted { return .alreadyCurrent(observed: current) }
         switch expectation {
         case .text(let expected):
             guard let current else { return .removed }
@@ -339,14 +339,14 @@ public struct LampWritingDocumentStore: Sendable {
 
     private static func openedText(at url: URL, in workspace: URL) throws -> String? {
         guard try openedFileIsPresent(at: url, in: workspace) else { return nil }
-        let text = try String(contentsOf: url, encoding: .utf8)
-        guard LampWorkspaceTextFileStore.isEditableText(text) else { throw CocoaError(.fileReadInapplicableStringEncoding) }
-        return text
+        return try LampWorkspaceTextFileStore.editableText(at: url)
     }
 
     /// Check the original route on open and again on save, even for a missing
     /// leaf. A link within the workspace would bypass the target's lock.
-    static func openedFileIsPresent(at url: URL, in workspace: URL) throws -> Bool {
+    /// Only a missing component returns false. An unsafe or unreadable
+    /// route is not evidence that the document was removed.
+    public static func openedFileIsPresent(at url: URL, in workspace: URL) throws -> Bool {
         guard url.isFileURL, workspace.isFileURL,
               !url.path.utf8.contains(0), !url.pathComponents.contains(".."),
               !workspace.path.utf8.contains(0), !workspace.pathComponents.contains(".."),

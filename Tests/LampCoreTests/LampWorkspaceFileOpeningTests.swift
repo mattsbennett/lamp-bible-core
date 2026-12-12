@@ -93,6 +93,20 @@ struct LampWorkspaceFileOpeningTests {
         #expect(LampWorkspaceTextFileStore.relativePath(of: climbed, in: workspace) == nil)
     }
 
+    @Test func openingDistinguishesMissingFilesFromObservationFailures() throws {
+        let workspace = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let file = workspace.appendingPathComponent("gone.md")
+        #expect {
+            try LampWorkspaceTextFileStore.openableSnapshot(at: file, in: workspace)
+        } throws: { ($0 as? CocoaError)?.code == .fileReadNoSuchFile }
+
+        let tooLong = workspace.appendingPathComponent(String(repeating: "x", count: 512))
+        #expect {
+            try LampWorkspaceTextFileStore.openableSnapshot(at: tooLong, in: workspace)
+        } throws: { ($0 as? CocoaError)?.code == .fileReadUnknown }
+    }
+
     @Test func bytesThatAreNotTextAreRefused() throws {
         let workspace = try makeWorkspace()
         defer { try? FileManager.default.removeItem(at: workspace) }
@@ -243,7 +257,11 @@ struct LampWorkspaceFileOpeningTests {
             let answer = try LampWorkspaceTextFileStore.writeOpened(
                 text.precomposedStringWithCanonicalMapping, to: file, in: workspace, expecting: expectation
             )
-            #expect(answer == .alreadyCurrent)
+            guard case .alreadyCurrent(let observed) = answer else {
+                Issue.record("Unexpected result \(answer)")
+                return
+            }
+            #expect(observed.utf8.elementsEqual(text.utf8))
             #expect(try Data(contentsOf: file) == original)
             #expect(try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date == date)
         }

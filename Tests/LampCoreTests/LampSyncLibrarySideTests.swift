@@ -787,6 +787,36 @@ extension LampSyncLibrarySideTests {
         #expect(await LampWorkspaceFileLedger.lastSyncHeld(document: "outline.md", in: folder))
     }
 
+    @Test func aSavedLeadingMarkReadsTheSameInTheEditorDocumentsAndReview() async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try await library.savePersonalDevotional(LampDevotional(
+            id: "w", moduleID: "personal-devotionals", moduleName: "My Writing",
+            title: "Writing", content: "A draft."
+        ))
+        let participant = RecordingParticipant(documentsRoot: root.appendingPathComponent("Documents"))
+        let pass = LampSyncLibrarySide(library: library, workspace: workspace, participant: participant) { _ in Data() }
+        let store = LampWritingDocumentStore(rootURL: participant.documentsRoot)
+        let name = "outline.md"
+        let path = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: name)
+        let held = "The first paragraph.\n\nAlpha BETA gamma."
+        try store.write(Data(held.utf8), writingID: "w", name: name, replacing: nil)
+        let reviews = LampWritingReviewStore(rootURL: root)
+        try reviews.save(LampWritingReview(writingID: "w", document: name).markingAssistantChange(
+            from: "The first paragraph.\n\nAlpha beta gamma.", to: held
+        ))
+
+        let submitted = "\u{FEFF}" + held
+        let arriving = workspace.appendingPathComponent(name)
+        _ = try LampWorkspaceTextFileStore.writeOpened(submitted, to: arriving, in: workspace, expecting: .absent)
+        let opened = try LampWorkspaceTextFileStore.openableSnapshot(at: arriving, in: workspace)
+        #expect(opened.contents.utf8.elementsEqual(submitted.utf8))
+        _ = try await pass.install(path, from: arriving, agreedDigest: LampSyncContentRevision.digest(for: Data()))
+        let document = try #require(try store.documents(writingID: "w").first { $0.name == name })
+        #expect(document.text.utf8.elementsEqual(submitted.utf8))
+        #expect(try reviews.review(writingID: "w", document: name).anchors == [LampWritingReview.digest(of: submitted)])
+    }
+
     /// What a participant is told, and when. A body arriving is said before
     /// it lands, so whatever watches the folder never reads a pass's work as
     /// an edit, and the body kept as a copy is said too; the ledger records

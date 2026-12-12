@@ -1089,7 +1089,7 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
                 .appendingPathComponent($0.folder, isDirectory: true)
                 .appendingPathComponent($0.name)
             }
-            .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+            .flatMap { try? LampWorkspaceTextFileStore.editableText(at: $0) }
         // A copy this pass makes holds the body that was already here,
         // which is the writer's. The poll would find it as a document that
         // appeared from nothing and mark the whole of it as the assistant's
@@ -1118,7 +1118,8 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
         if case .takeKeepingHeldAs = decision, let document = named, let was = held,
            let writingID = await writingID(ofWorkspaceFolder: document.folder) {
             _ = try? LampWritingDocumentReview.carry(
-                String(decoding: body, as: UTF8.self), ofDocument: document.name,
+                String(decoding: LampWorkspaceTextFileStore.payload(body), as: UTF8.self),
+                ofDocument: document.name,
                 writingID: writingID, from: [was], in: reviewStore
             )
         }

@@ -97,7 +97,7 @@ struct LampWorkspaceDocumentTrashTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let marked = root.appendingPathComponent("marked.md")
         try (Data([0xEF, 0xBB, 0xBF]) + Data("With a mark.".utf8)).write(to: marked)
-        let read = try String(contentsOf: marked, encoding: .utf8)
+        let read = try LampWorkspaceTextFileStore.openableSnapshot(at: marked, in: root).contents
         let trasher = Trasher()
         try await LampWorkspaceTextFileStore.moveToTrash(marked, in: root, expecting: read, trash: { try trasher.trash($0) })
         #expect(trasher.trashed == [marked])
