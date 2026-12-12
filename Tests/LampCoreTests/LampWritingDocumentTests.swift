@@ -443,6 +443,82 @@ struct LampWritingDocumentStoreTests {
         #expect(watch.latest?.before.data == Data("B".utf8) && watch.latest?.installed == nil)
     }
 
+    @Test func creationChecksFoldedNamesAfterTakingTheLock() throws {
+        let store = try temporaryStore()
+        defer { try? FileManager.default.removeItem(at: store.rootURL) }
+        let folder = store.folderURL(writingID: "w")
+        let sibling = folder.appendingPathComponent("Outline.md")
+        try store.write(Data("first".utf8), writingID: "w", name: "Outline.md", replacing: nil)
+        // The name becomes free just as the creator gets the lock. A
+        // premature directory check would refuse it even on a volume
+        // where exclusive creation also catches case-only collisions.
+        let created = try FileLocks.$onAcquisition.withValue({ url in
+            #expect(url.lastPathComponent == "outline.md")
+            do { try FileManager.default.removeItem(at: sibling) }
+            catch { Issue.record(error) }
+        }) {
+            try LampWorkspaceTextFileStore.createMarkdownDocument(named: "outline", in: folder, initialContents: "next")
+        }
+        #expect(try Data(contentsOf: created.url) == Data("next".utf8))
+    }
+
+    @Test(arguments: [true, false])
+    func creationAndIntakeRespectTheFirstHolder(createFirst: Bool) throws {
+        let store = try temporaryStore()
+        defer { try? FileManager.default.removeItem(at: store.rootURL) }
+        let folder = store.folderURL(writingID: "w")
+        let file = folder.appendingPathComponent("outline.md")
+        let path = self.path
+        let incoming = Data("download".utf8)
+        @Sendable func create() throws {
+            try LampWorkspaceTextFileStore.createMarkdownDocument(named: "outline", in: folder, initialContents: "mine")
+        }
+        @Sendable func install() throws {
+            let intake = try store.takeInDocument(downloaded: incoming, path: path, agreedDigest: nil, localDevice: "Mac")
+            #expect(intake.observed.data == (createFirst ? Data("mine".utf8) : nil))
+        }
+
+        // Start the other operation at creation's final name check or
+        // after intake saw absence. A bypass also releases the first holder.
+        let attempted = DispatchSemaphore(value: 0)
+        let contended = LockedValue(false)
+        let done = DispatchGroup()
+        let compete: @Sendable (URL) -> Void = { url in
+            #expect(url == file)
+            DispatchQueue.global().async(group: done) {
+                defer { attempted.signal() }
+                do {
+                    try FileLocks.$onContention.withValue({ destination in
+                        contended.withLock { $0 = destination == file }
+                        attempted.signal()
+                    }) {
+                        if createFirst {
+                            try install()
+                        } else {
+                            do {
+                                try create()
+                                Issue.record("Creation took the download's name")
+                            } catch let error as CocoaError where error.code == .fileWriteFileExists {}
+                        }
+                    }
+                } catch { Issue.record(error) }
+            }
+            attempted.wait()
+        }
+        do {
+            defer { done.wait() }
+            if createFirst {
+                try FileLocks.$onAcquisition.withValue(compete) { try create() }
+            } else {
+                try LampWritingDocumentStore.$beforeInstall.withValue(compete) { try install() }
+            }
+        }
+        #expect(contended.withLock { $0 })
+        #expect(try Data(contentsOf: file) == incoming)
+        let copies = try store.documents(writingID: "w").filter(\.isKeptCopy)
+        #expect(copies.map(\.text) == (createFirst ? ["mine"] : []))
+    }
+
     @Test func anOpenedFileSaveDuringIntakeSurvivesTheReplacement() async throws {
         try await checkSaveDuringIntake(topLevelRestore: false)
     }

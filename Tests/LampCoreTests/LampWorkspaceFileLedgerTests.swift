@@ -872,5 +872,9 @@ struct LampWorkspaceFileLedgerTests {
         #expect(LampWorkspaceFileLedger.load(in: fixture.workspace).synced?[key]
             == LampWorkspaceFileLedger.milliseconds(landed))
         #expect(await LampWorkspaceFileLedger.lastSyncHeld(document: "outline.md", in: fixture.workspace))
+        var next = LampWorkspaceFileLedger.load(in: fixture.workspace)
+        #expect(try next.noteChanges(in: fixture.workspace) == [key])
+        #expect(next.deletedAt[key] == LampWorkspaceFileLedger.milliseconds(landed))
+        #expect(try next.noteChanges(in: fixture.workspace).isEmpty)
     }
 }

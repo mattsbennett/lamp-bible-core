@@ -669,23 +669,37 @@ public struct LampSyncLibraryPass {
         // everywhere, and are swept first, so a file removed here is not
         // also offered for upload.
         let personalLedger = try await library.personalDeletionLedger()
+        let deletedWritings = LampWritingReviewStore.deletedWritings(in: personalLedger)
+        let heldWritings = Set(writings.map(\.id))
+        let manifestTimes = Dictionary(
+            manifest.members.map { ($0.path, $0.presentSince ?? 0) }, uniquingKeysWith: max
+        )
         let reviewDeletions = try LampWritingReviewStore(rootURL: library.rootURL).deletions(
-            deleted: LampWritingReviewStore.deletedWritings(in: personalLedger),
-            held: Set(writings.map(\.id)),
-            members: Dictionary(manifest.members.map { ($0.path, $0.presentSince ?? 0) }, uniquingKeysWith: max),
+            deleted: deletedWritings, held: heldWritings, members: manifestTimes,
             now: Int64(Date().timeIntervalSince1970 * 1_000)
         )
         candidates += LampSyncLocalFiles.writingReviews(inLibraryAt: library.rootURL, fileManager: fileManager)
-        // And its documents, the outline and notes beside it, swept before
-        // the workspaces are gathered below for the same reason. A client
-        // with no workspaces keeps no documents.
-        let documentStore = participant.map { LampWritingDocumentStore(rootURL: $0.documentsRoot) }
-        let documentDeletions = try documentStore?.deletions(
-            deleted: LampWritingReviewStore.deletedWritings(in: personalLedger),
-            held: Set(writings.map(\.id)),
-            members: Dictionary(manifest.members.map { ($0.path, $0.presentSince ?? 0) }, uniquingKeysWith: max),
-            now: Int64(Date().timeIntervalSince1970 * 1_000)
-        ) ?? [:]
+        // Sweep documents before gathering workspaces. Keep the listing and
+        // removals in one turn so imports, editor saves and Trash cannot
+        // interleave. Each file still takes its own lock.
+        @LampWritingWorkspaceFiles
+        func sweepDocuments(
+            for participant: any LampSyncPassParticipant
+        ) throws -> (LampWritingDocumentStore, [String: Int64]) {
+            let store = LampWritingDocumentStore(rootURL: participant.documentsRoot)
+            let deletions = try store.deletions(
+                deleted: deletedWritings, held: heldWritings, members: manifestTimes,
+                now: Int64(Date().timeIntervalSince1970 * 1_000)
+            )
+            return (store, deletions)
+        }
+        let documentStore: LampWritingDocumentStore?
+        let documentDeletions: [String: Int64]
+        if let participant {
+            (documentStore, documentDeletions) = try await sweepDocuments(for: participant)
+        } else {
+            (documentStore, documentDeletions) = (nil, [:])
+        }
 
         // Off the main thread, which this controller otherwise holds. Hashing
         // every file is most of a pass's own work, a second and a half on a
@@ -830,9 +844,6 @@ public struct LampSyncLibraryPass {
         // wear another file's marks.
         let reviewStore = LampWritingReviewStore(rootURL: library.rootURL)
         var reviewRemovals: [String: Int64?] = [:]
-        let manifestTimes = Dictionary(
-            manifest.members.map { ($0.path, $0.presentSince ?? 0) }, uniquingKeysWith: max
-        )
         // Not what was restored above either: forgetting it in the queue on
         // disk is for later passes, and this one read the queue first.
         let restoredNow = Set(restored)

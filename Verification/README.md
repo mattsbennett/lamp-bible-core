@@ -616,6 +616,14 @@ for review and the installed file’s date for the ledger. Both use those
 values after unlocking. A keep, failed write or unchanged save has no
 publication.
 
+The pass sweeps a deleted writing's documents on the workspace actor
+before gathering workspace files. Remote removal and Trash also enter
+that actor before taking a document lock. Trash holds the lock through
+the comparison and move. Import undo requires the exact bytes checked
+against the import digest. Creation checks the directory under the
+destination lock and places the file exclusively. The Mac importer
+holds that lock for its exclusive descriptor-relative rename.
+
 A poll snapshot, strict opened-file observation or conditional save pairs
 the observed body or confirmed absence with its generation. Failed reads
 supply no authoritative body. A save reports its own publication separately.
