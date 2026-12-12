@@ -328,8 +328,14 @@ public struct LampWritingReviewStore: Sendable {
 /// and saves under the lock it already holds. Keyed folded and in NFC, as
 /// the file systems Lamp runs on name files.
 final class FileLocks: @unchecked Sendable {
+    private final class Entry {
+        let fileLock = NSRecursiveLock()
+        var users = 0
+    }
+
     private let lock = NSLock()
-    private var locks: [String: NSRecursiveLock] = [:]
+    private var locks: [String: Entry] = [:]
+    var count: Int { lock.withLock { locks.count } }
 
     private let path: @Sendable (URL) -> String
 
@@ -339,18 +345,30 @@ final class FileLocks: @unchecked Sendable {
 
     /// A test can release the holder once this caller has actually tried the lock.
     @TaskLocal static var onContention: (@Sendable (URL) -> Void)?
+    @TaskLocal static var onAcquisition: (@Sendable (URL) -> Void)?
 
     func holding<T>(_ url: URL, _ body: () throws -> T) rethrows -> T {
         let key = LampCommentaryMediaPlacement.volumeKey(path(url))
-        lock.lock()
-        let fileLock = locks[key] ?? NSRecursiveLock()
-        locks[key] = fileLock
-        lock.unlock()
-        if !fileLock.try() {
-            Self.onContention?(url)
-            fileLock.lock()
+        // Count waiters and recursive calls too, so a second lock can never
+        // be created for a path while anyone can still enter the first.
+        let entry = lock.withLock {
+            let entry = locks[key] ?? Entry()
+            entry.users += 1
+            locks[key] = entry
+            return entry
         }
-        defer { fileLock.unlock() }
+        if !entry.fileLock.try() {
+            Self.onContention?(url)
+            entry.fileLock.lock()
+        }
+        defer {
+            entry.fileLock.unlock()
+            lock.withLock {
+                entry.users -= 1
+                if entry.users == 0 { locks[key] = nil }
+            }
+        }
+        Self.onAcquisition?(url)
         return try body()
     }
 }

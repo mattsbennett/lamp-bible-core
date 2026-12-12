@@ -217,6 +217,16 @@ public struct LampWritingDocumentStore: Sendable {
         }
     }
 
+    @TaskLocal static var heldModificationDate: @Sendable (URL) -> Date? = { LampFileModification.date(of: $0) }
+
+    /// A missing date on a file we found must never rank it behind a backup or deletion.
+    private static func requiredDate(of url: URL) throws -> Date {
+        guard let date = heldModificationDate(url) else {
+            throw CocoaError(.fileReadUnknown, userInfo: [NSURLErrorKey: url])
+        }
+        return date
+    }
+
     /// Portable workspace trees merge by file date and bytes. Keep the
     /// final comparison and installation together, including the date
     /// adjustment. If only that adjustment fails the body still landed.
@@ -229,7 +239,7 @@ public struct LampWritingDocumentStore: Sendable {
         try locks.holding(url) {
             let before = try LampDocumentPublication.Observation(at: url, data: contents(of: url))
             if let held = before.data, !LampSyncMerge.shouldReplaceFile(
-                currentData: held, currentDate: LampFileModification.date(of: url),
+                currentData: held, currentDate: try requiredDate(of: url),
                 incomingData: data, incomingDate: modified
             ) { return nil }
             try data.write(to: url, options: .atomic)
@@ -246,14 +256,20 @@ public struct LampWritingDocumentStore: Sendable {
         }
     }
 
+    @TaskLocal static var readForRemoval: @Sendable (URL, Data.ReadingOptions) throws -> Data = {
+        try Data(contentsOf: $0, options: $1)
+    }
+
     @discardableResult
     @LampWritingWorkspaceFiles
     public static func removeDownloaded(
         at url: URL, fileManager: FileManager, ifDeleted: (Int64) -> Bool = { _ in true }
     ) throws -> LampDocumentPublication? {
         try locks.holding(url) {
-            guard ifDeleted(LampWorkspaceSources.modificationTime(of: url)),
-                  let held = try contents(of: url) else { return nil }
+            guard try regularFileIsPresent(at: url),
+                  ifDeleted(LampWorkspaceFileLedger.milliseconds(try requiredDate(of: url))) else { return nil }
+            // Pruning hashes this same preimage, which can be a large context attachment.
+            let held = try readForRemoval(url, .mappedIfSafe)
             let before = LampDocumentPublication.Observation(at: url, data: held)
             try fileManager.removeItem(at: url)
             return LampDocumentPublication.record(at: url, from: before, to: nil, source: .remoteRemoval)
@@ -382,15 +398,20 @@ public struct LampWritingDocumentStore: Sendable {
     /// and cannot be read is an error, never nil: read as absent, a write
     /// would replace a document the writer still has.
     private static func contents(of url: URL) throws -> Data? {
+        guard try regularFileIsPresent(at: url) else { return nil }
+        return try Data(contentsOf: url)
+    }
+
+    private static func regularFileIsPresent(at url: URL) throws -> Bool {
         var info = stat()
         guard lstat(url.path, &info) == 0 else {
-            if errno == ENOENT { return nil }
+            if errno == ENOENT { return false }
             throw CocoaError(.fileReadUnknown, userInfo: [NSURLErrorKey: url])
         }
         guard info.st_mode & S_IFMT == S_IFREG else {
             throw CocoaError(.fileReadNoPermission, userInfo: [NSURLErrorKey: url])
         }
-        return try Data(contentsOf: url)
+        return true
     }
 
     private static func modified(_ url: URL) -> Date? {

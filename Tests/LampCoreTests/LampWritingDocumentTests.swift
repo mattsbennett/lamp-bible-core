@@ -238,6 +238,69 @@ struct LampWritingDocumentStoreTests {
         #expect((watch === LampDocumentPublication.watch(decomposed)) == same)
     }
 
+    @LampWritingWorkspaceFiles
+    @Test func anUnreadableHeldDateRefusesReplacementAndDeletion() throws {
+        let store = try temporaryStore()
+        defer { try? FileManager.default.removeItem(at: store.rootURL) }
+        let file = store.rootURL.appendingPathComponent("notes.md")
+        let held = Data("local edit".utf8)
+        let backup = Date(timeIntervalSince1970: 1_700_000_000)
+        try held.write(to: file)
+        let watch = LampDocumentPublication.watch(file)
+        LampWritingDocumentStore.$heldModificationDate.withValue({ _ in nil }) {
+            #expect(throws: CocoaError.self) {
+                try LampWritingDocumentStore.mergeDownloaded(
+                    Data("backup".utf8), modified: backup, at: file, fileManager: .default
+                )
+            }
+            #expect(throws: CocoaError.self) {
+                try LampWritingDocumentStore.removeDownloaded(at: file, fileManager: .default) {
+                    $0 <= LampWorkspaceFileLedger.milliseconds(backup)
+                }
+            }
+        }
+        #expect(watch.latest == nil)
+        #expect(try Data(contentsOf: file) == held)
+    }
+
+    @LampWritingWorkspaceFiles
+    @Test func removalMapsALargeUnwatchedPreimageOnce() throws {
+        let store = try temporaryStore()
+        defer { try? FileManager.default.removeItem(at: store.rootURL) }
+        let file = store.rootURL.appendingPathComponent("attachment.pdf")
+        let size = 64 * 1024 * 1024
+        try Data("PDF".utf8).write(to: file)
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.truncate(atOffset: UInt64(size))
+        try handle.close()
+        let reads = LockedValue<[Data.ReadingOptions]>([])
+        let removal = try LampWritingDocumentStore.$readForRemoval.withValue({ url, options in
+            reads.withLock { $0.append(options) }
+            return try Data(contentsOf: url, options: options)
+        }) {
+            try LampWritingDocumentStore.removeDownloaded(at: file, fileManager: .default)
+        }
+        #expect(reads.withLock { $0 } == [.mappedIfSafe])
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        let before = try #require(removal?.before.data)
+        #expect(before.count == size && before.prefix(3) == Data("PDF".utf8) && before.last == 0)
+    }
+
+    @Test func documentLocksReleaseVanishedFilesAfterTheLastHolder() throws {
+        let store = try temporaryStore()
+        defer { try? FileManager.default.removeItem(at: store.rootURL) }
+        let locks = FileLocks()
+        for index in 0..<32 {
+            let file = store.rootURL.appendingPathComponent("source-\(index)")
+            try Data().write(to: file)
+            try locks.holding(file) {
+                try locks.holding(file) { try FileManager.default.removeItem(at: file) }
+                try #require(locks.count == 1)
+            }
+        }
+        #expect(locks.count == 0)
+    }
+
     @Test func anUnsafePreimageCannotPublishAnEditOrRemoval() throws {
         let store = try temporaryStore()
         defer { try? FileManager.default.removeItem(at: store.rootURL) }
