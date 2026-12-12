@@ -30,10 +30,6 @@ public protocol LampSyncPassParticipant: Sendable {
     /// Takes in the workspace files a pass staged in `folder`, at their
     /// published paths, together: a workspace is a tree with one importer.
     func takeInWorkspaceFiles(stagedIn folder: URL) async throws
-    /// Removes a workspace's source deleted on another device.
-    func removeContextFile(
-        folder: String, relativePath: String, expecting digest: String?, attachment: LampSyncSourceAttachment?
-    ) async throws
 
     // What a pass gathers from it (`LampSyncLibraryPass`).
 
@@ -52,7 +48,7 @@ public protocol LampSyncPassParticipant: Sendable {
 /// Each install is the same library call the archive pass made for that
 /// kind of file; a file arrives on its own rather than inside a
 /// library-sized archive. The client supplies its workspace support through
-/// `LampSyncPassParticipant`. Core's skill store applies skill deletions.
+/// `LampSyncPassParticipant`. Core's stores apply skill and source deletions.
 public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// The kinds `install` merges *into* the library rather than keeping as
     /// a file of their own.
@@ -1002,8 +998,9 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     ) async throws {
         if case .contextFile(let folder, let relativePath) = LampSyncLocalDeletion.target(of: path) {
             guard let participant else { throw PassError.unsupported(path) }
-            return try await participant.removeContextFile(
-                folder: folder, relativePath: relativePath, expecting: gatheredDigest, attachment: attachment
+            return try await removeContextFile(
+                folder: folder, relativePath: relativePath, expecting: gatheredDigest,
+                attachment: attachment, participant: participant
             )
         }
         if case .skillFile(let name, let relativePath) = LampSyncLocalDeletion.target(of: path) {
@@ -1021,6 +1018,21 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         }
         guard let participant else { throw PassError.unsupported(path) }
         try await removeDocument(path, agreedDigest: agreedDigest, participant: participant)
+    }
+
+    /// Resolve the participant's root on the owner before checking the file.
+    /// The store checks the live attachment before unlinking, settles the
+    /// ledger even for an absent source and prunes the last shared link.
+    @LampWritingWorkspaceFiles
+    private func removeContextFile(
+        folder: String, relativePath: String, expecting digest: String?,
+        attachment: LampSyncSourceAttachment?, participant: any LampSyncPassParticipant
+    ) throws {
+        try LampWorkspaceContextFileStore.removeDeletedSource(
+            relativePath: relativePath, expecting: digest, attachment: attachment,
+            in: participant.documentsRoot.appendingPathComponent(folder, isDirectory: true),
+            libraryRootURL: library.rootURL, fileManager: fileManager
+        )
     }
 
     @LampWritingWorkspaceFiles

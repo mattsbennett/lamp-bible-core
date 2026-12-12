@@ -723,7 +723,7 @@ struct LampWritingDocumentStoreTests {
 }
 
 /// A value read and written under a lock, from the race tests' threads.
-private final class LockedValue<Value>: @unchecked Sendable {
+final class LockedValue<Value>: @unchecked Sendable {
     private let lock = NSLock()
     private var value: Value
     init(_ value: Value) { self.value = value }

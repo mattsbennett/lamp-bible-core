@@ -165,7 +165,8 @@ struct LampSyncLibraryPassInstallChecksTests {
     @Test func aManifestRemovalCarriesTheGatheredDigest() async throws {
         let client = try Client()
         defer { client.remove() }
-        let participant = RecordingParticipant(documentsRoot: client.root.appendingPathComponent("Custom"))
+        let root = LampWritingWorkspace.root(libraryRootURL: client.library.rootURL)
+        let participant = RecordingParticipant(documentsRoot: root)
         let path = "Workspaces/Writing/W1/Context/map.pdf"
         let deletion: Int64 = 4_000_000_000_000
         try LampSyncRemovedModules.update(inLibraryAt: client.library.rootURL) { $0.record(path, at: deletion) }
@@ -173,13 +174,19 @@ struct LampSyncLibraryPassInstallChecksTests {
         try #require(client.lastOutcome?.written?.bundle.manifest.entry(at: path)?.deletedAt == deletion)
 
         // No upload record exists for this file. Only the gather knows its bytes.
-        let file = client.root.appendingPathComponent("map.pdf")
-        let data = Data("map".utf8)
-        try data.write(to: file)
+        let folder = root.appendingPathComponent("W1", isDirectory: true)
+        let file = folder.appendingPathComponent("context/map.pdf")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("map".utf8).write(to: file)
+        var ledger = LampWorkspaceFileLedger()
+        try ledger.noteChanges(in: folder)
+        try await ledger.save(in: folder)
+        try #require(ledger.synced?["Context/map.pdf"] != nil)
         participant.candidates = [.init(path: path, kind: .workspaceFile, url: file)]
         _ = try await client.pass(participant: participant)
-        let digest = LampSyncContentRevision.digest(for: data)
-        #expect(participant.events.contains("removed source W1/map.pdf expecting \(digest)"))
+        #expect(client.lastOutcome?.deletedLocally == [path])
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(LampWorkspaceFileLedger.load(in: folder).synced?["Context/map.pdf"] == nil)
     }
 
     @Test func aDocumentsOnlyPassSkipsRevisionInventory() async throws {

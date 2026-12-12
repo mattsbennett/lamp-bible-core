@@ -208,8 +208,14 @@ values handed to the pass.
      leans on the same comparison.
    - A new document is created outside the lock, so an intake that found
      it absent can replace it without a kept copy.
-6. The sources' store and the offload model; nothing offloads off Apple
-   (0159), so its tests are Apple's.
+6. Done: a workspace's sources (`LampWorkspaceContextFileStore`: attaching,
+   removing, consolidating, pruning shared objects, verified unlink,
+   offloading) and the offload model (`LampWorkspaceSourceOffload`: the
+   sweep, rows, verification, the server's observations and the lock) are
+   core's. Offloading refuses volumes off Apple (0159) and its tests are
+   Apple's. A pass removes a source for the manifest itself, so the
+   participant loses that requirement; the Mac keeps the controller's
+   scheduling, the editor's state and the exporter and importer.
 7. The exporter and importer, the gather's workspace half, and what a pass
    wrote (`WorkspaceDocumentsTakenIn`); the participant goes.
 

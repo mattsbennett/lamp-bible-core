@@ -121,6 +121,11 @@ struct LampWritingWorkspaceOwnershipTests {
             indent: "        "
         ),
         Surface(
+            file: "LampWorkspaceContextFileStore.swift",
+            declaration: "public enum LampWorkspaceContextFileStore {",
+            exemptions: [:]
+        ),
+        Surface(
             file: "LampWorkspaceTextFileStore.swift",
             declaration: "public enum LampWorkspaceTextFileStore {",
             exemptions: [
@@ -210,6 +215,19 @@ struct LampWritingWorkspaceOwnershipTests {
     @Test(arguments: [
         ("Sources/LampCore/LampSyncRemovedModules.swift", "static func queueToolOutput("),
         ("Sources/LampCore/LampSyncLibrarySide.swift", "private func takeInDocument("),
+        ("Sources/LampCore/LampSyncLibrarySide.swift", "private func removeContextFile("),
+        ("Sources/LampCore/LampWorkspaceSourceOffload.swift", "public static func workspaces("),
+        ("Sources/LampCore/LampWorkspaceSourceOffload.swift", "public static func rows(\n        inWorkspaceAt"),
+        ("Sources/LampCore/LampWorkspaceSourceOffload.swift", "public static func verify("),
+        ("Sources/LampCore/LampWorkspaceSourceOffload.swift", "static func lastActivity("),
+        ("Sources/LampCore/LampWorkspaceSourceOffload.swift", "static func contextRelativePaths("),
+        ("Sources/LampCore/LampWorkspaceContextFileStore.swift", "private static func unlinkVerifiedFile("),
+        ("Sources/LampCore/LampWorkspaceContextFileStore.swift", "private static func validatedContextDirectory("),
+        ("Sources/LampCore/LampWorkspaceContextFileStore.swift", "private static func addDirectoryContents("),
+        ("Sources/LampCore/LampWorkspaceContextFileStore.swift", "private static func materialize("),
+        ("Sources/LampCore/LampWorkspaceContextFileStore.swift", "private static func ensureObject("),
+        ("Sources/LampCore/LampWorkspaceContextFileStore.swift", "private static func pruneObjects("),
+        ("Sources/LampCore/LampWorkspaceContextFileStore.swift", "private static func makeReadOnly("),
         ("Sources/LampCore/LampSyncLibrarySide.swift", "private func removeDocument("),
         ("Sources/LampCore/LampWritingDocumentStore.swift", "static func writeOpened(\n"),
         ("Sources/LampCore/LampWritingDocumentStore.swift", "public static func mergeDownloaded("),

@@ -195,8 +195,8 @@ struct LampWritingWorkspaceTests {
 }
 
 /// Tool output under a writing's sources, queued for removal from the server
-/// as a reader's removal would be. How the Mac's ledger and sweep treat it is
-/// tested there (`WorkspaceFileDeletionSyncTests`).
+/// as a reader's removal would be. The ledger and sweep skip tool
+/// folders together in `LampWorkspaceSourceRemovalTests`.
 struct LampToolOutputQueueTests {
     private func library() throws -> URL {
         let root = FileManager.default.temporaryDirectory

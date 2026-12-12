@@ -462,6 +462,26 @@ public enum LampAgentChatTranscriptStore {
         try encode(transcript).write(to: url, options: .atomic)
     }
 
+    /// Read every provider once for the chat list and the writing's activity
+    /// clock. A cleared conversation counts. An unreadable file still means
+    /// the workspace holds a transcript, even when none can be dated.
+    public static func activity(
+        in workspace: URL
+    ) -> (transcripts: [LampAgentChatTranscript], holdsTranscript: Bool) {
+        let folder = directory(in: workspace)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        let files = names.filter(isTranscriptFilename)
+        let transcripts = files
+            .compactMap { name -> LampAgentChatTranscript? in
+                guard let data = try? Data(contentsOf: folder.appendingPathComponent(name)),
+                      let transcript = try? decode(data),
+                      !(transcript.messages.isEmpty && transcript.startedAt == nil)
+                else { return nil }
+                return transcript
+            }
+        return (transcripts, !files.isEmpty)
+    }
+
     /// The folder in a workspace that holds its transcripts.
     public static func directory(in workspace: URL) -> URL {
         workspace.appendingPathComponent(metadataDirectoryName, isDirectory: true)
