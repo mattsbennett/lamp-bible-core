@@ -40,3 +40,10 @@ skewed clocks have no provable chronology.
 
 Keeping full snapshots costs space. Ordinary edits retain the tiered
 compaction policy of 0015.
+
+The new kinds land with their reader in one release, not reader first as
+0015 asks of a format change. Revision history is read only by the Mac,
+which has one user, the owner, who installs every build (2026-12-11);
+an older Mac reading a synced history skips the unknown kinds and leaves
+their files alone, and rolling back loses their entries from that
+build's history, not the files.

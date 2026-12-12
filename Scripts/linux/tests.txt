@@ -1,7 +1,7 @@
 # The tests core runs on Linux, by name, as check.sh --record last wrote
 # them. check.sh fails where one is no longer listed, or where fewer
 # than the floor ran.
-# floor 3692
+# floor 3695
 LampCoreTests.AgentRemoteModelConformanceTests/admit()
 LampCoreTests.AgentRemoteModelConformanceTests/approvalAnswer()
 LampCoreTests.AgentRemoteModelConformanceTests/channelOpens()
@@ -165,6 +165,8 @@ LampCoreTests.LampAgentRevisionStoreCompactionTests/aRevisionReplacedUnderAnOlde
 LampCoreTests.LampAgentRevisionStoreCompactionTests/aRunThatEndsWhereItBeganIsHiddenButKept()
 LampCoreTests.LampAgentRevisionStoreCompactionTests/anAutosaveContinuesFromAnAgentChangeItDidNotSee()
 LampCoreTests.LampAgentRevisionStoreCompactionTests/anAutosaveOfTextAnAgentAlreadyWroteIsNotRecordedTwice()
+LampCoreTests.LampAgentRevisionStoreCompactionTests/anEditInsideAnImportedRunCannotChangeTheUndoBaseline()
+LampCoreTests.LampAgentRevisionStoreCompactionTests/anImportedMergeCannotRetireAProtectedEvent()
 LampCoreTests.LampAgentRevisionStoreCompactionTests/anOlderIndependentCounterCannotHideANewTurn()
 LampCoreTests.LampAgentRevisionStoreCompactionTests/anUnrelatedMergeCannotFailAnAnswerAfterItLands()
 LampCoreTests.LampAgentRevisionStoreCompactionTests/autosavesWhileTypingLeaveOneRevisionOnDisk()
@@ -2594,6 +2596,7 @@ LampCoreTests.SyncVerificationCoverageTests/everyEntryIsModelledOrSaysWhyNot()
 LampCoreTests.SyncVerificationCoverageTests/everyEntryNamesAFileThatExists()
 LampCoreTests.SyncVerificationCoverageTests/everyNamedRuleIsInTheModel()
 LampCoreTests.SyncVerificationCoverageTests/everySyncSourceHasAnEntry()
+LampCoreTests.SyncVerificationCoverageTests/revisionBoundaryExplainsHowOrderingAffectsSync()
 LampCoreTests.TranslationSourceScopeTests/aLoneSourcesScopeIsInItsSentence()
 LampCoreTests.TranslationSourceScopeTests/aScopeIsReadAndLeadsItsSourcesLine()
 LampCoreTests.TranslationSourceTests/aChartSaysWhatItRestsOnThatWasMatchedAtBuild()
