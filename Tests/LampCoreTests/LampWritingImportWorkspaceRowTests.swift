@@ -200,45 +200,22 @@ struct LampWritingImportWorkspaceRowTests {
         let plan = try await LampWritingImport.plan(LampWritingImport.files(at: folder), in: library, workspace: workspace)
         let result = try await LampWritingImport.apply(plan, selecting: everything(plan), to: library, workspace: workspace)
         try #require(result.undo.workspaceFiles?.map(\.name) == ["outline.md"])
-        let (_, deletions) = try await sweep.value
+        await #expect(throws: LampLibrary.WritingDeletionsChanged.self) {
+            _ = try await sweep.value
+        }
         #expect(try await library.personalDevotionalIDs() == [id])
         #expect(try store.documents(writingID: id).map(\.text) == ["The ark"])
+
+        // The next pass gathers again. Only the unrelated deletion stands
+        // once the restored writing also protects its folded spelling.
+        let next = try await LampSyncBundleLedgers.prepareContribution(from: library)
+        let fresh = try await library.documentSweepCheck(for: LampWritingReviewStore.deletedWritings(in: next.personal))
+        let (_, deletions) = try await LampSyncLibraryPass.sweepDocuments(
+            for: participant, members: members, recheck: fresh
+        )
         let gone = try LampWritingWorkspaceLayout.documentPath(writingID: "gone", name: "remote.md")
         #expect(Set(deletions.keys) == [gone])
-
-        // The sweep spared the import, but a peer receiving its document
-        // alongside the prepared deletion would sweep it all over again.
-        let path = try LampWritingWorkspaceLayout.documentPath(writingID: id, name: "outline.md")
-        participant.candidates = try store.held().map { .init(path: $0.key, kind: .writingDocument, url: $0.value) }
-        let remote = LampSyncLibraryPassInstallChecksTests.MemoryStore()
-        let side = LampSyncLibrarySide(library: library, workspace: root, participant: participant) { _ in Data() }
-        let pass = LampSyncBundlePass(store: remote, library: side, source: "test")
-        var records = LampSyncFileRecords()
-        func publish(_ contribution: LampSyncBundleLedgers.Contribution) async throws -> LampSyncSettingsBundle {
-            let outcome = try await pass.run(gathering: {
-                let candidates = try await participant.workspaceCandidates(stagingIn: root)
-                var gathered = LampSyncBundlePass.Gathered()
-                gathered.local = LampSyncLocalFiles.describe(candidates).files
-                try #require(gathered.local.map(\.path) == [path])
-                gathered.withholdDocuments(ofWritingsDeletedIn: contribution.personal)
-                return gathered
-            }, records: &records, contributing: { try contribution.apply(to: &$0) })
-            try #require(outcome.failures.isEmpty)
-            return try #require(outcome.written?.bundle)
-        }
-
-        let first = try await publish(prepared)
-        let stale = try #require(LampSyncBundleLedgers.personalDeletions(in: first))
-        #expect(LampWritingReviewStore.deletedWritings(in: stale).contains(id))
-        #expect(first.manifest.entry(at: path) == nil)
-        #expect(remote.body(at: path) == nil)
-        #expect(records.record(path, in: "test") == nil)
-
-        let next = try await publish(LampSyncBundleLedgers.prepareContribution(from: library))
-        let current = try #require(LampSyncBundleLedgers.personalDeletions(in: next))
-        #expect(!LampWritingReviewStore.deletedWritings(in: current).contains(id))
-        #expect(next.manifest.entry(at: path)?.isMember == true)
-        #expect(remote.body(at: path) == Data("The ark".utf8))
+        #expect(try store.documents(writingID: id).map(\.text) == ["The ark"])
     }
 
     @Test func aWritingsFilesAreOneRowBesideItAndArriveWithIt() async throws {

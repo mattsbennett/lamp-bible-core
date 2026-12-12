@@ -2511,21 +2511,28 @@ public actor LampLibrary {
         var errorDescription: String? { "Sync stopped because the library’s user database was replaced." }
     }
 
+    struct WritingDeletionsChanged: LocalizedError {
+        var errorDescription: String? { "Sync stopped because a writing was deleted or restored during the pass." }
+    }
+
     /// Open the connection here, but take the snapshot on the workspace
     /// owner. Awaiting the library there would let an import place files
     /// between the read and the sweep.
-    func documentSweepCheck(for candidates: Set<String>) throws -> DocumentSweepCheck {
+    func documentSweepCheck(for prepared: Set<String>) throws -> DocumentSweepCheck {
         let url = userDatabaseURL
         let identity = try LampDatabaseFileRevision.identity(of: url)
         let queue = try openUserDatabase()
+        let expected = Set(prepared.map(LampExactID.init))
         return {
             // A restore can leave the open queue reading the old file.
             guard try LampDatabaseFileRevision.identity(of: url) == identity else { throw UserDatabaseReplaced() }
             return try queue.read { db in
-                let deleted = try candidates.filter {
-                    try LampPersonalLedgerStore.entry(db, .devotional, $0)?.isDeleted(itemModified: nil) == true
-                }
-                return (deleted, try Self.personalDevotionalIDs(db))
+                // Even an empty preparation needs a fresh read. A writing
+                // could have been deleted for the first time while we waited.
+                let current = try Self.personalDeletionLedger(db, for: .documentSweep)
+                let deleted = LampWritingReviewStore.deletedWritings(in: current)
+                guard Set(deleted.map(LampExactID.init)) == expected else { throw WritingDeletionsChanged() }
+                return (deleted, deleted.isEmpty ? [] : try Self.personalDevotionalIDs(db))
             }
         }
     }
@@ -6203,24 +6210,51 @@ public actor LampLibrary {
     /// Every recorded save and deletion of personal content on this device,
     /// merged with those synced from others.
     public func personalDeletionLedger() throws -> LampPersonalDeletionLedger {
-        let queue = try openUserDatabase()
-        return try queue.read { db in
-            var ledger = LampPersonalDeletionLedger()
-            for row in try Row.fetchAll(db, sql: """
-                SELECT kind, item_key, present_since, deleted_at FROM personal_sync_ledger
-                """) {
-                guard let kind = LampPersonalItemKind(rawValue: row["kind"]) else { continue }
-                ledger.set(
-                    LampPersonalDeletionLedger.Entry(
-                        presentSince: row["present_since"],
-                        deletedAt: row["deleted_at"]
-                    ),
-                    kind: kind,
-                    key: row["item_key"]
-                )
+        try openUserDatabase().read { try Self.personalDeletionLedger($0, for: .recorded) }
+    }
+
+    func personalDeletionContribution() throws -> LampPersonalDeletionLedger {
+        try openUserDatabase().read { try Self.personalDeletionLedger($0, for: .contribution) }
+    }
+
+    private enum LedgerRead { case recorded, contribution, documentSweep }
+
+    /// Join a writing's stored second to its deletion in the same snapshot,
+    /// by SQLite's exact id. Neither sync read changes the recorded ledger.
+    /// The sweep only needs the writing tombstones, even in a library with
+    /// thousands of notes and highlights.
+    private static func personalDeletionLedger(
+        _ db: Database, for purpose: LedgerRead
+    ) throws -> LampPersonalDeletionLedger {
+        var sql = "SELECT kind, item_key, present_since, deleted_at"
+        var arguments = StatementArguments()
+        if purpose == .recorded {
+            sql += " FROM personal_sync_ledger"
+        } else {
+            sql += """
+                , last_modified FROM personal_sync_ledger
+                LEFT JOIN personal_devotionals INDEXED BY idx_personal_devotionals_modified
+                    ON kind = ? AND deleted_at IS NOT NULL AND id = item_key
+                """
+            arguments = [LampPersonalItemKind.devotional.rawValue]
+            if purpose == .documentSweep {
+                sql += " WHERE kind = ? AND deleted_at IS NOT NULL"
+                arguments += [LampPersonalItemKind.devotional.rawValue]
             }
-            return ledger
         }
+        var ledger = LampPersonalDeletionLedger()
+        for row in try Row.fetchAll(db, sql: sql, arguments: arguments) {
+            guard let kind = LampPersonalItemKind(rawValue: row["kind"]) else { continue }
+            let key: String = row["item_key"]
+            ledger.set(
+                .init(presentSince: row["present_since"], deletedAt: row["deleted_at"]),
+                kind: kind, key: key
+            )
+            if purpose != .recorded, let modified: Int = row["last_modified"] {
+                ledger.accountForStoredWriting(key, modified: modified)
+            }
+        }
+        return ledger
     }
 
     /// Takes in another device's record; for each item, the later save and the

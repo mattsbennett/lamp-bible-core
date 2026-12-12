@@ -304,11 +304,12 @@ public struct LampSyncLibraryPass {
             store: store, library: passLibrary, source: source
         ).run(
             gathering: {
+                guard let ledgers else { throw LampSyncBundlePass.PrepareAgain() }
                 let gathered = try await self.gather(
                     library: library, store: store, source: source,
                     exports: exports, staging: staging,
                     highlightModuleIDs: highlightModuleIDs, manifest: manifest,
-                    agreed: agreedAtStart, preparedPersonal: ledgers?.personal,
+                    agreed: agreedAtStart, preparedPersonal: ledgers.personal,
                     passLibrary: passLibrary, learned: learned
                 )
                 gaps = gathered.gaps
@@ -419,16 +420,18 @@ public struct LampSyncLibraryPass {
         var observation: Observation?
     }
 
+    @TaskLocal static var beforeDocumentSweep: (@Sendable () async throws -> Void)?
+
     /// An import can restore a writing and place its files while the pass
     /// waits for this actor. Check both the ledger and the held IDs here,
     /// then list and remove in the same turn, taking each file's lock.
     @LampWritingWorkspaceFiles
     static func sweepDocuments(
         for participant: any LampSyncPassParticipant, members: [String: Int64],
-        recheck: LampLibrary.DocumentSweepCheck?
+        recheck: LampLibrary.DocumentSweepCheck
     ) throws -> (LampWritingDocumentStore, [String: Int64]) {
         let store = LampWritingDocumentStore(rootURL: participant.documentsRoot)
-        guard let current = try recheck?() else { return (store, [:]) }
+        let current = try recheck()
         let deletions = try store.deletions(
             deleted: current.deleted, held: current.held, members: members,
             now: Int64(Date().timeIntervalSince1970 * 1_000)
@@ -452,7 +455,7 @@ public struct LampSyncLibraryPass {
         highlightModuleIDs: [String: String],
         manifest: LampSyncLibraryManifest,
         agreed: LampSyncFileRecords,
-        preparedPersonal: LampPersonalDeletionLedger?,
+        preparedPersonal: LampPersonalDeletionLedger,
         passLibrary: LampSyncLibrarySide,
         learned: LampSyncLibrarySide.Learned
     ) async throws -> GatheredLibrary {
@@ -683,31 +686,38 @@ public struct LampSyncLibraryPass {
         candidates += decks.candidates
         result.gaps += decks.unplaceable
 
+        // The contribution is fixed before gathering. Compare all writing
+        // deletions on the owner before removing any file, including those
+        // of a writing that only the manifest still names.
+        let manifestTimes = Dictionary(
+            manifest.members.map { ($0.path, $0.presentSince ?? 0) }, uniquingKeysWith: max
+        )
+        let documentStore: LampWritingDocumentStore?
+        let documentDeletions: [String: Int64]
+        let recheck: LampLibrary.DocumentSweepCheck?
+        if let participant {
+            let prepared = LampWritingReviewStore.deletedWritings(in: preparedPersonal)
+            let check = try await library.documentSweepCheck(for: prepared)
+            try await Self.beforeDocumentSweep?()
+            (documentStore, documentDeletions) = try await Self.sweepDocuments(
+                for: participant, members: manifestTimes, recheck: check
+            )
+            recheck = check
+        } else {
+            (documentStore, documentDeletions, recheck) = (nil, [:], nil)
+        }
+
         // Each writing's review marks. A deleted writing's go with it
         // everywhere, and are swept first, so a file removed here is not
         // also offered for upload.
         let personalLedger = try await library.personalDeletionLedger()
         let deletedWritings = LampWritingReviewStore.deletedWritings(in: personalLedger)
         let heldWritings = Set(writings.map(\.id))
-        let manifestTimes = Dictionary(
-            manifest.members.map { ($0.path, $0.presentSince ?? 0) }, uniquingKeysWith: max
-        )
         let reviewDeletions = try LampWritingReviewStore(rootURL: library.rootURL).deletions(
             deleted: deletedWritings, held: heldWritings, members: manifestTimes,
             now: Int64(Date().timeIntervalSince1970 * 1_000)
         )
         candidates += LampSyncLocalFiles.writingReviews(inLibraryAt: library.rootURL, fileManager: fileManager)
-        // Sweep documents before gathering workspaces.
-        let documentStore: LampWritingDocumentStore?
-        let documentDeletions: [String: Int64]
-        if let participant {
-            let recheck = deletedWritings.isEmpty ? nil : try await library.documentSweepCheck(for: deletedWritings)
-            (documentStore, documentDeletions) = try await Self.sweepDocuments(
-                for: participant, members: manifestTimes, recheck: recheck
-            )
-        } else {
-            (documentStore, documentDeletions) = (nil, [:])
-        }
 
         // Off the main thread, which this controller otherwise holds. Hashing
         // every file is most of a pass's own work, a second and a half on a
@@ -730,9 +740,6 @@ public struct LampSyncLibraryPass {
         // The detached gather does not hear a cancellation; the pass does.
         try Task.checkCancellation()
         result.gathered.local = described.files
-        if let preparedPersonal, participant != nil {
-            result.gathered.withholdDocuments(ofWritingsDeletedIn: preparedPersonal)
-        }
         // A revision this device compacted away leaves no file at its path, and
         // a member with no local copy is downloaded — then written back by
         // the merge and deleted again by the compaction that follows it, on
@@ -1047,6 +1054,9 @@ public struct LampSyncLibraryPass {
                 .map(\.path),
             from: store
         )
+        // Discovery can pick up documents placed by a restore after the
+        // sweep. Stop before the engine plans any publication from them.
+        _ = try await recheck?()
         // Which server this pass looked at, and what its manifest counts —
         // for what runs after it. Labelled with the source this gather's
         // store was built with, not whatever the settings say by the time
@@ -1083,21 +1093,5 @@ public struct LampSyncLibraryPass {
         try await Task.detached {
             try records.save(toLibraryAt: root, fileManager: fileManager)
         }.value
-    }
-}
-
-extension LampSyncBundlePass.Gathered {
-    /// An import can restore a writing while the sweep waits or before
-    /// workspace discovery. A peer would sweep any documents sent with
-    /// the deletion this pass already prepared. Leave them for the next pass.
-    mutating func withholdDocuments(ofWritingsDeletedIn ledger: LampPersonalDeletionLedger) {
-        let deleted = LampWritingReviewStore.deletedWritings(in: ledger)
-        guard !deleted.isEmpty else { return }
-        let folders = Set(deleted.map { LampWritingWorkspaceLayout.directoryName(for: $0) })
-        for file in local where file.kind == .writingDocument {
-            if let document = LampWritingWorkspaceLayout.document(ofPath: file.path), folders.contains(document.folder) {
-                withheld.insert(file.path)
-            }
-        }
     }
 }

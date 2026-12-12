@@ -17,6 +17,8 @@
         "portableImportOutcome",
         "editableCommit",
         "tombstoneDeletes",
+        "tombstoneDeletesSecondsCopy",
+        "writingContribution",
         "ownedSQLiteReplacement",
         "personalStudyModuleID",
         "personalStudyArchiveImport",
@@ -27,7 +29,7 @@
         "aStampedSaveIsKept",
         "aStampedDeletionDeletesTheCopy"
       ],
-      "boundary": "Only the library's sync paths are modelled: personal import and the deletion ledger. SQLite and filesystem behaviour are assumed. A writing or a note saved or deleted here is stamped by `LampPersonalSaveStamp` from what the write itself reads: the stored copy's second and the ledger's times. A note is saved over whatever is stored (`saveHeld` holding nothing): a verse holds one note, so nothing is held and checked; one kept with its own time is recorded present at it, or now if later, as is a note or a writing the person imports by hand, in the import's own write. A highlight set's own edit is stored in a later second by `saveStamp` too, but its ledger times stay on the clock, since the pass reads them as its file's (`LampSyncSavedAt`, `LampSyncHighlightModules.queuedDeletions`). A copy the person chooses is stamped the same way, after both copies (`saveStamp` over the later second): a writing's or a note's conflict choice through `LampPersonalLedgerStore.saveHeld`, and an import's chosen conflict, restore or undo by the import, before the store records it present at its own time."
+      "boundary": "Only the library's sync paths are modelled: personal import and the deletion ledger. SQLite and filesystem behaviour are assumed. Ledger application, contribution preparation and the document sweep use the stored writing's modification second. Each contribution and sweep reads its ledger and stored seconds in one database snapshot. A writing or a note saved or deleted here is stamped by `LampPersonalSaveStamp` from what the write itself reads: the stored copy's second and the ledger's times. A note is saved over whatever is stored (`saveHeld` holding nothing): a verse holds one note, so nothing is held and checked; one kept with its own time is recorded present at it, or now if later, as is a note or a writing the person imports by hand, in the import's own write. A highlight set's own edit is stored in a later second by `saveStamp` too, but its ledger times stay on the clock, since the pass reads them as its file's (`LampSyncSavedAt`, `LampSyncHighlightModules.queuedDeletions`). A copy the person chooses is stamped the same way, after both copies (`saveStamp` over the later second): a writing's or a note's conflict choice through `LampPersonalLedgerStore.saveHeld`, and an import's chosen conflict, restore or undo by the import, before the store records it present at its own time."
     },
     "Sources/LampCore/LampPersonalExportSchema.swift": {
       "boundary": "Declares the shape each personal kind is written as, apart from what a *compiler* writes. It decides nothing at sync time; it is what both apps' writers are pinned against — LampPersonalExportShapeTests here, and the phone's own pins against the same declarations."
@@ -57,6 +59,8 @@
       "rules": [
         "tombstoneDeletes",
         "tombstoneDeletesSecondsCopy",
+        "writingContribution",
+        "aPeerSeesTheStoredWritingVerdict",
         "stampSet",
         "stampCleared",
         "deletionInsideTheSavesSecondKeepsTheCopy",
@@ -76,7 +80,7 @@
         "tombstoneSecondsCopy",
         "tombstoneMerge"
       ],
-      "boundary": "Its item keys are spelled here once, for both clients. Recording a save or a deletion keeps the later time, as `later`. Its own times are milliseconds while the item's modification comes from a file in seconds, so a deletion counts only once the second the copy was saved in has passed. A save stamped by `saveStamp` is recorded at or after the start of the second it is stored as, so the exact reading applies to it."
+      "boundary": "Its item keys are spelled here once, for both clients. Recording a save or a deletion keeps the later time, as `later`. Its own times are milliseconds while the item's modification comes from a file in seconds, so a deletion counts only once the second the copy was saved in has passed. A save stamped by `saveStamp` is recorded at or after the start of the second it is stored as, so the exact reading applies to it. If a synced writing outlives a deletion on its stored second alone, the contribution records a presence at the start of that second or one millisecond after the deletion, whichever is later. This lets a peer without the row reach the same verdict."
     },
     "Sources/LampCore/LampPersonalLedgerStore.swift": {
       "rules": [
@@ -138,7 +142,7 @@
         "aDroppedReadingPartIsRestored",
         "aContributionNeverMovesBack"
       ],
-      "boundary": "The rules both apps follow with the bundle's ledgers: an unreadable personal ledger or plan-progress or book-reading ledger is skipped where it is read, a contribution joins rather than replaces, a client with nothing of its own leaves the bundle's as it was, and a client's whole plan ledger and book reading go in every pass. Applying them to a `LampLibrary`, and to its decks, and reading its own back out, is here too; the phone applies them to its own database.",
+      "boundary": "The rules both apps follow with the bundle's ledgers: an unreadable personal ledger or plan-progress or book-reading ledger is skipped where it is read, a contribution joins rather than replaces, a client with nothing of its own leaves the bundle's as it was, and a client's whole plan ledger and book reading go in every pass. The library prepares its personal ledger with the stored writing times before the join. The phone applies the ledgers to its own database.",
       "conformance": [
         "planContribution",
         "readingContribution"
@@ -159,7 +163,7 @@
         "aQuietRoundConverges",
         "publishedContentIsNeverLost"
       ],
-      "boundary": "One Design B pass over a `LampLibrary`: it gathers everything the library holds, and what a client keeps beside it through its `LampSyncPassParticipant`, and runs core's `LampSyncBundlePass` over it, with the settings, ledgers and records around the run, and hands the client what it did. Without a participant it plans no workspace file and no writing's document. With a participant the pass rechecks the deletion ledger and held writing IDs, then lists and removes eligible documents in one turn on LampWritingWorkspaceFiles before gathering workspace files. It stops if the user database's device or inode changed while it waited. A local document whose writing is deleted in the prepared contribution is withheld from that pass, even if an import has since restored the writing. Swift tests cover these checks around the modelled sweep. LampWritingWorkspaceOwnershipTests check the actor boundary. The decisions are core's; the order is the engine's. Held by `LampSyncEditableInstallChecks` over a real library (`LampSyncLibraryPassInstallChecksTests`), on Linux too."
+      "boundary": "One Design B pass over a `LampLibrary`: it gathers everything the library holds, and what a client keeps beside it through its `LampSyncPassParticipant`, and runs core's `LampSyncBundlePass` over it, with the settings, ledgers and records around the run, and hands the client what it did. Without a participant it plans no workspace file and no writing's document. With a participant the pass compares the complete set of writing deletions prepared for publication with a fresh snapshot on LampWritingWorkspaceFiles, even when the prepared set was empty. A change in either direction or a replaced database stops gathering before publication. On agreement it lists and removes documents in the same actor turn, with the folded held-ID protection of `documentSwept`. It checks again after workspace discovery so a restoration there also stops the pass. These snapshot checks and the next pass gathering again are Swift tests around the modelled decisions. LampWritingWorkspaceOwnershipTests check the actor boundary. The decisions are core's; the order is the engine's. Held by `LampSyncEditableInstallChecks` over a real library (`LampSyncLibraryPassInstallChecksTests`), on Linux too."
     },
     "Sources/LampCore/LampSyncLibrarySide.swift": {
       "rules": [
