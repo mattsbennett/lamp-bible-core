@@ -30,7 +30,7 @@ public struct LampWritingDocumentStore: Sendable {
         public let modified: Date?
 
         public var id: String { name }
-        public var text: String { String(decoding: LampWorkspaceTextFileStore.payload(data), as: UTF8.self) }
+        public var text: String { String(decoding: data, as: UTF8.self) }
         public var isKeptCopy: Bool { LampWritingWorkspaceLayout.isKeptCopy(name) }
     }
 
@@ -296,9 +296,12 @@ public struct LampWritingDocumentStore: Sendable {
         beforePublishing: ((URL) throws -> Void)? = nil
     ) throws -> LampWorkspaceTextFileStore.SaveResult {
         try locks.holding(url) {
-            let data = try LampWorkspaceTextFileStore.editableData(contents)
-            let current = try openedText(at: url, in: workspace)
-            let result = openedDocumentSave(contents, current: current, expecting: expectation)
+            let current = try openedFileIsPresent(at: url, in: workspace)
+                ? LampWorkspaceTextFileStore.editableFile(at: url) : nil
+            let data = try LampWorkspaceTextFileStore.editableData(
+                contents, preservingSignature: current?.hasSignature == true
+            )
+            let result = openedDocumentSave(contents, current: current?.text, expecting: expectation)
             if case .saved = result {
                 if current == nil {
                     // Readers outside the lock must see the whole file on first sight.
@@ -335,11 +338,6 @@ public struct LampWritingDocumentStore: Sendable {
             break
         }
         return .saved(previous: current)
-    }
-
-    private static func openedText(at url: URL, in workspace: URL) throws -> String? {
-        guard try openedFileIsPresent(at: url, in: workspace) else { return nil }
-        return try LampWorkspaceTextFileStore.editableText(at: url)
     }
 
     /// Check the original route on open and again on save, even for a missing

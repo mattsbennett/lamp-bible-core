@@ -122,7 +122,10 @@ public enum LampWorkspaceTextFileStore {
                   values.isSymbolicLink != true,
                   supportedExtensions.contains(url.pathExtension.lowercased()),
                   !excluded.contains(url.lastPathComponent.lowercased()),
-                  let contents = try? editableText(at: url) else {
+                  // The Mac treats an omitted companion as removed. Keep listing
+                  // valid UTF-8 containing NUL even though a save must refuse it.
+                  let data = try? Data(contentsOf: url),
+                  let contents = editorText(data) else {
                 return nil
             }
             return LampWorkspaceTextFileSnapshot(url: url, contents: contents)
@@ -165,33 +168,36 @@ public enum LampWorkspaceTextFileStore {
         return fileComponents.dropFirst(workspaceComponents.count).joined(separator: "/")
     }
 
-    static func isEditableText(_ text: String) -> Bool {
-        !text.utf8.contains(0)
-    }
+    private static let signature = Data("\u{FEFF}".utf8)
 
-    static func editableData(_ text: String) throws -> Data {
-        guard isEditableText(text) else { throw CocoaError(.fileWriteInapplicableStringEncoding) }
-        // Escape a literal leading mark with the signature every reader consumes.
-        if text.unicodeScalars.first == "\u{FEFF}" {
-            return Data("\u{FEFF}".utf8) + Data(text.utf8)
+    static func editableData(_ text: String, preservingSignature: Bool = false) throws -> Data {
+        // Without an existing signature the editor would consume the writer's
+        // first scalar on reopening. Never invent a signature to escape it.
+        guard !text.utf8.contains(0), preservingSignature || text.unicodeScalars.first != "\u{FEFF}" else {
+            throw CocoaError(.fileWriteInapplicableStringEncoding)
         }
-        return Data(text.utf8)
+        return preservingSignature ? signature + Data(text.utf8) : Data(text.utf8)
     }
 
-    /// One leading UTF-8 signature is metadata on every platform.
-    static func payload(_ data: Data) -> Data {
-        let signature = "\u{FEFF}".utf8
-        return data.starts(with: signature) ? data.dropFirst(signature.count) : data
+    /// The Mac editor consumes one signature. Document.text decodes all bytes.
+    private static func editorText(_ data: Data) -> String? {
+        let bytes = data.starts(with: signature) ? data.dropFirst(signature.count) : data
+        return String(validating: bytes, as: UTF8.self)
     }
 
-    static func editableText(at url: URL) throws -> String {
-        let bytes = payload(try Data(contentsOf: url))
-        guard let text = String(validating: bytes, as: UTF8.self), isEditableText(text) else {
+    static func editableText(in data: Data) -> String? {
+        guard let text = editorText(data), !text.utf8.contains(0) else { return nil }
+        return text
+    }
+
+    static func editableFile(at url: URL) throws -> (text: String, hasSignature: Bool) {
+        let data = try Data(contentsOf: url)
+        guard let text = editableText(in: data) else {
             throw CocoaError(.fileReadInapplicableStringEncoding, userInfo: [
                 NSLocalizedDescriptionKey: "\(url.lastPathComponent) is not a text file, so it can't be edited here.",
             ])
         }
-        return text
+        return (text, data.starts(with: signature))
     }
 
     /// Opens any readable text file inside the workspace, at any depth,
@@ -218,7 +224,7 @@ public enum LampWorkspaceTextFileStore {
                 NSLocalizedDescriptionKey: "Choose a file inside this writing's workspace without going through a symbolic link.",
             ])
         }
-        return try LampWorkspaceTextFileSnapshot(url: url, contents: editableText(at: url))
+        return try LampWorkspaceTextFileSnapshot(url: url, contents: editableFile(at: url).text)
     }
 
     public enum Expectation: Equatable, Sendable {
@@ -244,6 +250,15 @@ public enum LampWorkspaceTextFileStore {
         expecting expectation: Expectation
     ) throws -> SaveResult {
         try LampWritingDocumentStore.writeOpened(contents, to: fileURL, in: workspaceURL, expecting: expectation)
+    }
+
+    /// Compatibility for the Mac editor while it still compares before calling.
+    public static func writeOpened(
+        _ contents: String,
+        to fileURL: URL,
+        in workspaceURL: URL
+    ) throws {
+        _ = try writeOpened(contents, to: fileURL, in: workspaceURL, expecting: .force)
     }
 
     // MARK: - Deleting a document
@@ -310,7 +325,7 @@ public enum LampWorkspaceTextFileStore {
         // Read as the editor reads it, so a byte-order mark it drops is not
         // a change.
         if let expected {
-            guard let held = try? editableText(at: fileURL), held == expected else {
+            guard let held = try? editableFile(at: fileURL).text, held == expected else {
                 throw TrashRefusal.fileChanged(name)
             }
         }

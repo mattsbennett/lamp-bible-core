@@ -787,7 +787,8 @@ extension LampSyncLibrarySideTests {
         #expect(await LampWorkspaceFileLedger.lastSyncHeld(document: "outline.md", in: folder))
     }
 
-    @Test func aSavedLeadingMarkReadsTheSameInTheEditorDocumentsAndReview() async throws {
+    @Test(arguments: [Data(), Data([0xff]), Data([0])])
+    func aSignedDownloadKeepsItsBytesAndCarriesReviewOnlyOntoEditableText(suffix: Data) async throws {
         let (library, root, workspace) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }
         _ = try await library.savePersonalDevotional(LampDevotional(
@@ -806,15 +807,27 @@ extension LampSyncLibrarySideTests {
             from: "The first paragraph.\n\nAlpha beta gamma.", to: held
         ))
 
-        let submitted = "\u{FEFF}" + held
+        let edited = "A new first paragraph.\n\nAlpha BETA gamma."
+        let bytes = Data(("\u{FEFF}" + edited).utf8) + suffix
         let arriving = workspace.appendingPathComponent(name)
-        _ = try LampWorkspaceTextFileStore.writeOpened(submitted, to: arriving, in: workspace, expecting: .absent)
-        let opened = try LampWorkspaceTextFileStore.openableSnapshot(at: arriving, in: workspace)
-        #expect(opened.contents.utf8.elementsEqual(submitted.utf8))
+        try bytes.write(to: arriving)
         _ = try await pass.install(path, from: arriving, agreedDigest: LampSyncContentRevision.digest(for: Data()))
         let document = try #require(try store.documents(writingID: "w").first { $0.name == name })
-        #expect(document.text.utf8.elementsEqual(submitted.utf8))
-        #expect(try reviews.review(writingID: "w", document: name).anchors == [LampWritingReview.digest(of: submitted)])
+        #expect(document.data == bytes)
+        let anchors = try reviews.review(writingID: "w", document: name).anchors
+        let file = try store.url(writingID: "w", name: name)
+        let folder = store.folderURL(writingID: "w")
+        if suffix.isEmpty {
+            #expect(document.text.utf8.elementsEqual(bytes))
+            let opened = try LampWorkspaceTextFileStore.openableSnapshot(at: file, in: folder)
+            #expect(opened.contents.utf8.elementsEqual(edited.utf8))
+            #expect(anchors == [LampWritingReview.digest(of: edited)])
+        } else {
+            #expect(throws: CocoaError.self) {
+                try LampWorkspaceTextFileStore.openableSnapshot(at: file, in: folder)
+            }
+            #expect(anchors == [LampWritingReview.digest(of: held)])
+        }
     }
 
     /// What a participant is told, and when. A body arriving is said before

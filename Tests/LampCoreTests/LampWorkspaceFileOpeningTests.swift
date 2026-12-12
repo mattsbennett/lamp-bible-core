@@ -127,6 +127,13 @@ struct LampWorkspaceFileOpeningTests {
         #expect(try LampWorkspaceTextFileStore.writeOpened("after", to: file, in: workspace, expecting: .text("before"))
             == .saved(previous: "before"))
         #expect(try String(contentsOf: file, encoding: .utf8) == "after")
+
+        // The pushed editor can still replace an existing file or keep a removed one.
+        try LampWorkspaceTextFileStore.writeOpened("replace", to: file, in: workspace)
+        #expect(try Data(contentsOf: file) == Data("replace".utf8))
+        try FileManager.default.removeItem(at: file)
+        try LampWorkspaceTextFileStore.writeOpened("keep", to: file, in: workspace)
+        #expect(try Data(contentsOf: file) == Data("keep".utf8))
     }
 
     @Test func aDirectoryLinkWithinTheWorkspaceCannotOpenAnEditableTab() throws {
@@ -149,11 +156,15 @@ struct LampWorkspaceFileOpeningTests {
         #expect(try Data(contentsOf: file) == Data("original".utf8))
     }
 
-    @Test func companionsWithNullAreNeitherListedNorCreated() throws {
+    @Test func companionsWithNullStayListedButCannotBeOpenedOrCreated() throws {
         let workspace = try makeWorkspace()
         defer { try? FileManager.default.removeItem(at: workspace) }
-        try Data("a\0b".utf8).write(to: workspace.appendingPathComponent("existing.md"))
-        #expect(try LampWorkspaceTextFileStore.snapshots(in: workspace).isEmpty)
+        let existing = workspace.appendingPathComponent("existing.md")
+        try Data("a\0b".utf8).write(to: existing)
+        #expect(try LampWorkspaceTextFileStore.snapshots(in: workspace).map(\.contents) == ["a\0b"])
+        #expect(throws: CocoaError.self) {
+            try LampWorkspaceTextFileStore.openableSnapshot(at: existing, in: workspace)
+        }
         #expect(throws: CocoaError.self) {
             try LampWorkspaceTextFileStore.createMarkdownDocument(
                 named: "new.md", in: workspace, initialContents: "a\0b"
@@ -228,20 +239,57 @@ struct LampWorkspaceFileOpeningTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: workspace.path).sorted() == ["deck", "notes.md"])
     }
 
-    @Test func aSubmittedLeadingMarkSurvivesTheNextConditionalSave() throws {
+    @Test func anEditPreservesTheFilesSignatureAndAllSubmittedScalars() throws {
         let workspace = try makeWorkspace()
         defer { try? FileManager.default.removeItem(at: workspace) }
-        let initial = "\u{FEFF}initial"
-        let file = try LampWorkspaceTextFileStore.createMarkdownDocument(
-            named: "marked.md", in: workspace, initialContents: initial
-        ).url
-        #expect(try LampWorkspaceTextFileStore.snapshots(in: workspace).first?.contents == initial)
-        let submitted = "\u{FEFF}edit"
-        #expect(try LampWorkspaceTextFileStore.writeOpened(submitted, to: file, in: workspace, expecting: .force)
-            == .saved(previous: initial))
-        #expect(try LampWorkspaceTextFileStore.openableSnapshot(at: file, in: workspace).contents == submitted)
-        #expect(try LampWorkspaceTextFileStore.writeOpened("next", to: file, in: workspace, expecting: .text(submitted))
-            == .saved(previous: submitted))
+        let file = workspace.appendingPathComponent("marked.md")
+        let signature = Data([0xef, 0xbb, 0xbf])
+        try (signature + Data("initial".utf8)).write(to: file)
+        #expect(try LampWorkspaceTextFileStore.snapshots(in: workspace).first?.contents == "initial")
+        let edit = "Cafe\u{301}\u{FEFF}."
+        try LampWorkspaceTextFileStore.writeOpened(edit, to: file, in: workspace)
+        #expect(try Data(contentsOf: file) == signature + Data(edit.utf8))
+        let opened = try LampWorkspaceTextFileStore.openableSnapshot(at: file, in: workspace)
+        #expect(opened.contents.utf8.elementsEqual(edit.utf8))
+        #expect(try LampWorkspaceTextFileStore.writeOpened("next", to: file, in: workspace, expecting: .text(edit))
+            == .saved(previous: edit))
+        #expect(try Data(contentsOf: file) == signature + Data("next".utf8))
+
+        // Only the first of two existing marks is the file's signature.
+        let literal = "\u{FEFF}text"
+        try (signature + Data(literal.utf8)).write(to: file)
+        let marked = try LampWorkspaceTextFileStore.openableSnapshot(at: file, in: workspace)
+        #expect(marked.contents.utf8.elementsEqual(literal.utf8))
+        let revised = marked.contents + " edited"
+        #expect(try LampWorkspaceTextFileStore.writeOpened(revised, to: file, in: workspace, expecting: .text(literal))
+            == .saved(previous: literal))
+        #expect(try Data(contentsOf: file) == signature + Data((literal + " edited").utf8))
+    }
+
+    @Test func aLiteralLeadingMarkCannotBecomeASignature() throws {
+        let workspace = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let file = workspace.appendingPathComponent("notes.md")
+        let submitted = "\u{FEFF}typed"
+        #expect(throws: CocoaError.self) {
+            try LampWorkspaceTextFileStore.createMarkdownDocument(
+                named: "notes.md", in: workspace, initialContents: submitted
+            )
+        }
+        #expect(throws: CocoaError.self) {
+            try LampWorkspaceTextFileStore.writeOpened(submitted, to: file, in: workspace, expecting: .absent)
+        }
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        let original = Data("original".utf8)
+        try original.write(to: file)
+        #expect {
+            try LampWorkspaceTextFileStore.writeOpened(submitted, to: file, in: workspace)
+        } throws: { ($0 as? CocoaError)?.code == .fileWriteInapplicableStringEncoding }
+        #expect(try Data(contentsOf: file) == original)
+        #expect(throws: CocoaError.self) {
+            try LampWorkspaceTextFileStore.writeOpened(submitted, to: file, in: workspace, expecting: .text("original"))
+        }
+        #expect(try Data(contentsOf: file) == original)
     }
 
     @Test func identicalTextPreservesBytesAndDateAndForceReturnsTheDisplacedText() throws {
@@ -268,7 +316,7 @@ struct LampWorkspaceFileOpeningTests {
         let answer = try LampWorkspaceTextFileStore.writeOpened("restore", to: file, in: workspace, expecting: .force)
         guard case .saved(let previous?) = answer else { Issue.record("Unexpected result \(answer)"); return }
         #expect(previous.utf8.elementsEqual(text.utf8))
-        #expect(try Data(contentsOf: file) == Data("restore".utf8))
+        #expect(try Data(contentsOf: file) == Data("\u{FEFF}restore".utf8))
         try FileManager.default.removeItem(at: file)
         #expect(try LampWorkspaceTextFileStore.writeOpened("again", to: file, in: workspace, expecting: .force)
             == .saved(previous: nil))

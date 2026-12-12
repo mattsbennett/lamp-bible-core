@@ -119,6 +119,24 @@ struct LampWritingDocumentStoreTests {
 
     private func digest(_ text: String) -> String { LampSyncContentRevision.digest(for: Data(text.utf8)) }
 
+    @Test(arguments: [0, 1, 2])
+    func aPhoneEditRetainsEveryLeadingMark(count: Int) throws {
+        let store = try temporaryStore()
+        defer { try? FileManager.default.removeItem(at: store.rootURL) }
+        let original = String(repeating: "\u{FEFF}", count: count) + "Cafe\u{301}"
+        #expect(try store.write(Data(original.utf8), writingID: "w", name: "notes.md", replacing: nil))
+        let opened = try #require(try store.documents(writingID: "w").first)
+        #expect(opened.text.utf8.elementsEqual(original.utf8))
+
+        let submitted = opened.text + " edited"
+        #expect(try store.write(
+            Data(submitted.utf8), writingID: "w", name: "notes.md", replacing: Data(opened.text.utf8)
+        ))
+        let reopened = try #require(try store.documents(writingID: "w").first)
+        #expect(reopened.data == Data((original + " edited").utf8))
+        #expect(reopened.text.utf8.elementsEqual(reopened.data))
+    }
+
     /// A new name that differs from one already there only in case is
     /// refused: one file here, two on the server.
     @Test func aNameDifferingOnlyInCaseIsRefused() throws {

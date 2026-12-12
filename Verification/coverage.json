@@ -1013,7 +1013,7 @@
       "conformance": [
         "openedDocumentSave"
       ],
-      "boundary": "An opened save supplies the expected text, absence or intentional force. LampWorkspaceFileOpeningTests check nested paths, links, UTF-8 decoding, byte-order marks and preservation of unchanged bytes and dates. Import undo compares exact bytes separately."
+      "boundary": "The conditional writer accepts expected editor text, absence or force. The model assumes an encodable submission. Hand opening and saving require strict UTF-8 without NUL. Companion discovery still lists UTF-8 containing NUL because the Mac treats an omission as removal. The editor and review carry consume one signature. A save preserves an existing signature and refuses a leading U+FEFF that would be lost on reopening. LampWorkspaceFileOpeningTests check these boundaries, nested paths, links, exclusive recreation and the exact observed spelling, bytes and date of a no-op. Import undo compares exact bytes separately."
     },
     "Sources/LampCore/LampWritingDocumentStore.swift": {
       "rules": [
@@ -1025,7 +1025,7 @@
         "aHeldWritingKeepsItsDocuments",
         "aSweepRemovesTheWriteItIsDatedAfter"
       ],
-      "boundary": "Applies `LampWritingDocumentMerge` under a lock per file, writing a kept copy before replacing the original. The same process-wide lock covers an opened save from validation through comparison and publication. Lean assumes this order and models decoded text by identity. LampWritingDocumentStoreTests exercise contention with intake. Other processes do not share the lock.",
+      "boundary": "Applies `LampWritingDocumentMerge` under a lock per file, writing a kept copy before replacing the original. The same process-wide lock covers an opened save from validation through comparison and publication. Lean assumes this order and models decoded editor text by identity. Document.text decodes all bytes, including an initial U+FEFF, so a signed file can have different review digests on the phone and Mac. LampWritingDocumentStoreTests exercise byte-exact phone replacements and contention with intake. Other processes do not share the lock.",
       "conformance": [
         "documentSwept",
         "documentDeletionStamp"
@@ -1221,10 +1221,7 @@
       "boundary": "Shows a set-aside conflict and passes the person's choice to LampLibrary.resolveSyncConflict; the choice itself is core's."
     },
     "../lamp-bible-macos/Sources/LampBibleMac/Library/DevotionalEditorView.swift": {
-      "rules": [
-        "openedDocumentSave"
-      ],
-      "boundary": "The Mac editor expects the persisted text for edits and revision restores. Keep Mine expects the version shown, and Keep It expects absence. Core compares and writes under the document lock. WorkspaceConflictTests, WorkspaceDiskChangeTests and PageReleaseReadsTests check the page hand-off, conflict answers, close and Trash preparation, history, review carry and restore settlement on the main actor."
+      "boundary": "The Mac editor compares separately and supplies no expectation. Its three-argument writeOpened forwards as force, so a download after the editor's comparison can still be overwritten. WorkspaceConflictTests and WorkspaceDiskChangeTests cover editor conflict and disk-change handling."
     },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncErrorText.swift": {
       "boundary": "Sentences for sync errors shown to the person. Core's errors now carry their own descriptions; this decides nothing."
