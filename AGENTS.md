@@ -52,8 +52,8 @@ it, while you work.
 ## Making a change
 
 - A substantial change follows the `lamp-change-workflow` skill
-  (`.claude/skills/`). In order: plan, implement, review with Codex, fix what
-  the review confirms, and go back to the planner when evidence contradicts
+  (`.claude/skills/`). In order: plan, implement, review, fix what the
+  review confirms, and go back to the planner when evidence contradicts
   the plan. Push without asking once the review loop has closed, the full
   suite passes and the citation check is clean.
 - Lamp's terms are in [GLOSSARY.md](GLOSSARY.md). Decision records live in
