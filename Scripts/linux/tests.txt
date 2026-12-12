@@ -1,7 +1,7 @@
 # The tests core runs on Linux, by name, as check.sh --record last wrote
 # them. check.sh fails where one is no longer listed, or where fewer
 # than the floor ran.
-# floor 3729
+# floor 3731
 LampCoreTests.AgentRemoteModelConformanceTests/admit()
 LampCoreTests.AgentRemoteModelConformanceTests/approvalAnswer()
 LampCoreTests.AgentRemoteModelConformanceTests/channelOpens()
@@ -2062,6 +2062,7 @@ LampCoreTests.LampWritingDocumentStoreTests/aDeletionReturnsTheListedSpellingOfT
 LampCoreTests.LampWritingDocumentStoreTests/aDownloadOfANewDocumentIsTaken()
 LampCoreTests.LampWritingDocumentStoreTests/aLongSSpellingContendsWithIntakeOfStudy()
 LampCoreTests.LampWritingDocumentStoreTests/aNameDifferingOnlyInCaseIsRefused()
+LampCoreTests.LampWritingDocumentStoreTests/aPathRemovalIsRemoteUnlessTheWriterDeletedHere()
 LampCoreTests.LampWritingDocumentStoreTests/aPhoneEditRetainsEveryLeadingMark(count:)
 LampCoreTests.LampWritingDocumentStoreTests/aPublicationFollowsTheFilesystemSpellingOfAnOpenedName()
 LampCoreTests.LampWritingDocumentStoreTests/aSaveOverAChangedCopyIsRefused()
@@ -3009,6 +3010,7 @@ LampModuleKitTests.LampModuleCompilerTests/theBookGateAndItsLaterColumnsAreSepar
 LampModuleKitTests.LampModuleDeterminismTests/aDictionaryCarryingUnknownSenseKeysCompilesToTheSameBytes()
 LampModuleKitTests.LampModuleDeterminismTests/aSensesKeysAreStoredInSortedOrder()
 LampModuleKitTests.LampModuleDeterminismTests/compilingTheSameSourceTwiceGivesTheSameBytes()
+LampModuleKitTests.LampPathPublicTests/aModuleNameCanShareGraphemesWithBothDelimiters()
 LampModuleKitTests.LampPlatformFileTests/aFileIsGivenAnothersTimeExactly()
 LampModuleKitTests.LampPlatformFileTests/aPathThatWouldNotOpenIsNamedByWhatItHolds()
 LampModuleKitTests.LampPlatformFileTests/anAutoreleasePoolHandsBackWhatItsBodyDoes()
