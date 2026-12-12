@@ -130,17 +130,14 @@ public enum LampWorkspaceTextFileStore {
         to fileURL: URL,
         in workspaceURL: URL
     ) throws {
-        let workspace = workspaceURL.standardizedFileURL.resolvingSymlinksInPath()
-        let parent = fileURL.deletingLastPathComponent()
-            .standardizedFileURL
-            .resolvingSymlinksInPath()
-        guard parent == workspace,
+        guard fileURL.deletingLastPathComponent().standardizedFileURL.path.utf8
+                .elementsEqual(workspaceURL.standardizedFileURL.path.utf8),
               supportedExtensions.contains(fileURL.pathExtension.lowercased()) else {
             throw CocoaError(.fileWriteNoPermission, userInfo: [
                 NSLocalizedDescriptionKey: "Workspace documents must be Markdown or text files stored at the top level of the writing workspace.",
             ])
         }
-        try contents.write(to: fileURL, atomically: true, encoding: .utf8)
+        _ = try writeOpened(contents, to: fileURL, in: workspaceURL, expecting: .force)
     }
 
     // MARK: - Opening a file by hand
@@ -193,18 +190,38 @@ public enum LampWorkspaceTextFileStore {
         return LampWorkspaceTextFileSnapshot(url: url, contents: contents)
     }
 
-    /// Saves a file opened that way, back where it came from.
+    public enum Expectation: Equatable, Sendable {
+        case text(String)
+        case absent
+        /// Intentionally replace or recreate the document.
+        case force
+    }
+
+    public enum SaveResult: Equatable, Sendable {
+        case saved(previous: String?)
+        case alreadyCurrent
+        case changed(String)
+        case removed
+    }
+
+    /// Compare and save under the same lock as a download or removal.
+    /// Only a confirmed absence counts as missing. A failed read throws.
+    public static func writeOpened(
+        _ contents: String,
+        to fileURL: URL,
+        in workspaceURL: URL,
+        expecting expectation: Expectation
+    ) throws -> SaveResult {
+        try LampWritingDocumentStore.writeOpened(contents, to: fileURL, in: workspaceURL, expecting: expectation)
+    }
+
+    /// Compatibility for the Mac editor while it still compares before calling.
     public static func writeOpened(
         _ contents: String,
         to fileURL: URL,
         in workspaceURL: URL
     ) throws {
-        guard relativePath(of: fileURL, in: workspaceURL) != nil else {
-            throw CocoaError(.fileWriteNoPermission, userInfo: [
-                NSLocalizedDescriptionKey: "Only files inside this writing's workspace can be saved here.",
-            ])
-        }
-        try LampWritingDocumentStore.writeOpened(contents, to: fileURL)
+        _ = try writeOpened(contents, to: fileURL, in: workspaceURL, expecting: .force)
     }
 
     // MARK: - Deleting a document

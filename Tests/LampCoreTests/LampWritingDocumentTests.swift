@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import LampCore
 @testable import LampModuleKit
@@ -166,35 +167,81 @@ struct LampWritingDocumentStoreTests {
     }
 
     @Test func anOpenedFileSaveDuringIntakeSurvivesTheReplacement() throws {
+        try checkSaveDuringIntake(topLevelRestore: false)
+    }
+
+    @Test func aTopLevelRestoreWaitsForIntake() throws {
+        try checkSaveDuringIntake(topLevelRestore: true)
+    }
+
+    private func checkSaveDuringIntake(topLevelRestore: Bool) throws {
         let store = try temporaryStore()
         defer { try? FileManager.default.removeItem(at: store.rootURL) }
         let folder = store.folderURL(writingID: "w")
         let file = folder.appendingPathComponent("outline.md")
         try store.write(Data("local".utf8), writingID: "w", name: "outline.md", replacing: nil)
-        let started = DispatchSemaphore(value: 0)
+        let attempted = DispatchSemaphore(value: 0)
+        let contended = Mutex(false)
+        let result = Mutex<LampWorkspaceTextFileStore.SaveResult?>(nil)
         let saves = DispatchGroup()
         // This callback runs after the pass has read "local", under its lock.
-        // The save must finish after the pass replaces the original.
+        // Release intake only when the save has tried that lock. If it
+        // bypasses the lock entirely, let intake finish and fail the test.
         let decision = try store.takeIn(
             downloaded: Data("remote".utf8), path: path, agreedDigest: digest("base"), localDevice: "Mac"
         ) { _, _ in
             DispatchQueue.global().async(group: saves) {
-                started.signal()
+                defer { attempted.signal() }
                 do {
-                    try LampWorkspaceTextFileStore.writeOpened("editor", to: file, in: folder)
+                    try FileLocks.$onContention.withValue({ url in
+                        contended.withLock { $0 = url == file }
+                        attempted.signal()
+                    }) {
+                        if topLevelRestore {
+                            try LampWorkspaceTextFileStore.write("editor", to: file, in: folder)
+                        } else {
+                            let answer = try LampWorkspaceTextFileStore.writeOpened(
+                                "editor", to: file, in: folder, expecting: .text("local")
+                            )
+                            result.withLock { $0 = answer }
+                        }
+                    }
                 } catch {
                     Issue.record(error)
                 }
             }
-            started.wait()
+            attempted.wait()
         }
         saves.wait()
         guard case .takeKeepingHeldAs(let copy) = decision else {
             Issue.record("Expected a kept copy")
             return
         }
+        #expect(contended.withLock { $0 })
         #expect(try Data(contentsOf: folder.appendingPathComponent(copy)) == Data("local".utf8))
-        #expect(try Data(contentsOf: file) == Data("editor".utf8))
+        if topLevelRestore {
+            #expect(try Data(contentsOf: file) == Data("editor".utf8))
+        } else {
+            #expect(result.withLock { $0 } == .changed("remote"))
+            #expect(try Data(contentsOf: file) == Data("remote".utf8))
+        }
+    }
+
+    @Test func anOpenedSaveRespectsRemovalAndAnInterveningCreation() throws {
+        let store = try temporaryStore()
+        defer { try? FileManager.default.removeItem(at: store.rootURL) }
+        let folder = store.folderURL(writingID: "w")
+        let file = folder.appendingPathComponent("outline.md")
+        try store.takeIn(downloaded: Data("A".utf8), path: path, agreedDigest: nil, localDevice: "Mac")
+        try store.remove(path: path, agreedDigest: digest("A"), localDevice: "Mac")
+        #expect(try LampWorkspaceTextFileStore.writeOpened("edit", to: file, in: folder, expecting: .text("A"))
+            == .removed)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(try LampWorkspaceTextFileStore.writeOpened("B", to: file, in: folder, expecting: .absent)
+            == .saved(previous: nil))
+        #expect(try LampWorkspaceTextFileStore.writeOpened("edit", to: file, in: folder, expecting: .absent)
+            == .changed("B"))
+        #expect(try Data(contentsOf: file) == Data("B".utf8))
     }
 
     /// A save over a copy that changed since the editor opened it writes

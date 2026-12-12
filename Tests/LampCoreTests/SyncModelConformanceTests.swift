@@ -113,7 +113,8 @@ struct SyncModelConformanceTests {
         "saveStamp", "deletionStamp",
         "planMark", "planStamp", "planApply", "planVersionMerge", "planContribution",
         "readingPosition", "readingStamp", "readingVersionMerge", "readingContribution",
-        "reviewMerge", "reviewFollow", "documentMerge", "documentDeletion", "mergedRecord", "asksRevision",
+        "reviewMerge", "reviewFollow", "documentMerge", "documentDeletion", "openedDocumentSave",
+        "mergedRecord", "asksRevision",
         "probeWorkHolds", "probeStartsAPass",
         "documentSwept", "documentDeletionStamp", "queuedDeletionStamp", "defersDeletion",
         "setForModule",
@@ -1223,6 +1224,43 @@ struct SyncModelConformanceTests {
                 }
                 return code == f[2]
             }
+        }
+    }
+
+    /// Exercise the read as well as the decision. Invalid UTF-8 represents
+    /// a failed observation, and only the missing case has no file.
+    @Test func openedDocumentSave() throws {
+        let workspace = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        try conform("openedDocumentSave") { f in
+            let file = workspace.appendingPathComponent("\(f[0])-\(f[1]).md")
+            let before: Data? = switch f[0] {
+            case "-": nil
+            case "unreadable": Data([0xff])
+            default: Data(f[0].utf8)
+            }
+            try before?.write(to: file)
+            let expectation: LampWorkspaceTextFileStore.Expectation = switch f[1] {
+            case "absent": .absent
+            case "force": .force
+            default: .text(f[1])
+            }
+            let answer: String
+            do {
+                let result = try LampWorkspaceTextFileStore.writeOpened("1", to: file, in: workspace, expecting: expectation)
+                answer = switch result {
+                case .alreadyCurrent: "current"
+                case .removed: "removed"
+                case .changed(let body): "changed:\(body)"
+                case .saved(let previous): "saved:\(previous ?? "-")"
+                }
+            } catch {
+                answer = "failed"
+            }
+            let after = f[2].hasPrefix("saved:") ? Data("1".utf8) : before
+            if let after { return try answer == f[2] && Data(contentsOf: file) == after }
+            return answer == f[2] && !FileManager.default.fileExists(atPath: file.path)
         }
     }
 

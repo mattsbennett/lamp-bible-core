@@ -1,5 +1,10 @@
 import Foundation
 import LampModuleKit
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 /// Where a device keeps its writings' documents, the outline, notes and
 /// sources beside each writing's prose: `<root>/<folder>/<name>`, one folder
@@ -283,12 +288,71 @@ public struct LampWritingDocumentStore: Sendable {
         (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
     }
 
-    /// The editor must not replace the body between a pass reading it and
-    /// writing the incoming bytes or moving the file away.
-    static func writeOpened(_ contents: String, to url: URL) throws {
+    /// A hand-opened file can be nested and need not have a document name.
+    /// Hold the intake lock from the first observation through publication.
+    static func writeOpened(
+        _ contents: String, to url: URL, in workspace: URL,
+        expecting expectation: LampWorkspaceTextFileStore.Expectation
+    ) throws -> LampWorkspaceTextFileStore.SaveResult {
         try locks.holding(url) {
-            try contents.write(to: url, atomically: true, encoding: .utf8)
+            let current = try openedText(at: url, in: workspace)
+            let result = openedDocumentSave(contents, current: current, expecting: expectation)
+            if case .saved = result {
+                // Exclusive creation also protects a file made outside this process.
+                try Data(contents.utf8).write(to: url, options: current == nil ? .withoutOverwriting : .atomic)
+            }
+            return result
         }
+    }
+
+    private static func openedDocumentSave(
+        _ submitted: String, current: String?, expecting expectation: LampWorkspaceTextFileStore.Expectation
+    ) -> LampWorkspaceTextFileStore.SaveResult {
+        if current == submitted { return .alreadyCurrent }
+        switch expectation {
+        case .text(let expected):
+            guard let current else { return .removed }
+            if current != expected { return .changed(current) }
+        case .absent:
+            if let current { return .changed(current) }
+        case .force:
+            break
+        }
+        return .saved(previous: current)
+    }
+
+    /// Recheck the route even for a missing leaf. A link to another file in
+    /// this workspace would also take us outside the lock for this path.
+    private static func openedText(at url: URL, in workspace: URL) throws -> String? {
+        guard url.isFileURL, workspace.isFileURL,
+              !url.path.utf8.contains(0), !url.pathComponents.contains(".."),
+              !workspace.path.utf8.contains(0), !workspace.pathComponents.contains(".."),
+              let path = LampPath.relativePath(of: url, under: workspace) else {
+            throw CocoaError(.fileWriteNoPermission, userInfo: [
+                NSLocalizedDescriptionKey: "Only files inside this writing's workspace can be saved here.",
+            ])
+        }
+        func present(_ item: URL, directory: Bool) throws -> Bool {
+            var info = stat()
+            guard lstat(item.path, &info) == 0 else {
+                if errno == ENOENT { return false }
+                throw CocoaError(.fileReadUnknown, userInfo: [NSURLErrorKey: item])
+            }
+            guard info.st_mode & S_IFMT == (directory ? S_IFDIR : S_IFREG) else {
+                throw CocoaError(.fileWriteNoPermission, userInfo: [NSURLErrorKey: item])
+            }
+            return true
+        }
+        var parent = workspace
+        guard try present(parent, directory: true) else { return nil }
+        for part in LampPath.components(path).dropLast() {
+            parent = parent.appendingPathComponent(part, isDirectory: true)
+            guard try present(parent, directory: true) else { return nil }
+        }
+        guard try present(url, directory: false) else { return nil }
+        let text = try String(contentsOf: url, encoding: .utf8)
+        guard !text.utf8.contains(0) else { throw CocoaError(.fileReadInapplicableStringEncoding) }
+        return text
     }
 
     private static let locks = FileLocks()

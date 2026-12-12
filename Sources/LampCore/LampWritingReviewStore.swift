@@ -331,13 +331,19 @@ final class FileLocks: @unchecked Sendable {
     private let lock = NSLock()
     private var locks: [String: NSRecursiveLock] = [:]
 
+    /// A test can release the holder once this caller has actually tried the lock.
+    @TaskLocal static var onContention: (@Sendable (URL) -> Void)?
+
     func holding<T>(_ url: URL, _ body: () throws -> T) rethrows -> T {
         let key = url.standardizedFileURL.path.precomposedStringWithCanonicalMapping.lowercased()
         lock.lock()
         let fileLock = locks[key] ?? NSRecursiveLock()
         locks[key] = fileLock
         lock.unlock()
-        fileLock.lock()
+        if !fileLock.try() {
+            Self.onContention?(url)
+            fileLock.lock()
+        }
         defer { fileLock.unlock() }
         return try body()
     }

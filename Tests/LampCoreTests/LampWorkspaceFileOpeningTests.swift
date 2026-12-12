@@ -110,8 +110,60 @@ struct LampWorkspaceFileOpeningTests {
         let file = workspace.appendingPathComponent("deck/notes.md")
         try "before".write(to: file, atomically: true, encoding: .utf8)
 
-        try LampWorkspaceTextFileStore.writeOpened("after", to: file, in: workspace)
+        #expect(try LampWorkspaceTextFileStore.writeOpened("after", to: file, in: workspace, expecting: .text("before"))
+            == .saved(previous: "before"))
         #expect(try String(contentsOf: file, encoding: .utf8) == "after")
+    }
+
+    @Test func identicalTextPreservesBytesAndDateAndForceReturnsTheDisplacedText() throws {
+        let workspace = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let file = workspace.appendingPathComponent("deck/outline")
+        let original = Data([0xef, 0xbb, 0xbf]) + Data("Cafe\u{301}".utf8)
+        try original.write(to: file)
+        let text = try LampWorkspaceTextFileStore.openableSnapshot(at: file, in: workspace).contents
+        let date = Date(timeIntervalSince1970: 1_600_000_000)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+        for expectation in [LampWorkspaceTextFileStore.Expectation.text("stale"), .absent, .force] {
+            let answer = try LampWorkspaceTextFileStore.writeOpened(
+                text.precomposedStringWithCanonicalMapping, to: file, in: workspace, expecting: expectation
+            )
+            #expect(answer == .alreadyCurrent)
+            #expect(try Data(contentsOf: file) == original)
+            #expect(try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date == date)
+        }
+        let answer = try LampWorkspaceTextFileStore.writeOpened("restore", to: file, in: workspace, expecting: .force)
+        guard case .saved(let previous?) = answer else { Issue.record("Unexpected result \(answer)"); return }
+        #expect(previous.utf8.elementsEqual(text.utf8))
+        #expect(try Data(contentsOf: file) == Data("restore".utf8))
+        try FileManager.default.removeItem(at: file)
+        #expect(try LampWorkspaceTextFileStore.writeOpened("again", to: file, in: workspace, expecting: .force)
+            == .saved(previous: nil))
+        #expect(try Data(contentsOf: file) == Data("again".utf8))
+    }
+
+    @Test func anUnreadableOrUnsafeDestinationIsNeverAbsentOrReplaced() throws {
+        let workspace = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let file = workspace.appendingPathComponent("notes.md")
+        let directory = workspace.appendingPathComponent("deck")
+        let link = workspace.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: directory)
+        let dangling = workspace.appendingPathComponent("missing.md")
+        try FileManager.default.createSymbolicLink(at: dangling, withDestinationURL: directory.appendingPathComponent("gone"))
+        for bytes in [Data([0xff]), Data([0])] {
+            try bytes.write(to: file)
+            for expectation in [LampWorkspaceTextFileStore.Expectation.text("a"), .absent, .force] {
+                for url in [file, directory, dangling, link.appendingPathComponent("new.md")] {
+                    #expect(throws: (any Error).self) {
+                        try LampWorkspaceTextFileStore.writeOpened("edit", to: url, in: workspace, expecting: expectation)
+                    }
+                }
+            }
+            #expect(try Data(contentsOf: file) == bytes)
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
+        #expect(try FileManager.default.attributesOfItem(atPath: dangling.path)[.type] as? FileAttributeType == .typeSymbolicLink)
     }
 
     @Test func savingOutsideTheWorkspaceIsRefused() throws {

@@ -4573,6 +4573,50 @@ theorem aDeletionNeverLosesAnEditMadeHere (h : Nat) (agreed : Option Nat) (edite
 theorem anUneditedDocumentIsDeleted (h : Nat) : documentDeletionKeeps (some h) (some h) = none := by
   simp [documentDeletionKeeps]
 
+-- The editor compares decoded text identities. A failed observation cannot
+-- authorize even an intentional restoration. A save reports its preimage.
+inductive OpenedFile where
+  | unreadable | missing | text (body : Nat)
+  deriving DecidableEq, Repr
+
+inductive SaveExpectation where
+  | text (body : Nat) | absent | force
+  deriving DecidableEq, Repr
+
+inductive OpenedSave where
+  | failed | alreadyCurrent | removed | changed (body : Nat) | saved (previous : Option Nat)
+  deriving DecidableEq, Repr
+
+def openedDocumentSave (held : OpenedFile) (expected : SaveExpectation) (submitted : Nat) : OpenedSave :=
+  match held with
+  | .unreadable => .failed
+  | .missing => if expected = .absent ∨ expected = .force then .saved none else .removed
+  | .text body =>
+    if body = submitted then .alreadyCurrent
+    else if expected = .text body ∨ expected = .force then .saved (some body) else .changed body
+
+theorem unreadableNeverSaves (e : SaveExpectation) (s : Nat) :
+    openedDocumentSave .unreadable e s = .failed := rfl
+
+theorem identicalTextNeverRewrites (b : Nat) (e : SaveExpectation) :
+    openedDocumentSave (.text b) e b = .alreadyCurrent := by
+  simp [openedDocumentSave]
+
+theorem onlyForceBypassesExpectation (held : OpenedFile) (e : SaveExpectation) (s : Nat) (p : Option Nat)
+    (saved : openedDocumentSave held e s = .saved p) :
+    e = .force ∨ (held = .missing ∧ e = .absent) ∨ (∃ b, held = .text b ∧ e = .text b) := by
+  cases held <;> simp [openedDocumentSave] at saved ⊢ <;> grind
+
+theorem mismatchedTextNeverWrites (held : OpenedFile) (b s : Nat) (p : Option Nat)
+    (different : held ≠ .text b) : openedDocumentSave held (.text b) s ≠ .saved p := by
+  intro saved
+  have := onlyForceBypassesExpectation held (.text b) s p saved
+  simp [different] at this
+
+theorem expectingAbsenceProtectsExistingText (b s : Nat) (different : b ≠ s) :
+    openedDocumentSave (.text b) .absent s = .changed b := by
+  simp [openedDocumentSave, different]
+
 -- A removal here is recorded as a deletion only where the library would carry
 -- one out: the same rule on both sides, so no client records a tombstone
 -- another refuses.
@@ -6451,6 +6495,20 @@ def reviewFateName : ReviewFate → String
 
 def documentDecisionName : DocumentDecision → String
   | .keep => "keep" | .take => "take" | .takeKeepingHeld => "takeKeepingHeld"
+
+#eval show IO Unit from do
+  -- Submit body 1. Body 3 can differ from both the held and submitted text.
+  for held in [OpenedFile.unreadable, .missing, .text 1, .text 2] do
+    for expected in [SaveExpectation.absent, .force, .text 1, .text 2, .text 3] do
+      let current := match held with
+        | .unreadable => "unreadable" | .missing => "-" | .text b => toString b
+      let expectation := match expected with
+        | .absent => "absent" | .force => "force" | .text b => toString b
+      let answer := match openedDocumentSave held expected 1 with
+        | .failed => "failed" | .alreadyCurrent => "current" | .removed => "removed"
+        | .changed b => "changed:" ++ toString b
+        | .saved p => "saved:" ++ optNat p
+      IO.println <| conformanceLine "openedDocumentSave" [current, expectation, answer]
 
 #eval show IO Unit from do
   -- A document held or not, as body 1 or 2, against a download of body 1,

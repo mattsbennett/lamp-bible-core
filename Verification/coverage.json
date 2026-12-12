@@ -164,7 +164,7 @@
         "anEditDuringAPassSurvives",
         "recordingTheDownloadedBytesNeverSettles"
       ],
-      "boundary": "A library's install, merge and removal of single files for a pass, through the same library calls the archive pass made. Merges import by value, and what goes back up is the re-export from the merged library. Record decisions are core's (`decide`, `importOutcome`); the file-level ones are the plan's (`filePlanAction`). An editable collection's install answers its own export as agreed only while the collection is as the gather left it, told for notes and writings by the library's revision for their kind, and the user database it counts in, read before the export, around the import in one turn of the library, and after the export; and for a highlight set by everything its module carries but the module ID it is published as, keyed by the set's ID: its fields, its themes and its document, or none for a set with no highlights; otherwise the bytes that arrived, so a change made during the pass goes up next pass (`anEditDuringAPassSurvives`). Held by core's `LampSyncEditableInstallChecks`, run against the Mac's whole pass. Left open: a save by another process (`lamp-mcp`) while the import runs, from the revision's read before the file is unpacked and checked to the last write of its rows, reads as part of the import, so that change waits for the collection's next edit. The window is the import's own length, not the download's, and the library's own writes in this process are kept out of it; closing it would need the import to take its reads inside its writes. A client's workspaces go through its `LampSyncPassParticipant`; without one, a workspace's files, a writing's documents, its sources and a skill's files are refused as unsupported. With one, a document's body is said to it before it lands, and one the last sync held that is gone now stays deleted. For a client syncing workspace files, core's skill store applies skill file deletions against the live bytes."
+      "boundary": "A library's install, merge and removal of single files for a pass, through the same library calls the archive pass made. Merges import by value, and what goes back up is the re-export from the merged library. Record decisions are core's (`decide`, `importOutcome`); the file-level ones are the plan's (`filePlanAction`). An editable collection's install answers its own export as agreed only while the collection is as the gather left it, told for notes and writings by the library's revision for their kind, and the user database it counts in, read before the export, around the import in one turn of the library, and after the export; and for a highlight set by everything its module carries but the module ID it is published as, keyed by the set's ID: its fields, its themes and its document, or none for a set with no highlights; otherwise the bytes that arrived, so a change made during the pass goes up next pass (`anEditDuringAPassSurvives`). Held by core's `LampSyncEditableInstallChecks`, run against the Mac's whole pass. Left open: a save by another process (`lamp-mcp`) while the import runs, from the revision's read before the file is unpacked and checked to the last write of its rows, reads as part of the import, so that change waits for the collection's next edit. The window is the import's own length, not the download's, and the library's own writes in this process are kept out of it; closing it would need the import to take its reads inside its writes. A client's workspaces go through its `LampSyncPassParticipant`; without one, a workspace's files, a writing's documents, its sources and a skill's files are refused as unsupported. With one, a document's body is said to it before it lands, and one the last sync held that is gone now stays deleted. Document intake enters LampWritingWorkspaceFiles before the synchronous document lock shared with openedDocumentSave. The review preimage and landed date are still sampled outside that lock. For a client syncing workspace files, core's skill store applies skill file deletions against the live bytes."
     },
     "Sources/LampCore/LampSyncLocalFiles.swift": {
       "boundary": "Gathers what a `LampLibrary` holds as `LampSyncFilePlan.Local`: each installed module placed by `LampInstalledModuleFile.syncPath()`, never its storage-key filename; the collections under the IDs the phone uses; a writing's, a note's, a book's and a commentary's pictures, and its decks and review marks, by the layout's paths. `LampCommentaryMediaPlacement` decides only where a commentary's pictures may go on this volume, by core's `LampBookMediaFiles` rules, and refuses one it cannot place rather than guess whose a folder is (`decisions/0013`). It decides nothing about what syncs; the plan does (`filePlanAction`). A client gathers what it keeps beside the library itself: the Mac its workspaces."
@@ -1001,8 +1001,23 @@
       ],
       "boundary": "What a device does with a downloaded document, given its own copy and whether both changed: the decision is modelled, with bodies as numbers. Which names are documents, the workspace folder's name and the kept copy's name are not: they are spelled once here for both apps and held by LampWritingWorkspaceLayoutTests, including that every kept copy's name is a document's. LampPath splits at U+002F and checks filesystem prefixes by standardized UTF-8 bytes. Swift string equality still identifies logical keys. A leading mark is part of the name, including at creation."
     },
+    "Sources/LampCore/LampWorkspaceTextFileStore.swift": {
+      "rules": [
+        "openedDocumentSave",
+        "unreadableNeverSaves",
+        "identicalTextNeverRewrites",
+        "onlyForceBypassesExpectation",
+        "mismatchedTextNeverWrites",
+        "expectingAbsenceProtectsExistingText"
+      ],
+      "conformance": [
+        "openedDocumentSave"
+      ],
+      "boundary": "An opened save supplies the expected text, absence or intentional force. The Mac editor still compares separately and calls the compatibility overload, which forwards as force. LampWorkspaceFileOpeningTests check nested paths, links, UTF-8 decoding, byte-order marks and preservation of unchanged bytes and dates. Import undo compares exact bytes separately."
+    },
     "Sources/LampCore/LampWritingDocumentStore.swift": {
       "rules": [
+        "openedDocumentSave",
         "documentMerge",
         "documentDeletionKeeps",
         "documentSwept",
@@ -1010,7 +1025,7 @@
         "aHeldWritingKeepsItsDocuments",
         "aSweepRemovesTheWriteItIsDatedAfter"
       ],
-      "boundary": "Applies `LampWritingDocumentMerge` to the files a device keeps, under a lock per file, writing a kept copy before the document it was taken from is replaced. File-system behaviour is assumed; LampWritingDocumentStoreTests hold the store to the decision.",
+      "boundary": "Applies `LampWritingDocumentMerge` under a lock per file, writing a kept copy before replacing the original. The same process-wide lock covers an opened save from validation through comparison and publication. Lean assumes this order and models decoded text by identity. LampWritingDocumentStoreTests exercise contention with intake. Other processes do not share the lock.",
       "conformance": [
         "documentSwept",
         "documentDeletionStamp"

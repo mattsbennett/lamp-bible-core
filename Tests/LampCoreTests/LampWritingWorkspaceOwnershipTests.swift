@@ -129,8 +129,8 @@ struct LampWritingWorkspaceOwnershipTests {
                 "relativePath": "resolves where a file sits in the workspace, writing nothing",
                 "openableSnapshot": "reads one text file, writing nothing",
                 "createMarkdownDocument": "ensures the directory exists and creates one document without overwriting a file",
-                "write": "writes one document's body atomically",
-                "writeOpened": "writes one opened document's body atomically",
+                "write": "uses the document store's single-file save",
+                "writeOpened": "compares and saves under the document store's lock",
             ]
         ),
     ]
@@ -193,17 +193,14 @@ struct LampWritingWorkspaceOwnershipTests {
         }
     }
 
-    /// The opened-file editor runs outside the owner. Its replacement must
-    /// go through the same locks as document intake and removal.
+    /// Both synchronous writers delegate publication. The intake race in
+    /// LampWritingDocumentStoreTests checks that each takes the same lock.
     @Test func anOpenedFileSaveUsesTheDocumentStoresLock() throws {
         let editor = try source("Sources/LampCore/LampWorkspaceTextFileStore.swift")
-        let store = try source("Sources/LampCore/LampWritingDocumentStore.swift")
-        #expect(editor.contains("try LampWritingDocumentStore.writeOpened(contents, to: fileURL)"))
-        #expect(store.contains("""
-            static func writeOpened(_ contents: String, to url: URL) throws {
-                    try locks.holding(url) {
-                        try contents.write(to: url, atomically: true, encoding: .utf8)
-            """))
+        let start = try #require(editor.range(of: "public static func write("))
+        let saves = editor[start.lowerBound...]
+        #expect(saves.contains("LampWritingDocumentStore.writeOpened("))
+        #expect(!saves.contains(".write(to:"))
     }
 
     /// A workspace tree writer or a read serialised with it names the owner
