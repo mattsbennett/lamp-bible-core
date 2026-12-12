@@ -80,7 +80,8 @@ struct LampDevotionalAgentRevisionStoreTests {
         let place = LampWritingReviewPlace(writingID: "w", document: path)
         texts.remember("é", for: place)
         texts.remember("e\u{301}", for: place)
-        #expect(texts.known(for: place).count == 2)
+        #expect(texts.known(for: place).count == 1)
+        #expect(texts.known(for: place).last?.utf8.elementsEqual("e\u{301}".utf8) == true)
     }
 
     @Test func normalizationOnlyDraftEditDoesNotSplitANetZeroTurn() throws {

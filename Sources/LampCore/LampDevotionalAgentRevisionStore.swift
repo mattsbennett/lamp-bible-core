@@ -11,6 +11,8 @@ public enum LampDevotionalAgentRevisionKind: String, Codable, Sendable {
     case userEdit
     case restoration
     case incomingChange
+    case imported
+    case keptCopy
     case conflictAnswer
     case recoveredTyping
 
@@ -18,7 +20,7 @@ public enum LampDevotionalAgentRevisionKind: String, Codable, Sendable {
     /// ended at the same words. Older readers skip these kinds entirely.
     public var isProtected: Bool {
         switch self {
-        case .incomingChange, .conflictAnswer, .recoveredTyping: true
+        case .incomingChange, .imported, .keptCopy, .conflictAnswer, .recoveredTyping: true
         case .agentEdit, .userEdit, .restoration: false
         }
     }
@@ -125,7 +127,7 @@ public struct LampDevotionalAgentRevision: Codable, Equatable, Identifiable, Sen
         if resolvedDocumentPath.utf8.elementsEqual(path.utf8) { return true }
         // Overlapping editors can file one installation under different
         // spellings. Only the local publication route can prove an alias.
-        guard kind == .incomingChange, let workspace,
+        guard kind == .incomingChange || kind == .imported || kind == .keptCopy, let workspace,
               resolvedDocumentPath.caseInsensitiveCompare(path) == .orderedSame else { return false }
         return LampDocumentPublication.route(workspace.appendingPathComponent(resolvedDocumentPath))
             == LampDocumentPublication.route(workspace.appendingPathComponent(path))

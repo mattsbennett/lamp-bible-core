@@ -445,6 +445,19 @@ struct LampWritingReviewTests {
         #expect(marked(carried, in: typed) == ["alpha", "beta"])
     }
 
+    @Test func aLaterEditKeepsTheMarkAfterNormalization() throws {
+        let texts = LampWritingReviewTexts()
+        let place = LampWritingReviewPlace(writingID: "w")
+        let saved = "Cafe\u{301}"
+        texts.remember(saved, for: place)
+        texts.remember("Café", for: place)
+        let review = empty.markingAssistantChange(from: "", to: "Café")
+        let id = try #require(review.marks.first?.id)
+        texts.remember(saved, for: place)
+        let carried = review.carryingToText(saved + "!", from: texts.known(for: place))
+        #expect(carried.marks.map(\.id) == [id])
+    }
+
     @Test func normalizingTheMarkedWordDoesNotRetireItsMark() throws {
         let submitted = "Café"
         let saved = submitted.decomposedStringWithCanonicalMapping

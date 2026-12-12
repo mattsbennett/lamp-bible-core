@@ -648,6 +648,9 @@ public final class LampWritingReviewTexts: @unchecked Sendable {
         lock.withLock {
             var held = texts[place, default: []]
             guard held.last?.utf8.elementsEqual(text.utf8) != true else { return }
+            // A stale spelling can match an old anchor and turn a later,
+            // unrelated edit into a replacement of the marked word.
+            held.removeAll { $0 == text }
             held.append(text)
             texts[place] = Array(held.suffix(Self.kept))
         }
