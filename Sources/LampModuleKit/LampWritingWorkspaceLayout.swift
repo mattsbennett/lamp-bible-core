@@ -41,12 +41,12 @@ public enum LampPath {
         return relative
     }
 
-    package static func removingPrefix(_ prefix: String, from path: String) -> String? {
+    public static func removingPrefix(_ prefix: String, from path: String) -> String? {
         guard path.utf8.starts(with: prefix.utf8) else { return nil }
         return String(decoding: path.utf8.dropFirst(prefix.utf8.count), as: UTF8.self)
     }
 
-    package static func hasSuffix(_ suffix: String, in path: String) -> Bool {
+    public static func hasSuffix(_ suffix: String, in path: String) -> Bool {
         path.utf8.suffix(suffix.utf8.count).elementsEqual(suffix.utf8)
     }
 }

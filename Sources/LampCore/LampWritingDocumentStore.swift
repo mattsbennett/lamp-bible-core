@@ -150,19 +150,22 @@ public struct LampWritingDocumentStore: Sendable {
         public let copy: LampDocumentPublication?
     }
 
-    /// Keep an unagreed edit at its own name when applying a remote deletion.
+    /// Keep an unagreed edit at its own name. The source labels only the removal.
     @discardableResult
     public func remove(
         path: String, agreedDigest: String?, localDevice: String, at date: Date = Date(),
+        source: LampDocumentPublication.Source = .remoteRemoval,
         beforeKeeping: ((_ copyName: String, _ body: Data) -> Void)? = nil
     ) throws -> String? {
         try removeDocument(
-            path: path, agreedDigest: agreedDigest, localDevice: localDevice, at: date, beforeKeeping: beforeKeeping
+            path: path, agreedDigest: agreedDigest, localDevice: localDevice, at: date,
+            source: source, beforeKeeping: beforeKeeping
         ).copy?.url.lastPathComponent.precomposedStringWithCanonicalMapping
     }
 
     public func removeDocument(
         path: String, agreedDigest: String?, localDevice: String, at date: Date = Date(),
+        source: LampDocumentPublication.Source = .remoteRemoval,
         beforeKeeping: ((String, Data) -> Void)? = nil, notify: ((LampDocumentPublication) -> Void)? = nil
     ) throws -> Removal {
         guard let document = LampWritingWorkspaceLayout.document(ofPath: path) else {
@@ -188,7 +191,7 @@ public struct LampWritingDocumentStore: Sendable {
                 try FileManager.default.removeItem(at: url)
             }
             let removal = LampDocumentPublication.record(
-                at: url, from: observed, to: nil, source: .remoteRemoval, notify: notify
+                at: url, from: observed, to: nil, source: source, notify: notify
             )
             return Removal(observed: observed, publication: removal, copy: kept)
         }

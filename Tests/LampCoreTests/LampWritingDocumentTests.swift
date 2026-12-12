@@ -632,6 +632,21 @@ struct LampWritingDocumentStoreTests {
         #expect(try store.documents(writingID: "w").map(\.text) == ["typed"])
     }
 
+    @Test func aPathRemovalIsRemoteUnlessTheWriterDeletedHere() throws {
+        let store = try temporaryStore()
+        defer { try? FileManager.default.removeItem(at: store.rootURL) }
+        let watch = LampDocumentPublication.watch(try store.url(writingID: "w", name: "outline.md"))
+        let agreed = digest("x")
+
+        try store.write(Data("x".utf8), writingID: "w", name: "outline.md", replacing: nil)
+        try store.remove(path: path, agreedDigest: agreed, localDevice: "iPhone")
+        #expect(watch.latest?.source == .remoteRemoval)
+
+        try store.write(Data("x".utf8), writingID: "w", name: "outline.md", replacing: nil)
+        try store.remove(path: path, agreedDigest: agreed, localDevice: "iPhone", source: .localRemoval)
+        #expect(watch.latest?.source == .localRemoval)
+    }
+
     @Test func aDeletionRemovesTheFileAndIsDatedAfterTheSaveItRemoves() throws {
         let store = try temporaryStore()
         try store.write(Data("x".utf8), writingID: "w", name: "outline.md", replacing: nil)
