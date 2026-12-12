@@ -39,6 +39,22 @@ public struct LampDevotionalAgentRevision: Codable, Equatable, Identifiable, Sen
     fileprivate var position: (Date, UInt64, String, String) {
         (orderDate ?? effectiveDate, sequence ?? 0, (orderID ?? id).uuidString, id.uuidString)
     }
+    // Undo needs the start of a run even when two runs share their end.
+    fileprivate struct Event: Codable, Equatable, Sendable {
+        let date: Date
+        let sequence: UInt64
+        let id: UUID
+    }
+    fileprivate var firstEvent: Event?
+    fileprivate var start: Event {
+        // Older merges kept only the capture time of their first change.
+        firstEvent ?? Event(date: updatedAt == nil ? orderDate ?? createdAt : createdAt,
+                            sequence: sequence ?? 0, id: orderID ?? id)
+    }
+    fileprivate var undoPosition: (Date, UInt64, String, String) {
+        let event = start
+        return (event.date, event.sequence, event.id.uuidString, id.uuidString)
+    }
     public let createdAt: Date
     public let kind: LampDevotionalAgentRevisionKind
     public let providerName: String?
@@ -96,6 +112,14 @@ public struct LampDevotionalAgentRevision: Codable, Equatable, Identifiable, Sen
         self.updatedAt = updatedAt
         self.replacedRevisionIDs = replacedRevisionIDs
         self.turnID = kind == .agentEdit ? turnID : nil
+    }
+
+    fileprivate func matches(
+        kind: LampDevotionalAgentRevisionKind, path: String, before: String, after: String
+    ) -> Bool {
+        self.kind == kind && resolvedDocumentPath.utf8.elementsEqual(path.utf8)
+            && beforeMarkdown.utf8.elementsEqual(before.utf8)
+            && afterMarkdown.utf8.elementsEqual(after.utf8)
     }
 
     public var resolvedDocumentPath: String {
@@ -318,7 +342,7 @@ public enum LampDevotionalAgentRevisionCompactor {
         let replaced = earlier.coveredRevisionIDs
             .union(later.coveredRevisionIDs)
             .sorted { $0.uuidString < $1.uuidString }
-        return LampDevotionalAgentRevision(
+        var merged = LampDevotionalAgentRevision(
             id: mergedID(for: replaced),
             createdAt: earlier.createdAt,
             kind: earlier.kind,
@@ -334,6 +358,8 @@ public enum LampDevotionalAgentRevisionCompactor {
             orderDate: later.orderDate,
             orderID: later.orderID ?? later.id
         )
+        merged.firstEvent = earlier.start
+        return merged
     }
 
     /// Derived from the merged changes rather than random, so two devices that
@@ -510,7 +536,7 @@ public enum LampDevotionalAgentRevisionStore {
             .sorted {
                 let left = order[$0.turnID!] ?? .max
                 let right = order[$1.turnID!] ?? .max
-                return left == right ? $0.position < $1.position : left < right
+                return left == right ? $0.undoPosition < $1.undoPosition : left < right
             }
         return Dictionary(grouping: all, by: \.resolvedDocumentPath)
     }
@@ -619,10 +645,7 @@ public enum LampDevotionalAgentRevisionStore {
         }
         if let eventID, let entry = stored.first(where: { $0.revision.id == eventID }) {
             let previous = entry.revision
-            guard previous.kind == kind,
-                  previous.resolvedDocumentPath.utf8.elementsEqual(documentPath.utf8),
-                  previous.beforeMarkdown.utf8.elementsEqual(beforeMarkdown.utf8),
-                  previous.afterMarkdown.utf8.elementsEqual(afterMarkdown.utf8)
+            guard previous.matches(kind: kind, path: documentPath, before: beforeMarkdown, after: afterMarkdown)
             else { throw CocoaError(.fileWriteFileExists) }
             return previous
         }
@@ -735,7 +758,7 @@ public enum LampDevotionalAgentRevisionStore {
         let replaced = latest.coveredRevisionIDs
             .union([latest.id])
             .sorted { $0.uuidString < $1.uuidString }
-        let revision = LampDevotionalAgentRevision(
+        var revision = LampDevotionalAgentRevision(
             // The turn is part of the name. Two devices can each claim the
             // same untagged record for a different turn of their own, and
             // named by the replaced ids alone those two claims are one
@@ -759,6 +782,7 @@ public enum LampDevotionalAgentRevisionStore {
             orderDate: latest.orderDate,
             orderID: latest.orderID ?? latest.id
         )
+        revision.firstEvent = latest.start
         let url = try write(revision, in: workspace)
         try compact(
             stored + [StoredRevision(url: url, revision: revision)],
@@ -923,7 +947,7 @@ public enum LampDevotionalAgentRevisionStore {
         // consulted for a member with no local file — and the kept name has
         // one (`decisions/0017`).
         var seen = Set<UUID>()
-        for entry in stored.sorted(by: { $0.url.lastPathComponent < $1.url.lastPathComponent })
+        for entry in stored
         where !removed.contains(entry.url) && !seen.insert(entry.revision.id).inserted {
             forgetDecodedHistory(in: workspace)
             try? retire(
@@ -1260,7 +1284,7 @@ public enum LampDevotionalAgentRevisionStore {
         // is never held as read.
         let token = HeldToken(folder: historyFolderIdentity(in: workspace), history: historyToken(in: workspace))
         if let held = held(for: workspace, token: token) { return held }
-        let decoded = try FileManager.default.contentsOfDirectory(
+        var decoded = try FileManager.default.contentsOfDirectory(
             at: directory,
             includingPropertiesForKeys: nil,
             options: [.skipsHiddenFiles]
@@ -1271,6 +1295,27 @@ public enum LampDevotionalAgentRevisionStore {
                   let revision = try? decoder.decode(LampDevotionalAgentRevision.self, from: data)
             else { return nil }
             return StoredRevision(url: url, revision: revision)
+        }
+        // A retry on another device can give the same event a second date.
+        // Reads, retries, compaction and duplicate cleanup all keep the first
+        // filename. Never let a collision discard different words.
+        var first: [UUID: Int] = [:]
+        for index in decoded.indices {
+            let revision = decoded[index].revision
+            guard let kept = first[revision.id] else {
+                first[revision.id] = index
+                continue
+            }
+            let previous = decoded[kept].revision
+            if previous.kind.isProtected || revision.kind.isProtected {
+                guard previous.matches(kind: revision.kind, path: revision.resolvedDocumentPath,
+                                       before: revision.beforeMarkdown, after: revision.afterMarkdown)
+                else { throw CocoaError(.fileWriteFileExists) }
+            }
+            let name = decoded[index].url.lastPathComponent
+            if name.utf8.lexicographicallyPrecedes(decoded[kept].url.lastPathComponent.utf8) {
+                decoded.swapAt(index, kept)
+            }
         }
         remember(decoded, for: workspace, token: token)
         return decoded
@@ -1337,7 +1382,19 @@ public enum LampDevotionalAgentRevisionStore {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let timestamp = Int64(revision.createdAt.timeIntervalSince1970 * 1_000)
         let url = directory.appendingPathComponent("\(timestamp)-\(revision.id.uuidString).json")
-        try encoder.encode(revision).write(to: url, options: .atomic)
+        let data = try encoder.encode(revision)
+        if revision.kind.isProtected {
+            // Publish complete bytes without replacing an unreadable member
+            // or one that arrived after the folder was read.
+            let staged = directory.appendingPathComponent(".\(UUID().uuidString)")
+            try data.write(to: staged, options: .withoutOverwriting)
+            defer { try? FileManager.default.removeItem(at: staged) }
+            let failure = LampExclusivePlacement.Moves.system.moveExclusively(staged, to: url)
+            if failure == EEXIST { throw CocoaError(.fileWriteFileExists) }
+            guard failure == 0 else { throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO) }
+        } else {
+            try data.write(to: url, options: .atomic)
+        }
         return url
     }
 

@@ -376,6 +376,91 @@ struct LampAgentRevisionStoreCompactionTests {
         }
     }
 
+    private func publish(_ revision: LampDevotionalAgentRevision, named name: String, in workspace: URL) throws {
+        let folder = workspace.appendingPathComponent(".lamp/revisions")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        try encoder.encode(revision).write(to: folder.appendingPathComponent(name + ".json"))
+    }
+
+    @Test func undoOrdersOverlappingMergesByTheirFirstEvents() throws {
+        let workspace = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let turn = UUID()
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        func edit(_ suffix: String, _ sequence: UInt64, _ before: String, _ after: String) -> LampDevotionalAgentRevision {
+            .init(id: UUID(uuidString: "00000000-0000-0000-0000-00000000000" + suffix)!,
+                  createdAt: date, kind: .agentEdit, beforeMarkdown: before, afterMarkdown: after,
+                  turnID: turn, sequence: sequence)
+        }
+        // The later start has the smaller merge ID. Even the clocks tie.
+        let last = edit("A", 3, "common", "final")
+        let early = LampDevotionalAgentRevisionCompactor.merge(edit("2", 1, "original", "common"), last)
+        let late = LampDevotionalAgentRevisionCompactor.merge(edit("1", 2, "middle", "common"), last)
+        #expect(late.id.uuidString < early.id.uuidString)
+        try publish(late, named: "a", in: workspace)
+        try publish(early, named: "b", in: workspace)
+        #expect(try Store.stateBefore(turn: turn, in: workspace)["draft.md"] == "original")
+        #expect(try Store.revisions(in: workspace).map(\.id) == [early.id, late.id])
+    }
+
+    @Test func syncedRetriesKeepOneBoundaryByFilename() throws {
+        let workspace = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let event = UUID()
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        func copy(_ seconds: Double) -> LampDevotionalAgentRevision {
+            .init(id: event, createdAt: date.addingTimeInterval(seconds), kind: .recoveredTyping,
+                  beforeMarkdown: "B", afterMarkdown: "M")
+        }
+        try publish(copy(3), named: "z", in: workspace)
+        try publish(.init(createdAt: date, kind: .userEdit, beforeMarkdown: "A", afterMarkdown: "B"),
+                    named: "first", in: workspace)
+        try publish(.init(createdAt: date.addingTimeInterval(2), kind: .userEdit,
+                          beforeMarkdown: "B", afterMarkdown: "C"), named: "second", in: workspace)
+        try publish(copy(1), named: "a", in: workspace)
+        let retry = try Store.record(kind: .recoveredTyping, before: "B", after: "M", eventID: event, in: workspace)
+        #expect(retry == copy(1))
+        #expect(try Store.revisions(in: workspace).map(\.afterMarkdown) == ["C", "M", "B"])
+        try Store.compact(in: workspace, now: date.addingTimeInterval(4))
+        #expect(try Store.revisions(in: workspace).map(\.afterMarkdown) == ["C", "M", "B"])
+        #expect(try revisionFiles(in: workspace).map(\.lastPathComponent).sorted() == ["a.json", "first.json", "second.json"])
+    }
+
+    @Test func conflictingProtectedCopiesAreNeverDiscarded() throws {
+        let workspace = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let event = UUID()
+        for (name, text) in [("a", "é"), ("b", "e\u{301}")] {
+            try publish(.init(id: event, kind: .recoveredTyping, beforeMarkdown: "A", afterMarkdown: text),
+                        named: name, in: workspace)
+        }
+        #expect(throws: CocoaError.self) { try Store.revisions(in: workspace) }
+        #expect(throws: CocoaError.self) {
+            try Store.record(kind: .recoveredTyping, before: "A", after: "é", eventID: event, in: workspace)
+        }
+        #expect(throws: CocoaError.self) { try Store.compact(in: workspace) }
+        #expect(try revisionFiles(in: workspace).count == 2)
+    }
+
+    @Test func protectedRetryCannotReplaceUnreadableHistory() throws {
+        let workspace = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let event = UUID()
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        func record() throws {
+            try Store.record(kind: .recoveredTyping, before: "A", after: "B",
+                             eventID: event, in: workspace, createdAt: date)
+        }
+        try record()
+        let file = try #require(try revisionFiles(in: workspace).first)
+        let unknown = Data("new format".utf8)
+        try unknown.write(to: file, options: .atomic)
+        #expect(throws: CocoaError.self) { try record() }
+        #expect(try Data(contentsOf: file) == unknown)
+    }
+
     @Test func aRetiredIntermediateMergeCannotBecomeAProtectedEvent() throws {
         let workspace = try makeWorkspace()
         defer { try? FileManager.default.removeItem(at: workspace) }
