@@ -183,21 +183,137 @@ struct LampWritingDocumentStoreTests {
         #expect(try store.documents(writingID: "w").map(\.text) == ["new"])
     }
 
-    @Test func anOpenedFileSaveDuringIntakeSurvivesTheReplacement() throws {
-        try checkSaveDuringIntake(topLevelRestore: false)
+    @LampWritingWorkspaceFiles
+    @Test func returningToTheSameBodyIsANewPublicationButKeepingItIsNot() throws {
+        let store = try temporaryStore()
+        defer { try? FileManager.default.removeItem(at: store.rootURL) }
+        let folder = store.folderURL(writingID: "w")
+        let file = folder.appendingPathComponent("outline.md")
+        let watch = LampDocumentPublication.watch(file)
+        var previous: String?
+        for (index, body) in ["A", "B", "A"].enumerated() {
+            let intake = try store.takeInDocument(
+                downloaded: Data(body.utf8), path: path, agreedDigest: previous.map(digest), localDevice: "Mac"
+            )
+            let change = try #require(intake.publication)
+            #expect(change.before.data == previous.map { Data($0.utf8) })
+            #expect(change.before.generation == UInt64(index))
+            #expect(change.installed == Data(body.utf8) && change.generation == UInt64(index + 1))
+            #expect(change == watch.latest)
+            previous = body
+        }
+        let kept = try store.takeInDocument(downloaded: Data("A".utf8), path: path, agreedDigest: nil, localDevice: "Mac")
+        #expect(kept.decision == .keep && kept.publication == nil && kept.copy == nil)
+        #expect(kept.observed.generation == 3 && kept.modified == watch.latest?.modified)
+        let current = try LampWorkspaceTextFileStore.writeOpened("A", to: file, in: folder, expecting: .force)
+        #expect(current.result == .alreadyCurrent(observed: "A") && current.publication == nil)
+        #expect(current.observed == kept.observed)
+        let unchanged = try LampWorkspaceTextFileStore.writeOpened("A", to: file, in: folder)
+        #expect(unchanged.observed == kept.observed && unchanged.publication == nil)
+        #expect(try LampWorkspaceTextFileStore.snapshots(in: folder).first?.generation == 3)
+        let saved = try LampWorkspaceTextFileStore.writeOpened("C", to: file, in: folder)
+        #expect(saved.observed == kept.observed && saved.publication?.generation == 4)
+        #expect(watch.latest?.source == .localSave && watch.latest?.installed == Data("C".utf8))
     }
 
-    @Test func aTopLevelRestoreWaitsForIntake() throws {
-        try checkSaveDuringIntake(topLevelRestore: true)
+    @Test func anUnsafePreimageCannotPublishAnEditOrRemoval() throws {
+        let store = try temporaryStore()
+        defer { try? FileManager.default.removeItem(at: store.rootURL) }
+        let folder = store.folderURL(writingID: "w")
+        let file = folder.appendingPathComponent("outline.md")
+        let target = folder.appendingPathComponent("original")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("other".utf8).write(to: target)
+        try FileManager.default.createSymbolicLink(at: file, withDestinationURL: target)
+        let watch = LampDocumentPublication.watch(file)
+        #expect(throws: CocoaError.self) { try LampWorkspaceTextFileStore.writeOpened("other", to: file, in: folder) }
+        #expect(throws: CocoaError.self) { try store.remove(writingID: "w", name: "outline.md") }
+        #expect(watch.latest == nil)
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: file.path) == target.path)
     }
 
-    @Test func aLongSSpellingContendsWithIntakeOfStudy() throws {
-        try checkSaveDuringIntake(topLevelRestore: false, name: "study.md", openedAs: "\u{17F}tudy.md")
+    @LampWritingWorkspaceFiles
+    @Test func placementAndTrashExcludeAReaderUntilTheyHavePublished() throws {
+        let store = try temporaryStore()
+        defer { try? FileManager.default.removeItem(at: store.rootURL) }
+        let folder = store.folderURL(writingID: "w")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("outline.md")
+        let readers = DispatchGroup()
+        let probe: @Sendable (UInt64) -> Void = { generation in
+            let attempted = DispatchSemaphore(value: 0)
+            let contended = LockedValue(false)
+            DispatchQueue.global().async(group: readers) {
+                defer { attempted.signal() }
+                FileLocks.$onContention.withValue({ _ in
+                    contended.withLock { $0 = true }
+                    attempted.signal()
+                }) {
+                    let read = try? LampWorkspaceTextFileStore.observeOpened(at: file, in: folder)
+                    #expect(read?.generation == generation)
+                }
+            }
+            attempted.wait()
+            #expect(contended.withLock { $0 })
+        }
+        let data = Data("placed".utf8)
+        try LampWritingDocumentStore.placeExclusively(data, at: file, source: .imported) {
+            try data.write(to: file, options: .withoutOverwriting)
+            probe(1)
+        }
+        readers.wait()
+        try LampWorkspaceTextFileStore.moveToTrash(file, in: folder, expectingBytes: data) { url in
+            try FileManager.default.removeItem(at: url)
+            probe(2)
+        }
+        readers.wait()
+    }
+
+    @Test func creationAndRemovalAdvanceOnlyTheirOwnRoute() throws {
+        let store = try temporaryStore()
+        defer { try? FileManager.default.removeItem(at: store.rootURL) }
+        let folder = store.folderURL(writingID: "w")
+        let file = folder.appendingPathComponent("outline.md")
+        let watch = LampDocumentPublication.watch(file)
+        let made = try LampWorkspaceTextFileStore.createMarkdownDocument(named: "outline", in: folder, initialContents: "A")
+        #expect(made.generation == 1 && watch.latest?.source == .creation)
+        #expect(throws: CocoaError.self) {
+            try LampWorkspaceTextFileStore.createMarkdownDocument(named: "outline", in: folder)
+        }
+        #expect(try store.write(Data("B".utf8), writingID: "w", name: "outline.md", replacing: Data("A".utf8)))
+        #expect(watch.latest?.generation == 2 && watch.latest?.before.data == Data("A".utf8))
+        try store.remove(writingID: "w", name: "outline.md")
+        try store.remove(writingID: "w", name: "outline.md")
+        #expect(watch.latest?.generation == 3 && watch.latest?.source == .localRemoval)
+        #expect(watch.latest?.before.data == Data("B".utf8) && watch.latest?.installed == nil)
+    }
+
+    @Test func anOpenedFileSaveDuringIntakeSurvivesTheReplacement() async throws {
+        try await checkSaveDuringIntake(topLevelRestore: false)
+    }
+
+    @Test func aTopLevelRestoreWaitsForIntake() async throws {
+        try await checkSaveDuringIntake(topLevelRestore: true)
+    }
+
+    @Test func aLongSSpellingContendsWithIntakeOfStudy() async throws {
+        try await checkSaveDuringIntake(topLevelRestore: false, name: "study.md", openedAs: "\u{17F}tudy.md")
     }
 
     private func checkSaveDuringIntake(
         topLevelRestore: Bool, name: String = "outline.md", openedAs: String? = nil
-    ) throws {
+    ) async throws {
+        // Never block a cooperative worker while the writer needs the workspace actor.
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global().async {
+                continuation.resume(with: Result {
+                    try contendWithIntake(topLevelRestore: topLevelRestore, name: name, openedAs: openedAs)
+                })
+            }
+        }
+    }
+
+    private func contendWithIntake(topLevelRestore: Bool, name: String, openedAs: String?) throws {
         let store = try temporaryStore()
         defer { try? FileManager.default.removeItem(at: store.rootURL) }
         let folder = store.folderURL(writingID: "w")
@@ -216,8 +332,9 @@ struct LampWritingDocumentStoreTests {
         let decision = try store.takeIn(
             downloaded: Data("remote".utf8), path: path, agreedDigest: digest("base"), localDevice: "Mac"
         ) { _, _ in
-            DispatchQueue.global().async(group: saves) {
-                defer { attempted.signal() }
+            saves.enter()
+            Task { @LampWritingWorkspaceFiles in
+                defer { attempted.signal(); saves.leave() }
                 do {
                     try FileLocks.$onContention.withValue({ url in
                         contended.withLock { $0 = url == file }
@@ -229,7 +346,7 @@ struct LampWritingDocumentStoreTests {
                             let answer = try LampWorkspaceTextFileStore.writeOpened(
                                 "editor", to: file, in: folder, expecting: .text("local")
                             )
-                            result.withLock { $0 = answer }
+                            result.withLock { $0 = answer.result }
                         }
                     }
                 } catch {
@@ -253,6 +370,7 @@ struct LampWritingDocumentStoreTests {
         }
     }
 
+    @LampWritingWorkspaceFiles
     @Test func anOpenedSaveRespectsRemovalAndAnInterveningCreation() throws {
         let store = try temporaryStore()
         defer { try? FileManager.default.removeItem(at: store.rootURL) }
@@ -260,12 +378,12 @@ struct LampWritingDocumentStoreTests {
         let file = folder.appendingPathComponent("outline.md")
         try store.takeIn(downloaded: Data("A".utf8), path: path, agreedDigest: nil, localDevice: "Mac")
         try store.remove(path: path, agreedDigest: digest("A"), localDevice: "Mac")
-        #expect(try LampWorkspaceTextFileStore.writeOpened("edit", to: file, in: folder, expecting: .text("A"))
+        #expect(try LampWorkspaceTextFileStore.writeOpened("edit", to: file, in: folder, expecting: .text("A")).result
             == .removed)
         #expect(!FileManager.default.fileExists(atPath: file.path))
-        #expect(try LampWorkspaceTextFileStore.writeOpened("B", to: file, in: folder, expecting: .absent)
+        #expect(try LampWorkspaceTextFileStore.writeOpened("B", to: file, in: folder, expecting: .absent).result
             == .saved(previous: nil))
-        #expect(try LampWorkspaceTextFileStore.writeOpened("edit", to: file, in: folder, expecting: .absent)
+        #expect(try LampWorkspaceTextFileStore.writeOpened("edit", to: file, in: folder, expecting: .absent).result
             == .changed("B"))
         #expect(try Data(contentsOf: file) == Data("B".utf8))
     }
@@ -321,9 +439,11 @@ struct LampWritingDocumentStoreTests {
         let onServer = try LampWritingWorkspaceLayout.documentPath(writingID: "gone", name: "sources.md")
         let held = try LampWritingWorkspaceLayout.documentPath(writingID: "gone", name: "outline.md")
         let other = try LampWritingWorkspaceLayout.documentPath(writingID: "kept", name: "outline.md")
+        let watch = LampDocumentPublication.watch(try store.url(writingID: "gone", name: "outline.md"))
         let deletions = try store.deletions(
             deleted: ["gone", "KEPT"], held: ["kept"], members: [onServer: 5_000, other: 1], now: 4_000
         )
+        #expect(watch.latest?.source == .remoteRemoval && watch.latest?.before.data == Data("a".utf8))
         #expect(deletions == [held: 4_000, onServer: 5_001])
         #expect(try store.documents(writingID: "gone").isEmpty)
         #expect(try store.documents(writingID: "kept").map(\.text) == ["b"])

@@ -766,16 +766,17 @@ extension LampSyncLibrarySideTests {
         let body = Data("incoming".utf8)
         try body.write(to: incoming)
         let (requests, queue) = AsyncStream<Task<Void, Error>>.makeStream()
-        let participant = RecordingParticipant(documentsRoot: store.rootURL) {
-            // The pass has checked for a deletion but has not written yet.
+        let participant = RecordingParticipant(documentsRoot: store.rootURL)
+        let pass = LampSyncLibrarySide(library: library, workspace: workspace, participant: participant) { _ in Data() }
+        _ = try await LampWritingDocumentStore.$beforeInstall.withValue({ _ in
             queue.yield(Task { @LampWritingWorkspaceFiles in
                 try LampWorkspaceTextFileStore.moveToTrash(file, in: folder, expectingBytes: body) {
                     try FileManager.default.removeItem(at: $0)
                 }
             })
+        }) {
+            try await pass.install(path, from: incoming, agreedDigest: LampSyncContentRevision.digest(for: agreed))
         }
-        let pass = LampSyncLibrarySide(library: library, workspace: workspace, participant: participant) { _ in Data() }
-        _ = try await pass.install(path, from: incoming, agreedDigest: LampSyncContentRevision.digest(for: agreed))
         queue.finish()
         var count = 0
         for await request in requests {
@@ -830,12 +831,125 @@ extension LampSyncLibrarySideTests {
         }
     }
 
-    /// What a participant is told, and when. A body arriving is said before
-    /// it lands, so whatever watches the folder never reads a pass's work as
-    /// an edit, and the body kept as a copy is said too; the ledger records
-    /// the file's date after intake. A document held at the last sync and
-    /// gone now was deleted here, so it is not brought back.
-    @Test func aParticipantIsToldOfEachDocumentBeforeItLands() async throws {
+    @Test(arguments: [false, true], [false, true])
+    func readsWaitOnBothSidesOfPublication(afterWrite: Bool, byHand: Bool) async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let participant = RecordingParticipant(documentsRoot: root.appendingPathComponent("Documents"))
+        let pass = LampSyncLibrarySide(library: library, workspace: workspace, participant: participant) { _ in Data() }
+        let store = LampWritingDocumentStore(rootURL: participant.documentsRoot)
+        let folder = store.folderURL(writingID: "w")
+        let file = folder.appendingPathComponent("outline.md")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let path = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "outline.md")
+        let old = Data("old".utf8)
+        let new = Data("new".utf8)
+        try old.write(to: file)
+        let incoming = workspace.appendingPathComponent("download")
+        try new.write(to: incoming)
+
+        let attempted = DispatchSemaphore(value: 0)
+        let contention = Outcome()
+        let done = DispatchGroup()
+        let probe: @Sendable (URL) -> Void = { url in
+            #expect(url == file)
+            #expect(participant.changes.isEmpty)
+            #expect((try? Data(contentsOf: url)) == (afterWrite ? new : old))
+            DispatchQueue.global().async(group: done) {
+                defer { attempted.signal() }
+                do {
+                    try FileLocks.$onContention.withValue({ contended in
+                        contention.set(contended.standardizedFileURL.path)
+                        attempted.signal()
+                    }) {
+                        let snapshot = try byHand
+                            ? LampWorkspaceTextFileStore.openableSnapshot(at: file, in: folder)
+                            : #require(try LampWorkspaceTextFileStore.snapshots(in: folder).first)
+                        #expect(snapshot.contents == "new" && snapshot.generation == 1)
+                        #expect(participant.changes.first?.generation == snapshot.generation)
+                    }
+                } catch { Issue.record(error) }
+            }
+            // An unlocked reader can also finish, so a broken lock fails without hanging.
+            attempted.wait()
+            #expect(contention.value == file.standardizedFileURL.path)
+        }
+        _ = try await LampWritingDocumentStore.$beforeInstall.withValue(afterWrite ? nil : probe) {
+            try await LampWritingDocumentStore.$afterInstall.withValue(afterWrite ? probe : nil) {
+                try await pass.install(path, from: incoming, agreedDigest: LampSyncContentRevision.digest(for: old))
+            }
+        }
+        await withCheckedContinuation { continuation in
+            done.notify(queue: .global()) { continuation.resume() }
+        }
+        #expect(participant.changes.count == 1)
+    }
+
+    @Test(arguments: [false, true])
+    func aFailedReplacementPublishesOnlyASuccessfulCopy(keepCopy: Bool) async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let participant = RecordingParticipant(documentsRoot: root.appendingPathComponent("Documents"))
+        let pass = LampSyncLibrarySide(library: library, workspace: workspace, participant: participant) { _ in Data() }
+        let store = LampWritingDocumentStore(rootURL: participant.documentsRoot)
+        let folder = store.folderURL(writingID: "w")
+        let file = folder.appendingPathComponent("outline.md")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let path = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "outline.md")
+        let old = Data("local".utf8)
+        try old.write(to: file)
+        let incoming = workspace.appendingPathComponent("incoming")
+        try Data("new".utf8).write(to: incoming)
+        let digest = keepCopy ? nil : LampSyncContentRevision.digest(for: old)
+        await #expect(throws: POSIXError.self) {
+            try await LampWritingDocumentStore.$beforeInstall.withValue({ _ in throw POSIXError(.ENOSPC) }) {
+                _ = try await pass.install(path, from: incoming, agreedDigest: digest)
+            }
+        }
+        let read = try LampWorkspaceTextFileStore.openableSnapshot(at: file, in: folder)
+        #expect(read.generation == 0 && read.contents == "local")
+        #expect(participant.changes.count == (keepCopy ? 1 : 0))
+        if keepCopy {
+            let copy = try #require(participant.changes.first)
+            #expect(copy.url != file && copy.source == .keptCopy)
+            #expect(copy.installed == old && copy.before.data == nil)
+            let kept = try LampWorkspaceTextFileStore.openableSnapshot(at: copy.url, in: folder)
+            #expect(kept.generation == 1 && kept.contents == "local")
+        }
+    }
+
+    @Test func theFirstSaveSeesTheDownloadAndTheLedgerKeepsItsDate() async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let participant = RecordingParticipant(documentsRoot: root.appendingPathComponent("Documents"))
+        let pass = LampSyncLibrarySide(library: library, workspace: workspace, participant: participant) { _ in Data() }
+        let folder = LampWritingDocumentStore(rootURL: participant.documentsRoot).folderURL(writingID: "w")
+        let file = folder.appendingPathComponent("outline.md")
+        let path = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "outline.md")
+        let incoming = workspace.appendingPathComponent("incoming")
+        try Data("download".utf8).write(to: incoming)
+        let localDate = Date(timeIntervalSince1970: 123)
+        _ = try await LampSyncLibrarySide.$afterDocumentIntake.withValue({ intake in
+            let landed = try #require(intake.publication)
+            let refused = try LampWorkspaceTextFileStore.writeOpened("mine", to: file, in: folder, expecting: .absent)
+            #expect(refused.result == .changed("download") && refused.publication == nil)
+            #expect(refused.observed.data == landed.installed && refused.observed.generation == landed.generation)
+            let save = try LampWorkspaceTextFileStore.writeOpened("mine", to: file, in: folder, expecting: .text("download"))
+            #expect(save.observed == refused.observed)
+            let edit = try #require(save.publication)
+            #expect(edit.source == .localSave && edit.before == save.observed)
+            #expect(edit.installed == Data("mine".utf8) && edit.generation == 2)
+            try FileManager.default.setAttributes([.modificationDate: localDate], ofItemAtPath: file.path)
+        }) {
+            try await pass.install(path, from: incoming, agreedDigest: nil)
+        }
+        let date = try #require(participant.changes.first?.modified)
+        let key = LampWorkspaceFileLedger.documentKey("outline.md")
+        #expect(LampFileModification.date(of: file) == localDate)
+        #expect(LampWorkspaceFileLedger.load(in: folder).synced?[key] == LampWorkspaceFileLedger.milliseconds(date))
+    }
+
+    @Test func aParticipantReceivesCompletedChangesAndTheLedgerDatesTheInstallation() async throws {
         let (library, root, workspace) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }
         let participant = RecordingParticipant(documentsRoot: root.appendingPathComponent("Documents", isDirectory: true))
@@ -862,49 +976,50 @@ extension LampSyncLibrarySideTests {
         }
 
         _ = try await pass.install(path, from: try arriving("first"), agreedDigest: nil)
-        #expect(participant.events == ["said first at \(path), holding nothing"])
-        #expect(participant.ledgerBaselines.last == .some(nil), "the ledger had no baseline when the body was said")
+        let first = try #require(participant.changes.last)
+        #expect(first.before.data == nil && first.before.generation == 0)
+        #expect(first.installed == Data("first".utf8) && first.generation == 1)
+        #expect(first.source == .download && first.url == outline)
+        try expectSyncedDate()
+        _ = try await pass.install(path, from: try arriving("first"), agreedDigest: nil)
+        #expect(participant.changes == [first])
         try expectSyncedDate()
 
-        // Edited here since "first" was agreed: the server's body takes the
-        // name, said while this one still stands there, and this one is kept
-        // as a copy, said before the copy is there.
-        participant.events = []
         try Data("mine".utf8).write(to: outline)
-        let beforeReplacement = synced()
         _ = try await pass.install(
             path, from: try arriving("theirs"), agreedDigest: LampSyncContentRevision.digest(for: Data("first".utf8))
         )
-        #expect(participant.events.first == "said theirs at \(path), holding mine")
-        #expect(participant.events.count == 2)
-        #expect(participant.events.last.map {
-            $0.hasPrefix("said mine at ") && !$0.contains(" at \(path),") && $0.hasSuffix("holding nothing")
-        } == true)
-        #expect(Array(participant.ledgerBaselines.suffix(2)) == [beforeReplacement, beforeReplacement])
+        try #require(participant.changes.count == 3)
+        let copy = participant.changes[1]
+        #expect(copy.source == .keptCopy && copy.before.data == nil && copy.url != outline)
+        #expect(copy.installed == Data("mine".utf8) && copy.generation == 1)
+        let replacement = participant.changes[2]
+        #expect(replacement.before.data == Data("mine".utf8))
+        #expect(replacement.installed == Data("theirs".utf8) && replacement.generation == 2)
         try expectSyncedDate()
-        #expect(try String(contentsOf: outline, encoding: .utf8) == "theirs")
 
-        // Deleted elsewhere, edited here since: kept as a copy, said before
-        // the copy is there.
-        participant.events = []
         try Data("edited again".utf8).write(to: outline)
         try await pass.deleteLocally(path, agreedDigest: LampSyncContentRevision.digest(for: Data("theirs".utf8)))
-        #expect(participant.events.first.map {
-            $0.hasPrefix("said edited again at ") && !$0.contains(" at \(path),") && $0.hasSuffix("holding nothing")
-        } == true, "\(participant.events)")
-        #expect(participant.events.count == 1)
+        try #require(participant.changes.count == 5)
+        #expect(participant.changes[3].source == .keptCopy)
+        #expect(participant.changes[3].installed == Data("edited again".utf8))
+        let removal = participant.changes[4]
+        #expect(removal.source == .remoteRemoval && removal.installed == nil && removal.generation == 3)
+        #expect(removal.before.data == Data("edited again".utf8))
+        let absent = try LampWorkspaceTextFileStore.observeOpened(at: outline, in: documentWorkspace)
+        #expect(absent.text == nil && absent.generation == removal.generation)
         let afterDeletion = try #require(synced())
         #expect(afterDeletion[key] == nil, "nothing left at the name")
         _ = try await pass.install(path, from: try arriving("theirs"), agreedDigest: nil)
 
         // Gone now, and held at the last sync: deleted here, left deleted.
-        participant.events = []
+        let changes = participant.changes
         let lastSynced = try #require(synced()?[key])
         try FileManager.default.removeItem(at: outline)
         await #expect(throws: LampSyncLibrarySide.PassError.deletedHereDuringThePass(path)) {
             _ = try await pass.install(path, from: try arriving("again"), agreedDigest: nil)
         }
-        #expect(participant.events.isEmpty)
+        #expect(participant.changes == changes)
         #expect(!FileManager.default.fileExists(atPath: outline.path))
         #expect(synced()?[key] == lastSynced)
 
@@ -912,7 +1027,7 @@ extension LampSyncLibrarySideTests {
         // ledger read sees the file again, so this intake can go ahead.
         fileManager.restoreAfterChecking(outline)
         _ = try await pass.install(path, from: try arriving("again"), agreedDigest: nil)
-        #expect(participant.events.first == "said again at \(path), holding put back")
+        #expect(participant.changes.last?.before.data == Data("put back".utf8))
         #expect(try String(contentsOf: outline, encoding: .utf8) == "again")
         try expectSyncedDate()
     }
@@ -1071,19 +1186,16 @@ private final class RestoringDocumentFileManager: FileManager, @unchecked Sendab
 
 /// A participant that writes down what it is told, and what stood at a
 /// document's path as it was told.
-final class RecordingParticipant: LampSyncPassParticipant, @unchecked Sendable {
+final class RecordingParticipant: LampSyncPassParticipant, LampDocumentPublicationReceiver, @unchecked Sendable {
     let documentsRoot: URL
     let deviceName = "Test device"
     let syncsWorkspaceFiles: Bool
     private let lock = NSLock()
     private var _events: [String] = []
     private var _staged: URL?
-    private var _ledgerBaselines: [[String: Int64]?] = []
+    private var _changes: [LampDocumentPublication] = []
 
-    private let beforeIntake: (@Sendable () -> Void)?
-
-    init(documentsRoot: URL, syncsWorkspaceFiles: Bool = true, beforeIntake: (@Sendable () -> Void)? = nil) {
-        self.beforeIntake = beforeIntake
+    init(documentsRoot: URL, syncsWorkspaceFiles: Bool = true) {
         self.documentsRoot = documentsRoot
         self.syncsWorkspaceFiles = syncsWorkspaceFiles
     }
@@ -1093,7 +1205,7 @@ final class RecordingParticipant: LampSyncPassParticipant, @unchecked Sendable {
         set { lock.withLock { _events = newValue } }
     }
 
-    var ledgerBaselines: [[String: Int64]?] { lock.withLock { _ledgerBaselines } }
+    var changes: [LampDocumentPublication] { lock.withLock { _changes } }
 
     var staged: URL? { lock.withLock { _staged } }
 
@@ -1108,21 +1220,8 @@ final class RecordingParticipant: LampSyncPassParticipant, @unchecked Sendable {
         lock.withLock { _events.append("removed source \(folder)/\(relativePath)") }
     }
 
-    func willTakeIn(_ body: Data, at path: String) {
-        beforeIntake?()
-        let document = LampWritingWorkspaceLayout.document(ofPath: path)
-        let workspace = document.map { documentsRoot.appendingPathComponent($0.folder, isDirectory: true) }
-        let standing: String?
-        if let document, let workspace {
-            standing = try? String(contentsOf: workspace.appendingPathComponent(document.name), encoding: .utf8)
-        } else {
-            standing = nil
-        }
-        let baseline = workspace.flatMap { LampWorkspaceFileLedger.load(in: $0).synced }
-        lock.withLock {
-            _events.append("said \(String(decoding: body, as: UTF8.self)) at \(path), holding \(standing ?? "nothing")")
-            _ledgerBaselines.append(baseline)
-        }
+    func didPublish(_ change: LampDocumentPublication) {
+        lock.withLock { _changes.append(change) }
     }
 
     /// What the gather is given as this client's workspace files.

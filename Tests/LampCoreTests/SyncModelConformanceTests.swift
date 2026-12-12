@@ -1229,6 +1229,7 @@ struct SyncModelConformanceTests {
 
     /// Exercise the read as well as the decision. Invalid UTF-8 represents
     /// a failed observation, and only the missing case has no file.
+    @LampWritingWorkspaceFiles
     @Test func openedDocumentSave() throws {
         let workspace = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
@@ -1249,7 +1250,7 @@ struct SyncModelConformanceTests {
             let answer: String
             do {
                 let result = try LampWorkspaceTextFileStore.writeOpened("1", to: file, in: workspace, expecting: expectation)
-                answer = switch result {
+                answer = switch result.result {
                 case .alreadyCurrent: "current"
                 case .removed: "removed"
                 case .changed(let body): "changed:\(body)"

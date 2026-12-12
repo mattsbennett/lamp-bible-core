@@ -32,11 +32,6 @@ public protocol LampSyncPassParticipant: Sendable {
     func takeInWorkspaceFiles(stagedIn folder: URL) async throws
     /// Removes a workspace's source deleted on another device.
     func removeContextFile(folder: String, relativePath: String) async throws
-    /// Said of a body about to land at a document's path, or at a copy's
-    /// kept beside it, before it is written: whatever watches the folder must
-    /// not take a pass's work for an edit. A copy's is said under the
-    /// document store's lock, so it must not wait on anything.
-    func willTakeIn(_ body: Data, at path: String)
 
     // What a pass gathers from it (`LampSyncLibraryPass`).
 
@@ -1015,29 +1010,19 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
             return try await deleteLocally(path)
         }
         guard let participant else { throw PassError.unsupported(path) }
-        let documentStore = self.documentStore(participant)
-        // The same where a deletion from elsewhere keeps this device's
-        // edits: the copy holds the writer's own body, and the poll must
-        // not read it as a document the assistant wrote, so it is said
-        // before the copy is there.
-        try documentStore.remove(
-            path: path, agreedDigest: agreedDigest, localDevice: participant.deviceName,
-            beforeKeeping: sayingCopy(of: path, to: participant)
-        )
-        await noteSynced(path, participant, at: landedDate(of: path, participant))
+        try await removeDocument(path, agreedDigest: agreedDigest, participant: participant)
     }
 
-    /// The store's `beforeKeeping`, telling the participant of a kept copy's
-    /// body at the copy's own path.
-    private func sayingCopy(
-        of path: String, to participant: any LampSyncPassParticipant
-    ) -> (String, Data) -> Void {
-        { copyName, body in
-            guard let document = LampWritingWorkspaceLayout.document(ofPath: path),
-                  let copyPath = try? LampWritingWorkspaceLayout.documentPath(folder: document.folder, name: copyName)
-            else { return }
-            participant.willTakeIn(body, at: copyPath)
-        }
+    @LampWritingWorkspaceFiles
+    private func removeDocument(
+        _ path: String, agreedDigest: String?, participant: any LampSyncPassParticipant
+    ) throws {
+        let store = documentStore(participant)
+        let receiver = participant as? any LampDocumentPublicationReceiver
+        _ = try store.removeDocument(
+            path: path, agreedDigest: agreedDigest, localDevice: participant.deviceName, notify: receiver?.didPublish
+        )
+        noteSynced(path, in: store, at: nil)
     }
 
     /// A file taken from the server, told what this device last agreed with
@@ -1050,6 +1035,9 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
         try await takeInDocument(path, from: url, agreedDigest: agreedDigest)
         return nil
     }
+
+    /// Test interleaving between releasing the document lock and recording the ledger.
+    @TaskLocal static var afterDocumentIntake: (@LampWritingWorkspaceFiles @Sendable (LampWritingDocumentStore.Intake) throws -> Void)?
 
     /// One of a writing's documents, taken in by core's rule, and noted by
     /// the ledger as synced, so that removing it here later is seen as
@@ -1077,31 +1065,13 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
             }
         }
         let body = try Data(contentsOf: url)
-        // Said before the body lands, not after. The editor's poll sees
-        // only that a file changed, and between a write and its
-        // provenance being recorded it would read a pass's work as the
-        // assistant's — marking the writer's own words from another
-        // device. Said for a body never written, the next poll simply
-        // finds nothing to compare it with.
-        participant.willTakeIn(body, at: path)
-        let held = named
-            .map { documentStore.rootURL
-                .appendingPathComponent($0.folder, isDirectory: true)
-                .appendingPathComponent($0.name)
-            }
-            .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
-        // A copy this pass makes holds the body that was already here,
-        // which is the writer's. The poll would find it as a document that
-        // appeared from nothing and mark the whole of it as the assistant's
-        // — words they wrote, and words they had already read and cleared —
-        // so it too is said before it is written.
-        let decision = try documentStore.takeIn(
+        let receiver = participant as? any LampDocumentPublicationReceiver
+        let intake = try documentStore.takeInDocument(
             downloaded: body, path: path, agreedDigest: agreedDigest, localDevice: participant.deviceName,
-            beforeKeeping: sayingCopy(of: path, to: participant)
+            notify: receiver?.didPublish
         )
-        // Read now, before anything below waits: by the time it is done the
-        // writer may have trashed the document, which is theirs to publish.
-        let landed = landedDate(of: path, participant)
+        try Self.afterDocumentIntake?(intake)
+        noteSynced(path, in: documentStore, at: intake.modified)
         // This device's body went to a copy and the other device's now
         // stands at the name. The record stays here, but it was made of
         // the words that left: carried onto the body that arrived, a
@@ -1115,7 +1085,8 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
         // writer there — and no record of two merged copies can say
         // which came from which. This takes away what is certainly
         // wrong, not everything that might be.
-        if case .takeKeepingHeldAs = decision, let document = named, let was = held,
+        if case .takeKeepingHeldAs = intake.decision, let document = named,
+           let held = intake.observed.data, let was = LampWorkspaceTextFileStore.editableText(in: held),
            let arrived = LampWorkspaceTextFileStore.editableText(in: body),
            let writingID = await writingID(ofWorkspaceFolder: document.folder) {
             _ = try? LampWritingDocumentReview.carry(
@@ -1140,29 +1111,17 @@ public struct LampSyncLibrarySide: LampSyncPassLibrary {
         // now stands there. The copy carries none, which loses the marks
         // on a body the writer is about to merge by hand — a smaller
         // wrong than marks that say the wrong person wrote the words.
-        await noteSynced(path, participant, at: landed)
     }
 
     /// Records in the ledger a document as the last sync had it: what a
     /// pass put here or took away is not a change this device made.
-    private func noteSynced(_ path: String, _ participant: any LampSyncPassParticipant, at modified: Date?) async {
+    @LampWritingWorkspaceFiles
+    private func noteSynced(_ path: String, in store: LampWritingDocumentStore, at modified: Date?) {
         guard let document = LampWritingWorkspaceLayout.document(ofPath: path) else { return }
-        let workspace = participant.documentsRoot.appendingPathComponent(document.folder, isDirectory: true)
-        await LampWorkspaceFileLedger.didSync(
+        let workspace = store.rootURL.appendingPathComponent(document.folder, isDirectory: true)
+        LampWorkspaceFileLedger.didSync(
             document: document.name, in: workspace, modified: modified, fileManager: fileManager
         )
-    }
-
-    /// The date of what a pass left at a document's path, or nil for
-    /// nothing there, read straight after the store returns.
-    private func landedDate(of path: String, _ participant: any LampSyncPassParticipant) -> Date? {
-        LampWritingWorkspaceLayout.document(ofPath: path).flatMap { document in
-            LampFileModification.date(
-                of: participant.documentsRoot
-                    .appendingPathComponent(document.folder, isDirectory: true)
-                    .appendingPathComponent(document.name)
-            )
-        }
     }
 
     private func documentStore(_ participant: any LampSyncPassParticipant) -> LampWritingDocumentStore {

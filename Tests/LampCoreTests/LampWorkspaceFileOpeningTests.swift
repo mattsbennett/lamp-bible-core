@@ -5,6 +5,7 @@ import Testing
 
 /// Any file inside the workspace can now be opened, at any depth — but only
 /// inside it, and only if it is text.
+@LampWritingWorkspaceFiles
 struct LampWorkspaceFileOpeningTests {
     private func makeWorkspace() throws -> URL {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
@@ -124,7 +125,7 @@ struct LampWorkspaceFileOpeningTests {
         let file = workspace.appendingPathComponent("deck/notes.md")
         try "before".write(to: file, atomically: true, encoding: .utf8)
 
-        #expect(try LampWorkspaceTextFileStore.writeOpened("after", to: file, in: workspace, expecting: .text("before"))
+        #expect(try LampWorkspaceTextFileStore.writeOpened("after", to: file, in: workspace, expecting: .text("before")).result
             == .saved(previous: "before"))
         #expect(try String(contentsOf: file, encoding: .utf8) == "after")
 
@@ -213,7 +214,7 @@ struct LampWorkspaceFileOpeningTests {
             }
             #expect(try Data(contentsOf: file) == Data("original".utf8))
         }
-        #expect(try LampWorkspaceTextFileStore.writeOpened("edit", to: file, in: workspace, expecting: .force)
+        #expect(try LampWorkspaceTextFileStore.writeOpened("edit", to: file, in: workspace, expecting: .force).result
             == .saved(previous: "original"))
     }
 
@@ -231,7 +232,7 @@ struct LampWorkspaceFileOpeningTests {
             #expect(try LampWorkspaceTextFileStore.snapshots(in: workspace).isEmpty)
             staged = try #require(LampExclusivePlacement.FileIdentity(of: url))
         }
-        #expect(result == .saved(previous: nil))
+        #expect(result.result == .saved(previous: nil))
         #expect(staged != nil)
         #expect(LampExclusivePlacement.FileIdentity(of: file) == staged)
         #expect(try Data(contentsOf: file) == Data(text.utf8))
@@ -272,12 +273,12 @@ struct LampWorkspaceFileOpeningTests {
         try (signature + Data("initial".utf8)).write(to: file)
         #expect(try LampWorkspaceTextFileStore.snapshots(in: workspace).first?.contents == "initial")
         let edit = "Cafe\u{301}\u{FEFF}."
-        #expect(try LampWorkspaceTextFileStore.writeOpened(edit, to: file, in: workspace, expecting: .force)
+        #expect(try LampWorkspaceTextFileStore.writeOpened(edit, to: file, in: workspace, expecting: .force).result
             == .saved(previous: "initial"))
         #expect(try Data(contentsOf: file) == signature + Data(edit.utf8))
         let opened = try LampWorkspaceTextFileStore.openableSnapshot(at: file, in: workspace)
         #expect(opened.contents.utf8.elementsEqual(edit.utf8))
-        #expect(try LampWorkspaceTextFileStore.writeOpened("next", to: file, in: workspace, expecting: .text(edit))
+        #expect(try LampWorkspaceTextFileStore.writeOpened("next", to: file, in: workspace, expecting: .text(edit)).result
             == .saved(previous: edit))
         #expect(try Data(contentsOf: file) == signature + Data("next".utf8))
 
@@ -287,7 +288,7 @@ struct LampWorkspaceFileOpeningTests {
         let marked = try LampWorkspaceTextFileStore.openableSnapshot(at: file, in: workspace)
         #expect(marked.contents.utf8.elementsEqual(literal.utf8))
         let revised = marked.contents + " edited"
-        #expect(try LampWorkspaceTextFileStore.writeOpened(revised, to: file, in: workspace, expecting: .text(literal))
+        #expect(try LampWorkspaceTextFileStore.writeOpened(revised, to: file, in: workspace, expecting: .text(literal)).result
             == .saved(previous: literal))
         #expect(try Data(contentsOf: file) == signature + Data((literal + " edited").utf8))
     }
@@ -307,7 +308,7 @@ struct LampWorkspaceFileOpeningTests {
         let result = try LampWorkspaceTextFileStore.writeOpened(
             opened.contents + " edited", to: file, in: workspace, expecting: .text(opened.contents)
         )
-        #expect(result == (removed ? .removed : .changed("incoming")))
+        #expect(result.result == (removed ? .removed : .changed("incoming")))
         if removed {
             #expect(!FileManager.default.fileExists(atPath: file.path))
         } else {
@@ -354,7 +355,7 @@ struct LampWorkspaceFileOpeningTests {
             let answer = try LampWorkspaceTextFileStore.writeOpened(
                 text.precomposedStringWithCanonicalMapping, to: file, in: workspace, expecting: expectation
             )
-            guard case .alreadyCurrent(let observed) = answer else {
+            guard case .alreadyCurrent(let observed) = answer.result else {
                 Issue.record("Unexpected result \(answer)")
                 return
             }
@@ -363,11 +364,11 @@ struct LampWorkspaceFileOpeningTests {
             #expect(try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date == date)
         }
         let answer = try LampWorkspaceTextFileStore.writeOpened("restore", to: file, in: workspace, expecting: .force)
-        guard case .saved(let previous?) = answer else { Issue.record("Unexpected result \(answer)"); return }
+        guard case .saved(let previous?) = answer.result else { Issue.record("Unexpected result \(answer)"); return }
         #expect(previous.utf8.elementsEqual(text.utf8))
         #expect(try Data(contentsOf: file) == Data("\u{FEFF}restore".utf8))
         try FileManager.default.removeItem(at: file)
-        #expect(try LampWorkspaceTextFileStore.writeOpened("again", to: file, in: workspace, expecting: .force)
+        #expect(try LampWorkspaceTextFileStore.writeOpened("again", to: file, in: workspace, expecting: .force).result
             == .saved(previous: nil))
         #expect(try Data(contentsOf: file) == Data("again".utf8))
     }

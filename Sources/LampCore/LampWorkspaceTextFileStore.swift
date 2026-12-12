@@ -6,7 +6,10 @@ public struct LampWorkspaceTextFileSnapshot: Equatable, Identifiable, Sendable {
     public let url: URL
     public let contents: String
 
-    public init(url: URL, contents: String) {
+    public let generation: UInt64
+
+    public init(url: URL, contents: String, generation: UInt64 = 0) {
+        self.generation = generation
         self.url = url
         self.contents = contents
     }
@@ -83,10 +86,12 @@ public enum LampWorkspaceTextFileStore {
             try fileManager.createDirectory(at: workspaceURL, withIntermediateDirectories: true)
         }
 
-        try requireAvailableName(filename, in: workspaceURL, fileManager: fileManager)
         let destination = workspaceURL.appendingPathComponent(filename)
-        try data.write(to: destination, options: .withoutOverwriting)
-        return LampWorkspaceTextFileSnapshot(url: destination, contents: initialContents)
+        let change = try LampWritingDocumentStore.placeExclusively(data, at: destination, source: .creation) {
+            try requireAvailableName(filename, in: workspaceURL, fileManager: fileManager)
+            try data.write(to: destination, options: .withoutOverwriting)
+        }
+        return LampWorkspaceTextFileSnapshot(url: destination, contents: initialContents, generation: change.generation)
     }
 
     static func requireAvailableName(
@@ -117,18 +122,20 @@ public enum LampWorkspaceTextFileStore {
             includingPropertiesForKeys: Array(keys),
             options: [.skipsHiddenFiles]
         ).compactMap { url in
-            let values = try url.resourceValues(forKeys: keys)
-            guard values.isRegularFile == true,
-                  values.isSymbolicLink != true,
-                  supportedExtensions.contains(url.pathExtension.lowercased()),
-                  !excluded.contains(url.lastPathComponent.lowercased()),
-                  // The Mac treats an omitted companion as removed. Keep listing
-                  // valid UTF-8 containing NUL even though a conditional save refuses it.
-                  let data = try? Data(contentsOf: url),
-                  let contents = editorText(data) else {
-                return nil
+            guard supportedExtensions.contains(url.pathExtension.lowercased()),
+                  !excluded.contains(url.lastPathComponent.lowercased()) else { return nil }
+            return LampWritingDocumentStore.locks.holding(url) {
+                // Do not use file attributes cached by the directory walk.
+                let file = workspaceURL.appendingPathComponent(url.lastPathComponent, isDirectory: false)
+                guard let values = try? file.resourceValues(forKeys: keys),
+                      values.isRegularFile == true, values.isSymbolicLink != true,
+                      let data = try? Data(contentsOf: file),
+                      // The editor still treats an omitted companion as removed.
+                      let contents = editorText(data) else { return nil }
+                return LampWorkspaceTextFileSnapshot(
+                    url: file, contents: contents, generation: LampDocumentPublication.generation(at: file)
+                )
             }
-            return LampWorkspaceTextFileSnapshot(url: url, contents: contents)
         }.sorted {
             $0.url.lastPathComponent.localizedStandardCompare($1.url.lastPathComponent) == .orderedAscending
         }
@@ -193,8 +200,7 @@ public enum LampWorkspaceTextFileStore {
         return text
     }
 
-    static func editableFile(at url: URL) throws -> (text: String, hasSignature: Bool) {
-        let data = try Data(contentsOf: url)
+    static func editableFile(_ data: Data, at url: URL) throws -> (text: String, hasSignature: Bool) {
         guard let text = editableText(in: data) else {
             throw CocoaError(.fileReadInapplicableStringEncoding, userInfo: [
                 NSLocalizedDescriptionKey: "\(url.lastPathComponent) is not a text file, so it can't be edited here.",
@@ -215,19 +221,40 @@ public enum LampWorkspaceTextFileStore {
         at url: URL,
         in workspaceURL: URL
     ) throws -> LampWorkspaceTextFileSnapshot {
+        let observation = try observeOpened(at: url, in: workspaceURL)
+        guard let text = observation.text else {
+            throw CocoaError(.fileReadNoSuchFile, userInfo: [NSURLErrorKey: url])
+        }
+        return .init(url: url, contents: text, generation: observation.generation)
+    }
+
+    /// Nil text is an observed removal. A failed read has no observation.
+    public struct Opened: Equatable, Sendable {
+        public let text: String?
+        public let generation: UInt64
+    }
+
+    public static func observeOpened(at url: URL, in workspace: URL) throws -> Opened {
         do {
-            guard try LampWritingDocumentStore.openedFileIsPresent(at: url, in: workspaceURL) else {
-                throw CocoaError(.fileReadNoSuchFile, userInfo: [NSURLErrorKey: url])
-            }
-            guard relativePath(of: url, in: workspaceURL) != nil else {
-                throw CocoaError(.fileWriteNoPermission)
+            return try LampWritingDocumentStore.locks.holding(url) {
+                let observed = try readOpened(at: url, in: workspace)
+                let text = try observed.data.map { try editableFile($0, at: url).text }
+                return Opened(text: text, generation: observed.generation)
             }
         } catch let error as CocoaError where error.code == .fileWriteNoPermission {
             throw CocoaError(.fileReadNoPermission, userInfo: [
                 NSLocalizedDescriptionKey: "Choose a file inside this writing's workspace without going through a symbolic link.",
             ])
         }
-        return try LampWorkspaceTextFileSnapshot(url: url, contents: editableFile(at: url).text)
+    }
+
+    /// Requires the document lock. Validate the original route before reading.
+    static func readOpened(at url: URL, in workspace: URL) throws -> LampDocumentPublication.Observation {
+        let present = try LampWritingDocumentStore.openedFileIsPresent(at: url, in: workspace)
+        guard !present || relativePath(of: url, in: workspace) != nil else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        return try .init(at: url, data: present ? Data(contentsOf: url) : nil)
     }
 
     public enum Expectation: Equatable, Sendable {
@@ -244,30 +271,44 @@ public enum LampWorkspaceTextFileStore {
         case removed
     }
 
+    public struct Write: Sendable {
+        public let observed: LampDocumentPublication.Observation
+        public let publication: LampDocumentPublication?
+    }
+
+    public struct Save: Sendable {
+        public let result: SaveResult
+        public let observed: LampDocumentPublication.Observation
+        public let publication: LampDocumentPublication?
+    }
+
     /// Compare and save under the same lock as a download or removal.
-    /// Only a confirmed absence counts as missing. A failed read throws.
+    /// The workspace owner also serializes nested files with context intake.
+    @discardableResult
+    @LampWritingWorkspaceFiles
     public static func writeOpened(
         _ contents: String,
         to fileURL: URL,
         in workspaceURL: URL,
         expecting expectation: Expectation
-    ) throws -> SaveResult {
+    ) throws -> Save {
         try LampWritingDocumentStore.writeOpened(contents, to: fileURL, in: workspaceURL, expecting: expectation)
     }
 
     /// The Mac compares separately and records the submitted spelling as saved.
     /// It cannot yet recover edits rejected by the conditional writer.
+    @discardableResult
     public static func writeOpened(
         _ contents: String,
         to fileURL: URL,
         in workspaceURL: URL
-    ) throws {
+    ) throws -> Write {
         guard relativePath(of: fileURL, in: workspaceURL) != nil else {
             throw CocoaError(.fileWriteNoPermission, userInfo: [
                 NSLocalizedDescriptionKey: "Only files inside this writing's workspace can be saved here.",
             ])
         }
-        try LampWritingDocumentStore.writeOpened(contents, to: fileURL)
+        return try LampWritingDocumentStore.writeOpened(contents, to: fileURL)
     }
 
     // MARK: - Deleting a document
@@ -317,35 +358,34 @@ public enum LampWorkspaceTextFileStore {
             #endif
         }
     ) throws {
-        let name = fileURL.lastPathComponent
-        let workspace = workspaceURL.standardizedFileURL.resolvingSymlinksInPath()
-        let parent = fileURL.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath()
-        guard parent == workspace, LampWritingWorkspaceLayout.isDocumentName(name) else {
-            throw CocoaError(.fileWriteNoPermission, userInfo: [
-                NSLocalizedDescriptionKey: "Only this writing’s own documents can be moved to the Trash here.",
-            ])
-        }
-        let attributes = try FileManager.default.attributesOfItem(atPath: fileURL.path)
-        guard attributes[.type] as? FileAttributeType == .typeRegular else {
-            throw CocoaError(.fileWriteNoPermission, userInfo: [
-                NSLocalizedDescriptionKey: "\(name) is not a file of its own, so it can’t be moved to the Trash here.",
-            ])
-        }
-        // Read as the editor reads it, so a byte-order mark it drops is not
-        // a change.
-        if let expected {
-            guard let data = try? Data(contentsOf: fileURL), editorText(data) == expected else {
-                throw TrashRefusal.fileChanged(name)
+        try LampWritingDocumentStore.locks.holding(fileURL) {
+            let name = fileURL.lastPathComponent
+            let workspace = workspaceURL.standardizedFileURL.resolvingSymlinksInPath()
+            let parent = fileURL.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath()
+            guard parent == workspace, LampWritingWorkspaceLayout.isDocumentName(name) else {
+                throw CocoaError(.fileWriteNoPermission, userInfo: [
+                    NSLocalizedDescriptionKey: "Only this writing’s own documents can be moved to the Trash here.",
+                ])
             }
-        }
-        // Or byte for byte, for a caller that holds the bytes: two spellings
-        // of one text are one `String`, and not one file.
-        if let expectedBytes {
-            guard let held = try? Data(contentsOf: fileURL), held == expectedBytes else {
-                throw TrashRefusal.fileChanged(name)
+            let attributes = try FileManager.default.attributesOfItem(atPath: fileURL.path)
+            guard attributes[.type] as? FileAttributeType == .typeRegular else {
+                throw CocoaError(.fileWriteNoPermission, userInfo: [
+                    NSLocalizedDescriptionKey: "\(name) is not a file of its own, so it can’t be moved to the Trash here.",
+                ])
             }
+            let data: Data
+            do {
+                data = try Data(contentsOf: fileURL)
+            } catch {
+                if expected != nil || expectedBytes != nil { throw TrashRefusal.fileChanged(name) }
+                throw error
+            }
+            if let expected, editorText(data) != expected { throw TrashRefusal.fileChanged(name) }
+            if let expectedBytes, data != expectedBytes { throw TrashRefusal.fileChanged(name) }
+            let before = LampDocumentPublication.Observation(at: fileURL, data: data)
+            try trash(fileURL)
+            LampDocumentPublication.record(at: fileURL, from: before, to: nil, source: .trash)
         }
-        try trash(fileURL)
     }
 
     public enum TrashRefusal: LocalizedError, Equatable {

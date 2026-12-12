@@ -113,8 +113,9 @@ public struct LampWritingDocumentStore: Sendable {
         let folded = name.precomposedStringWithCanonicalMapping.lowercased()
         let exact = name.precomposedStringWithCanonicalMapping
         return try Self.locks.holding(url) {
-            if expected == nil, try documents(writingID: writingID)
-                .contains(where: { $0.name.lowercased() == folded && $0.name != exact }) {
+            if expected == nil, FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path),
+               try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)
+                .contains(where: { $0.lowercased() == folded && $0 != exact }) {
                 return false
             }
             guard try Self.contents(of: url) == expected else { return false }
@@ -122,7 +123,9 @@ public struct LampWritingDocumentStore: Sendable {
             try FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true
             )
+            let before = LampDocumentPublication.Observation(at: url, data: expected)
             try data.write(to: url, options: .atomic)
+            LampDocumentPublication.record(at: url, from: before, to: data, source: .localSave)
             return true
         }
     }
@@ -133,98 +136,197 @@ public struct LampWritingDocumentStore: Sendable {
         try remove(at: url(writingID: writingID, name: name))
     }
 
-    /// Carries out a deletion made on another device: the document at a
-    /// server path is removed, unless this device edited it since it last
-    /// agreed with the server (`agreedDigest`, the pass's record of what it
-    /// last sent or took). Then it is kept under a copy's name instead, as
-    /// both sides' edits are when both change it, and returns that name; the
-    /// next pass sends it as a document of its own. `beforeKeeping` is told
-    /// the copy's name and body under the file's lock, before the copy is
-    /// there, for whatever watches the folder.
+    public struct Intake: Sendable {
+        public let decision: LampWritingDocumentMerge.Decision
+        public let observed: LampDocumentPublication.Observation
+        public let publication: LampDocumentPublication?
+        public let copy: LampDocumentPublication?
+        public let modified: Date?
+    }
+
+    public struct Removal: Sendable {
+        public let observed: LampDocumentPublication.Observation
+        public let publication: LampDocumentPublication?
+        public let copy: LampDocumentPublication?
+    }
+
+    /// Keep an unagreed edit at its own name when applying a remote deletion.
     @discardableResult
     public func remove(
         path: String, agreedDigest: String?, localDevice: String, at date: Date = Date(),
         beforeKeeping: ((_ copyName: String, _ body: Data) -> Void)? = nil
     ) throws -> String? {
+        try removeDocument(
+            path: path, agreedDigest: agreedDigest, localDevice: localDevice, at: date, beforeKeeping: beforeKeeping
+        ).copy?.url.lastPathComponent
+    }
+
+    public func removeDocument(
+        path: String, agreedDigest: String?, localDevice: String, at date: Date = Date(),
+        beforeKeeping: ((String, Data) -> Void)? = nil, notify: ((LampDocumentPublication) -> Void)? = nil
+    ) throws -> Removal {
         guard let document = LampWritingWorkspaceLayout.document(ofPath: path) else {
             throw LampSyncFolderLayout.PathError.unsafe(path)
         }
         let url = try url(folder: document.folder, name: document.name)
         let folder = url.deletingLastPathComponent()
         return try Self.locks.holding(url) {
-            let held = try Self.contents(of: url)
-            guard LampWritingDocumentMerge.keepsOnDeletion(held: held, agreedDigest: agreedDigest) else {
-                try remove(at: url)
-                return nil
+            let observed = try LampDocumentPublication.Observation(at: url, data: Self.contents(of: url))
+            guard let held = observed.data else { return Removal(observed: observed, publication: nil, copy: nil) }
+            var kept: LampDocumentPublication?
+            if LampWritingDocumentMerge.keepsOnDeletion(held: held, agreedDigest: agreedDigest) {
+                let name = LampWritingWorkspaceLayout.keptCopyName(
+                    of: document.name, device: localDevice, at: date,
+                    taken: { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path) }
+                )
+                let copy = try self.url(folder: document.folder, name: name)
+                beforeKeeping?(name, held)
+                kept = try Self.placeExclusively(held, at: copy, source: .keptCopy, notify: notify) {
+                    try FileManager.default.moveItem(at: url, to: copy)
+                }
+            } else {
+                try FileManager.default.removeItem(at: url)
             }
-            // Under a new name even where it is a kept copy already: the
-            // deleted path is gone everywhere, and a file left at it would
-            // be deleted again or argue with the deletion.
-            let copyName = LampWritingWorkspaceLayout.keptCopyName(
-                of: document.name, device: localDevice, at: date,
-                taken: { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path) }
+            let removal = LampDocumentPublication.record(
+                at: url, from: observed, to: nil, source: .remoteRemoval, notify: notify
             )
-            let copy = try self.url(folder: document.folder, name: copyName)
-            beforeKeeping?(copyName, held ?? Data())
-            try Self.locks.holding(copy) {
-                try FileManager.default.moveItem(at: url, to: copy)
-            }
-            return copyName
+            return Removal(observed: observed, publication: removal, copy: kept)
         }
     }
 
-    private func remove(at url: URL) throws {
+    private func remove(at url: URL, source: LampDocumentPublication.Source = .localRemoval) throws {
         try Self.locks.holding(url) {
-            guard FileManager.default.fileExists(atPath: url.path) else { return }
+            guard let data = try Self.contents(of: url) else { return }
+            let before = LampDocumentPublication.Observation(at: url, data: data)
             try FileManager.default.removeItem(at: url)
+            LampDocumentPublication.record(at: url, from: before, to: nil, source: source)
         }
     }
 
-    /// Takes in a copy a pass downloaded, as `LampWritingDocumentMerge`
-    /// decides, and says what it did. `agreedDigest` is the pass's record
-    /// of what this device last sent or took at the path, nil for none: a
-    /// copy held otherwise than that was edited here, and is kept. Judged
-    /// under the file's lock, so a save that lands after the pass planned
-    /// is kept too. A kept copy is written before the document is replaced,
-    /// so a stop between the two leaves both bodies. `beforeKeeping` is told
-    /// a kept copy's name and body under the file's lock, before the copy is
-    /// written, for whatever watches the folder.
+    /// The placement itself must refuse an occupied destination. Its success
+    /// proves absence, including for imports placed relative to an open folder.
+    @discardableResult
+    public static func placeExclusively(
+        _ data: Data, at url: URL, source: LampDocumentPublication.Source,
+        notify: ((LampDocumentPublication) -> Void)? = nil, place: () throws -> Void
+    ) rethrows -> LampDocumentPublication {
+        try locks.holding(url) {
+            let before = LampDocumentPublication.Observation(at: url, data: nil)
+            try place()
+            return LampDocumentPublication.record(at: url, from: before, to: data, source: source, notify: notify)
+        }
+    }
+
+    /// Portable workspace trees merge by file date and bytes. Keep the
+    /// final comparison and installation together, including the date
+    /// adjustment. If only that adjustment fails the body still landed.
+    @discardableResult
+    @LampWritingWorkspaceFiles
+    public static func mergeDownloaded(
+        _ data: Data, modified: Date?, at url: URL, fileManager: FileManager,
+        notify: ((LampDocumentPublication) -> Void)? = nil
+    ) throws -> LampDocumentPublication? {
+        try locks.holding(url) {
+            let before = try LampDocumentPublication.Observation(at: url, data: contents(of: url))
+            if let held = before.data, !LampSyncMerge.shouldReplaceFile(
+                currentData: held, currentDate: LampFileModification.date(of: url),
+                incomingData: data, incomingDate: modified
+            ) { return nil }
+            try data.write(to: url, options: .atomic)
+            let attributes = Result {
+                if let modified {
+                    try fileManager.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
+                }
+            }
+            let change = LampDocumentPublication.record(
+                at: url, from: before, to: data, source: .download, notify: notify
+            )
+            try attributes.get()
+            return change
+        }
+    }
+
+    @discardableResult
+    @LampWritingWorkspaceFiles
+    public static func removeDownloaded(
+        at url: URL, fileManager: FileManager, ifDeleted: (Int64) -> Bool = { _ in true }
+    ) throws -> LampDocumentPublication? {
+        try locks.holding(url) {
+            guard ifDeleted(LampWorkspaceSources.modificationTime(of: url)),
+                  let held = try contents(of: url) else { return nil }
+            let before = LampDocumentPublication.Observation(at: url, data: held)
+            try fileManager.removeItem(at: url)
+            return LampDocumentPublication.record(at: url, from: before, to: nil, source: .remoteRemoval)
+        }
+    }
+
+    /// Consolidation substitutes a hard link for identical bytes. Keep a
+    /// save from changing them between hashing and the link replacement.
+    @LampWritingWorkspaceFiles
+    public static func consolidate(at url: URL, using operation: () throws -> Void) rethrows {
+        try locks.holding(url, operation)
+    }
+
+    /// The legacy entry point reports the merge decision alone.
     @discardableResult
     public func takeIn(
         downloaded data: Data, path: String, agreedDigest: String?, localDevice: String, at date: Date = Date(),
         beforeKeeping: ((_ copyName: String, _ body: Data) -> Void)? = nil
     ) throws -> LampWritingDocumentMerge.Decision {
+        try takeInDocument(
+            downloaded: data, path: path, agreedDigest: agreedDigest, localDevice: localDevice, at: date,
+            beforeKeeping: beforeKeeping
+        ).decision
+    }
+
+    /// A test can stop immediately on either side of the primary write.
+    @TaskLocal static var beforeInstall: (@Sendable (URL) throws -> Void)?
+    @TaskLocal static var afterInstall: (@Sendable (URL) -> Void)?
+
+    /// Decide from the live preimage. Publish a kept copy independently so
+    /// it survives even when the following replacement fails.
+    public func takeInDocument(
+        downloaded data: Data, path: String, agreedDigest: String?, localDevice: String, at date: Date = Date(),
+        beforeKeeping: ((String, Data) -> Void)? = nil, notify: ((LampDocumentPublication) -> Void)? = nil
+    ) throws -> Intake {
         guard let document = LampWritingWorkspaceLayout.document(ofPath: path) else {
             throw LampSyncFolderLayout.PathError.unsafe(path)
         }
         let url = try url(folder: document.folder, name: document.name)
         let folder = url.deletingLastPathComponent()
         return try Self.locks.holding(url) {
-            let held = try Self.contents(of: url)
+            let observed = try LampDocumentPublication.Observation(at: url, data: Self.contents(of: url))
             let decision = LampWritingDocumentMerge.decide(
-                name: document.name, held: held, incoming: data,
+                name: document.name, held: observed.data, incoming: data,
                 agreedDigest: agreedDigest, localDevice: localDevice, at: date,
                 taken: { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path) }
             )
+            var kept: LampDocumentPublication?
             switch decision {
             case .keep:
-                break
+                return Intake(
+                    decision: decision, observed: observed, publication: nil, copy: nil,
+                    modified: LampFileModification.date(of: url)
+                )
             case .take:
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                try data.write(to: url, options: .atomic)
             case .takeKeepingHeldAs(let copyName):
                 let copy = try self.url(folder: document.folder, name: copyName)
-                beforeKeeping?(copyName, held ?? Data())
-                try Self.locks.holding(copy) {
-                    // Never over a file already there: the name was free
-                    // when it was chosen, and a file that took it since is
-                    // someone else's. (Not atomic: the two cannot be asked
-                    // for together.)
-                    try (held ?? Data()).write(to: copy, options: .withoutOverwriting)
+                guard let held = observed.data else { throw CocoaError(.fileReadNoSuchFile) }
+                beforeKeeping?(copyName, held)
+                kept = try Self.placeExclusively(held, at: copy, source: .keptCopy, notify: notify) {
+                    try held.write(to: copy, options: .withoutOverwriting)
                 }
-                try data.write(to: url, options: .atomic)
             }
-            return decision
+            try Self.beforeInstall?(url)
+            try data.write(to: url, options: .atomic)
+            Self.afterInstall?(url)
+            let change = LampDocumentPublication.record(
+                at: url, from: observed, to: data, source: .download, notify: notify
+            )
+            return Intake(
+                decision: decision, observed: observed, publication: change, copy: kept, modified: change.modified
+            )
         }
     }
 
@@ -250,7 +352,7 @@ public struct LampWritingDocumentStore: Sendable {
             let folder = LampWritingWorkspaceLayout.directoryName(for: id)
             for document in try documents(writingID: id) {
                 let path = try LampWritingWorkspaceLayout.documentPath(folder: folder, name: document.name)
-                try remove(at: url(folder: folder, name: document.name))
+                try remove(at: url(folder: folder, name: document.name), source: .remoteRemoval)
                 result[path] = Self.deletionTime(of: path, members: members, now: now)
             }
             for path in members.keys where LampWritingWorkspaceLayout.document(ofPath: path)?.folder == folder {
@@ -280,7 +382,14 @@ public struct LampWritingDocumentStore: Sendable {
     /// and cannot be read is an error, never nil: read as absent, a write
     /// would replace a document the writer still has.
     private static func contents(of url: URL) throws -> Data? {
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else {
+            if errno == ENOENT { return nil }
+            throw CocoaError(.fileReadUnknown, userInfo: [NSURLErrorKey: url])
+        }
+        guard info.st_mode & S_IFMT == S_IFREG else {
+            throw CocoaError(.fileReadNoPermission, userInfo: [NSURLErrorKey: url])
+        }
         return try Data(contentsOf: url)
     }
 
@@ -289,22 +398,30 @@ public struct LampWritingDocumentStore: Sendable {
     }
 
     /// The Mac editor still writes its exact submission, serialized with intake.
-    static func writeOpened(_ contents: String, to url: URL) throws {
+    @discardableResult
+    static func writeOpened(_ contents: String, to url: URL) throws -> LampWorkspaceTextFileStore.Write {
         try locks.holding(url) {
-            try contents.write(to: url, atomically: true, encoding: .utf8)
+            let before = try LampDocumentPublication.Observation(at: url, data: Self.contents(of: url))
+            let data = Data(contents.utf8)
+            guard before.data != data else { return .init(observed: before, publication: nil) }
+            try data.write(to: url, options: .atomic)
+            let change = LampDocumentPublication.record(at: url, from: before, to: data, source: .localSave)
+            return .init(observed: before, publication: change)
         }
     }
 
     /// A hand-opened file can be nested and need not have a document name.
     /// Hold the intake lock from the first observation through publication.
+    @LampWritingWorkspaceFiles
     static func writeOpened(
         _ contents: String, to url: URL, in workspace: URL,
         expecting expectation: LampWorkspaceTextFileStore.Expectation,
         beforePublishing: ((URL) throws -> Void)? = nil
-    ) throws -> LampWorkspaceTextFileStore.SaveResult {
+    ) throws -> LampWorkspaceTextFileStore.Save {
         try locks.holding(url) {
-            let current = try openedFileIsPresent(at: url, in: workspace)
-                ? LampWorkspaceTextFileStore.editableFile(at: url) : nil
+            let observed = try LampWorkspaceTextFileStore.readOpened(at: url, in: workspace)
+            let current = try observed.data.map { try LampWorkspaceTextFileStore.editableFile($0, at: url) }
+            var publication: LampDocumentPublication?
             let result = openedDocumentSave(contents, current: current?.text, expecting: expectation)
             if case .saved = result {
                 let data = try LampWorkspaceTextFileStore.editableData(
@@ -326,8 +443,9 @@ public struct LampWritingDocumentStore: Sendable {
                 } else {
                     try data.write(to: url, options: .atomic)
                 }
+                publication = LampDocumentPublication.record(at: url, from: observed, to: data, source: .localSave)
             }
-            return result
+            return .init(result: result, observed: observed, publication: publication)
         }
     }
 
@@ -380,5 +498,5 @@ public struct LampWritingDocumentStore: Sendable {
         return try present(url, directory: false)
     }
 
-    private static let locks = FileLocks()
+    static let locks = FileLocks { LampDocumentPublication.path($0) }
 }

@@ -180,6 +180,10 @@ beside the **Writing**, such as an outline or notes for a leader; it syncs to
 the phone.
 _Avoid_: companion, attachment
 
+**Download generation**:
+The position of a completed change at one local **Document** path while Lamp
+is running. A save or removal advances it too, even when earlier words return.
+
 **Protected revision**:
 A change in a **Document**'s history that keeps both versions through
 compaction. Its kind identifies an incoming change, the writer's answer

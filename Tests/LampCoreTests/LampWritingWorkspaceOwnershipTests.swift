@@ -127,6 +127,7 @@ struct LampWritingWorkspaceOwnershipTests {
                 "normalizedMarkdownFilename": "normalizes a filename and opens nothing",
                 "snapshots": "lists and reads documents, writing nothing",
                 "relativePath": "resolves where a file sits in the workspace, writing nothing",
+                "observeOpened": "reads an opened route and its generation under the document lock",
                 "openableSnapshot": "reads one text file, writing nothing",
                 "createMarkdownDocument": "ensures the directory exists and creates one document without overwriting a file",
                 "write": "uses the document store's single-file save",
@@ -208,6 +209,10 @@ struct LampWritingWorkspaceOwnershipTests {
     @Test(arguments: [
         ("Sources/LampCore/LampSyncRemovedModules.swift", "static func queueToolOutput("),
         ("Sources/LampCore/LampSyncLibrarySide.swift", "private func takeInDocument("),
+        ("Sources/LampCore/LampSyncLibrarySide.swift", "private func removeDocument("),
+        ("Sources/LampCore/LampWritingDocumentStore.swift", "static func writeOpened(\n"),
+        ("Sources/LampCore/LampWritingDocumentStore.swift", "public static func mergeDownloaded("),
+        ("Sources/LampCore/LampWritingDocumentStore.swift", "public static func removeDownloaded("),
         ("Sources/LampCore/LampSyncWorkspaceFileLedger.swift", "static func lastSyncHeld("),
         ("Sources/LampCore/LampSyncWorkspaceFileLedger.swift", "static func didSync("),
     ])
