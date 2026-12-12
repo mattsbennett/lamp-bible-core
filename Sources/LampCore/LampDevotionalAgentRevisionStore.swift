@@ -10,6 +10,18 @@ public enum LampDevotionalAgentRevisionKind: String, Codable, Sendable {
     case agentEdit
     case userEdit
     case restoration
+    case incomingChange
+    case conflictAnswer
+    case recoveredTyping
+
+    /// Each occurrence keeps its own snapshots, even if another event
+    /// ended at the same words. Older readers skip these kinds entirely.
+    public var isProtected: Bool {
+        switch self {
+        case .incomingChange, .conflictAnswer, .recoveredTyping: true
+        case .agentEdit, .userEdit, .restoration: false
+        }
+    }
 }
 
 /// A durable, reversible transition made through the devotional agent workspace.
@@ -17,6 +29,16 @@ public enum LampDevotionalAgentRevisionKind: String, Codable, Sendable {
 /// version that was current immediately before the restore.
 public struct LampDevotionalAgentRevision: Codable, Equatable, Identifiable, Sendable {
     public let id: UUID
+    /// Counters from two independently recorded folders are incomparable.
+    /// Advance the date monotonically in this folder, then break ties by
+    /// sequence and original event ID. Overlapping merges can share the
+    /// same last event, so the surviving revision's ID breaks the final tie.
+    public let sequence: UInt64?
+    fileprivate let orderDate: Date?
+    fileprivate let orderID: UUID?
+    fileprivate var position: (Date, UInt64, String, String) {
+        (orderDate ?? effectiveDate, sequence ?? 0, (orderID ?? id).uuidString, id.uuidString)
+    }
     public let createdAt: Date
     public let kind: LampDevotionalAgentRevisionKind
     public let providerName: String?
@@ -56,18 +78,24 @@ public struct LampDevotionalAgentRevision: Codable, Equatable, Identifiable, Sen
         afterMarkdown: String,
         updatedAt: Date? = nil,
         replacedRevisionIDs: [UUID]? = nil,
-        turnID: UUID? = nil
+        turnID: UUID? = nil,
+        sequence: UInt64? = nil,
+        orderDate: Date? = nil,
+        orderID: UUID? = nil
     ) {
+        self.orderDate = orderDate
+        self.orderID = orderID
         self.id = id
+        self.sequence = sequence
         self.createdAt = createdAt
         self.kind = kind
-        self.providerName = providerName
+        self.providerName = kind.isProtected ? nil : providerName
         self.documentPath = documentPath
         self.beforeMarkdown = beforeMarkdown
         self.afterMarkdown = afterMarkdown
         self.updatedAt = updatedAt
         self.replacedRevisionIDs = replacedRevisionIDs
-        self.turnID = turnID
+        self.turnID = kind == .agentEdit ? turnID : nil
     }
 
     public var resolvedDocumentPath: String {
@@ -89,7 +117,7 @@ public struct LampDevotionalAgentRevision: Codable, Equatable, Identifiable, Sen
     /// changes nothing worth showing. It is still stored, because its list of
     /// replaced ids keeps the originals from being imported back.
     public var isNoOp: Bool {
-        beforeMarkdown == afterMarkdown
+        !kind.isProtected && beforeMarkdown == afterMarkdown
     }
 }
 
@@ -107,7 +135,7 @@ public struct LampDevotionalAgentRevision: Codable, Equatable, Identifiable, Sen
 ///
 /// Agent edits always use the five-minute rule, so each agent turn stays its own
 /// revision however old it is; undoing a particular turn is the reason agent
-/// history exists. Restorations are never merged — each is a deliberate act.
+/// history exists. Restorations and protected revisions always stand alone.
 ///
 /// Only *contiguous* changes merge: the later one must start exactly where the
 /// earlier one finished. Merging is then exact — the result restores to the run's
@@ -269,6 +297,7 @@ public enum LampDevotionalAgentRevisionCompactor {
     ) -> Bool {
         guard earlier.kind == later.kind,
               earlier.kind != .restoration,
+              !earlier.kind.isProtected,
               earlier.providerName == later.providerName,
               // Never across turns. Merged, a run would hold the state
               // before the *earlier* turn, and undoing the later one would
@@ -300,7 +329,10 @@ public enum LampDevotionalAgentRevisionCompactor {
             updatedAt: later.effectiveDate,
             replacedRevisionIDs: replaced,
             // The same on both, or they would not have been merged.
-            turnID: earlier.turnID
+            turnID: earlier.turnID,
+            sequence: later.sequence,
+            orderDate: later.orderDate,
+            orderID: later.orderID ?? later.id
         )
     }
 
@@ -321,8 +353,7 @@ public enum LampDevotionalAgentRevisionCompactor {
         _ lhs: LampDevotionalAgentRevision,
         _ rhs: LampDevotionalAgentRevision
     ) -> Bool {
-        (lhs.createdAt, lhs.effectiveDate, lhs.id.uuidString)
-            < (rhs.createdAt, rhs.effectiveDate, rhs.id.uuidString)
+        lhs.position < rhs.position
     }
 }
 
@@ -336,8 +367,8 @@ public enum LampDevotionalAgentRevisionCompactor {
 ///
 /// An actor rather than a task for each call. The work is serial whichever way it
 /// is scheduled — the store takes a lock — and queueing here is cheaper than
-/// parking cooperative threads on that lock. It also keeps records in the order
-/// the editor made them, which is what lets consecutive edits merge into one run.
+/// parking cooperative threads on that lock. The store orders calls as they
+/// reach it. Callers that need a particular order must submit them in sequence.
 public actor LampDevotionalAgentRevisionHistory {
     public static let shared = LampDevotionalAgentRevisionHistory()
 
@@ -362,6 +393,7 @@ public actor LampDevotionalAgentRevisionHistory {
         before beforeMarkdown: String,
         after afterMarkdown: String,
         continuingLatest: Bool = false,
+        eventID: UUID? = nil,
         in workspace: URL
     ) throws -> LampDevotionalAgentRevision? {
         try LampDevotionalAgentRevisionStore.record(
@@ -372,6 +404,7 @@ public actor LampDevotionalAgentRevisionHistory {
             before: beforeMarkdown,
             after: afterMarkdown,
             continuingLatest: continuingLatest,
+            eventID: eventID,
             in: workspace
         )
     }
@@ -475,8 +508,9 @@ public enum LampDevotionalAgentRevisionStore {
             .removingReplaced(try storedRevisions(in: workspace).map(\.revision))
             .filter { $0.kind == .agentEdit && !$0.isNoOp && $0.turnID.map(order.keys.contains) == true }
             .sorted {
-                (order[$0.turnID!] ?? .max, $0.createdAt, $0.id.uuidString)
-                    < (order[$1.turnID!] ?? .max, $1.createdAt, $1.id.uuidString)
+                let left = order[$0.turnID!] ?? .max
+                let right = order[$1.turnID!] ?? .max
+                return left == right ? $0.position < $1.position : left < right
             }
         return Dictionary(grouping: all, by: \.resolvedDocumentPath)
     }
@@ -504,10 +538,7 @@ public enum LampDevotionalAgentRevisionStore {
         LampDevotionalAgentRevisionCompactor
             .removingReplaced(revisions)
             .filter { documentPaths.contains($0.resolvedDocumentPath) && !$0.isNoOp }
-            .sorted {
-                ($0.effectiveDate, $0.createdAt, $0.id.uuidString)
-                    > ($1.effectiveDate, $1.createdAt, $1.id.uuidString)
-            }
+            .sorted { $0.position > $1.position }
     }
 
     /// How the revision folder stands. Opaque on purpose: it is only ever
@@ -554,6 +585,8 @@ public enum LampDevotionalAgentRevisionStore {
         return HistoryToken(count: files.count, newest: newest)
     }
 
+    /// Pass the same event ID on each attempt to file a protected change.
+    /// The event ID is the revision ID and survives every compaction.
     @discardableResult
     public static func record(
         kind: LampDevotionalAgentRevisionKind,
@@ -566,10 +599,12 @@ public enum LampDevotionalAgentRevisionStore {
         /// state the history ends at — an autosave, where an agent edit may have
         /// landed in between. See the rebase below.
         continuingLatest: Bool = false,
+        eventID: UUID? = nil,
         in workspace: URL,
         createdAt: Date = Date()
     ) throws -> LampDevotionalAgentRevision? {
-        guard beforeMarkdown != afterMarkdown else { return nil }
+        guard eventID == nil || kind.isProtected else { throw CocoaError(.fileWriteUnknown) }
+        guard kind.isProtected || beforeMarkdown != afterMarkdown else { return nil }
         mutationLock.lock()
         defer { mutationLock.unlock() }
 
@@ -577,7 +612,32 @@ public enum LampDevotionalAgentRevisionStore {
         // read it, compaction read it again, and an autosave read it once more
         // before calling in — megabytes of JSON three times over, for one save.
         let stored = try storedRevisions(in: workspace)
-        let latest = currentRevisions(stored.map(\.revision), documentPaths: [documentPath]).first
+        // A retry can arrive after other records and even after compaction.
+        // Reusing an ID for different words must never authorise discarding them.
+        if let eventID, stored.contains(where: { $0.revision.replacedRevisionIDs?.contains(eventID) == true }) {
+            throw CocoaError(.fileWriteFileExists)
+        }
+        if let eventID, let entry = stored.first(where: { $0.revision.id == eventID }) {
+            let previous = entry.revision
+            guard previous.kind == kind,
+                  previous.resolvedDocumentPath.utf8.elementsEqual(documentPath.utf8),
+                  previous.beforeMarkdown.utf8.elementsEqual(beforeMarkdown.utf8),
+                  previous.afterMarkdown.utf8.elementsEqual(afterMarkdown.utf8)
+            else { throw CocoaError(.fileWriteFileExists) }
+            return previous
+        }
+        // A larger merge lists the originals, not the intermediate merge.
+        // Check retirements after live retries because deleting a duplicate
+        // filename also retires the ID of the copy that stayed on disk.
+        if let eventID, retiredRevisions(in: workspace).contains(where: { $0.id == eventID }) {
+            throw CocoaError(.fileWriteFileExists)
+        }
+        // Only published revisions reach this reader. Recovered typing
+        // does not establish what a later autosave is continuing from.
+        lazy var latest = currentRevisions(
+            stored.compactMap { $0.revision.kind == .recoveredTyping ? nil : $0.revision },
+            documentPaths: [documentPath]
+        ).first
 
         // File notifications and polling can report the same atomic replacement
         // more than once. A change that lands on the state the latest revision
@@ -600,7 +660,7 @@ public enum LampDevotionalAgentRevisionStore {
         // undo. The tagged record is written instead, replacing the
         // untagged one it is otherwise identical to, so the history still
         // holds one record of the change and that one says whose it was.
-        if let latest, latest.afterMarkdown == afterMarkdown,
+        if !kind.isProtected, let latest, latest.afterMarkdown == afterMarkdown,
            continuingLatest || (latest.kind == kind && kind != .restoration) {
             guard !continuingLatest, kind == .agentEdit, turnID != nil,
                   latest.turnID == nil, latest.beforeMarkdown == beforeMarkdown
@@ -616,27 +676,36 @@ public enum LampDevotionalAgentRevisionStore {
         // Recording from where the history now ends keeps the agent's result as
         // the step before this one, so it stays something to restore to.
         let base: String
-        if continuingLatest, let latest,
+        if continuingLatest, !kind.isProtected, let latest,
            latest.beforeMarkdown == beforeMarkdown,
            latest.afterMarkdown != beforeMarkdown {
             base = latest.afterMarkdown
         } else {
             base = beforeMarkdown
         }
-        guard base != afterMarkdown else { return nil }
+        guard kind.isProtected || base != afterMarkdown else { return nil }
 
+        // Include hidden runs and every spelling in the workspace. A clock
+        // can repeat or go backwards, and a merge gets a different UUID.
+        let latestDate = stored.lazy.map { $0.revision.orderDate ?? $0.revision.effectiveDate }.max()
+        let last = stored.lazy.compactMap { $0.revision.sequence }.max() ?? 0
+        guard last < UInt64.max else { throw CocoaError(.fileWriteOutOfSpace) }
         let revision = LampDevotionalAgentRevision(
+            id: eventID ?? UUID(),
             createdAt: createdAt,
             kind: kind,
             providerName: providerName,
             documentPath: documentPath,
             beforeMarkdown: base,
             afterMarkdown: afterMarkdown,
-            turnID: turnID
+            turnID: turnID,
+            sequence: last + 1,
+            orderDate: max(createdAt, latestDate ?? createdAt)
         )
         let url = try write(revision, in: workspace)
-        // Measured from the change itself, which is the newest thing in the
-        // history; the run it extends is judged by the most recent tier.
+        // Protected events extend no run and need no further work to be durable.
+        if kind.isProtected { return revision }
+        // The run a change extends is judged by the most recent tier.
         try compact(
             stored + [StoredRevision(url: url, revision: revision)],
             in: workspace,
@@ -685,7 +754,10 @@ public enum LampDevotionalAgentRevisionStore {
             afterMarkdown: afterMarkdown,
             updatedAt: latest.effectiveDate,
             replacedRevisionIDs: replaced,
-            turnID: turnID
+            turnID: turnID,
+            sequence: latest.sequence,
+            orderDate: latest.orderDate,
+            orderID: latest.orderID ?? latest.id
         )
         let url = try write(revision, in: workspace)
         try compact(

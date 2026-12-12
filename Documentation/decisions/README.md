@@ -364,3 +364,7 @@ follow-up B of the same plan.
 
 0168 (a slash separates workspace path parts, and stored names keep their
 identity) covers workspace storage and transfer.
+
+0169 (a document arrival and a writer's conflict answer remain recoverable
+separately) is item 5c of the document provenance addendum of 2026-12-11
+(`lamp-sync-editor-provenance-addendum.md` beside the repositories).

@@ -329,6 +329,208 @@ struct LampAgentRevisionStoreCompactionTests {
             .filter { $0.pathExtension == "json" }
     }
 
+    private typealias Store = LampDevotionalAgentRevisionStore
+
+    @Test(arguments: [true, false])
+    func bothConflictAnswersKeepEveryVersionAfterReload(keepMine: Bool) throws {
+        let root = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let workspace = root.appendingPathComponent("original")
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let turn = UUID()
+        try Store.record(kind: .incomingChange, providerName: "CLI", turnID: turn,
+                         before: "A", after: "B", in: workspace, createdAt: date)
+        try Store.record(kind: .conflictAnswer, turnID: turn, before: keepMine ? "B" : "M",
+                         after: keepMine ? "M" : "B", in: workspace, createdAt: date)
+
+        var previous = workspace
+        for days in [0, 1, 30] {
+            let copy = root.appendingPathComponent("day-\(days)")
+            try FileManager.default.copyItem(at: previous, to: copy)
+            try Store.compact(in: copy, now: date.addingTimeInterval(Double(days) * 86_400))
+            let history = try Store.revisions(in: copy)
+            #expect(history.map(\.kind) == [.conflictAnswer, .incomingChange])
+            #expect(history.map(\.beforeMarkdown) == [keepMine ? "B" : "M", "A"])
+            #expect(history.map(\.afterMarkdown) == [keepMine ? "M" : "B", "B"])
+            #expect(history.allSatisfy { $0.turnID == nil && $0.providerName == nil && $0.createdAt == date })
+            #expect(try Store.stateBefore(turn: turn, in: copy).isEmpty)
+            previous = copy
+        }
+    }
+
+    @Test func overlappingMergesSharingTheirLastEventSortBySurvivingID() {
+        typealias Compactor = LampDevotionalAgentRevisionCompactor
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        func edit(_ before: String, _ after: String) -> LampDevotionalAgentRevision {
+            LampDevotionalAgentRevision(createdAt: date, kind: .userEdit,
+                                         beforeMarkdown: before, afterMarkdown: after)
+        }
+        let a = edit("A", "common")
+        let b = edit("B", "common")
+        let c = edit("common", "C")
+        let ac = Compactor.merge(a, c)
+        let bc = Compactor.merge(b, c)
+        let expected = [ac.id, bc.id].sorted { $0.uuidString < $1.uuidString }
+        for order in [[ac, bc], [bc, ac]] {
+            #expect(Compactor.compact(order, now: date).map(\.id) == expected)
+        }
+    }
+
+    @Test func aRetiredIntermediateMergeCannotBecomeAProtectedEvent() throws {
+        let workspace = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        try Store.record(kind: .userEdit, before: "A", after: "B", in: workspace, createdAt: date)
+        try Store.record(kind: .userEdit, before: "B", after: "C", in: workspace, createdAt: date)
+        let intermediate = try #require(try Store.revisions(in: workspace).first)
+        try Store.record(kind: .userEdit, before: "C", after: "D", in: workspace, createdAt: date)
+        let survivor = try #require(try Store.revisions(in: workspace).first)
+        #expect(!survivor.coveredRevisionIDs.contains(intermediate.id))
+        #expect(Store.retiredRevisions(in: workspace).contains { $0.id == intermediate.id })
+        #expect(throws: CocoaError.self) {
+            try Store.record(kind: .incomingChange, before: "D", after: "E", eventID: intermediate.id, in: workspace)
+        }
+        #expect(try Store.revisions(in: workspace) == [survivor])
+    }
+
+    @Test func aMergedOriginalCannotBecomeAProtectedEvent() throws {
+        let workspace = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let first = try #require(try Store.record(kind: .userEdit, before: "A", after: "B",
+                                                  in: workspace, createdAt: date))
+        try Store.record(kind: .userEdit, before: "B", after: "C", in: workspace, createdAt: date)
+        // Sync carries the merge without the other device's retirement list.
+        let imported = workspace.appendingPathComponent("imported")
+        let directory = imported.appendingPathComponent(".lamp/revisions")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let merge = try #require(try revisionFiles(in: workspace).first)
+        try FileManager.default.copyItem(at: merge, to: directory.appendingPathComponent(merge.lastPathComponent))
+        #expect(Store.retiredRevisions(in: imported).isEmpty)
+        #expect(try Store.revisions(in: imported).first?.replacedRevisionIDs?.contains(first.id) == true)
+        #expect(throws: CocoaError.self) {
+            try Store.record(kind: .incomingChange, before: "C", after: "D", eventID: first.id, in: imported)
+        }
+        #expect(try revisionFiles(in: imported).count == 1)
+    }
+
+    @Test(arguments: ["M", "N"])
+    func recoveryNeverBecomesAnAutosaveBaseline(submitted: String) throws {
+        let workspace = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        try Store.record(kind: .incomingChange, before: "A", after: "B", in: workspace)
+        try Store.record(kind: .recoveredTyping, before: "B", after: "M", in: workspace)
+        try Store.record(kind: .userEdit, before: "B", after: submitted, continuingLatest: true, in: workspace)
+        let history = try Store.revisions(in: workspace)
+        #expect(history.map(\.kind) == [.userEdit, .recoveredTyping, .incomingChange])
+        #expect(history.first?.beforeMarkdown == "B")
+        #expect(history.first?.afterMarkdown == submitted)
+    }
+
+    @Test func anOlderIndependentCounterCannotHideANewTurn() throws {
+        let root = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let old = root.appendingPathComponent("old")
+        let local = root.appendingPathComponent("local")
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let turn = UUID()
+        for index in 1...9 {
+            try Store.record(kind: .userEdit, documentPath: "notes.md", before: "\(index)", after: "\(index + 1)",
+                             in: old, createdAt: date)
+        }
+        try Store.record(kind: .agentEdit, turnID: UUID(), before: "A", after: "B", in: old, createdAt: date)
+        try Store.record(kind: .incomingChange, before: "B", after: "C", in: local, createdAt: date.addingTimeInterval(1))
+        for file in try revisionFiles(in: old) {
+            try FileManager.default.copyItem(at: file, to: local.appendingPathComponent(".lamp/revisions/" + file.lastPathComponent))
+        }
+        try Store.compact(in: local, now: date.addingTimeInterval(31 * 86_400))
+        #expect(try Store.revisions(in: local).map(\.afterMarkdown) == ["C", "B"])
+        try Store.record(kind: .agentEdit, turnID: turn, before: "C", after: "B", in: local, createdAt: date)
+        #expect(try Store.stateBefore(turn: turn, in: local)["draft.md"] == "C")
+        #expect(try Store.revisions(in: local).map(\.afterMarkdown) == ["B", "C", "B"])
+    }
+
+    @Test func anUnrelatedMergeCannotFailAnAnswerAfterItLands() throws {
+        let workspace = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let first = try #require(try Store.record(kind: .userEdit, before: "A", after: "B",
+                                              in: workspace, createdAt: date))
+        let second = try #require(try Store.record(kind: .userEdit, before: "B", after: "C",
+                                               in: workspace, createdAt: date.addingTimeInterval(600)))
+        let merged = LampDevotionalAgentRevisionCompactor.merge(first, second)
+        let blocked = workspace.appendingPathComponent(".lamp/revisions/1800000000000-\(merged.id.uuidString).json")
+        try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: false)
+        let later = date.addingTimeInterval(2 * 86_400)
+        #expect(throws: (any Error).self) { try Store.compact(in: workspace, now: later) }
+        try Store.record(kind: .conflictAnswer, before: "M", after: "C", in: workspace, createdAt: later)
+        #expect(try Store.revisions(in: workspace).first?.beforeMarkdown == "M")
+    }
+
+    @Test func consecutiveArrivalsAndRecoveriesNeverMerge() throws {
+        let workspace = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        try Store.record(kind: .incomingChange, before: "A", after: "B", in: workspace, createdAt: date)
+        try Store.record(kind: .incomingChange, before: "B", after: "A", in: workspace, createdAt: date)
+        try Store.record(kind: .recoveredTyping, before: "A", after: "M", in: workspace, createdAt: date)
+        try Store.record(kind: .recoveredTyping, before: "M", after: "N", in: workspace, createdAt: date)
+        try Store.compact(in: workspace, now: date.addingTimeInterval(31 * 86_400))
+        let history = try Store.revisions(in: workspace)
+        #expect(history.map(\.afterMarkdown) == ["N", "M", "A", "B"])
+        #expect(history.map(\.beforeMarkdown) == ["M", "A", "B", "A"])
+        #expect(try revisionFiles(in: workspace).count == 4)
+    }
+
+    @Test func onlyTheSameEventIsADuplicate() throws {
+        let workspace = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let event = UUID()
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        try Store.record(kind: .conflictAnswer, before: "A", after: "B", in: workspace, createdAt: date)
+        try Store.record(kind: .conflictAnswer, before: "M", after: "B", eventID: event,
+                         in: workspace, createdAt: date)
+        try Store.record(kind: .conflictAnswer, before: "M", after: "B", eventID: UUID(),
+                         in: workspace, createdAt: date)
+        // Retiring a second name for this same event must still allow its retry.
+        let file = try #require(try revisionFiles(in: workspace).first { $0.lastPathComponent.contains(event.uuidString) })
+        try FileManager.default.copyItem(at: file, to: file.deletingLastPathComponent().appendingPathComponent("copy.json"))
+        try Store.record(kind: .userEdit, before: "B", after: "next", in: workspace, createdAt: date)
+        #expect(Store.retiredRevisions(in: workspace).contains { $0.id == event })
+        try Store.compact(in: workspace, now: date.addingTimeInterval(31 * 86_400))
+        try Store.record(kind: .conflictAnswer, before: "M", after: "B", eventID: event,
+                         in: workspace, createdAt: date.addingTimeInterval(32 * 86_400))
+        let history = try Store.revisions(in: workspace)
+        #expect(history.map(\.beforeMarkdown) == ["B", "M", "M", "A"])
+        #expect(history.filter { $0.id == event }.map(\.createdAt) == [date])
+        #expect(try revisionFiles(in: workspace).count == 4)
+        #expect(throws: CocoaError.self) {
+            try Store.record(kind: .conflictAnswer, before: "other", after: "B", eventID: event, in: workspace)
+        }
+    }
+
+    @Test func recordOrderSurvivesClockReversalMergesAndTagging() throws {
+        let workspace = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let earlier = date.addingTimeInterval(-100)
+        let turn = UUID()
+        try Store.record(kind: .agentEdit, turnID: turn, before: "A", after: "B", in: workspace, createdAt: date)
+        try Store.record(kind: .userEdit, before: "B", after: "C", in: workspace, createdAt: earlier)
+        try Store.record(kind: .userEdit, before: "C", after: "D", in: workspace, createdAt: earlier)
+        try Store.record(kind: .agentEdit, before: "D", after: "E", in: workspace, createdAt: earlier)
+        try Store.record(kind: .agentEdit, turnID: turn, before: "D", after: "E", in: workspace, createdAt: date)
+        try Store.record(kind: .recoveredTyping, before: "D", after: "F", continuingLatest: true,
+                         in: workspace, createdAt: earlier)
+        try Store.compact(in: workspace, now: date.addingTimeInterval(31 * 86_400))
+        let history = try Store.revisions(in: workspace)
+        #expect(history.map(\.afterMarkdown) == ["F", "E", "D", "B"])
+        #expect(history.map(\.beforeMarkdown) == ["D", "D", "B", "A"])
+        #expect(history.map(\.sequence) == [5, 4, 3, 1])
+        #expect(history.map(\.createdAt) == [earlier, earlier, earlier, date])
+        #expect(try Store.stateBefore(turn: turn, in: workspace)["draft.md"] == "A")
+    }
+
     @Test func autosavesWhileTypingLeaveOneRevisionOnDisk() throws {
         let workspace = try makeWorkspace()
         defer { try? FileManager.default.removeItem(at: workspace) }

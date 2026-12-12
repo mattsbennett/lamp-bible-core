@@ -180,6 +180,11 @@ beside the **Writing**, such as an outline or notes for a leader; it syncs to
 the phone.
 _Avoid_: companion, attachment
 
+**Protected revision**:
+A change in a **Document**'s history that keeps both versions through
+compaction. Its kind identifies an incoming change, the writer's answer
+to a conflict or typing filed for recovery.
+
 **Source**:
 A file kept in a **Workspace** for reference, such as a PDF or a folder of
 notes; it is read, not edited, and can be let go to the **Server**.

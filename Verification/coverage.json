@@ -9,6 +9,9 @@
     "Sources/LampCore/LampPresentationDeckPortable.swift"
   ],
   "sources": {
+    "Sources/LampCore/LampDevotionalAgentRevisionStore.swift": {
+      "boundary": "Swift tests cover local recording order, retries, compaction, protected snapshots and agent turn attribution. Workspace sync carries revision files as members. Their local history order does not decide membership, retirement claims or the sync plan."
+    },
     "Sources/LampCore/LampLibrary.swift": {
       "rules": [
         "portableImportOutcome",
@@ -1222,6 +1225,9 @@
     },
     "../lamp-bible-macos/Sources/LampBibleMac/Library/DevotionalEditorView.swift": {
       "boundary": "The Mac editor compares separately and supplies no expectation. Its three-argument writeOpened writes the submitted UTF-8 exactly, so a download after the editor's comparison can still be overwritten. WorkspaceConflictTests and WorkspaceDiskChangeTests cover editor conflict and disk-change handling."
+    },
+    "../lamp-bible-macos/Sources/LampBibleMac/Library/WorkspaceExit.swift": {
+      "boundary": "Swift tests cover quit recovery, including protected history entries and independent local copies. Neither the page waits nor the local retry queue makes a sync decision."
     },
     "../lamp-bible-macos/Sources/LampBibleMacSupport/LampSyncErrorText.swift": {
       "boundary": "Sentences for sync errors shown to the person. Core's errors now carry their own descriptions; this decides nothing."

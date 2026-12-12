@@ -615,6 +615,12 @@ still compares separately. Its three-argument writer saves the submitted
 UTF-8 under the lock, even for equivalent spellings. A download between the
 comparison and the write can be lost.
 
+Swift tests cover ordering, retries and compaction of protected revisions
+for incoming changes, conflict answers and recovered typing. The Mac
+reads all three and files recovered typing on exit. The editor does not
+distinguish downloads from other external changes in history. Revision
+files travel as workspace members under the existing sync rules.
+
 The model assumes a submission the editor can save and read back. The Mac
 editor and its review carry consume one UTF-8 signature. The conditional
 writer decides conflicts before encoding. It preserves an existing signature
