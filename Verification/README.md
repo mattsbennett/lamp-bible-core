@@ -312,6 +312,12 @@ merged version even when the bundle is unchanged
 (`mergedVersionsAreAlwaysResolved`). With decks off, the pass still joins
 each new or later deck deletion from the versions (`deckDeletionAdvances`).
 If none advances the ledger, Swift keeps its exact bytes or leaves it absent.
+Two edges aren't joined: when the current ledger can't be read, the versions'
+new deletions aren't joined though the versions resolve; and a version ledger
+that can't be read, or is in a future format, decodes as empty, so with no
+current ledger it's dropped. A ledger format change travels with a bundle format
+older clients refuse, and the deleting device contributes its ledger again on
+its next pass.
 
 Core leaves each app to merge its own settings. The parts core joins come
 out the same whichever copy iCloud kept as current, and fold in any order

@@ -103,13 +103,31 @@ public struct LampSyncLibraryPass {
     }
 
     /// A client's part of the bundle for one pass.
+    ///
+    /// Three things the pass does that a part must allow for:
+    /// - It blanks each conflict version's shared preferences before merging
+    ///   the versions into the bundle, so the part must join preferences from
+    ///   `snapshot.versions` itself; merging only against the current copy
+    ///   would resolve away another device's change that iCloud kept as a
+    ///   version.
+    /// - It calls `contribute` off the main actor, inside the store's update,
+    ///   while `receive` and `committed` run on it. A part that's a
+    ///   `@MainActor` type must not read main-actor state in `contribute`
+    ///   (in Swift 5 mode the conformance is only a warning): compute in
+    ///   `receive` what `contribute` needs.
+    /// - A write can land without `committed` being called (an unconfirmed
+    ///   conditional write, or a resolve that failed after the bundle was
+    ///   written), so the next `receive` can see this device's own
+    ///   contribution come back. Treat it as already known, not as another
+    ///   device's change.
     public protocol SettingsPart {
         /// Prepare from the current copy and all its versions before the
         /// gather. Replace that preparation if the bundle or its versions change during sync.
         @MainActor func receive(_ snapshot: LampSyncSettingsStore.Snapshot) async throws
 
         /// Only compute, using the last preparation. The store can repeat
-        /// this call on a write retry. Leave the other app's settings alone.
+        /// this call on a write retry, off the main actor. Leave the other
+        /// app's settings alone.
         func contribute(_ bundle: inout LampSyncSettingsBundle) throws
 
         /// Record local changes once the update succeeds, using its revision.

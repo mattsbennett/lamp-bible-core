@@ -149,6 +149,9 @@ struct LampSyncLibraryPassSettingsTests {
         #expect(part.commits == [written])
         #expect(written.versions.isEmpty)
         #expect(written.bundle.userSettings == version.userSettings)
+        // A known gap, not the goal: a version's macSettings are dropped when
+        // the phone resolves it, as on the phone's current pass and between two
+        // Macs (recorded with the conflict-version gaps beside the stage-3 plan).
         #expect(written.bundle.macSettings == nil)
         #expect(written.bundle.preferences.fields.isEmpty)
     }
