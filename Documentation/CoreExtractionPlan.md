@@ -283,6 +283,23 @@ until the owner says otherwise.
    The Mac adapter keeps Observation, page identity, warnings, agent notes
    and the queue for restores owed.
 
+   **Session hardening, with the backlogs above.** R2's review found
+   behaviour the Mac's session already had, moved unchanged:
+   - Two prose clears can land in one order and be taken up in the other,
+     so the first's record, taken up last, draws a mark the second
+     cleared, until a later read.
+   - A file with no marks is followed under the writing's own key, so a
+     restore owed in the prose, recorded while that file is open, fails
+     rather than going to the prose's file.
+   - Places compare by `String`, so after switching between two writings
+     whose IDs differ only in normalization, a late restore for the first
+     is recorded in the second.
+   - The write exclusion is per session: another window's writes, and
+     records made for another place, are outside it.
+   - A same-place follow relies on cancellation, with no generation of its
+     own, and a sending draw can take a resend asked for while it ran.
+   - A failed clear can already have marked a restore owed as cleared.
+
 The phone takes the Mac's rules when it adopts the engine: the owner's
 choices, the first three on 2026-12-11 and the rest on 2026-12-12. Prose clears
 run independently and document clears keep their place before renames.

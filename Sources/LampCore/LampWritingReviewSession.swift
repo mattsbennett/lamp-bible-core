@@ -113,7 +113,6 @@ public final class LampWritingReviewSession {
     public private(set) var key: LampWritingReviewPlace?
     private var lastShown: Shown?
     private var hasPageMarks = false
-    private var replyText: String?
     private(set) var drawing: Task<Void, Never>?
 
     /// Wait for the current draw, including a result superseded before it landed.
@@ -137,6 +136,10 @@ public final class LampWritingReviewSession {
     /// the first read is drawn even when it finds nothing, so the agent is
     /// told that nothing is marked.
     private var hasRead = false
+    /// A new follow invalidates every outstanding read, even for the same
+    /// place. Within a follow, a newer result supersedes earlier reads.
+    private var readsBegun = 0
+    private var discardReadsThrough = 0
     private var settleTask: Task<Void, Never>?
     private var drawGeneration = 0
     /// Changes to each document's marks file being written. Its marks are
@@ -182,7 +185,8 @@ public final class LampWritingReviewSession {
         writingID: String, document: String? = nil, text: String,
         libraryRootURL: URL, isShown: Bool, hasMarks: Bool = true
     ) async {
-        // Nothing drawn for what was followed before may land now.
+        // Nothing read or drawn for what was followed before may land now.
+        discardReadsThrough = readsBegun
         settleTask?.cancel()
         drawing = nil
         drawGeneration += 1
@@ -204,7 +208,6 @@ public final class LampWritingReviewSession {
         hasRead = false
         needsResend = false
         resentFor = nil
-        replyText = nil
         store = hasMarks && isShown ? LampWritingReviewStore(rootURL: libraryRootURL) : nil
         publish(in: text, delivery: Delivery(markedMarkdown: nil, changes: []))
         guard hasMarks && isShown else { return }
@@ -271,7 +274,7 @@ public final class LampWritingReviewSession {
     /// into it, a mark with no words there would be retired by a clear of
     /// some other passage.
     private func clear(
-        range: NSRange, in text: String, reply: PageReply? = nil, wholeBlock: Bool = false
+        range: NSRange, in text: String, answersPage: Bool = false, wholeBlock: Bool = false
     ) -> Write? {
         guard let key else { return nil }
         remember(text)
@@ -294,15 +297,9 @@ public final class LampWritingReviewSession {
             : LampWritingReviewMarkdown.takingInSyntax(range, of: text)
         let register = clearing(key, .passages(asked, text))
         let clear = operations.clear
-        let written = change(drawsAnyway: reply, { clear($0, asked, text, known) })
+        let written = change(drawsAnyway: answersPage, { clear($0, asked, text, known) })
         register(written)
         return written
-    }
-
-    /// Request an answer in the editor's current text or a supplied spelling.
-    public enum PageReply: Sendable {
-        case current
-        case inText(String)
     }
 
     /// Clears the range the visual page marked in the Markdown it sent.
@@ -323,7 +320,7 @@ public final class LampWritingReviewSession {
     /// it matches the writing here.
     ///
     /// The page takes the block's marks off as it is pressed, before this
-    /// answers, so it is always answered with the marks drawn again: where
+    /// answers, so by default the marks are sent again in the current text. Where
     /// the record comes back unchanged, the write fails, or the range
     /// cannot be placed, nothing else would put back what the page took off.
     ///
@@ -331,14 +328,14 @@ public final class LampWritingReviewSession {
     @discardableResult
     public func clear(
         markedMarkdown marked: String, pageText: String? = nil,
-        wholeBlock: Bool = false, reply: PageReply? = .current
+        wholeBlock: Bool = false, answersPage: Bool = true
     ) -> Write? {
         if let range = LampWritingReview.markedRange(in: marked, of: text) {
-            return clear(range: range, in: text, reply: reply, wholeBlock: wholeBlock)
+            return clear(range: range, in: text, answersPage: answersPage, wholeBlock: wholeBlock)
         } else if let pageText, let range = LampWritingReview.markedRange(in: marked, of: pageText) {
-            return clear(range: range, in: pageText, reply: reply, wholeBlock: wholeBlock)
-        } else if let reply {
-            draw(sendsMarks: true, reply: reply)
+            return clear(range: range, in: pageText, answersPage: answersPage, wholeBlock: wholeBlock)
+        } else if answersPage {
+            draw(sendsMarks: true)
         }
         return nil
     }
@@ -616,7 +613,7 @@ public final class LampWritingReviewSession {
     /// goes, for a change the page has already shown (`clear(markedMarkdown:)`).
     @discardableResult
     private func change(
-        drawsAnyway reply: PageReply? = nil, _ edit: @escaping Edit,
+        drawsAnyway: Bool = false, _ edit: @escaping Edit,
         then: @escaping @MainActor (Bool) -> Void = { _ in }
     ) -> Write {
         guard let store, let place = key else {
@@ -660,10 +657,10 @@ public final class LampWritingReviewSession {
             // were turned off.
             guard self.key == place, self.store != nil else { return written != nil }
             guard let written else {
-                if let reply { self.draw(sendsMarks: true, reply: reply) }
+                if drawsAnyway { self.draw(sendsMarks: true) }
                 return false
             }
-            self.apply(written.review, date: written.modified, reply: reply)
+            self.apply(written.review, date: written.modified, drawsAnyway: drawsAnyway)
             return true
         }
     }
@@ -678,16 +675,19 @@ public final class LampWritingReviewSession {
         // from before it and be taken up after it. The next look reads.
         guard writesInFlight[place] == nil else { return }
         let begun = writesBegun
+        readsBegun += 1
+        let serial = readsBegun
         let snapshot = operations.snapshot
         let read = await Task.detached(priority: .utility) {
             await snapshot(store, place)
         }.value
-        guard key == place, !Task.isCancelled else { return }
+        guard serial > discardReadsThrough, key == place, !Task.isCancelled else { return }
         // Not a read that a write of this session's began during, or is still
         // being made across: it can hold the record from before the write,
         // with a date other than the one the write left, and taken up it put
         // back a mark a ✓ had just cleared. The next look reads again.
         guard writesBegun == begun, writesInFlight[place] == nil else { return }
+        discardReadsThrough = serial
         guard let read else {
             // Unreadable now, though it was read before: the agent is told
             // so rather than what was read then, until a read succeeds.
@@ -706,13 +706,13 @@ public final class LampWritingReviewSession {
         apply(read.modified == nil ? nil : read.review, date: read.modified)
     }
 
-    private func apply(_ review: LampWritingReview?, date: Date?, reply: PageReply? = nil) {
+    private func apply(_ review: LampWritingReview?, date: Date?, drawsAnyway: Bool = false) {
         fileDate = date
         let isFirstRead = !hasRead
         hasRead = true
-        guard review != self.review || isFirstRead || reply != nil else { return }
+        guard review != self.review || isFirstRead || drawsAnyway else { return }
         self.review = review
-        draw(sendsMarks: true, reply: reply)
+        draw(sendsMarks: true)
     }
 
     private func scheduleDraw() {
@@ -729,13 +729,7 @@ public final class LampWritingReviewSession {
         }
     }
 
-    private func draw(sendsMarks asked: Bool, reply: PageReply? = nil) {
-        if let reply {
-            switch reply {
-            case .current: replyText = nil
-            case .inText(let text): replyText = text
-            }
-        }
+    private func draw(sendsMarks asked: Bool) {
         // Owed until a draw that sends them lands: a later draw supersedes
         // this one (a typing settle while it is worked out), and the marks
         // it was to send are then that draw's to send.
@@ -748,11 +742,10 @@ public final class LampWritingReviewSession {
         drawGeneration += 1
         let generation = drawGeneration
         let sendsMarks = needsResend
-        let text = replyText ?? self.text
+        let text = self.text
         guard let review, !review.isEmpty else {
             drawing = nil
             needsResend = false
-            replyText = nil
             publish(in: text, delivery: sendsMarks ? Delivery(markedMarkdown: nil, changes: []) : nil)
             return
         }
@@ -773,10 +766,7 @@ public final class LampWritingReviewSession {
                 return (drawing, sendsMarks ? Delivery(markedMarkdown: placed, changes: drawing.changes) : nil)
             }.value
             guard let self, self.drawGeneration == generation else { return }
-            if sendsMarks {
-                self.needsResend = false
-                self.replyText = nil
-            }
+            if sendsMarks { self.needsResend = false }
             self.publish(
                 in: text, ranges: drawing.ranges,
                 // Passages as drawn, not marks: see `passageCount`.

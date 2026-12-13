@@ -106,31 +106,21 @@ struct LampWritingReviewSessionTests {
 
     @MainActor
     private final class Clock {
-        struct Wait: Sendable {
-            let duration: Duration
-            let wake: AsyncStream<Void>.Continuation
-            let finished: AsyncStream<Void>
-            func release() { wake.finish() }
-        }
+        private(set) var registered: [Duration] = []
+        private var checked = 0
+        var onSleep: Session.Sleep?
 
-        private let waits = AsyncStream<Wait>.makeStream()
-        private(set) var cancelled: [Duration] = []
-
+        // Stop at the poll and let settles run to completion. Check the
+        // registration after the operation returns, even if it never slept.
         func sleep(_ duration: Duration) async throws {
-            let (stream, wake) = AsyncStream<Void>.makeStream()
-            let (finished, end) = AsyncStream<Void>.makeStream()
-            defer { end.finish() }
-            waits.continuation.yield(Wait(duration: duration, wake: wake, finished: finished))
-            for await _ in stream {}
-            if Task.isCancelled { cancelled.append(duration) }
-            try Task.checkCancellation()
+            registered.append(duration)
+            if let onSleep { return try await onSleep(duration) }
+            guard duration == .milliseconds(300) else { throw CancellationError() }
         }
 
-        func next(_ duration: Duration) async -> Wait {
-            var iterator = waits.stream.makeAsyncIterator()
-            let wait = await iterator.next()!
-            #expect(wait.duration == duration)
-            return wait
+        func expectWait(_ duration: Duration, sourceLocation: SourceLocation) {
+            #expect(Array(registered.dropFirst(checked)) == [duration], sourceLocation: sourceLocation)
+            checked = registered.count
         }
     }
 
@@ -185,15 +175,12 @@ struct LampWritingReviewSessionTests {
             session.onShown = { [events] in events.shown.append($0) }
         }
 
-        /// Follow through the first read and stop at the poll, leaving
-        /// subsequent reads and every settle under the test's control.
-        func start(_ root: URL, _ text: String, id: String = "w", document: String? = nil) async {
-            let following = Task {
-                await session.follow(writingID: id, document: document, text: text, libraryRootURL: root, isShown: true)
-            }
-            _ = await clock.next(.seconds(1))
-            following.cancel()
-            await following.value
+        func start(
+            _ root: URL, _ text: String, id: String = "w", document: String? = nil,
+            sourceLocation: SourceLocation = #_sourceLocation
+        ) async {
+            await session.follow(writingID: id, document: document, text: text, libraryRootURL: root, isShown: true)
+            clock.expectWait(.seconds(1), sourceLocation: sourceLocation)
             await session.drawn()
         }
 
@@ -202,9 +189,9 @@ struct LampWritingReviewSessionTests {
             await session.drawn()
         }
 
-        func settle() async {
-            await clock.next(.milliseconds(300)).release()
+        func settle(sourceLocation: SourceLocation = #_sourceLocation) async {
             await session.settled()
+            clock.expectWait(.milliseconds(300), sourceLocation: sourceLocation)
         }
     }
 
@@ -577,6 +564,17 @@ struct LampWritingReviewSessionTests {
             for await _ in arrived.stream {}
         }
 
+        /// A skipped read must also wake the test so it can check the read count.
+        @MainActor
+        func runUntilPausedOrFinished(_ operation: @escaping @MainActor () async -> Void) async -> Task<Void, Never> {
+            let task = Task {
+                await operation()
+                arrived.continuation.finish()
+            }
+            await entered()
+            return task
+        }
+
         func release() { resume.continuation.finish() }
     }
 
@@ -619,31 +617,40 @@ struct LampWritingReviewSessionTests {
         }
         let fixture = Fixture(operations: ops)
         let session = fixture.session
+        let clock = fixture.clock
+        defer { clock.onSleep = nil }
+        clock.onSleep = { duration in
+            switch (clock.registered.count, duration) {
+            case (1, .seconds(1)):
+                await session.drawn()
+                #expect(reads.values.count == 1)
+                session.textChanged(body + " A")
+                // The first settle schedules its replacement before returning.
+                await session.settled()
+                await session.settled()
+                #expect(!session.texts.contains(body + " A"))
+                #expect(fixture.last.text == body + " B")
+                #expect(fixture.events.shown.count == 3)
+                #expect(reads.values.count == 1)
+            case (2, .milliseconds(300)):
+                session.textChanged(body + " B")
+                #expect(Task.isCancelled)
+                try Task.checkCancellation()
+            case (3, .milliseconds(300)):
+                break
+            case (4, .seconds(1)):
+                withUnsafeCurrentTask { $0?.cancel() }
+            default:
+                Issue.record("Unexpected wait for \(duration)")
+                throw CancellationError()
+            }
+        }
         let following = Task {
             await session.follow(writingID: "w", text: body, libraryRootURL: root, isShown: true)
         }
-        defer { following.cancel() }
-        let poll = await fixture.clock.next(.seconds(1))
-        await session.drawn()
-        #expect(reads.values.count == 1)
-        session.textChanged(body + " A")
-        let first = await fixture.clock.next(.milliseconds(300))
-        session.textChanged(body + " B")
-        let second = await fixture.clock.next(.milliseconds(300))
-        first.release()
-        for await _ in first.finished {}
-        second.release()
-        await session.settled()
-        #expect(!session.texts.contains(body + " A"))
-        #expect(fixture.last.text == body + " B")
-        #expect(fixture.events.shown.count == 3)
-        #expect(reads.values.count == 1)
-        poll.release()
-        _ = await fixture.clock.next(.seconds(1))
-        following.cancel()
         await following.value
         #expect(reads.values.count == 2)
-        #expect(fixture.clock.cancelled == [.milliseconds(300), .seconds(1)])
+        #expect(clock.registered == [.seconds(1), .milliseconds(300), .milliseconds(300), .seconds(1)])
     }
 
     @Test func externalReloadUsesTheSameWriteExclusion() async throws {
@@ -677,6 +684,77 @@ struct LampWritingReviewSessionTests {
         #expect(fixture.last.count == 1)
         gate.release()
         await fixture.finish()
+        #expect(fixture.last.count == 0)
+    }
+
+    @Test(arguments: [false, true])
+    func aReloadFromAnEarlierFollowOfTheSamePlaceIsDropped(hasMarks: Bool) async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let old = Gate(), replacement = Gate()
+        defer { old.release(); replacement.release() }
+        let reads = Log<Place>()
+        var ops = Session.Operations()
+        let snapshot = ops.snapshot
+        ops.snapshot = { store, place in
+            let read = await snapshot(store, place)
+            switch reads.append(place) {
+            case 2: await old.pause()
+            case 3: await replacement.pause()
+            default: break
+            }
+            return read
+        }
+        let fixture = Fixture(operations: ops)
+        let session = fixture.session
+        await fixture.start(root, body)
+        _ = try markedStore(root)
+        let reload = await old.runUntilPausedOrFinished { await session.reload() }
+        try #require(reads.values.count == 2)
+        let following = await replacement.runUntilPausedOrFinished {
+            await session.follow(writingID: "w", text: body, libraryRootURL: root, isShown: true, hasMarks: hasMarks)
+        }
+        // Even before the replacement's first read lands, the old read is invalid.
+        #expect(reads.values.count == (hasMarks ? 3 : 2))
+        let before = fixture.events.shown.count
+        old.release()
+        await reload.value
+        await session.drawn()
+        #expect(fixture.events.shown.count == before)
+        #expect(fixture.last.count == 0)
+        #expect(fixture.last.status == (hasMarks ? .unread : .off))
+        replacement.release()
+        await following.value
+        await session.drawn()
+        if hasMarks { #expect(fixture.last.count == 1) }
+    }
+
+    @Test func anOlderPollCannotOverwriteANewerReload() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try markedStore(root)
+        let old = Gate()
+        defer { old.release() }
+        let reads = Log<Place>()
+        var ops = Session.Operations()
+        let snapshot = ops.snapshot
+        ops.snapshot = { store, place in
+            let read = await snapshot(store, place)
+            if reads.append(place) == 1 { await old.pause() }
+            return read
+        }
+        let fixture = Fixture(operations: ops)
+        let following = await old.runUntilPausedOrFinished { await fixture.start(root, body) }
+        try #require(reads.values.count == 1)
+        try store.remove(writingID: "w")
+        await fixture.session.reload()
+        await fixture.session.drawn()
+        #expect(reads.values.count == 2)
+        #expect(fixture.last.status == .read && fixture.last.count == 0)
+        let before = fixture.events.shown.count
+        old.release()
+        await following.value
+        #expect(fixture.events.shown.count == before)
         #expect(fixture.last.count == 0)
     }
 
@@ -778,12 +856,12 @@ struct LampWritingReviewSessionTests {
         await fixture.settle()
         #expect(fixture.last.delivery == nil)
         #expect(fixture.deliveries.last?.markedMarkdown == marked)
-        session.clear(markedMarkdown: "Elsewhere", reply: nil)
+        session.clear(markedMarkdown: "Elsewhere", answersPage: false)
         await session.drawn()
         #expect(fixture.deliveries.count == before + 1)
-        session.clear(markedMarkdown: "Elsewhere", reply: .inText(body))
+        session.clear(markedMarkdown: "Elsewhere", pageText: body)
         await session.drawn()
-        #expect(fixture.last.text == body && fixture.last.delivery != nil)
+        #expect(fixture.last.text == body + " More." && fixture.last.delivery != nil)
     }
 
     @Test func proseRunsIndependentlyAndDocumentWritesPrecedeRenameEvenAfterRelease() async throws {
