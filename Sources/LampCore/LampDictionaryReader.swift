@@ -78,7 +78,9 @@ public enum LampDictionaryReader {
         \(text("title")) AND (division IS NULL OR \(text("division"))) AND typeof(order_index) = 'integer'
         """
 
-    private static func hasArticles(in db: Database) throws -> Bool {
+    static let articleFilter = "\(summaryFilter) AND \(text("blocks_json", bytes: jsonBytes))"
+
+    static func hasArticles(in db: Database) throws -> Bool {
         let columns = try LampModuleText.columnNames(in: db, table: "dictionary_articles")
         return columns.isSuperset(of: ["module_id", "key", "title", "division", "order_index", "blocks_json"])
     }
@@ -111,7 +113,7 @@ public enum LampDictionaryReader {
               let row = try lookup(
                 in: db, module: module, key: key, table: "dictionary_articles",
                 columns: "\(summaryColumns), blocks_json",
-                filter: "\(summaryFilter) AND \(text("blocks_json", bytes: jsonBytes))"
+                filter: articleFilter
               ) else { return nil }
         let json: String = row["blocks_json"]
         return LampDictionaryArticle(

@@ -536,6 +536,177 @@ struct LampAgentLibraryTests {
         #expect(greek.first?.senses.last?.septuagintHebrew == nil)
     }
 
+    private func articleLibrary(
+        in root: URL, ids: [String], long: Bool = false, editSQL: String? = nil
+    ) async throws -> LampLibrary {
+        let source = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Schemas/lexicon_article_example.json")
+        var example = try String(contentsOf: source, encoding: .utf8)
+        if long {
+            let items = (1...150).map { number in
+                #"{"content":{"text":"\#(number) \#(String(repeating: "x", count: 497))"}}"#
+            }
+            example = example.replacingOccurrences(of: #""items": ["#, with: #""items": ["# + items.joined(separator: ",") + ",")
+        }
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        for id in ids {
+            let file = root.appendingPathComponent(id + ".lamp")
+            let json = example.replacingOccurrences(of: "example-articles", with: id)
+            _ = try LampModuleCompiler().compile(
+                data: Data(json.utf8), sourceFilename: source.lastPathComponent, destinationURL: file
+            )
+            if let editSQL {
+                let database = root.appendingPathComponent(id + ".sqlite")
+                try LampZlib.decompress(Data(contentsOf: file)).write(to: database)
+                let queue = try DatabaseQueue(path: database.path)
+                try await queue.write { db in
+                    try db.execute(sql: editSQL)
+                }
+                try queue.close()
+                _ = try await library.install(compiledDatabaseAt: database)
+            } else {
+                _ = try await library.install(from: file)
+            }
+        }
+        return library
+    }
+
+    @Test func articleAccessRequiresTheInstalledAndAllowedSpelling() async throws {
+        let root = try temporaryFixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let id = "café"
+        let other = "cafe\u{301}"
+        let library = try await articleLibrary(in: root, ids: [id])
+        let agent = LampAgentLibrary(library: library, policy: .disabled)
+        await #expect(throws: LampAgentError.disabled) {
+            try await agent.readDictionaryArticle(moduleID: id, key: "temple")
+        }
+        for allowed in ["another", other] {
+            await agent.updatePolicy(.init(allowedModuleIDs: [allowed]))
+            await #expect(throws: LampAgentError.moduleNotAllowed(id)) {
+                try await agent.readDictionaryArticle(moduleID: id, key: "temple")
+            }
+        }
+        await #expect(throws: LampAgentError.moduleNotAllowed(other)) {
+            try await agent.readDictionaryArticle(moduleID: other, key: "temple")
+        }
+        await agent.updatePolicy(.init(allowedModuleIDs: [id]))
+        let page = try await agent.readDictionaryArticle(moduleID: id, key: "TEMPLE")
+        #expect(LampExactID(page.moduleID) == LampExactID(id))
+        #expect(page.key == "temple" && page.title == "Temple" && page.division == "T")
+        #expect(page.headings?.first?.title == "The Courts")
+        #expect(page.headings?.first?.level == 1 && page.headings?.first?.block == 1)
+        #expect(page.parts.map(\.block) == [0, 1])
+        #expect(page.parts.last?.heading == "The Courts")
+        #expect(page.parts.last?.text == "Its courts were open to the people (Ps 84:2).")
+        #expect(page.next == nil)
+    }
+
+    @Test func articleSearchRequiresTheAllowedModuleSpelling() async throws {
+        let root = try temporaryFixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try await articleLibrary(in: root, ids: ["café"])
+        let agent = LampAgentLibrary(library: library, policy: .init(allowedModuleIDs: ["cafe\u{301}"]))
+        let hits = try await agent.searchLibrary(query: "Nazareth")
+        #expect(hits.compactMap(\.entryKey).isEmpty)
+        await agent.updatePolicy(.init(allowedModuleIDs: ["café"]))
+        #expect(try await agent.searchLibrary(query: "Nazareth").compactMap(\.entryKey) == ["synagogue"])
+    }
+
+    @Test func articleFlagRequiresTheAllowedModuleSpelling() async throws {
+        let root = try temporaryFixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try await articleLibrary(in: root, ids: ["café"])
+        let agent = LampAgentLibrary(library: library, policy: .init(allowedModuleIDs: ["cafe\u{301}"]))
+        let entry = try #require(try await agent.lookupDictionaryKeys(["temple"]).first)
+        #expect(entry.hasArticle == nil)
+        await agent.updatePolicy(.init(allowedModuleIDs: ["café"]))
+        #expect(try await agent.lookupDictionaryKeys(["temple"]).first?.hasArticle == true)
+    }
+
+    @Test(arguments: [
+        """
+        ALTER TABLE dictionary_articles RENAME TO original;
+        CREATE TABLE dictionary_articles AS SELECT * FROM original;
+        UPDATE dictionary_articles SET title = NULL WHERE key = 'temple';
+        """,
+        "UPDATE dictionary_articles SET blocks_json = printf('%*s', 4 * 1024 * 1024 + 1, '[]') WHERE key = 'temple'",
+        "ALTER TABLE dictionary_articles DROP COLUMN title",
+    ])
+    func unreadableArticlesAreNotAdvertised(editSQL: String) async throws {
+        let root = try temporaryFixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try await articleLibrary(in: root, ids: ["words"], editSQL: editSQL)
+        let agent = LampAgentLibrary(library: library)
+        #expect(try await library.dictionaryArticle(moduleID: "words", key: "temple") == nil)
+        let entry = try #require(try await agent.lookupDictionaryKeys(["temple"]).first)
+        #expect(entry.hasArticle == nil)
+    }
+
+    @Test func entryWithoutAnArticleOmitsTheFlag() async throws {
+        let root = try temporaryFixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try await articleLibrary(
+            in: root, ids: ["words"], editSQL: "DELETE FROM dictionary_articles WHERE key = 'temple'"
+        )
+        let agent = LampAgentLibrary(library: library)
+        let entries = try await agent.lookupDictionaryKeys(["temple", "synagogue"])
+        let entry = try #require(entries.first { $0.key == "temple" })
+        #expect(entry.hasArticle == nil)
+        #expect(entries.first { $0.key == "synagogue" }?.hasArticle == true)
+    }
+
+    @Test func aHeadwordArticleCannotAnswerAStrongsKey() async throws {
+        let root = try temporaryFixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        // The compiler refuses this spelling. A hand-made module can still hold it.
+        let library = try await articleLibrary(in: root, ids: ["words"], editSQL: """
+            UPDATE dictionary_entries SET key = 'G26' WHERE key = 'sanctuary';
+            UPDATE dictionary_articles SET key = 'G26' WHERE key = 'sanctuary';
+            """)
+        let agent = LampAgentLibrary(library: library)
+        await #expect(throws: LampAgentError.itemNotFound("G26")) {
+            try await agent.readDictionaryArticle(moduleID: "words", key: "G26")
+        }
+        #expect(try await agent.lookupDictionaryKeys(["G26"]).isEmpty)
+        let entry = try #require(try await agent.lookupDictionaryKeys(["temple"]).first)
+        #expect(entry.senses.isEmpty && entry.hasArticle == true)
+        #expect(try await agent.searchDictionary(query: "synagogue").first?.hasArticle == true)
+    }
+
+    @Test func articleSearchGivesOnlyPermittedKeysAndHonoursTheLimit() async throws {
+        let root = try temporaryFixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try await articleLibrary(in: root, ids: ["words", "hidden"])
+        let agent = LampAgentLibrary(library: library, policy: .init(allowedModuleIDs: ["words"]))
+        let hits = try await agent.searchLibrary(query: "Nazareth")
+        #expect(hits.map(\.moduleID) == ["words"])
+        #expect(hits.map(\.entryKey) == ["synagogue"])
+        #expect(try await agent.searchLibrary(query: "temple").count > 1)
+        await agent.updatePolicy(.init(allowedModuleIDs: ["words"], maximumSearchResults: 1))
+        #expect(try await agent.searchLibrary(query: "temple").count == 1)
+    }
+
+    @Test func articlePagesUseTheSmallerOfThePolicyAndClientLimits() async throws {
+        let root = try temporaryFixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try await articleLibrary(in: root, ids: ["words"], long: true)
+        let agent = LampAgentLibrary(library: library)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        var cursor: String?
+        for number in 1...3 {
+            let page = try await agent.readDictionaryArticle(moduleID: "words", key: "synagogue", from: cursor)
+            #expect(String(decoding: try encoder.encode(page), as: UTF8.self).utf16.count <= 30_000)
+            #expect((page.next == nil) == (number == 3))
+            cursor = page.next
+        }
+        await agent.updatePolicy(.init(maximumItemCharacters: 1_000))
+        let small = try await agent.readDictionaryArticle(moduleID: "words", key: "synagogue")
+        #expect(String(decoding: try encoder.encode(small), as: UTF8.self).utf16.count <= 1_000)
+    }
+
     private func temporaryFixture() throws -> URL {
         let fixture = FileManager.default.temporaryDirectory
             .appendingPathComponent("lamp-agent-commentary-tests-\(UUID().uuidString)", isDirectory: true)

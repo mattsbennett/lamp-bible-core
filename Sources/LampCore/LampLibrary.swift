@@ -2152,6 +2152,28 @@ public actor LampLibrary {
         }
     }
 
+    /// Mark entries that have an article without loading their bodies.
+    func dictionaryArticleIDs(for entries: [LampDictionaryResult]) throws -> Set<LampDictionaryArticleSummary.ID> {
+        var found = Set<LampDictionaryArticleSummary.ID>()
+        for (id, group) in Dictionary(grouping: entries, by: { LampExactID($0.moduleID) }) {
+            try Task.checkCancellation()
+            try readDictionary(moduleID: id.string, otherwise: ()) { db, module in
+                guard try LampDictionaryReader.hasArticles(in: db) else { return }
+                let statement = try db.makeStatement(sql: """
+                    SELECT 1 FROM dictionary_articles
+                    WHERE \(LampDictionaryReader.address) AND key COLLATE BINARY = ?
+                        AND \(LampDictionaryReader.articleFilter) LIMIT 1
+                    """)
+                for entry in group where module.accepts(entry.key) && LampDictionaryReader.validID(entry.key) {
+                    if try Int.fetchOne(statement, arguments: [module.id, entry.key]) != nil {
+                        found.insert(.init(moduleID: id, key: LampExactID(entry.key)))
+                    }
+                }
+            }
+        }
+        return found
+    }
+
     public func dictionaryArticle(moduleID: String, key: String) throws -> LampDictionaryArticle? {
         try readDictionary(moduleID: moduleID, otherwise: nil) { db, module in
             try LampDictionaryReader.article(in: db, module: module, key: key)
