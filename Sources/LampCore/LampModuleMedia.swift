@@ -176,7 +176,11 @@ public enum LampModuleMedia {
 
     /// The folder rules a kind's media follows.
     static func folderKind(_ kind: LampModuleKind) -> LampBookMediaFiles.Kind {
-        kind == .commentary ? .commentary : .book
+        switch kind {
+        case .dictionary: .dictionary
+        case .commentary: .commentary
+        default: .book
+        }
     }
 
     /// Whether `entry` is a book's web address, which the reader fetches and

@@ -102,6 +102,13 @@ struct LampModuleCompiledSchemaTests {
         """#,
     ]
 
+    @Test func anArticlesMediaColumnMayBeMissingOrNull() throws {
+        let shape = try #require(LampModuleCompiledSchema.tables(for: .dictionary).first { $0.table == "dictionary_articles" })
+        #expect(shape.columns.contains("media_json"))
+        #expect(shape.mayBeAbsent.contains("media_json"))
+        #expect(shape.mayBeNull.contains("media_json"))
+    }
+
     @Test(arguments: LampModuleKind.allCases)
     func theDeclaredShapeIsTheCompiledShape(kind: LampModuleKind) throws {
         let declared = LampModuleCompiledSchema.tables(for: kind)

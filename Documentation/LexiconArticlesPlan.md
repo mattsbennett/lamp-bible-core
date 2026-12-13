@@ -2,7 +2,7 @@
 
 Status: **planned and approved** (owner, 2026-12-06). Planned by Fable; its
 load-bearing claims were checked against the code before this was written.
-C1 to C5, C7, C8, M2, P2 and P3 are done. C6 is next.
+Core C1 through C8, M2, P2 and P3 are done. Both apps still need C6.
 
 A lexicon gains article entries: a headword entry whose body is a run of
 blocks (headings, paragraphs, lists, tables, figures, cross-references, a
@@ -105,28 +105,20 @@ Core first; each lands green.
   book's, closed, as `article*` definitions) or both, an article a `lemma` and
   optionally a `division`; its link target adds `{kind: "dictionary", entry}`.
   Every compiled dictionary has `dictionary_articles` and its FTS, empty before
-  3.1. The inspector refuses notes and media in an article (C6 lifts the media
-  refusal and adds a `media` list to 3.1) and warns of links to a missing
+  3.1. The inspector refuses notes in an article and warns of links to a missing
   entry or anchor; entry keys match without case, anchors by bytes.
 - **C4. Done.** `LampDictionaryReader` has `article`, `articles` (a page of
   summaries by division and print order, with a cursor) and `resolve`;
   `LampLibrary` has `dictionaryArticle`, `dictionaryArticles` and
-  `resolveDictionaryLink`. Media is empty until C6. Limits: 4 MiB per blocks
+  `resolveDictionaryLink`. Limits: 4 MiB per blocks
   or senses JSON, 16 KiB per metadata string or lookup id, 200 browse rows a
   page. `resolve` reads `id`, `transliteration` and `pronunciation` from
   `dictionary_entries`, columns every dictionary producer wrote. A link to
   an entry resolves even if the dictionary has no article tables.
 - **C5. Done.** M2 and P3 pass `includesDictionaryArticles: true` and branch
   on `opensDictionaryArticle` before opening a dictionary hit by `entryKey`.
-- **C6.** Media: a dictionary media sync kind (`DictionaryMedia/<module>/<file>`)
-  and a third `LampBookMediaFiles.Kind`, the commentary half of
-  `LampBookMediaFiles` parameterised by kind rather than copied; a 3.1 `media`
-  list, and `dictionary_articles.media_json` per article. The only item
-  touching `Verification/`: the prose at `coverage.json` for
-  `LampSyncLocalFiles.swift` and `LampSyncLocalDeletion.swift`, and two rows in
-  `SyncModelConformanceTests`; the Lean model needs no change (a lexicon's
-  picture is already `FileClass.media`). The phone's sync switches are
-  exhaustive, so core and the phone land together; the Mac needs only its view.
+- **C6. Core done.** The phone must copy `dictionary_articles.media_json`, handle `DictionaryMedia`, withhold absent modules and fetch by name.
+  Both apps must draw article media from their own folders and keep captions when files are missing.
 - **C7. Done.** A book or commentary links to an entry with a `link`
   annotation whose `data.target` is `{ kind: "dictionary", module, entry, anchor? }`.
 - **C8. Done.** The agent's `read_dictionary_article` (Mac MCP tool) serves an
@@ -152,8 +144,5 @@ Core first; each lands green.
 
 ## Records and glossary
 
-One record with C3: the article in a table beside the entries; an older
-reader shows the headword alone; article words stay out of the entry's
-search text; a link names an entry by key. GLOSSARY: add **Article**, widen **Block**;
-**Outline** already means an entry's senses, so DNTB's printed heading list
-needs another word.
+C3 (0158) covers the article table and links by entry key. C6 (0171) covers
+the per-article media list and the lexicon's own sync folder.

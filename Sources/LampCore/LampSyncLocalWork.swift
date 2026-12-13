@@ -21,7 +21,7 @@ import LampModuleKit
 /// backwards is a difference like any other.
 ///
 /// Cheap on purpose, because a client asks it every few seconds: two
-/// directory stats, one file stat, a stat of the commentaries' picture folder
+/// directory stats, one file stat, a stat of the commentary and dictionary picture folders
 /// and of each folder in it, and a listing of the decks and of the review
 /// marks. Nothing is opened, read or hashed.
 ///
@@ -36,12 +36,8 @@ public enum LampSyncLocalWork {
     /// The media folders are not among them. A book's pictures arrive with
     /// the book and a writing's attachments with the writing, so a change to
     /// either is already answered for — by this list, or by the personal
-    /// ledger. A commentary's are read below.
+    /// ledger. Commentaries and lexicons are checked below.
     private static let membershipDirectories = ["Modules", "Databases"]
-
-    /// Where a commentary's pictures are kept, one folder per module
-    /// (`LampBookMediaFiles.libraryFolders`).
-    static let commentaryMediaDirectory = "Media/\(LampBookMediaFiles.Kind.commentary.folder)"
 
     /// Marks for everything the library publishes outside the ledgers, keyed
     /// by where it is. Each value is a modification time in milliseconds,
@@ -60,17 +56,14 @@ public enum LampSyncLocalWork {
             }
         }
 
-        // A commentary's pictures, which a Mac publishes the first copies
-        // of: a picture put in a commentary's folder by hand is recorded
-        // nowhere else. By folder, as the modules are: a picture is written
-        // where it is absent and never again, so a folder's membership is
-        // the change, and its own date moves with it. The folder above too,
-        // for a commentary's folder made or removed.
-        let commentaryMedia = root.appendingPathComponent(commentaryMediaDirectory, isDirectory: true)
-        if let time = mark(of: commentaryMedia) {
-            marks[commentaryMediaDirectory] = time
+        // A first copy placed by hand changes only its folder's date.
+        // Count the parent too, for module folders added or removed.
+        for kind in LampBookMediaFiles.Kind.allCases where kind.usesPlainNames {
+            let path = "Media/\(kind.folder)"
+            let directory = root.appendingPathComponent(path, isDirectory: true)
+            if let time = mark(of: directory) { marks[path] = time }
+            marks.merge(folders(in: directory, from: root, fileManager: fileManager)) { first, _ in first }
         }
-        marks.merge(folders(in: commentaryMedia, from: root, fileManager: fileManager)) { first, _ in first }
 
         // Modules removed here. Nothing else records them — a note, a writing
         // and a highlight set each leave a trace in the personal ledger as

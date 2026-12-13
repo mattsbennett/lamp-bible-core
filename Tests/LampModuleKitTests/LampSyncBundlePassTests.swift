@@ -1636,7 +1636,7 @@ struct LampSyncBundlePassTests {
             gathering: { gathered([]) }, records: &records,
             plannedKinds: { kind in
                 switch kind {
-                case .module, .devotionalMedia, .noteMedia, .bookMedia, .commentaryMedia: true
+                case .module, .devotionalMedia, .noteMedia, .bookMedia, .commentaryMedia, .dictionaryMedia: true
                 case .deck, .deckAsset, .writingDocument, .workspaceFile, .writingReview: false
                 }
             },
@@ -2162,6 +2162,32 @@ struct LampSyncBundlePassTests {
 
     @Test func aCommentaryPictureSentBeforeItsBundleFailedIsNamedTheNextPass() async throws {
         try await aPictureSentBeforeItsBundleFailedIsNamedTheNextPass("CommentaryMedia/study/plate.jpg")
+    }
+
+    @Test func aDictionaryPictureSentBeforeItsBundleFailedIsNamedTheNextPass() async throws {
+        try await aPictureSentBeforeItsBundleFailedIsNamedTheNextPass("DictionaryMedia/d/a.png")
+    }
+
+    @Test func dictionaryPicturesGoUpFirstAndInstallAfterTheirModule() async throws {
+        let module = "Dictionaries/x.lamp", image = "DictionaryMedia/x/a.png"
+        let store = FakeStore()
+        store.bodies[bundlePath] = try LampSyncSettingsBundle().encoded()
+        store.revisions[bundlePath] = "\"bundle-1\""
+        let file = try makeFile("words"), picture = try makeFile("picture")
+        defer {
+            try? FileManager.default.removeItem(at: file)
+            try? FileManager.default.removeItem(at: picture)
+        }
+        var records = LampSyncFileRecords()
+        let files = [local(module, file, "words"), local(image, picture, "picture")]
+        _ = try await LampSyncBundlePass(store: store, library: StubLibrary(), source: source, now: { 2_000 })
+            .run(gathering: { gathered(files) }, records: &records, patience: immediate)
+        #expect(store.operations.filter { $0.hasPrefix("write ") } == [image, module, bundlePath].map { "write " + $0 })
+        var other = LampSyncFileRecords()
+        let receiver = StubLibrary()
+        _ = try await LampSyncBundlePass(store: store, library: receiver, source: source, now: { 3_000 })
+            .run(gathering: { gathered([]) }, records: &other, patience: immediate)
+        #expect(receiver.installed == [module, image])
     }
 
     /// A picture the bundle already names keeps its stamp when it is

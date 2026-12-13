@@ -599,7 +599,10 @@ struct LampAgentLibraryTests {
         #expect(page.headings?.first?.level == 1 && page.headings?.first?.block == 1)
         #expect(page.parts.map(\.block) == [0, 1])
         #expect(page.parts.last?.heading == "The Courts")
-        #expect(page.parts.last?.text == "Its courts were open to the people (Ps 84:2).")
+        // The courts' part holds its paragraph, then its figure, served as its caption.
+        let courts = try #require(page.parts.last?.text)
+        #expect(courts.hasPrefix("Its courts were open to the people (Ps 84:2).\n"))
+        #expect(courts.hasSuffix("A schematic view of the courts."))
         #expect(page.next == nil)
     }
 

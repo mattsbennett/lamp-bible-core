@@ -34,6 +34,7 @@ struct LampSyncFormatFourMoveTests {
             ("WritingMedia/writing/w1/a.jpg", nil),
             // Nor in one added since.
             ("CommentaryMedia/study/plate.jpg", nil),
+            ("DictionaryMedia/d/a.jpg", nil),
             // Nor these, which neither layout holds.
             ("Devotionals/daily.md", nil),
             ("Devotionals/daily.json", nil),

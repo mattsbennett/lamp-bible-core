@@ -1402,14 +1402,14 @@ public struct ModuleJSONInspector: Sendable {
     /// whole by the block model, as a commentary's front matter is
     /// (`LampCommentaryBlocks.body`, which also warns of a link that opens
     /// nothing), its block ids unique in the entry; no note cited, as an
-    /// article has nowhere to keep one, nor media, which a lexicon carries
-    /// from C6 (`Documentation/LexiconArticlesPlan.md`); and a link to an
+    /// article has nowhere to keep one, and a link to an
     /// entry of this lexicon naming one it holds, and a block id of that
     /// entry's article as its anchor, else warned of as a dead link.
     private func validateLexiconArticles(root: [String: Any], issues: inout [ModuleValidationIssue]) {
         let entries = (array(root["entries"]) ?? []).map(object)
         // As a lookup matches a key, folding ASCII case, and an anchor as
         // the walk finds a block, by its bytes.
+        var named: [LampBlockMedia.MediaReference] = []
         var anchorsByKey: [[UInt8]: Set<LampExactID>] = [:]
         for entry in entries {
             guard let entry, let key = string(entry["key"]) else { continue }
@@ -1422,12 +1422,7 @@ public struct ModuleJSONInspector: Sendable {
             if CommentaryUnitBuilder.citesNotes(blocks) {
                 issues.append(.init(severity: .error, path: path, message: "An article carries no notes, so a note cited here would open nothing."))
             }
-            // Wherever it is written, read from the JSON itself: found by the
-            // walk a reader draws, a media annotation in a cell the table's
-            // layout does not place passed, and was stored. Found by Codex.
-            if let named = Self.firstMedia(in: blocks, at: path) {
-                issues.append(.init(severity: .error, path: named, message: "A lexicon carries no media yet, so this picture or recording would show nothing."))
-            }
+            LampBlockMedia.collectMediaIDs(inBlocks: blocks, path: path, into: &named, allAnnotations: true)
             var blockIDs = Set<String>()
             _ = LampCommentaryBlocks.body(blocks, path: path, blockIDs: &blockIDs, issues: &issues, olderReaders: false, containingKind: "dictionary")
             for (linkPath, target) in Self.dictionaryTargets(in: blocks, at: path, moduleID: string(object(root["meta"])?["id"])) {
@@ -1440,23 +1435,11 @@ public struct ModuleJSONInspector: Sendable {
                 }
             }
         }
-    }
-
-    /// The path of the first image or audio block, or media annotation, in
-    /// `value`: in an article, the only objects whose `type` is one of these.
-    private static func firstMedia(in value: Any, at path: String) -> String? {
-        if let list = value as? [Any] {
-            for (index, item) in list.enumerated() {
-                if let found = firstMedia(in: item, at: "\(path)/\(index)") { return found }
-            }
-            return nil
+        let media = LampBlockMedia.validate(root["media"], named: named, kind: .dictionary, issues: &issues)
+        if !media.isEmpty, let id = string(object(root["meta"])?["id"]),
+           let warning = LampBookMediaFiles.unsynced(dictionaryID: id) {
+            issues.append(.init(severity: .warning, path: "/meta/id", message: warning.localizedDescription))
         }
-        guard let object = value as? [String: Any] else { return nil }
-        if ["image", "audio", "media"].contains(object["type"] as? String ?? "") { return path }
-        for key in object.keys.sorted() {
-            if let found = firstMedia(in: object[key]!, at: "\(path)/\(key)") { return found }
-        }
-        return nil
     }
 
     /// Each link in `blocks` to an entry of this lexicon, by the path of its

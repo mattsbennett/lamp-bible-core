@@ -54,6 +54,95 @@ struct LampDictionaryReaderTests {
         )
         """
 
+    @Test func theExampleFigureHasItsMedia() throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try compile(in: root).read { db in
+            let article = try #require(try Reader.article(in: db, module: example, key: "temple"))
+            #expect(article.blocks.last?.children.first?.mediaID == "courts")
+            #expect(article.media.map(\.filename) == ["courts.png"])
+            #expect(try Reader.media(in: db, module: example) == article.media)
+        }
+    }
+
+    @Test func missingDamagedAndOversizedMediaLeaveTheArticleOpen() throws {
+        try DatabaseQueue().write { db in
+            try db.execute(sql: articleTable)
+            try db.execute(sql: "INSERT INTO dictionary_articles(module_id,key) VALUES ('words','one')")
+            func read() throws -> [String] {
+                let article = try #require(try Reader.article(in: db, module: words, key: "one"))
+                return article.media.map(\.filename)
+            }
+            #expect(try read().isEmpty)
+            #expect(try Reader.media(in: db, module: words).isEmpty)
+            try db.execute(sql: "ALTER TABLE dictionary_articles ADD COLUMN media_json TEXT")
+            let json = #"[false,{"id":"a","type":"image","filename":"é.png","mimeType":"image/png"},{}]"#
+            let atLimit = json + String(repeating: " ", count: 1_048_576 - json.utf8.count)
+            try db.execute(sql: "UPDATE dictionary_articles SET media_json = ?", arguments: [atLimit])
+            #expect(try read() == ["é.png"])
+            #expect(try Reader.media(in: db, module: words).map(\.filename) == ["é.png"])
+            try db.execute(sql: "UPDATE dictionary_articles SET media_json = media_json || ' '")
+            #expect(try read().isEmpty)
+            #expect(try Reader.media(in: db, module: words).isEmpty)
+        }
+    }
+
+    @Test func installReadsOneModuleAndEachFilenameOnceByBytes() throws {
+        try DatabaseQueue().write { db in
+            try db.execute(sql: articleTable)
+            try db.execute(sql: "ALTER TABLE dictionary_articles ADD COLUMN media_json TEXT")
+            for (id, filename) in [("words", "é.png"), ("WORDS", "other.png"), ("words", "é.png"), ("words", "e\u{301}.png")] {
+                let media = [LampBookMedia(id: "a", type: "image", filename: filename, mimeType: "image/png")]
+                let json = String(decoding: try JSONEncoder().encode(media), as: UTF8.self)
+                try db.execute(sql: "INSERT INTO dictionary_articles(module_id,media_json) VALUES (?,?)", arguments: [id, json])
+            }
+            let names = try Reader.media(in: db, module: words).map { LampExactID($0.filename) }
+            #expect(names.sorted() == [LampExactID("e\u{301}.png"), LampExactID("é.png")])
+        }
+    }
+
+    @Test func aNumericOwnerCannotSupplyMediaForATextID() throws {
+        try DatabaseQueue().write { db in
+            try db.execute(sql: """
+                CREATE TABLE dictionary_articles(module_id INTEGER, media_json TEXT);
+                INSERT INTO dictionary_articles VALUES (1, '[{"id":"m","type":"image","filename":"a.png","mimeType":"image/png"}]')
+                """)
+            let module = Reader.Module(id: "01", name: "Words", isHeadword: true)
+            #expect(try Reader.media(in: db, module: module).isEmpty)
+        }
+    }
+
+    @Test func installLimitsMediaNamesAndTotalBytes() throws {
+        try DatabaseQueue().write { db in
+            try db.execute(sql: articleTable)
+            try db.execute(sql: "ALTER TABLE dictionary_articles ADD COLUMN media_json TEXT")
+            func add(_ json: String) throws {
+                try db.execute(sql: "INSERT INTO dictionary_articles(module_id,media_json) VALUES ('words',?)", arguments: [json])
+            }
+            for i in 0...32 {
+                let list = #"[{"id":"m","type":"image","filename":"\#(i).png","mimeType":"image/png"}]"#
+                try add(list.padding(toLength: 1_048_576, withPad: " ", startingAt: 0))
+            }
+            #expect(try Reader.media(in: db, module: words).count == 32)
+            try db.execute(sql: "DELETE FROM dictionary_articles")
+            for i in 0..<3 {
+                let entries = (0..<6700).map { LampBookMedia(id: "m", type: "image", filename: "\(i)-\($0)", mimeType: "image/png") }
+                try add(String(decoding: JSONEncoder().encode(entries), as: UTF8.self))
+            }
+            #expect(try Reader.media(in: db, module: words).count == 20_000)
+        }
+    }
+
+    @Test func aCancelledFetchStopsEvenWithoutArticleTables() async throws {
+        let task = Task {
+            try DatabaseQueue().read { db in
+                withUnsafeCurrentTask { $0?.cancel() }
+                return try Reader.media(in: db, module: words)
+            }
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+    }
+
     @Test func keysFoldOnlyASCIIPreferringTheStoredSpelling() throws {
         try DatabaseQueue().write { db in
             try db.execute(sql: articleTable)

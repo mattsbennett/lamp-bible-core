@@ -6,7 +6,7 @@ import LampModuleKit
 /// The generic half — the `LampSyncLocalFile` value, `describe` and `locals` —
 /// lives in `LampModuleKit` beside the pass engine. This is the half that
 /// knows a `LampLibrary`: its installed modules, its editable collections,
-/// the files a writing or a note embeds, the pictures a book or a commentary
+/// the files a writing or a note embeds, the pictures a book, a commentary or a lexicon
 /// shows, its decks, review marks and writing workspaces.
 extension LampSyncLocalFiles {
     public static func installedModules(
@@ -300,37 +300,33 @@ extension LampSyncLocalFiles {
         )
     }
 
-    /// The pictures a pass publishes for this library's commentaries and any
-    /// the server already holds pictures for, by core's rules
-    /// (`LampBookMediaFiles.outgoing(commentaries:…)`), from
-    /// `Media/Commentaries/<module>`, which only commentaries write to, as
-    /// `placement` places each commentary.
-    ///
-    /// `refused`, for the pass's `Gathered.refused` (core's `decisions/0013`):
-    /// each picture the manifest names that `placement` says to leave alone
-    /// here (`LampCommentaryMediaPlacement.refusal`), so it is neither fetched,
-    /// published nor recorded, and is reported. By the manifest's members,
-    /// not by what is on disk, so a folder of the person's that no picture's
-    /// path names is never reported.
+    /// Compatibility spelling for gathering a module's files.
     public static func commentaryMedia(
         commentaries: Set<String>,
         remotePaths: [String],
         placement: LampCommentaryMediaPlacement,
         fileManager: FileManager = .default
     ) -> (candidates: [Candidate], unplaceable: [Unreadable], refused: [Unreadable]) {
-        // Gathered for the commentaries here and those the server names, as
-        // core's convenience takes them; placed by every ID the pass knows.
+        plainMedia(modules: Array(commentaries), remotePaths: remotePaths, placement: placement, fileManager: fileManager)
+    }
+
+    /// Gather only modules with files or pictures already named by the server.
+    /// The placement also counts installed modules whose files are missing.
+    static func plainMedia(
+        modules: [String], remotePaths: [String], placement: LampPlainMediaPlacement,
+        fileManager: FileManager = .default
+    ) -> (candidates: [Candidate], unplaceable: [Unreadable], refused: [Unreadable]) {
         let found = LampBookMediaFiles.outgoing(
-            commentaries: commentaries.sorted(), remotePaths: remotePaths, folders: placement.folders(for:among:),
-            fileManager: fileManager
+            ids: .init(kind: placement.kind, modules: modules, remotePaths: remotePaths),
+            folders: placement.folders(for:among:), fileManager: fileManager
         )
         let refused = remotePaths.sorted().compactMap { path in
             placement.refusal(forRemotePath: path).map { Unreadable(path: path, reason: $0) }
         }
         return (
-            found.files.map { Candidate(path: $0.remotePath, kind: .commentaryMedia, url: $0.url) },
+            found.files.map { Candidate(path: $0.remotePath, kind: placement.kind.mediaKind, url: $0.url) },
             found.unplaceable.map { Unreadable(path: $0.path, reason: $0.reason) }
-                + placement.unsyncable(commentaries: commentaries),
+                + placement.unsyncable(modules: modules),
             refused
         )
     }
@@ -513,48 +509,22 @@ extension LampSyncLocalFiles {
     }
 }
 
-/// Where each commentary's pictures go in this library, decided once a pass
-/// from what the gather has already read. The pass library places every
-/// picture through it and asks the library nothing.
-///
-/// **Who owns a folder.** An ID has a folder only if it is one plain name
-/// (letters, digits, `.`, `_` and `-`, as a commentary's file names are) and
-/// no other commentary ID this pass knows of differs from it in bytes while
-/// naming the same folder on this volume. The second is core's own rule
-/// (`libraryFolders(…otherModulesOfKind:)` over a `CommentaryIDs` index),
-/// given every ID the pass knows of, which is more than core's index holds by
-/// itself. They are, every one:
-/// - the commentaries installed here;
-/// - those whose modules the manifest names (`Commentaries/<id>.lamp`), which
-///   this pass may install;
-/// - those whose pictures the manifest names;
-/// - the folders already in `Media/Commentaries`, by their raw names.
-///
-/// And every commentary the pass itself installs (`add(commentary:)`): a
-/// pass also takes a module the server's listing shows and the manifest
-/// does not name yet, which no gather can see, and it installs every module
-/// before any picture (downloads go in path order, `Commentaries/` before
-/// `CommentaryMedia/`). So whatever commentary the pass brings, by any way
-/// the pass finds one, counts before a picture is placed.
-///
-/// So `study`, arriving in the same pass as `Study`'s pictures, keeps both
-/// out of the folder they would share; a commentary removed leaves its
-/// folder, and `study`'s left behind is never `Study`'s; and two IDs the
-/// server names alone, `X` and `x`, get none: whose a file is cannot be told.
-///
-/// Plain names only, because a name with any other character has no
-/// spelling of its own on disk: the file system hands back `Café`, made
-/// composed, decomposed, so an ID and its own folder would differ in bytes,
-/// and one composed and one decomposed would share a folder.
-public final class LampCommentaryMediaPlacement: @unchecked Sendable {
+public typealias LampCommentaryMediaPlacement = LampPlainMediaPlacement
+
+/// One placement per kind per pass. Count installed modules, manifest
+/// modules and pictures, and folders left on disk. A module discovered by
+/// listing also counts as soon as it installs, before its pictures arrive.
+/// Two different IDs naming the same folder on this volume get no folder.
+public final class LampPlainMediaPlacement: @unchecked Sendable {
+    let kind: LampBookMediaFiles.Kind
     public let libraryRoot: URL
-    /// Every commentary ID this pass knows of, each spelling once.
-    private var known: LampBookMediaFiles.CommentaryIDs
-    /// The folders in `Media/Commentaries`, as one listing gave them, by the
+    /// Every module ID this pass knows of, each spelling once.
+    private var known: LampBookMediaFiles.PlainIDs
+    /// The folders for this kind, as one listing gave them, by the
     /// folder each names, and that folder's date when it was listed.
     private var heldByKey: [String: [String]]
     private var listedDate: Date?
-    /// `Media/Commentaries` is there and could not be listed: whose a folder
+    /// The parent folder exists and could not be listed: whose a folder
     /// in it is cannot be told, which is not the same as its being empty.
     private let unreadable: Bool
     private let fileManager: FileManager
@@ -566,27 +536,35 @@ public final class LampCommentaryMediaPlacement: @unchecked Sendable {
     private let countLock = NSLock()
     private var _folds = 0
 
-    public init(
+    public convenience init(
         libraryRoot: URL,
         commentariesHere: [String],
         remotePaths: some Sequence<String>,
         fileManager: FileManager = .default
     ) {
+        self.init(libraryRoot: libraryRoot, kind: .commentary, modulesHere: commentariesHere,
+                  remotePaths: remotePaths, fileManager: fileManager)
+    }
+
+    init(
+        libraryRoot: URL, kind: LampBookMediaFiles.Kind, modulesHere: [String],
+        remotePaths: some Sequence<String>, fileManager: FileManager = .default
+    ) {
+        self.kind = kind
         self.libraryRoot = libraryRoot
         self.fileManager = fileManager
-        // Lists, not sets: a set takes two spellings of one name for one.
         var named: [String] = []
+        var pictures: [String] = []
         for path in remotePaths {
-            switch LampSyncFolderLayout.kind(of: path) {
-            case .commentaryMedia:
-                if let id = LampPath.components(path).dropFirst().first { named.append(id) }
-            case .module(.commentaries):
-                if let id = LampSyncFolderLayout.remoteModuleID(of: path) { named.append(id) }
-            default:
-                continue
+            let file = LampSyncFolderLayout.kind(of: path)
+            if file == kind.mediaKind {
+                pictures.append(path)
+            } else if file == .module(LampSyncContentKind(kind.moduleKind)),
+                      let id = LampSyncFolderLayout.remoteModuleID(of: path) {
+                named.append(id)
             }
         }
-        let directory = Self.directory(in: libraryRoot).path
+        let directory = Self.directory(in: libraryRoot, kind: kind).path
         let held: [String]
         do {
             held = try fileManager.contentsOfDirectory(atPath: directory)
@@ -597,24 +575,27 @@ public final class LampCommentaryMediaPlacement: @unchecked Sendable {
         }
         listedDate = (try? fileManager.attributesOfItem(atPath: directory))?[.modificationDate] as? Date
         // Core's index takes the manifest's pictures from the paths itself.
-        known = LampBookMediaFiles.CommentaryIDs(commentaries: commentariesHere + named + held, remotePaths: remotePaths)
+        known = LampBookMediaFiles.PlainIDs(kind: kind, modules: modulesHere + named + held, remotePaths: pictures)
         var heldByKey: [String: [String]] = [:]
         for name in held { heldByKey[Self.volumeKey(name), default: []].append(name) }
         self.heldByKey = heldByKey
         _folds = held.count
     }
 
-    /// Every commentary ID this pass knows of, as core's index.
-    public var ids: LampBookMediaFiles.CommentaryIDs { lock.withLock { known } }
+    /// Every module ID this pass knows of, as core's index.
+    public var ids: LampBookMediaFiles.PlainIDs { lock.withLock { known } }
 
-    /// A commentary this pass has installed, which counts from now on: an ID
+    /// A module this pass has installed, which counts from now on: an ID
     /// whose folder it would share has none from here (`folders(for:)`).
     /// Whether it was new to the placement.
     @discardableResult
-    public func add(commentary moduleID: String) -> Bool {
+    public func add(commentary moduleID: String) -> Bool { add(moduleID) }
+
+    @discardableResult
+    func add(_ moduleID: String) -> Bool {
         lock.withLock {
             guard !known.ids.contains(where: { $0.utf8.elementsEqual(moduleID.utf8) }) else { return false }
-            known = LampBookMediaFiles.CommentaryIDs(commentaries: known.ids + [moduleID], remotePaths: [String]())
+            known = LampBookMediaFiles.PlainIDs(kind: kind, modules: known.ids + [moduleID], remotePaths: [String]())
             cached = [:]
             return true
         }
@@ -631,46 +612,49 @@ public final class LampCommentaryMediaPlacement: @unchecked Sendable {
 
     /// `Media/Commentaries`, where each commentary's folder is.
     public static func directory(in libraryRoot: URL) -> URL {
-        libraryRoot.appendingPathComponent("Media/\(LampBookMediaFiles.Kind.commentary.folder)", isDirectory: true)
+        directory(in: libraryRoot, kind: .commentary)
     }
 
-    /// A commentary's folders here, or folders that read nowhere.
+    private static func directory(in libraryRoot: URL, kind: LampBookMediaFiles.Kind) -> URL {
+        libraryRoot.appendingPathComponent("Media/\(kind.folder)", isDirectory: true)
+    }
+
+    /// A module's folders here, or folders that read nowhere.
     public func folders(for moduleID: String) -> LampBookMediaFiles.Folders {
         if let folders = lock.withLock({ cached[moduleID] }) { return folders }
         let others = ids.ids
-        // A plain ID by core's rule (`unsynced(commentaryID:)` is nil).
-        let folders = LampBookMediaFiles.unsynced(commentaryID: moduleID) == nil
+        let folders = LampBookMediaFiles.unsynced(moduleID, kind: kind) == nil
             ? LampBookMediaFiles.libraryFolders(
-                libraryRootURL: libraryRoot, moduleID: moduleID, kind: .commentary, otherModulesOfKind: others
+                libraryRootURL: libraryRoot, moduleID: moduleID, kind: kind, otherModulesOfKind: others
             )
             : LampBookMediaFiles.Folders(
-                read: [], install: Self.directory(in: libraryRoot), anchor: libraryRoot, kind: .commentary
+                read: [], install: Self.directory(in: libraryRoot, kind: kind), anchor: libraryRoot, kind: kind
             )
         lock.withLock { cached[moduleID] = folders }
         return folders
     }
 
-    /// `folders(for:)`, as core's calls take a commentary's folders: the
+    /// `folders(for:)`, as core's calls take a module's folders: the
     /// IDs core hands in are among those this placement already counts.
     public func folders(for moduleID: String, among _: [String]) -> LampBookMediaFiles.Folders {
         folders(for: moduleID)
     }
 
     /// Where a picture that arrives at `remotePath` goes, by core's rules
-    /// (`installURL(forCommentaryRemotePath:folders:)`), or nil. Nil too
+    /// (`installURL(forPlainRemotePath:folders:)`), or nil. Nil too
     /// where something other than a folder is on the way from `Media` down:
     /// core refuses a link there, and a file where a folder goes would fail
     /// every install.
     public func destination(forRemotePath remotePath: String) -> URL? {
         guard let url = LampBookMediaFiles.installURL(
-            forCommentaryRemotePath: remotePath, ids: ids, folders: folders(for:among:), fileManager: fileManager
+            forPlainRemotePath: remotePath, ids: ids, folders: folders(for:among:), fileManager: fileManager
         ), isClearOnTheWay(to: url) else { return nil }
         return url
     }
 
     /// Why the pass leaves a picture the manifest names alone here,
     /// or nil to take it:
-    /// - its commentary has no folder here (`folders(for:)`);
+    /// - its module has no folder here (`folders(for:)`);
     /// - a link, or anything but a folder, is on the way to it;
     /// - something other than a file is in its place, whose contents an
     ///   install would lose;
@@ -678,13 +662,13 @@ public final class LampCommentaryMediaPlacement: @unchecked Sendable {
     ///   the volume takes for it (`volumeKey`). The pass then refuses both,
     ///   so the one here is not published either.
     public func refusal(forRemotePath remotePath: String) -> String? {
-        guard LampSyncFolderLayout.kind(of: remotePath) == .commentaryMedia else { return nil }
+        guard LampSyncFolderLayout.kind(of: remotePath) == kind.mediaKind else { return nil }
         guard !unreadable else {
-            return "Media/Commentaries on this Mac could not be read, so whose a folder in it is cannot be told, and the picture was left on the server."
+            return "Media/\(kind.folder) on this Mac could not be read, so whose a folder in it is cannot be told, and the picture was left on the server."
         }
         let parts = LampPath.components(remotePath)
         let moduleID = parts[1], name = parts[2]
-        guard !folders(for: moduleID).read.isEmpty else { return Self.noFolder(moduleID) }
+        guard !folders(for: moduleID).read.isEmpty else { return Self.noFolder(moduleID, kind: kind) }
         guard let destination = plannedDestination(moduleID: moduleID, name: name) else {
             return "A link, or something other than a folder, is on the way to where this picture goes on this Mac, so it was left alone."
         }
@@ -700,8 +684,8 @@ public final class LampCommentaryMediaPlacement: @unchecked Sendable {
 
     /// Where a picture of `moduleID` called `name` would go, for the
     /// gather's question, judged from what this placement read once: core's
-    /// rules for an install (`installURL(forCommentaryRemotePath:ids:folders:)`),
-    /// with the one that lists `Media/Commentaries` (`isNamedAsItself`, a
+    /// rules for an install (`installURL(forPlainRemotePath:ids:folders:)`),
+    /// with the one that lists the parent folder (`isNamedAsItself`, a
     /// folder used only under its own spelling) asked of this placement's
     /// own listing rather than a fresh one for each picture. An install
     /// still asks core, live (`destination(forRemotePath:)`).
@@ -713,16 +697,16 @@ public final class LampCommentaryMediaPlacement: @unchecked Sendable {
         return isClearOnTheWay(to: url) ? url : nil
     }
 
-    /// Whether a commentary's folder is still there under its own spelling,
+    /// Whether a module's folder is still there under its own spelling,
     /// for an install, which core's `installURL` may answer from what it
     /// checked earlier in the pass. Cheap where nothing moved: one look at
-    /// `Media/Commentaries`'s date. Where it has moved, since a folder was
+    /// the parent folder's date. Where it has moved, since a folder was
     /// made, removed or renamed in it, it is listed again and core's rule
     /// (`names(_:itselfAmong:)`) asked afresh: a folder `R` swapped for a
     /// leftover `r` mid-pass is then no longer `R`'s, and nothing is written
     /// into it.
     public func isStillNamedAsItself(_ moduleID: String) -> Bool {
-        let directory = Self.directory(in: libraryRoot).path
+        let directory = Self.directory(in: libraryRoot, kind: kind).path
         let date = (try? fileManager.attributesOfItem(atPath: directory))?[.modificationDate] as? Date
         if lock.withLock({ date == listedDate }) { return true }
         guard let held = try? fileManager.contentsOfDirectory(atPath: directory) else {
@@ -740,7 +724,7 @@ public final class LampCommentaryMediaPlacement: @unchecked Sendable {
 
     /// Core's rule for a folder used only under its own spelling
     /// (`LampBookMediaFiles.names(_:itselfAmong:)`), asked of this
-    /// placement's one listing of `Media/Commentaries`.
+    /// placement's one listing of the parent folder.
     ///
     /// Asked once an ID a pass, and of the names that fold as the ID does
     /// alone (`heldByKey`): core's rule looks at no other name, so its
@@ -756,25 +740,27 @@ public final class LampCommentaryMediaPlacement: @unchecked Sendable {
         return named
     }
 
-    /// The commentaries here whose pictures this library holds but cannot sync,
-    /// because the commentary has no folder (`folders(for:)`), once each,
+    /// The modules here whose pictures this library holds but cannot sync,
+    /// because the module has no folder (`folders(for:)`), once each,
     /// with why. Their pictures are neither published nor refused, so
     /// without this a pass would say nothing of them.
     public func unsyncable(commentaries: Set<String>) -> [LampSyncLocalFiles.Unreadable] {
-        commentaries.sorted().compactMap { moduleID in
+        unsyncable(modules: Array(commentaries))
+    }
+
+    func unsyncable(modules: [String]) -> [LampSyncLocalFiles.Unreadable] {
+        modules.sorted().compactMap { moduleID in
             guard folders(for: moduleID).read.isEmpty,
                   let folder = lock.withLock({ [key = fold(moduleID)] in heldByKey[key] ?? [] }).first(where: holdsAFile)
             else { return nil }
-            // Core's reason for an ID no picture can sync under, as core
-            // words it for every app (`unsynced(commentaryID:)`).
-            let reason = LampBookMediaFiles.unsynced(commentaryID: moduleID)?.errorDescription
-                ?? "Its pictures, in Media/Commentaries/\(folder), share that folder with another commentary's as this Mac compares names, so they stay on this Mac."
-            return LampSyncLocalFiles.Unreadable(path: "CommentaryMedia/\(moduleID)", reason: reason)
+            let reason = LampBookMediaFiles.unsynced(moduleID, kind: kind)?.errorDescription
+                ?? "Its pictures, in Media/\(kind.folder)/\(folder), share that folder with another \(kind.moduleKind.rawValue)'s as this Mac compares names, so they stay on this Mac."
+            return LampSyncLocalFiles.Unreadable(path: "\(kind.mediaDirectory)/\(moduleID)", reason: reason)
         }
     }
 
     private func holdsAFile(_ folder: String) -> Bool {
-        let url = Self.directory(in: libraryRoot).appendingPathComponent(folder, isDirectory: true)
+        let url = Self.directory(in: libraryRoot, kind: kind).appendingPathComponent(folder, isDirectory: true)
         return ((try? fileManager.contentsOfDirectory(
             at: url, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]
         )) ?? []).contains { (try? $0.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true }
@@ -813,10 +799,10 @@ public final class LampCommentaryMediaPlacement: @unchecked Sendable {
         return index
     }
 
-    /// The reason a picture of a commentary with no folder here is left on
+    /// The reason a picture of a module with no folder here is left on
     /// the server.
-    static func noFolder(_ moduleID: String) -> String {
-        "Its folder on this Mac, Media/Commentaries/\(moduleID), would be another commentary's too, or its name is not one a folder of pictures can have, so the picture was left on the server."
+    static func noFolder(_ moduleID: String, kind: LampBookMediaFiles.Kind = .commentary) -> String {
+        "Its folder on this Mac, Media/\(kind.folder)/\(moduleID), would be another \(kind.moduleKind.rawValue)'s too, or its name is not one a folder of pictures can have, so the picture was left on the server."
     }
 
     /// A name as the Mac's volume tells names apart: case folded and

@@ -1,5 +1,5 @@
 import Foundation
-import LampCore
+@testable import LampCore
 import LampModuleKit
 import Testing
 
@@ -230,8 +230,13 @@ struct LampWorkspaceLocalFilesTests {
 
         let staging = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: staging) }
+        try write("a map", at: "Media/Dictionaries/words/map.png", in: library)
+        let dictionary = LampPlainMediaPlacement(
+            libraryRoot: library, kind: .dictionary, modulesHere: ["words"], remotePaths: []
+        )
         let gathered =
-            LampSyncLocalFiles.installedModules(modules).candidates
+            LampSyncLocalFiles.plainMedia(modules: ["words"], remotePaths: [], placement: dictionary).candidates
+            + LampSyncLocalFiles.installedModules(modules).candidates
             + LampSyncLocalFiles.devotionalMedia(
                 for: [writing(id: "w1", attachment: "sunrise.jpg")],
                 remoteModuleID: "writing",
@@ -250,7 +255,7 @@ struct LampWorkspaceLocalFilesTests {
         let found = Set(gathered.map(\.kind))
         let kinds: [LampSyncFileKind] =
             LampSyncContentKind.allCases.map { .module($0) }
-                + [.devotionalMedia, .bookMedia, .commentaryMedia, .deck, .deckAsset, .workspaceFile,
+                + [.devotionalMedia, .bookMedia, .commentaryMedia, .dictionaryMedia, .deck, .deckAsset, .workspaceFile,
                    .writingDocument]
         for kind in kinds {
             #expect(found.contains(kind), "nothing here gathers \(kind)")

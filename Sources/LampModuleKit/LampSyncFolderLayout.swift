@@ -13,6 +13,8 @@ public enum LampSyncFileKind: Hashable, Sendable {
     /// A picture or a sound a commentary shows, kept beside its module as a
     /// book's are. A series is one module, so its volumes share one folder.
     case commentaryMedia
+    /// A picture or recording in a lexicon article.
+    case dictionaryMedia
     case deck
     /// An image a deck shows. Decks share one flat folder of them, under
     /// generated names.
@@ -35,37 +37,17 @@ public enum LampSyncFileKind: Hashable, Sendable {
     /// different copy on the server is a conflict to report.
     public var isMedia: Bool {
         switch self {
-        case .devotionalMedia, .noteMedia, .bookMedia, .commentaryMedia, .deckAsset: true
+        case .devotionalMedia, .noteMedia, .bookMedia, .commentaryMedia, .dictionaryMedia, .deckAsset: true
         case .module, .deck, .writingDocument, .workspaceFile, .writingReview: false
         }
     }
 
-    /// Whether a pass may keep this kind's digest against the file's
-    /// identity rather than reading it again (`LampSyncDigestCache`,
-    /// `Documentation/decisions/0007`).
-    ///
-    /// The bytes are here: a module file and every kind of media. Media never
-    /// changes at a path at all; a module file is replaced at one, by a
-    /// rename, which moves the inode.
-    ///
-    /// Not the small, mutable things, where there is nothing to save and a
-    /// trust to avoid: a deck is edited in place as somebody types, and a
-    /// review mark is a few hundred bytes.
-    ///
-    /// Nor a workspace file — but **the kind is no longer the whole
-    /// answer** for one. One kind covers a revision, which is only ever
-    /// replaced, and a document staged into a scratch directory named per
-    /// pass, which has a new inode every time; caching the second would
-    /// never hit and would leave a dead entry behind. Splitting the kind
-    /// would put the exporter's folder layout in here, which
-    /// `decisions/0008` refused, and freeze a choice the exporter makes per
-    /// file. So the per-file answer is the candidate's:
-    /// `LampSyncLocalFiles.Candidate.isFixedAtItsPath`, and `describe`
-    /// consults the cache on either (`decisions/0011`). Worth some 400 ms of
-    /// a 1.8 s pass at 250 workspaces.
+    /// Immutable media and modules replaced by rename can reuse a digest
+    /// while their file identity holds. Workspace files opt in individually
+    /// because their kind covers both fixed revisions and temporary exports.
     public var keepsDigestAgainstIdentity: Bool {
         switch self {
-        case .module, .devotionalMedia, .noteMedia, .bookMedia, .commentaryMedia, .deckAsset: true
+        case .module, .devotionalMedia, .noteMedia, .bookMedia, .commentaryMedia, .dictionaryMedia, .deckAsset: true
         case .deck, .writingDocument, .workspaceFile, .writingReview: false
         }
     }
@@ -85,7 +67,7 @@ public enum LampSyncFileKind: Hashable, Sendable {
     public var isListed: Bool {
         switch self {
         case .module, .deck, .writingReview: true
-        case .devotionalMedia, .noteMedia, .bookMedia, .commentaryMedia, .deckAsset, .writingDocument,
+        case .devotionalMedia, .noteMedia, .bookMedia, .commentaryMedia, .dictionaryMedia, .deckAsset, .writingDocument,
              .workspaceFile: false
         }
     }
@@ -101,6 +83,7 @@ public enum LampSyncFileKind: Hashable, Sendable {
 /// | Writing media | `WritingMedia/<module>/<writing>/<file>` |
 /// | Note media | `NoteMedia/<module>/<verse>/<file>` |
 /// | Book images | `BookMedia/<module>/<path>` |
+/// | Dictionary media | `DictionaryMedia/<module>/<file>` |
 /// | Commentary media | `CommentaryMedia/<module>/<file>` |
 /// | A deck | `Workspaces/Presentations/<id>.lampdeck` |
 /// | A deck image | `Workspaces/Presentations/Assets/<file>` |
@@ -130,6 +113,7 @@ public enum LampSyncFolderLayout {
     public static let devotionalMediaDirectory = "WritingMedia"
     public static let noteMediaDirectory = "NoteMedia"
     public static let bookMediaDirectory = "BookMedia"
+    public static let dictionaryMediaDirectory = "DictionaryMedia"
     public static let commentaryMediaDirectory = "CommentaryMedia"
     public static let workspacesDirectory = LampPortableBackupLayout.workspacesDirectory
     public static let decksDirectory = "\(workspacesDirectory)/Presentations"
@@ -189,6 +173,10 @@ public enum LampSyncFolderLayout {
     /// ID is not syncs no pictures.
     public static func commentaryMediaPath(moduleID: String, filename: String) throws -> String {
         try checked([commentaryMediaDirectory, moduleID], filename)
+    }
+
+    public static func dictionaryMediaPath(moduleID: String, filename: String) throws -> String {
+        try checked([dictionaryMediaDirectory, moduleID], filename)
     }
 
     public static func deckPath(deckID: String) throws -> String {
@@ -389,14 +377,11 @@ public enum LampSyncFolderLayout {
         if head == bookMediaDirectory {
             return components.count >= 3 ? .bookMedia : nil
         }
-        if head == commentaryMediaDirectory {
-            // Three exactly, the module and the file each one plain name:
-            // a commentary names its files so, and a path of any other shape
-            // is no commentary's. A plain ID is ASCII, so `==`, a `Set`,
-            // SQLite and a volume that normalizes names all take it as one
-            // spelling.
-            return components.count == 3 && LampBookMediaFiles.isPlainMediaPath(components[1])
-                && LampBookMediaFiles.isPlainMediaPath(components[2]) ? .commentaryMedia : nil
+        if head == commentaryMediaDirectory || head == dictionaryMediaDirectory {
+            // One plain ASCII name each for the module and the file.
+            guard components.count == 3, LampBookMediaFiles.isPlainMediaPath(components[1]),
+                  LampBookMediaFiles.isPlainMediaPath(components[2]) else { return nil }
+            return head == dictionaryMediaDirectory ? .dictionaryMedia : .commentaryMedia
         }
         if head == writingReviewDirectory {
             return writingID(ofReviewPath: path) == nil ? nil : .writingReview
@@ -436,7 +421,7 @@ public enum LampSyncFolderLayout {
         let components = LampPath.components(path)
         switch kind(of: path) {
         case .module: return LampSyncModuleFiles.moduleID(from: components[1])
-        case .devotionalMedia, .noteMedia, .bookMedia, .commentaryMedia: return components[1]
+        case .devotionalMedia, .noteMedia, .bookMedia, .commentaryMedia, .dictionaryMedia: return components[1]
         default: return nil
         }
     }
@@ -499,10 +484,9 @@ public enum LampSyncFolderLayout {
             }
             if workspaceFolder == writingWorkspacesDirectory { return nil }
         }
-        // Folders format 4 added held nothing of format 3's, and nor does
-        // one added since: `CommentaryMedia` came within format 4.
+        // Format 3 held nothing in folders added in format 4 or later.
         if head == LampSyncContentKind.devotionals.folder || head == devotionalMediaDirectory
-            || head == commentaryMediaDirectory { return nil }
+            || head == commentaryMediaDirectory || head == dictionaryMediaDirectory { return nil }
         return kind(of: path) == nil ? nil : path
     }
 

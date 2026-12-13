@@ -70,7 +70,7 @@ a `LampSyncRemoteStore` (WebDAV or a folder) and a `LampSyncPassLibrary`.
 `LampSyncLibraryPass` is that pass over a `LampLibrary`:
 
 - It gathers what the library holds (`LampSyncLocalFiles`, with
-  `LampCommentaryMediaPlacement` for a commentary's pictures) and what it
+  `LampPlainMediaPlacement` for commentary and lexicon pictures) and what it
   has deleted (the personal ledger, `LampPresentationDeckSync`,
   `LampSyncRemovedModules`).
 - It runs the engine with `LampSyncLibrarySide` as its library.

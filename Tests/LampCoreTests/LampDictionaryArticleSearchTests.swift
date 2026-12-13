@@ -568,7 +568,7 @@ struct LampDictionaryArticleSearchTests {
         try await queue.write { db in
             try db.execute(sql: """
                 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 520)
-                INSERT INTO dictionary_articles
+                INSERT INTO dictionary_articles(id, module_id, key, title, division, order_index, blocks_json, search_text)
                 SELECT 'row'||i, 'example-articles','key'||i,'Title',NULL,i,'[]','Hope here' FROM n;
                 INSERT INTO dictionary_articles_fts(dictionary_articles_fts) VALUES('rebuild');
                 """)

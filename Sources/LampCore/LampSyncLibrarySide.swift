@@ -99,29 +99,26 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         )
     }
 
-    /// Where this pass puts each commentary's pictures, built by the gather
-    /// from what it read (`LampCommentaryMediaPlacement`), so placing a picture
-    /// asks the library nothing.
+    /// The gather counts owners separately for each kind of media.
     public final class Placement: @unchecked Sendable {
         private let lock = NSLock()
-        private var _placement: LampCommentaryMediaPlacement?
+        private var placements: [LampBookMediaFiles.Kind: LampPlainMediaPlacement] = [:]
 
         public init() {}
 
-        public func set(_ placement: LampCommentaryMediaPlacement) {
-            lock.withLock { _placement = placement }
+        public func set(_ placement: LampPlainMediaPlacement) {
+            lock.withLock { placements[placement.kind] = placement }
         }
 
-        /// The one set or made so far, if any.
-        var existing: LampCommentaryMediaPlacement? { lock.withLock { _placement } }
+        func existing(_ kind: LampBookMediaFiles.Kind) -> LampPlainMediaPlacement? {
+            lock.withLock { placements[kind] }
+        }
 
-        /// The gather's, or one made here once from the folders on disk, for
-        /// a pass library used without a gather.
-        func current(orMake make: () -> LampCommentaryMediaPlacement) -> LampCommentaryMediaPlacement {
+        func current(_ kind: LampBookMediaFiles.Kind, orMake make: () -> LampPlainMediaPlacement) -> LampPlainMediaPlacement {
             lock.withLock {
-                if let placement = _placement { return placement }
+                if let placement = placements[kind] { return placement }
                 let made = make()
-                _placement = made
+                placements[kind] = made
                 return made
             }
         }
@@ -355,10 +352,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             )
             return try await agrees(.devotional, span) ? exported : nil
         case .module:
-            // A commentary's pictures are not fetched here by the names its
-            // volumes give: each arrives as a manifest member, as a book's
-            // do, so each is fetched once.
-            //
+            // Commentary and lexicon pictures arrive as manifest members.
             // A module carrying its own pictures in a `module_media`
             // table, put on the server by hand, has them placed by core,
             // never over anything, and is stored without them. Nil still: the digest
@@ -371,12 +365,8 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             // And counts for the folders its pictures, and others', go in,
             // before any picture is placed: the pass installs modules first,
             // and may install one the gather never saw, from the listing.
-            if installed.kind == .commentary {
-                // Only into a placement already made: one made later, when a
-                // picture needs it, reads this commentary as installed, and an
-                // install already done here must not fail over that read.
-                placement.existing?.add(commentary: installed.id)
-            }
+            let kind = LampModuleMedia.folderKind(installed.kind)
+            if kind.usesPlainNames { placement.existing(kind)?.add(installed.id) }
             return nil
         case .deck:
             try installFile(from: url, to: deckStore.decksDirectoryURL, named: path)
@@ -388,7 +378,10 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             try installBookMedia(from: url, remotePath: path)
             return nil
         case .commentaryMedia:
-            try await installCommentaryMedia(from: url, remotePath: path)
+            try await installPlainMedia(.commentary, from: url, remotePath: path)
+            return nil
+        case .dictionaryMedia:
+            try await installPlainMedia(.dictionary, from: url, remotePath: path)
             return nil
         case .writingReview:
             // Merged into the copy here, never put over it: this device may
@@ -550,14 +543,13 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         try place(url, at: destination)
     }
 
-    /// A commentary's picture, into `Media/Commentaries/<module>/`, the one
-    /// folder core gives a commentary in a library (`libraryFolders`), which
-    /// only commentaries write to.
-    private func installCommentaryMedia(from url: URL, remotePath: String) async throws {
-        let commentaryMediaPlacement = try await commentaryMediaPlacement()
-        guard let destination = commentaryMediaPlacement.destination(forRemotePath: remotePath),
+    private func installPlainMedia(_ kind: LampBookMediaFiles.Kind, from url: URL, remotePath: String) async throws {
+        try Task.checkCancellation()
+        let owner = try await mediaPlacement(kind)
+        try Task.checkCancellation()
+        guard let destination = owner.destination(forRemotePath: remotePath),
               let moduleID = LampPath.components(remotePath).dropFirst().first,
-              commentaryMediaPlacement.isStillNamedAsItself(moduleID)
+              owner.isStillNamedAsItself(moduleID)
         else { throw PassError.unsupported(remotePath) }
         try placeIfAbsent(url, at: destination, remotePath: remotePath)
     }
@@ -604,18 +596,13 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// beside its place. Hidden, and nothing `LampSyncLocalWork` reads.
     public static let stagingFolderName = ".lamp-sync-staging"
 
-    /// The gather's placement, or, where no gather set one, one made once
-    /// from the commentaries installed here and the folders on disk: an
-    /// installed commentary with no pictures yet still owns its folder's
-    /// spelling. Where they cannot be read it throws and keeps nothing:
-    /// taken as none, a picture could make a folder an installed
-    /// commentary's spelling owns.
-    private func commentaryMediaPlacement() async throws -> LampCommentaryMediaPlacement {
-        if let set = placement.existing { return set }
-        let here = try await library.installedModules().filter { $0.kind == .commentary }.map(\.id)
-        return placement.current {
-            LampCommentaryMediaPlacement(
-                libraryRoot: library.rootURL, commentariesHere: here, remotePaths: [], fileManager: fileManager
+    /// Without a gather, count installed modules before placing the first picture.
+    private func mediaPlacement(_ kind: LampBookMediaFiles.Kind) async throws -> LampPlainMediaPlacement {
+        if let set = placement.existing(kind) { return set }
+        let here = try await library.installedModules().filter { $0.kind == kind.moduleKind }.map(\.id)
+        return placement.current(kind) {
+            LampPlainMediaPlacement(
+                libraryRoot: library.rootURL, kind: kind, modulesHere: here, remotePaths: [], fileManager: fileManager
             )
         }
     }

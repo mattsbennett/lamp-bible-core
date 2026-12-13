@@ -433,11 +433,25 @@ A 3.1 lexicon (`meta.schemaVersion: "3.1"`) is a 3.0 one whose entries may also 
 
 **Links.** A link in an article may name an entry by its key, `{ "kind": "dictionary", "entry": "temple", "anchor": "temple-courts" }`, in this lexicon (kind may then be left out) or, with `module`, another. Its `anchor` is a block id in that entry's article. A commentary's passage or front matter and a book's section are another module's places, named with `kind` and `module`.
 
-**What the schema cannot say, and the builder checks.** An article is read as a commentary's front matter is: every block and field one the block model reads, each block id once in its entry. It cites no note, as an article has nowhere to keep one, and names no picture or recording yet, as a lexicon carries no media until a later step. A link to an entry of this lexicon that names no key it holds (keys matched without ASCII case, as a lookup matches them), or an anchor that is no block id of that entry's article (matched by its bytes), is warned of as a link that opens nothing.
+**What the schema cannot say, and the builder checks.** An article is read as a commentary's front matter is: every block and field one the block model reads, each block id once in its entry. It cites no note, as an article has nowhere to keep one. A link to an entry of this lexicon that names no key it holds (keys matched without ASCII case, as a lookup matches them), or an anchor that is no block id of that entry's article (matched by its bytes), is warned of as a link that opens nothing.
 
 **Before 3.1.** A 2.x lexicon's `blocks` and `division` are kept with the entry's other fields, as any field 2.x does not name is, and `lamp-module inspect` warns once that articles are 3.1's. A 3.0 lexicon refuses them, as it refuses any field it does not name.
 
+**Pictures and recordings.** A 3.1 lexicon may give a top-level `media` list of
+[media references](#mediareference). Each `image` or `audio` block and each
+`media` annotation names an entry by `mediaId`. Its kind must match the
+block or the annotation's `mediaType` when given. IDs are unique by byte
+and filenames are unique ignoring case. Both are single names of up to 255
+ASCII letters, digits, dots, underscores or hyphens, with no leading dot.
+The builder warns if a module with media has an ID outside those rules.
+
 **How it is stored.** Each article is a row of its own in `dictionary_articles` (key, title, division, print order, its blocks as written and its words for search), with its own search index, `dictionary_articles_fts`. Its entry's row keeps its headword and senses, if any; its `search_text` leaves out the article's words, so a Strong's lookup or a search of senses never scans an article. An older reader shows the headword with no body.
+
+The optional `dictionary_articles.media_json` column holds just the entries
+named by that article, once each in source order, with keys sorted. It is
+NULL for an article naming none. A missing column or a list over 1 MiB
+leaves the article readable without its pictures. A malformed entry in
+an otherwise readable list is skipped.
 
 ---
 
@@ -1502,7 +1516,7 @@ Common annotation types across schemas:
 
 ### mediaReference
 
-Used in: notes (v1.1+), devotionals (v1.1+), books, commentaries (v2.3)
+Used in: notes (v1.1+), devotionals (v1.1+), books, commentaries (v2.3), lexicons (v3.1)
 
 In a 2.3 commentary an entry is closed to the fields below (the sample's `caption` is a block's, not an entry's), and its `id` and `filename` are each one plain name: ASCII letters, digits, `.`, `_` and `-`, not starting with `.`, 255 bytes at most, in no folder.
 
@@ -1558,7 +1572,7 @@ Media annotations are used to embed images and audio inline within text:
 
 ### Top-level media array
 
-The schemas that support media (notes, devotionals, books, and commentaries from v2.3) have a top-level `media` array containing all media references used in that module:
+The schemas that support media (notes, devotionals, books, commentaries from v2.3 and lexicons from v3.1) have a top-level `media` array containing all media references used in that module:
 
 ```json
 {
@@ -1594,6 +1608,7 @@ travel by their own sync path:
 - **Books**: `BookMedia/<module>/<path>`, landing in the app's `Media/Books/<module>/`.
 - **Devotionals**: `DevotionalMedia/<module>/<writing>/<file>`.
 - **Notes**: `NoteMedia/<module>/<verse>/<file>`.
+- **Lexicons** (3.1) use `DictionaryMedia/<module>/<file>`, with one plain name each for the module and file. The Mac uses `Media/Dictionaries/<module>/` and the phone uses `DictionaryMediaCache/<module>/`. A shared lexicon carries no picture or recording bytes.
 - **Commentaries** (2.3): `CommentaryMedia/<module>/<file>`, the module id and the file each one plain ASCII name, landing in the Mac's `Media/Commentaries/<module>/` and the phone's `CommentaryMediaCache/<module>/`. A series' volumes share one folder. A commentary whose id is not a plain name syncs no pictures.
 
 In the compiled database, devotional content and notes link a file as `![caption](media/<id>)`,

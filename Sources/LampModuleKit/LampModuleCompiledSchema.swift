@@ -77,6 +77,9 @@ public struct LampModuleTableShape: Sendable, Equatable {
 ///   writes and no library keeps: an import places the files and drops the
 ///   table (`LampModuleMedia`, decisions/0149).
 public enum LampModuleCompiledSchema {
+    /// Maximum UTF-8 size of one dictionary article's media_json.
+    package static let articleMediaBytes = 1_048_576
+
     public static func tables(for kind: LampModuleKind) -> [LampModuleTableShape] {
         switch kind {
         case .book: [
@@ -183,9 +186,10 @@ public enum LampModuleCompiledSchema {
             LampModuleTableShape(
                 table: "dictionary_articles",
                 columns: [
-                    "id", "module_id", "key", "title", "division", "order_index", "blocks_json", "search_text",
+                    "id", "module_id", "key", "title", "division", "order_index", "blocks_json", "search_text", "media_json",
                 ],
-                mayBeNull: ["division"],
+                mayBeAbsent: ["media_json"],
+                mayBeNull: ["division", "media_json"],
                 tableMayBeAbsent: true
             ),
         ]

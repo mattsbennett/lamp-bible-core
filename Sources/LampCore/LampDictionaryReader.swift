@@ -81,9 +81,11 @@ public enum LampDictionaryReader {
 
     static let articleFilter = "\(summaryFilter) AND \(text("blocks_json", bytes: jsonBytes))"
 
+    private static let articleColumns = ["module_id", "key", "title", "division", "order_index", "blocks_json"]
+
     static func hasArticles(in db: Database) throws -> Bool {
         let columns = try LampModuleText.columnNames(in: db, table: "dictionary_articles")
-        return columns.isSuperset(of: ["module_id", "key", "title", "division", "order_index", "blocks_json"])
+        return columns.isSuperset(of: articleColumns)
     }
 
     // The index holds the stored spelling. Only a miss needs the ASCII
@@ -103,6 +105,13 @@ public enum LampDictionaryReader {
         return nil
     }
 
+    // A damaged list leaves the article readable. Ask SQLite for the
+    // stored length before touching the text, even to look for a NUL.
+    private static let boundedMedia = """
+        CASE WHEN typeof(media_json) = 'text' AND octet_length(media_json) <= \(LampModuleCompiledSchema.articleMediaBytes)
+             THEN CASE WHEN instr(media_json, char(0)) = 0 THEN media_json END END
+        """
+
     public static func article(
         in db: Database, module: Module, key: String
     ) throws -> LampDictionaryArticle? {
@@ -112,19 +121,61 @@ public enum LampDictionaryReader {
     static func article(
         in db: Database, module: Module, key: String, exact: Bool
     ) throws -> LampDictionaryArticle? {
+        try Task.checkCancellation()
         guard validID(module.id), validID(key), module.accepts(key), try hasArticles(in: db) else { return nil }
+        let columns = try LampModuleText.columnNames(in: db, table: "dictionary_articles")
+        let media = columns.contains("media_json") ? boundedMedia : "NULL"
         // A damaged row still owns its spelling. A resolved entry already chose it.
         let spelling = exact ? key : try storedKey(in: db, module: module, key: key, table: "dictionary_articles")
         guard let spelling, let row = try Row.fetchOne(db, sql: """
-            SELECT \(summaryColumns), blocks_json FROM dictionary_articles
+            SELECT \(summaryColumns), blocks_json, \(media) AS pictures FROM dictionary_articles
             WHERE \(address) AND key COLLATE BINARY = ? AND \(articleFilter) LIMIT 1
-            """, arguments: [module.id, spelling]) else { return nil }
+            """, arguments: [module.id, spelling]) else {
+            try Task.checkCancellation()
+            return nil
+        }
         let json: String = row["blocks_json"]
-        return LampDictionaryArticle(
+        let article = LampDictionaryArticle(
             summary: LampDictionaryArticleSummary(row),
             blocks: LampPortableBookJSON.decodeArray(json, as: LampBookContentBlock.self).items,
-            blocksJSON: json, media: []
+            blocksJSON: json, media: LampPortableBookJSON.decodeArray(row["pictures"], as: LampBookMedia.self).items
         )
+        try Task.checkCancellation()
+        return article
+    }
+
+    /// Files to fetch by name at install. Stop at 20,000 names or 32 MiB
+    /// of lists across the module. Sync can still deliver later members.
+    public static func media(in db: Database, module: Module) throws -> [LampBookMedia] {
+        try Task.checkCancellation()
+        guard validID(module.id),
+              try LampModuleText.columnNames(in: db, table: "dictionary_articles")
+                .isSuperset(of: ["module_id", "media_json"]) else {
+            try Task.checkCancellation()
+            return []
+        }
+        let rows = try Row.fetchCursor(db, sql: """
+            SELECT \(boundedMedia) AS pictures FROM dictionary_articles
+            WHERE module_id COLLATE BINARY = ? AND \(text("module_id")) AND media_json IS NOT NULL
+            """, arguments: [module.id])
+        var result: [LampBookMedia] = []
+        var seen = Set<LampExactID>()
+        var remaining = 32 * 1024 * 1024
+        scan: while let row = try rows.next() {
+            try Task.checkCancellation()
+            guard let json: String = row["pictures"] else { continue }
+            remaining -= json.utf8.count
+            guard remaining >= 0 else { break }
+            for entry in LampPortableBookJSON.decodeArray(json, as: LampBookMedia.self).items {
+                try Task.checkCancellation()
+                if seen.insert(LampExactID(entry.filename)).inserted {
+                    result.append(entry)
+                    if result.count == 20_000 { break scan }
+                }
+            }
+        }
+        try Task.checkCancellation()
+        return result
     }
 }
 

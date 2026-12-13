@@ -996,6 +996,7 @@ struct SyncModelConformanceTests {
             "media:false": [
                 "WritingMedia/m/w/a.png",
                 try LampSyncFolderLayout.commentaryMediaPath(moduleID: "c", filename: "a.png"),
+                "DictionaryMedia/d/a.png",
             ],
             "listed:true": [
                 try LampSyncFolderLayout.modulePath(kind: .translations, moduleID: "kjv"),
@@ -1073,6 +1074,7 @@ struct SyncModelConformanceTests {
                 try LampSyncFolderLayout.devotionalMediaPath(moduleID: "m", devotionalID: "w", filename: "a.png"),
                 try LampSyncFolderLayout.bookMediaPath(moduleID: "b", path: "plates/a.png"),
                 try LampSyncFolderLayout.commentaryMediaPath(moduleID: "c", filename: "a.png"),
+                "DictionaryMedia/d/a.png",
             ],
             "workspaceFile": [
                 "Workspaces/a.md",

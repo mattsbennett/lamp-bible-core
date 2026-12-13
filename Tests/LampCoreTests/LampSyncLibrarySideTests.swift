@@ -185,21 +185,24 @@ struct LampSyncLibrarySideTests {
         )
     }
 
+    private static let plainKinds: [LampBookMediaFiles.Kind] = [.commentary, .dictionary]
+
     /// A commentary's picture goes to `Media/Commentaries/<module>`, the
     /// folder its reader and its gather both use.
-    @Test func aCommentarysPictureIsInstalledWhereTheReaderLooks() async throws {
+    @Test(arguments: Self.plainKinds)
+    func aPictureIsInstalledWhereTheReaderLooks(_ kind: LampBookMediaFiles.Kind) async throws {
         let (library, root, workspace) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }
         let incoming = workspace.appendingPathComponent("incoming")
         try Data("a map".utf8).write(to: incoming)
 
         try await passLibrary(library, workspace: workspace)
-            .install("CommentaryMedia/esvsb/map-01.png", from: incoming)
+            .install("\(kind.mediaDirectory)/esvsb/map-01.png", from: incoming)
 
         let folders = LampBookMediaFiles.libraryFolders(
-            libraryRootURL: root, moduleID: "esvsb", kind: .commentary, otherModulesOfKind: []
+            libraryRootURL: root, moduleID: "esvsb", kind: kind, otherModulesOfKind: []
         )
-        #expect(try Data(contentsOf: root.appendingPathComponent("Media/Commentaries/esvsb/map-01.png"))
+        #expect(try Data(contentsOf: root.appendingPathComponent("Media/\(kind.folder)/esvsb/map-01.png"))
             == Data("a map".utf8))
         #expect(LampBookMediaFiles.url(for: "map-01.png", in: folders) != nil, "the reader finds it")
         #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("Media/Books/esvsb").path))
@@ -209,17 +212,18 @@ struct LampSyncLibrarySideTests {
 
     /// A folder where a picture goes keeps its files: the install is
     /// refused and says where.
-    @Test func aCommentarysPictureIsNotInstalledOverAFolder() async throws {
+    @Test(arguments: Self.plainKinds)
+    func aPictureIsNotInstalledOverAFolder(_ kind: LampBookMediaFiles.Kind) async throws {
         let (library, root, workspace) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }
-        let mine = root.appendingPathComponent("Media/Commentaries/R/map.png/notes.txt")
+        let mine = root.appendingPathComponent("Media/\(kind.folder)/R/map.png/notes.txt")
         try FileManager.default.createDirectory(at: mine.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("mine".utf8).write(to: mine)
         let incoming = workspace.appendingPathComponent("incoming")
         try Data("a map".utf8).write(to: incoming)
 
-        await #expect(throws: LampSyncLibrarySide.PassError.occupied("CommentaryMedia/R/map.png")) {
-            try await passLibrary(library, workspace: workspace).install("CommentaryMedia/R/map.png", from: incoming)
+        await #expect(throws: LampSyncLibrarySide.PassError.occupied("\(kind.mediaDirectory)/R/map.png")) {
+            try await passLibrary(library, workspace: workspace).install("\(kind.mediaDirectory)/R/map.png", from: incoming)
         }
         #expect(try Data(contentsOf: mine) == Data("mine".utf8))
     }
@@ -228,10 +232,11 @@ struct LampSyncLibrarySideTests {
     /// are the install done, and other bytes are left alone and reported,
     /// whether they were there before, are another spelling the volume
     /// takes for this one, or arrived while the download ran.
-    @Test func aPictureAlreadyThereIsNeverReplaced() async throws {
+    @Test(arguments: Self.plainKinds)
+    func aPictureAlreadyThereIsNeverReplaced(_ kind: LampBookMediaFiles.Kind) async throws {
         let (library, root, workspace) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }
-        let folder = root.appendingPathComponent("Media/Commentaries/R", isDirectory: true)
+        let folder = root.appendingPathComponent("Media/\(kind.folder)/R", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let incoming = workspace.appendingPathComponent("incoming")
         try Data("theirs".utf8).write(to: incoming)
@@ -239,25 +244,25 @@ struct LampSyncLibrarySideTests {
 
         // A different picture there already.
         try Data("mine".utf8).write(to: folder.appendingPathComponent("one.png"))
-        await #expect(throws: LampSyncLibrarySide.PassError.anotherPictureIsHere("CommentaryMedia/R/one.png")) {
-            try await pass.install("CommentaryMedia/R/one.png", from: incoming)
+        await #expect(throws: LampSyncLibrarySide.PassError.anotherPictureIsHere("\(kind.mediaDirectory)/R/one.png")) {
+            try await pass.install("\(kind.mediaDirectory)/R/one.png", from: incoming)
         }
         #expect(try Data(contentsOf: folder.appendingPathComponent("one.png")) == Data("mine".utf8))
 
         // The same one.
         try Data("theirs".utf8).write(to: folder.appendingPathComponent("two.png"))
-        try await pass.install("CommentaryMedia/R/two.png", from: incoming)
+        try await pass.install("\(kind.mediaDirectory)/R/two.png", from: incoming)
         #expect(try Data(contentsOf: folder.appendingPathComponent("two.png")) == Data("theirs".utf8))
 
         // Another spelling, which a volume that folds case takes for it.
         try Data("mine".utf8).write(to: folder.appendingPathComponent("Map.png"))
         let folds = FileManager.default.fileExists(atPath: folder.appendingPathComponent("map.png").path)
         if folds {
-            await #expect(throws: LampSyncLibrarySide.PassError.anotherPictureIsHere("CommentaryMedia/R/map.png")) {
-                try await pass.install("CommentaryMedia/R/map.png", from: incoming)
+            await #expect(throws: LampSyncLibrarySide.PassError.anotherPictureIsHere("\(kind.mediaDirectory)/R/map.png")) {
+                try await pass.install("\(kind.mediaDirectory)/R/map.png", from: incoming)
             }
         } else {
-            try await pass.install("CommentaryMedia/R/map.png", from: incoming)
+            try await pass.install("\(kind.mediaDirectory)/R/map.png", from: incoming)
         }
         #expect(try Data(contentsOf: folder.appendingPathComponent("Map.png")) == Data("mine".utf8))
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).allSatisfy { !$0.hasPrefix(".") },
@@ -265,7 +270,8 @@ struct LampSyncLibrarySideTests {
     }
 
     /// One put there while the download ran survives it.
-    @Test func aPictureArrivingMidInstallSurvivesIt() async throws {
+    @Test(arguments: Self.plainKinds)
+    func aPictureArrivingMidInstallSurvivesIt(_ kind: LampBookMediaFiles.Kind) async throws {
         let (library, root, workspace) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }
         let incoming = workspace.appendingPathComponent("incoming")
@@ -277,10 +283,10 @@ struct LampSyncLibrarySideTests {
             }
         ) { _ in Data() }
 
-        await #expect(throws: LampSyncLibrarySide.PassError.anotherPictureIsHere("CommentaryMedia/R/one.png")) {
-            try await pass.install("CommentaryMedia/R/one.png", from: incoming)
+        await #expect(throws: LampSyncLibrarySide.PassError.anotherPictureIsHere("\(kind.mediaDirectory)/R/one.png")) {
+            try await pass.install("\(kind.mediaDirectory)/R/one.png", from: incoming)
         }
-        let folder = root.appendingPathComponent("Media/Commentaries/R", isDirectory: true)
+        let folder = root.appendingPathComponent("Media/\(kind.folder)/R", isDirectory: true)
         #expect(try Data(contentsOf: folder.appendingPathComponent("one.png")) == Data("mine".utf8))
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["one.png"])
     }
@@ -289,22 +295,23 @@ struct LampSyncLibrarySideTests {
     /// the placement the gather built answers for every one. The library
     /// makes its `Databases` folder the first time it lists its modules, so
     /// a library never asked has none.
-    @Test func manyPicturesInstallWithoutListingTheModules() async throws {
+    @Test(arguments: Self.plainKinds)
+    func manyPicturesInstallWithoutListingTheModules(_ kind: LampBookMediaFiles.Kind) async throws {
         let (library, root, workspace) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }
         let incoming = workspace.appendingPathComponent("incoming")
         try Data("a plate".utf8).write(to: incoming)
         let databases = root.appendingPathComponent("Databases", isDirectory: true)
         try #require(!FileManager.default.fileExists(atPath: databases.path))
-        let paths = (1...314).map { "CommentaryMedia/esvsb/plate-\($0).png" }
+        let paths = (1...314).map { "\(kind.mediaDirectory)/esvsb/plate-\($0).png" }
         let placement = LampSyncLibrarySide.Placement()
-        placement.set(LampCommentaryMediaPlacement(libraryRoot: root, commentariesHere: ["esvsb"], remotePaths: paths))
+        placement.set(LampPlainMediaPlacement(libraryRoot: root, kind: kind, modulesHere: ["esvsb"], remotePaths: paths))
         let pass = LampSyncLibrarySide(library: library, workspace: workspace, placement: placement) { _ in Data() }
 
         for path in paths { try await pass.install(path, from: incoming) }
 
         #expect(try FileManager.default.contentsOfDirectory(
-            atPath: root.appendingPathComponent("Media/Commentaries/esvsb").path
+            atPath: root.appendingPathComponent("Media/\(kind.folder)/esvsb").path
         ).count == 314)
         #expect(!FileManager.default.fileExists(atPath: databases.path), "the library listed its modules")
     }
@@ -312,12 +319,13 @@ struct LampSyncLibrarySideTests {
     /// A commentary the pass installs counts at once, however the pass found
     /// it: `r`, taken from the server's listing in the same pass as `R`'s
     /// picture, keeps that picture out of the folder both name here.
-    @Test func aCommentaryThePassInstallsCountsBeforeAPictureIsPlaced() async throws {
+    @Test(arguments: Self.plainKinds)
+    func aModuleThePassInstallsCountsBeforeAPictureIsPlaced(_ kind: LampBookMediaFiles.Kind) async throws {
         let (library, root, workspace) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }
         let placement = LampSyncLibrarySide.Placement()
-        placement.set(LampCommentaryMediaPlacement(
-            libraryRoot: root, commentariesHere: ["R"], remotePaths: ["CommentaryMedia/R/one.png"]
+        placement.set(LampPlainMediaPlacement(
+            libraryRoot: root, kind: kind, modulesHere: ["R"], remotePaths: ["\(kind.mediaDirectory)/R/one.png"]
         ))
         let pass = LampSyncLibrarySide(library: library, workspace: workspace, placement: placement) { _ in Data() }
         // Not `incoming`: the pass keeps the modules it takes in `Incoming`,
@@ -326,13 +334,15 @@ struct LampSyncLibrarySideTests {
         try Data("R's map".utf8).write(to: incoming)
 
         try await pass.install(
-            "Commentaries/r.lamp", from: try CommentaryFixture.lamp(id: "r", pictures: ["one.png"], in: workspace)
+            "\(kind.folder)/r.lamp", from: kind == .dictionary
+                ? try DictionaryMediaFixture.lamp(id: "r", in: workspace)
+                : try CommentaryFixture.lamp(id: "r", pictures: ["one.png"], in: workspace)
         )
-        await #expect(throws: LampSyncLibrarySide.PassError.unsupported("CommentaryMedia/R/one.png")) {
-            try await pass.install("CommentaryMedia/R/one.png", from: incoming)
+        await #expect(throws: LampSyncLibrarySide.PassError.unsupported("\(kind.mediaDirectory)/R/one.png")) {
+            try await pass.install("\(kind.mediaDirectory)/R/one.png", from: incoming)
         }
-        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("Media/Commentaries/R/one.png").path))
-        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("Media/Commentaries/r/one.png").path))
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("Media/\(kind.folder)/R/one.png").path))
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("Media/\(kind.folder)/r/one.png").path))
     }
 
     /// On a volume without an exclusive rename, as SMB's is, a picture is
@@ -634,6 +644,7 @@ struct MergedCollectionKindsMatchInstallTests {
         .devotionalMedia,
         .bookMedia,
         .commentaryMedia,
+        .dictionaryMedia,
         .workspaceFile,
         .writingReview,
         .writingDocument,
@@ -1222,5 +1233,18 @@ final class PublicationRecorder: LampDocumentPublicationReceiver, @unchecked Sen
 
     func didPublish(_ change: LampDocumentPublication) {
         lock.withLock { received.append(change) }
+    }
+}
+
+enum DictionaryMediaFixture {
+    static func lamp(id: String, in directory: URL) throws -> URL {
+        let json = #"""
+        {"meta":{"schemaVersion":"3.1","id":"\#(id)","name":"Words","type":"dictionary","keyType":"headword","language":"english"},
+         "entries":[{"key":"map","lemma":"Map","blocks":[{"type":"image","mediaId":"one"}]}],
+         "media":[{"id":"one","type":"image","filename":"one.png","mimeType":"image/png"}]}
+        """#
+        return try LampModuleCompiler().compile(
+            data: Data(json.utf8), sourceFilename: "\(id).json", destinationURL: directory.appendingPathComponent("\(id).lamp")
+        ).outputURL
     }
 }

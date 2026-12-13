@@ -779,7 +779,7 @@ public actor LampLibrary {
     /// another's in another case has none, as for an import, since on a
     /// volume that ignores case the two share one. Found by Codex.
     private func mediaFolders(for module: LampInstalledModule) throws -> LampBookMediaFiles.Folders {
-        let kind: LampBookMediaFiles.Kind = module.kind == .commentary ? .commentary : .book
+        let kind = LampModuleMedia.folderKind(module.kind)
         let others = try installedDatabases().map(\.module).filter { $0.kind == module.kind }.map(\.id)
         return LampBookMediaFiles.libraryFolders(
             libraryRootURL: rootURL, moduleID: module.id, kind: kind, otherModulesOfKind: others

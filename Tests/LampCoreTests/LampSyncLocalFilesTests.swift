@@ -1,5 +1,5 @@
 import Foundation
-import LampCore
+@testable import LampCore
 import LampModuleKit
 import Testing
 
@@ -253,44 +253,48 @@ struct LampSyncLocalFilesTests {
         #expect(found.candidates.map(\.path) == ["BookMedia/Study/map.jpg"])
     }
 
+    private static let plainKinds: [LampBookMediaFiles.Kind] = [.commentary, .dictionary]
+
     /// A commentary's pictures are gathered from `Media/Commentaries/<module>`
     /// for the commentaries here and any the server already names, each one
     /// plain name; nothing for a commentary neither holds, and a file in a
     /// folder of its own is reported, not published.
-    @Test func aCommentarysPicturesAreGatheredFromItsOwnFolder() throws {
+    @Test(arguments: Self.plainKinds)
+    func picturesAreGatheredFromTheirOwnFolder(_ kind: LampBookMediaFiles.Kind) throws {
         let library = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: library) }
-        try write("a map", at: "Media/Commentaries/esvsb/map-01.png", in: library)
-        try write("nested", at: "Media/Commentaries/esvsb/plates/one.png", in: library)
-        try write("on the server", at: "Media/Commentaries/nic-romans/chart.png", in: library)
-        try write("removed here", at: "Media/Commentaries/gone/old.png", in: library)
+        try write("a map", at: "Media/\(kind.folder)/esvsb/map-01.png", in: library)
+        try write("nested", at: "Media/\(kind.folder)/esvsb/plates/one.png", in: library)
+        try write("on the server", at: "Media/\(kind.folder)/nic-romans/chart.png", in: library)
+        try write("removed here", at: "Media/\(kind.folder)/gone/old.png", in: library)
         // A book's of the same ID is not the commentary's.
         try write("the book's", at: "Media/Books/esvsb/cover.png", in: library)
 
-        let found = gatheredCommentaryMedia(
-            commentaries: ["esvsb"],
-            commentariesHere: ["esvsb"],
-            remotePaths: ["CommentaryMedia/nic-romans/other.png", "BookMedia/gone/old.png"],
+        let found = gatheredPlainMedia(
+            kind: kind, modules: ["esvsb"],
+            modulesHere: ["esvsb"],
+            remotePaths: ["\(kind.mediaDirectory)/nic-romans/other.png", "BookMedia/gone/old.png"],
             inLibraryAt: library
         )
 
         #expect(found.candidates.map(\.path) == [
-            "CommentaryMedia/esvsb/map-01.png",
-            "CommentaryMedia/nic-romans/chart.png",
+            "\(kind.mediaDirectory)/esvsb/map-01.png",
+            "\(kind.mediaDirectory)/nic-romans/chart.png",
         ])
-        #expect(found.candidates.allSatisfy { $0.kind == .commentaryMedia })
+        #expect(found.candidates.allSatisfy { $0.kind == kind.mediaKind })
         #expect(found.unplaceable.map(\.path) == ["esvsb/plates/one.png"])
     }
 
     /// Two commentaries whose IDs this volume gives one folder: whose a file
     /// is cannot be told, so neither publishes from it.
-    @Test func commentariesSharingAFolderPublishNothingFromIt() throws {
+    @Test(arguments: Self.plainKinds)
+    func modulesSharingAFolderPublishNothingFromIt(_ kind: LampBookMediaFiles.Kind) throws {
         let library = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: library) }
-        try write("whose?", at: "Media/Commentaries/study/map.png", in: library)
+        try write("whose?", at: "Media/\(kind.folder)/study/map.png", in: library)
 
-        let found = gatheredCommentaryMedia(
-            commentaries: ["study", "Study"], commentariesHere: ["study", "Study"],
+        let found = gatheredPlainMedia(
+            kind: kind, modules: ["study", "Study"], modulesHere: ["study", "Study"],
             remotePaths: [], inLibraryAt: library
         )
 
@@ -300,19 +304,20 @@ struct LampSyncLocalFilesTests {
     /// A folder where a picture goes holds the person's files, and
     /// installing the picture would delete it first: refused, so the pass
     /// neither fetches nor records it, and says so (`decisions/0013`).
-    @Test func aFolderWhereACommentarysPictureGoesIsRefused() throws {
+    @Test(arguments: Self.plainKinds)
+    func aFolderWhereAPictureGoesIsRefused(_ kind: LampBookMediaFiles.Kind) throws {
         let library = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: library) }
-        try write("mine", at: "Media/Commentaries/R/map.png/notes.txt", in: library)
-        try write("a chart", at: "Media/Commentaries/R/chart.png", in: library)
+        try write("mine", at: "Media/\(kind.folder)/R/map.png/notes.txt", in: library)
+        try write("a chart", at: "Media/\(kind.folder)/R/chart.png", in: library)
 
-        let found = gatheredCommentaryMedia(
-            commentaries: [], commentariesHere: [],
-            remotePaths: ["CommentaryMedia/R/map.png"], inLibraryAt: library
+        let found = gatheredPlainMedia(
+            kind: kind, modules: [], modulesHere: [],
+            remotePaths: ["\(kind.mediaDirectory)/R/map.png"], inLibraryAt: library
         )
 
-        #expect(found.refused.map(\.path) == ["CommentaryMedia/R/map.png"])
-        #expect(found.candidates.map(\.path) == ["CommentaryMedia/R/chart.png"])
+        #expect(found.refused.map(\.path) == ["\(kind.mediaDirectory)/R/map.png"])
+        #expect(found.candidates.map(\.path) == ["\(kind.mediaDirectory)/R/chart.png"])
     }
 
     /// A commentary removed leaves its folder. Another of an ID this volume
@@ -320,37 +325,39 @@ struct LampSyncLocalFilesTests {
     /// not `Study`'s to publish, and the server's are refused rather than
     /// fetched to a folder they cannot go in. `study` itself, back again,
     /// still reads its own.
-    @Test func aRemovedCommentarysFolderIsNotAnothersOfItsSpelling() throws {
+    @Test(arguments: Self.plainKinds)
+    func aRemovedModulesFolderIsNotAnothersOfItsSpelling(_ kind: LampBookMediaFiles.Kind) throws {
         let library = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: library) }
-        try write("study's", at: "Media/Commentaries/study/map.png", in: library)
+        try write("study's", at: "Media/\(kind.folder)/study/map.png", in: library)
 
-        let other = gatheredCommentaryMedia(
-            commentaries: ["Study"], commentariesHere: ["Study"],
-            remotePaths: ["CommentaryMedia/Study/map.png"], inLibraryAt: library
+        let other = gatheredPlainMedia(
+            kind: kind, modules: ["Study"], modulesHere: ["Study"],
+            remotePaths: ["\(kind.mediaDirectory)/Study/map.png"], inLibraryAt: library
         )
         #expect(other.candidates.isEmpty)
-        #expect(other.refused.map(\.path) == ["CommentaryMedia/Study/map.png"])
+        #expect(other.refused.map(\.path) == ["\(kind.mediaDirectory)/Study/map.png"])
 
-        let back = gatheredCommentaryMedia(
-            commentaries: ["study"], commentariesHere: ["study"], remotePaths: [], inLibraryAt: library
+        let back = gatheredPlainMedia(
+            kind: kind, modules: ["study"], modulesHere: ["study"], remotePaths: [], inLibraryAt: library
         )
-        #expect(back.candidates.map(\.path) == ["CommentaryMedia/study/map.png"])
+        #expect(back.candidates.map(\.path) == ["\(kind.mediaDirectory)/study/map.png"])
         #expect(back.refused.isEmpty)
     }
 
     /// Two IDs the server names alone, `X` and `x`, name one folder here:
     /// neither has it, and their pictures are refused rather than fetched.
-    @Test func twoCommentariesTheServerNamesInOneFolderHaveNone() throws {
+    @Test(arguments: Self.plainKinds)
+    func twoModulesTheServerNamesInOneFolderHaveNone(_ kind: LampBookMediaFiles.Kind) throws {
         let library = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: library) }
-        let paths = ["CommentaryMedia/X/a.png", "CommentaryMedia/x/b.png"]
-        let placement = LampCommentaryMediaPlacement(libraryRoot: library, commentariesHere: [], remotePaths: paths)
+        let paths = ["\(kind.mediaDirectory)/X/a.png", "\(kind.mediaDirectory)/x/b.png"]
+        let placement = LampPlainMediaPlacement(libraryRoot: library, kind: kind, modulesHere: [], remotePaths: paths)
 
         #expect(placement.folders(for: "X").read.isEmpty)
         #expect(placement.folders(for: "x").read.isEmpty)
-        #expect(placement.destination(forRemotePath: "CommentaryMedia/X/a.png") == nil)
-        let found = LampSyncLocalFiles.commentaryMedia(commentaries: [], remotePaths: paths, placement: placement)
+        #expect(placement.destination(forRemotePath: "\(kind.mediaDirectory)/X/a.png") == nil)
+        let found = LampSyncLocalFiles.plainMedia(modules: [], remotePaths: paths, placement: placement)
         #expect(found.refused.map(\.path) == paths)
     }
 
@@ -358,13 +365,14 @@ struct LampSyncLocalFilesTests {
     /// spelling of its own on disk. Core keeps such an ID out of every
     /// `CommentaryMedia` path (`kind(of:)`), so the server names none of its
     /// pictures, and those here are reported once
-    /// (`picturesACommentaryCannotSyncAreSaidOnce`).
-    @Test func aCommentaryWhoseIDIsNotAPlainNameHasNoFolder() throws {
+    /// (`picturesAModuleCannotSyncAreSaidOnce`).
+    @Test(arguments: Self.plainKinds)
+    func aModuleWhoseIDIsNotAPlainNameHasNoFolder(_ kind: LampBookMediaFiles.Kind) throws {
         let library = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: library) }
-        let paths = ["CommentaryMedia/caf\u{E9}/a.png", "CommentaryMedia/two words/b.png"]
-        let placement = LampCommentaryMediaPlacement(
-            libraryRoot: library, commentariesHere: ["caf\u{E9}", "two words"], remotePaths: paths
+        let paths = ["\(kind.mediaDirectory)/caf\u{E9}/a.png", "\(kind.mediaDirectory)/two words/b.png"]
+        let placement = LampPlainMediaPlacement(
+            libraryRoot: library, kind: kind, modulesHere: ["caf\u{E9}", "two words"], remotePaths: paths
         )
 
         #expect(placement.folders(for: "caf\u{E9}").read.isEmpty)
@@ -377,23 +385,25 @@ struct LampSyncLocalFilesTests {
     /// volume may take one for the other, so the pass leaves both alone,
     /// the server's unfetched and the one here unpublished (the pass
     /// excludes a refused path under every spelling, `decisions/0013`).
-    @Test func aPictureOfAnotherSpellingHereIsRefused() throws {
+    @Test(arguments: Self.plainKinds)
+    func aPictureOfAnotherSpellingHereIsRefused(_ kind: LampBookMediaFiles.Kind) throws {
         let library = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: library) }
-        try write("mine", at: "Media/Commentaries/R/Map.png", in: library)
+        try write("mine", at: "Media/\(kind.folder)/R/Map.png", in: library)
 
-        let found = gatheredCommentaryMedia(
-            commentaries: ["R"], commentariesHere: ["R"],
-            remotePaths: ["CommentaryMedia/R/map.png", "CommentaryMedia/R/Map.png"], inLibraryAt: library
+        let found = gatheredPlainMedia(
+            kind: kind, modules: ["R"], modulesHere: ["R"],
+            remotePaths: ["\(kind.mediaDirectory)/R/map.png", "\(kind.mediaDirectory)/R/Map.png"], inLibraryAt: library
         )
 
-        #expect(found.refused.map(\.path) == ["CommentaryMedia/R/map.png"])
+        #expect(found.refused.map(\.path) == ["\(kind.mediaDirectory)/R/map.png"])
     }
 
     /// A link, or a file, on the way from `Media` to a picture's folder:
     /// nothing could be installed there, so nothing is fetched.
-    @Test(arguments: ["Media/Commentaries/R", "Media/Commentaries", "Media"])
-    func aLinkOnTheWayToAPictureRefusesIt(linked: String) throws {
+    @Test(arguments: Self.plainKinds, ["/R", "", nil] as [String?])
+    func aLinkOnTheWayToAPictureRefusesIt(_ kind: LampBookMediaFiles.Kind, _ suffix: String?) throws {
+        let linked = suffix.map { "Media/\(kind.folder)" + $0 } ?? "Media"
         let library = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: library) }
         let elsewhere = try makeDirectory()
@@ -405,37 +415,39 @@ struct LampSyncLocalFilesTests {
             at: library.appendingPathComponent(linked), withDestinationURL: elsewhere
         )
 
-        let found = gatheredCommentaryMedia(
-            commentaries: ["R"], commentariesHere: ["R"],
-            remotePaths: ["CommentaryMedia/R/one.png"], inLibraryAt: library
+        let found = gatheredPlainMedia(
+            kind: kind, modules: ["R"], modulesHere: ["R"],
+            remotePaths: ["\(kind.mediaDirectory)/R/one.png"], inLibraryAt: library
         )
 
-        #expect(found.refused.map(\.path) == ["CommentaryMedia/R/one.png"], "\(linked)")
+        #expect(found.refused.map(\.path) == ["\(kind.mediaDirectory)/R/one.png"], "\(linked)")
     }
 
-    @Test func aFileWhereAFolderGoesRefusesThePicture() throws {
+    @Test(arguments: Self.plainKinds)
+    func aFileWhereAFolderGoesRefusesThePicture(_ kind: LampBookMediaFiles.Kind) throws {
         let library = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: library) }
-        try write("not a folder", at: "Media/Commentaries", in: library)
+        try write("not a folder", at: "Media/\(kind.folder)", in: library)
 
-        let found = gatheredCommentaryMedia(
-            commentaries: ["R"], commentariesHere: ["R"],
-            remotePaths: ["CommentaryMedia/R/one.png"], inLibraryAt: library
+        let found = gatheredPlainMedia(
+            kind: kind, modules: ["R"], modulesHere: ["R"],
+            remotePaths: ["\(kind.mediaDirectory)/R/one.png"], inLibraryAt: library
         )
 
-        #expect(found.refused.map(\.path) == ["CommentaryMedia/R/one.png"])
+        #expect(found.refused.map(\.path) == ["\(kind.mediaDirectory)/R/one.png"])
     }
 
     /// A folder of the person's that no picture's path names is theirs:
     /// nothing to report on every pass.
-    @Test func aStrayFolderIsNotReported() throws {
+    @Test(arguments: Self.plainKinds)
+    func aStrayFolderIsNotReported(_ kind: LampBookMediaFiles.Kind) throws {
         let library = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: library) }
-        try write("mine", at: "Media/Commentaries/R/plates/notes.txt", in: library)
+        try write("mine", at: "Media/\(kind.folder)/R/plates/notes.txt", in: library)
 
-        let found = gatheredCommentaryMedia(
-            commentaries: ["R"], commentariesHere: ["R"],
-            remotePaths: ["CommentaryMedia/R/one.png"], inLibraryAt: library
+        let found = gatheredPlainMedia(
+            kind: kind, modules: ["R"], modulesHere: ["R"],
+            remotePaths: ["\(kind.mediaDirectory)/R/one.png"], inLibraryAt: library
         )
 
         #expect(found.refused.isEmpty)
@@ -444,73 +456,77 @@ struct LampSyncLocalFilesTests {
     /// A commentary the manifest names, not installed yet, counts: the same
     /// pass may install `study` and fetch `Study`'s pictures into the folder
     /// both name here, so neither has it.
-    @Test func aCommentaryArrivingInThePassCountsForItsFolder() throws {
+    @Test(arguments: Self.plainKinds)
+    func aModuleArrivingInThePassCountsForItsFolder(_ kind: LampBookMediaFiles.Kind) throws {
         let library = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: library) }
         let paths = [
-            try LampSyncFolderLayout.modulePath(kind: .commentaries, moduleID: "study"),
-            "CommentaryMedia/Study/map.png",
+            try LampSyncFolderLayout.modulePath(kind: LampSyncContentKind(kind.moduleKind), moduleID: "study"),
+            "\(kind.mediaDirectory)/Study/map.png",
         ]
-        let placement = LampCommentaryMediaPlacement(libraryRoot: library, commentariesHere: [], remotePaths: paths)
+        let placement = LampPlainMediaPlacement(libraryRoot: library, kind: kind, modulesHere: [], remotePaths: paths)
 
         #expect(placement.folders(for: "Study").read.isEmpty)
         #expect(placement.folders(for: "study").read.isEmpty)
-        let found = LampSyncLocalFiles.commentaryMedia(commentaries: [], remotePaths: paths, placement: placement)
-        #expect(found.refused.map(\.path) == ["CommentaryMedia/Study/map.png"])
+        let found = LampSyncLocalFiles.plainMedia(modules: [], remotePaths: paths, placement: placement)
+        #expect(found.refused.map(\.path) == ["\(kind.mediaDirectory)/Study/map.png"])
     }
 
     /// A commentary whose pictures this Mac holds but cannot sync, an ID
     /// with a space in it, is said once, not passed over in silence; one
     /// with no pictures here says nothing.
-    @Test func picturesACommentaryCannotSyncAreSaidOnce() throws {
+    @Test(arguments: Self.plainKinds)
+    func picturesAModuleCannotSyncAreSaidOnce(_ kind: LampBookMediaFiles.Kind) throws {
         let library = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: library) }
-        try write("a map", at: "Media/Commentaries/John Study/map.png", in: library)
-        try write("a chart", at: "Media/Commentaries/John Study/chart.png", in: library)
+        try write("a map", at: "Media/\(kind.folder)/John Study/map.png", in: library)
+        try write("a chart", at: "Media/\(kind.folder)/John Study/chart.png", in: library)
 
-        let found = gatheredCommentaryMedia(
-            commentaries: ["John Study", "Acts Study"], commentariesHere: ["John Study", "Acts Study"],
+        let found = gatheredPlainMedia(
+            kind: kind, modules: ["John Study", "Acts Study"], modulesHere: ["John Study", "Acts Study"],
             remotePaths: [], inLibraryAt: library
         )
 
         #expect(found.candidates.isEmpty)
-        #expect(found.unplaceable.map(\.path) == ["CommentaryMedia/John Study"])
-        #expect(found.unplaceable.first?.reason == LampBookMediaFiles.unsynced(commentaryID: "John Study")?.errorDescription)
+        #expect(found.unplaceable.map(\.path) == ["\(kind.mediaDirectory)/John Study"])
+        #expect(found.unplaceable.first?.reason == LampBookMediaFiles.unsynced("John Study", kind: kind)?.errorDescription)
     }
 
     /// One fold, the volume's: `ſtudy.png` is `study.png` on this Mac's
     /// volume, though lowercasing keeps them apart, so the picture is
     /// refused; and a folder `ſtudy` is `study`'s spelling, so `study` has
     /// no folder.
-    @Test func theVolumesFoldDecidesWhatIsAnotherSpelling() throws {
+    @Test(arguments: Self.plainKinds)
+    func theVolumesFoldDecidesWhatIsAnotherSpelling(_ kind: LampBookMediaFiles.Kind) throws {
         let library = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: library) }
-        try write("mine", at: "Media/Commentaries/R/\u{17F}tudy.png", in: library)
-        try write("theirs", at: "Media/Commentaries/\u{17F}tudy/map.png", in: library)
-        #expect(LampCommentaryMediaPlacement.volumeKey("\u{17F}tudy.png") == LampCommentaryMediaPlacement.volumeKey("STUDY.png"))
-        #expect(LampCommentaryMediaPlacement.volumeKey("stra\u{DF}e") == LampCommentaryMediaPlacement.volumeKey("strasse"))
+        try write("mine", at: "Media/\(kind.folder)/R/\u{17F}tudy.png", in: library)
+        try write("theirs", at: "Media/\(kind.folder)/\u{17F}tudy/map.png", in: library)
+        #expect(LampPlainMediaPlacement.volumeKey("\u{17F}tudy.png") == LampPlainMediaPlacement.volumeKey("STUDY.png"))
+        #expect(LampPlainMediaPlacement.volumeKey("stra\u{DF}e") == LampPlainMediaPlacement.volumeKey("strasse"))
 
-        let found = gatheredCommentaryMedia(
-            commentaries: ["R", "study"], commentariesHere: ["R", "study"],
-            remotePaths: ["CommentaryMedia/R/study.png", "CommentaryMedia/study/map.png"], inLibraryAt: library
+        let found = gatheredPlainMedia(
+            kind: kind, modules: ["R", "study"], modulesHere: ["R", "study"],
+            remotePaths: ["\(kind.mediaDirectory)/R/study.png", "\(kind.mediaDirectory)/study/map.png"], inLibraryAt: library
         )
 
-        #expect(found.refused.map(\.path) == ["CommentaryMedia/R/study.png", "CommentaryMedia/study/map.png"])
+        #expect(found.refused.map(\.path) == ["\(kind.mediaDirectory)/R/study.png", "\(kind.mediaDirectory)/study/map.png"])
     }
 
     /// A folder's names are folded once a pass, not once for each picture
     /// the manifest names: N members over M files cost about N + M folds,
     /// not N × M.
-    @Test func aFoldersNamesAreFoldedOncePerPass() throws {
+    @Test(arguments: Self.plainKinds)
+    func aFoldersNamesAreFoldedOncePerPass(_ kind: LampBookMediaFiles.Kind) throws {
         let library = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: library) }
         let count = 300
-        for n in 0..<count { try write("p", at: "Media/Commentaries/R/plate-\(n).png", in: library) }
-        let paths = (0..<count).map { "CommentaryMedia/R/plate-\($0).png" }
-        let placement = LampCommentaryMediaPlacement(libraryRoot: library, commentariesHere: ["R"], remotePaths: paths)
+        for n in 0..<count { try write("p", at: "Media/\(kind.folder)/R/plate-\(n).png", in: library) }
+        let paths = (0..<count).map { "\(kind.mediaDirectory)/R/plate-\($0).png" }
+        let placement = LampPlainMediaPlacement(libraryRoot: library, kind: kind, modulesHere: ["R"], remotePaths: paths)
         let before = placement.folds
 
-        let found = LampSyncLocalFiles.commentaryMedia(commentaries: ["R"], remotePaths: paths, placement: placement)
+        let found = LampSyncLocalFiles.plainMedia(modules: ["R"], remotePaths: paths, placement: placement)
 
         #expect(found.refused.isEmpty)
         #expect(found.candidates.count == count)
@@ -520,25 +536,26 @@ struct LampSyncLocalFilesTests {
     /// The gather lists `Media/Commentaries` once and each commentary's
     /// folder once, however many pictures the manifest names: a member's
     /// check does not list the folders again.
-    @Test func theGatherListsEachFolderOnce() throws {
+    @Test(arguments: Self.plainKinds)
+    func theGatherListsEachFolderOnce(_ kind: LampBookMediaFiles.Kind) throws {
         let library = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: library) }
         let folders = 50, each = 6
         var paths: [String] = []
         for f in 0..<folders {
             for p in 0..<each {
-                try write("p", at: "Media/Commentaries/c\(f)/plate-\(p).png", in: library)
-                paths.append("CommentaryMedia/c\(f)/plate-\(p).png")
+                try write("p", at: "Media/\(kind.folder)/c\(f)/plate-\(p).png", in: library)
+                paths.append("\(kind.mediaDirectory)/c\(f)/plate-\(p).png")
             }
         }
         let ids = (0..<folders).map { "c\($0)" }
         let counting = CountingFileManager()
-        let placement = LampCommentaryMediaPlacement(
-            libraryRoot: library, commentariesHere: ids, remotePaths: paths, fileManager: counting
+        let placement = LampPlainMediaPlacement(
+            libraryRoot: library, kind: kind, modulesHere: ids, remotePaths: paths, fileManager: counting
         )
 
-        let found = LampSyncLocalFiles.commentaryMedia(
-            commentaries: Set(ids), remotePaths: paths, placement: placement, fileManager: counting
+        let found = LampSyncLocalFiles.plainMedia(
+            modules: ids, remotePaths: paths, placement: placement, fileManager: counting
         )
 
         #expect(found.refused.isEmpty)
@@ -552,10 +569,10 @@ struct LampSyncLocalFilesTests {
     /// `Media/Commentaries` there and unreadable is not empty: whose a
     /// folder in it is cannot be told, so the manifest's pictures are
     /// refused, with why, before anything is fetched.
-    @Test(.enabled(if: geteuid() != 0, "root is not refused by permission bits"))
-    func anUnreadableCommentariesFolderRefusesThePictures() throws {
+    @Test(.enabled(if: geteuid() != 0, "root is not refused by permission bits"), arguments: Self.plainKinds)
+    func anUnreadableFolderRefusesThePictures(_ kind: LampBookMediaFiles.Kind) throws {
         let library = try makeDirectory()
-        let commentaries = library.appendingPathComponent("Media/Commentaries", isDirectory: true)
+        let commentaries = library.appendingPathComponent("Media/\(kind.folder)", isDirectory: true)
         try FileManager.default.createDirectory(at: commentaries.appendingPathComponent("R"), withIntermediateDirectories: true)
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: commentaries.path)
         defer {
@@ -563,11 +580,11 @@ struct LampSyncLocalFilesTests {
             try? FileManager.default.removeItem(at: library)
         }
 
-        let found = gatheredCommentaryMedia(
-            commentaries: ["R"], commentariesHere: ["R"], remotePaths: ["CommentaryMedia/R/one.png"], inLibraryAt: library
+        let found = gatheredPlainMedia(
+            kind: kind, modules: ["R"], modulesHere: ["R"], remotePaths: ["\(kind.mediaDirectory)/R/one.png"], inLibraryAt: library
         )
 
-        #expect(found.refused.map(\.path) == ["CommentaryMedia/R/one.png"])
+        #expect(found.refused.map(\.path) == ["\(kind.mediaDirectory)/R/one.png"])
         #expect(found.refused.first?.reason.contains("could not be read") == true)
     }
 
@@ -626,14 +643,14 @@ struct LampSyncLocalFilesTests {
 }
 
 /// The gather's call, with the placement it builds first.
-private func gatheredCommentaryMedia(
-    commentaries: Set<String>, commentariesHere: [String], remotePaths: [String], inLibraryAt library: URL
+private func gatheredPlainMedia(
+    kind: LampBookMediaFiles.Kind, modules: [String], modulesHere: [String], remotePaths: [String], inLibraryAt library: URL
 ) -> (candidates: [LampSyncLocalFiles.Candidate], unplaceable: [LampSyncLocalFiles.Unreadable],
       refused: [LampSyncLocalFiles.Unreadable]) {
-    LampSyncLocalFiles.commentaryMedia(
-        commentaries: commentaries, remotePaths: remotePaths,
-        placement: LampCommentaryMediaPlacement(
-            libraryRoot: library, commentariesHere: commentariesHere, remotePaths: remotePaths
+    LampSyncLocalFiles.plainMedia(
+        modules: modules, remotePaths: remotePaths,
+        placement: LampPlainMediaPlacement(
+            libraryRoot: library, kind: kind, modulesHere: modulesHere, remotePaths: remotePaths
         )
     )
 }

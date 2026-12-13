@@ -411,6 +411,12 @@
         "meta": {
           "$ref": "#/definitions/meta3"
         },
+        "media": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/articleMediaReference"
+          }
+        },
         "entries": {
           "type": "array",
           "items": {
@@ -422,6 +428,79 @@
       "required": [
         "meta",
         "entries"
+      ],
+      "additionalProperties": false
+    },
+    "articleMediaReference": {
+      "type": "object",
+      "description": "Reference to an image or audio file packaged with the module.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique media identifier"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "image",
+            "audio"
+          ]
+        },
+        "filename": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mimeType": {
+          "type": "string",
+          "minLength": 1
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "File size in bytes"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Image width in pixels"
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Image height in pixels"
+        },
+        "duration": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Audio duration in seconds"
+        },
+        "waveform": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "description": "Normalized audio waveform samples"
+        },
+        "transcription": {
+          "type": "string"
+        },
+        "alt": {
+          "type": "string",
+          "description": "Accessible alternative text for an image"
+        },
+        "created": {
+          "type": "integer",
+          "description": "Unix timestamp when the media was added"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "filename",
+        "mimeType"
       ],
       "additionalProperties": false
     },
