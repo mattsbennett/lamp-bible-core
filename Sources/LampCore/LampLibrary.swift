@@ -2182,51 +2182,25 @@ public actor LampLibrary {
         _ read: (Database, LampDictionaryReader.Module) throws -> T
     ) throws -> T {
         guard LampDictionaryReader.validID(moduleID) else { return otherwise }
-        let local = localDatabaseURL(moduleID: moduleID)
-        if try isVisibleLocalDatabase(local) {
-            // Only a different module leaves the bundle visible. A local
-            // dictionary owns even a missing article or damaged metadata.
-            let result: T? = try openReadOnlyDatabase(at: local).read { db in
-                guard try Self.isLocalDictionary(in: db, moduleID: moduleID) else { return nil }
-                guard let module = try dictionaryModule(in: db, moduleID: moduleID, bundled: false)
-                else { return .some(otherwise) }
-                return .some(try read(db, module))
-            }
-            if let result { return result }
-        }
-        guard let bundled = try preparedBundledDatabaseURL() else { return otherwise }
-        return try openReadOnlyDatabase(at: bundled).read { db in
-            guard let module = try dictionaryModule(in: db, moduleID: moduleID, bundled: true)
+        guard let file = try dictionaryFile(moduleID: moduleID) else { return otherwise }
+        return try openReadOnlyDatabase(at: file.url).read { db in
+            guard let module = try dictionaryModule(in: db, moduleID: moduleID, bundled: file.bundled)
             else { return otherwise }
             return try read(db, module)
         }
     }
 
-    // Match the inventory's skipsHiddenFiles without enumerating the folder.
-    private func isVisibleLocalDatabase(_ url: URL) throws -> Bool {
-        guard fileManager.fileExists(atPath: url.path) else { return false }
-        #if canImport(Darwin)
-        return try url.resourceValues(forKeys: [.isHiddenKey]).isHidden != true
-        #else
-        return true
-        #endif
-    }
-
-    nonisolated static func isLocalDictionary(in db: Database, moduleID: String) throws -> Bool {
-        do {
-            let identity = try moduleIdentity(in: db)
-            return identity.kind == .dictionary && LampExactID.same(identity.id, moduleID)
-        } catch LampLibraryError.missingModuleMetadata, LampLibraryError.unsupportedModuleSchema {
-            return false
-        }
-    }
-
+    /// A local book with the same id does not hide a bundled dictionary.
     /// A search already knows the local dictionaries for every file.
     private func dictionaryFile(
-        moduleID: String, localIDs: Set<LampExactID>
+        moduleID: String, localIDs: Set<LampExactID>? = nil
     ) throws -> (url: URL, bundled: Bool)? {
-        let local = localDatabaseURL(moduleID: moduleID)
-        if localIDs.contains(LampExactID(moduleID)), fileManager.fileExists(atPath: local.path) {
+        let local = databasesURL.appendingPathComponent(storageKey(for: moduleID)).appendingPathExtension("sqlite")
+        let id = LampExactID(moduleID)
+        if fileManager.fileExists(atPath: local.path),
+           try localIDs?.contains(id) ?? installedDatabases().contains(where: {
+               $0.module.kind == .dictionary && LampExactID($0.module.id) == id
+           }) {
             return (local, false)
         }
         return try preparedBundledDatabaseURL().map { ($0, true) }
@@ -6096,14 +6070,10 @@ public actor LampLibrary {
         return (try openReadOnlyDatabase(at: url), CachedModuleKey(moduleID: moduleID, path: url.path))
     }
 
-    private func localDatabaseURL(moduleID: String) -> URL {
-        databasesURL
+    private func databaseURL(moduleID: String) throws -> URL {
+        let url = databasesURL
             .appendingPathComponent(storageKey(for: moduleID))
             .appendingPathExtension("sqlite")
-    }
-
-    private func databaseURL(moduleID: String) throws -> URL {
-        let url = localDatabaseURL(moduleID: moduleID)
         if fileManager.fileExists(atPath: url.path) {
             return url
         }
@@ -7175,133 +7145,6 @@ public actor LampLibrary {
         throw LampLibraryError.unsupportedModuleSchema
     }
 
-    struct ModuleIdentity {
-        let id: String
-        let kind: LampModuleKind
-        let metadata: Metadata?
-
-        // The table determines the shape of the row even when a format
-        // declaration overrides its inferred kind.
-        enum Metadata {
-            case translation(Row), dictionary(Row), series(Row), commentaryBook(Row), book(Row), named(Row)
-        }
-    }
-
-    /// A declaration supplies either or both parts of the identity. When a
-    /// part is missing, even the projection matters: an id-only query can
-    /// pick a different first row through a covering index on a view.
-    nonisolated static func moduleIdentity(
-        in db: Database, fallbackID: String? = nil, inspectionTables: Set<String>? = nil
-    ) throws -> ModuleIdentity {
-        func contains(_ table: String) throws -> Bool {
-            if let inspectionTables { return inspectionTables.contains(table) }
-            return try Int.fetchOne(db, sql: """
-                SELECT 1 FROM sqlite_master WHERE type IN ('table','view') AND name = ? LIMIT 1
-                """, arguments: [table]) != nil
-        }
-
-        // Read only the identity columns from a live cursor. A copied Row
-        // would decode the entire projection before we could bound it.
-        func text(_ statement: Statement, _ column: String) throws -> String? {
-            guard let index = statement.index(ofColumn: column) else { return nil }
-            let sql = statement.sqliteStatement
-            let i = CInt(index)
-            let type = sqlite3_column_type(sql, i)
-            if type == SQLITE_NULL { return nil }
-            guard type == SQLITE_TEXT, let bytes = sqlite3_column_text(sql, i) else {
-                throw LampLibraryError.missingModuleMetadata
-            }
-            let buffer = UnsafeBufferPointer(start: bytes, count: Int(sqlite3_column_bytes(sql, i)))
-            guard inspectionTables != nil || buffer.count <= LampDictionaryReader.metadataBytes,
-                  !buffer.contains(0),
-                  let value = String(validating: buffer, as: UTF8.self) else {
-                throw LampLibraryError.missingModuleMetadata
-            }
-            return value
-        }
-
-        func first<T>(
-            _ table: String, _ columns: String, read: (Statement, Row) throws -> T?
-        ) throws -> T? {
-            guard try contains(table) else { return nil }
-            let statement = try db.makeStatement(sql: "SELECT \(columns) FROM \(table) LIMIT 1")
-            let cursor = try Row.fetchCursor(statement)
-            guard let row = try cursor.next() else { return nil }
-            return try withExtendedLifetime(cursor) { try read(statement, row) }
-        }
-
-        let format: (id: String?, kind: LampModuleKind?)? = try first(
-            "module_format", "module_id, module_type"
-        ) { statement, _ in
-            let id = try text(statement, "module_id")
-            let kind = try text(statement, "module_type").flatMap(LampModuleKind.init(rawValue:))
-            return (id: id, kind: kind)
-        }
-        // A declared local dictionary owns the lookup even if its metadata
-        // is missing. Only inspection needs the rest of the row.
-        if inspectionTables == nil, let id = format?.id, let kind = format?.kind {
-            return ModuleIdentity(id: id, kind: kind, metadata: nil)
-        }
-
-        typealias Metadata = ModuleIdentity.Metadata
-        func identity(
-            _ id: String?, _ kind: LampModuleKind, _ metadata: Metadata?
-        ) throws -> ModuleIdentity {
-            guard let id else { throw LampLibraryError.missingModuleMetadata }
-            return ModuleIdentity(id: id, kind: format?.kind ?? kind, metadata: metadata)
-        }
-
-        func module(
-            _ table: String, _ columns: String, _ kind: LampModuleKind,
-            _ metadata: (Row) -> Metadata = Metadata.named,
-            idColumn: String? = "id", preferredID: String? = nil, fallback: String? = nil
-        ) throws -> ModuleIdentity? {
-            try first(table, columns) { statement, row in
-                let id = try format?.id ?? preferredID ?? idColumn.flatMap { try text(statement, $0) }
-                return try identity(id ?? fallback, kind, inspectionTables == nil ? nil : metadata(row.copy()))
-            }
-        }
-
-        func personal(_ kind: LampModuleKind) throws -> ModuleIdentity {
-            try module("module_meta", "id, name", kind, fallback: fallbackID)
-                ?? identity(format?.id ?? fallbackID, kind, nil)
-        }
-
-        for table in ["translation_meta", "translations"] {
-            if let result = try module(table, "*", .translation, Metadata.translation) { return result }
-        }
-        // Lookup needs the same columns as inspection for index selection,
-        // but only inspection uses the name and language values.
-        let dictionaryColumns = inspectionTables == nil
-            ? "id, octet_length(name), octet_length(language)"
-            : "id, name, language"
-        if let result = try module("module_metadata", dictionaryColumns, .dictionary, Metadata.dictionary) {
-            return result
-        }
-        if let result = try module("series_meta", "*", .commentary, Metadata.series) { return result }
-        if let result = try module(
-            "commentary_books", "*", .commentary, Metadata.commentaryBook,
-            idColumn: "module_id", fallback: fallbackID
-        ) { return result }
-        if let result = try module("book_modules", "id, title, language", .book, Metadata.book) { return result }
-        if let result = try module("plans", "id, name", .plan) { return result }
-        if try contains("devotional_entries") { return try personal(.devotional) }
-        if let result = try module("quiz_modules", "id, name", .quiz) { return result }
-        if try contains("note_entries") { return try personal(.notes) }
-
-        // A highlight set's id identifies the set. Only module_id can name the module.
-        let highlightID = try format?.id ?? first("module_meta", "id") { statement, _ in
-            try text(statement, "id")
-        }
-        if let result = try module(
-            "highlight_meta", "id, name", .highlights, idColumn: nil, preferredID: highlightID, fallback: fallbackID
-        ) { return result }
-        if let result = try module(
-            "highlight_sets", "*", .highlights, idColumn: "module_id", preferredID: highlightID, fallback: fallbackID
-        ) { return result }
-        throw LampLibraryError.unsupportedModuleSchema
-    }
-
     /// - Parameter verifyIntegrity: Whether to run `PRAGMA quick_check`, which
     ///   reads every page of the database. Worth it for a file arriving from
     ///   outside the library; ruinous for merely listing what is already
@@ -7324,46 +7167,174 @@ public actor LampLibrary {
             }
 
             let tables = try LampModuleText.tableNames(in: db)
-            let identity = try moduleIdentity(in: db, fallbackID: fallbackID, inspectionTables: tables)
-            var name: String?
-            var abbreviation: String?
-            var language: String?
-            var tagsStrongs = false
-            var coveredBooks: [Int: Int] = [:]
-            switch identity.metadata {
-            case .translation(let row):
-                name = row["name"]
-                abbreviation = row["abbreviation"]
-                language = row["language"]
-                tagsStrongs = LampInstalledModule.declaresStrongs(
-                    row.hasColumn("features_json") ? row["features_json"] : nil
+            let formatRow = tables.contains("module_format")
+                ? try Row.fetchOne(db, sql: "SELECT module_id, module_type FROM module_format LIMIT 1")
+                : nil
+            let formatID: String? = formatRow?["module_id"]
+            let formatType: String? = formatRow?["module_type"]
+            let declaredKind = formatType.flatMap(LampModuleKind.init(rawValue:))
+
+            if tables.contains("translation_meta"),
+               let row = try Row.fetchOne(db, sql: "SELECT * FROM translation_meta LIMIT 1") {
+                return LampInstalledModule(
+                    id: formatID ?? row["id"],
+                    kind: declaredKind ?? .translation,
+                    name: row["name"],
+                    abbreviation: row["abbreviation"],
+                    language: row["language"],
+                    compressedByteCount: compressedByteCount,
+                    tagsStrongs: LampInstalledModule.declaresStrongs(
+                        row.hasColumn("features_json") ? row["features_json"] : nil
+                    ),
+                    coveredBooks: try LampTranslationCoverage.chapterCounts(
+                        in: db, tables: tables, translationID: row["id"]
+                    )
                 )
-                coveredBooks = try LampTranslationCoverage.chapterCounts(
-                    in: db, tables: tables, translationID: row["id"]
-                )
-            case .dictionary(let row):
-                name = row["name"]
-                language = row["language"]
-            case .series(let row):
-                name = row["name"]
-                abbreviation = row["abbreviation"]
-                language = row["language"]
-            case .commentaryBook(let row):
-                name = row["title"]
-                abbreviation = row.hasColumn("series_abbrev") ? row["series_abbrev"] : nil
-            case .book(let row):
-                name = row["title"]
-                language = row["language"]
-            case .named(let row):
-                name = row["name"]
-            case nil:
-                break
             }
-            return LampInstalledModule(
-                id: identity.id, kind: identity.kind, name: name ?? identity.id,
-                abbreviation: abbreviation, language: language, compressedByteCount: compressedByteCount,
-                tagsStrongs: tagsStrongs, coveredBooks: coveredBooks
-            )
+            if tables.contains("translations"),
+               let row = try Row.fetchOne(db, sql: "SELECT * FROM translations LIMIT 1") {
+                return LampInstalledModule(
+                    id: formatID ?? row["id"],
+                    kind: declaredKind ?? .translation,
+                    name: row["name"],
+                    abbreviation: row["abbreviation"],
+                    language: row["language"],
+                    compressedByteCount: compressedByteCount,
+                    tagsStrongs: LampInstalledModule.declaresStrongs(
+                        row.hasColumn("features_json") ? row["features_json"] : nil
+                    ),
+                    coveredBooks: try LampTranslationCoverage.chapterCounts(
+                        in: db, tables: tables, translationID: row["id"]
+                    )
+                )
+            }
+            if tables.contains("module_metadata"),
+               let row = try Row.fetchOne(db, sql: "SELECT id, name, language FROM module_metadata LIMIT 1") {
+                return LampInstalledModule(
+                    id: formatID ?? row["id"],
+                    kind: declaredKind ?? .dictionary,
+                    name: row["name"],
+                    language: row["language"],
+                    compressedByteCount: compressedByteCount
+                )
+            }
+            if tables.contains("series_meta"),
+               let row = try Row.fetchOne(db, sql: "SELECT * FROM series_meta LIMIT 1") {
+                return LampInstalledModule(
+                    id: formatID ?? row["id"],
+                    kind: declaredKind ?? .commentary,
+                    name: row["name"],
+                    abbreviation: row["abbreviation"],
+                    language: row["language"],
+                    compressedByteCount: compressedByteCount
+                )
+            }
+            if tables.contains("commentary_books"),
+               let row = try Row.fetchOne(db, sql: "SELECT * FROM commentary_books LIMIT 1") {
+                let moduleID: String? = row.hasColumn("module_id") ? row["module_id"] : nil
+                let title: String? = row["title"]
+                let seriesAbbreviation: String? = row.hasColumn("series_abbrev") ? row["series_abbrev"] : nil
+                guard let id = formatID ?? moduleID ?? fallbackID else {
+                    throw LampLibraryError.missingModuleMetadata
+                }
+                return LampInstalledModule(
+                    id: id,
+                    kind: declaredKind ?? .commentary,
+                    name: title ?? id,
+                    abbreviation: seriesAbbreviation,
+                    compressedByteCount: compressedByteCount
+                )
+            }
+            if tables.contains("book_modules"),
+               let row = try Row.fetchOne(db, sql: "SELECT id, title, language FROM book_modules LIMIT 1") {
+                return LampInstalledModule(
+                    id: formatID ?? row["id"],
+                    kind: declaredKind ?? .book,
+                    name: row["title"],
+                    language: row["language"],
+                    compressedByteCount: compressedByteCount
+                )
+            }
+            if tables.contains("plans"),
+               let row = try Row.fetchOne(db, sql: "SELECT id, name FROM plans LIMIT 1") {
+                return LampInstalledModule(
+                    id: formatID ?? row["id"],
+                    kind: declaredKind ?? .plan,
+                    name: row["name"],
+                    compressedByteCount: compressedByteCount
+                )
+            }
+            if tables.contains("devotional_entries") {
+                let row = tables.contains("module_meta")
+                    ? try Row.fetchOne(db, sql: "SELECT id, name FROM module_meta LIMIT 1")
+                    : nil
+                let metadataID: String? = row?["id"]
+                let metadataName: String? = row?["name"]
+                guard let id = formatID ?? metadataID ?? fallbackID else {
+                    throw LampLibraryError.missingModuleMetadata
+                }
+                return LampInstalledModule(
+                    id: id,
+                    kind: declaredKind ?? .devotional,
+                    name: metadataName ?? id,
+                    compressedByteCount: compressedByteCount
+                )
+            }
+            if tables.contains("quiz_modules"),
+               let row = try Row.fetchOne(db, sql: "SELECT id, name FROM quiz_modules LIMIT 1") {
+                return LampInstalledModule(
+                    id: formatID ?? row["id"],
+                    kind: declaredKind ?? .quiz,
+                    name: row["name"],
+                    compressedByteCount: compressedByteCount
+                )
+            }
+            if tables.contains("note_entries") {
+                let row = tables.contains("module_meta")
+                    ? try Row.fetchOne(db, sql: "SELECT id, name FROM module_meta LIMIT 1")
+                    : nil
+                let metadataID: String? = row?["id"]
+                let metadataName: String? = row?["name"]
+                guard let id = formatID ?? metadataID ?? fallbackID else {
+                    throw LampLibraryError.missingModuleMetadata
+                }
+                return LampInstalledModule(
+                    id: id,
+                    kind: declaredKind ?? .notes,
+                    name: metadataName ?? id,
+                    compressedByteCount: compressedByteCount
+                )
+            }
+            let highlightModuleID = tables.contains("module_meta")
+                ? try String.fetchOne(db, sql: "SELECT id FROM module_meta LIMIT 1")
+                : nil
+            if tables.contains("highlight_meta"),
+               let row = try Row.fetchOne(db, sql: "SELECT id, name FROM highlight_meta LIMIT 1") {
+                guard let id = formatID ?? highlightModuleID ?? fallbackID else {
+                    throw LampLibraryError.missingModuleMetadata
+                }
+                return LampInstalledModule(
+                    id: id,
+                    kind: declaredKind ?? .highlights,
+                    name: row["name"],
+                    compressedByteCount: compressedByteCount
+                )
+            }
+            if tables.contains("highlight_sets"),
+               let row = try Row.fetchOne(db, sql: "SELECT * FROM highlight_sets LIMIT 1") {
+                let metadataModuleID: String? = row.hasColumn("module_id") ? row["module_id"] : nil
+                let name: String? = row["name"]
+                guard let id = formatID ?? highlightModuleID ?? metadataModuleID ?? fallbackID else {
+                    throw LampLibraryError.missingModuleMetadata
+                }
+                return LampInstalledModule(
+                    id: id,
+                    kind: declaredKind ?? .highlights,
+                    name: name ?? id,
+                    compressedByteCount: compressedByteCount
+                )
+            }
+            throw LampLibraryError.unsupportedModuleSchema
         }
     }
 
