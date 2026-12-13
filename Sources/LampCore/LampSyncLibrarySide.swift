@@ -21,21 +21,17 @@ public typealias LampSyncLog = @Sendable (
 /// library-sized archive. Documents are always carried. Other workspace
 /// files travel as a tree when the client enables them.
 public struct LampSyncLibrarySide: LampSyncSourceLibrary {
-    /// The kinds `install` merges *into* the library rather than keeping as
-    /// a file of their own.
-    ///
-    /// A member of one of these may leave no file at its path — an empty
-    /// highlight set exports to nothing, and an imported notes module is
-    /// folded into this library's own notes — and a member with no local copy is
-    /// downloaded on every pass, for ever. A gather says it holds such a path
-    /// instead, through `heldWithoutAFile`.
-    ///
-    /// Kept beside `install` because it has to agree with it: a kind that
-    /// starts being merged, or stops, has to be added or removed here in the
-    /// same breath, and nothing else would notice.
-    public static let mergedIntoTheLibrary: Set<LampSyncFileKind> = [
-        .module(.notes), .module(.devotionals), .module(.highlights),
-    ]
+    /// Only paths merged by install can be held without a file, as when
+    /// an empty highlight set exports nothing. The published path identifies
+    /// a personal collection even when the phone marks other modules editable.
+    public static func mergedIntoTheLibrary(_ path: String) -> Bool {
+        switch LampSyncFolderLayout.kind(of: path) {
+        case .module(.highlights): true
+        case .module(.notes), .module(.devotionals):
+            LampSyncLocalDeletion.target(of: path) == .collection
+        default: false
+        }
+    }
 
     /// The IDs the editable collections are published under, which are
     /// core's: `Notes/notes.lamp` and, since bundle format 4,
@@ -312,15 +308,8 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             throw PassError.unsupported(path)
         }
         switch kind {
-        case .module(.notes):
+        case .module(.notes) where Self.mergedIntoTheLibrary(path):
             let span = try await library.importNotesForSync(from: try named(url, as: path))
-            // The reader's own notes, which are always published under the
-            // collection's own name. Taking the module ID from the path
-            // instead asked a third-party notes module — which arrives in
-            // this same folder and is merged into the collection — for the
-            // reader's pictures at `NoteMedia/<that module>/<verse>/…`,
-            // where nothing has ever been, and the failure stopped its
-            // install on every pass.
             try await downloadNoteMedia()
             let exported = try await digestOfOwnExport(
                 .notes,
@@ -347,8 +336,8 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                   )
             else { return nil }
             return try? LampSyncContentRevision.digest(forFileAt: exported)
-        case .module(.devotionals):
-            let span = try await installWritings(from: try named(url, as: path), remotePath: path)
+        case .module(.devotionals) where Self.mergedIntoTheLibrary(path):
+            let span = try await installWritings(from: try named(url, as: path))
             let exported = try await digestOfOwnExport(
                 .writing,
                 remoteModuleID: Self.remoteWritingModuleID, filename: "\(Self.remoteWritingModuleID).lamp"
@@ -464,17 +453,15 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// Returns the writings' revision either side of the import.
     @discardableResult
     private func installWritings(
-        from url: URL, remotePath: String
+        from url: URL
     ) async throws -> (before: LampLibrary.PersonalRevision, after: LampLibrary.PersonalRevision) {
         let incoming = try await library.personalDevotionalCandidates(from: url)
         let span = try await library.importWritingsForSync(from: url)
         let incomingIDs = Set(incoming.map(\.id))
         let retained = try await library.personalDevotionals()
             .filter { incomingIDs.contains($0.id) }
-        let moduleID = LampSyncFolderLayout.remoteModuleID(of: remotePath)
-            ?? Self.remoteWritingModuleID
         try await LampSyncDevotionalMedia.downloadToLibrary(
-            for: retained, from: moduleID, into: library.rootURL
+            for: retained, from: Self.remoteWritingModuleID, into: library.rootURL
         ) { path in
             try await readRemote(path)
         }
@@ -699,8 +686,8 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
 
     // MARK: - Merging
 
-    /// Merges everything both sides changed, then re-exports each of those
-    /// files from the merged library.
+    /// Takes in files both sides changed. Only merged collections and
+    /// review marks can go back up. Installed modules keep the server's copy.
     ///
     /// One call for the group, and the import is by value — `forSync: true` —
     /// so a copy that only differs in how this client spells it is not a
@@ -734,12 +721,12 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         for path in downloaded.keys.sorted() {
             guard let kind = LampSyncFolderLayout.kind(of: path) else { continue }
             switch kind {
-            case .module(.notes):
+            case .module(.notes) where Self.mergedIntoTheLibrary(path):
                 republish[path] = try await exportPersonal(
                     .notes, remoteModuleID: Self.remoteNotesModuleID,
                     filename: "notes.lamp"
                 )
-            case .module(.devotionals):
+            case .module(.devotionals) where Self.mergedIntoTheLibrary(path):
                 republish[path] = try await exportPersonal(
                     .writing,
                     remoteModuleID: Self.remoteWritingModuleID, filename: "\(Self.remoteWritingModuleID).lamp"

@@ -338,6 +338,143 @@ struct LampSyncLibraryPassInstallChecksTests {
         }
     }
 
+    @Test func aRecordedFoldWithoutAFileDownloadsOnce() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let other = try Client(sharing: client.store)
+        defer { other.remove() }
+        try await client.library.setPersonalVerseNote(reference: 1_001_001, content: "Edited after folding")
+        _ = try await client.pass()
+        let folded = try await client.library.verseNotes(reference: 1_001_001)
+        let extra = SyncModuleFixture.study
+        let file = try extra.file(in: other.root, content: "Original")
+        try await other.library.install(from: file)
+        _ = try await other.pass()
+        let revision = try #require(try await client.store.revision(path: extra.path))
+        let bytes = try #require(client.store.body(at: extra.path))
+        var records = LampSyncFileRecords.load(fromLibraryAt: client.library.rootURL)
+        let personal = try #require(client.record("Notes/notes.lamp")?.uploadedDigest)
+        records.recordInstall(extra.path, in: client.source, revision: revision, digest: personal)
+        try records.save(toLibraryAt: client.library.rootURL)
+
+        _ = try await client.pass()
+
+        #expect(client.lastOutcome?.installed.contains(extra.path) == true)
+        #expect(client.lastOutcome?.failures == [])
+        #expect(client.store.downloads(of: extra.path) == 1)
+        let installed = try #require(try await client.library.installedModuleFiles().first)
+        #expect(try installed.syncPath() == extra.path)
+        #expect(try Data(contentsOf: installed.fileURL) == bytes)
+        #expect(client.record(extra.path)?.installedRevision == revision)
+        #expect(client.record(extra.path)?.uploadedDigest == LampSyncContentRevision.digest(for: bytes))
+        try await client.expectQuietPass()
+        #expect(client.store.downloads(of: extra.path) == 1)
+        #expect(try await client.library.verseNotes(reference: 1_001_001) == folded)
+    }
+
+    @Test(arguments: SyncModuleFixture.allCases)
+    func aTombstoneRemovesOnlyTheInstalledModule(_ extra: SyncModuleFixture) async throws {
+        let other = try Client()
+        defer { other.remove() }
+        let client = try Client(sharing: other.store)
+        defer { client.remove() }
+        try await Self.addSomething(to: .notes, in: client.library)
+        try await Self.addSomething(to: .writing, in: client.library)
+        _ = try await client.pass()
+        let notes = try await client.library.verseNotes(bookNumber: 1, chapterNumber: 1)
+        let writings = try await client.library.personalDevotionals()
+        let file = try extra.file(in: other.root, content: "Separate")
+        let module = try await other.library.install(from: file)
+        _ = try await other.pass()
+        _ = try await client.pass()
+        try #require(client.lastOutcome?.installed.contains(extra.path) == true)
+        try #require(client.record(extra.path)?.installedRevision != nil)
+        try #require(try await client.library.installedModules().contains { $0.id == extra.rawValue })
+        let installed = try #require(try await client.library.installedModuleFiles().first)
+
+        try LampSyncRemovedModules.record(module, inLibraryAt: other.library.rootURL)
+        try await other.library.remove(moduleID: module.id)
+        _ = try await other.pass()
+        try #require(other.lastOutcome?.tombstoned == [extra.path])
+        _ = try await client.pass()
+
+        #expect(client.lastOutcome?.deletedLocally == [extra.path])
+        #expect(client.record(extra.path) == nil)
+        #expect(try await client.library.installedModules().isEmpty)
+        #expect(try await client.library.installedModuleFiles().isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: installed.fileURL.path))
+        try await client.expectQuietPass()
+        #expect(client.store.body(at: extra.path) == nil)
+        #expect(try await client.library.installedModules().isEmpty)
+        #expect(try await client.library.verseNotes(bookNumber: 1, chapterNumber: 1) == notes)
+        #expect(try await client.library.personalDevotionals() == writings)
+    }
+
+    @Test(arguments: SyncModuleFixture.allCases)
+    func aChangedModuleReconcilesWithoutRepublishingPersonalData(_ extra: SyncModuleFixture) async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let other = try Client(sharing: client.store)
+        defer { other.remove() }
+        try await Self.addSomething(to: .notes, in: client.library)
+        try await Self.addSomething(to: .writing, in: client.library)
+        // Agree on one archive before changing it independently on both sides.
+        let original = try extra.file(in: client.root, content: "Original")
+        try await client.library.install(from: original)
+        try await other.library.install(from: original)
+        _ = try await client.pass()
+        _ = try await other.pass()
+        try #require(other.lastOutcome?.failures == [])
+        try await client.library.install(from: extra.file(in: client.root, content: "Local"))
+        let remote = try extra.file(in: other.root, content: "Remote")
+        try await other.library.install(from: remote)
+        _ = try await other.pass()
+        let bytes = try Data(contentsOf: remote)
+        try #require(client.store.body(at: extra.path) == bytes)
+
+        _ = try await client.pass()
+
+        #expect(client.lastOutcome?.reconciled.contains(extra.path) == true)
+        #expect(client.lastOutcome?.failures == [])
+        #expect(client.lastOutcome?.uploaded.contains(extra.path) == false)
+        #expect(client.store.body(at: extra.path) == bytes)
+        let installed = try #require(try await client.library.installedModuleFiles().first)
+        #expect(try Data(contentsOf: installed.fileURL) == bytes)
+        let side = LampSyncLibrarySide(library: client.library, workspace: client.root) { _ in Data() }
+        let republish = try await side.reconcile([extra.path: remote])
+        #expect(republish.isEmpty)
+    }
+
+    @Test func aMacEditDoesNotSendThePhoneASecondCopyOfAStudyNote() async throws {
+        let phone = try Client()
+        defer { phone.remove() }
+        let mac = try Client(sharing: phone.store)
+        defer { mac.remove() }
+        let study = try SyncModuleFixture.study.file(in: phone.root, content: "Study only")
+        try await phone.library.install(from: study)
+        try await phone.library.setPersonalVerseNote(reference: 1_001_002, content: "Phone")
+        _ = try await phone.pass()
+        _ = try await mac.pass()
+        try await mac.library.setPersonalVerseNote(reference: 1_001_003, content: "Mac")
+        _ = try await mac.pass()
+        let path = "Notes/notes.lamp"
+        try #require(mac.lastOutcome?.uploaded.contains(path) == true)
+        let sent = try await phone.reading(path)
+        #expect(try await sent.verseNotes(reference: 1_001_001).isEmpty)
+        #expect(try await sent.verseNotes(reference: 1_001_002).first?.content == "Phone")
+        #expect(try await sent.verseNotes(reference: 1_001_003).first?.content == "Mac")
+        #expect(try await phone.pass().contains(path))
+        #expect(try await phone.library.verseNotes(reference: 1_001_003).first?.content == "Mac")
+
+        for device in [mac, phone] {
+            try await device.expectQuietPass()
+            #expect(try await device.library.verseNotes(reference: 1_001_001).isEmpty)
+            let notes = try await device.library.moduleVerseNotes(moduleID: "study", reference: 1_001_001)
+            #expect(notes.map(\.id) == ["study:1001001"])
+            #expect(notes.map(\.content) == ["Study only"])
+        }
+    }
+
     // MARK: - A client
 
     /// A library with no modules and no workspaces, its own defaults, and a
@@ -351,7 +488,7 @@ struct LampSyncLibraryPassInstallChecksTests {
         private let defaults: UserDefaults
         /// What the last pass did.
         private(set) var lastOutcome: LampSyncBundlePass.Outcome?
-        private let source = LampSyncFileRecords.webDAVSource(URL(string: "https://dav.example.com/sync/")!)
+        let source = LampSyncFileRecords.webDAVSource(URL(string: "https://dav.example.com/sync/")!)
 
         init(sharing store: MemoryStore = MemoryStore()) throws {
             self.store = store
@@ -386,6 +523,17 @@ struct LampSyncLibraryPassInstallChecksTests {
             }
             lastOutcome = outcome
             return Set(outcome.installed + outcome.reconciled)
+        }
+
+        func record(_ path: String) -> LampSyncFileRecords.Record? {
+            LampSyncFileRecords.load(fromLibraryAt: library.rootURL).record(path, in: source)
+        }
+
+        func expectQuietPass() async throws {
+            #expect(try await pass().isEmpty)
+            #expect(lastOutcome?.uploaded.isEmpty == true)
+            #expect(lastOutcome?.deletedLocally.isEmpty == true)
+            #expect(lastOutcome?.failures == [])
         }
 
         /// The client holding one collection of `collection`'s kind,
@@ -441,6 +589,8 @@ struct LampSyncLibraryPassInstallChecksTests {
         private var revisions: [String: String] = [:]
         private var counter = 0
         private var hooks: [String: @Sendable () async throws -> Void] = [:]
+        private var downloadCounts: [String: Int] = [:]
+        func downloads(of path: String) -> Int { lock.withLock { downloadCounts[path, default: 0] } }
         private var _asked: [String] = []
 
         /// Every folder listed and file asked after or read, since the last
@@ -494,6 +644,7 @@ struct LampSyncLibraryPassInstallChecksTests {
         }
 
         func read(path: String, into url: URL) async throws -> LampSyncDownloadedFile? {
+            lock.withLock { downloadCounts[path, default: 0] += 1 }
             if let hook = lock.withLock({ hooks.removeValue(forKey: path) }) { try await hook() }
             guard let file = try await read(path: path) else { return nil }
             try file.data.write(to: url, options: .atomic)

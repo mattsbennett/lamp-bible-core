@@ -478,24 +478,13 @@ public struct LampSyncLibraryPass {
         candidates += collections.candidates
         result.skippedHighlightSets = collections.skipped
 
-        // An editable collection is merged *into* the library rather than
-        // kept as a file, so a member of one of these kinds may leave no file
-        // at its path — and a member with no local copy is downloaded, every
-        // pass, for ever. The content is in the library; it simply is not a
-        // file. Only for paths this device has actually installed, which is what
-        // makes it true rather than convenient: core ignores a claim with no
-        // recorded install behind it.
-        //
-        // Two ways a path lands here. A highlight set with nothing in it
-        // exports to nothing — the bug this started as. And a notes or
-        // writings module that is not this device's own: `install` merges every
-        // module of those kinds into this device's collection, so an imported
-        // one leaves nothing of its own behind. Only highlights were covered
-        // at first, which left the second as the same loop waiting for
-        // somebody to publish a second notes module.
+        // A merged collection can leave no file, as an empty highlight
+        // set does. The pass honours that claim only with a recorded install.
+        // Other notes and writing modules need an actual archive, even if an
+        // older client recorded the install while folding the rows into ours.
         let produced = Set(candidates.map(\.path))
         for member in manifest.members
-        where member.kind.map(LampSyncLibrarySide.mergedIntoTheLibrary.contains) == true
+        where LampSyncLibrarySide.mergedIntoTheLibrary(member.path)
             && !produced.contains(member.path) {
             result.gathered.heldWithoutAFile.insert(member.path)
         }
