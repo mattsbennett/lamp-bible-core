@@ -139,8 +139,8 @@ public actor LampAgentLibrary {
         var passages: [LampAgentTranslationPassage] = []
         for translation in translations {
             let books = Dictionary(
-                uniqueKeysWithValues: try await library.translationBooks(moduleID: translation.id)
-                    .map { ($0.id, $0) }
+                try await library.translationBooks(moduleID: translation.id).map { ($0.id, $0) },
+                uniquingKeysWith: { first, _ in first }
             )
             try validate(range, against: books, in: translation.id, source: reference)
             var verses: [LampAgentVerse] = []

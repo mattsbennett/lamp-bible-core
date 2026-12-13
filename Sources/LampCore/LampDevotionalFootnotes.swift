@@ -155,11 +155,11 @@ public enum LampDevotionalFootnotes {
     ) -> String {
         guard !numbered.footnotes.isEmpty else { return numbered.source }
         let markers = Dictionary(
-            uniqueKeysWithValues: numbered.footnotes.map { footnote in
+            numbered.footnotes.map { footnote in
                 let shown = superscript(footnote.number)
                 guard linkingMarkers else { return (footnote.label, shown) }
                 return (footnote.label, "[\(shown)](\(markerURL(number: footnote.number)))")
-            }
+            }, uniquingKeysWith: { first, _ in first }
         )
         // From the writing's own labels, not from the numbered Markdown: a
         // marker left as written because nothing defines it could otherwise be

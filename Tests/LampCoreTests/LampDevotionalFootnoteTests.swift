@@ -6,6 +6,17 @@ import Testing
 /// labels *were* the numbering: adding a footnote early in a talk with
 /// thirty-five of them meant renumbering every later one by hand, twice over.
 struct LampDevotionalFootnoteTests {
+    @Test func unicodeFootnoteLabelsUseTheFirstDefinitionWhenDisplayingSuppliedNumbers() {
+        let notes = LampDevotionalFootnotes.Numbered(
+            source: "One[^Café] two[^Cafe\u{301}]", content: "",
+            footnotes: [
+                .init(number: 1, label: "Café", content: "First"),
+                .init(number: 2, label: "Cafe\u{301}", content: "Second"),
+            ]
+        )
+        #expect(LampDevotionalFootnotes.displayContent(notes) == "One¹ two¹")
+    }
+
     @Test func numbersByTheOrderOfTheFirstReference() {
         let numbered = LampDevotionalFootnotes.numbered(
             content: "Capacity[^lewis] has not changed[^2a], whatever is said[^lewis].",

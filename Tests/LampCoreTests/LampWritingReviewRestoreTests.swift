@@ -943,6 +943,42 @@ struct WritingRestoreSettlementTests {
 /// there, so the page refuses it, and a passage nobody has touched
 /// cannot be put back at all.
 struct WritingRestoreSpellingTests {
+    @Test func unicodeRestoreUsesThePagesUTF16Range() throws {
+        for (editor, page) in [("Café", "Cafe\u{301}"), ("Cafe\u{301}", "Café")] {
+            let review = empty.markingAssistantChange(from: "Tea", to: editor)
+            let plan = try #require(review.restorePlan(for: whole(editor), in: editor))
+            let moved = try #require(plan.carried(from: editor, to: page))
+            // Check before applying so a stale range fails here instead of trapping.
+            let ranges = moved.edits.map(\.range)
+            #expect(ranges == [whole(page)])
+            guard ranges == [whole(page)] else { continue }
+            #expect(moved.applied(to: page) == "Tea")
+        }
+    }
+
+    @Test func unicodeRestoreKeepsTheSameOccurrenceWhenSpellingsTradePlaces() throws {
+        let editor = "Café Cafe\u{301} Café Cafe\u{301}"
+        let page = "Cafe\u{301} Café Cafe\u{301} Café"
+        let plan = LampWritingReview.RestorePlan(edits: [
+            .init(markID: UUID(), range: whole("Café"), replacement: "Tea", discarded: "Café", unread: true)
+        ])
+        let moved = try #require(plan.carried(from: editor, to: page))
+        try #require(moved.edits.map(\.range) == [whole("Cafe\u{301}")])
+        #expect(moved.applied(to: page) == "Tea Café Cafe\u{301} Café")
+    }
+
+    @Test func unicodeRepeatedMarkInARestoreAnswersOnce() {
+        let id = UUID()
+        let plan = LampWritingReview.RestorePlan(edits: [
+            .init(markID: id, range: NSRange(location: 2, length: 1),
+                  replacement: "Cafe\u{301}", discarded: "B", unread: true),
+            .init(markID: id, range: NSRange(location: 0, length: 1),
+                  replacement: "Café", discarded: "A", unread: true),
+        ])
+        let held = plan.applied(to: "A B")
+        #expect(plan.standingByMark(from: held, in: held) == [id: .stands])
+    }
+
     private let empty = LampWritingReview(writingID: "w")
 
     private func whole(_ text: String) -> NSRange {

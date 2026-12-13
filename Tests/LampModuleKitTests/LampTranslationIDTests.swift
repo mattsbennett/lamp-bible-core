@@ -4,6 +4,14 @@ import Testing
 /// The translations whose IDs dropped their "s", and how an ID under either
 /// name is read.
 struct LampTranslationIDTests {
+    @Test func unicodeHeldIDsRequireTheInstalledBytesAndKeepBothInAList() {
+        let ids = ["Café", "Cafe\u{301}"]
+        #expect(LampTranslationID.held("\u{212A}JVs", among: ["KJV"]) == nil)
+        #expect(LampTranslationID.held(ids[0], among: [ids[1]]) == nil)
+        #expect(LampTranslationID.held(ids[1], among: [ids[0]]) == nil)
+        #expect(LampTranslationID.held(ids + ids, among: ids).map(LampExactID.init) == ids.map(LampExactID.init))
+    }
+
     @Test func eachRenamedIDHasItsNewOne() {
         #expect(LampTranslationID.renamed == [
             "ASVs": "ASV", "BSBs": "BSB", "KJVs": "KJV", "WEBs": "WEB",

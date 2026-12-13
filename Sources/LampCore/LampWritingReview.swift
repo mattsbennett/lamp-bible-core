@@ -1208,7 +1208,7 @@ public struct LampWritingReview: Codable, Equatable, Sendable {
             // answer. The work is the same for all of them, and a
             // restore of a long writing is exactly where there are many.
             guard held != text else {
-                return Dictionary(uniqueKeysWithValues: spans.map { ($0.edit.markID, .stands) })
+                return Dictionary(edits.map { ($0.markID, .stands) }, uniquingKeysWith: { first, _ in first })
             }
             let alignment = LampTextAlignment(from: held, to: text, absorbingSmallEqualities: false)
             var answers: [UUID: Standing] = [:]
@@ -2790,16 +2790,34 @@ extension LampWritingReview.RestorePlan {
     /// would put words back in the wrong place, which is worse than
     /// saying it cannot be done.
     public func carried(from: String, to: String) -> LampWritingReview.RestorePlan? {
-        guard from != to else { return self }
-        // Two spellings of the same words, and nothing else. The edges
-        // of a passage are carried and whatever lies between them is
-        // taken to be it, which is right for `_firmly_` against
-        // `*firmly*` and quite wrong for a text with a word more in it:
-        // the restore would take that word out with the rest. Letters
-        // and digits alone, so the markup either hand uses does not
-        // count and the words must match exactly.
-        guard LampTextAlignment.sameWords(from, to) else { return nil }
-        let alignment = LampTextAlignment(from: from, to: to, absorbingSmallEqualities: false)
+        // Canonically equal spellings can put the same edit at different UTF-16 offsets.
+        guard !from.utf16.elementsEqual(to.utf16) else { return self }
+        let place: (Int) -> Int?
+        if from == to {
+            // A word diff can pair a repeated word with a different occurrence
+            // when the two trade spellings. Here the characters already pair in
+            // order. Map only edit edges and refuse any inside a character.
+            let edges = Set(edits.flatMap { [$0.range.location, NSMaxRange($0.range)] })
+            var offsets = [0: 0]
+            var old = 0, new = 0
+            for (before, after) in zip(from, to) {
+                old += before.utf16.count
+                new += after.utf16.count
+                if edges.contains(old) { offsets[old] = new }
+            }
+            place = { offsets[$0] }
+        } else {
+            // Two spellings of the same words, and nothing else. The edges
+            // of a passage are carried and whatever lies between them is
+            // taken to be it, which is right for `_firmly_` against
+            // `*firmly*` and quite wrong for a text with a word more in it:
+            // the restore would take that word out with the rest. Letters
+            // and digits alone, so the markup either hand uses does not
+            // count and the words must match exactly.
+            guard LampTextAlignment.sameWords(from, to) else { return nil }
+            let alignment = LampTextAlignment(from: from, to: to, absorbingSmallEqualities: false)
+            place = alignment.place(of:)
+        }
         let target = to as NSString
         var moved: [LampWritingReview.Edit] = []
         // The edges, not the words between them. What differs between
@@ -2809,8 +2827,8 @@ extension LampWritingReview.RestorePlan {
         // stands between the places its edges moved to, and what goes
         // back in its stead is the wording either spelling began with.
         for edit in edits {
-            guard let start = alignment.place(of: edit.range.location),
-                  let end = alignment.place(of: NSMaxRange(edit.range)),
+            guard let start = place(edit.range.location),
+                  let end = place(NSMaxRange(edit.range)),
                   end >= start, end <= target.length
             else { return nil }
             moved.append(LampWritingReview.Edit(

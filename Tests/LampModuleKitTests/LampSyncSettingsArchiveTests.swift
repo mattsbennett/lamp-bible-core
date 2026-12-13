@@ -3,6 +3,22 @@ import Testing
 @testable import LampModuleKit
 
 struct LampSyncSettingsArchiveTests {
+    @Test func unicodeSettingsArchivesCompareEveryPathInBothInputs() {
+        let a = LampSyncArchive.Entry(path: "Modules/Café.lamp", data: Data([1]), modifiedAt: .distantPast)
+        let b = LampSyncArchive.Entry(path: "Modules/Cafe\u{301}.lamp", data: Data([1]), modifiedAt: .distantPast)
+        func preserves(_ before: [LampSyncArchive.Entry], _ after: [LampSyncArchive.Entry]) -> Bool {
+            LampSyncSettingsArchive.preservesOtherContents(
+                from: .init(formatVersion: 1, entries: before), to: .init(formatVersion: 1, entries: after)
+            )
+        }
+        #expect(!preserves([a], [b]))
+        #expect(!preserves([a], [a, b]))
+        #expect(preserves([a, b], [b, a]))
+        #expect(!preserves([a, b], [a]))
+        #expect(!preserves([a, a], [a]))
+        #expect(!preserves([a], [a, a]))
+    }
+
     @Test func settingsWriteRetainsOtherArchiveContents() throws {
         let original = try LampSyncSettingsArchive.replacingData(
             Data("first".utf8), in: nil

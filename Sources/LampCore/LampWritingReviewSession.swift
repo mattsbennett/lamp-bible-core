@@ -218,7 +218,8 @@ public final class LampWritingReviewSession {
     /// settles. The visual page is not sent the marks again for it, unless
     /// it refused the last ones.
     public func textChanged(_ text: String) {
-        guard text != self.text else { return }
+        // Selections and marks count UTF-16 units, even across normalization alone.
+        guard !text.utf16.elementsEqual(self.text.utf16) else { return }
         self.text = text
         guard review != nil else { return }
         scheduleDraw()
@@ -247,7 +248,7 @@ public final class LampWritingReviewSession {
     /// this is called, and refusing an edit says nothing about them.
     public func marksNeedResend() {
         needsResend = true
-        guard resentFor != text else { return }
+        guard resentFor?.utf16.elementsEqual(text.utf16) != true else { return }
         resentFor = text
         scheduleDraw()
     }
@@ -597,9 +598,7 @@ public final class LampWritingReviewSession {
     private func remember(_ text: String) {
         guard let key else { return }
         sharedTexts.remember(text, for: key)
-        guard texts.last != text else { return }
-        texts.append(text)
-        texts = Array(texts.suffix(LampWritingReviewTexts.kept))
+        LampWritingReviewTexts.remember(text, in: &texts)
     }
 
     /// Changes the marks file off the main actor — another writer can hold

@@ -127,11 +127,14 @@ public actor LampLibrary {
 
     public func installedModules() throws -> [LampInstalledModule] {
         let localModules = try installedDatabases().map(\.module)
+        func key(_ module: LampInstalledModule) -> LampExactID {
+            LampExactID("\(module.kind.rawValue):\(module.id)")
+        }
         var modulesByKey = Dictionary(
-            uniqueKeysWithValues: try bundledModules().map { ("\($0.kind.rawValue):\($0.id)", $0) }
+            try bundledModules().map { (key($0), $0) }, uniquingKeysWith: { first, _ in first }
         )
         for module in localModules {
-            modulesByKey["\(module.kind.rawValue):\(module.id)"] = module
+            modulesByKey[key(module)] = module
         }
         return modulesByKey.values.sorted {
                 if $0.kind != $1.kind { return $0.kind.rawValue < $1.kind.rawValue }
@@ -2873,7 +2876,7 @@ public actor LampLibrary {
     }
 
     public func personalDevotionalDocument(id: String) throws -> LampPortableStudyDocument {
-        guard let devotional = try personalDevotionals().first(where: { $0.id == id }) else {
+        guard let devotional = try personalDevotional(id: id) else {
             throw LampLibraryError.moduleNotFound(id)
         }
         var meta: [String: Any] = [
@@ -2961,7 +2964,9 @@ public actor LampLibrary {
         forSync: Bool = false
     ) throws -> [LampDevotional] {
         let devotionals = try personalDevotionalCandidates(from: sourceURL)
-        let existing = Dictionary(uniqueKeysWithValues: try personalDevotionals().map { ($0.id, $0) })
+        let existing = Dictionary(
+            try personalDevotionals().map { (LampExactID($0.id), $0) }, uniquingKeysWith: { first, _ in first }
+        )
         let queue = try openUserDatabase()
         /// Written as it comes, with its own time; one the person asked to
         /// import is recorded present in the same write, at that time or now
@@ -2982,7 +2987,7 @@ public actor LampLibrary {
             }) {
                 return nil
             }
-            if let local = existing[devotional.id] {
+            if let local = existing[LampExactID(devotional.id)] {
                 let sameCore = local.differingAuthoredFields(from: devotional).isEmpty
                 if sameCore,
                    (local.mediaJSON == nil && devotional.mediaJSON != nil
@@ -5343,20 +5348,20 @@ public actor LampLibrary {
                 let description: String? = metadata?["description"]
                 let created: Int? = metadata?["created"]
                 let lastModified: Int? = metadata?["last_modified"]
-                let setMetadata: [String: ImportedHighlightSetMetadata]
+                let setMetadata: [LampExactID: ImportedHighlightSetMetadata]
                 if tables.contains("highlight_sets") {
-                    setMetadata = Dictionary(uniqueKeysWithValues: try Row.fetchAll(db, sql: """
+                    setMetadata = Dictionary(try Row.fetchAll(db, sql: """
                         SELECT id, name, description, created, last_modified
                         FROM highlight_sets
                         """).map { row in
                             let id: String = row["id"]
-                            return (id, ImportedHighlightSetMetadata(
+                            return (LampExactID(id), ImportedHighlightSetMetadata(
                                 name: row["name"],
                                 description: row["description"],
                                 created: row["created"],
                                 lastModified: row["last_modified"]
                             ))
-                        })
+                        }, uniquingKeysWith: { first, _ in first })
                 } else {
                     setMetadata = [:]
                 }
@@ -5578,7 +5583,7 @@ public actor LampLibrary {
         created: Int? = nil,
         lastModified: Int? = nil,
         themes: [LampHighlightTheme] = [],
-        setMetadata: [String: ImportedHighlightSetMetadata] = [:],
+        setMetadata: [LampExactID: ImportedHighlightSetMetadata] = [:],
         forSync: Bool
     ) throws -> LampStudyImportResult {
         // A translation's default set used to be exported under its module
@@ -5591,15 +5596,14 @@ public actor LampLibrary {
         // those would take a set the reader deliberately named
         // `personal-highlights-<translation>` and merge it into the default
         // one.
-        var canonical: [String: String] = [:]
-        for highlight in highlights
-        where canonical[highlight.setID] == nil && highlight.setID == moduleID {
-            canonical[highlight.setID] = Self.canonicalHighlightSetID(
-                highlight.setID, translationID: highlight.translationID
-            )
+        // Only the set named exactly like the module can be a flattened default.
+        let moduleKey = LampExactID(moduleID)
+        let renamed = highlights.first { LampExactID($0.setID) == moduleKey }.flatMap { highlight -> String? in
+            let id = Self.canonicalHighlightSetID(moduleID, translationID: highlight.translationID)
+            return LampExactID(id) == moduleKey ? nil : id
         }
         let highlights = highlights.map { highlight in
-            guard let setID = canonical[highlight.setID], setID != highlight.setID else { return highlight }
+            guard let setID = renamed, LampExactID(highlight.setID) == moduleKey else { return highlight }
             return LampVerseHighlight(
                 id: highlight.id, setID: setID, translationID: highlight.translationID,
                 reference: highlight.reference, startOffset: highlight.startOffset,
@@ -5607,25 +5611,27 @@ public actor LampLibrary {
             )
         }
         let themes = themes.map { theme in
-            guard let setID = canonical[theme.setID], setID != theme.setID else { return theme }
+            guard let setID = renamed, LampExactID(theme.setID) == moduleKey else { return theme }
             return LampHighlightTheme(
                 setID: setID, color: theme.color, style: theme.style,
                 name: theme.name, description: theme.description
             )
         }
-        let setMetadata = Dictionary(
-            setMetadata.map { (canonical[$0.key] ?? $0.key, $0.value) },
-            uniquingKeysWith: { first, _ in first }
-        )
+        // Prefer metadata declared under the set's own ID to a flattened alias.
+        var metadataByID = setMetadata
+        if let renamed, let metadata = setMetadata[moduleKey] {
+            let key = LampExactID(renamed)
+            if metadataByID[key] == nil { metadataByID[key] = metadata }
+        }
         let queue = try openUserDatabase()
         let now = Int(Date().timeIntervalSince1970)
         var importedCount = 0
         var skippedCount = 0
         try queue.write { db in
-            for setGroup in Dictionary(grouping: highlights, by: \.setID) {
-                let setID = setGroup.key
+            for setGroup in Dictionary(grouping: highlights, by: { LampExactID($0.setID) }) {
+                let setID = setGroup.key.string
                 guard let translationID = setGroup.value.first?.translationID else { continue }
-                let metadata = setMetadata[setID]
+                let metadata = metadataByID[setGroup.key]
                 if forSync, try Self.isDeleted(
                     db, .highlightSet, setID,
                     itemModified: metadata?.lastModified ?? lastModified
@@ -5717,7 +5723,7 @@ public actor LampLibrary {
                     importedCount += 1
                 }
                 if !forSync { try Self.recordPresence(db, .highlightSet, setID) }
-                for theme in themes where theme.setID == setID {
+                for theme in themes where LampExactID(theme.setID) == setGroup.key {
                     let themeKey = Self.highlightThemeKey(
                         setID: setID, color: theme.color, style: theme.style.rawValue
                     )
@@ -6102,7 +6108,9 @@ public actor LampLibrary {
             if tables.contains("translations") {
                 let features = try LampModuleText.columnNames(in: db, table: "translations")
                     .contains("features_json") ? ", features_json" : ""
-                let books = try LampTranslationCoverage.chapterCountsByTranslation(in: db, tables: tables)
+                let books = try LampTranslationCoverage.chapterCountsByTranslation(
+                    in: db, tables: tables, key: LampExactID.init
+                )
                 modules += try Row.fetchAll(db, sql: """
                     SELECT id, name, abbreviation, language\(features) FROM translations
                     ORDER BY name
@@ -6115,7 +6123,7 @@ public actor LampLibrary {
                             tagsStrongs: LampInstalledModule.declaresStrongs(
                                 row.hasColumn("features_json") ? row["features_json"] : nil
                             ),
-                            coveredBooks: books[id] ?? [:]
+                            coveredBooks: books[LampExactID(id)] ?? [:]
                         )
                     }
             }

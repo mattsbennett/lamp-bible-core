@@ -23,7 +23,7 @@ public enum LampTranslationCoverage {
     /// bundle is, in one read.
     public static func chapterCountsByTranslation(in db: Database) throws -> [String: [Int: Int]] {
         let tables = Set(try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table'"))
-        return try chapterCountsByTranslation(in: db, tables: tables)
+        return try chapterCountsByTranslation(in: db, tables: tables, key: { $0 })
     }
 
     /// The translation in a file of several that `translationID` reads as:
@@ -67,14 +67,16 @@ public enum LampTranslationCoverage {
         return [:]
     }
 
-    static func chapterCountsByTranslation(in db: Database, tables: Set<String>) throws -> [String: [Int: Int]] {
+    static func chapterCountsByTranslation<Key: Hashable>(
+        in db: Database, tables: Set<String>, key: (String) -> Key
+    ) throws -> [Key: [Int: Int]] {
         guard tables.contains("translation_books") else { return [:] }
-        var byTranslation: [String: [Int: Int]] = [:]
+        var byTranslation: [Key: [Int: Int]] = [:]
         for row in try Row.fetchAll(
             db, sql: "SELECT translation_id, book_number, chapter_count FROM translation_books"
         ) {
             let id: String = row["translation_id"]
-            byTranslation[id, default: [:]][row["book_number"]] = row["chapter_count"] ?? 0
+            byTranslation[key(id), default: [:]][row["book_number"]] = row["chapter_count"] ?? 0
         }
         return byTranslation
     }

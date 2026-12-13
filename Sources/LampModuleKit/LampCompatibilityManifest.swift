@@ -49,7 +49,7 @@ public struct LampCompatibilityManifest: Codable, Equatable, Sendable {
     }
 
     public func baseRevision(for path: String) -> String? {
-        files.first(where: { $0.path == path })?.baseRevision
+        files.first(where: { LampExactID.same($0.path, path) })?.baseRevision
     }
 
     public func supersedes(path: String, revision: String?) -> Bool {
@@ -69,17 +69,20 @@ public struct LampCompatibilityManifest: Codable, Equatable, Sendable {
             throw ManifestError.unsupportedVersion(formatVersion)
         }
         let prefix = LampPortableBackupLayout.compatibleDirectory + "/"
-        let payloads = Dictionary(uniqueKeysWithValues: entries
-            .filter { LampSyncArchive.isCompatibleModulePath($0.path) }
-            .compactMap { entry in
-                LampPath.removingPrefix(prefix, from: entry.path).map { ($0, entry.data) }
-            })
-        var seen = Set<String>()
+        var payloads: [LampExactID: Data] = [:]
+        for entry in entries where LampSyncArchive.isCompatibleModulePath(entry.path) {
+            guard let path = LampPath.removingPrefix(prefix, from: entry.path) else { continue }
+            guard payloads.updateValue(entry.data, forKey: LampExactID(path)) == nil else {
+                throw ManifestError.duplicatePath(path)
+            }
+        }
+        var seen = Set<LampExactID>()
         for file in files {
-            guard seen.insert(file.path).inserted else {
+            let key = LampExactID(file.path)
+            guard seen.insert(key).inserted else {
                 throw ManifestError.duplicatePath(file.path)
             }
-            guard let payload = payloads[file.path] else {
+            guard let payload = payloads[key] else {
                 throw ManifestError.missingPayload(file.path)
             }
             guard file.sha256 == File(path: file.path, data: payload, baseRevision: nil).sha256 else {
@@ -91,7 +94,7 @@ public struct LampCompatibilityManifest: Codable, Equatable, Sendable {
             }
         }
         for path in payloads.keys where !seen.contains(path) {
-            throw ManifestError.missingPayload(path)
+            throw ManifestError.missingPayload(path.string)
         }
     }
 }
