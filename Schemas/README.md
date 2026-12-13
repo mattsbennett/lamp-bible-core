@@ -255,7 +255,7 @@ A footnote's `content` is a string of plain words, or its words with annotations
 | `link` | A place in another installed module | `{ target }` |
 
 - `start` and `end` are code points into the note's own `text`, `end` exclusive. Annotations may come in any order and overlap. A span starting or ending inside a character is drawn over the whole character.
-- A link's `target` is a `linkTarget`, as a book's is, but a translation holds no place a link can name, so `kind` and `module` are always given: a commentary's passage (`sv`) or front matter (`book`, `section`), or a book's section (`section`, `anchor?`). Where that module is not installed, the words are drawn plain.
+- A translation's `linkTarget` always gives `kind` and `module`. It can name a commentary's passage (`sv`) or front matter (`book`, `section`), or a book's section (`section`, `anchor?`). Translation notes cannot target dictionary entries. Where the named module is not installed, the words are drawn plain.
 - `type` is a string or null; the four the schema names are examples, and any other is read as given.
 
 One rule holds a note to what was built before:
@@ -652,7 +652,7 @@ A 2.3 volume (`meta.schemaVersion: "2.3"`) is read whole: a field nothing reads 
 - `frontMatter.sections`: `[{ id, title, blocks, sections }]`, one row each, which search finds and a link names by `{ book, section }`, each `id` once in the book. A 2.3 front matter is its sections alone: the 2.2 fields (`text`, `content`, `dedication`, the prefaces, `introduction`, `bibliography`) are refused.
 - `id` on a section or passage: the id a link's `unit` names it by, once at its verse. In 2.2 a pericope's `id` was a label, such as `1:1-17`.
 - `title` on a verse note: its printed range, where that is not one run of verses.
-- Links: a `link`, or a `scripture` annotation that keeps its own passage, carries `data.target`: a passage `{ sv, ev?, suffix?, unit?, anchor? }` or a volume's front matter `{ book, section, anchor? }` in this commentary, or with `kind` and `module` in another, or a book module's section `{ kind: "book", module, section, anchor? }`. `anchor` names a block's `id`.
+- A `link` annotation's `data.target` can name a passage `{ sv, ev?, suffix?, unit?, anchor? }` or a volume's front matter `{ book, section, anchor? }` in this commentary or, with `kind` and `module`, in another. It can also name a book section `{ kind: "book", module, section, anchor? }` or a dictionary entry `{ kind: "dictionary", module, entry, anchor? }`. The `entry` is the key and `anchor` names a block's `id`. A `scripture` annotation keeps its own passage and can target only a commentary passage.
 
 **Placed and filed by verse.** Each unit is filed under its own `sv`'s chapter, and a chapter's units are listed by verse, a heading before a passage before a note, otherwise as written. A section or passage gives its `sv`, and starts no earlier than the unit it is written under. A volume with `extraction.sourceTracked: true` is instead built from its passages' `content` entries in printed order (`sourceOrder`), and only such a volume gives entries or a `sourceOrder`.
 
@@ -1117,6 +1117,12 @@ Annotation `start`/`end` and `footnote_refs[].offset` are Unicode scalar
 (code point) offsets into `text`: Python `str` indices, not UTF-16 units,
 bytes, or grapheme clusters. A Hebrew word with vowel points therefore counts
 each point.
+
+A book's `link` annotation can name a dictionary entry with
+`data.target` set to `{ "kind": "dictionary", "module": "words", "entry": "temple", "anchor": "courts" }`.
+The `module` is the dictionary's declared ID and `entry` is the key. The optional
+`anchor` names a block in that entry's article. A `scripture` annotation can
+target only a commentary passage.
 
 A `page` annotation marks where a printed page begins. Its `pageNum` is the
 page number printed in the source: an integer, or a lower-case roman numeral

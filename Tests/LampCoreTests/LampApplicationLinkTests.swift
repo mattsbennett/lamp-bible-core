@@ -231,10 +231,7 @@ struct LampApplicationLinkTests {
         ).placeURL == nil)
     }
 
-    /// A dictionary's entry, as an article's cross-reference names one
-    /// (`Documentation/LexiconArticlesPlan.md`, C1): in a dictionary only,
-    /// alone of every other address, and the same read from JSON and from a
-    /// URL.
+    /// Only a dictionary can name an entry in its own module.
     @Test func aTargetInADictionaryNamesAnEntry() throws {
         func opened(_ json: String, in kind: String = "dictionary", module: String = "DNTB") throws -> LampApplicationLink? {
             guard let target = try? JSONDecoder().decode(LampLinkTarget.self, from: Data(json.utf8)) else { return nil }
@@ -262,12 +259,23 @@ struct LampApplicationLinkTests {
             == .book(moduleID: "LIB", sectionID: "s", anchor: nil))
         #expect(try opened(#"{"kind": "commentary", "module": "ESVSB", "sv": 43003016}"#)
             == .commentaryPassage(moduleID: "ESVSB", reference: 43_003_016, endReference: nil, suffix: nil, unit: nil, anchor: nil))
-        // But no book, commentary or translation names an entry yet (C7).
+        #expect(try opened(#"{"kind": "dictionary", "module": "WORDS", "entry": "temple"}"#,
+                           in: LampTranslationNoteText.containingKind) == nil)
         for kind in ["book", "commentary", LampTranslationNoteText.containingKind] {
-            #expect(try opened(#"{"kind": "dictionary", "module": "DNTB", "entry": "temple"}"#, in: kind) == nil, "\(kind)")
+            #expect(try opened(#"{"kind": "dictionary", "entry": "temple"}"#, in: kind) == nil, "\(kind)")
+            #expect(try opened(#"{"module": "WORDS", "entry": "temple"}"#, in: kind) == nil, "\(kind)")
             #expect(try opened(#"{"entry": "temple"}"#, in: kind) == nil, "\(kind)")
             #expect(try opened(#"{"section": "s", "entry": "temple"}"#, in: kind) == nil, "\(kind)")
         }
+    }
+
+    @Test(arguments: ["book", "commentary"])
+    func anEntryLinkNamesItsDictionaryAndRoundTrips(_ kind: String) throws {
+        let target = LampLinkTarget(kind: "dictionary", module: "words", anchor: "courts", entry: "temple")
+        let place = try #require(LampApplicationLink(target: target, containingKind: kind, containingModuleID: "guide"))
+        #expect(place == .dictionaryEntry(moduleID: "words", key: "temple", anchor: "courts"))
+        let url = try #require(place.placeURL)
+        #expect(LampApplicationLink(url: url) == place)
     }
 
     @Test func aDictionaryEntryLinkReadsBackAsItsURL() throws {

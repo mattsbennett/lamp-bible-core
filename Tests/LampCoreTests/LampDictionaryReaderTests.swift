@@ -389,6 +389,31 @@ struct LampDictionaryReaderTests {
         }
     }
 
+    @Test func aBookLinkOpensADictionaryCompiledBeforeArticles() async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = Data(#"""
+            {"meta":{"schemaVersion":"3.0","id":"words","name":"Words","type":"dictionary","keyType":"headword","language":"english"},
+             "entries":[{"key":"temple","lemma":"Temple","senses":[{"id":"1","gloss":"Sanctuary"}]}]}
+            """#.utf8)
+        let queue = try compile(in: root, data: source)
+        // Older compilers omitted both tables. Today's compiler leaves them empty.
+        try await queue.write { db in
+            try db.execute(sql: "DROP TABLE dictionary_articles_fts; DROP TABLE dictionary_articles")
+        }
+        try queue.close()
+        let archive = root.appendingPathComponent("words.lamp")
+        try LampZlib.compress(Data(contentsOf: URL(fileURLWithPath: queue.path))).write(to: archive)
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        _ = try await library.install(from: archive)
+
+        let target = LampLinkTarget(kind: "dictionary", module: "words", entry: "temple")
+        let link = try #require(LampApplicationLink(target: target, containingKind: "book", containingModuleID: "guide"))
+        let result = try await library.resolveDictionaryLink(link)
+        #expect(result?.entry.summary == "Sanctuary")
+        #expect(result?.article == nil)
+    }
+
     @Test func legacyEntriesResolveOnlyWithinTheNamedModule() throws {
         try DatabaseQueue().write { db in
             let exact = Reader.Module(id: "é", name: "Exact", isHeadword: true)
