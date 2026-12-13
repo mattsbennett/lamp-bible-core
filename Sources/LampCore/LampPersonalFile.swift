@@ -38,7 +38,8 @@ public enum LampPersonalFile {
                 INSERT INTO module_meta (id, name, description, author, version, is_editable, renamed_at)
                 VALUES (?, ?, ?, ?, ?, 1, ?)
                 """, arguments: [
-                    module.id, module.name, module.description, module.author, module.version, module.renamedAt
+                    module.id, module.name, module.description, module.author,
+                    module.version ?? LampModuleCompiler.formatVersion, module.renamedAt
                 ])
             try entries(db)
         }

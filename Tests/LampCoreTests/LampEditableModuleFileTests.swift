@@ -273,7 +273,48 @@ struct LampEditableModuleFileTests {
         #expect(try await library.setAsideSyncConflicts(from: url).setAside == ["study:1001001"])
     }
 
-    @Test func foreignRowsAndLegacyKeysCannotCrossModules() async throws {
+    @Test(arguments: [LampModuleKind.notes, .devotional])
+    func missingVersionUsesPhoneDefault(kind: LampModuleKind) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let a = LampLibrary(rootURL: root.appendingPathComponent("a"))
+        let b = LampLibrary(rootURL: root.appendingPathComponent("b"))
+        try await a.createEditableModule(kind: kind, name: "Study", id: "study", renamedAt: nil)
+        try await b.createEditableModule(kind: kind, name: "Study", version: LampModuleCompiler.formatVersion,
+                                         id: "study", renamedAt: nil)
+        let expected = try await b.editableModuleArchive(id: "study")
+        #expect(try await a.editableModuleArchive(id: "study") == expected)
+    }
+
+    @Test(arguments: [Int64(-1), Int64.max, 0, Int64.max - 1])
+    func importedRenameNeedsAValidSuccessor(time: Int64) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = LampLibrary(rootURL: root.appendingPathComponent("source"))
+        let library = LampLibrary(rootURL: root.appendingPathComponent("target"))
+        try await source.createEditableModule(kind: .notes, name: "Study", id: "study", renamedAt: time)
+        let url = try file(try await source.editableModuleArchive(id: "study"))
+        let result = try await library.importEditableModule(from: url)
+        let expected: Int64? = time == -1 || time == Int64.max ? nil : time
+        #expect(result.module.renamedAt == expected)
+        try await library.renameEditableModule(id: "study", name: "Later")
+    }
+
+    @Test(arguments: ["writing", "devotionals"])
+    func legacyWritingCollectionCanSetAsideWhatItImports(id: String) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        let url = try file(LampPersonalWritingFile.archive(rows: [
+            .init(id: "one", moduleID: LampPersonalModule.writing.id, title: "First", contentJSON: "Other", created: 1)
+        ], moduleID: id))
+        let imported = try await library.importPersonalDevotional(from: url)
+        #expect(imported.map(\.id) == ["one"])
+        try await library.savePersonalDevotional(LampDevotional(
+            id: "one", moduleID: LampPersonalModule.writing.id, moduleName: "My Writing", title: "First", content: "Here"
+        ))
+        #expect(try await library.setAsideSyncConflicts(from: url).setAside == ["one"])
+    }
+
+    @Test(arguments: [false, true])
+    func foreignRowsAndLegacyKeysCannotCrossModules(sync: Bool) async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = LampLibrary(rootURL: root)
         let url = try file(LampPersonalWritingFile.archive(rows: [
@@ -282,16 +323,25 @@ struct LampEditableModuleFileTests {
         await #expect(throws: LampPortableModuleInspector.InspectionError.foreignRows("devotional_entries")) {
             try await library.importEditableModule(from: url, forSync: true)
         }
+        await #expect(throws: LampPortableModuleInspector.InspectionError.foreignRows("devotional_entries")) {
+            try await library.setAsideSyncConflicts(from: url)
+        }
         let key = "study:1001001"
         try await library.saveVerseNote(LampVerseNote(id: key, reference: verse, content: "Legacy"))
-        let incoming = LampVerseNote(id: key, moduleID: "study", reference: verse, content: "Other",
+        let incoming = LampVerseNote(id: key, moduleID: "study", reference: verse, title: "First", content: "Other",
                                      lastModified: Date(timeIntervalSince1970: 4_000_000_000))
-        try LampPersonalNotesFile.archive([incoming], moduleID: "study").write(to: url)
-        await #expect(throws: LampLibraryError.invalidPersonalContent("This note belongs to another module.")) {
-            try await library.importEditableModule(from: url, forSync: true)
-        }
+        let next = LampVerseNote(id: "study:1001002", moduleID: "study", reference: verse + 1, content: "Next")
+        try LampPersonalNotesFile.archive([incoming, next], moduleID: "study").write(to: url)
+        let result = try await library.importEditableModule(from: url, forSync: sync)
+        #expect(result.importedCount == 1)
+        #expect(result.skippedCount == 1)
+        #expect(result.skippedIDs == [key])
+        #expect(result.skipped.first?.title == "First")
         #expect(try await library.verseNotes(reference: verse).map(\.content) == ["Legacy"])
-        #expect(try await library.editableModules().isEmpty)
+        #expect(try await library.verseNotes(reference: verse, moduleID: "study").isEmpty)
+        #expect(try await library.verseNotes(reference: verse + 1, moduleID: "study").map(\.content) == ["Next"])
+        #expect(try await library.setAsideSyncConflicts(from: url).skippedIDs == [key])
+        #expect(try await library.pendingSyncConflicts().isEmpty)
     }
 
     @Test func refusesReadOnlyAndRepeatedVerses() async throws {

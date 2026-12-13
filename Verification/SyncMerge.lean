@@ -6072,8 +6072,8 @@ def fieldName (fresh : Nat) : Option PrefField → String
       IO.println <| conformanceLine "moduleRecordStamp"
         [toString now, optNat t, toString (stampRecord now t)]
     for u in [none, some 0, some 2] do
-      for a in [0, 1, 2, 3] do
-        for b in [0, 1, 2, 3] do
+      for a in [:6] do
+        for b in [:6] do
           let joined := joinRecord ⟨t, a⟩ ⟨u, b⟩
           IO.println <| conformanceLine "moduleRecord"
             [optNat t, toString a, optNat u, toString b, optNat joined.renamedAt, toString joined.bytes]

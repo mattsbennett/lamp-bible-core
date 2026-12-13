@@ -3461,7 +3461,7 @@ public actor LampLibrary {
 
     /// Carry over disagreements already awaiting a choice, regardless of the
     /// current timestamps. Each personal item key appears once, classified
-    /// by its last copy in archive order. Writings held by another module
+    /// by its last copy in archive order. Items held by another module
     /// are reported in skippedIDs, separate from missing items.
     public func setAsideSyncConflicts(
         from url: URL
@@ -3473,19 +3473,27 @@ public actor LampLibrary {
             switch try Self.editableFileKind(tables, declared: declared) {
             case .notes:
                 let (notes, carriesMedia) = try archivedNotes(archive, databaseURL: databaseURL, moduleID: moduleID)
-                let destination = ["notes", "bible-notes"].contains(moduleID) ? LampPersonalModule.notes.id : moduleID
+                let canonical = LampSyncModuleFiles.canonicalIdentity(moduleID, isNotes: true)
+                let destination = canonical == LampSyncLocalDeletion.notesCollectionID ? LampPersonalModule.notes.id : moduleID
                 return try setAside(notes, key: { Self.noteID(moduleID: destination, reference: $0.reference) }) { db, note, id in
-                    let pair = try Self.importedNote(db, note, id: id, destination: destination, carriesMedia: carriesMedia)
+                    guard let pair = try Self.importedNote(
+                        db, note, id: id, destination: destination, carriesMedia: carriesMedia
+                    ) else { return .skipped }
                     guard pair.existingTimestamp != nil else { return .notHeld }
                     guard !pair.sameContent else { return .alreadyMatching }
                     try Self.stashConflict(db, note: pair.incoming)
                     return .setAside
                 }
             case .devotional:
-                let destination = ["writing", "devotionals"].contains(moduleID) ? LampPersonalModule.writing.id : moduleID
-                try LampPortableModuleInspector.validateOwnership(
-                    databaseURL: databaseURL, expectedID: moduleID, kind: .devotional, verifyIntegrity: false
-                )
+                let collection = moduleID == LampSyncLocalDeletion.writingCollectionID
+                    || moduleID == LampSyncFolderLayout.FormatThree.writingCollectionID
+                let destination = collection ? LampPersonalModule.writing.id : moduleID
+                // My Writing imports older files regardless of the ID stored on each row.
+                if destination != LampPersonalModule.writing.id {
+                    try LampPortableModuleInspector.validateOwnership(
+                        databaseURL: databaseURL, expectedID: moduleID, kind: .devotional, verifyIntegrity: false
+                    )
+                }
                 let writings = try devotionalsFromDatabase(at: databaseURL, destination: destination)
                 return try setAside(writings, key: { $0.id }) { db, writing, id in
                     if try Self.heldElsewhere(db, id: id, owner: Self.writingOwner(db, id: id), moduleID: destination) {
@@ -4807,7 +4815,7 @@ public actor LampLibrary {
         public let module: LampEditableModule
         public let importedCount: Int
         public let skippedCount: Int
-        /// Writings another module owns, as named by the incoming file.
+        /// Items another module owns, using the verse when a note has no title.
         public let skipped: [(id: String, title: String)]
         public var skippedIDs: [String] { skipped.map(\.id) }
     }
@@ -4839,9 +4847,17 @@ public actor LampLibrary {
             if let editable: Int = meta["is_editable"], editable != 1 {
                 throw LampLibraryError.invalidPersonalContent("This module is read-only.")
             }
+            // Rename times are nonnegative and a local rename must be able to advance past them.
+            let stored: DatabaseValue? = meta["renamed_at"]
+            let renamedAt: Int64?
+            if case .int64(let time)? = stored?.storage, (0..<Int64.max).contains(time) {
+                renamedAt = time
+            } else {
+                renamedAt = nil
+            }
             let record = ModuleRecord(
                 name: meta["name"] ?? id, description: meta["description"], author: meta["author"],
-                version: meta["version"], renamedAt: meta["renamed_at"]
+                version: meta["version"], renamedAt: renamedAt
             )
             let kind = try Self.editableFileKind(tables, declared: declared)
             let items: EditableItems
@@ -4865,10 +4881,11 @@ public actor LampLibrary {
                 switch items {
                 case .notes(let notes, let media):
                     let result = try mergeImportedNotes(
-                        notes, moduleID: id, destination: id, forSync: forSync, carriesMedia: media, in: db
+                        notes, destination: id, forSync: forSync, carriesMedia: media, in: db
                     )
                     return EditableModuleImportResult(
-                        module: module, importedCount: result.importedCount, skippedCount: result.skippedCount, skipped: []
+                        module: module, importedCount: result.importedCount, skippedCount: result.skippedCount,
+                        skipped: result.skipped
                     )
                 case .writings(let writings):
                     let result = try mergeImportedWritings(writings, forSync: forSync, in: db)
@@ -6449,12 +6466,13 @@ public actor LampLibrary {
     /// A choice must restore exactly what importing this note would write.
     private static func importedNote(
         _ db: Database, _ note: LampVerseNote, id: String, destination: String, carriesMedia: Bool
-    ) throws -> ImportedNote {
+    ) throws -> ImportedNote? {
         let existing = try Row.fetchOne(db, sql: """
             SELECT * FROM personal_notes WHERE id = ?
             """, arguments: [id])
         if let existing, !LampExactID.same(existing["module_id"], destination) {
-            throw LampLibraryError.invalidPersonalContent("This note belongs to another module.")
+            // A legacy My Notes row can already hold this module's verse key.
+            return nil
         }
         let existingTitle: String? = existing?["title"]
         // A chapter introduction from a version that couldn't carry its
@@ -6517,15 +6535,18 @@ public actor LampLibrary {
         carriesMedia: Bool = false
     ) throws -> LampStudyImportResult {
         try openUserDatabase().write { db in
-            try mergeImportedNotes(notes, moduleID: moduleID, destination: LampPersonalModule.notes.id,
-                                   forSync: forSync, carriesMedia: carriesMedia, in: db)
+            let result = try mergeImportedNotes(
+                notes, destination: LampPersonalModule.notes.id, forSync: forSync, carriesMedia: carriesMedia, in: db
+            )
+            return LampStudyImportResult(moduleID: moduleID, kind: .notes, importedCount: result.importedCount,
+                                         skippedCount: result.skippedCount)
         }
     }
 
     private func mergeImportedNotes(
-        _ notes: [LampVerseNote], moduleID: String, destination: String,
-        forSync: Bool, carriesMedia: Bool, in db: Database
-    ) throws -> LampStudyImportResult {
+        _ notes: [LampVerseNote], destination: String, forSync: Bool, carriesMedia: Bool, in db: Database
+    ) throws -> (importedCount: Int, skippedCount: Int, skipped: [(id: String, title: String)]) {
+        var skipped: [(id: String, title: String)] = []
         let importTimestamp = Int(Date().timeIntervalSince1970)
         var importedCount = 0
         var skippedCount = 0
@@ -6542,7 +6563,13 @@ public actor LampLibrary {
                 skippedCount += 1
                 continue
             }
-            let pair = try Self.importedNote(db, note, id: id, destination: destination, carriesMedia: carriesMedia)
+            guard let pair = try Self.importedNote(
+                db, note, id: id, destination: destination, carriesMedia: carriesMedia
+            ) else {
+                skipped.append((id, note.title?.nilIfBlank ?? Self.notePlace(note.reference)))
+                skippedCount += 1
+                continue
+            }
             let incoming = pair.incoming
             if let existingTimestamp = pair.existingTimestamp {
                 let decision = LampSyncMerge.decide(
@@ -6598,12 +6625,7 @@ public actor LampLibrary {
             }
             importedCount += 1
         }
-        return LampStudyImportResult(
-            moduleID: moduleID,
-            kind: .notes,
-            importedCount: importedCount,
-            skippedCount: skippedCount
-        )
+        return (importedCount, skippedCount, skipped)
     }
 
     private func mergeImportedHighlights(

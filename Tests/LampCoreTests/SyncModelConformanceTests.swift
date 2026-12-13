@@ -177,14 +177,15 @@ struct SyncModelConformanceTests {
     @Test func editableModuleRecords() throws {
         typealias Rules = LampSyncEditableModules
         func record(_ time: String, _ rank: String) -> Rules.ModuleRecord {
-            // Two spellings Swift takes for equal, and a missing and an empty field.
-            let name = rank == "3" ? "Café" : "Cafe\u{301}"
+            // Each higher field wins even when the next field sorts lower.
+            let name = rank == "5" ? "Café" : "Cafe\u{301}"
             let version: String? = switch rank {
             case "1": ""
             case "2": "v"
             default: nil
             }
-            return .init(name: name, version: version, renamedAt: Int64(time))
+            return .init(name: name, description: rank == "4" ? "D" : nil,
+                         author: rank == "3" ? "A" : nil, version: version, renamedAt: Int64(time))
         }
         try conform("moduleRecord") { f in
             Rules.joinRecord(record(f[0], f[1]), record(f[2], f[3])) == record(f[4], f[5])
