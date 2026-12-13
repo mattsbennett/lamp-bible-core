@@ -359,23 +359,8 @@ struct CommentaryUnitBuilder {
     /// A 2.3 volume's media, each entry read whole, as written.
     private(set) var media: [[String: Any]] = []
     /// Each media id a block names, where it names it.
-    private var namedMedia: [MediaReference] = []
+    private var namedMedia: [LampBlockMedia.MediaReference] = []
 
-    /// A picture or sound a block or annotation names, the kind it needs,
-    /// and where it is named.
-    struct MediaReference {
-        let id: String?
-        let type: String?
-        let path: String
-        /// An annotation a reader cannot decode, so it shows nothing.
-        var unreadable = false
-        /// A `mediaId` on a block that draws no media.
-        var misplaced = false
-        /// Placed outside its text, so drawn nowhere.
-        var outside = false
-        /// Where its kind is written, to be told at if it is no kind.
-        var typePath: String? = nil
-    }
     /// The chapter whose units are being read, as the volume writes it.
     private var writtenChapter = 0
     /// The volume's notes as written, for Rule A's checks.
@@ -748,50 +733,7 @@ struct CommentaryUnitBuilder {
                 issues.append(.init(severity: .error, path: "/frontMatter", message: "A volume's front matter is an object."))
             }
         }
-        appendMedia(mediaValue)
-        // A picture no media entry lists is drawn as nothing: told, as a
-        // dead link is.
-        // And one naming an entry of another kind: an image block on a
-        // sound. Found by Codex.
-        var typeByID: [[UInt8]: String] = [:]
-        for entry in media {
-            if let id = entry["id"] as? String { typeByID[Array(id.utf8)] = entry["type"] as? String ?? "" }
-        }
-        for named in namedMedia {
-            if named.outside {
-                issues.append(.init(severity: .warning, path: named.path, message: "A media annotation lies outside its text, so nothing is drawn or played here."))
-                continue
-            }
-            if named.misplaced {
-                issues.append(.init(severity: .error, path: named.path, message: "Only an image or audio block draws media; give the picture as an image block, a figure's as its child."))
-                continue
-            }
-            if named.unreadable {
-                issues.append(.init(severity: .error, path: named.path, message: "A media annotation a reader cannot read: its offsets, and its data's fields, are of the kinds the schema says."))
-                continue
-            }
-            guard let id = named.id, !id.isEmpty else {
-                issues.append(.init(severity: .error, path: named.path, message: "An image or audio block, or a media annotation, names its media by `mediaId`."))
-                continue
-            }
-            if named.type == "" {
-                issues.append(.init(severity: .error, path: named.typePath ?? named.path, message: "A media annotation's kind is image or audio."))
-                continue
-            }
-            guard let type = typeByID[Array(id.utf8)] else {
-                issues.append(.init(
-                    severity: .warning, path: named.path,
-                    message: "No media entry has the id \"\(id)\", so nothing is drawn or played here."
-                ))
-                continue
-            }
-            if let wanted = named.type, wanted != type {
-                issues.append(.init(
-                    severity: .warning, path: named.path,
-                    message: "The media \"\(id)\" is \(type), where \(wanted) is wanted, so nothing is drawn or played here."
-                ))
-            }
-        }
+        media = LampBlockMedia.validate(mediaValue, named: namedMedia, kind: .commentary, issues: &issues)
     }
 
     /// A 2.3 volume's media as `commentary_books.media_json` holds it: each
@@ -858,7 +800,7 @@ struct CommentaryUnitBuilder {
                     message: "Front matter carries no notes, so a note cited here would open nothing."
                 ))
             }
-            Self.collectMediaIDs(inBlocks: blocks, path: "\(sectionPath)/blocks", into: &namedMedia)
+            LampBlockMedia.collectMediaIDs(inBlocks: blocks, path: "\(sectionPath)/blocks", into: &namedMedia)
             let body = LampCommentaryBlocks.body(blocks, path: "\(sectionPath)/blocks", blockIDs: &blockIDs, issues: &issues, olderReaders: false)
             // Named by its section's id, unique in its book: a link and a
             // search hit name it so.
@@ -890,168 +832,6 @@ struct CommentaryUnitBuilder {
             return true
         }
         return object.values.contains(where: citesNotes)
-    }
-
-    /// The media a 2.3 text or block names, in the two forms the book
-    /// schema gives: an `image` or `audio` block's `mediaId`, of the block's
-    /// own kind, and a `media` annotation's `data.mediaId`, of its
-    /// `data.mediaType` where it says. Read from blocks as the model reads
-    /// them, and from a plain text's own annotations: walked as loose JSON,
-    /// every looser reading found one more reference it misread — a block
-    /// naming none, a text's, one of the wrong kind, an id on a passage, a
-    /// footnote marker with a stray `type` read as a picture — four rounds
-    /// running. Found by Codex.
-    static func collectMediaIDs(inBlocks value: Any, path: String, into named: inout [MediaReference]) {
-        // Each block alone: decoded together, one that would not decode hid
-        // every sibling's pictures. Found by Codex.
-        guard let list = value as? [Any] else { return }
-        let blocks = list.map { item -> LampBookContentBlock? in
-            guard JSONSerialization.isValidJSONObject(item), let data = try? JSONSerialization.data(withJSONObject: item) else { return nil }
-            return try? JSONDecoder().decode(LampBookContentBlock.self, from: data)
-        }
-        // Block positions as written, a figure's children included: the
-        // model drops a child it does not draw, and its indices then named
-        // the wrong one. Found by Codex.
-        func visit(_ raw: Any, at path: String) {
-            guard let object = raw as? [String: Any] else { return }
-            if let type = object["type"] as? String, ["image", "audio"].contains(type) {
-                named.append(MediaReference(id: object["mediaId"] as? String, type: type, path: path))
-            } else if let id = object["mediaId"] as? String, !id.isEmpty {
-                // Kept by the model, drawn by nothing: a figure's picture is
-                // its image child's. Found by Codex. An empty one names none.
-                named.append(MediaReference(id: nil, type: nil, path: "\(path)/mediaId", misplaced: true))
-            }
-            for (index, child) in ((object["children"] as? [Any]) ?? []).enumerated() { visit(child, at: "\(path)/children/\(index)") }
-        }
-        for (index, block) in blocks.enumerated() {
-            let blockPath = "\(path)/\(index)"
-            visit(list[index], at: blockPath)
-            guard let block else { continue }
-            for field in LampBookDrawnText.lines(of: block, figures: .asParts).joined() {
-                let length = field.text.text.unicodeScalars.count
-                for annotation in field.text.annotations where annotation.type == "media" {
-                    // Within the text it is in, by the projection's rule: a
-                    // span starting within it is clipped to it, not lost; a
-                    // point anywhere up to its end is kept. Found by Codex.
-                    let start = annotation.start, end = annotation.end
-                    if !(start >= 0 && end >= start && (start == end ? start <= length : start < length)) {
-                        named.append(MediaReference(id: nil, type: nil, path: blockPath, outside: true))
-                    }
-                    // Told at the block: the model keeps no path within it.
-                    named.append(MediaReference(id: annotation.data?.mediaID, type: mediaKind(annotation.data?.mediaType), path: blockPath, typePath: blockPath))
-                }
-            }
-        }
-    }
-
-    /// The media a plain annotated text's own annotations name. Where Rule
-    /// B1 holds the text to the older reader (`olderReaderChecked`), an
-    /// annotation it refuses is not told again here.
-    static func collectMediaIDs(inText value: Any, path: String, into named: inout [MediaReference], olderReaderChecked: Bool = false) {
-        guard let annotations = (value as? [String: Any])?["annotations"] as? [Any] else { return }
-        for (index, value) in annotations.enumerated() {
-            guard let annotation = value as? [String: Any], annotation["type"] as? String == "media" else { continue }
-            // Read as a reader reads it, before its media is looked for:
-            // one without its offsets was skipped there, and its media was
-            // still found here. Found by Codex.
-            let readable = JSONSerialization.isValidJSONObject(annotation)
-                && (try? JSONSerialization.data(withJSONObject: annotation)).flatMap { try? JSONDecoder().decode(LampBookAnnotation.self, from: $0) } != nil
-            if olderReaderChecked, !LampCommentaryBlocks.phoneReads(annotation) { continue }
-            if !readable {
-                named.append(MediaReference(id: nil, type: nil, path: "\(path)/annotations/\(index)", unreadable: true))
-                continue
-            }
-            // One outside its text is refused by Rule B1, which reads every
-            // plain text this does; its payload is read here all the same.
-            let data = annotation["data"] as? [String: Any]
-            // A kind given as no string is no kind: read as none, it passed
-            // any entry. Found by Codex.
-            let wanted = data?["mediaType"]
-            named.append(MediaReference(
-                id: data?["mediaId"] as? String,
-                type: wanted == nil || wanted is NSNull ? nil : mediaKind((wanted as? String) ?? "\u{0}"),
-                path: "\(path)/annotations/\(index)/data",
-                typePath: "\(path)/annotations/\(index)/data/mediaType"
-            ))
-        }
-    }
-
-    /// A media annotation's kind: `image` or `audio`, nil for none given,
-    /// and "" for any other, which is refused.
-    private static func mediaKind(_ given: String?) -> String? {
-        guard let given else { return nil }
-        return ["image", "audio"].contains(given) ? given : ""
-    }
-
-    /// The book schema's `mediaReference`, each field of the kind it says.
-    private static let mediaKeys: Set<String> = [
-        "id", "type", "filename", "mimeType", "size", "width", "height", "duration", "waveform", "transcription", "alt", "created",
-    ]
-
-    /// A 2.3 volume's media, each entry read whole: an id once; a filename
-    /// plain and one sync carries, as a commentary's reader asks it
-    /// (`LampBookMediaFiles.relativePath(forFilename:kind:)`), once, and no
-    /// folder of another, as the Mac's and the phone's volumes tell names
-    /// apart.
-    private mutating func appendMedia(_ value: Any?) {
-        guard let value, !(value is NSNull) else { return }
-        guard let list = value as? [Any] else {
-            issues.append(.init(severity: .error, path: "/media", message: "A volume's media is a list."))
-            return
-        }
-        var ids: Set<[UInt8]> = []
-        var files = LampMediaPaths()
-        for (index, value) in list.enumerated() {
-            let path = "/media/\(index)"
-            guard let entry = value as? [String: Any] else {
-                issues.append(.init(severity: .error, path: path, message: "A media entry is an object."))
-                continue
-            }
-            readWhole(entry, as: "media entry", allowed: Self.mediaKeys, path: path)
-            func refuse(_ key: String, _ message: String) {
-                issues.append(.init(severity: .error, path: "\(path)/\(key)", message: message))
-            }
-            // Plain, as a filename is: a reader keys media by `String`, for
-            // which `é` and `e\u{301}` are one id where bytes are two. The
-            // study Bible's ids keep to it. Found by Codex.
-            if let id = entry["id"] as? String, LampBookMediaFiles.isPlainMediaPath(id) {
-                if !ids.insert(Array(id.utf8)).inserted { refuse("id", "Another media entry has the id \"\(id)\".") }
-            } else {
-                refuse("id", "A media entry's id is ASCII letters, digits, `.`, `_` and `-`, not starting with `.`, 255 bytes at most.")
-            }
-            if !["image", "audio"].contains(entry["type"] as? String ?? "") { refuse("type", "A media entry is an image or audio.") }
-            if let filename = entry["filename"] as? String,
-               LampBookMediaFiles.relativePath(forFilename: filename, kind: .commentary) == filename {
-                if let clash = files.insert(filename) {
-                    refuse("filename", clash)
-                }
-            } else {
-                refuse("filename", "A media file is one name of ASCII letters, digits, `.`, `_` and `-`, not starting with `.`, 255 bytes at most, in no folder.")
-            }
-            if (entry["mimeType"] as? String)?.isEmpty != false { refuse("mimeType", "A media entry gives its MIME type.") }
-            for (key, least) in [("size", 0), ("width", 1), ("height", 1), ("created", Int.min)] where entry[key] != nil {
-                guard let whole = LampJSONNumber.wholeNumber(entry[key]), whole >= least else {
-                    refuse(key, "A media entry's \(key) is a whole number\(least == Int.min ? "" : " of at least \(least)").")
-                    continue
-                }
-            }
-            if entry["duration"] != nil,
-               !(LampJSONNumber.number(entry["duration"]).map { LampJSONNumber.number($0, isIn: 0...Double.infinity) } ?? false) {
-                refuse("duration", "A duration is a number of seconds.")
-            }
-            if let waveform = entry["waveform"] {
-                let samples = waveform as? [Any]
-                let readable = samples?.allSatisfy { sample in
-                    guard let value = LampJSONNumber.number(sample) else { return false }
-                    return LampJSONNumber.number(value, isIn: 0...1)
-                } ?? false
-                if !readable { refuse("waveform", "A waveform is a list of numbers from 0 to 1.") }
-            }
-            for key in ["transcription", "alt"] where entry[key] != nil && !(entry[key] is String) {
-                refuse(key, "A media entry's \(key) is words.")
-            }
-            media.append(entry)
-        }
     }
 
     private mutating func readWhole(_ unit: [String: Any], as kind: String, allowed: Set<String>, path: String) {
@@ -1432,7 +1212,7 @@ struct CommentaryUnitBuilder {
                         let titleOnly = role == "heading"
                             && (JSONSupport.array(sourceText["annotations"]) ?? []).isEmpty
                             && (JSONSupport.array(sourceText["footnote_refs"]) ?? []).isEmpty
-                        Self.collectMediaIDs(inText: sourceText, path: "\(path)/content/\(index)/content", into: &namedMedia, olderReaderChecked: true)
+                        LampBlockMedia.collectMediaIDs(inText: sourceText, path: "\(path)/content/\(index)/content", into: &namedMedia, olderReaderChecked: true)
                         if (trimmedNumber(block["displayPrefixLength"]) ?? 0) > 0 || titleOnly {
                             _ = writtenForOlderReaders(sourceText, path: "\(path)/content/\(index)")
                         }
@@ -1783,7 +1563,7 @@ struct CommentaryUnitBuilder {
                 // Found by Codex.
                 warnAboutDeadLinks(in: [readable["content"]], path: "\(path)/content")
                 // Its pictures, against the volume's media. Found by Codex.
-                if let content = readable["content"] { Self.collectMediaIDs(inText: content, path: "\(path)/content", into: &namedMedia, olderReaderChecked: true) }
+                if let content = readable["content"] { LampBlockMedia.collectMediaIDs(inText: content, path: "\(path)/content", into: &namedMedia, olderReaderChecked: true) }
                 if !JSONSerialization.isValidJSONObject(readable) {
                     issues.append(.init(severity: .error, path: path, message: "This note holds a value JSON cannot store, such as an infinite number."))
                 }
@@ -1843,7 +1623,7 @@ struct CommentaryUnitBuilder {
             ))
             return nil
         }
-        Self.collectMediaIDs(inBlocks: blocks, path: "\(path)/blocks", into: &namedMedia)
+        LampBlockMedia.collectMediaIDs(inBlocks: blocks, path: "\(path)/blocks", into: &namedMedia)
         return LampCommentaryBlocks.body(blocks, path: "\(path)/blocks", blockIDs: &blockIDs, issues: &issues)
     }
 
@@ -1926,7 +1706,7 @@ struct CommentaryUnitBuilder {
             for (key, text) in [("introduction", projected == .introduction ? nil : introduction),
                                 ("translation", projected == .translation ? nil : translation),
                                 ("commentary", projected == .commentary ? nil : commentary)] where !entry {
-                if let text { Self.collectMediaIDs(inText: text, path: path.hasSuffix("/\(key)") ? path : "\(path)/\(key)", into: &namedMedia, olderReaderChecked: true) }
+                if let text { LampBlockMedia.collectMediaIDs(inText: text, path: path.hasSuffix("/\(key)") ? path : "\(path)/\(key)", into: &namedMedia, olderReaderChecked: true) }
             }
             footnotes = notes(citedBy: [introduction, translation, commentary], path: path)
         }

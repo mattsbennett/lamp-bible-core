@@ -419,7 +419,7 @@ public struct LampSyncLibraryPass {
     ///
     /// Every kind the archive used to carry has a home here: the installed
     /// modules, the three editable collections, the files a writing embeds,
-    /// the pictures a book or a commentary shows, the decks and their images, and the
+    /// the pictures a book, commentary or lexicon shows, the decks and their images, and the
     /// workspaces. A kind left out would simply stop syncing, quietly, so
     /// this is the list to check against the layout when one is added.
     private func gather(
@@ -546,103 +546,74 @@ public struct LampSyncLibraryPass {
         // file to publish: one whose file has gone is still read from its
         // database, and still keeps pictures under its ID.
         let modulesHere = try await library.installedModules()
-        // These two walk the media folders, and are worked out away from the
-        // main thread: there they held it 30 to 60 ms in a pass, measured,
-        // and a pass follows each autosave while the writer is typing. A
-        // commentary installed while they run is not in this pass's
-        // placement, as it was not when they ran on the main thread: the
-        // library installs on its own actor either way, and the next pass's
-        // placement has it.
+        // Walk the picture folders off the main thread.
         let books = Set(modules.filter { $0.module.kind == .book }.map(\.module.id))
         let otherModules = Set(modulesHere.filter { $0.kind != .book }.map(\.id))
-        let commentariesHere = modulesHere.filter { $0.kind == .commentary }.map(\.id)
-        let commentariesWithFiles = Set(modules.filter { $0.module.kind == .commentary }.map(\.module.id))
         let remotePaths = manifest.members.map(\.path)
+        let memberPaths = Set(remotePaths)
         let mediaRoot = library.rootURL
         let mediaFiles = self.fileManager
-        let (pictures, placement, commentaryPictures) = await Task.detached {
-            let pictures = LampSyncLocalFiles.bookMedia(
-                books: books,
-                otherModules: otherModules,
-                remotePaths: remotePaths,
-                inLibraryAt: mediaRoot,
-                fileManager: mediaFiles
+        let pictures = await Task.detached {
+            LampSyncLocalFiles.bookMedia(
+                books: books, otherModules: otherModules, remotePaths: remotePaths,
+                inLibraryAt: mediaRoot, fileManager: mediaFiles
             )
-
-            // A commentary's pictures, by the same gate: the commentaries with a
-            // file to publish, and any the manifest already names. This device
-            // publishes the first copies, from `Media/Commentaries/<module>`.
-            // Where each commentary's pictures go, decided once for the pass
-            // from what is read here, so installing a picture asks the library
-            // nothing (`LampCommentaryMediaPlacement`).
-            let placement = LampCommentaryMediaPlacement(
-                libraryRoot: mediaRoot,
-                commentariesHere: commentariesHere,
-                remotePaths: remotePaths,
-                fileManager: mediaFiles
-            )
-            let commentaryPictures = LampSyncLocalFiles.commentaryMedia(
-                commentaries: commentariesWithFiles,
-                remotePaths: remotePaths,
-                placement: placement,
-                fileManager: mediaFiles
-            )
-            return (pictures, placement, commentaryPictures)
         }.value
         candidates += pictures.candidates
         result.gaps += pictures.unplaceable
-        passLibrary.placement.set(placement)
-        // A picture's first copy goes up only in a pass that installs no
-        // commentary new to this device, and whose listing of `Commentaries/`
-        // was read. A commentary installed in the pass can share the folder
-        // a picture is sent from, as the volume compares names, and core's
-        // pass has no point at which an upload already planned can be asked
-        // again: its upload loop copies each planned file and sends it. So
-        // where anything could go up, which is any picture the manifest does
-        // not name, whatever this device recorded of it, and any it names that
-        // this device has no revision of, every such upload is held back for
-        // the next pass while a commentary new to this device is arriving, or
-        // while the listing cannot be read. Arriving means in the server's
-        // listing of `Commentaries/`, which is what the pass installs from:
-        // a manifest naming a module whose file is gone installs nothing,
-        // and holds nothing back. A listing error is an error, never an
-        // empty folder.
-        // The next pass's placement is built from what is then installed.
-        // The cost: a first copy waits one pass after a commentary new to
-        // this device arrives. One already installed and changed is no new
-        // name, and changes no folder's owner.
-        let installedCommentaries = modulesHere.filter { $0.kind == .commentary }.map(\.id)
-        func isInstalled(_ moduleID: String) -> Bool {
-            installedCommentaries.contains { $0.utf8.elementsEqual(moduleID.utf8) }
-        }
-        let memberPaths = Set(manifest.members.map(\.path))
-        let firstCopies = commentaryPictures.candidates.filter {
-            !memberPaths.contains($0.path) || agreed.record($0.path, in: source)?.effectiveRevision == nil
-        }
-        if !firstCopies.isEmpty {
-            var holdBack: String?
-            do {
-                let folder = LampSyncContentKind.commentaries.folder
-                for entry in try await store.list(directory: folder + "/") ?? [] where !entry.isDirectory {
-                    let path = "\(folder)/\(entry.name)"
-                    guard LampSyncFolderLayout.kind(of: path) == .module(.commentaries),
-                          let moduleID = LampSyncFolderLayout.remoteModuleID(of: path),
-                          !isInstalled(moduleID) else { continue }
-                    holdBack = "\(moduleID) arrives by the listing"
-                    break
+
+        for kind in LampBookMediaFiles.Kind.allCases where kind.usesPlainNames {
+            try Task.checkCancellation()
+            let here = modulesHere.filter { $0.kind == kind.moduleKind }.map(\.id)
+            let withFiles = modules.filter { $0.module.kind == kind.moduleKind }.map(\.module.id)
+            let (placement, found) = await Task.detached {
+                let placement = LampPlainMediaPlacement(
+                    libraryRoot: mediaRoot, kind: kind, modulesHere: here,
+                    remotePaths: remotePaths, fileManager: mediaFiles
+                )
+                let found = LampSyncLocalFiles.plainMedia(
+                    modules: withFiles, remotePaths: remotePaths, placement: placement, fileManager: mediaFiles
+                )
+                return (placement, found)
+            }.value
+            try Task.checkCancellation()
+            passLibrary.placement.set(placement)
+
+            // A new module may share a folder we planned to publish from.
+            // Hold first copies of this kind until the next gather counts
+            // its owner. Only the listing can bring a new module here.
+            let firstCopies = found.candidates.filter {
+                !memberPaths.contains($0.path) || agreed.record($0.path, in: source)?.effectiveRevision == nil
+            }
+            if !firstCopies.isEmpty {
+                let installed = Set(here.map(LampExactID.init))
+                let content = LampSyncContentKind(kind.moduleKind)
+                var holdBack: String?
+                do {
+                    for entry in try await store.list(directory: content.folder + "/") ?? [] where !entry.isDirectory {
+                        try Task.checkCancellation()
+                        let path = "\(content.folder)/\(entry.name)"
+                        guard LampSyncFolderLayout.kind(of: path) == .module(content),
+                              let id = LampSyncFolderLayout.remoteModuleID(of: path),
+                              !installed.contains(LampExactID(id)) else { continue }
+                        holdBack = "\(id) arrives by the listing"
+                        break
+                    }
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    holdBack = "the server's list of \(kind.folder.lowercased()) could not be read"
                 }
-            } catch {
-                holdBack = "the server's list of commentaries could not be read"
+                try Task.checkCancellation()
+                if let holdBack {
+                    log(.notice, "Holding back \(firstCopies.count) \(kind.moduleKind.rawValue) pictures until the next pass", holdBack)
+                    result.gathered.withheld.formUnion(firstCopies.map(\.path))
+                }
             }
-            if let holdBack {
-                log(.notice, "Holding back \(firstCopies.count) commentary pictures until the next pass", holdBack)
-                result.gathered.withheld.formUnion(firstCopies.map(\.path))
-            }
+            candidates += found.candidates
+            result.gaps += found.unplaceable
+            for refusal in found.refused { result.gathered.refused[refusal.path] = refusal.reason }
         }
-        candidates += commentaryPictures.candidates
-        result.gaps += commentaryPictures.unplaceable
-        // To the pass alone, which reports each (`decisions/0013`).
-        for refusal in commentaryPictures.refused { result.gathered.refused[refusal.path] = refusal.reason }
 
         let decks = LampSyncLocalFiles.decks(
             inLibraryAt: library.rootURL, fileManager: fileManager
@@ -1003,12 +974,12 @@ public struct LampSyncLibraryPass {
                 .filter { !($0.kind?.isListed ?? true) && !withheld.contains($0.path) }
                 // A kind this device does not sync costs no listing either.
                 .filter { $0.kind != .workspaceFile || syncsWorkspaceFiles }
-                // Nor does a commentary's picture: the plan decides one by
+                // Nor do commentary and lexicon pictures: the plan decides one by
                 // whether this device holds it, never by its revision
                 // (`LampSyncFilePlan.change` for media), and on a folder
                 // provider asking would read, and on iCloud download, every
                 // picture the manifest names on every pass.
-                .filter { $0.kind != .commentaryMedia }
+                .filter { $0.kind != .commentaryMedia && $0.kind != .dictionaryMedia }
                 .map(\.path),
             from: store
         )

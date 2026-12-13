@@ -8,6 +8,15 @@
     "keyType": "headword",
     "language": "english"
   },
+  "media": [
+    {
+      "id": "courts",
+      "type": "image",
+      "filename": "courts.png",
+      "mimeType": "image/png",
+      "alt": "Two nested rectangles representing the courts."
+    }
+  ],
   "entries": [
     {
       "key": "sanctuary",
@@ -185,6 +194,16 @@
               }
             ]
           }
+        },
+        {
+          "type": "figure",
+          "caption": "A schematic view of the courts.",
+          "children": [
+            {
+              "type": "image",
+              "mediaId": "courts"
+            }
+          ]
         }
       ]
     }

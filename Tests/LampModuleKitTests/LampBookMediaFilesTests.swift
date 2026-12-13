@@ -198,7 +198,7 @@ struct LampBookMediaFilesTests {
     /// not read that folder, every book's, note's or commentary's pictures,
     /// as its own.
     @Test(arguments: LampBookMediaFiles.Kind.allCases, [
-        "Books", "books", "Modules", "Notes", "Devotionals", "Commentaries", "commentaries",
+        "Books", "books", "Modules", "Notes", "Devotionals", "Commentaries", "commentaries", "Dictionaries", "dictionaries",
     ])
     func aModuleNamedAfterAMediaFolderDoesNotTakeItOver(_ kind: LampBookMediaFiles.Kind, _ moduleID: String) {
         let root = URL(fileURLWithPath: "/library", isDirectory: true)
@@ -236,12 +236,61 @@ struct LampBookMediaFilesTests {
         defer { try? FileManager.default.removeItem(at: library) }
         try write("the book's", at: "Media/Books/Study/book.png", in: library)
         try write("the commentary's", at: "Media/Commentaries/study/commentary.png", in: library)
-        let (moduleID, own, other) = kind == .book
-            ? ("Study", "book.png", "commentary.png")
-            : ("study", "commentary.png", "book.png")
-        let folders = libraryFolders(library, moduleID, kind)
-        #expect(LampBookMediaFiles.url(for: own, in: folders) != nil)
-        #expect(LampBookMediaFiles.url(for: other, in: folders) == nil)
+        try write("the lexicon's", at: "Media/Dictionaries/study/dictionary.png", in: library)
+        let folders = libraryFolders(library, kind == .book ? "Study" : "study", kind)
+        for candidate in LampBookMediaFiles.Kind.allCases {
+            let name = "\(candidate).png"
+            #expect((LampBookMediaFiles.url(for: name, in: folders) != nil) == (kind == candidate))
+        }
+    }
+
+    @Test(arguments: [LampBookMediaFiles.Kind.commentary, .dictionary])
+    func publishedFilesBelongOnlyToTheirKind(_ kind: LampBookMediaFiles.Kind) throws {
+        let (root, cache) = try makePhone()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let directory = kind == .dictionary ? "DictionaryMedia" : "CommentaryMedia"
+        let other: LampBookMediaFiles.Kind = kind == .dictionary ? .commentary : .dictionary
+        for phone in [true, false] {
+            func folders(_ kind: LampBookMediaFiles.Kind) -> LampBookMediaFiles.PlainFolders {
+                { id, others in
+                    phone ? LampBookMediaFiles.cacheFolders(cacheRootURL: cache, moduleID: id, kind: kind, otherModulesOfKind: others)
+                          : LampBookMediaFiles.libraryFolders(libraryRootURL: root, moduleID: id, kind: kind, otherModulesOfKind: others)
+                }
+            }
+            for owner in [kind, other] {
+                let path = phone ? "\(owner.mediaDirectory)Cache" : "Media/\(owner.folder)"
+                try write("own", at: "\(path)/study/\(owner).png", in: root)
+            }
+            let ids = LampBookMediaFiles.PlainIDs(kind: kind, modules: ["study"], remotePaths: ["\(other.mediaDirectory)/Study/x.png"])
+            let own = folders(kind)
+            let found = LampBookMediaFiles.outgoing(ids: ids, folders: own)
+            #expect(found.files.map(\.remotePath) == ["\(directory)/study/\(kind).png"])
+            #expect(LampBookMediaFiles.outgoing(ids: ids, folders: folders(other)).files.isEmpty)
+            #expect(LampBookMediaFiles.url(for: "\(other).png", in: own("study", [])) == nil)
+        }
+    }
+
+    @Test func dictionaryDownloadsUseTheirOwnCacheAndTheServersSpelling() throws {
+        let (root, cache) = try makePhone()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folders: LampBookMediaFiles.DictionaryFolders = { id, others in
+            LampBookMediaFiles.cacheFolders(cacheRootURL: cache, moduleID: id, kind: .dictionary, otherModulesOfKind: others)
+        }
+        let ids = LampBookMediaFiles.DictionaryIDs(dictionaries: ["d"], remotePaths: ["DictionaryMedia/d/Old.png"])
+        let path = "DictionaryMedia/d/map.png"
+        let local = root.appendingPathComponent("DictionaryMediaCache/d/map.png")
+        #expect(LampBookMediaFiles.installURL(forDictionaryRemotePath: path, ids: ids, folders: folders) == local)
+        #expect(LampBookMediaFiles.installURL(forDictionaryRemotePath: path, ids: ids, folders: phoneCommentaries(cache)) == nil)
+        #expect(LampBookMediaFiles.installURL(forDictionaryRemotePath: "CommentaryMedia/d/map.png", ids: ids, folders: folders) == nil)
+        let media = ["map.png", "map.png", "old.png", "maps/nested.png"].map {
+            LampBookMedia(id: $0, type: "image", filename: $0, mimeType: "image/png")
+        }
+        let items = LampBookMediaFiles.referencedMedia(ofDictionary: "d", media: media, ids: ids, folders: folders)
+        #expect(items.map(\.remotePath) == [path])
+        #expect(items.map(\.localURL) == [local])
+        let shared = LampBookMediaFiles.DictionaryIDs(dictionaries: ["d"], remotePaths: ["DictionaryMedia/D/x.png"])
+        #expect(LampBookMediaFiles.referencedMedia(ofDictionary: "d", media: media, ids: shared, folders: folders).isEmpty)
+        #expect(LampBookMediaFiles.unsynced(dictionaryID: "two words")?.localizedDescription.contains("dictionary") == true)
     }
 
     /// An ID that is not one name a folder can have has no folder at all:
@@ -304,10 +353,11 @@ struct LampBookMediaFilesTests {
     /// A commentary's pictures are kept in the library's
     /// `Media/Commentaries/<commentary>`, which is where they are read and
     /// where one that arrives is put.
-    @Test func aCommentaryKeepsItsPicturesInItsOwnLibraryFolder() {
+    @Test(arguments: [LampBookMediaFiles.Kind.commentary, .dictionary])
+    func mediaUsesItsOwnLibraryFolder(_ kind: LampBookMediaFiles.Kind) {
         let root = URL(fileURLWithPath: "/library", isDirectory: true)
-        let folders = libraryFolders(root, "nic", .commentary)
-        #expect(folders.read.map(\.path) == ["/library/Media/Commentaries/nic"])
+        let folders = libraryFolders(root, "nic", kind)
+        #expect(folders.read.map(\.path) == ["/library/Media/\(kind.folder)/nic"])
         #expect(folders.install == folders.read[0])
         #expect(folders.anchor == root)
     }
@@ -316,13 +366,14 @@ struct LampBookMediaFilesTests {
     /// none a folder, an escape or a web address, so reading one fetches
     /// nothing. A book's keep the book's rules. The folders say whose they
     /// are, so a lookup in a commentary's keeps its rules unasked.
-    @Test func aCommentarysNamesArePlain() throws {
-        #expect(LampBookMediaFiles.relativePath(forFilename: "map-1_a.png", kind: .commentary) == "map-1_a.png")
+    @Test(arguments: [LampBookMediaFiles.Kind.commentary, .dictionary])
+    func mediaNamesArePlain(_ kind: LampBookMediaFiles.Kind) throws {
+        #expect(LampBookMediaFiles.relativePath(forFilename: "map-1_a.png", kind: kind) == "map-1_a.png")
         for name in [
             "plates/map.png", "Figure%201.png", "Figure 1.png", ".cover.png", "a\\b.png", "\u{e9}.png",
             "https://example.com/a.png", "", String(repeating: "a", count: 256),
         ] {
-            #expect(LampBookMediaFiles.relativePath(forFilename: name, kind: .commentary) == nil, "\(name)")
+            #expect(LampBookMediaFiles.relativePath(forFilename: name, kind: kind) == nil, "\(name)")
         }
         #expect(LampBookMediaFiles.relativePath(forFilename: "plates/map.png") == "plates/map.png")
         #expect(LampBookMediaFiles.relativePath(forFilename: "Figure%201.png") == "Figure 1.png")
@@ -330,11 +381,11 @@ struct LampBookMediaFilesTests {
         let cache = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: cache) }
         try write("in a folder", at: "a/plates/map.png", in: cache)
-        try write("in a folder", at: "Media/Commentaries/a/plates/map.png", in: cache)
+        try write("in a folder", at: "Media/\(kind.folder)/a/plates/map.png", in: cache)
         try write("escaped", at: "a/Figure 1.png", in: cache)
         let book = phoneFolders(cache)("a")
-        for commentary in [phoneFolders(cache, .commentary)("a"), libraryFolders(cache, "a", .commentary)] {
-            #expect(commentary.kind == .commentary)
+        for commentary in [phoneFolders(cache, kind)("a"), libraryFolders(cache, "a", kind)] {
+            #expect(commentary.kind == kind)
             #expect(LampBookMediaFiles.url(for: "plates/map.png", in: commentary) == nil)
             #expect(LampBookMediaFiles.url(for: "Figure%201.png", in: commentary) == nil)
             #expect(LampBookMediaFiles.url(for: "https://example.com/a.png", in: commentary) == nil)

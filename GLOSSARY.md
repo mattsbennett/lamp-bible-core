@@ -116,9 +116,9 @@ _Avoid_: built-ins, defaults
 _In code_: the bundled archive (`LampBundledModules`)
 
 **Media files**:
-The pictures and recordings a book or **Commentary** names, kept in folders of
-their own beside its **Module**; a shared `.lamp` may carry them inside.
-_Avoid_: assets, attachments, images (for both kinds)
+The pictures and recordings named by a book, a **Commentary** or a **Lexicon**'s
+articles, kept beside the **Module**. A shared book or **Commentary** may carry them inside.
+_Avoid_: assets, attachments, images (for pictures and recordings together)
 
 ## Lexicon
 

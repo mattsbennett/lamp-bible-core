@@ -73,7 +73,7 @@ struct LexiconArticleTests {
             "footnoteReference": "articleFootnoteReference", "annotatedText": "articleText", "textValue": "articleTextValue",
             "listItem": "articleListItem", "tableCell": "articleTableCell", "tableRow": "articleTableRow",
             "legendEntry": "articleLegendEntry", "figureChild": "articleFigureChild", "contentBlock": "articleBlock",
-            "linkVerse": "linkVerse",
+            "linkVerse": "linkVerse", "mediaReference": "articleMediaReference",
         ]
         for (name, copy) in renamed {
             let expected = SchemaBlockCopy.copied(book[name] as Any, renamed: renamed)
@@ -98,6 +98,73 @@ struct LexiconArticleTests {
         #expect(rows.map { $0["key"] as String } == ["sanctuary", "synagogue", "temple"])
         #expect(rows.map { $0["division"] as String? } == ["S", "S", "T"])
         #expect(rows.map { $0["order_index"] as Int } == [0, 1, 2])
+    }
+
+    @Test func eachArticleStoresOnlyItsOwnMediaOnceInSourceOrder() throws {
+        let map = ["id": "map", "type": "image", "filename": "a.png", "mimeType": "image/png"]
+        let song = ["id": "song", "type": "audio", "filename": "b.wav", "mimeType": "audio/wav"]
+        let figure: [String: Any] = ["type": "figure", "children": [["type": "image", "mediaId": "map"]]]
+        let audio = Self.paragraph("sing", [["type": "media", "start": 0, "end": 4,
+                                             "data": ["mediaId": "song", "mediaType": "audio"]]])
+        var root = Self.lexicon([Self.article("a", [figure, audio, figure]), Self.article("b", [figure]),
+                                 Self.article("c", [Self.paragraph("plain")])])
+        root["media"] = [song, map]
+        let (queue, folder) = try Self.compiled(root)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let rows = try queue.read { db in
+            try String?.fetchAll(db, sql: "SELECT media_json FROM dictionary_articles ORDER BY order_index")
+        }
+        let expected = try [SchemaBlockCopy.json([song, map]), SchemaBlockCopy.json([map]), nil]
+        #expect(rows == expected)
+    }
+
+    @Test func eachArticlesMediaListMustFitInOneMiB() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let map = ["id": "map", "type": "image", "filename": "map.png", "mimeType": "image/png"]
+        var chart = ["id": "chart", "type": "image", "filename": "chart.png", "mimeType": "image/png", "alt": "é"]
+        let overhead = try SchemaBlockCopy.json([map, chart]).utf8.count
+        let picture = ["type": "image", "mediaId": "map"]
+        var root = Self.lexicon([Self.article("a", [picture]),
+                                 Self.article("b", [picture, ["type": "image", "mediaId": "chart"], picture])])
+        for bytes in [1_048_575, 1_048_576, 1_048_577] {
+            chart["alt"] = "é" + String(repeating: "x", count: bytes - overhead)
+            root["media"] = [map, chart]
+            do {
+                _ = try LampModuleCompiler().compile(
+                    root: root, sourceFilename: "arts.json", destinationURL: folder.appendingPathComponent("arts.lamp")
+                )
+                #expect(bytes <= 1_048_576)
+            } catch ModuleCompilationError.invalidValue(let path, let expected) {
+                #expect(bytes == 1_048_577)
+                #expect(path == "/entries/1/blocks")
+                #expect(expected.contains("1048576"))
+            }
+        }
+    }
+
+    @Test func aLexiconsMediaNamesArePlainDistinctAndMatchTheirUses() throws {
+        let image = ["id": "map", "type": "image", "filename": "a.png", "mimeType": "image/png"]
+        var root = Self.lexicon([Self.article("a", [["type": "image", "mediaId": "map"]])])
+        func errors(_ change: [String: String], second: Bool = false) throws -> [String] {
+            let changed = image.merging(change) { _, new in new }
+            root["media"] = second ? [image, changed] : [changed]
+            return try Self.errors(root)
+        }
+        #expect(try errors(["id": "MAP"]) == ["/entries/0/blocks/0"])
+        #expect(try errors(["type": "audio"]) == ["/entries/0/blocks/0"])
+        #expect(try errors(["filename": "maps/a.png"]) == ["/media/0/filename"])
+        #expect(try errors(["id": "other", "filename": "A.png"], second: true) == ["/media/1/filename"])
+        #expect(try errors(["filename": "b.png"], second: true) == ["/media/1/id"])
+        #expect(try errors(["id": "m ap", "filename": "b.png"], second: true) == ["/media/1/id"])
+        root["media"] = [image]
+        var meta = try #require(root["meta"] as? [String: String])
+        meta["id"] = "two words"
+        root["meta"] = meta
+        let report = try Self.inspect(root)
+        #expect(report.issues.contains { $0.path == "/meta/id" && $0.severity == .warning && $0.message.contains("pictures") })
     }
 
     /// An article's words are its own row's and its search index's, never
@@ -173,8 +240,8 @@ struct LexiconArticleTests {
     }
 
     /// What the schema cannot say, read as a commentary's front matter is:
-    /// ids unique in the entry, no note cited, and no media yet.
-    @Test func anArticleIsReadWholeAndCitesNoNoteOrMedia() throws {
+    /// ids unique in the entry, no note cited, and no unnamed media.
+    @Test func anArticleIsReadWholeAndCitesNoNoteOrUnnamedMedia() throws {
         // The same id in two blocks of an entry, but not in two entries.
         let twice = Self.lexicon([Self.article("aaron", [Self.paragraph("a", id: "x"), Self.paragraph("b", id: "x")])])
         #expect(try Self.errors(twice) == ["/entries/0/blocks/1/id"])

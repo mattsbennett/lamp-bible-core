@@ -13,6 +13,37 @@ import Testing
 /// controller; these run anywhere core does, Linux included.
 @MainActor
 struct LampSyncLibraryPassInstallChecksTests {
+    @Test func aNewDictionaryHoldsBackOnlyItsKindsFirstCopies() async throws {
+        let publisher = try Client()
+        let other = try Client(sharing: publisher.store)
+        defer { publisher.remove(); other.remove() }
+        let server = publisher.store
+        _ = try await other.library.install(from: DictionaryMediaFixture.lamp(id: "new", in: other.root))
+        _ = try await other.pass()
+        _ = try await publisher.library.install(from: DictionaryMediaFixture.lamp(id: "words", in: publisher.root))
+        _ = try await publisher.library.install(from: CommentaryFixture.lamp(id: "study", pictures: ["one.png"], in: publisher.root))
+        let bytes = Data("picture".utf8)
+        for folder in ["Dictionaries/words", "Commentaries/study"] {
+            let url = publisher.library.rootURL.appendingPathComponent("Media/\(folder)/one.png")
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try bytes.write(to: url)
+        }
+        let picture = "DictionaryMedia/words/one.png"
+        let installed = try await publisher.pass()
+        #expect(installed.contains("Dictionaries/new.lamp"))
+        #expect(server.body(at: picture) == nil)
+        #expect(server.body(at: "CommentaryMedia/study/one.png") == bytes)
+        _ = try await publisher.pass()
+        #expect(server.body(at: picture) == bytes)
+        let received = try await other.pass()
+        #expect(received.contains(picture))
+        let local = other.library.rootURL.appendingPathComponent("Media/Dictionaries/words/one.png")
+        #expect(try Data(contentsOf: local) == bytes)
+        server.forgetAsked()
+        _ = try await other.pass()
+        #expect(!server.asked.contains { $0.hasPrefix("DictionaryMedia/") })
+    }
+
     enum Collection: String, CaseIterable, Sendable {
         case notes, highlights, writing
 

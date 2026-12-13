@@ -23,6 +23,7 @@ struct LampWorkspaceLocalWorkTests {
             "Presentations/sunday.lampdeck",
             "Presentations/Assets/picture.png",
             "Media/Commentaries/esvsb/map-01.png",
+            "Media/Dictionaries/words/map.png",
             "WritingReview/advent.json",
             "AgentSkills/write-a-devotional/SKILL.md",
             "AgentWorkspaces/Writing/Advent/notes.md",
@@ -182,6 +183,8 @@ struct LampWorkspaceLocalWorkTests {
             // This Mac publishes the first copies, which may be put there by
             // hand: by folder, since a picture is never rewritten at a path.
             return ["Media/Commentaries", "Media/Commentaries/esvsb"]
+        case .dictionaryMedia:
+            return ["Media/Dictionaries", "Media/Dictionaries/words"]
         case .deck:
             return ["Presentations/sunday.lampdeck"]
         case .deckAsset:
@@ -205,7 +208,7 @@ struct LampWorkspaceLocalWorkTests {
         let marks = marks(library)
         let kinds: [LampSyncFileKind] =
             LampSyncContentKind.allCases.map { .module($0) }
-                + [.devotionalMedia, .bookMedia, .commentaryMedia, .deck, .deckAsset, .workspaceFile,
+                + [.devotionalMedia, .bookMedia, .commentaryMedia, .dictionaryMedia, .deck, .deckAsset, .workspaceFile,
                    .writingReview, .writingDocument]
 
         for kind in kinds {

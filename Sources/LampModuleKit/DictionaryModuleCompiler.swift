@@ -13,6 +13,13 @@ extension LampModuleCompiler {
         // before it, they are kept with the entry's other fields, as any
         // field it does not name was.
         let readsArticles = JSONSupport.string(meta["schemaVersion"]) == ModuleJSONInspector.lexiconVersionArticles
+        // Index once so compiling an article visits only the entries it names.
+        var media: [LampExactID: (index: Int, entry: [String: Any])] = [:]
+        if readsArticles, let list = root["media"] as? [[String: Any]] {
+            for (index, entry) in list.enumerated() {
+                if let id = entry["id"] as? String { media[LampExactID(id)] = (index, entry) }
+            }
+        }
         var articleCount = 0
         let queue = try makeDatabaseQueue(at: databaseURL)
 
@@ -77,7 +84,7 @@ extension LampModuleCompiler {
                 )
                 if readsArticles, let blocks = entry["blocks"], !(blocks is NSNull) {
                     try insertArticle(
-                        blocks, entry: entry, key: key, orderIndex: index, moduleID: moduleID, path: "\(path)/blocks", in: db
+                        blocks, media: media, entry: entry, key: key, orderIndex: index, moduleID: moduleID, path: "\(path)/blocks", in: db
                     )
                     articleCount += 1
                 }
@@ -95,7 +102,8 @@ extension LampModuleCompiler {
     /// Strong's number or a search of senses never scans an article, and an
     /// older reader finds no entry by words it cannot show.
     private func insertArticle(
-        _ blocks: Any, entry: [String: Any], key: String, orderIndex: Int, moduleID: String, path: String, in db: Database
+        _ blocks: Any, media: [LampExactID: (index: Int, entry: [String: Any])],
+        entry: [String: Any], key: String, orderIndex: Int, moduleID: String, path: String, in db: Database
     ) throws {
         // Read as the inspector read it, which refused anything this would
         // lose.
@@ -106,14 +114,26 @@ extension LampModuleCompiler {
         ) else {
             throw ModuleCompilationError.invalidValue(path: path, expected: "an article's blocks")
         }
+        var named: [LampBlockMedia.MediaReference] = []
+        if !media.isEmpty {
+            LampBlockMedia.collectMediaIDs(inBlocks: blocks, path: path, into: &named, allAnnotations: true)
+        }
+        let ids = Set(named.compactMap { $0.id.map(LampExactID.init) })
+        let entries = ids.compactMap { media[$0] }.sorted { $0.index < $1.index }.map(\.entry)
+        let mediaJSON = try JSONSupport.jsonString(entries)
+        if let mediaJSON, mediaJSON.utf8.count > LampModuleCompiledSchema.articleMediaBytes {
+            throw ModuleCompilationError.invalidValue(
+                path: path, expected: "an article media list of at most \(LampModuleCompiledSchema.articleMediaBytes) bytes"
+            )
+        }
         // Shown in a list and stored whole, a NUL as a space, as a front
         // matter section's title is.
         let title = (JSONSupport.string(entry["lemma"]) ?? key).replacingOccurrences(of: "\0", with: " ")
         try db.execute(
             sql: """
                 INSERT INTO dictionary_articles (
-                    id, module_id, key, title, division, order_index, blocks_json, search_text
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    id, module_id, key, title, division, order_index, blocks_json, media_json, search_text
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
             arguments: [
                 "\(moduleID):\(key)",
@@ -125,6 +145,7 @@ extension LampModuleCompiler {
                 JSONSupport.string(entry["division"])?.replacingOccurrences(of: "\0", with: " "),
                 orderIndex,
                 body.blocksJSON,
+                mediaJSON,
                 [title, body.searchText].filter { !$0.isEmpty }.joined(separator: Self.searchTextBoundary)
                     .replacingOccurrences(of: "\0", with: " "),
             ]
@@ -178,7 +199,8 @@ extension LampModuleCompiler {
                 division TEXT,
                 order_index INTEGER NOT NULL,
                 blocks_json TEXT NOT NULL,
-                search_text TEXT NOT NULL DEFAULT ''
+                search_text TEXT NOT NULL DEFAULT '',
+                media_json TEXT
             )
             """)
         try db.execute(sql: "CREATE INDEX idx_dict_article_key ON dictionary_articles(module_id, key)")

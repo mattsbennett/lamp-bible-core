@@ -34,6 +34,7 @@ struct LampSyncLocalWorkTests {
             "Presentations/sunday.lampdeck",
             "Presentations/Assets/picture.png",
             "Media/Commentaries/esvsb/map-01.png",
+            "Media/Dictionaries/esvsb/map-01.png",
             "WritingReview/advent.json",
             "Indexes/StrongsIndex.sqlite",
             "Bundled/bundled_modules.db.zlib",
@@ -122,36 +123,38 @@ struct LampSyncLocalWorkTests {
         #expect(marks["Modules/mcheyne.lamp"] == nil)
     }
 
-    // MARK: - A commentary's pictures
+    // MARK: - Media added by hand
 
-    /// A picture put in a commentary's folder by hand is recorded nowhere
+    /// A picture put in a module's folder by hand is recorded nowhere
     /// else, and this Mac is the one that publishes it first.
-    @Test func aPictureAddedToACommentarysFolderIsWorkToPublish() throws {
+    @Test(arguments: ["Dictionaries", "Commentaries"])
+    func aPictureAddedToAModuleFolderIsWorkToPublish(_ folder: String) throws {
         let library = try makeLibrary()
         defer { try? fileManager.removeItem(at: library) }
         let before = marks(library)
 
-        try write("a map", to: library.appendingPathComponent("Media/Commentaries/esvsb/map-02.png"))
+        try write("a map", to: library.appendingPathComponent("Media/\(folder)/esvsb/map-02.png"))
 
         let after = marks(library)
         #expect(after != before)
-        #expect(after["Media/Commentaries/esvsb"] != before["Media/Commentaries/esvsb"])
+        #expect(after["Media/\(folder)/esvsb"] != before["Media/\(folder)/esvsb"])
     }
 
-    /// And a commentary's first picture, which makes its folder.
-    @Test func aCommentarysNewFolderIsWorkToPublish() throws {
+    /// And a module's first picture, which makes its folder.
+    @Test(arguments: ["Dictionaries", "Commentaries"])
+    func aNewMediaFolderIsWorkToPublish(_ folder: String) throws {
         let library = try makeLibrary()
         defer { try? fileManager.removeItem(at: library) }
         let before = marks(library)
 
-        try write("a chart", to: library.appendingPathComponent("Media/Commentaries/nic-romans/chart.png"))
+        try write("a chart", to: library.appendingPathComponent("Media/\(folder)/nic-romans/chart.png"))
 
         let after = marks(library)
         #expect(after != before)
-        #expect(after["Media/Commentaries/nic-romans"] != nil)
-        #expect(after["Media/Commentaries"] != before["Media/Commentaries"])
+        #expect(after["Media/\(folder)/nic-romans"] != nil)
+        #expect(after["Media/\(folder)"] != before["Media/\(folder)"])
         // By folder: the pictures themselves are not listed one by one.
-        #expect(after["Media/Commentaries/nic-romans/chart.png"] == nil)
+        #expect(after["Media/\(folder)/nic-romans/chart.png"] == nil)
     }
 
     // MARK: - Decks

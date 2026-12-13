@@ -431,6 +431,19 @@ struct LampModuleMediaImportTests {
         #expect(chapter.verses.first?.text == "In the beginning")
     }
 
+    @Test func aSharedDictionaryKeepsReferencesButPlacesNoFiles() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let plain = try DictionaryMediaFixture.lamp(id: "words", in: fixture.root)
+        let source = try fixture.carrying(plain, files: [("one.png", Self.one)])
+        let installation = try await fixture.library.installReporting(from: source)
+        #expect(LampModuleMedia.folderKind(.dictionary) == .dictionary)
+        #expect(installation.media.skippedForKind == 1)
+        #expect(!FileManager.default.fileExists(atPath: fixture.libraryRoot.appendingPathComponent("Media").path))
+        let article = try await fixture.library.dictionaryArticle(moduleID: "words", key: "map")
+        #expect(article?.media.map(\.filename) == ["one.png"])
+    }
+
     // MARK: Refused whole
 
     /// Each malformed table refuses the file before anything is written.

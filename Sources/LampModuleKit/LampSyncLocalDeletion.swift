@@ -94,7 +94,7 @@ public enum LampSyncLocalDeletion: Equatable, Sendable {
             }
             return LampWritingWorkspaceLayout.skillFile(ofPath: path)
                 .map(Self.skillFile) ?? .unsupported
-        case .devotionalMedia, .noteMedia, .bookMedia, .commentaryMedia:
+        case .devotionalMedia, .noteMedia, .bookMedia, .commentaryMedia, .dictionaryMedia:
             return .unsupported
         }
     }

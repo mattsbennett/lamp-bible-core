@@ -372,5 +372,8 @@ separately) is item 5c of the document provenance addendum of 2026-12-11
 0170 (an inventory dates a returned source past its deletion) covers source
 returns and removals in a writing workspace.
 
-0171 (sync keeps notes and writing modules outside the personal collections
+0171 (a lexicon's media is listed per article and synced under DictionaryMedia)
+covers lexicon 3.1 pictures and recordings.
+
+0172 (sync keeps notes and writing modules outside the personal collections
 read-only) records the owner's decision of 2026-12-12.

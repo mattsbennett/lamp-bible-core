@@ -1,29 +1,7 @@
 import Foundation
 
-/// A book's pictures, as files, and a commentary's.
-///
-/// They are not inside the module: its `media_json` holds only each
-/// picture's metadata. So the files are a library's only copy, and a device
-/// that drops them shows the book with its pictures missing. This holds the
-/// rules every app follows for them:
-///
-/// - which files are a book's,
-/// - where each goes on the server (`BookMedia/<book>/<path>`),
-/// - where one that arrives is put,
-/// - where a picture a book or a commentary names is found (`Kind`).
-///
-/// Where an app keeps them is handed in as folders, one list per module,
-/// which core builds for both apps. The Mac keeps them in its library
-/// (`libraryFolders`). The phone keeps them in its module media cache
-/// (`cacheFolders`): a book's in `ModuleMediaCache/<book>`, which every kind
-/// of module shares, and a commentary's beside it, in
-/// `CommentaryMediaCache/<commentary>`, which only commentaries use.
-///
-/// A commentary's pictures sync by the same rules, under
-/// `CommentaryMedia/<commentary>/<name>`: gathered, installed and named by
-/// the server alike, each its own call beside the book's, and each only
-/// from folders of the commentary kind. They differ in their names, each
-/// one plain name in no folder.
+/// Books may name nested or escaped paths. Commentaries and lexicons use
+/// plain names in folders only their kind writes, on disk and on the server.
 public enum LampBookMediaFiles {
     /// Which kind of module's pictures a set of folders holds. Each keeps
     /// its own folder in a library, and its own rule for the names it gives.
@@ -33,6 +11,41 @@ public enum LampBookMediaFiles {
         /// A commentary's names are plain (`isPlainMediaPath`), as its
         /// compiler refuses any other.
         case commentary
+        case dictionary
+
+        package var usesPlainNames: Bool { self != .book }
+
+        package var mediaKind: LampSyncFileKind {
+            switch self {
+            case .book: .bookMedia
+            case .commentary: .commentaryMedia
+            case .dictionary: .dictionaryMedia
+            }
+        }
+
+        package var mediaDirectory: String {
+            switch self {
+            case .book: LampSyncFolderLayout.bookMediaDirectory
+            case .commentary: LampSyncFolderLayout.commentaryMediaDirectory
+            case .dictionary: LampSyncFolderLayout.dictionaryMediaDirectory
+            }
+        }
+
+        package var moduleKind: LampModuleKind {
+            switch self {
+            case .book: .book
+            case .commentary: .commentary
+            case .dictionary: .dictionary
+            }
+        }
+
+        fileprivate func remotePath(_ moduleID: String, _ filename: String) throws -> String {
+            switch self {
+            case .dictionary: try LampSyncFolderLayout.dictionaryMediaPath(moduleID: moduleID, filename: filename)
+            case .commentary: try LampSyncFolderLayout.commentaryMediaPath(moduleID: moduleID, filename: filename)
+            case .book: try LampSyncFolderLayout.bookMediaPath(moduleID: moduleID, path: filename)
+            }
+        }
 
         /// The folder under a library's `Media` that holds this kind's
         /// pictures, one folder per module.
@@ -40,6 +53,7 @@ public enum LampBookMediaFiles {
             switch self {
             case .book: "Books"
             case .commentary: "Commentaries"
+            case .dictionary: "Dictionaries"
             }
         }
     }
@@ -87,13 +101,8 @@ public enum LampBookMediaFiles {
         /// may be a link, so a link above a book's folder cannot send its
         /// pictures somewhere else. Nil checks from each book folder down.
         public let anchor: URL?
-        /// The folders among `read` that hold this kind's pictures alone,
-        /// which no other kind of module writes to: the Mac's
-        /// `Media/Books/<book>` for a book, and `Media/Commentaries/<commentary>`
-        /// for a commentary, and the phone's `CommentaryMediaCache/<commentary>`.
-        /// Where two kinds of module claim one ID, these are still this
-        /// one's. None for a book on a phone, whose cache holds every
-        /// module's pictures.
+        /// Folders only this kind writes to. Commentaries and lexicons
+        /// have one on both devices. Books share the phone's cache.
         public let kindOnly: [URL]
         /// `kindOnly`, by the name it had when only books had folders.
         public var bookOnly: [URL] { kindOnly }
@@ -124,8 +133,7 @@ public enum LampBookMediaFiles {
     /// note's, and one called `Commentaries` every commentary's. A book of
     /// that ID whose pictures were kept there alone stops finding them.
     ///
-    /// A commentary's are `Media/Commentaries/<commentary>` alone: it has no
-    /// older layout, and none it shares with a book of its ID.
+    /// Commentaries and lexicons use only their own kind's folder.
     ///
     /// No folder at all — nothing read, nothing installed — for an ID that is
     /// not one name a folder can have: a module ID may be `..`, and
@@ -165,7 +173,7 @@ public enum LampBookMediaFiles {
             let nowhere = libraryRootURL.appendingPathComponent("Media/\(kind.folder)", isDirectory: true)
             return Folders(read: [], install: nowhere, anchor: libraryRootURL, kind: kind)
         }
-        if kind == .commentary {
+        if kind.usesPlainNames {
             let folder = libraryRootURL.appendingPathComponent(
                 "Media/\(kind.folder)/\(moduleID)", isDirectory: true
             )
@@ -184,17 +192,9 @@ public enum LampBookMediaFiles {
     /// for a library. `cacheRootURL` is the phone's module media cache,
     /// `ModuleMediaCache`.
     ///
-    /// A book's are `ModuleMediaCache/<book>`, as they have always been,
-    /// which the cache's other kinds of module share. A commentary's are
-    /// `CommentaryMediaCache/<commentary>`, beside the cache, which only
-    /// commentaries use: in a folder every kind shares, a book removed and a
-    /// commentary of its ID installed after it would publish the book's
-    /// pictures left behind as the commentary's. Beside the cache, not in
-    /// it, since every name in it is some module's: one inside it would be
-    /// a book's folder too, and what an older phone kept for that book
-    /// would read as commentaries'. Found by Codex. Core places it from the
-    /// cache, so the phone has one folder to name. A commentary's pictures
-    /// are new, so nothing is kept anywhere else.
+    /// A book uses the shared cache. A commentary or lexicon uses
+    /// `CommentaryMediaCache` or `DictionaryMediaCache` beside it. A folder
+    /// inside the cache could belong to a book with that name.
     ///
     /// No folder — nothing read, nothing installed — for an ID that is no
     /// folder name, or that shares its folder with another module of the
@@ -205,27 +205,18 @@ public enum LampBookMediaFiles {
         kind: Kind,
         otherModulesOfKind: [String]
     ) -> Folders {
-        let root = kind == .commentary ? commentaryCacheRoot(cacheRootURL) : cacheRootURL
-        // A commentary's are checked from the cache's own folder down, so a
-        // link at `CommentaryMediaCache` itself, to the book cache say, is
-        // refused as one below it is. Anchored at `CommentaryMediaCache`,
-        // the anchor's exemption let it through. Found by Codex.
-        let anchor = kind == .commentary ? cacheRootURL.deletingLastPathComponent() : cacheRootURL
+        // Check links from the parent down, including the cache folder itself.
+        let anchor = kind.usesPlainNames ? cacheRootURL.deletingLastPathComponent() : cacheRootURL
+        let root = kind.usesPlainNames
+            ? anchor.appendingPathComponent("\(kind.mediaDirectory)Cache", isDirectory: true) : cacheRootURL
         guard hasAFolder(moduleID, otherModulesOfKind: otherModulesOfKind) else {
             return Folders(read: [], install: root, anchor: anchor, kind: kind)
         }
         let folder = root.appendingPathComponent(moduleID, isDirectory: true)
         return Folders(
             read: [folder], install: folder, anchor: anchor,
-            kindOnly: kind == .commentary ? [folder] : [], kind: kind
+            kindOnly: kind.usesPlainNames ? [folder] : [], kind: kind
         )
-    }
-
-    /// The phone's folder for every commentary's pictures, beside its module
-    /// media cache.
-    static func commentaryCacheRoot(_ cacheRootURL: URL) -> URL {
-        cacheRootURL.deletingLastPathComponent()
-            .appendingPathComponent("CommentaryMediaCache", isDirectory: true)
     }
 
     /// Whether a module may have a folder of its own here: its ID one name a
@@ -273,7 +264,7 @@ public enum LampBookMediaFiles {
     /// hidden file, say — is refused here, so that an import refuses it too
     /// rather than keep a picture that never reaches another device.
     ///
-    /// A commentary's name is plain (`isPlainMediaPath`), and kept as it is:
+    /// A commentary or lexicon name is plain (`isPlainMediaPath`), and kept as it is:
     /// there is nothing in it to decode. Its compiler asks this too, so a
     /// name it lets into a module is one every device finds.
     public static func relativePath(forFilename filename: String, kind: Kind = .book) -> String? {
@@ -282,12 +273,12 @@ public enum LampBookMediaFiles {
             guard let relative = LampPortableBookJSON.safeRelativeMediaPath(filename),
                   isPublishable(relative) else { return nil }
             return relative
-        case .commentary:
+        case .commentary, .dictionary:
             return isPlainMediaPath(filename) && isPublishable(filename) ? filename : nil
         }
     }
 
-    /// A commentary's media name: one name of ASCII letters, digits, `.`,
+    /// A commentary or lexicon media name: one name of ASCII letters, digits, `.`,
     /// `_` and `-`, not starting with `.`, 255 bytes at most — no folders, as
     /// none of the study Bible's has.
     /// Each looser rule review found one more name that escaped it — a
@@ -298,7 +289,7 @@ public enum LampBookMediaFiles {
     /// keep to it.
     static func isPlainMediaPath(_ filename: String) -> Bool {
         let allowed = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-".utf8)
-        let bytes = Array(filename.utf8)
+        let bytes = filename.utf8
         guard (1...255).contains(bytes.count) else { return false }
         return bytes.first != UInt8(ascii: ".") && bytes.allSatisfy(allowed.contains)
     }
@@ -314,7 +305,7 @@ public enum LampBookMediaFiles {
         // Folders that read nowhere install nowhere, and a commentary's
         // only under its own spelling (`isNamedAsItself`).
         guard !folders.read.isEmpty,
-              folders.kind != .commentary || isNamedAsItself(folders.install, fileManager: fileManager),
+              !folders.kind.usesPlainNames || isNamedAsItself(folders.install, fileManager: fileManager),
               let relative = relativePath(forFilename: filename, kind: folders.kind) else { return nil }
         let url = folders.install.appendingPathComponent(relative)
         return isReachedWithoutLinks(url, from: folders.install, anchor: folders.anchor, fileManager: fileManager)
@@ -358,7 +349,7 @@ public enum LampBookMediaFiles {
     /// spelling, so a removed `Study`'s is never shown as a later `study`'s
     /// (`isNamedAsItself`). Found by Codex.
     private static func spelledRoots(_ folders: Folders, fileManager: FileManager) -> [URL] {
-        folders.kind == .commentary
+        folders.kind.usesPlainNames
             ? folders.read.filter { isNamedAsItself($0, fileManager: fileManager) } : folders.read
     }
 
@@ -411,7 +402,7 @@ public enum LampBookMediaFiles {
     /// Only from folders of `kind`: another kind's are not this kind's to
     /// publish, whatever the caller handed in.
     private static func gathered(
-        _ moduleIDs: Set<String>,
+        _ moduleIDs: some Sequence<String>,
         as kind: Kind,
         fileManager: FileManager,
         folders: (String) -> Folders,
@@ -419,7 +410,7 @@ public enum LampBookMediaFiles {
     ) -> (files: [File], unplaceable: [Unplaceable]) {
         var files: [File] = []
         var unplaceable: [Unplaceable] = []
-        for moduleID in moduleIDs.sorted() {
+        for moduleID in moduleIDs.sorted(by: { $0.utf8.lexicographicallyPrecedes($1.utf8) }) {
             var taken = Set<String>()
             let bookFolders = folders(moduleID)
             guard bookFolders.kind == kind else { continue }
@@ -538,29 +529,20 @@ public enum LampBookMediaFiles {
             ? url : nil
     }
 
-    // MARK: - A commentary's pictures
+    // MARK: - Plain names
 
-    /// Builds one commentary's folders here, given every commentary ID it
-    /// must be told apart from: `libraryFolders` on a Mac and `cacheFolders`
-    /// on a phone, each for `.commentary` with `otherModulesOfKind`. Core
-    /// hands in that list, the commentaries installed here and those the
-    /// server names together, so no caller can build them against less.
-    public typealias CommentaryFolders = (_ moduleID: String, _ otherModulesOfKind: [String]) -> Folders
+    /// Build a module's folders against every spelling known to this pass.
+    public typealias PlainFolders = (_ moduleID: String, _ otherModulesOfKind: [String]) -> Folders
+    public typealias CommentaryFolders = PlainFolders
+    public typealias DictionaryFolders = PlainFolders
 
-    /// The pictures to publish for `moduleIDs`, gathered from each
-    /// commentary's folders as a book's are, but only from its `kindOnly`
-    /// ones, which only commentaries write to: the Mac's and the phone's
-    /// both have one. A folder other kinds share may hold another module's
-    /// pictures, or a removed one's, and none of them is the commentary's
-    /// to publish. A file whose name is not one plain name, or that lies in
-    /// a folder of its own, has no place on the server and is reported, not
-    /// published.
-    static func outgoing(
-        forCommentaryModuleIDs moduleIDs: Set<String>,
+    /// Only publish files from this kind's own folders.
+    private static func outgoing(
+        modules moduleIDs: [String], kind: Kind,
         folders: (String) -> Folders,
-        fileManager: FileManager = .default
+        fileManager: FileManager
     ) -> (files: [File], unplaceable: [Unplaceable]) {
-        gathered(moduleIDs, as: .commentary, fileManager: fileManager, folders: { moduleID in
+        gathered(moduleIDs, as: kind, fileManager: fileManager, folders: { moduleID in
             let given = folders(moduleID)
             return Folders(
                 read: given.read.filter { given.kindOnly.contains($0) && isNamedAsItself($0, fileManager: fileManager) },
@@ -568,67 +550,76 @@ public enum LampBookMediaFiles {
                 anchor: given.anchor, kindOnly: given.kindOnly, kind: given.kind
             )
         }) { moduleID, filename in
-            guard isPlainMediaPath(moduleID) else { throw UnsyncedCommentaryID(moduleID: moduleID) }
-            return try LampSyncFolderLayout.commentaryMediaPath(moduleID: moduleID, filename: filename)
+            if let reason = unsynced(moduleID, kind: kind) { throw reason }
+            return try kind.remotePath(moduleID, filename)
         }
     }
 
-    /// Why a commentary's pictures are not synced: its ID is not one plain
-    /// name, which a `CommentaryMedia` path must be. Each of its files is
-    /// reported with this, as any file sync cannot carry is.
-    public struct UnsyncedCommentaryID: LocalizedError, Equatable, Sendable {
+    public struct UnsyncedID: LocalizedError, Equatable, Sendable {
         public let moduleID: String
+        private let kind: Kind
 
-        /// Core's reason for `moduleID`, for an app to report as its own.
-        public init(moduleID: String) {
+        public init(moduleID: String, kind: Kind = .commentary) {
             self.moduleID = moduleID
+            self.kind = kind
         }
 
         public var errorDescription: String? {
-            "This commentary's pictures don't sync: its ID, \(moduleID), isn't a plain name of ASCII letters, digits, '.', '_' and '-'."
+            "This \(kind.moduleKind.rawValue)'s pictures don't sync: its ID, \(moduleID), isn't a plain name of ASCII letters, digits, '.', '_' and '-'."
         }
     }
 
-    /// Why a commentary's pictures don't sync, or nil where they do: its ID
-    /// is one plain ASCII name, as a `CommentaryMedia` path must be. The
-    /// rule `kind(of:)` keeps, for an app to report a commentary it holds.
-    public static func unsynced(commentaryID moduleID: String) -> UnsyncedCommentaryID? {
-        isPlainMediaPath(moduleID) ? nil : UnsyncedCommentaryID(moduleID: moduleID)
+    public typealias UnsyncedCommentaryID = UnsyncedID
+
+    package static func unsynced(_ moduleID: String, kind: Kind) -> UnsyncedID? {
+        isPlainMediaPath(moduleID) ? nil : UnsyncedID(moduleID: moduleID, kind: kind)
     }
 
-    /// Every commentary ID one pass meets, built once for it: those
-    /// installed here and those the server holds pictures for. Each one's
-    /// folders are built against all of them at once (`CommentaryFolders`):
-    /// `Study` and `study` named by the server, with neither installed here,
-    /// share one folder on a volume that ignores case, and each would
-    /// publish the other's pictures as its own. Whose a file is cannot be
-    /// told, so neither has the folder. Found by Codex.
-    ///
-    /// A list, each spelling once as bytes, not a `Set`, which holds `é`
-    /// and `e\u{301}` as one ID, as `libraryFolders` says: two installed
-    /// here whose IDs differ only in Unicode form are both seen, and share
-    /// nothing. Built once, rather than for each picture that arrives: the
-    /// server's paths are read once a pass, not once a file, and so is each
-    /// commentary folder's spelling on disk (`isNamedAsItself`), one listing
-    /// of its parent for the pass, not one for each picture taken in.
-    public struct CommentaryIDs: Equatable, Sendable {
+    public static func unsynced(commentaryID moduleID: String) -> UnsyncedCommentaryID? {
+        unsynced(moduleID, kind: .commentary)
+    }
+
+    public static func unsynced(dictionaryID moduleID: String) -> UnsyncedID? {
+        unsynced(moduleID, kind: .dictionary)
+    }
+
+    public typealias CommentaryIDs = PlainIDs
+    public typealias DictionaryIDs = PlainIDs
+
+    /// Installed modules and those named by the server, for one kind.
+    /// Two spellings that share a folder on disk get no folder at all.
+    /// Keep byte-distinct IDs, even when Swift considers their strings equal.
+    public struct PlainIDs: Equatable, Sendable {
+        package let kind: Kind
         public let ids: [String]
         let spellings = SpellingChecks()
 
-        public static func == (lhs: Self, rhs: Self) -> Bool { lhs.ids == rhs.ids }
+        public static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.kind == rhs.kind && lhs.ids.elementsEqual(rhs.ids, by: { $0.utf8.elementsEqual($1.utf8) })
+        }
 
-        /// The server's commentary pictures, by their path as a pass folds
+        /// The server's pictures of this kind, by their path as a pass folds
         /// paths (`LampSyncBundlePass.folded`), each spelling the server has.
         let named: [String: [String]]
 
         public init(commentaries: [String], remotePaths: some Sequence<String>) {
+            self.init(kind: .commentary, modules: commentaries, remotePaths: remotePaths)
+        }
+
+        public init(dictionaries: [String], remotePaths: some Sequence<String>) {
+            self.init(kind: .dictionary, modules: dictionaries, remotePaths: remotePaths)
+        }
+
+        package init(kind: Kind, modules: [String], remotePaths: some Sequence<String>) {
+            self.kind = kind
             var ids: [String] = []
+            var seen = Set<LampExactID>()
             func add(_ id: String) {
-                if !ids.contains(where: { $0.utf8.elementsEqual(id.utf8) }) { ids.append(id) }
+                if seen.insert(LampExactID(id)).inserted { ids.append(id) }
             }
-            commentaries.forEach(add)
+            modules.forEach(add)
             var named: [String: [String]] = [:]
-            for path in remotePaths where LampSyncFolderLayout.kind(of: path) == .commentaryMedia {
+            for path in remotePaths where LampSyncFolderLayout.kind(of: path) == kind.mediaKind {
                 if let id = LampPath.components(path).dropFirst().first { add(id) }
                 named[LampSyncBundlePass.folded(path), default: []].append(path)
             }
@@ -650,17 +641,13 @@ public enum LampBookMediaFiles {
         }
     }
 
-    /// The pictures a pass publishes for commentaries: those of every ID in
-    /// `ids`, the device's own commentaries and any the server already holds
-    /// pictures for, from the folders only commentaries use. No ID needs
-    /// leaving out for being another kind's too, as a book's does: no other
-    /// kind writes to those folders.
+    /// Publish only this kind's pictures, even when another kind shares an ID.
     public static func outgoing(
-        ids: CommentaryIDs,
-        folders: CommentaryFolders,
+        ids: PlainIDs,
+        folders: PlainFolders,
         fileManager: FileManager = .default
     ) -> (files: [File], unplaceable: [Unplaceable]) {
-        outgoing(forCommentaryModuleIDs: Set(ids.ids), fileManager: fileManager) { folders($0, ids.ids) }
+        outgoing(modules: ids.ids, kind: ids.kind, folders: { folders($0, ids.ids) }, fileManager: fileManager)
     }
 
     /// `outgoing(ids:folders:)`, for the commentaries installed here and
@@ -677,6 +664,14 @@ public enum LampBookMediaFiles {
         )
     }
 
+    public static func outgoing(
+        dictionaries: [String], remotePaths: some Sequence<String>,
+        folders: DictionaryFolders, fileManager: FileManager = .default
+    ) -> (files: [File], unplaceable: [Unplaceable]) {
+        outgoing(ids: DictionaryIDs(dictionaries: dictionaries, remotePaths: remotePaths),
+                 folders: folders, fileManager: fileManager)
+    }
+
     /// The commentaries a set of server paths holds pictures for.
     public static func commentaryModuleIDs(inRemotePaths paths: some Sequence<String>) -> Set<String> {
         Set(paths.compactMap { path in
@@ -685,28 +680,33 @@ public enum LampBookMediaFiles {
         })
     }
 
-    /// Where a commentary's picture that arrives at `remotePath` is put, or
-    /// nil for a path that is not a commentary's picture, one whose folder
-    /// is not this commentary's to write (`installsInto`), or one that would
-    /// be written through a link, as for a book's. Its folders are built
-    /// against `ids` (`CommentaryIDs`).
     public static func installURL(
-        forCommentaryRemotePath remotePath: String,
-        ids: CommentaryIDs,
-        folders: CommentaryFolders,
-        fileManager: FileManager = .default
+        forCommentaryRemotePath remotePath: String, ids: CommentaryIDs,
+        folders: CommentaryFolders, fileManager: FileManager = .default
     ) -> URL? {
-        // `kind(of:)` has checked the path is three components, each safe,
-        // the last a plain name.
-        guard LampSyncFolderLayout.kind(of: remotePath) == .commentaryMedia else { return nil }
+        guard ids.kind == .commentary else { return nil }
+        return installURL(forPlainRemotePath: remotePath, ids: ids, folders: folders, fileManager: fileManager)
+    }
+
+    /// Install only into this dictionary's own folder under its spelling.
+    public static func installURL(
+        forDictionaryRemotePath remotePath: String, ids: DictionaryIDs,
+        folders: DictionaryFolders, fileManager: FileManager = .default
+    ) -> URL? {
+        guard ids.kind == .dictionary else { return nil }
+        return installURL(forPlainRemotePath: remotePath, ids: ids, folders: folders, fileManager: fileManager)
+    }
+
+    package static func installURL(
+        forPlainRemotePath remotePath: String, ids: PlainIDs,
+        folders: PlainFolders, fileManager: FileManager
+    ) -> URL? {
+        guard LampSyncFolderLayout.kind(of: remotePath) == ids.kind.mediaKind else { return nil }
         let components = LampPath.components(remotePath)
-        guard components.count == 3 else { return nil }
-        let commentaryFolders = folders(components[1], ids.including(components[1]))
-        guard installsInto(commentaryFolders, fileManager: fileManager, spellings: ids.spellings) else { return nil }
-        let url = commentaryFolders.install.appendingPathComponent(components[2])
-        return isReachedWithoutLinks(
-            url, from: commentaryFolders.install, anchor: commentaryFolders.anchor, fileManager: fileManager
-        ) ? url : nil
+        let here = folders(components[1], ids.including(components[1]))
+        guard installsInto(here, fileManager: fileManager, ids: ids) else { return nil }
+        let url = here.install.appendingPathComponent(components[2])
+        return isReachedWithoutLinks(url, from: here.install, anchor: here.anchor, fileManager: fileManager) ? url : nil
     }
 
     /// `installURL(forCommentaryRemotePath:ids:folders:)`, for the
@@ -793,18 +793,34 @@ public enum LampBookMediaFiles {
         folders: CommentaryFolders,
         fileManager: FileManager = .default
     ) -> [LampSyncReferencedMedia.Item] {
+        guard ids.kind == .commentary else { return [] }
+        return referencedMedia(moduleID, media: media, ids: ids, folders: folders, fileManager: fileManager)
+    }
+
+    /// The files to fetch by name from all articles of one dictionary.
+    public static func referencedMedia(
+        ofDictionary moduleID: String, media: [LampBookMedia], ids: DictionaryIDs,
+        folders: DictionaryFolders, fileManager: FileManager = .default
+    ) -> [LampSyncReferencedMedia.Item] {
+        guard ids.kind == .dictionary else { return [] }
+        return referencedMedia(moduleID, media: media, ids: ids, folders: folders, fileManager: fileManager)
+    }
+
+    private static func referencedMedia(
+        _ moduleID: String, media: [LampBookMedia], ids: PlainIDs,
+        folders: PlainFolders, fileManager: FileManager
+    ) -> [LampSyncReferencedMedia.Item] {
         let here = folders(moduleID, ids.including(moduleID))
-        guard installsInto(here, fileManager: fileManager, spellings: ids.spellings) else { return [] }
+        guard installsInto(here, fileManager: fileManager, ids: ids) else { return [] }
         var items: [LampSyncReferencedMedia.Item] = []
         var taken = Set<String>()
-        for filename in media.map(\.filename) {
+        for entry in media {
+            let filename = entry.filename
             // Not a name the server holds only under another spelling: from a
             // server that ignores case, `plate.jpg` asked for is `Plate.jpg`'s
             // bytes, an older picture, taken for this one. Found by Codex.
-            guard relativePath(forFilename: filename, kind: .commentary) == filename,
-                  let remotePath = try? LampSyncFolderLayout.commentaryMediaPath(
-                      moduleID: moduleID, filename: filename
-                  ),
+            guard relativePath(forFilename: filename, kind: ids.kind) == filename,
+                  let remotePath = try? ids.kind.remotePath(moduleID, filename),
                   !ids.namesOnlyAnotherSpelling(of: remotePath),
                   taken.insert(fileSystemKey(filename)).inserted
             else { continue }
@@ -835,17 +851,12 @@ public enum LampBookMediaFiles {
         )
     }
 
-    /// Whether a commentary's pictures may be written into `folders`: a
-    /// commentary's, reading somewhere (`libraryFolders`), and installing
-    /// into one of its `kindOnly` folders, which only commentaries use, as
-    /// the Mac's and the phone's do. In a folder other kinds share, a file
-    /// already there could be another module's, taken for the commentary's,
-    /// and one fetched would land among that module's. Found by Codex.
+    /// Never write into a shared folder or one belonging to a different kind.
     private static func installsInto(
-        _ folders: Folders, fileManager: FileManager, spellings: SpellingChecks
+        _ folders: Folders, fileManager: FileManager, ids: PlainIDs
     ) -> Bool {
-        folders.kind == .commentary && !folders.read.isEmpty && folders.kindOnly.contains(folders.install)
-            && spellings.isNamedAsItself(folders.install, fileManager: fileManager)
+        folders.kind == ids.kind && !folders.read.isEmpty && folders.kindOnly.contains(folders.install)
+            && ids.spellings.isNamedAsItself(folders.install, fileManager: fileManager)
     }
 
     /// `isNamedAsItself`'s answers for one pass, one for each folder: a

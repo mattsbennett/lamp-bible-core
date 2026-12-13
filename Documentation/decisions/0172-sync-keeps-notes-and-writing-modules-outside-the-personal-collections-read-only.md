@@ -1,4 +1,4 @@
-# 0171. Sync keeps notes and writing modules outside the personal collections read-only
+# 0172. Sync keeps notes and writing modules outside the personal collections read-only
 
 On 2026-12-12 the owner chose the published path as the test of ownership
 because the phone can mark a separate module editable. Only

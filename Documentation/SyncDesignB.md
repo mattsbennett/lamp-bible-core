@@ -25,6 +25,7 @@ replaces it.
 | A personal module | `Notes/…`, `Highlights/…`, `Writing/…` | as the phone writes them: `LampWebDAVPersonalArchiveAdapter` output, with module IDs rewritten |
 | Writing media | `WritingMedia/<module>/<writing>/<file>` | the media file |
 | Book images | `BookMedia/<module>/<path>` | the image, as the phone uploads it today |
+| Lexicon media | `DictionaryMedia/<module>/<file>`, both names plain ASCII | a picture or recording named by one or more articles |
 | Commentary media | `CommentaryMedia/<module>/<file>`, the module and the file each one plain ASCII name | the picture or sound; a series' volumes share one folder |
 | A deck | `Workspaces/Presentations/<id>.lampdeck` | the deck file |
 | A deck image | `Workspaces/Presentations/Assets/<file>` | the image |
@@ -54,9 +55,10 @@ entries, and neither writes after a failed read.
 
 ```swift
 public enum LampSyncFileKind: Hashable, Sendable {
-    case module(LampSyncContentKind), devotionalMedia, bookMedia, deck, deckAsset, workspaceFile
-    public var isMedia: Bool     // devotionalMedia, bookMedia, deckAsset
-    public var isListed: Bool    // module, deck
+    case module(LampSyncContentKind), devotionalMedia, noteMedia, bookMedia, commentaryMedia, dictionaryMedia
+    case deck, deckAsset, workspaceFile, writingReview, writingDocument
+    public var isMedia: Bool     // all media kinds and deckAsset
+    public var isListed: Bool    // module, deck, writingReview
 }
 
 public enum LampSyncFolderLayout {
@@ -65,6 +67,8 @@ public enum LampSyncFolderLayout {
     public static func modulePath(kind:moduleID:) throws -> String
     public static func devotionalMediaPath(moduleID:devotionalID:filename:) throws -> String
     public static func bookMediaPath(moduleID:path:) throws -> String
+    public static func commentaryMediaPath(moduleID:filename:) throws -> String
+    public static func dictionaryMediaPath(moduleID:filename:) throws -> String
     public static func deckPath(deckID:) throws -> String
     public static func deckAssetPath(filename:) throws -> String
     public static func workspaceFilePath(relativePath:) throws -> String
