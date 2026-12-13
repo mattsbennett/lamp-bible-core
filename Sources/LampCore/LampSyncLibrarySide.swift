@@ -354,12 +354,9 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             // recorded is the one downloaded, so the next pass sees the
             // stored module differ and publishes it stripped, and the
             // pictures beside it as members of their own (plan D7).
-            let expected: LampModuleKind? = switch folder {
-            case .notes: .notes
-            case .devotionals: .devotional
-            default: nil
-            }
-            guard let id = LampSyncFolderLayout.remoteModuleID(of: path) else { throw PassError.unsupported(path) }
+            guard let id = LampSyncFolderLayout.remoteModuleID(of: path),
+                  let expected = LampModuleKind.allCases.first(where: { LampSyncContentKind($0) == folder })
+            else { throw PassError.unsupported(path) }
             let installation = try await library.installReporting(
                 from: try named(url, as: path), expectedID: id, expectedKind: expected
             )

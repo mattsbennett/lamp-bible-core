@@ -507,11 +507,32 @@ public struct LampSyncBundlePass {
         // ask the volume, and a receiver that *could* hold both would
         // publish the ambiguity onward. `Documentation/decisions/0013`.
         var collisions: [String: String] = [:]
-        for (_, spellings) in Dictionary(grouping: plan.downloads, by: folded)
-        where spellings.count > 1 {
+        func collision(_ spellings: [String]) -> String {
             let named = spellings.sorted().joined(separator: ", ")
+            return "another file in the library differs from it only in case: \(named)"
+        }
+        for spellings in Dictionary(grouping: plan.downloads, by: folded).values where spellings.count > 1 {
+            let reason = collision(spellings)
             for path in spellings {
-                collisions[path] = "another file in the library differs from it only in case: \(named)"
+                collisions[path] = reason
+            }
+        }
+        // A module is stored by ID, so even one download can replace the
+        // file held under another spelling of the extension. Include names
+        // listed without a revision and files fetched for reconciliation.
+        func isModule(_ path: String) -> Bool {
+            if case .module = LampSyncFolderLayout.kind(of: path) { return true }
+            return false
+        }
+        let incomingModules = Set(plan.downloads.filter(isModule)).union(plan.merge.keys.filter(isModule))
+        if !incomingModules.isEmpty {
+            let modules = held.union(listed.found).union(listing.keys).filter(isModule)
+            let byStem = Dictionary(grouping: modules) { $0.dropLast(LampSyncFolderLayout.moduleExtension.count) }
+            for spellings in byStem.values where spellings.count > 1 {
+                let reason = collision(spellings)
+                for path in spellings where incomingModules.contains(path) {
+                    collisions[path] = reason
+                }
             }
         }
         if !collisions.isEmpty {
@@ -548,23 +569,6 @@ public struct LampSyncBundlePass {
             notSynced: Set(gathered.refused.keys).union(gathered.withheld)
         )
 
-        // A local copy is acted on — installed over or deleted — only while
-        // it is still the one the plan saw, as a write to the server is
-        // conditioned on the revision it read. The person may have changed it
-        // since; the next pass then sees both sides changed and merges, or
-        // sees a save after the deletion and keeps it. An exported
-        // collection's file is a snapshot merged on install, so it reads
-        // unchanged. One that cannot be read now is acted on as before, not
-        // refused: a collection whose exported snapshot is gone by then would
-        // otherwise never be installed.
-        // (`Verification/SyncMerge.lean`: `anEditDuringAPassSurvives`.)
-        func unchangedSincePlanned(_ path: String) -> Bool {
-            guard let planned = filesByPath[path],
-                  let now = try? LampSyncContentRevision.digest(forFileAt: planned.url)
-            else { return true }
-            return now == planned.digest
-        }
-
         // 1. Take what the other side has. A file staged for a tree taken in
         //    together is recorded once the tree is in, at step 3: recorded
         //    now, a failed import would leave the record naming the new
@@ -580,7 +584,7 @@ public struct LampSyncBundlePass {
                         // and for anything else the next pass sees it again.
                         return
                     }
-                    guard unchangedSincePlanned(path) else {
+                    guard Self.unchangedSincePlanned(filesByPath[path]) else {
                         outcome.changedDuringPass.append(path)
                         return
                     }
@@ -848,7 +852,7 @@ public struct LampSyncBundlePass {
         var unresolved = Set<String>()
         for path in plan.deleteLocally.sorted() {
             do {
-                guard unchangedSincePlanned(path) else { throw ChangedDuringPass() }
+                guard Self.unchangedSincePlanned(filesByPath[path]) else { throw ChangedDuringPass() }
                 let agreed = records.record(path, in: source)?.uploadedDigest
                 if let sourceLibrary = library as? any LampSyncSourceLibrary {
                     // A later inventory could date a new attachment of the
@@ -1163,6 +1167,22 @@ public struct LampSyncBundlePass {
     /// case- and normalization-insensitive server or volume sees it.
     static func folded(_ path: String) -> String { path.precomposedStringWithCanonicalMapping.lowercased() }
 
+    // A local copy is acted on — installed over or deleted — only while
+    // it is still the one the plan saw, as a write to the server is
+    // conditioned on the revision it read. The person may have changed it
+    // since; the next pass then sees both sides changed and merges, or
+    // sees a save after the deletion and keeps it. An exported
+    // collection's file is a snapshot merged on install, so it reads
+    // unchanged. One that cannot be read now is acted on as before, not
+    // refused: a collection whose exported snapshot is gone by then would
+    // otherwise never be installed.
+    // (`Verification/SyncMerge.lean`: `anEditDuringAPassSurvives`.)
+    private static func unchangedSincePlanned(_ planned: LampSyncLocalFile?) -> Bool {
+        guard let planned, let now = try? LampSyncContentRevision.digest(forFileAt: planned.url)
+        else { return true }
+        return now == planned.digest
+    }
+
     private func reconcile(
         _ paths: [String],
         local: [String: LampSyncLocalFile],
@@ -1171,6 +1191,7 @@ public struct LampSyncBundlePass {
         outcome: inout Outcome
     ) async throws -> (republish: [String: URL], fetchedRevisions: [String: String]) {
         var downloaded: [String: URL] = [:]
+        var digests: [String: String] = [:]
         var fetchedRevisions: [String: String] = [:]
         // Every copy fetched for the merge, in one scratch folder that goes
         // when this returns: the library merges them all at once, so each
@@ -1209,13 +1230,18 @@ public struct LampSyncBundlePass {
                 if let held = local[path] { ahead[path] = held.url }
                 continue
             case .merge:
-                break
+                // An independent install replaces the live archive. Check
+                // it after the fetch, just as for an ordinary download.
+                if library.reconcilesIndependently(path), !Self.unchangedSincePlanned(local[path]) {
+                    outcome.changedDuringPass.append(path)
+                    continue
+                }
             }
             downloaded[path] = file.url
+            digests[path] = fetched
         }
         outcome.alreadyInStep.append(contentsOf: unchanged)
         guard !downloaded.isEmpty else { return (ahead, fetchedRevisions) }
-        let digests = downloaded.mapValues { try? LampSyncContentRevision.digest(forFileAt: $0) }
         let republish = try await library.reconcile(downloaded)
         // Recorded only once the merge is in. Recorded before it, a merge
         // that failed left the records naming the server's copy as taken
@@ -1226,9 +1252,9 @@ public struct LampSyncBundlePass {
         for path in downloaded.keys {
             let takenTogether = LampSyncFolderLayout.kind(of: path)?.isTakenInTogether == true
             if Self.recordsMergedInstall(takenTogether: takenTogether, reconciled: true, treeIn: false) {
-                records.recordInstall(path, in: source, revision: fetchedRevisions[path], digest: digests[path] ?? nil)
+                records.recordInstall(path, in: source, revision: fetchedRevisions[path], digest: digests[path])
             } else {
-                staged.append((path, fetchedRevisions[path], digests[path] ?? nil))
+                staged.append((path, fetchedRevisions[path], digests[path]))
             }
         }
         outcome.reconciled.append(contentsOf: downloaded.keys)

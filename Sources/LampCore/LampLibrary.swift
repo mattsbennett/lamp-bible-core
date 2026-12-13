@@ -283,7 +283,7 @@ public actor LampLibrary {
         try installReporting(from: sourceURL, expectedID: nil, expectedKind: nil)
     }
 
-    /// Sync supplies the ID from the filename and can constrain the kind by
+    /// Sync supplies the ID from the filename and the kind from the
     /// folder. Inspect the staged copy that would replace the installed files.
     func installReporting(
         from sourceURL: URL, expectedID: String?, expectedKind: LampModuleKind?
@@ -324,9 +324,8 @@ public actor LampLibrary {
         if let expectedKind, verified.module.kind != expectedKind {
             throw LampPortableModuleInspector.InspectionError.wrongKind(expected: expectedKind, actual: verified.module.kind)
         }
-        if let expectedID, !LampSyncModuleFiles.matchesContentIdentity(
-            listedID: expectedID, contentID: verified.module.id, isNotes: verified.module.kind == .notes
-        ) {
+        // The storage key hashes the ID's UTF-8, including its normalization.
+        if let expectedID, !LampExactID.same(expectedID, verified.module.id) {
             throw LampLibraryError.moduleIdentifierMismatch(expected: expectedID, actual: verified.module.id)
         }
         return try installStaged(

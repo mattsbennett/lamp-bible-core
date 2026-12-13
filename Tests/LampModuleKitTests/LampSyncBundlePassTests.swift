@@ -1284,6 +1284,30 @@ struct LampSyncBundlePassTests {
         #expect(records.record(path, in: source)?.effectiveRevision == "\"r1\"")
     }
 
+    @Test(arguments: [true, false])
+    func anotherModuleExtensionSpellingBlocksEvenASingleDownload(heldHere: Bool) async throws {
+        let path = "Translations/text.LaMp"
+        let other = "Translations/text.lamp"
+        let store = try seeded(path: path, revision: "\"old\"")
+        let file = try makeFile("current")
+        defer { try? FileManager.default.removeItem(at: file) }
+        var records = LampSyncFileRecords()
+        var files: [LampSyncLocalFile] = []
+        if heldHere {
+            files.append(local(other, file, "current"))
+        } else {
+            // Listed without a revision, so the plan cannot download it.
+            store.bodies[other] = Data("current".utf8)
+        }
+        let library = StubLibrary()
+        let outcome = try await LampSyncBundlePass(store: store, library: library, source: source)
+            .run(gathering: { gathered(files) }, records: &records, patience: immediate)
+
+        #expect(outcome.failures == ["\(path): another file in the library differs from it only in case: \(path), \(other)"])
+        #expect(library.installed.isEmpty)
+        #expect(records.record(path, in: source) == nil)
+    }
+
     /// Two server files differing only in case are both left, and both named.
     ///
     /// Taking both writes one over the other on a receiver whose volume folds

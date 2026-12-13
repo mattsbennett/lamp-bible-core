@@ -82,12 +82,16 @@ extension LampLibrary {
             guard let id = formatID ?? metadataID, LampExactID.same(id, module.id) else {
                 throw LampPortableModuleInspector.InspectionError.missingIdentity
             }
-            let columns = try LampModuleText.columnNames(in: db, table: table)
+            let declared = try Row.fetchAll(db, sql: "PRAGMA table_xinfo(\(table))")
+            let columns = Set(declared.filter { ($0["hidden"] as Int) == 0 }.map { $0["name"] as String })
             if let missing = required.first(where: { !columns.contains($0) }) {
                 throw LampPortableModuleInspector.InspectionError.missingImportSchema("\(table).\(missing)")
             }
-            // Search also selects the implicit rowid, absent from table_info.
-            guard (try? db.makeStatement(sql: "SELECT rowid FROM \(table)")) != nil else {
+            // Search reads the implicit integer rowid. Even a generated
+            // column (omitted by table_info) can shadow one of its names.
+            let aliases: Set<String> = ["rowid", "oid", "_rowid_"]
+            guard !declared.contains(where: { aliases.contains(($0["name"] as String).lowercased()) }),
+                  (try? db.makeStatement(sql: "SELECT rowid FROM \(table)")) != nil else {
                 throw LampPortableModuleInspector.InspectionError.missingImportSchema("\(table).rowid")
             }
         }
