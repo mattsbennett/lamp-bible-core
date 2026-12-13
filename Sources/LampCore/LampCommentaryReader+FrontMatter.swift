@@ -76,7 +76,7 @@ public struct LampCommentaryFrontMatterSection: Identifiable, Equatable, Sendabl
 
     /// Every byte but an ASCII letter, digit, `-`, `.` or `_` written as
     /// `%XX`, so the result is ASCII and holds no `:`.
-    private static func escaped(_ text: String) -> String {
+    static func escaped(_ text: String) -> String {
         var escaped = ""
         for byte in text.utf8 {
             switch byte {
