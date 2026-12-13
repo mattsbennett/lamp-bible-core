@@ -10,7 +10,7 @@ import LampModuleKit
 /// shows, its decks, review marks and writing workspaces.
 extension LampSyncLocalFiles {
     public static func installedModules(
-        _ modules: [LampInstalledModuleFile]
+        _ modules: [LampInstalledModuleFile], here: String = LampSyncLibraryPass.defaultHere
     ) -> (candidates: [Candidate], unplaceable: [Unreadable]) {
         var candidates: [Candidate] = []
         var unplaceable: [Unreadable] = []
@@ -24,7 +24,7 @@ extension LampSyncLocalFiles {
                 guard LampSyncLocalDeletion.target(of: path) != .collection else {
                     unplaceable.append(Unreadable(
                         path: path,
-                        reason: "Its ID, “\(module.module.id)”, is the one Lamp Bible publishes every note or writing under, so it is kept on this Mac rather than published."
+                        reason: "Its ID, “\(module.module.id)”, is the one Lamp Bible publishes every note or writing under, so it is kept on \(here) rather than published."
                     ))
                     continue
                 }
@@ -527,6 +527,7 @@ public final class LampPlainMediaPlacement: @unchecked Sendable {
     /// The parent folder exists and could not be listed: whose a folder
     /// in it is cannot be told, which is not the same as its being empty.
     private let unreadable: Bool
+    private let here: String
     private let fileManager: FileManager
     private let lock = NSLock()
     private var cached: [String: LampBookMediaFiles.Folders] = [:]
@@ -540,16 +541,19 @@ public final class LampPlainMediaPlacement: @unchecked Sendable {
         libraryRoot: URL,
         commentariesHere: [String],
         remotePaths: some Sequence<String>,
-        fileManager: FileManager = .default
+        fileManager: FileManager = .default,
+        here: String = LampSyncLibraryPass.defaultHere
     ) {
         self.init(libraryRoot: libraryRoot, kind: .commentary, modulesHere: commentariesHere,
-                  remotePaths: remotePaths, fileManager: fileManager)
+                  remotePaths: remotePaths, fileManager: fileManager, here: here)
     }
 
     init(
         libraryRoot: URL, kind: LampBookMediaFiles.Kind, modulesHere: [String],
-        remotePaths: some Sequence<String>, fileManager: FileManager = .default
+        remotePaths: some Sequence<String>, fileManager: FileManager = .default,
+        here: String = LampSyncLibraryPass.defaultHere
     ) {
+        self.here = here
         self.kind = kind
         self.libraryRoot = libraryRoot
         self.fileManager = fileManager
@@ -664,20 +668,20 @@ public final class LampPlainMediaPlacement: @unchecked Sendable {
     public func refusal(forRemotePath remotePath: String) -> String? {
         guard LampSyncFolderLayout.kind(of: remotePath) == kind.mediaKind else { return nil }
         guard !unreadable else {
-            return "Media/\(kind.folder) on this Mac could not be read, so whose a folder in it is cannot be told, and the picture was left on the server."
+            return "Media/\(kind.folder) on \(here) could not be read, so whose a folder in it is cannot be told, and the picture was left on the server."
         }
         let parts = LampPath.components(remotePath)
         let moduleID = parts[1], name = parts[2]
-        guard !folders(for: moduleID).read.isEmpty else { return Self.noFolder(moduleID, kind: kind) }
+        guard !folders(for: moduleID).read.isEmpty else { return noFolder(moduleID) }
         guard let destination = plannedDestination(moduleID: moduleID, name: name) else {
-            return "A link, or something other than a folder, is on the way to where this picture goes on this Mac, so it was left alone."
+            return "A link, or something other than a folder, is on the way to where this picture goes on \(here), so it was left alone."
         }
         if let type = type(of: destination), type != .typeRegular {
-            return "A folder or a link is where this picture goes on this Mac, so it was left alone."
+            return "A folder or a link is where this picture goes on \(here), so it was left alone."
         }
         let spellings = index(of: destination.deletingLastPathComponent())[fold(name)] ?? []
         if spellings.contains(where: { !$0.utf8.elementsEqual(name.utf8) }) {
-            return "Something named \(name) in another spelling is where this picture goes on this Mac, so both were left alone."
+            return "Something named \(name) in another spelling is where this picture goes on \(here), so both were left alone."
         }
         return nil
     }
@@ -754,7 +758,7 @@ public final class LampPlainMediaPlacement: @unchecked Sendable {
                   let folder = lock.withLock({ [key = fold(moduleID)] in heldByKey[key] ?? [] }).first(where: holdsAFile)
             else { return nil }
             let reason = LampBookMediaFiles.unsynced(moduleID, kind: kind)?.errorDescription
-                ?? "Its pictures, in Media/\(kind.folder)/\(folder), share that folder with another \(kind.moduleKind.rawValue)'s as this Mac compares names, so they stay on this Mac."
+                ?? "Its pictures, in Media/\(kind.folder)/\(folder), share that folder with another \(kind.moduleKind.rawValue)'s as \(here) compares names, so they stay on \(here)."
             return LampSyncLocalFiles.Unreadable(path: "\(kind.mediaDirectory)/\(moduleID)", reason: reason)
         }
     }
@@ -801,8 +805,8 @@ public final class LampPlainMediaPlacement: @unchecked Sendable {
 
     /// The reason a picture of a module with no folder here is left on
     /// the server.
-    static func noFolder(_ moduleID: String, kind: LampBookMediaFiles.Kind = .commentary) -> String {
-        "Its folder on this Mac, Media/\(kind.folder)/\(moduleID), would be another \(kind.moduleKind.rawValue)'s too, or its name is not one a folder of pictures can have, so the picture was left on the server."
+    private func noFolder(_ moduleID: String) -> String {
+        "Its folder on \(here), Media/\(kind.folder)/\(moduleID), would be another \(kind.moduleKind.rawValue)'s too, or its name is not one a folder of pictures can have, so the picture was left on the server."
     }
 
     /// A name as the Mac's volume tells names apart: case folded and

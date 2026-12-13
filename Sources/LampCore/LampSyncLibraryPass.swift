@@ -12,6 +12,10 @@ import LampModuleKit
 /// a writing's documents, which are gathered even with workspace sync off.
 @MainActor
 public struct LampSyncLibraryPass {
+    /// How reasons for leaving a file alone refer to the local device.
+    /// The device name for kept copies is separate.
+    public nonisolated static let defaultHere = "this Mac"
+
     /// What the pass did, for the controller to show and keep.
     public struct Result {
         public let outcome: LampSyncBundlePass.Outcome
@@ -108,6 +112,7 @@ public struct LampSyncLibraryPass {
     let readingState: LampBookReadingStateStore
     let fileManager: FileManager
     let deviceName: String
+    private let here: String
     let syncsWorkspaceFiles: Bool
     private let plannedKinds: @Sendable (LampSyncFileKind) -> Bool
     let receiver: (any LampDocumentPublicationReceiver)?
@@ -139,6 +144,7 @@ public struct LampSyncLibraryPass {
         deviceName: String,
         syncsWorkspaceFiles: Bool,
         plans: @escaping @Sendable (LampSyncFileKind) -> Bool = { _ in true },
+        here: String = LampSyncLibraryPass.defaultHere,
         receiver: (any LampDocumentPublicationReceiver)? = nil,
         digests: LampSyncDigestCache? = nil,
         seedHighlightModuleIDs: [String: String] = [:],
@@ -157,6 +163,7 @@ public struct LampSyncLibraryPass {
         self.readingState = readingState ?? LampBookReadingStateStore(defaults: defaults)
         self.fileManager = fileManager
         self.deviceName = deviceName
+        self.here = here
         self.syncsWorkspaceFiles = syncsWorkspaceFiles
         // Asking for an unlisted revision can download the file on iCloud.
         // Use the same rule there as in the engine.
@@ -256,7 +263,7 @@ public struct LampSyncLibraryPass {
         let passLibrary = LampSyncLibrarySide(
             library: library, workspace: staging, fileManager: fileManager, defaults: defaults, learned: learned,
             highlightSetIDsByModule: setIDsByModule,
-            deviceName: deviceName, syncsWorkspaceFiles: syncsWorkspaceFiles, receiver: receiver,
+            deviceName: deviceName, syncsWorkspaceFiles: syncsWorkspaceFiles, here: here, receiver: receiver,
             log: log
         ) { path in
             guard let file = try await store.read(path: path) else {
@@ -441,7 +448,7 @@ public struct LampSyncLibraryPass {
         var candidates: [LampSyncLocalFiles.Candidate] = []
 
         let modules = try await library.installedModuleFiles()
-        let placed = LampSyncLocalFiles.installedModules(modules)
+        let placed = LampSyncLocalFiles.installedModules(modules, here: here)
         candidates += placed.candidates
         result.gaps += placed.unplaceable
 
@@ -567,12 +574,12 @@ public struct LampSyncLibraryPass {
 
         for kind in LampBookMediaFiles.Kind.allCases where kind.usesPlainNames {
             try Task.checkCancellation()
-            let here = modulesHere.filter { $0.kind == kind.moduleKind }.map(\.id)
+            let installedIDs = modulesHere.filter { $0.kind == kind.moduleKind }.map(\.id)
             let withFiles = modules.filter { $0.module.kind == kind.moduleKind }.map(\.module.id)
-            let (placement, found) = await Task.detached {
+            let (placement, found) = await Task.detached { [here] in
                 let placement = LampPlainMediaPlacement(
-                    libraryRoot: mediaRoot, kind: kind, modulesHere: here,
-                    remotePaths: remotePaths, fileManager: mediaFiles
+                    libraryRoot: mediaRoot, kind: kind, modulesHere: installedIDs,
+                    remotePaths: remotePaths, fileManager: mediaFiles, here: here
                 )
                 let found = LampSyncLocalFiles.plainMedia(
                     modules: withFiles, remotePaths: remotePaths, placement: placement, fileManager: mediaFiles
@@ -589,7 +596,7 @@ public struct LampSyncLibraryPass {
                 !memberPaths.contains($0.path) || agreed.record($0.path, in: source)?.effectiveRevision == nil
             }
             if !firstCopies.isEmpty {
-                let installed = Set(here.map(LampExactID.init))
+                let installed = Set(installedIDs.map(LampExactID.init))
                 let content = LampSyncContentKind(kind.moduleKind)
                 var holdBack: String?
                 do {

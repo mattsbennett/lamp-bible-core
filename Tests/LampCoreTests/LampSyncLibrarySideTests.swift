@@ -1097,7 +1097,8 @@ extension LampSyncLibrarySideTests {
         let receiver = PublicationRecorder()
         let fileManager = RestoringDocumentFileManager()
         let pass = LampSyncLibrarySide(
-            library: library, workspace: workspace, fileManager: fileManager, deviceName: "Test device", receiver: receiver
+            library: library, workspace: workspace, fileManager: fileManager, deviceName: "Test device",
+            here: "this iPhone", receiver: receiver
         ) { _ in Data() }
         let path = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "outline.md")
         let named = try #require(LampWritingWorkspaceLayout.document(ofPath: path))
@@ -1158,7 +1159,7 @@ extension LampSyncLibrarySideTests {
         let changes = receiver.changes
         let lastSynced = try #require(synced()?[key])
         try FileManager.default.removeItem(at: outline)
-        await #expect(throws: LampSyncLibrarySide.PassError.deletedHereDuringThePass(path)) {
+        await #expect(throws: LampSyncLibrarySide.PassError.deletedHereDuringThePass(path, here: "this iPhone")) {
             _ = try await pass.install(path, from: try arriving("again"), agreedDigest: nil)
         }
         #expect(receiver.changes == changes)

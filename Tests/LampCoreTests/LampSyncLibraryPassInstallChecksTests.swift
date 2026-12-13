@@ -80,6 +80,36 @@ struct LampSyncLibraryPassInstallChecksTests {
         #expect(LampSyncRemovedModules.load(fromLibraryAt: client.library.rootURL).removedAt[removed] != nil)
     }
 
+    @Test func theGatherAndTheInstallUseTheClientsWording() async throws {
+        let client = try Client()
+        let other = try Client(sharing: client.store)
+        defer { client.remove(); other.remove() }
+        let names = ["blocked.png", "occupied.png", "different.png"]
+        _ = try await other.library.install(from: CommentaryFixture.lamp(id: "study", pictures: names, in: other.root))
+        let origin = other.library.rootURL.appendingPathComponent("Media/Commentaries/study")
+        try FileManager.default.createDirectory(at: origin, withIntermediateDirectories: true)
+        for name in names { try Data("theirs".utf8).write(to: origin.appendingPathComponent(name)) }
+        _ = try await other.pass()
+
+        // One refusal at gather time, two more as the downloads land.
+        let folder = client.library.rootURL.appendingPathComponent("Media/Commentaries/study")
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("blocked.png"), withIntermediateDirectories: true)
+        client.store.beforeDownload("CommentaryMedia/study/occupied.png") {
+            try FileManager.default.createDirectory(at: folder.appendingPathComponent("occupied.png"), withIntermediateDirectories: true)
+        }
+        client.store.beforeDownload("CommentaryMedia/study/different.png") {
+            try Data("mine".utf8).write(to: folder.appendingPathComponent("different.png"))
+        }
+        _ = try await client.pass(here: "this iPhone")
+        let failures = try #require(client.lastOutcome?.failures)
+        #expect(failures.count == names.count)
+        for name in names {
+            let reason = try #require(failures.first { $0.contains(name) })
+            #expect(reason.contains("this iPhone"))
+            #expect(!reason.contains("Mac"))
+        }
+    }
+
     @Test func aNewDictionaryHoldsBackOnlyItsKindsFirstCopies() async throws {
         let publisher = try Client()
         let other = try Client(sharing: publisher.store)
@@ -958,6 +988,7 @@ struct LampSyncLibraryPassInstallChecksTests {
         func pass(
             syncsWorkspaceFiles: Bool = false, defaultsDomain: String?? = .none,
             plans: @escaping @Sendable (LampSyncFileKind) -> Bool = { _ in true },
+            here: String = LampSyncLibraryPass.defaultHere,
             through link: URL? = nil, receiver: PublicationRecorder? = nil,
             whileGathering: (@MainActor @Sendable () async -> Void)? = nil
         ) async throws -> Set<String> {
@@ -967,7 +998,8 @@ struct LampSyncLibraryPassInstallChecksTests {
                 try await LampSyncLibraryPass(
                     library: link.map { LampLibrary(rootURL: $0) } ?? library, store: store, source: source, preferenceSource: source,
                     workspace: workspace, defaults: defaults, defaultsDomain: defaultsDomain ?? suiteName,
-                    deviceName: "Test device", syncsWorkspaceFiles: syncsWorkspaceFiles, plans: plans, receiver: receiver
+                    deviceName: "Test device", syncsWorkspaceFiles: syncsWorkspaceFiles,
+                    plans: plans, here: here, receiver: receiver
                 ).run().outcome
             }
             lastOutcome = outcome

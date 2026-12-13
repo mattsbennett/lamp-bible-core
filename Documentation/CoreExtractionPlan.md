@@ -53,16 +53,14 @@ reached the items that wait for a real app.
   The pass gathers a writing's documents even when the other workspace
   files are off. A client can narrow the kinds it plans with `plans`.
   The gather skips revision requests for unplanned kinds.
-  It still reads and publishes
+  The client supplies `here` for reasons a file was left alone, separately
+  from the device name on kept copies. The pass still reads and publishes
   `macSettings` from the supplied defaults beside the shared preferences.
   The pass stays `@MainActor` and logs through a closure. The Mac hands in
   its workspace setting, its log, the hold that keeps it from quitting
   while the records are written, and its deck prune. Its controller keeps
   scheduling, credentials, status, probes, offloads and the Move. Left as
   they are:
-  - The reasons the gather and the library side give for a picture or a
-    document left alone still say "this Mac"; a client off the Mac rewords
-    them.
   - The library's marks are keyed to the byte, so two spellings of one
     name, which Linux holds as two files, are two keys. The Mac's
     workspace marks and the gathers' own lists still key by Swift string,

@@ -159,6 +159,22 @@ struct SyncVerificationCoverageTests {
             """)
     }
 
+    @Test func onlyTheSyncDefaultNamesThisMac() throws {
+        var matches: [String] = []
+        for target in ["LampCore", "LampModuleKit"] {
+            for path in try files(matching: "Sources/\(target)/*Sync*.swift") {
+                let source = try String(contentsOf: Self.root.appendingPathComponent(path), encoding: .utf8)
+                for line in source.split(separator: "\n") where line.contains("this Mac") {
+                    let code = line.trimmingCharacters(in: .whitespaces)
+                    if !code.hasPrefix("//") { matches.append("\(path): \(code)") }
+                }
+            }
+        }
+        #expect(matches == [
+            "Sources/LampCore/LampSyncLibraryPass.swift: public nonisolated static let defaultHere = \"this Mac\""
+        ])
+    }
+
     @Test func everyEntryNamesAFileThatExists() throws {
         let manifest = try manifest()
         let gone = manifest.sources.keys.filter {

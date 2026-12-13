@@ -46,13 +46,13 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         case unsupported(String)
         case refusedToDeleteACollection(String)
         case missingRemoteFile(String)
-        case deletedHereDuringThePass(String)
+        case deletedHereDuringThePass(String, here: String = LampSyncLibraryPass.defaultHere)
         /// Something other than a file is where it goes: a folder, whose
         /// contents installing would delete, or a link.
-        case occupied(String)
+        case occupied(String, here: String = LampSyncLibraryPass.defaultHere)
         /// Another picture is already where it goes, which a picture's path,
         /// fixed at its bytes, never replaces.
-        case anotherPictureIsHere(String)
+        case anotherPictureIsHere(String, here: String = LampSyncLibraryPass.defaultHere)
 
         public var errorDescription: String? {
             switch self {
@@ -62,12 +62,12 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                 "\(path) holds your own writing, so sync will not delete it here."
             case .missingRemoteFile(let path):
                 "\(path) is named by the library but is not on the server."
-            case .deletedHereDuringThePass(let path):
-                "\(path) was deleted on this Mac while sync was running, so it was left deleted."
-            case .occupied(let path):
-                "\(path) was not installed: a folder or a link is where it goes on this Mac, so it was left alone."
-            case .anotherPictureIsHere(let path):
-                "\(path) was not installed: a different picture is already where it goes on this Mac, so it was left alone."
+            case .deletedHereDuringThePass(let path, let here):
+                "\(path) was deleted on \(here) while sync was running, so it was left deleted."
+            case .occupied(let path, let here):
+                "\(path) was not installed: a folder or a link is where it goes on \(here), so it was left alone."
+            case .anotherPictureIsHere(let path, let here):
+                "\(path) was not installed: a different picture is already where it goes on \(here), so it was left alone."
             }
         }
     }
@@ -247,6 +247,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     private let beforePlacingAPicture: (@Sendable (URL) -> Void)?
     private let exclusiveMoves: ExclusiveMoves
     private let deviceName: String
+    private let here: String
     private let syncsWorkspaceFiles: Bool
     private let receiver: (any LampDocumentPublicationReceiver)?
     private let log: LampSyncLog
@@ -264,6 +265,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         placement: Placement = Placement(),
         deviceName: String = "This device",
         syncsWorkspaceFiles: Bool = false,
+        here: String = LampSyncLibraryPass.defaultHere,
         receiver: (any LampDocumentPublicationReceiver)? = nil,
         log: @escaping LampSyncLog = { _, _, _ in },
         beforePlacingAPicture: (@Sendable (URL) -> Void)? = nil,
@@ -271,6 +273,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         readRemote: @escaping (String) async throws -> Data
     ) {
         self.deviceName = deviceName
+        self.here = here
         self.syncsWorkspaceFiles = syncsWorkspaceFiles
         self.receiver = receiver
         self.log = log
@@ -578,8 +581,8 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         )
         switch try placement.place(copyOf: url, at: destination) {
         case .placed, .alreadyHere: return
-        case .leftAlone(.otherBytes): throw PassError.anotherPictureIsHere(remotePath)
-        case .leftAlone(.notAFile): throw PassError.occupied(remotePath)
+        case .leftAlone(.otherBytes): throw PassError.anotherPictureIsHere(remotePath, here: here)
+        case .leftAlone(.notAFile): throw PassError.occupied(remotePath, here: here)
         }
     }
 
@@ -591,10 +594,11 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// Without a gather, count installed modules before placing the first picture.
     private func mediaPlacement(_ kind: LampBookMediaFiles.Kind) async throws -> LampPlainMediaPlacement {
         if let set = placement.existing(kind) { return set }
-        let here = try await library.installedModules().filter { $0.kind == kind.moduleKind }.map(\.id)
+        let installedIDs = try await library.installedModules().filter { $0.kind == kind.moduleKind }.map(\.id)
         return placement.current(kind) {
             LampPlainMediaPlacement(
-                libraryRoot: library.rootURL, kind: kind, modulesHere: here, remotePaths: [], fileManager: fileManager
+                libraryRoot: library.rootURL, kind: kind, modulesHere: installedIDs,
+                remotePaths: [], fileManager: fileManager, here: here
             )
         }
     }
@@ -1043,7 +1047,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             if !fileManager.fileExists(atPath: file),
                LampWorkspaceFileLedger.lastSyncHeld(document: document.name, in: workspace),
                !fileManager.fileExists(atPath: file) {
-                throw PassError.deletedHereDuringThePass(path)
+                throw PassError.deletedHereDuringThePass(path, here: here)
             }
         }
         let body = try Data(contentsOf: url)
