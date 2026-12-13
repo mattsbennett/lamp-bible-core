@@ -1,7 +1,7 @@
 # The tests core runs on Linux, by name, as check.sh --record last wrote
 # them. check.sh fails where one is no longer listed, or where fewer
 # than the floor ran.
-# floor 3911
+# floor 3923
 LampCoreTests.AgentRemoteModelConformanceTests/admit()
 LampCoreTests.AgentRemoteModelConformanceTests/approvalAnswer()
 LampCoreTests.AgentRemoteModelConformanceTests/channelOpens()
@@ -349,6 +349,18 @@ LampCoreTests.LampCommentaryUnfiledPageTests/aFileWhoseChaptersAreTextHasOnlyThe
 LampCoreTests.LampCommentaryUnfiledPageTests/aLinkToAUnitOpensOnItsPage(reference:endReference:id:chapter:sections:)
 LampCoreTests.LampCommentaryUnfiledPageTests/aNilChapterReadsTheUnitsFiledUnderNone()
 LampCoreTests.LampCommentaryUnfiledPageTests/everyStoredNumberIsReadAsTheResolverReadsIt()
+LampCoreTests.LampCompiledInstallTests/aCachedReaderSeesTheReplacementQuestions()
+LampCoreTests.LampCompiledInstallTests/aDatabaseInOldImportStagingIsRefusedBeforeCleanup(throughLink:)
+LampCoreTests.LampCompiledInstallTests/aDatabaseNamingNoModuleCannotTakeItsFilename()
+LampCoreTests.LampCompiledInstallTests/aFailedReplacementKeepsBothPreviousFiles()
+LampCoreTests.LampCompiledInstallTests/aNULInTheModuleIDIsRefusedBeforeCreatingTheDatabase()
+LampCoreTests.LampCompiledInstallTests/anExistingSidecarIsPreservedAndPreventsDatabaseCreation(_:)
+LampCoreTests.LampCompiledInstallTests/carriedMediaIsPlacedAndStrippedBeforeTheOnlyPack()
+LampCoreTests.LampCompiledInstallTests/emptySchemaMatchesTheCompilerAndCopiedRowsAreSearchable(_:)
+LampCoreTests.LampCompiledInstallTests/foreignQuizRowsAreRefused()
+LampCoreTests.LampCompiledInstallTests/thePackerStampsOnlyTheStagedCopy()
+LampCoreTests.LampCompiledInstallTests/unfinishedDatabasesAreRefused(_:)
+LampCoreTests.LampCompiledInstallTests/unpackedQuizInstallsAsItsArchiveWithTheCompilersDigest()
 LampCoreTests.LampCrossReferenceReaderTests/aCombinedTranslationReadsCrossReferencesWhereItHasThem(_:)
 LampCoreTests.LampCrossReferenceReaderTests/aMalformedValueIsNoCrossReferences()
 LampCoreTests.LampCrossReferenceReaderTests/aPassageNamesItsTranslation()
