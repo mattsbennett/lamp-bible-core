@@ -87,6 +87,27 @@ struct LampModuleMediaImportTests {
 
         var libraryRoot: URL { library.rootURL }
 
+        func expectFailedReplacement(from source: URL, blocking destination: URL) async throws {
+            let picture = libraryRoot.appendingPathComponent("Media/Books/B/two.png")
+            let marker = destination.appendingPathComponent("kept")
+            let kept = Data("kept".utf8)
+            do {
+                try await LampLibrary.$beforeModuleReplacements.withValue({
+                    try #require(try Data(contentsOf: picture) == LampModuleMediaImportTests.two)
+                    try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+                    try kept.write(to: marker)
+                }) {
+                    _ = try await library.install(from: source)
+                }
+                Issue.record("Replaced a directory with a file")
+            } catch {
+                let failure = error as NSError
+                #expect(failure.domain == NSPOSIXErrorDomain)
+                #expect(failure.userInfo[NSFilePathErrorKey] as? String == destination.path)
+            }
+            #expect(try Data(contentsOf: marker) == kept)
+        }
+
         func stored(_ folder: String, _ suffix: String) throws -> URL {
             try #require(FileManager.default.contentsOfDirectory(
                 at: libraryRoot.appendingPathComponent(folder), includingPropertiesForKeys: nil
@@ -342,18 +363,15 @@ struct LampModuleMediaImportTests {
     @Test func aModuleThatFailsAfterItsDatabaseKeepsItsPictures() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
-        let key = SHA256.hash(data: Data("B".utf8)).map { String(format: "%02x", $0) }.joined()
-        let inTheWay = fixture.libraryRoot.appendingPathComponent("Modules/\(key).lamp/kept")
-        try FileManager.default.createDirectory(at: inTheWay.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("kept".utf8).write(to: inTheWay)
+        let archive = fixture.libraryRoot.appendingPathComponent("Modules/\(Self.sha(Data("B".utf8))).lamp")
         let plain = try fixture.compiled(Data(Self.book.utf8), id: "B", in: "plain")
         let source = try fixture.carrying(plain, files: [("two.png", Self.two)])
 
-        await #expect(throws: (any Error).self) { try await fixture.library.install(from: source) }
+        try await fixture.expectFailedReplacement(from: source, blocking: archive)
 
         let picture = fixture.libraryRoot.appendingPathComponent("Media/Books/B/two.png")
+        #expect(try await fixture.library.installedModules().map(\.id) == ["B"])
         #expect(try Data(contentsOf: picture) == Self.two)
-        #expect(try Data(contentsOf: inTheWay) == Data("kept".utf8))
     }
 
     /// A module that fails before its database goes in takes back the
@@ -361,22 +379,18 @@ struct LampModuleMediaImportTests {
     @Test func aModuleThatFailsBeforeItsDatabaseTakesBackItsPictures() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
-        let key = SHA256.hash(data: Data("B".utf8)).map { String(format: "%02x", $0) }.joined()
-        let inTheWay = fixture.libraryRoot.appendingPathComponent("Databases/\(key).sqlite/kept")
-        try FileManager.default.createDirectory(at: inTheWay.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("kept".utf8).write(to: inTheWay)
+        let database = fixture.libraryRoot.appendingPathComponent("Databases/\(Self.sha(Data("B".utf8))).sqlite")
         let mine = fixture.libraryRoot.appendingPathComponent("Media/Books/B/figures/one.png")
         try FileManager.default.createDirectory(at: mine.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Self.one.write(to: mine)
         let plain = try fixture.compiled(Data(Self.book.utf8), id: "B", in: "plain")
         let source = try fixture.carrying(plain, files: [("figures/one.png", Self.one), ("two.png", Self.two)])
 
-        await #expect(throws: (any Error).self) { try await fixture.library.install(from: source) }
+        try await fixture.expectFailedReplacement(from: source, blocking: database)
 
         let folder = fixture.libraryRoot.appendingPathComponent("Media/Books/B")
         #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("two.png").path))
         #expect(try Data(contentsOf: mine) == Self.one, "already here, so never this install's")
-        #expect(try Data(contentsOf: inTheWay) == Data("kept".utf8))
     }
 
     /// A module's folder reached through a link takes nothing in, and what

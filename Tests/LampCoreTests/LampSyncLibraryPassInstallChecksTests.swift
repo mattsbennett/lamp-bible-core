@@ -716,6 +716,39 @@ struct LampSyncLibraryPassInstallChecksTests {
         #expect(try Data(contentsOf: installed.fileURL) == Data(contentsOf: latest))
     }
 
+    // The new remote revision can also turn out to hold the gathered
+    // archive or the previous upload. Neither settles a removed module.
+    @Test(arguments: [("Original", "Remote"), ("Local", "Remote"), ("Local", "Local"), ("Local", "Original")])
+    func aModuleRemovedDuringDownloadStaysRemoved(local: String, remote: String) async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let study = SyncModuleFixture.study
+        let library = client.library
+        try await library.install(from: study.file(in: client.root, content: "Original"))
+        _ = try await client.pass()
+        let previous = try #require(client.record(study.path))
+        if local != "Original" {
+            try await library.install(from: study.file(in: client.root, content: local))
+        }
+        let file = try study.file(in: client.root, content: remote)
+        _ = try await client.store.write(fileAt: file, to: study.path, condition: .unconditional)
+        client.store.beforeDownload(study.path) { try await library.remove(moduleID: study.rawValue) }
+
+        _ = try await client.pass()
+
+        let outcome = try #require(client.lastOutcome)
+        #expect(!client.store.isArmed(study.path))
+        #expect(outcome.changedDuringPass == [study.path])
+        #expect(outcome.failures.isEmpty)
+        #expect(!outcome.installed.contains(study.path))
+        #expect(!outcome.reconciled.contains(study.path))
+        #expect(!outcome.uploaded.contains(study.path))
+        #expect(!outcome.alreadyInStep.contains(study.path))
+        #expect(client.record(study.path) == previous)
+        #expect(try await library.installedModules().isEmpty)
+        #expect(try await library.installedModuleFiles().isEmpty)
+    }
+
     @Test func aRefusedStudyModuleDoesNotBlockMyNotesReconciliation() async throws {
         let client = try Client()
         defer { client.remove() }

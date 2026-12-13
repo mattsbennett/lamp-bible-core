@@ -406,6 +406,9 @@ public actor LampLibrary {
     /// Counts packs so a test can catch packing a module before its media is stripped.
     private(set) var stagedModulePacks = 0
 
+    /// Lets tests obstruct a rename after preflight and picture placement.
+    @TaskLocal static var beforeModuleReplacements: (@Sendable () throws -> Void)?
+
     private func packStaged(_ database: URL, to module: URL) throws {
         stagedModulePacks += 1
         do {
@@ -472,8 +475,9 @@ public actor LampLibrary {
             }
         }
 
-        // Both filenames use the ID alone. Sync may already have gathered
-        // the archive at this URL for upload under the existing kind.
+        // Only local modules share these filenames, keyed by ID alone.
+        // Bundled modules live in a separate database. Sync may already
+        // have gathered this archive for upload under the existing kind.
         // The database is derived. If it is lost, the portable file can
         // still tell us the kind. Losing both must not prevent recovery.
         // A failed read or staging write says nothing about the stored
@@ -499,11 +503,8 @@ public actor LampLibrary {
                 return nil
             }
         }
-        var existing = try inspectExisting(installedDatabaseURL)
+        let existing = try inspectExisting(installedDatabaseURL)
             ?? inspectExisting(installedModuleURL, unpackTo: staging.appendingPathComponent("existing.sqlite"))
-        if existing == nil {
-            existing = try bundledModules().first { LampExactID.same($0.id, module.id) && $0.kind != module.kind }
-        }
         if let existing, existing.kind != module.kind {
             throw LampLibraryError.moduleKindConflict(id: module.id, installed: existing.kind, incoming: module.kind)
         }
@@ -545,6 +546,7 @@ public actor LampLibrary {
                 placement: LampExclusivePlacement(stagingFolder: importStagingURL),
                 placed: &placedHere
             )
+            try Self.beforeModuleReplacements?()
             try Self.replace(installedDatabaseURL, withFileAt: databaseSource)
             databaseIsIn = true
             try Self.replace(installedModuleURL, withFileAt: moduleSource)

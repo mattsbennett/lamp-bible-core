@@ -563,7 +563,7 @@ public struct LampSyncBundlePass {
                         // and for anything else the next pass sees it again.
                         return
                     }
-                    guard Self.unchangedSincePlanned(filesByPath[path]) else {
+                    guard unchangedSincePlanned(filesByPath[path]) else {
                         outcome.changedDuringPass.append(path)
                         return
                     }
@@ -831,7 +831,7 @@ public struct LampSyncBundlePass {
         var unresolved = Set<String>()
         for path in plan.deleteLocally.sorted() {
             do {
-                guard Self.unchangedSincePlanned(filesByPath[path]) else { throw ChangedDuringPass() }
+                guard unchangedSincePlanned(filesByPath[path]) else { throw ChangedDuringPass() }
                 let agreed = records.record(path, in: source)?.uploadedDigest
                 if let sourceLibrary = library as? any LampSyncSourceLibrary {
                     // A later inventory could date a new attachment of the
@@ -1150,15 +1150,15 @@ public struct LampSyncBundlePass {
     // it is still the one the plan saw, as a write to the server is
     // conditioned on the revision it read. The person may have changed it
     // since; the next pass then sees both sides changed and merges, or
-    // sees a save after the deletion and keeps it. An exported
-    // collection's file is a snapshot merged on install, so it reads
-    // unchanged. One that cannot be read now is acted on as before, not
-    // refused: a collection whose exported snapshot is gone by then would
-    // otherwise never be installed.
+    // sees a save after the deletion and keeps it. An independent module's
+    // archive is live, so a failed read can mean the user removed it.
+    // A collection can still merge after its exported snapshot is gone.
     // (`Verification/SyncMerge.lean`: `anEditDuringAPassSurvives`.)
-    private static func unchangedSincePlanned(_ planned: LampSyncLocalFile?) -> Bool {
-        guard let planned, let now = try? LampSyncContentRevision.digest(forFileAt: planned.url)
-        else { return true }
+    private func unchangedSincePlanned(_ planned: LampSyncLocalFile?) -> Bool {
+        guard let planned else { return true }
+        guard let now = try? LampSyncContentRevision.digest(forFileAt: planned.url) else {
+            return !library.reconcilesIndependently(planned.path)
+        }
         return now == planned.digest
     }
 
@@ -1188,6 +1188,12 @@ public struct LampSyncBundlePass {
             guard let file = try await store.read(path: path, into: url) else { continue }
             if let revision = file.revision { fetchedRevisions[path] = revision }
             let fetched = try? LampSyncContentRevision.digest(forFileAt: file.url)
+            // Check the live archive after the fetch, before recording
+            // agreement, offering it for upload or replacing it.
+            if library.reconcilesIndependently(path), !unchangedSincePlanned(local[path]) {
+                outcome.changedDuringPass.append(path)
+                continue
+            }
             switch Self.fetchedForMerge(
                 fetched: fetched, held: local[path]?.digest,
                 lastUpload: records.record(path, in: source)?.uploadedDigest
@@ -1201,23 +1207,15 @@ public struct LampSyncBundlePass {
                     file.revision.map { [path: $0] } ?? [:], in: source
                 )
                 unchanged.append(path)
-                continue
             case .ours:
                 // The server holds what this client last uploaded, so only
                 // this side changed: its copy goes up as it is, under the
                 // revision the plan named, and nothing is merged.
                 if let held = local[path] { ahead[path] = held.url }
-                continue
             case .merge:
-                // An independent install replaces the live archive. Check
-                // it after the fetch, just as for an ordinary download.
-                if library.reconcilesIndependently(path), !Self.unchangedSincePlanned(local[path]) {
-                    outcome.changedDuringPass.append(path)
-                    continue
-                }
+                downloaded[path] = file.url
+                digests[path] = fetched
             }
-            downloaded[path] = file.url
-            digests[path] = fetched
         }
         outcome.alreadyInStep.append(contentsOf: unchanged)
         guard !downloaded.isEmpty else { return (ahead, fetchedRevisions) }

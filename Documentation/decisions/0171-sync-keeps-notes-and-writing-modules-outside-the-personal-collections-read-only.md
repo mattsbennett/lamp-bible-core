@@ -30,3 +30,7 @@ can no longer reliably tell which entries came from a module.
 - Installed modules share one ID space. A writing ID shared with a folded
   copy can make selection ambiguous. Older clients can still fold and
   republish entries.
+- If a damaged derived database lacks a required metadata column, reinstalling
+  can trap in the inspection code's non-throwing decode, which predates this change.
+- Conformance checks tables, columns and identity but not every row's values,
+  so a hand-made archive with NULL entry IDs can install and then trap a reader.
