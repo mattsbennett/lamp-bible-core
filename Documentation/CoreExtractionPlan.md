@@ -250,10 +250,12 @@ values handed to the pass.
      missed at intake and removal.
    - The documents-only work poll still enumerates context files.
 
-**The review (core and the Mac).** The Mac uses the shared work line and
-session engine. Phone adoption belongs to the phone's own track. Each app
+**The review (core and both apps).** Both apps use the shared work line
+and session engine; the phone took them in its own track (P7, P8). Each app
 keeps its own record of restores owed: the Mac on disk, the phone in memory
-until the owner says otherwise.
+until the owner says otherwise. A notice that the marks may have changed
+(`checkNow()`) only ends the poll's wait; the poll's own look stays the
+only reader.
 
 1. Done: the work line and a save's carry (`LampWritingReviewWork`) are
    core's. What holds the app open while work waits is the caller's (the
@@ -305,8 +307,9 @@ until the owner says otherwise.
      own, and a sending draw can take a resend asked for while it ran.
    - A failed clear can already have marked a restore owed as cleared.
 
-The phone takes the Mac's rules when it adopts the engine: the owner's
-choices, the first three on 2026-12-11 and the rest on 2026-12-12. Prose clears
+Both apps follow the Mac's rules: the owner's choices, the first three on
+2026-12-11 and the rest on 2026-12-12, with a ✓ answered in the text the
+engine holds. Prose clears
 run independently and document clears keep their place before renames.
 Clears carry from the editor's own texts and reach over block syntax.
 Any applicable clear suppresses fresh marks for a restore already owed.
