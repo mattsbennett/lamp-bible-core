@@ -1150,6 +1150,12 @@
       ],
       "boundary": "Reads only: every iCloud write goes through core's LampSyncDirectoryStore. A read stops on an unresolved NSFileVersion conflict, which the OS must report."
     },
+    "../lamp-bible-ios/Lamp Bible/Data/LibraryConversion.swift": {
+      "rules": [
+        "filePlanAction"
+      ],
+      "boundary": "The phone's conversion of a read-only kind into core's library (stage 4). A module with a record at the active source converts only by fetching that server's file at the recorded revision; one with no record there, that the server neither lists nor names, is rebuilt from the phone's rows and goes up once; with sync off it is rebuilt. Anything else (missing on the server, listed without a record, tombstoned, an alias path) keeps the kind on the old store. The flip is one transaction that first confirms the state is still settled, then sets uploaded_digest to the stored .lamp's digest only for rows that already exist at the module's exact path, for every source, and claims the kind; it changes no revision, records no deletion and decides no upload, so the pass then plans from those records (filePlanAction). A rebuilt copy stands in only where the server never had the module from this phone, or sync is off, and stays until its file changes on a server; equivalence is limited to the columns the phone keeps."
+    },
     "../lamp-bible-ios/Lamp Bible/Data/ModuleMediaStorage.swift": {
       "boundary": "Local media files for modules; transfer decisions are core's LampSyncReferencedMedia."
     },
