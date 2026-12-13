@@ -177,9 +177,15 @@ A planned reap of a listed file needs a tombstone in the committed
 manifest. Unlisted files can lose their tombstones to age alone. For
 either kind a live member under the same folded spelling stops the reap,
 even at the very revision the pass planned to delete
-(`aRestorationStopsAPlannedReap`). The `reapedAfterUpdate` table checks
-a disappearing tombstone and a write before, at and after a queued
-deletion. Each case runs with and without a live spelling differing in case.
+(`aRestorationStopsAPlannedReap`). Swift compares filesystem keys with
+`LampBookMediaFiles.fileSystemKey`. Lean takes a flag for a live alias.
+Only a newer write at the exact path settles the queued deletion on
+restoration. Otherwise the next pass could date the deletion past that
+write and reap the restored document.
+
+The `reapedAfterUpdate` table checks both the file and the deletion queue
+when a tombstone disappears or a write arrives before, at or after a
+queued deletion. Each case runs with and without a live alias.
 
 ### When nothing has changed
 

@@ -1670,7 +1670,7 @@ struct SyncModelConformanceTests {
             var records = LampSyncFileRecords()
             if time != nil { records.recordInstall(path, in: source, revision: revision) }
             let library = PassOrderLibrary(log: log, merged: LampSyncScratchFile.url())
-            _ = try await LampSyncBundlePass(store: store, library: library, source: source, now: { 2 }).run(
+            let outcome = try await LampSyncBundlePass(store: store, library: library, source: source, now: { 2 }).run(
                 gathering: {
                     var gathered = LampSyncBundlePass.Gathered()
                     if time != nil { gathered.deletedLocally[path] = 1 }
@@ -1689,6 +1689,8 @@ struct SyncModelConformanceTests {
                 }
             )
             #expect((store.bodies[path] == nil) == (f[2] == "true"), "reapedAfterUpdate \(f)")
+            let queued = time != nil && !outcome.tombstoned.contains(path) && !outcome.settled.contains(path)
+            #expect(queued == (f[3] == "true"), "reapedAfterUpdate \(f)")
         }
     }
 

@@ -909,7 +909,7 @@ public struct LampSyncBundlePass {
         outcome.tombstoned = tombstone.keys.filter {
             snapshot.bundle.manifest.recordsAdeletion(of: $0, notIn: manifest)
         }.sorted()
-        outcome.settled = plan.settled.sorted()
+        var settled = Set(plan.settled)
         records.confirmRecorded(
             written.compactMapValues(\.revision), in: source
         )
@@ -920,10 +920,17 @@ public struct LampSyncBundlePass {
         // even under another spelling on a store that folds case.
         let committed = snapshot.bundle.manifest
         let liveSpellings = plan.reap.isEmpty ? [] : Set(
-            committed.entries.values.lazy.filter(\.isMember).map { folded($0.path) }
+            committed.entries.values.lazy.filter(\.isMember).map { LampBookMediaFiles.fileSystemKey($0.path) }
         )
         for (path, revision) in plan.reap.sorted(by: { $0.key < $1.key }) {
-            guard !liveSpellings.contains(folded(path)) else { continue }
+            if liveSpellings.contains(LampBookMediaFiles.fileSystemKey(path)) {
+                // Only a write at this exact path beat the queued deletion.
+                // Left queued, it could be dated past the restoration next pass.
+                if deletedLocally[path] != nil, committed.entry(at: path)?.isMember == true {
+                    settled.insert(path)
+                }
+                continue
+            }
             // A listed file keeps its tombstone through pruning. If it
             // vanished, the update no longer authorizes this deletion.
             // Unlisted files can lose their tombstones to age alone.
@@ -937,13 +944,13 @@ public struct LampSyncBundlePass {
                 outcome.reaped.append(path)
                 // A deletion queued here whose file is now gone has nothing
                 // left to do; the model's pass drops it the same way.
-                if deletedLocally[path] != nil, !outcome.settled.contains(path) {
-                    outcome.settled.append(path)
-                }
+                if deletedLocally[path] != nil { settled.insert(path) }
             } catch {
                 outcome.failures.append("\(path): \(error.localizedDescription)")
             }
         }
+
+        outcome.settled = settled.sorted()
 
         // Reported once, not on every pass for ever: the record behind a
         // deletion this pass will not carry out is forgotten, now that the

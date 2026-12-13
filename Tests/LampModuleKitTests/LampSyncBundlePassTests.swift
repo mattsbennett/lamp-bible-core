@@ -2467,9 +2467,10 @@ struct LampSyncBundlePassTests {
 
     /// Only the closing manifest has the live spelling. The probe of the
     /// old one and a conditional delete both reach the restored file.
-    @Test func aLateRestorationUnderAnotherSpellingStopsTheReap() async throws {
-        let deleted = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "Outline.md")
-        let live = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "outline.md")
+    @Test(arguments: [("Outline.md", "outline.md"), ("straße.md", "strasse.md")])
+    func aLateRestorationUnderAnotherSpellingStopsTheReap(deletedName: String, liveName: String) async throws {
+        let deleted = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: deletedName)
+        let live = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: liveName)
         let revision = "\"o1\""
         let store = try seeded(path: deleted, revision: revision, deletedAt: 1_500)
         store.sameFileAs[deleted] = live

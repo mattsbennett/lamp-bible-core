@@ -194,6 +194,48 @@ struct LampSyncLibraryPassSettingsTests {
         #expect(client.record(path) == records.record(path, in: client.source))
     }
 
+    /// The restored revision is also the one this client deleted. A deletion
+    /// left queued would be dated past the restoration on the next pass.
+    @Test(arguments: [false, true])
+    func aDocumentRestoredDuringGatherSurvivesTheNextPass(macDefaults: Bool) async throws {
+        let store = VersionedStore()
+        let client = try Client(sharing: store)
+        defer { client.remove() }
+        let path = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "outline.md")
+        let body = Data("Restored outline".utf8)
+        let revision = try #require(try await store.write(body, to: path, condition: .ifAbsent))
+        let deletion: Int64 = 4_000_000_000_000
+        let original = try LampSyncLibraryManifest().recordingWrite(
+            path, revision: revision, replacing: nil, at: deletion - 1
+        )
+        try await store.seed(.init(manifest: original))
+        var records = LampSyncFileRecords()
+        records.recordInstall(path, in: client.source, revision: revision)
+        try records.save(toLibraryAt: client.library.rootURL)
+        try LampSyncRemovedModules.update(inLibraryAt: client.library.rootURL) { $0.record(path, at: deletion) }
+        let restored = try original.recordingWrite(path, revision: revision, replacing: nil, at: deletion + 1)
+        let bytes = try LampSyncSettingsBundle(manifest: restored).encoded()
+        let settings: LampSyncLibraryPass.Settings = macDefaults ? .macDefaults : .client(Part())
+
+        _ = try await client.pass(settings: settings, whileGathering: {
+            store.arrive(bytes, resolveAfterRead: true)
+        })
+        let first = try #require(client.lastOutcome)
+        #expect(first.written?.bundle.manifest.entry(at: path)?.isMember == true)
+        #expect(first.reaped.isEmpty)
+        #expect(first.tombstoned.isEmpty)
+        #expect(first.settled.contains(path))
+        #expect(LampSyncRemovedModules.load(fromLibraryAt: client.library.rootURL).removedAt[path] == nil)
+
+        let installed = try await client.pass(settings: settings)
+        let second = try #require(client.lastOutcome)
+        #expect(second.tombstoned.isEmpty)
+        #expect(second.reaped.isEmpty)
+        #expect(second.written?.bundle.manifest.entry(at: path)?.isMember == true)
+        #expect(store.body(at: path) == body)
+        #expect(installed.contains(path))
+    }
+
     @Test(arguments: [false, true], [false, true])
     func decksOffPreservesTheCurrentLedgerThroughResolution(macDefaults: Bool, hasLedger: Bool) async throws {
         let store = VersionedStore()

@@ -5563,8 +5563,9 @@ down, merges, uploads conditioned on the revision it planned against,
 deletes locally, makes one bundle update recording each write and adoption at
 the pass's time and each tombstone at its deletion's time, and reaps only
 if the committed entry is a tombstone, no spelling of the path is live and
-the listed revision still matches. The conformance table supplies whether
-another spelling is live. The system runs use a single spelling.
+the listed revision still matches. Swift folds the paths for the filesystem.
+The conformance table supplies whether another spelling is live. The system
+runs use a single spelling.
 Reading and acting are separate steps,
 so the other device can act in between, and a write it beats is refused.
 
@@ -5758,11 +5759,13 @@ def act (p : Policy) (w : World) (who : Who) (liveAlias : Bool := false) : World
     -- one with nothing left to do (`settled`); and only the one the pass
     -- read, never one made again while it ran.
     let taken := action.tombstone.isSome && recordsAdeletion (some readEntry) (some entry)
-    let kept := if (taken || action.settled) && d.deletedHere == readDeletion then none else d.deletedHere
+    -- A live write at this path beat the planned deletion. A live alias
+    -- alone protects the bytes without settling this path's queue.
+    let restored := action.reap.isSome && entryIsMember entry
+    let kept := if (taken || action.settled || restored) && d.deletedHere == readDeletion then none else d.deletedHere
     let w' := w.setDevice who { d with plan := none, deletedHere := kept }
     let w := { w' with entry := entry, clock := w.clock + 1 }
-    -- The update can restore the very revision the plan would reap.
-    -- Only a completed reap settles a deletion still waiting for it.
+    -- A completed reap settles any deletion still waiting for it.
     match action.reap with
     | some r =>
       if entry.deletedAt.isSome && !entryIsMember entry && !liveAlias &&
@@ -5860,7 +5863,8 @@ def startAhead (deletable : Bool) : World :=
 
 -- A plans to reap revision 0. Either its queued deletion at 1 meets a
 -- write of that revision, or the tombstone it read disappears by the update.
-def reapedAfterUpdate (time : Option Nat) (liveAlias : Bool) : Bool :=
+-- Report whether the file was reaped and whether A still queues a deletion.
+def reapedAfterUpdate (time : Option Nat) (liveAlias : Bool) : Bool × Bool :=
   let (w, entry) := match time with
     | some t =>
       let w := read shipped (delete (startHeld true) .a) .a
@@ -5870,12 +5874,13 @@ def reapedAfterUpdate (time : Option Nat) (liveAlias : Bool) : Bool :=
         server := (startHeld true).server
         entry := removeFile emptyEntry 1 (some 0) }
       (read shipped w .a, emptyEntry)
-  (act shipped { w with entry := entry } .a liveAlias).server.isNone
+  let after := act shipped { w with entry := entry } .a liveAlias
+  (after.server.isNone, after.a.deletedHere.isSome)
 
 theorem aRestorationStopsAPlannedReap :
-    reapedAfterUpdate (some 2) false = false ∧
-    reapedAfterUpdate (some 1) true = false ∧
-    reapedAfterUpdate none false = false := by decide +kernel
+    reapedAfterUpdate (some 2) false = (false, false) ∧
+    reapedAfterUpdate (some 1) true = (false, false) ∧
+    reapedAfterUpdate none false = (false, false) := by decide +kernel
 
 -- What a start already holds: a tombstone in it is a deletion made by nobody
 -- who held every edit — and, on a path no library deletes, no deletion at all.
@@ -6840,8 +6845,9 @@ def bundleCopies : List BundleCopy :=
            earlierLibraryName (earlierLibrary mac phone content)]
   for time in [none, some 0, some 1, some 2] do
     for liveAlias in [false, true] do
+      let (reaped, queued) := FilePasses.reapedAfterUpdate time liveAlias
       IO.println <| conformanceLine "reapedAfterUpdate"
-        [optNat time, toString liveAlias, toString (FilePasses.reapedAfterUpdate time liveAlias)]
+        [optNat time, toString liveAlias, toString reaped, toString queued]
   for mask in List.range 64 do
     let bit := fun (i : Nat) => (mask >>> i) % 2 == 1
     let w : PassWork := ⟨bit 0, bit 1, bit 2, bit 3, bit 4, bit 5⟩
