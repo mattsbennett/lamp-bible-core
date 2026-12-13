@@ -26,12 +26,13 @@ public struct LampWritingDocumentStore: Sendable {
         /// In NFC.
         public let name: String
         public let data: Data
-        /// A non-text file stays listed with its bytes intact.
-        public let opened: LampWritingDocumentText?
         /// Read from the file system, never from a URL's cached values.
         public let modified: Date?
 
         public var id: String { name }
+        /// Decode on each access so a listing keeps only the original bytes.
+        /// A non-text file stays listed and returns nil.
+        public var opened: LampWritingDocumentText? { LampWritingDocumentStore.decodeDocument(data) }
         public var text: String? { opened?.text }
         public var isKeptCopy: Bool { LampWritingWorkspaceLayout.isKeptCopy(name) }
     }
@@ -70,7 +71,7 @@ public struct LampWritingDocumentStore: Sendable {
     private func documents(inFolder folder: URL) throws -> [Document] {
         try listDocuments(inFolder: folder) { name, url in
             guard let data = try? Data(contentsOf: url) else { return nil }
-            return Document(name: name, data: data, opened: Self.decodeDocument(data), modified: Self.modified(url))
+            return Document(name: name, data: data, modified: Self.modified(url))
         }
     }
 

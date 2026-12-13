@@ -160,23 +160,31 @@ struct LampWritingDocumentStoreTests {
     @Test func gatheringAndSweepingDocumentNamesSkipDecoding() throws {
         let store = try temporaryStore()
         defer { try? FileManager.default.removeItem(at: store.rootURL) }
-        let bytes = Data("a\0b".utf8)
+        let bytes = Data([0xFF])
+        let notesPath = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "notes.md")
+        try store.write(Data("notes".utf8), writingID: "w", name: "notes.md", replacing: nil)
         try store.write(bytes, writingID: "w", name: "outline.md", replacing: nil)
         let decodes = LockedValue<Int>(0)
         try LampWritingDocumentStore.$decodeDocument.withValue({ data in
             decodes.withLock { $0 += 1 }
             return LampWritingDocumentText(opening: data)
         }) {
-            #expect(try store.held().keys.sorted() == [path])
+            #expect(try store.held().keys.sorted() == [notesPath, path])
             try #require(decodes.withLock { $0 } == 0)
 
-            let document = try #require(try store.documents(writingID: "w").first)
-            #expect(document.data == bytes && document.opened == nil)
+            let documents = try store.documents(writingID: "w")
+            try #require(documents.map(\.name) == ["notes.md", "outline.md"])
+            #expect(documents[1].data == bytes)
+            try #require(decodes.withLock { $0 } == 0)
+
+            #expect(documents[0].opened?.text == "notes")
             #expect(decodes.withLock { $0 } == 1)
+            #expect(documents[1].text == nil)
+            #expect(decodes.withLock { $0 } == 2)
 
             let deletions = try store.deletions(deleted: ["w"], held: [], members: [:], now: 42)
-            #expect(deletions == [path: 42])
-            #expect(decodes.withLock { $0 } == 1)
+            #expect(deletions == [notesPath: 42, path: 42])
+            #expect(decodes.withLock { $0 } == 2)
         }
     }
 
