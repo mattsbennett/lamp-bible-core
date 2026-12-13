@@ -1,3 +1,4 @@
+import Foundation
 import GRDB
 import LampModuleKit
 
@@ -85,20 +86,16 @@ public enum LampDictionaryReader {
 
     // The index holds the stored spelling. Only a miss needs the ASCII
     // case fold, with a stable choice where several spellings match.
-    static func lookup(
-        in db: Database, module: Module, key: String, table: String, columns: String, filter: String
-    ) throws -> Row? {
+    static func storedKey(
+        in db: Database, module: Module, key: String, table: String
+    ) throws -> String? {
         for collation in ["BINARY", "NOCASE"] {
             if let storedKey = try String.fetchOne(db, sql: """
                 SELECT key FROM \(table)
                 WHERE \(address) AND key COLLATE \(collation) = ?
                 ORDER BY key COLLATE BINARY LIMIT 1
                 """, arguments: [module.id, key]) {
-                // A damaged row still owns its spelling.
-                return try Row.fetchOne(db, sql: """
-                    SELECT \(columns) FROM \(table)
-                    WHERE \(address) AND key COLLATE BINARY = ? AND \(filter) LIMIT 1
-                    """, arguments: [module.id, storedKey])
+                return storedKey
             }
         }
         return nil
@@ -107,12 +104,20 @@ public enum LampDictionaryReader {
     public static func article(
         in db: Database, module: Module, key: String
     ) throws -> LampDictionaryArticle? {
-        guard validID(module.id), validID(key), module.accepts(key), try hasArticles(in: db),
-              let row = try lookup(
-                in: db, module: module, key: key, table: "dictionary_articles",
-                columns: "\(summaryColumns), blocks_json",
-                filter: "\(summaryFilter) AND \(text("blocks_json", bytes: jsonBytes))"
-              ) else { return nil }
+        try article(in: db, module: module, key: key, exact: false)
+    }
+
+    static func article(
+        in db: Database, module: Module, key: String, exact: Bool
+    ) throws -> LampDictionaryArticle? {
+        guard validID(module.id), validID(key), module.accepts(key), try hasArticles(in: db) else { return nil }
+        // A damaged row still owns its spelling. A resolved entry already chose it.
+        let spelling = exact ? key : try storedKey(in: db, module: module, key: key, table: "dictionary_articles")
+        guard let spelling, let row = try Row.fetchOne(db, sql: """
+            SELECT \(summaryColumns), blocks_json FROM dictionary_articles
+            WHERE \(address) AND key COLLATE BINARY = ? AND \(summaryFilter)
+                AND \(text("blocks_json", bytes: jsonBytes)) LIMIT 1
+            """, arguments: [module.id, spelling]) else { return nil }
         let json: String = row["blocks_json"]
         return LampDictionaryArticle(
             summary: LampDictionaryArticleSummary(row),
@@ -125,26 +130,31 @@ public enum LampDictionaryReader {
 extension LampDictionaryReader {
     public struct BrowseCursor: Hashable, Sendable {
         fileprivate let moduleID: LampExactID
-        fileprivate let division: LampExactID?
+        fileprivate let division: Data?
         fileprivate let orderIndex: Int
-        fileprivate let key: LampExactID
+        fileprivate let key: Data
 
-        fileprivate init(_ row: LampDictionaryArticleSummary) {
-            moduleID = row.id.moduleID
-            division = row.division.map(LampExactID.init)
-            orderIndex = row.orderIndex
-            key = row.id.key
+        // Decoding malformed text replaces bytes and can move the cursor
+        // backwards. Round-trip the file's bytes as TEXT for SQLite's index.
+        fileprivate init(_ row: Row) {
+            moduleID = LampExactID(row["module_id"])
+            division = row["division_bytes"]
+            orderIndex = row["order_index"]
+            key = row["key_bytes"]
         }
 
         fileprivate func continuation(_ arguments: inout StatementArguments) -> String {
             if let division {
-                arguments += [division.string, orderIndex, key.string]
-                return "AND (division COLLATE BINARY, order_index, key COLLATE BINARY) > (?, ?, ?)"
+                arguments += [division, orderIndex, key]
+                return """
+                    AND (division COLLATE BINARY, order_index, key COLLATE BINARY)
+                        > (CAST(? AS TEXT), ?, CAST(? AS TEXT))
+                    """
             }
             // A tuple comparison with NULL would lose the rest of the
             // unnamed division and every named division after it.
-            arguments += [orderIndex, key.string]
-            return "AND (division IS NOT NULL OR (order_index, key COLLATE BINARY) > (?, ?))"
+            arguments += [orderIndex, key]
+            return "AND (division IS NOT NULL OR (order_index, key COLLATE BINARY) > (?, CAST(? AS TEXT)))"
         }
     }
 
@@ -178,7 +188,8 @@ extension LampDictionaryReader {
         let continuation = after?.continuation(&arguments) ?? ""
         arguments += [count + 1]
         let rows = try Row.fetchAll(db, sql: """
-            SELECT \(summaryColumns) FROM dictionary_articles
+            SELECT \(summaryColumns), CAST(division AS BLOB) AS division_bytes, CAST(key AS BLOB) AS key_bytes
+            FROM dictionary_articles
             WHERE \(address) \(continuation) AND \(summaryFilter)
             ORDER BY division COLLATE BINARY, order_index, key COLLATE BINARY LIMIT ?
             """, arguments: arguments)
@@ -192,7 +203,7 @@ extension LampDictionaryReader {
             }
             divisions[divisions.count - 1].articles.append(summary)
         }
-        let next = rows.count > count ? BrowseCursor(LampDictionaryArticleSummary(rows[count - 1])) : nil
+        let next = rows.count > count ? BrowseCursor(rows[count - 1]) : nil
         return BrowsePage(divisions: divisions, next: next)
     }
 }

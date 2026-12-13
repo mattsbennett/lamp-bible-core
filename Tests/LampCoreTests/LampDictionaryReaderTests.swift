@@ -1,6 +1,6 @@
 import Foundation
 import GRDB
-import LampCore
+@testable import LampCore
 import LampModuleKit
 import Testing
 
@@ -110,6 +110,26 @@ struct LampDictionaryReaderTests {
             let result = try #require(try Reader.resolve(link, in: db, module: words))
             #expect(result.entry.key == "Word")
             #expect(result.article == nil)
+        }
+    }
+
+    @Test func sensesOnlyEntryDoesNotBorrowAnArticleByCaseFolding() throws {
+        try DatabaseQueue().write { db in
+            try db.execute(sql: entryTable)
+            try db.execute(sql: articleTable)
+            try db.execute(sql: """
+                INSERT INTO dictionary_entries(module_id, key, senses_json) VALUES
+                ('words','Word','[{"gloss":"Upper"}]'), ('words','word',NULL);
+                INSERT INTO dictionary_articles(module_id, key, blocks_json) VALUES
+                ('words','word','[{"type":"paragraph","id":"lower"}]');
+                """)
+            let link = LampApplicationLink.dictionaryEntry(moduleID: words.id, key: "Word", anchor: "lower")
+            let result = try #require(try Reader.resolve(link, in: db, module: words))
+            #expect(result.entry.key == "Word")
+            #expect(result.entry.summary == "Upper")
+            #expect(result.article == nil)
+            #expect(result.anchor == nil)
+            #expect(try Reader.article(in: db, module: words, key: "Word")?.summary.key == "word")
         }
     }
 
@@ -273,6 +293,33 @@ struct LampDictionaryReaderTests {
             #expect(cursor == nil)
             #expect(try Reader.articles(in: db, module: words, limit: 0).divisions.isEmpty)
             #expect(try Reader.articles(in: db, module: words, limit: Int.min).next == nil)
+        }
+    }
+
+    @Test func browseAdvancesThroughMalformedUTF8() throws {
+        try DatabaseQueue().write { db in
+            try db.execute(sql: articleTable)
+            try db.execute(sql: """
+                INSERT INTO dictionary_articles(module_id, key, division) VALUES
+                ('words','a',CAST(X'FF' AS TEXT)), ('words','b',CAST(X'FF' AS TEXT))
+                """)
+            let first = try Reader.articles(in: db, module: words, limit: 1)
+            let cursor = try #require(first.next)
+            let last = try Reader.articles(in: db, module: words, after: cursor, limit: 1)
+            #expect(first.divisions.first?.articles.map(\.key) == ["a"])
+            #expect(last.divisions.first?.articles.map(\.key) == ["b"])
+            #expect(last.next == nil)
+
+            try db.execute(sql: """
+                UPDATE dictionary_articles SET title = key, division = NULL,
+                    key = CASE key WHEN 'a' THEN CAST(X'FE' AS TEXT) ELSE CAST(X'FF' AS TEXT) END
+                """)
+            let unnamed = try Reader.articles(in: db, module: words, limit: 1)
+            let after = try #require(unnamed.next)
+            let end = try Reader.articles(in: db, module: words, after: after, limit: 1)
+            #expect(unnamed.divisions.first?.articles.map(\.title) == ["a"])
+            #expect(end.divisions.first?.articles.map(\.title) == ["b"])
+            #expect(end.next == nil)
         }
     }
 
@@ -444,6 +491,46 @@ struct LampDictionaryReaderTests {
         }
     }
 
+    @Test func localDictionaryReadsValidateOnlyTheSelectedFile() async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let installer = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        try compile(in: root, data: mixed).close()
+        _ = try await installer.install(from: root.appendingPathComponent("words.lamp"))
+        let files = CountingFileManager()
+        let library = LampLibrary(rootURL: installer.rootURL, fileManager: files)
+        let link = LampApplicationLink.dictionaryEntry(moduleID: "words", key: "word", anchor: nil)
+        #expect(try await library.dictionaryArticle(moduleID: "words", key: "word")?.summary.title == "Word")
+        #expect(try await library.dictionaryArticles(moduleID: "words").divisions.count == 1)
+        #expect(try await library.resolveDictionaryLink(link)?.entry.summary == "Gloss")
+        #expect(files.listings == 0)
+        #expect(await library.installedModuleInspections == 0)
+        _ = try await library.installedModules()
+        #if canImport(Darwin)
+        #expect(files.listings > 0)
+        #endif
+        #expect(await library.installedModuleInspections == 1)
+
+        // Leave the article and its owner intact while changing the file's
+        // declared identity, then exceed the name limit by one byte.
+        let databases = try FileManager.default.contentsOfDirectory(
+            at: library.rootURL.appendingPathComponent("Databases"), includingPropertiesForKeys: nil
+        )
+        let url = try #require(databases.first { $0.pathExtension == "sqlite" })
+        let writer = try DatabaseQueue(path: url.path)
+        let before = files.listings
+        for sql in [
+            "UPDATE module_format SET module_id = 'WORDS'",
+            "UPDATE module_format SET module_id = 'words', module_type = 'book'",
+            "UPDATE module_format SET module_type = 'dictionary'; UPDATE module_metadata SET name = printf('%16385s','')"
+        ] {
+            try await writer.write { db in try db.execute(sql: sql) }
+            #expect(try await library.dictionaryArticle(moduleID: "words", key: "word") == nil, "\(sql)")
+        }
+        #expect(files.listings == before)
+        #expect(await library.installedModuleInspections == 1)
+    }
+
     @Test func libraryMatchesDirectReadsAndSeesReplacement() async throws {
         let root = try folder()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -529,6 +616,28 @@ struct LampDictionaryReaderTests {
         #expect(composed?.entry.moduleName == "Composed")
         #expect(decomposed?.entry.moduleName == "Decomposed")
         #expect(composed?.article?.summary.id != decomposed?.article?.summary.id)
+    }
+
+    @Test func dictionaryMetadataWithoutRowIDInstallsAndReads() async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("words.sqlite")
+        let queue = try DatabaseQueue(path: url.path)
+        try await queue.write { db in
+            try db.execute(sql: articleTable)
+            try db.execute(sql: """
+                CREATE TABLE module_metadata(id TEXT PRIMARY KEY, name TEXT, language TEXT, key_type TEXT) WITHOUT ROWID;
+                INSERT INTO module_metadata VALUES ('words','Words','en','headword');
+                INSERT INTO dictionary_articles(module_id, key) VALUES ('words','word');
+                """)
+        }
+        try queue.close()
+        let archive = root.appendingPathComponent("words.lamp")
+        try LampZlib.compress(Data(contentsOf: url)).write(to: archive)
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        let installed = try await library.install(from: archive)
+        #expect(installed.kind == .dictionary)
+        #expect(try await library.dictionaryArticle(moduleID: "words", key: "word")?.summary.key == "word")
     }
 
     @Test func invalidFirstMetadataRowCannotBeSkipped() async throws {

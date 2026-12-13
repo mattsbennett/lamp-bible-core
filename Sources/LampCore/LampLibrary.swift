@@ -2182,25 +2182,57 @@ public actor LampLibrary {
         _ read: (Database, LampDictionaryReader.Module) throws -> T
     ) throws -> T {
         guard LampDictionaryReader.validID(moduleID) else { return otherwise }
-        guard let file = try dictionaryFile(moduleID: moduleID) else { return otherwise }
-        return try openReadOnlyDatabase(at: file.url).read { db in
-            guard let module = try dictionaryModule(in: db, moduleID: moduleID, bundled: file.bundled)
+        let local = localDatabaseURL(moduleID: moduleID)
+        if fileManager.fileExists(atPath: local.path), let queue = try? openReadOnlyDatabase(at: local) {
+            // Only a different module leaves the bundle visible. A local
+            // dictionary owns even a missing article or damaged metadata.
+            let result: T? = try queue.read { db in
+                guard (try? isLocalDictionary(in: db, moduleID: moduleID)) == true else { return nil }
+                guard let module = try dictionaryModule(in: db, moduleID: moduleID, bundled: false)
+                else { return .some(otherwise) }
+                return .some(try read(db, module))
+            }
+            if let result { return result }
+        }
+        guard let bundled = try preparedBundledDatabaseURL() else { return otherwise }
+        return try openReadOnlyDatabase(at: bundled).read { db in
+            guard let module = try dictionaryModule(in: db, moduleID: moduleID, bundled: true)
             else { return otherwise }
             return try read(db, module)
         }
     }
 
-    /// A local book with the same id does not hide a bundled dictionary.
+    /// Follow inspectDatabase's precedence without reading names or building
+    /// the inventory. Older files have no module_format to declare their kind.
+    private func isLocalDictionary(in db: Database, moduleID: String) throws -> Bool {
+        let tables = Set(try String.fetchAll(db, sql: """
+            SELECT name FROM sqlite_master WHERE type IN ('table','view')
+            AND name IN ('module_format','translation_meta','translations','module_metadata')
+            """))
+        guard tables.contains("module_metadata") else { return false }
+        if tables.contains("module_format"), let row = try Row.fetchOne(db, sql: """
+            SELECT CASE WHEN \(LampDictionaryReader.text("module_id")) THEN module_id COLLATE BINARY = ? END AS matches,
+                   CASE WHEN \(LampDictionaryReader.text("module_type")) THEN module_type END AS kind
+            FROM module_format LIMIT 1
+            """, arguments: [moduleID]) {
+            guard row["matches"] as Bool? == true, let kind: String = row["kind"] else { return false }
+            return LampModuleKind(schemaValue: kind) == .dictionary
+        }
+        for table in ["translation_meta", "translations"] where tables.contains(table) {
+            if try Int.fetchOne(db, sql: "SELECT 1 FROM \(table) LIMIT 1") != nil { return false }
+        }
+        return try Bool.fetchOne(db, sql: """
+            SELECT CASE WHEN \(LampDictionaryReader.text("id")) THEN id COLLATE BINARY = ? END
+            FROM module_metadata NOT INDEXED LIMIT 1
+            """, arguments: [moduleID]) == true
+    }
+
     /// A search already knows the local dictionaries for every file.
     private func dictionaryFile(
-        moduleID: String, localIDs: Set<LampExactID>? = nil
+        moduleID: String, localIDs: Set<LampExactID>
     ) throws -> (url: URL, bundled: Bool)? {
-        let local = databasesURL.appendingPathComponent(storageKey(for: moduleID)).appendingPathExtension("sqlite")
-        let id = LampExactID(moduleID)
-        if fileManager.fileExists(atPath: local.path),
-           try localIDs?.contains(id) ?? installedDatabases().contains(where: {
-               $0.module.kind == .dictionary && LampExactID($0.module.id) == id
-           }) {
+        let local = localDatabaseURL(moduleID: moduleID)
+        if localIDs.contains(LampExactID(moduleID)), fileManager.fileExists(atPath: local.path) {
             return (local, false)
         }
         return try preparedBundledDatabaseURL().map { ($0, true) }
@@ -2215,20 +2247,21 @@ public actor LampLibrary {
         // A missing key type is allowed. Treating an oversized one
         // as missing could let a headword dictionary answer a Strong's key.
         let typed = columns.contains("key_type")
-        let keyType = typed ? "CASE WHEN typeof(key_type) = 'text' THEN key_type END" : "NULL"
+        let keyType = typed ? "CASE WHEN \(LampDictionaryReader.text("key_type")) THEN key_type END" : "NULL"
         let bound = typed ? "AND (typeof(key_type) != 'text' OR \(LampDictionaryReader.text("key_type")))" : ""
         let checks = "\(LampDictionaryReader.text("id")) AND \(LampDictionaryReader.text("name")) \(bound)"
+        // Validate the first match in place. Filtering in WHERE could
+        // silently switch to a later row with a different key type.
+        let hasRowID = try Int.fetchOne(db, sql: """
+            SELECT 1 FROM pragma_table_list(?) WHERE schema = 'main' AND type = 'table' AND wr = 0
+            """, arguments: [table]) != nil
         guard let row = try Row.fetchOne(db, sql: """
-            WITH first AS (
-                SELECT rowid AS chosen, CASE WHEN \(checks) THEN 1 ELSE 0 END AS ok
-                FROM \(table) WHERE id COLLATE BINARY = ?
-                ORDER BY rowid LIMIT 1
-            )
-            SELECT name, \(keyType) AS key_type FROM \(table)
-            JOIN first ON \(table).rowid = first.chosen WHERE first.ok
-            """, arguments: [moduleID]) else { return nil }
+            SELECT CASE WHEN \(checks) THEN name END AS name, \(keyType) AS key_type
+            FROM \(table) WHERE id COLLATE BINARY = ?
+            \(hasRowID ? "ORDER BY rowid" : "") LIMIT 1
+            """, arguments: [moduleID]), let name: String = row["name"] else { return nil }
         return .init(
-            id: moduleID, name: row["name"], isHeadword: dictionaryIsHeadword(row["key_type"] as DatabaseValue)
+            id: moduleID, name: name, isHeadword: dictionaryIsHeadword(row["key_type"] as DatabaseValue)
         )
     }
 
@@ -6072,10 +6105,14 @@ public actor LampLibrary {
         return (try openReadOnlyDatabase(at: url), CachedModuleKey(moduleID: moduleID, path: url.path))
     }
 
-    private func databaseURL(moduleID: String) throws -> URL {
-        let url = databasesURL
+    private func localDatabaseURL(moduleID: String) -> URL {
+        databasesURL
             .appendingPathComponent(storageKey(for: moduleID))
             .appendingPathExtension("sqlite")
+    }
+
+    private func databaseURL(moduleID: String) throws -> URL {
+        let url = localDatabaseURL(moduleID: moduleID)
         if fileManager.fileExists(atPath: url.path) {
             return url
         }

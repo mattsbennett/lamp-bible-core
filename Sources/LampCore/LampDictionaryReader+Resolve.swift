@@ -31,12 +31,12 @@ extension LampDictionaryReader {
             AND (pronunciation IS NULL OR \(text("pronunciation")))
             AND (senses_json IS NULL OR \(text("senses_json", bytes: jsonBytes)))
             """
-        guard let row = try lookup(
-            in: db, module: module, key: key, table: "dictionary_entries",
-            columns: "id, key, lemma, transliteration, pronunciation, senses_json", filter: filter
-        ) else { return nil }
+        guard let storedKey = try storedKey(in: db, module: module, key: key, table: "dictionary_entries"),
+              let row = try Row.fetchOne(db, sql: """
+                SELECT id, lemma, transliteration, pronunciation, senses_json FROM dictionary_entries
+                WHERE \(address) AND key COLLATE BINARY = ? AND \(filter) LIMIT 1
+                """, arguments: [module.id, storedKey]) else { return nil }
 
-        let storedKey: String = row["key"]
         let id: DatabaseValue = row["id"]
         let entry = LampDictionaryResult(
             entryID: String.fromDatabaseValue(id) ?? Int64.fromDatabaseValue(id).map(String.init)
@@ -45,7 +45,7 @@ extension LampDictionaryReader {
             transliteration: row["transliteration"], pronunciation: row["pronunciation"],
             senses: LampDictionarySense.senses(fromJSON: row["senses_json"])
         )
-        let body = try article(in: db, module: module, key: storedKey)
+        let body = try article(in: db, module: module, key: storedKey, exact: true)
         let place: LampBlockAnchor?
         if let body, let anchor, anchor.utf8.count <= metadataBytes {
             place = LampBlockAnchor.find(anchor, in: body.blocks)
