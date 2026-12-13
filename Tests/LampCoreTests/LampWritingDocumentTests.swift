@@ -157,6 +157,29 @@ struct LampWritingDocumentStoreTests {
         #expect(document.text == nil)
     }
 
+    @Test func gatheringAndSweepingDocumentNamesSkipDecoding() throws {
+        let store = try temporaryStore()
+        defer { try? FileManager.default.removeItem(at: store.rootURL) }
+        let bytes = Data("a\0b".utf8)
+        try store.write(bytes, writingID: "w", name: "outline.md", replacing: nil)
+        let decodes = LockedValue<Int>(0)
+        try LampWritingDocumentStore.$decodeDocument.withValue({ data in
+            decodes.withLock { $0 += 1 }
+            return LampWritingDocumentText(opening: data)
+        }) {
+            #expect(try store.held().keys.sorted() == [path])
+            try #require(decodes.withLock { $0 } == 0)
+
+            let document = try #require(try store.documents(writingID: "w").first)
+            #expect(document.data == bytes && document.opened == nil)
+            #expect(decodes.withLock { $0 } == 1)
+
+            let deletions = try store.deletions(deleted: ["w"], held: [], members: [:], now: 42)
+            #expect(deletions == [path: 42])
+            #expect(decodes.withLock { $0 } == 1)
+        }
+    }
+
     /// A new name that differs from one already there only in case is
     /// refused: one file here, two on the server.
     @Test func aNameDifferingOnlyInCaseIsRefused() throws {
@@ -730,12 +753,17 @@ struct LampWritingDocumentStoreTests {
     /// listed or gathered.
     @Test func onlyDocumentsAreListed() throws {
         let store = try temporaryStore()
+        defer { try? FileManager.default.removeItem(at: store.rootURL) }
         let folder = store.folderURL(writingID: "w")
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("context"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("folder.md"), withIntermediateDirectories: true)
         for name in ["draft.md", "AGENTS.md", "opencode.json", ".x.md", "context/a.md"] {
             try Data("x".utf8).write(to: folder.appendingPathComponent(name))
         }
         try Data("y".utf8).write(to: folder.appendingPathComponent("Ro\u{308}mer.md"))
+        try FileManager.default.createSymbolicLink(
+            at: folder.appendingPathComponent("link.md"), withDestinationURL: folder.appendingPathComponent("draft.md")
+        )
         let documents = try store.documents(writingID: "w")
         #expect(documents.map(\.name) == ["R\u{F6}mer.md"])
         #expect(try store.held().keys.sorted() == [try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "R\u{F6}mer.md")])

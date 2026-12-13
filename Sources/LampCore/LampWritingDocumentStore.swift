@@ -63,24 +63,39 @@ public struct LampWritingDocumentStore: Sendable {
         try documents(inFolder: folderURL(writingID: writingID))
     }
 
+    @TaskLocal static var decodeDocument: @Sendable (Data) -> LampWritingDocumentText? = {
+        LampWritingDocumentText(opening: $0)
+    }
+
     private func documents(inFolder folder: URL) throws -> [Document] {
+        try listDocuments(inFolder: folder) { name, url in
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            return Document(name: name, data: data, opened: Self.decodeDocument(data), modified: Self.modified(url))
+        }
+    }
+
+    /// A pass needs the names of readable files without loading their contents.
+    private func documentNames(inFolder folder: URL) throws -> [String] {
+        try listDocuments(inFolder: folder) { name, url in
+            FileManager.default.isReadableFile(atPath: url.path) ? name : nil
+        }
+    }
+
+    private func listDocuments<Value>(
+        inFolder folder: URL, _ value: (String, URL) -> Value?
+    ) throws -> [Value] {
         guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
         return try FileManager.default.contentsOfDirectory(
-            at: folder, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
-            options: [.skipsHiddenFiles]
-        ).compactMap { url -> Document? in
+            at: folder, includingPropertiesForKeys: [], options: [.skipsHiddenFiles]
+        ).compactMap { url -> (name: String, value: Value)? in
             let name = url.lastPathComponent.precomposedStringWithCanonicalMapping
             guard LampWritingWorkspaceLayout.isDocumentName(name) else { return nil }
             return Self.locks.holding(url) {
-                guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
-                      values.isRegularFile == true, values.isSymbolicLink != true,
-                      let data = try? Data(contentsOf: url) else { return nil }
-                return Document(
-                    name: name, data: data, opened: LampWritingDocumentText(opening: data),
-                    modified: Self.modified(url)
-                )
+                guard (try? Self.regularFileIsPresent(at: url)) == true,
+                      let result = value(name, url) else { return nil }
+                return (name, result)
             }
-        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }.map(\.value)
     }
 
     /// Every document held here, by its server path, for a pass to gather.
@@ -93,11 +108,11 @@ public struct LampWritingDocumentStore: Sendable {
         ) {
             let values = try? folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
             guard values?.isDirectory == true, values?.isSymbolicLink != true else { continue }
-            for document in try documents(inFolder: folder) {
+            for name in try documentNames(inFolder: folder) {
                 guard let path = try? LampWritingWorkspaceLayout.documentPath(
-                    folder: folder.lastPathComponent, name: document.name
+                    folder: folder.lastPathComponent, name: name
                 ) else { continue }
-                held[path] = folder.appendingPathComponent(document.name)
+                held[path] = folder.appendingPathComponent(name)
             }
         }
         return held
@@ -387,9 +402,9 @@ public struct LampWritingDocumentStore: Sendable {
         var result: [String: Int64] = [:]
         for id in deleted where Self.swept(deleted: true, held: heldFolded.contains(id.lowercased())) {
             let folder = LampWritingWorkspaceLayout.directoryName(for: id)
-            for document in try documents(writingID: id) {
-                let path = try LampWritingWorkspaceLayout.documentPath(folder: folder, name: document.name)
-                try remove(at: url(folder: folder, name: document.name), source: .remoteRemoval)
+            for name in try documentNames(inFolder: folderURL(writingID: id)) {
+                let path = try LampWritingWorkspaceLayout.documentPath(folder: folder, name: name)
+                try remove(at: url(folder: folder, name: name), source: .remoteRemoval)
                 result[path] = Self.deletionTime(of: path, members: members, now: now)
             }
             for path in members.keys where LampWritingWorkspaceLayout.document(ofPath: path)?.folder == folder {
