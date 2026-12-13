@@ -280,6 +280,14 @@ public actor LampLibrary {
     /// module goes in, and the module is stored without them.
     @discardableResult
     public func installReporting(from sourceURL: URL) throws -> LampModuleInstallation {
+        try installReporting(from: sourceURL, expectedID: nil, expectedKind: nil)
+    }
+
+    /// Sync supplies the ID from the filename and the kind from the
+    /// folder. Inspect the staged copy that would replace the installed files.
+    func installReporting(
+        from sourceURL: URL, expectedID: String?, expectedKind: LampModuleKind?
+    ) throws -> LampModuleInstallation {
         // Installing replaces a database file that a cached connection may be
         // holding open, so no connection outlives this call.
         defer { forgetOpenDatabases() }
@@ -312,9 +320,17 @@ public actor LampLibrary {
         try Self.unpack(stagedModuleURL, to: stagedDatabaseURL)
 
         let fallbackID = sourceURL.deletingPathExtension().lastPathComponent
+        let verified = try Self.importable(databaseAt: stagedDatabaseURL, fallbackID: fallbackID)
+        if let expectedKind, verified.module.kind != expectedKind {
+            throw LampPortableModuleInspector.InspectionError.wrongKind(expected: expectedKind, actual: verified.module.kind)
+        }
+        // The storage key hashes the ID's UTF-8, including its normalization.
+        if let expectedID, !LampExactID.same(expectedID, verified.module.id) {
+            throw LampLibraryError.moduleIdentifierMismatch(expected: expectedID, actual: verified.module.id)
+        }
         return try installStaged(
             moduleURL: stagedModuleURL, databaseURL: stagedDatabaseURL, fallbackID: fallbackID,
-            staging: staging, verified: Self.importable(databaseAt: stagedDatabaseURL, fallbackID: fallbackID)
+            staging: staging, verified: verified
         )
     }
 
@@ -390,6 +406,9 @@ public actor LampLibrary {
     /// Counts packs so a test can catch packing a module before its media is stripped.
     private(set) var stagedModulePacks = 0
 
+    /// Lets tests obstruct a rename after preflight and picture placement.
+    @TaskLocal static var beforeModuleReplacements: (@Sendable () throws -> Void)?
+
     private func packStaged(_ database: URL, to module: URL) throws {
         stagedModulePacks += 1
         do {
@@ -456,6 +475,40 @@ public actor LampLibrary {
             }
         }
 
+        // Only local modules share these filenames, keyed by ID alone.
+        // Bundled modules live in a separate database. Sync may already
+        // have gathered this archive for upload under the existing kind.
+        // The database is derived. If it is lost, the portable file can
+        // still tell us the kind. Losing both must not prevent recovery.
+        // A failed read or staging write says nothing about the stored
+        // bytes. Only absence or damaged content allows recovery here.
+        func inspectExisting(_ file: URL, unpackTo unpacked: URL? = nil) throws -> LampInstalledModule? {
+            do {
+                _ = try LampFileIdentity(regularFileAt: file)
+            } catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT) {
+                return nil
+            }
+            do {
+                if let unpacked { try Self.unpack(file, to: unpacked) }
+                return try Self.inspectDatabase(
+                    at: unpacked ?? file, fallbackID: module.id, compressedByteCount: 0, verifyIntegrity: false
+                )
+            } catch ResultCode.SQLITE_ERROR where unpacked == nil {
+                // A missing metadata table or column in the derived database
+                // leaves the portable archive to tell us the installed kind.
+                return nil
+            } catch LampLibraryError.decompressionFailed, LampLibraryError.unsupportedModuleSchema,
+                    LampLibraryError.missingModuleMetadata, ResultCode.SQLITE_CORRUPT,
+                    ResultCode.SQLITE_NOTADB, ResultCode.SQLITE_FORMAT {
+                return nil
+            }
+        }
+        let existing = try inspectExisting(installedDatabaseURL)
+            ?? inspectExisting(installedModuleURL, unpackTo: staging.appendingPathComponent("existing.sqlite"))
+        if let existing, existing.kind != module.kind {
+            throw LampLibraryError.moduleKindConflict(id: module.id, installed: existing.kind, incoming: module.kind)
+        }
+
         // Both files are on their destinations' volumes before either goes
         // in, so a folder mounted elsewhere fails the install before the
         // database moves ahead of the module. The database goes in first.
@@ -493,6 +546,7 @@ public actor LampLibrary {
                 placement: LampExclusivePlacement(stagingFolder: importStagingURL),
                 placed: &placedHere
             )
+            try Self.beforeModuleReplacements?()
             try Self.replace(installedDatabaseURL, withFileAt: databaseSource)
             databaseIsIn = true
             try Self.replace(installedModuleURL, withFileAt: moduleSource)

@@ -1644,9 +1644,8 @@ struct SyncModelConformanceTests {
         }
     }
 
-    /// Through the engine itself: for each combination of work, a pass over a
-    /// library holding exactly that work, with every step it takes written to
-    /// one log, in the order it took them.
+    /// Check the engine's step order for each combination of work.
+    /// In this table a merge always publishes its result.
     @Test func passTrace() async throws {
         let cases = SyncModel.cases("passTrace")
         #expect(!cases.isEmpty)

@@ -26,6 +26,10 @@ public protocol LampSyncPassLibrary {
     /// ignore it.
     func install(_ path: String, from url: URL, agreedDigest: String?) async throws -> String?
 
+    /// Whether a change on both sides replaces one file independently of
+    /// the group this client merges together.
+    func reconcilesIndependently(_ path: String) -> Bool
+
     /// Reconciles the files both sides changed, having downloaded each.
     ///
     /// One call for the whole group, because the Mac merges personal content
@@ -56,6 +60,8 @@ public protocol LampSyncPassLibrary {
 }
 
 public extension LampSyncPassLibrary {
+    func reconcilesIndependently(_ path: String) -> Bool { false }
+
     func finishInstalling() async throws {}
 
     func deleteLocally(_ path: String, agreedDigest: String?) async throws {
@@ -542,23 +548,6 @@ public struct LampSyncBundlePass {
             notSynced: Set(gathered.refused.keys).union(gathered.withheld)
         )
 
-        // A local copy is acted on — installed over or deleted — only while
-        // it is still the one the plan saw, as a write to the server is
-        // conditioned on the revision it read. The person may have changed it
-        // since; the next pass then sees both sides changed and merges, or
-        // sees a save after the deletion and keeps it. An exported
-        // collection's file is a snapshot merged on install, so it reads
-        // unchanged. One that cannot be read now is acted on as before, not
-        // refused: a collection whose exported snapshot is gone by then would
-        // otherwise never be installed.
-        // (`Verification/SyncMerge.lean`: `anEditDuringAPassSurvives`.)
-        func unchangedSincePlanned(_ path: String) -> Bool {
-            guard let planned = filesByPath[path],
-                  let now = try? LampSyncContentRevision.digest(forFileAt: planned.url)
-            else { return true }
-            return now == planned.digest
-        }
-
         // 1. Take what the other side has. A file staged for a tree taken in
         //    together is recorded once the tree is in, at step 3: recorded
         //    now, a failed import would leave the record naming the new
@@ -574,7 +563,7 @@ public struct LampSyncBundlePass {
                         // and for anything else the next pass sees it again.
                         return
                     }
-                    guard unchangedSincePlanned(path) else {
+                    guard unchangedSincePlanned(filesByPath[path]) else {
                         outcome.changedDuringPass.append(path)
                         return
                     }
@@ -594,19 +583,31 @@ public struct LampSyncBundlePass {
             }
         }
 
-        // 2. Reconcile what both sides changed, as one transaction, and
-        //    publish the result under the revision the plan named.
+        // 2. A refused replacement must leave the editable collections
+        //    free to merge, publish and record their own agreement.
         var republish: [String: URL] = [:]
         var fetchedRevisions: [String: String] = [:]
-        if !plan.merge.isEmpty {
+        func reconcileGroup(_ paths: [String], label: String) async {
             do {
-                (republish, fetchedRevisions) = try await reconcile(
-                    plan.merge, local: filesByPath, records: &records, staged: &staged, outcome: &outcome
+                let result = try await reconcile(
+                    paths, local: filesByPath, records: &records, staged: &staged, outcome: &outcome
                 )
+                republish.merge(result.republish) { _, merged in merged }
+                fetchedRevisions.merge(result.fetchedRevisions) { _, fetched in fetched }
             } catch {
-                outcome.failures.append("merging: \(error.localizedDescription)")
+                outcome.failures.append("\(label): \(error.localizedDescription)")
             }
         }
+        var together: [String] = []
+        for path in plan.merge.keys.sorted() {
+            if library.reconcilesIndependently(path) {
+                await reconcileGroup([path], label: path)
+            } else {
+                together.append(path)
+            }
+        }
+        if !together.isEmpty { await reconcileGroup(together, label: "merging") }
+        outcome.reconciled.sort()
 
         // 3. Let whatever arrived as part of a tree be taken in together,
         //    and only then record it.
@@ -830,7 +831,7 @@ public struct LampSyncBundlePass {
         var unresolved = Set<String>()
         for path in plan.deleteLocally.sorted() {
             do {
-                guard unchangedSincePlanned(path) else { throw ChangedDuringPass() }
+                guard unchangedSincePlanned(filesByPath[path]) else { throw ChangedDuringPass() }
                 let agreed = records.record(path, in: source)?.uploadedDigest
                 if let sourceLibrary = library as? any LampSyncSourceLibrary {
                     // A later inventory could date a new attachment of the
@@ -1145,14 +1146,31 @@ public struct LampSyncBundlePass {
     /// case- and normalization-insensitive server or volume sees it.
     static func folded(_ path: String) -> String { path.precomposedStringWithCanonicalMapping.lowercased() }
 
+    // A local copy is acted on — installed over or deleted — only while
+    // it is still the one the plan saw, as a write to the server is
+    // conditioned on the revision it read. The person may have changed it
+    // since; the next pass then sees both sides changed and merges, or
+    // sees a save after the deletion and keeps it. An independent module's
+    // archive is live, so a failed read can mean the user removed it.
+    // A collection can still merge after its exported snapshot is gone.
+    // (`Verification/SyncMerge.lean`: `anEditDuringAPassSurvives`.)
+    private func unchangedSincePlanned(_ planned: LampSyncLocalFile?) -> Bool {
+        guard let planned else { return true }
+        guard let now = try? LampSyncContentRevision.digest(forFileAt: planned.url) else {
+            return !library.reconcilesIndependently(planned.path)
+        }
+        return now == planned.digest
+    }
+
     private func reconcile(
-        _ merge: [String: String],
+        _ paths: [String],
         local: [String: LampSyncLocalFile],
         records: inout LampSyncFileRecords,
         staged: inout [(path: String, revision: String?, digest: String?)],
         outcome: inout Outcome
     ) async throws -> (republish: [String: URL], fetchedRevisions: [String: String]) {
         var downloaded: [String: URL] = [:]
+        var digests: [String: String] = [:]
         var fetchedRevisions: [String: String] = [:]
         // Every copy fetched for the merge, in one scratch folder that goes
         // when this returns: the library merges them all at once, so each
@@ -1165,11 +1183,17 @@ public struct LampSyncBundlePass {
         defer { try? FileManager.default.removeItem(at: scratch) }
         var unchanged: [String] = []
         var ahead: [String: URL] = [:]
-        for (index, path) in merge.keys.sorted().enumerated() {
+        for (index, path) in paths.enumerated() {
             let url = scratch.appendingPathComponent("\(index)")
             guard let file = try await store.read(path: path, into: url) else { continue }
             if let revision = file.revision { fetchedRevisions[path] = revision }
             let fetched = try? LampSyncContentRevision.digest(forFileAt: file.url)
+            // Check the live archive after the fetch, before recording
+            // agreement, offering it for upload or replacing it.
+            if library.reconcilesIndependently(path), !unchangedSincePlanned(local[path]) {
+                outcome.changedDuringPass.append(path)
+                continue
+            }
             switch Self.fetchedForMerge(
                 fetched: fetched, held: local[path]?.digest,
                 lastUpload: records.record(path, in: source)?.uploadedDigest
@@ -1183,21 +1207,18 @@ public struct LampSyncBundlePass {
                     file.revision.map { [path: $0] } ?? [:], in: source
                 )
                 unchanged.append(path)
-                continue
             case .ours:
                 // The server holds what this client last uploaded, so only
                 // this side changed: its copy goes up as it is, under the
                 // revision the plan named, and nothing is merged.
                 if let held = local[path] { ahead[path] = held.url }
-                continue
             case .merge:
-                break
+                downloaded[path] = file.url
+                digests[path] = fetched
             }
-            downloaded[path] = file.url
         }
         outcome.alreadyInStep.append(contentsOf: unchanged)
         guard !downloaded.isEmpty else { return (ahead, fetchedRevisions) }
-        let digests = downloaded.mapValues { try? LampSyncContentRevision.digest(forFileAt: $0) }
         let republish = try await library.reconcile(downloaded)
         // Recorded only once the merge is in. Recorded before it, a merge
         // that failed left the records naming the server's copy as taken
@@ -1208,12 +1229,12 @@ public struct LampSyncBundlePass {
         for path in downloaded.keys {
             let takenTogether = LampSyncFolderLayout.kind(of: path)?.isTakenInTogether == true
             if Self.recordsMergedInstall(takenTogether: takenTogether, reconciled: true, treeIn: false) {
-                records.recordInstall(path, in: source, revision: fetchedRevisions[path], digest: digests[path] ?? nil)
+                records.recordInstall(path, in: source, revision: fetchedRevisions[path], digest: digests[path])
             } else {
-                staged.append((path, fetchedRevisions[path], digests[path] ?? nil))
+                staged.append((path, fetchedRevisions[path], digests[path]))
             }
         }
-        outcome.reconciled = downloaded.keys.sorted()
+        outcome.reconciled.append(contentsOf: downloaded.keys)
         return (republish.merging(ahead) { merged, _ in merged }, fetchedRevisions)
     }
 

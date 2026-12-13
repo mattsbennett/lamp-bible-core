@@ -527,6 +527,22 @@ struct LampModuleMediaExportTests {
         #expect(!FileManager.default.fileExists(atPath: destination.path))
     }
 
+    @Test(arguments: [LampPersonalModule.notes.id, LampPersonalModule.writing.id])
+    func aModuleWithAPersonalCollectionIDCannotBeExported(_ id: String) throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let book = LampModuleMediaImportTests.book.replacingOccurrences(of: #""id":"B""#, with: #""id":"\#(id)""#)
+        let source = try fixture.compiled(Data(book.utf8), id: id, in: "plain")
+        let destination = fixture.root.appendingPathComponent("out.lamp")
+
+        #expect(throws: LampLibraryError.reservedModuleIdentifier(id)) {
+            try LampModuleMedia.writeCarryingMedia(moduleAt: source, to: destination) { _, _ in
+                LampBookMediaFiles.Folders(read: [], install: fixture.root)
+            }
+        }
+        #expect(!FileManager.default.fileExists(atPath: destination.path))
+    }
+
     /// An empty file found for a path does not keep a later entry of that
     /// path from its own file. Found by Codex.
     @Test func anEmptyFileDoesNotHideALaterEntrysFile() async throws {

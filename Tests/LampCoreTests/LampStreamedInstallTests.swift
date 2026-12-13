@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import LampModuleKit
 import Testing
 @testable import LampCore
@@ -71,6 +72,163 @@ struct LampStreamedInstallTests {
         let expanded = try LampZlib.decompress(Data(contentsOf: source))
         #expect(try Data(contentsOf: fixture.installed("Databases", "sqlite")) == expanded)
         #expect(fixture.nothingStaged)
+    }
+
+    @Test(arguments: SyncModuleFixture.allCases, [false, true])
+    func personalArchivesAndCompiledModulesInstallAndSearch(_ module: SyncModuleFixture, compiled: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let source: URL
+        if compiled {
+            let json = switch module {
+            case .study:
+                #"""
+                {"meta":{"schemaVersion":"1.1","id":"study","type":"notes","name":"Study Notes"},
+                 "book":"Genesis","bookNumber":1,"chapters":[{"chapter":1,"verses":[
+                   {"sv":1001001,"commentary":{"text":"Daybreak"}}]}]}
+                """#
+            case .daily:
+                #"""
+                {"meta":{"schemaVersion":"1.0","id":"daily","type":"devotional","title":"Daily",
+                         "tags":[],"date":"2026-01-01","category":"Reflection"},
+                 "content":[{"type":"paragraph","content":{"text":"Daybreak"}}]}
+                """#
+            }
+            source = fixture.root.appendingPathComponent("\(module.rawValue).lamp")
+            _ = try LampModuleCompiler().compile(
+                data: Data(json.utf8), sourceFilename: "\(module.rawValue).json", destinationURL: source
+            )
+        } else {
+            source = try module.file(in: fixture.root, content: "Daybreak")
+        }
+
+        let installed = try await fixture.library.install(from: source)
+        #expect(installed.id == module.rawValue)
+        #expect(installed.kind == (module == .study ? .notes : .devotional))
+        let results = try await fixture.library.searchModules(query: "Daybreak", kinds: [installed.kind])
+        #expect(results.map(\.moduleID) == [module.rawValue])
+    }
+
+    @Test(arguments: ["missing", "corrupt"])
+    func theBookArchiveStillBlocksNotesWithoutAReadableDatabase(_ damage: String) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try await fixture.library.install(from: SyncModuleFixture.studyBook(in: fixture.root))
+        let archive = try fixture.installed("Modules", "lamp")
+        let database = try fixture.installed("Databases", "sqlite")
+        let bookBytes = try Data(contentsOf: archive)
+        if damage == "missing" {
+            try FileManager.default.removeItem(at: database)
+        } else {
+            try Data("damaged".utf8).write(to: database)
+        }
+        let notes = try SyncModuleFixture.study.file(in: fixture.root, content: "Study notes")
+
+        await #expect(throws: LampLibraryError.moduleKindConflict(id: "study", installed: .book, incoming: .notes)) {
+            try await fixture.library.install(from: notes)
+        }
+        #expect(try Data(contentsOf: archive) == bookBytes)
+        #expect((try? Data(contentsOf: database)) == (damage == "missing" ? nil : Data("damaged".utf8)))
+        #expect(fixture.nothingStaged)
+    }
+
+    @Test(.enabled(if: geteuid() != 0, "root is not refused by permission bits"))
+    func aDeniedArchiveReadStopsReplacementWhenTheDatabaseIsMissing() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try await fixture.library.install(from: SyncModuleFixture.studyBook(in: fixture.root))
+        let archive = try fixture.installed("Modules", "lamp")
+        let database = try fixture.installed("Databases", "sqlite")
+        let bookBytes = try Data(contentsOf: archive)
+        try FileManager.default.removeItem(at: database)
+        let notes = try SyncModuleFixture.study.file(in: fixture.root, content: "Study notes")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: archive.path)
+
+        do {
+            try await fixture.library.install(from: notes)
+            Issue.record("Replaced a module whose archive could not be read")
+        } catch {
+            #expect((error as NSError).domain == NSPOSIXErrorDomain)
+            #expect((error as NSError).code == Int(EACCES))
+            let path = try #require((error as NSError).userInfo[NSFilePathErrorKey] as? String)
+            #expect(URL(fileURLWithPath: path).resolvingSymlinksInPath() == archive.resolvingSymlinksInPath())
+        }
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: archive.path)
+        #expect(try Data(contentsOf: archive) == bookBytes)
+        #expect(!FileManager.default.fileExists(atPath: database.path))
+        #expect(fixture.nothingStaged)
+    }
+
+    @Test(arguments: [false, true])
+    func aBookReinstallRepairsACorruptDatabase(evenIfArchiveIsCorrupt: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let source = try SyncModuleFixture.studyBook(in: fixture.root)
+        let book = try await fixture.library.install(from: source)
+        let database = try fixture.installed("Databases", "sqlite")
+        let archive = try fixture.installed("Modules", "lamp")
+        try Data("damaged".utf8).write(to: database)
+        if evenIfArchiveIsCorrupt { try Data("damaged".utf8).write(to: archive) }
+
+        #expect(try await fixture.library.install(from: source) == book)
+        #expect(try Data(contentsOf: archive) == Data(contentsOf: source))
+        #expect(try Data(contentsOf: database) == LampZlib.decompress(Data(contentsOf: source)))
+        #expect(fixture.nothingStaged)
+    }
+
+    @Test func aBookReinstallRepairsAMissingModuleType() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let source = try SyncModuleFixture.studyBook(in: fixture.root)
+        let book = try await fixture.library.install(from: source)
+        let database = try fixture.installed("Databases", "sqlite")
+        let queue = try DatabaseQueue(path: database.path)
+        try await queue.write { try $0.execute(sql: "ALTER TABLE module_format DROP COLUMN module_type") }
+        try queue.close()
+
+        // The archive still protects the book from a different kind with the same ID.
+        let notes = try SyncModuleFixture.study.file(in: fixture.root, content: "Study notes")
+        await #expect(throws: LampLibraryError.moduleKindConflict(id: "study", installed: .book, incoming: .notes)) {
+            try await fixture.library.install(from: notes)
+        }
+        #expect(try await fixture.library.install(from: source) == book)
+        #expect(try Data(contentsOf: database) == LampZlib.decompress(Data(contentsOf: source)))
+        #expect(fixture.nothingStaged)
+    }
+
+    @Test func notesCannotReplaceABookWithTheSameID() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let book = try await fixture.library.install(from: SyncModuleFixture.studyBook(in: fixture.root))
+        let archive = try fixture.installed("Modules", "lamp")
+        let database = try fixture.installed("Databases", "sqlite")
+        let bookBytes = try Data(contentsOf: archive)
+        let databaseBytes = try Data(contentsOf: database)
+        let notes = try SyncModuleFixture.study.file(in: fixture.root, content: "Study notes")
+
+        await #expect(throws: LampLibraryError.moduleKindConflict(id: "study", installed: .book, incoming: .notes)) {
+            try await fixture.library.install(from: notes)
+        }
+        #expect(try Data(contentsOf: archive) == bookBytes)
+        #expect(try Data(contentsOf: database) == databaseBytes)
+        #expect(try await fixture.library.installedModules() == [book])
+    }
+
+    @Test(arguments: LampPersonalModule.allCases)
+    func personalIDsAreReservedEvenForACompiledInstall(_ personal: LampPersonalModule) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let database = fixture.root.appendingPathComponent("notes.sqlite")
+        let notes = try LampPersonalNotesFile.archive([
+            LampVerseNote(id: "\(personal.id):1001001", reference: 1_001_001, content: "Outside")
+        ], moduleID: personal.id)
+        try LampZlib.decompress(notes).write(to: database)
+
+        await #expect(throws: LampLibraryError.reservedModuleIdentifier(personal.id)) {
+            try await fixture.library.install(compiledDatabaseAt: database)
+        }
+        #expect(try await fixture.library.installedModules().isEmpty)
     }
 
     /// A module reached through a link is stored as a file, never as the link.

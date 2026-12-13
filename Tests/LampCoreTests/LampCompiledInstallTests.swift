@@ -105,7 +105,6 @@ struct LampCompiledInstallTests {
         let fixture = try Fixture()
         defer { fixture.remove() }
         let url = fixture.root.appendingPathComponent("plausible.sqlite")
-        // A legacy notes database can take a .lamp's name as its ID.
         try await DatabaseQueue(path: url.path).write { db in
             try db.execute(sql: "CREATE TABLE note_entries (id TEXT PRIMARY KEY)")
         }

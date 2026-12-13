@@ -604,47 +604,148 @@ struct LampSyncLibrarySideTests {
     }
 }
 
-/// The set that says which kinds leave no file of their own has to agree with
-/// what `install` actually does, and nothing but this checks it. A kind that
-/// is merged but missing here is downloaded and installed on every pass for
-/// ever — the `esvs-highlights.lamp` loop — and a kind listed here but kept
-/// as a file would have this Mac claim to hold something it does not.
-struct MergedCollectionKindsMatchInstallTests {
-    @Test func everyMergedKindIsOneInstallFoldsIntoTheLibrary() throws {
-        #expect(
-            LampSyncLibrarySide.mergedIntoTheLibrary == [
-                .module(.notes), .module(.devotionals), .module(.highlights),
-            ],
-            "these are the three `install` passes to importPersonalStudyData"
+/// Both phone writers mark their modules editable. A note outside My Notes
+/// keeps the phone's module ID as the prefix of its own ID.
+enum SyncModuleFixture: String, CaseIterable {
+    case study, daily
+
+    static func studyBook(in folder: URL, title: String = "Study") throws -> URL {
+        let books = folder.appendingPathComponent("Books")
+        try FileManager.default.createDirectory(at: books, withIntermediateDirectories: true)
+        let file = books.appendingPathComponent("study.lamp")
+        _ = try LampModuleCompiler().compile(
+            data: Data(#"""
+            {"meta":{"schemaVersion":"1.0","id":"study","type":"book","title":"\#(title)","language":"en"},
+             "sections":[{"id":"one","type":"chapter","title":"One",
+               "content":[{"type":"paragraph","content":{"text":"A lamp to the feet."}}]}]}
+            """#.utf8),
+            sourceFilename: "study.json", destinationURL: file
         )
+        return file
     }
 
-    /// The kinds kept as files must not be in it. A module, a deck, its
-    /// assets and media all land on disk at the path they came from, so this
-    /// Mac can always produce them and must never claim otherwise.
-    @Test(arguments: [
-        LampSyncFileKind.module(.translations),
-        .module(.dictionaries),
-        .module(.commentaries),
-        .module(.books),
-        .module(.plans),
-        .module(.quizzes),
-        .deck,
-        .deckAsset,
-        .devotionalMedia,
-        .bookMedia,
-        .commentaryMedia,
-        .workspaceFile,
-        .writingReview,
-        .writingDocument,
-    ])
-    func akindKeptAsAFileIsNotClaimedAsMerged(kind: LampSyncFileKind) throws {
-        #expect(!LampSyncLibrarySide.mergedIntoTheLibrary.contains(kind))
-    }
+    var path: String { self == .study ? "Notes/study.lamp" : "Writing/daily.lamp" }
 
+    func file(in folder: URL, content: String, modified: Int = 1_700_000_000) throws -> URL {
+        let url = folder.appendingPathComponent("\(rawValue).lamp")
+        switch self {
+        case .study:
+            try LampPersonalNotesFile.archive(rows: [
+                .init(id: "study:1001001", moduleID: "study", reference: 1_001_001, content: content,
+                      verseReferencesJSON: "[]", footnotesJSON: "[]", lastModified: modified)
+            ], moduleID: "study", name: "Study Notes").write(to: url)
+        case .daily:
+            let stamp = Date(timeIntervalSince1970: TimeInterval(modified))
+            try LampPersonalWritingFile.archive([
+                LampDevotional(
+                    id: "morning", moduleID: "daily", moduleName: "Daily", title: "Morning",
+                    content: content, created: stamp, lastModified: stamp, isEditable: true
+                )
+            ], moduleID: "daily", name: "Daily").write(to: url)
+        }
+        return url
+    }
 }
 
 extension LampSyncLibrarySideTests {
+    @Test func aNewerStudyNoteLeavesMyNoteAndConflictsAlone() async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try await library.setPersonalVerseNote(reference: 1_001_001, content: "Mine")
+        let mine = try await library.verseNotes(reference: 1_001_001)
+        let revision = try await library.personalRevision(of: .note)
+        let conflicts = try await library.pendingSyncConflicts()
+        let newer = Int(try #require(mine.first).lastModified.timeIntervalSince1970) + 1
+        let file = try SyncModuleFixture.study.file(in: root, content: "Theirs", modified: newer)
+
+        let digest = try await passLibrary(library, workspace: workspace).install("Notes/study.lamp", from: file)
+
+        #expect(digest == nil)
+        #expect(try await library.verseNotes(reference: 1_001_001) == mine)
+        #expect(try await library.personalRevision(of: .note) == revision)
+        #expect(try await library.pendingSyncConflicts() == conflicts)
+        let installed = try #require(try await library.installedModuleFiles().first)
+        #expect(installed.module.id == "study")
+        #expect(installed.module.name == "Study Notes")
+        #expect(try Data(contentsOf: installed.fileURL) == Data(contentsOf: file))
+        let notes = try await library.moduleVerseNotes(moduleID: "study", reference: 1_001_001)
+        #expect(notes.map(\.id) == ["study:1001001"])
+        #expect(notes.map(\.content) == ["Theirs"])
+    }
+
+    @Test func dailyIsReadableOutsideMyWriting() async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try await library.savePersonalDevotional(LampDevotional(
+            id: "mine", moduleID: "personal-devotionals", moduleName: "My Writing",
+            title: "Evening", content: "Mine", isEditable: true
+        ))
+        let mine = try await library.personalDevotionals()
+        let revision = try await library.personalRevision(of: .devotional)
+        let file = try SyncModuleFixture.daily.file(in: root, content: "Daybreak")
+
+        let digest = try await passLibrary(library, workspace: workspace).install("Writing/daily.lamp", from: file)
+
+        #expect(digest == nil)
+        #expect(try await library.personalDevotionals() == mine)
+        #expect(try await library.personalRevision(of: .devotional) == revision)
+        #expect(try await library.devotionals(moduleIDs: ["daily"]).map(\.id) == ["morning"])
+        let entry = try #require(try await library.devotional(moduleID: "daily", id: "morning"))
+        #expect(entry.moduleName == "Daily")
+        #expect(entry.content == "Daybreak")
+        #expect(!entry.isEditable)
+    }
+
+    @Test func onlyTheTwoCollectionPathsMergeAndAgreeOnTheirExports() async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let side = passLibrary(library, workspace: workspace)
+        _ = try await side.editableCollections { _ in nil }
+        let notes = root.appendingPathComponent("notes.lamp")
+        let writing = root.appendingPathComponent("writing.lamp")
+        try LampPersonalNotesFile.archive([
+            LampVerseNote(id: "personal-notes:1001002", reference: 1_001_002, content: "My verse")
+        ], moduleID: "notes").write(to: notes)
+        try LampPersonalWritingFile.archive([
+            LampDevotional(id: "mine", moduleID: "writing", moduleName: "My Writing",
+                           title: "Evening", content: "My prose", isEditable: true)
+        ], moduleID: "writing").write(to: writing)
+
+        let notesDigest = try await side.install("Notes/notes.lamp", from: notes)
+        let writingDigest = try await side.install("Writing/writing.lamp", from: writing)
+        for extra in SyncModuleFixture.allCases {
+            try await side.install(extra.path, from: extra.file(in: root, content: "Separate"))
+        }
+
+        #expect(try await library.verseNotes(bookNumber: 1, chapterNumber: 1).map(\.content) == ["My verse"])
+        #expect(try await library.personalDevotionals().map(\.content) == ["My prose"])
+        #expect(try await library.installedModules().map(\.id).sorted() == ["daily", "study"])
+        let myNotes = try await library.personalArchive(.notes, moduleID: "notes")
+        let myWriting = try await library.personalArchive(.writing, moduleID: "writing")
+        #expect(notesDigest == LampSyncContentRevision.digest(for: myNotes))
+        #expect(writingDigest == LampSyncContentRevision.digest(for: myWriting))
+    }
+}
+
+extension LampSyncLibrarySideTests {
+    @Test(arguments: [
+        ("Notes/notes.lamp", true),
+        ("Writing/writing.lamp", true),
+        ("Notes/study.lamp", false),
+        ("Writing/daily.lamp", false),
+        ("Notes/writing.lamp", false),
+        ("Writing/notes.lamp", false),
+        ("Highlights/study.lamp", true),
+        ("Translations/kjv.lamp", false),
+        ("Dictionaries/notes.lamp", false),
+        ("Books/writing.lamp", false),
+        ("NoteMedia/study/map.png", false),
+        ("Workspaces/Presentations/sunday.lampdeck", false),
+    ])
+    func onlyMergedPathsCanBeHeldWithoutAModuleFile(path: String, merged: Bool) {
+        #expect(LampSyncLibrarySide.mergedIntoTheLibrary(path) == merged)
+    }
+
     // MARK: - A writing's review marks
 
     private func reviewFile(_ review: LampWritingReview, in directory: URL) throws -> URL {
