@@ -293,7 +293,9 @@ until the owner says otherwise.
      cleared, until a later read.
    - A file with no marks is followed under the writing's own key, so a
      restore owed in the prose, recorded while that file is open, fails
-     rather than going to the prose's file.
+     rather than going to the prose's file, and a late refusal or stale
+     report then remembers that file's text under the prose key, where it
+     becomes a carry source when the writing is reopened.
    - Places compare by `String`, so after switching between two writings
      whose IDs differ only in normalization, a late restore for the first
      is recorded in the second.

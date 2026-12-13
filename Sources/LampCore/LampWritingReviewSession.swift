@@ -181,6 +181,8 @@ public final class LampWritingReviewSession {
         writingID: String, document: String? = nil, text: String,
         libraryRootURL: URL, isShown: Bool, hasMarks: Bool = true
     ) async {
+        // A superseded editor task can start late and redirect the active poll.
+        guard !Task.isCancelled else { return }
         // Nothing drawn for what was followed before may land now.
         settleTask?.cancel()
         drawing = nil

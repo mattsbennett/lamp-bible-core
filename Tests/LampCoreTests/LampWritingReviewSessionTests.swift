@@ -702,6 +702,39 @@ struct LampWritingReviewSessionTests {
         #expect(fixture.last.status == .read && fixture.last.count == 1)
     }
 
+    @Test func anAlreadyCancelledFollowCannotRedirectTheActivePollToAnotherDocument() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try markedStore(root)
+        let prose = Place(writingID: "w")
+        let reads = Log<Place>()
+        var ops = Session.Operations()
+        let snapshot = ops.snapshot
+        ops.snapshot = { store, place in
+            reads.append(place)
+            return await snapshot(store, place)
+        }
+        let fixture = Fixture(operations: ops)
+        let session = fixture.session
+        await fixture.poll(root, body, betweenPolls: [{
+            let ranges = [(body as NSString).range(of: "alpha")]
+            #expect(fixture.last.ranges == ranges)
+            let stale = Task { @MainActor in
+                #expect(Task.isCancelled)
+                await session.follow(
+                    writingID: "w", document: "notes.md", text: "Notes.", libraryRootURL: root, isShown: true
+                )
+            }
+            stale.cancel()
+            await stale.value
+            #expect(session.key == prose)
+            #expect(session.text == body)
+            #expect(fixture.last.place == prose)
+            #expect(fixture.last.ranges == ranges)
+        }])
+        #expect(reads.values == [prose, prose])
+    }
+
     @Test func aPollSkipsAWriteInFlight() async throws {
         let root = try library()
         defer { try? FileManager.default.removeItem(at: root) }
