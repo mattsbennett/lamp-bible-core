@@ -920,6 +920,9 @@ public struct LampSyncBundlePass {
         // 7. Only now may the bytes go. Before the bundle named the deletion,
         //    a missing file reads as one nobody has uploaded yet.
         for (path, revision) in plan.reap.sorted(by: { $0.key < $1.key }) {
+            // The update can restore the very revision we planned to reap.
+            // Keep both the file and its record (`aRestorationStopsAPlannedReap`).
+            guard snapshot.bundle.manifest.entry(at: path)?.isMember != true else { continue }
             do {
                 try await store.delete(path: path, condition: .ifRevision(revision))
                 // Reaping the server copy says nothing about a local

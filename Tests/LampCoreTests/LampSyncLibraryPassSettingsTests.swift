@@ -144,6 +144,37 @@ struct LampSyncLibraryPassSettingsTests {
         #expect(try store.body(at: path) == Data(contentsOf: file))
     }
 
+    /// The retry takes the restoration into the bundle after the pass has
+    /// planned a reap. The file still matches the revision it would delete.
+    @Test(arguments: [false, true])
+    func aRestorationDuringGatherKeepsTheFileAndRecord(macDefaults: Bool) async throws {
+        let store = VersionedStore()
+        let client = try Client(sharing: store)
+        defer { client.remove() }
+        let path = SyncModuleFixture.study.path
+        let file = try SyncModuleFixture.study.file(in: client.root, content: "Restored")
+        let revision = try #require(try await store.write(fileAt: file, to: path, condition: .ifAbsent))
+        let deleted = try LampSyncLibraryManifest().removing(path, at: 10, revision: revision)
+        let restored = try deleted.recordingWrite(path, revision: revision, replacing: nil, at: 11)
+        try await store.seed(.init(manifest: deleted))
+        let bytes = try LampSyncSettingsBundle(manifest: restored).encoded()
+        var records = LampSyncFileRecords()
+        records.recordInstall(path, in: client.source, revision: revision)
+        try records.save(toLibraryAt: client.library.rootURL)
+
+        _ = try await client.pass(settings: macDefaults ? .macDefaults : .client(Part()), whileGathering: {
+            // The Mac prepares from the current copy alone. Another device
+            // resolves the conflict before the Mac prepares again.
+            store.arrive(bytes, resolveAfterRead: macDefaults)
+        })
+
+        let outcome = try #require(client.lastOutcome)
+        #expect(outcome.written?.bundle.manifest.entry(at: path)?.isMember == true)
+        #expect(outcome.reaped.isEmpty)
+        #expect(try store.body(at: path) == Data(contentsOf: file))
+        #expect(client.record(path) == records.record(path, in: client.source))
+    }
+
     @Test func aVersionOnlyDeletionRemovesTheNoteBeforePublication() async throws {
         let store = VersionedStore()
         let client = try Client(sharing: store)
@@ -202,9 +233,11 @@ struct LampSyncLibraryPassSettingsTests {
 
     private final class VersionedStore: MemoryStore, LampSyncVersionedStore, @unchecked Sendable {
         private let versionLock = NSLock()
-        private var late: Data?
+        private var late: (bytes: Data, resolveAfterRead: Bool)?
 
-        func arrive(_ data: Data) { versionLock.withLock { late = data } }
+        func arrive(_ data: Data, resolveAfterRead: Bool = false) {
+            versionLock.withLock { late = (data, resolveAfterRead) }
+        }
         func disappear() { versionLock.withLock { late = nil } }
 
         func hasVersions(path: String) async throws -> Bool {
@@ -215,9 +248,13 @@ struct LampSyncLibraryPassSettingsTests {
             path: String, into destination: URL
         ) async throws -> (current: LampSyncDownloadedFile?, versions: [LampSyncDownloadedFile]) {
             let current = try await read(path: path, into: destination)
-            guard let bytes = versionLock.withLock({ late }) else { return (current, []) }
+            guard let (bytes, resolveAfterRead) = versionLock.withLock({ late }) else { return (current, []) }
             let copy = destination.appendingPathExtension("late")
             try bytes.write(to: copy)
+            if resolveAfterRead {
+                let revision = try #require(current?.revision)
+                _ = try await resolveVersions(of: path, writing: bytes, ifRevision: revision, resolving: ["late"])
+            }
             return (current, [.init(url: copy, revision: "late")])
         }
 

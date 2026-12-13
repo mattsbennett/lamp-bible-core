@@ -108,7 +108,7 @@ struct SyncModelConformanceTests {
         "deletionNotCarriedOut", "settingsUpdate", "bundlePathHolds", "directoryWrite",
         "directoryDelete", "emptyBundlePath", "versionMerges", "settingsWrite", "versionMerge",
         "preferenceStamp", "bundleRead", "earlierLibrary", "mayClaim", "archiveKeeper", "entryFate",
-        "macMigrationStep", "writeOutcome", "passTrace",
+        "macMigrationStep", "writeOutcome", "passTrace", "reapedAfterUpdate",
         "formatFourPath", "formatFourEntry", "formatFourMoveStep", "formatFourCopy", "fetchedForMerge",
         "saveStamp", "deletionStamp", "sourceAttachment", "sourceRemoval",
         "planMark", "planStamp", "planApply", "planVersionMerge", "planContribution",
@@ -1643,6 +1643,42 @@ struct SyncModelConformanceTests {
                 reported == (f[5] == "true" ? [path] : []),
                 "deletionNotCarriedOut \(f.joined(separator: " "))"
             )
+        }
+    }
+
+    /// A queued deletion at time 1 meets a write of the same revision in
+    /// the closing update. Compare the actual server contents with the model.
+    @Test func reapedAfterUpdate() async throws {
+        let cases = SyncModel.cases("reapedAfterUpdate")
+        #expect(!cases.isEmpty)
+        let path = "Plans/p1.lamp"
+        let revision = quoted("0")
+        let source = LampSyncFileRecords.webDAVSource(URL(string: "https://dav.example.com/sync/")!)
+        for f in cases {
+            let time = try #require(Int64(f[0]))
+            let log = PassLog()
+            let store = PassOrderStore(log: log)
+            let manifest = try LampSyncLibraryManifest().recordingWrite(path, revision: revision, replacing: nil, at: 0)
+            let bundle = LampSyncSettingsStore.path
+            store.bodies[bundle] = try LampSyncSettingsBundle(manifest: manifest).encoded()
+            store.revisions[bundle] = quoted("b1")
+            store.bodies[path] = Data("plan".utf8)
+            store.revisions[path] = revision
+            var records = LampSyncFileRecords()
+            records.recordInstall(path, in: source, revision: revision)
+            let library = PassOrderLibrary(log: log, merged: LampSyncScratchFile.url())
+            _ = try await LampSyncBundlePass(store: store, library: library, source: source, now: { 2 }).run(
+                gathering: {
+                    var gathered = LampSyncBundlePass.Gathered()
+                    gathered.deletedLocally[path] = 1
+                    return gathered
+                },
+                records: &records, patience: .immediate,
+                contributing: { bundle in
+                    bundle.manifest = try bundle.manifest.recordingWrite(path, revision: revision, replacing: nil, at: time)
+                }
+            )
+            #expect((store.bodies[path] == nil) == (f[1] == "true"), "reapedAfterUpdate \(f)")
         }
     }
 

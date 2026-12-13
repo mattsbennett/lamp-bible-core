@@ -5562,8 +5562,9 @@ path by path, so paths do not interact. A pass reads the bundle's entry and
 the listing and plans with `filePlanAction`; it then acts — takes what came
 down, merges, uploads conditioned on the revision it planned against,
 deletes locally, makes one bundle update recording each write and adoption at
-the pass's time and each tombstone at its deletion's time, and reaps
-conditioned on the revision listed. Reading and acting are separate steps,
+the pass's time and each tombstone at its deletion's time, and reaps only
+if the committed entry is not live and the listed revision still matches.
+Reading and acting are separate steps,
 so the other device can act in between, and a write it beats is refused.
 
 Content is a version: a later edit is a larger one, its save time, and a
@@ -5759,12 +5760,11 @@ def act (p : Policy) (w : World) (who : Who) : World :=
     let kept := if (taken || action.settled) && d.deletedHere == readDeletion then none else d.deletedHere
     let w' := w.setDevice who { d with plan := none, deletedHere := kept }
     let w := { w' with entry := entry, clock := w.clock + 1 }
-    -- Reap. A queued deletion whose file is gone has nothing left to do, so a
-    -- reap done drops the deletion the pass read, as the pass reports it
-    -- settled.
+    -- The update can restore the very revision the plan would reap.
+    -- Only a completed reap settles a deletion still waiting for it.
     match action.reap with
     | some r =>
-      if conditionHolds w.server (.ifRevision r) then
+      if !entryIsMember entry && conditionHolds w.server (.ifRevision r) then
         let d := w.device who
         let w := if d.deletedHere == readDeletion then w.setDevice who { d with deletedHere := none } else w
         { w with server := none }
@@ -5855,6 +5855,15 @@ def startHeld (deletable : Bool) : World :=
 -- tombstoned it at 100; the others' clocks start at 1.
 def startAhead (deletable : Bool) : World :=
   { startHeld deletable with entry := ⟨some 0, some 0, some 100, some 0⟩ }
+
+-- A queues a deletion at time 1 and plans to reap revision 0. The bundle
+-- update also sees a write of that same revision at `time`.
+def reapedAfterUpdate (time : Nat) : Bool :=
+  let w := read shipped (delete (startHeld true) .a) .a
+  let entry := recordWrite w.entry (some 0) none time
+  (act shipped { w with entry := entry } .a).server.isNone
+
+theorem aRestorationStopsAPlannedReap : reapedAfterUpdate 2 = false := by decide +kernel
 
 -- What a start already holds: a tombstone in it is a deletion made by nobody
 -- who held every edit — and, on a path no library deletes, no deletion at all.
@@ -6817,6 +6826,9 @@ def bundleCopies : List BundleCopy :=
         IO.println <| conformanceLine "earlierLibrary"
           [toString mac, toString phone, toString content,
            earlierLibraryName (earlierLibrary mac phone content)]
+  for time in [0, 1, 2] do
+    IO.println <| conformanceLine "reapedAfterUpdate"
+      [toString time, toString (FilePasses.reapedAfterUpdate time)]
   for mask in List.range 64 do
     let bit := fun (i : Nat) => (mask >>> i) % 2 == 1
     let w : PassWork := ⟨bit 0, bit 1, bit 2, bit 3, bit 4, bit 5⟩
