@@ -1,5 +1,7 @@
 # Word gloss and sub-meaning key
 
+Status: **done** (2026-12-12): every item has landed and the bundle carries both keys.
+
 Carry each word's English gloss and STEPBible's sub-meaning number from TAHOT and TAGNT into
 the bundled Hebrew and Greek texts. Show the gloss in the existing word panels on Mac and iOS,
 and use the sub-meaning number to open a lexicon at the right entry or sense. There is no
@@ -63,8 +65,7 @@ Measured by the planner and spot-checked.
 
 ## Items
 
-1. **Done (modules b744af6):** the converter writes `gloss` and `subKey`. The
-   outputs are not regenerated until item 9.
+1. **Done (modules b744af6):** the converter writes `gloss` and `subKey`.
 2. **Done (core):** `LampVerseAnnotation` and `LampAgentAnnotation` carry `gloss`
    and `subKey`; schema, README, GLOSSARY and record 0157 say so.
 3. **Done (modules):** TBESG senses list their lettered numbers in
@@ -83,6 +84,7 @@ Measured by the planner and spot-checked.
    `stepbible_dstrong_hebrew_to_bdb`, cleared), the README, and the TBESG and TAHOT/TAGNT notes.
 7. **Done (Mac 06a98085).**
 8. **Done (iOS 5575545).**
-9. **The held bundle rebuild, with the BDB peer.** Add the lettered mapping after the plain one
-   (the row-id order above), then check Gen 1:1 (H1254A opens "create"), Luke 3:29 (G2424K
-   opens the second Joshua sense), and an older app build against the new bundle.
+9. **Done (modules ff0fb86, bundle rebuilt 2026-12-12).** The lettered mapping follows the
+   plain one (rows 8,672–10,040 after 1–8,671), and TAHOT, TAGNT and TBESG were regenerated
+   for it. On the real bundle Gen 1:1's H1254A opens BDB "shape, create" and Luke 3:29's
+   G2424K TBESG's "Joshua"; core from before item 2 reads it as before.

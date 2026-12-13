@@ -2057,6 +2057,74 @@ public actor LampLibrary {
         }
     }
 
+    public func dictionaryArticle(moduleID: String, key: String) throws -> LampDictionaryArticle? {
+        try readDictionary(moduleID: moduleID, otherwise: nil) { db, module in
+            try LampDictionaryReader.article(in: db, module: module, key: key)
+        }
+    }
+
+    public func dictionaryArticles(
+        moduleID: String, after: LampDictionaryReader.BrowseCursor? = nil, limit: Int = 100
+    ) throws -> LampDictionaryReader.BrowsePage {
+        try readDictionary(moduleID: moduleID, otherwise: .empty) { db, module in
+            try LampDictionaryReader.articles(in: db, module: module, after: after, limit: limit)
+        }
+    }
+
+    public func resolveDictionaryLink(
+        _ link: LampApplicationLink
+    ) throws -> LampDictionaryReader.LinkDestination? {
+        guard case let .dictionaryEntry(moduleID, _, _) = link else { return nil }
+        return try readDictionary(moduleID: moduleID, otherwise: nil) { db, module in
+            try LampDictionaryReader.resolve(link, in: db, module: module)
+        }
+    }
+
+    /// The merged inventory keys modules by Swift strings, which can
+    /// combine two spellings that the database keeps apart.
+    private func readDictionary<T>(
+        moduleID: String, otherwise: T,
+        _ read: (Database, LampDictionaryReader.Module) throws -> T
+    ) throws -> T {
+        guard LampDictionaryReader.validID(moduleID) else { return otherwise }
+        let local = databasesURL.appendingPathComponent(storageKey(for: moduleID)).appendingPathExtension("sqlite")
+        let url: URL
+        if fileManager.fileExists(atPath: local.path), try installedDatabases().contains(where: {
+            $0.module.kind == .dictionary && LampExactID($0.module.id) == LampExactID(moduleID)
+        }) {
+            url = local
+        } else if let bundle = try preparedBundledDatabaseURL() {
+            url = bundle
+        } else {
+            return otherwise
+        }
+
+        let bundled = url.path != local.path
+        return try openReadOnlyDatabase(at: url).read { db in
+            let table = bundled ? "lexicons" : "module_metadata"
+            let columns = try columnNames(in: db, table: table)
+            guard columns.isSuperset(of: ["id", "name"]) else { return otherwise }
+            // A missing key type is allowed. Treating an oversized one
+            // as missing could let a headword dictionary answer a Strong's key.
+            let typed = columns.contains("key_type")
+            let keyType = typed ? "CASE WHEN typeof(key_type) = 'text' THEN key_type END" : "NULL"
+            let bound = typed ? "AND (typeof(key_type) != 'text' OR \(LampDictionaryReader.text("key_type")))" : ""
+            let checks = "\(LampDictionaryReader.text("id")) AND \(LampDictionaryReader.text("name")) \(bound)"
+            guard let row = try Row.fetchOne(db, sql: """
+                WITH first AS (
+                    SELECT rowid AS chosen, CASE WHEN \(checks) THEN 1 ELSE 0 END AS ok
+                    FROM \(table) WHERE id COLLATE BINARY = ?
+                    ORDER BY rowid LIMIT 1
+                )
+                SELECT name, \(keyType) AS key_type FROM \(table)
+                JOIN first ON \(table).rowid = first.chosen WHERE first.ok
+                """, arguments: [moduleID]) else { return otherwise }
+            return try read(db, .init(
+                id: moduleID, name: row["name"], isHeadword: dictionaryIsHeadword(row["key_type"] as DatabaseValue)
+            ))
+        }
+    }
+
     /// Whether the dictionary `moduleID` in `db` is keyed by headword
     /// (`LampDictionaryKeyType`), by the key type kept where its kind of file
     /// keeps it: a bundled lexicon's in the bundle's `lexicons` row for it,
@@ -2074,6 +2142,10 @@ public actor LampLibrary {
         let stored = bundled
             ? try DatabaseValue.fetchOne(db, sql: "SELECT key_type FROM lexicons WHERE id = ?", arguments: [moduleID])
             : try DatabaseValue.fetchOne(db, sql: "SELECT key_type FROM module_metadata LIMIT 1")
+        return dictionaryIsHeadword(stored)
+    }
+
+    private func dictionaryIsHeadword(_ stored: DatabaseValue?) -> Bool {
         guard case .string(let keyType)? = stored?.storage else { return false }
         return LampDictionaryKeyType.isHeadword(keyType)
     }
