@@ -216,6 +216,9 @@ public struct LampSyncBundlePass {
         /// Every local file: its remote path, its kind and its digest.
         public var local: [LampSyncLocalFile] = []
         package var sourceAttachments: [String: LampSyncSourceAttachment]?
+        /// The membership the library gathered against, including any
+        /// conflict versions it joined before gathering.
+        package var preparedManifest: LampSyncLibraryManifest?
         /// What this client has deleted since its last pass, by remote path.
         public var deletedLocally: [String: Int64] = [:]
         /// Revisions for paths no folder listing reaches — writing
@@ -354,6 +357,7 @@ public struct LampSyncBundlePass {
         // Only now: the library has had the other devices' deletions applied
         // to it, so this is what it actually holds.
         let gathered = try await gathering()
+        let manifest = gathered.preparedManifest ?? opened.bundle.manifest
 
         func folded(_ path: String) -> String { Self.folded(path) }
         // A refusal has to be known before the listing, which asks the
@@ -362,7 +366,7 @@ public struct LampSyncBundlePass {
         // before the refusal it would have reported.
         let refusedSpellings = Set(gathered.refused.keys.map(folded))
         let listed = try await LampSyncFilePlan.listingAndFolders(
-            in: store, manifest: opened.bundle.manifest,
+            in: store, manifest: manifest,
             skippingRevisionFor: { path, kind in
                 !plannedKinds(kind) || refusedSpellings.contains(folded(path))
             }
@@ -375,7 +379,6 @@ public struct LampSyncBundlePass {
         // unasked, sends "if absent" on every pass, refused for good; and a
         // deletion's file this client was to reap and could not. One request
         // for each, until a bundle names the one or a reap forgets the other.
-        let manifest = opened.bundle.manifest
         let held = Set(gathered.local.map(\.path)).union(gathered.heldWithoutAFile)
         let known = held.union(manifest.paths)
         let spellings = Dictionary(grouping: known, by: folded)
@@ -484,7 +487,7 @@ public struct LampSyncBundlePass {
         }
 
         var plan = LampSyncFilePlan.plan(
-            manifest: opened.bundle.manifest,
+            manifest: manifest,
             local: locals,
             deletedLocally: deletedLocally,
             listing: listing,
@@ -524,7 +527,7 @@ public struct LampSyncBundlePass {
         }
 
         outcome.missing = LampSyncFilePlan.missing(
-            manifest: opened.bundle.manifest,
+            manifest: manifest,
             local: locals,
             deletedLocally: deletedLocally,
             found: listed.found.union(gathered.extraListing.keys),
@@ -538,7 +541,7 @@ public struct LampSyncBundlePass {
             downloads: plan.downloads, records: records, source: source, listing: listing
         )
         outcome.deletionsNotCarriedOut = LampSyncUnclaimedInstalls.deletionsNotCarriedOut(
-            manifest: opened.bundle.manifest,
+            manifest: manifest,
             claimed: Set(locals.map(\.path)),
             deletedHere: Set(gathered.deletedLocally.keys),
             records: records,
@@ -907,7 +910,7 @@ public struct LampSyncBundlePass {
         // pass only shares the credit for, which is the safe way to be wrong:
         // a caller may act once too often, never once too few.
         outcome.tombstoned = tombstone.keys.filter {
-            snapshot.bundle.manifest.recordsAdeletion(of: $0, notIn: opened.bundle.manifest)
+            snapshot.bundle.manifest.recordsAdeletion(of: $0, notIn: manifest)
         }.sorted()
         outcome.settled = plan.settled.sorted()
         records.confirmRecorded(
@@ -978,7 +981,7 @@ public struct LampSyncBundlePass {
         // `isPlanned` under either spelling, while the report matches exactly,
         // so the folded check belongs here too (`decisions/0013`).
         for path in outcome.deletionsNotCarriedOut where !actedOn.contains(path) {
-            guard let deletedAt = opened.bundle.manifest.entry(at: path)?.deletedAt,
+            guard let deletedAt = manifest.entry(at: path)?.deletedAt,
                   now - deletedAt >= Self.reapRetryWindow,
                   !refusedSpellings.contains(folded(path)),
                   snapshot.bundle.manifest.entry(at: path)?.isMember != true

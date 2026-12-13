@@ -124,11 +124,88 @@ struct LampSyncLibraryPassSettingsTests {
         #expect(written.bundle.personalDeletions == version.personalDeletions)
     }
 
+    @Test func aVersionRestoringTheDeletedRevisionKeepsItsFile() async throws {
+        let store = VersionedStore()
+        let client = try Client(sharing: store)
+        defer { client.remove() }
+        let path = SyncModuleFixture.study.path
+        let file = try SyncModuleFixture.study.file(in: client.root, content: "Restored")
+        let revision = try #require(try await store.write(fileAt: file, to: path, condition: .ifAbsent))
+        let deleted = try LampSyncLibraryManifest().removing(path, at: 10, revision: revision)
+        let restored = try deleted.recordingWrite(path, revision: revision, replacing: nil, at: 11)
+        try await store.seed(.init(manifest: deleted))
+        store.arrive(try LampSyncSettingsBundle(manifest: restored).encoded())
+
+        let installed = try await client.pass(settings: .client(Part()))
+
+        #expect(installed.contains(path))
+        #expect(client.lastOutcome?.reaped == [])
+        #expect(client.lastOutcome?.written?.bundle.manifest.entry(at: path)?.isMember == true)
+        #expect(try store.body(at: path) == Data(contentsOf: file))
+    }
+
+    @Test func aVersionOnlyDeletionRemovesTheNoteBeforePublication() async throws {
+        let store = VersionedStore()
+        let client = try Client(sharing: store)
+        defer { client.remove() }
+        let note = try #require(try await client.library.setPersonalVerseNote(reference: 1_001_001, content: "Deleted"))
+        try await client.library.setPersonalVerseNote(reference: 1_001_002, content: "Kept")
+        var ledger = LampPersonalDeletionLedger()
+        ledger.recordDeletion(.note, note.id, at: 4_000_000_000_000)
+        try await store.seed(.init())
+        store.arrive(try LampSyncSettingsBundle(personalDeletions: ledger.encoded()).encoded())
+
+        _ = try await client.pass(settings: .client(Part()))
+
+        #expect(try await client.library.verseNotes(reference: 1_001_001).isEmpty)
+        let published = try await client.reading("Notes/notes.lamp")
+        #expect(try await published.verseNotes(reference: 1_001_001).isEmpty)
+        #expect(try await published.verseNotes(reference: 1_001_002).first?.content == "Kept")
+    }
+
+    @Test func aRemovedVersionPreparesThePartAgain() async throws {
+        let store = VersionedStore()
+        let client = try Client(sharing: store)
+        defer { client.remove() }
+        try await store.seed(.init())
+        let version = LampSyncSettingsBundle(userSettings: Data("gone".utf8))
+        store.arrive(try version.encoded())
+        let part = Part()
+
+        _ = try await client.pass(settings: .client(part), whileGathering: { store.disappear() })
+
+        #expect(part.received.map(\.versions) == [[.init(bundle: version, revision: "late")], []])
+        let written = try #require(try await LampSyncSettingsStore.read(from: store))
+        #expect(written.bundle.userSettings == Data("phone".utf8))
+        #expect(part.commits == [written])
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func decksOffPreservesTheCurrentLedgerThroughResolution(macDefaults: Bool, hasLedger: Bool) async throws {
+        let store = VersionedStore()
+        let client = try Client(sharing: store)
+        defer { client.remove() }
+        var decks = LampPresentationDeckDeletionLedger()
+        decks.record("sunday", at: Date(timeIntervalSince1970: 1_000))
+        // Whitespace makes even a lossless re-encoding visible.
+        let original = hasLedger ? try decks.encoded() + Data("  ".utf8) : nil
+        try await store.seed(.init(deckDeletions: original))
+        decks.record("advent", at: Date(timeIntervalSince1970: 2_000))
+        store.arrive(try LampSyncSettingsBundle(deckDeletions: decks.encoded()).encoded())
+
+        _ = try await client.pass(syncsDecks: false, settings: macDefaults ? .macDefaults : .client(Part()))
+
+        let written = try #require(try await LampSyncSettingsStore.read(from: store))
+        #expect(written.versions.isEmpty)
+        #expect(written.bundle.deckDeletions == original)
+    }
+
     private final class VersionedStore: MemoryStore, LampSyncVersionedStore, @unchecked Sendable {
         private let versionLock = NSLock()
         private var late: Data?
 
         func arrive(_ data: Data) { versionLock.withLock { late = data } }
+        func disappear() { versionLock.withLock { late = nil } }
 
         func hasVersions(path: String) async throws -> Bool {
             versionLock.withLock { late != nil }
@@ -148,7 +225,7 @@ struct LampSyncLibraryPassSettingsTests {
             of path: String, writing data: Data, ifRevision revision: String, resolving versions: Set<String>
         ) async throws -> String {
             let written = try await write(data, to: path, condition: .ifRevision(revision))
-            if versions.contains("late") { versionLock.withLock { late = nil } }
+            if versions.contains("late") { disappear() }
             return try #require(written)
         }
     }
