@@ -2,9 +2,9 @@
 
 Status: **done** (2026-12-13). Every item has landed: core C1 to C8, the
 Mac's M2 and C6 view, the phone's P2, P3 and C6 half, and the modules'
-X1 to X3. Left for the owner: whether DNTB ships its pictures before every
-device has C6 (it ships without them meanwhile), and X3's owner-gated
-follow-ups below.
+X1 to X3. DNTB ships with its pictures (the owner's choice, 2026-12-13; a
+device without C6 drops them). Left for the owner: X3's
+owner-gated follow-ups below.
 
 A lexicon gains article entries: a headword entry whose body is a run of
 blocks (headings, paragraphs, lists, tables, figures, cross-references, a
@@ -81,7 +81,7 @@ the shape is not DNTB's alone.
   `data.target = {kind: "dictionary", entry, anchor?}`, which the DNTB model
   already writes. The entry is found by key within the module, the anchor by
   `LampBlockAnchor`. Tables are `table` blocks, a captioned one a figure;
-  figures name `media`, drawn by caption until C6.
+  figures name `media` (C6).
 - **Search.** Article words stay in `dictionary_articles`. An article hit
   replaces an entry hit with the same module and key. It opens by its
   `place` through `resolveDictionaryLink` on Mac or `LampDictionaryReader.resolve`
@@ -139,7 +139,7 @@ Core first; each lands green.
   Typed search asks every visible dictionary for articles and the defaults for
   entries; a headword dictionary with senses only answers once picked.
 - **Modules.** X1: done; `scripts/dntb_to_lexicon_schema.py` emits the DNTB
-  as 3.1 (569 articles), restricted, without pictures. X2: done;
+  as 3.1 (569 articles, 3 pictures with `--media`), restricted. X2: done;
   `scripts/dntb_scripture.py` links its Bible references (about 8,000),
   checked against the printed Scripture Index. X3: done for the exact fixes
   (heads, concordance seams, Strong's forms in `scripts/wsd_to_json.py`).

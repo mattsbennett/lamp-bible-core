@@ -1177,6 +1177,9 @@
     "../lamp-bible-ios/Lamp Bible/Data/NoteStorage.swift": {
       "boundary": "Local note rows and the conflict record iOS persists; the conflict gate is pendingModuleConflictBlocksExport."
     },
+    "../lamp-bible-ios/Lamp Bible/Data/Sync/LibraryConversionPreflight.swift": {
+      "boundary": "A read-only preflight before the phone's library conversion (stage 4): it reads usermodules.db and logs, per read-only kind, what would block moving it out. It opens no library, starts no pass and makes no sync decision."
+    },
     "../lamp-bible-ios/Lamp Bible/Data/Sync/LibrarySyncPass.swift": {
       "rules": [
         "filePlanAction",
