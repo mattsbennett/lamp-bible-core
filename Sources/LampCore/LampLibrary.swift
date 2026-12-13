@@ -4538,8 +4538,10 @@ public actor LampLibrary {
         }
     }
 
-    /// Omit the ID to mint one and clear any stray notes pictures for that ID.
-    /// An explicit ID keeps pictures already in place for conversion or adoption.
+    /// Omit the ID to mint one that leaves existing notes picture folders alone.
+    /// An explicit ID keeps pictures already in place for phone conversion.
+    /// Creation refuses installed IDs, so adoption must remove the install first
+    /// or use a separate path.
     /// A new name is dated here. Conversion can pass nil for a name whose time is unknown.
     @discardableResult
     public func createEditableModule(
@@ -4558,6 +4560,9 @@ public actor LampLibrary {
             let identifier: String
             if let id {
                 try Self.checkModuleID(id, heldKeys: heldKeys, creating: kind)
+                if try hasInstalledFile(for: id) {
+                    throw LampLibraryError.reservedModuleIdentifier(id)
+                }
                 identifier = id
             } else {
                 let slug = name.trimmingCharacters(in: .whitespaces).lowercased()
@@ -4570,7 +4575,11 @@ public actor LampLibrary {
                 while true {
                     do {
                         try Self.checkModuleID(candidate, heldKeys: heldKeys, creating: kind)
-                        if try !hasInstalledFile(for: candidate) { break }
+                        let folder = LampPortableDevotionalMedia.folderURL(
+                            rootURL: rootURL, scope: .note, ownerID: Self.noteModuleMediaOwnerID(candidate)
+                        )
+                        if try !hasInstalledFile(for: candidate),
+                           folder.map({ fileManager.fileExists(atPath: $0.path) }) != true { break }
                     } catch LampLibraryError.reservedModuleIdentifier {
                         // Try the next suffix for both reserved and installed IDs.
                     }
@@ -4578,12 +4587,6 @@ public actor LampLibrary {
                     candidate = "\(base)-\(suffix)"
                 }
                 identifier = candidate
-            }
-            // A delete can commit and crash before removing its pictures.
-            if id == nil, kind == .notes, let folder = LampPortableDevotionalMedia.folderURL(
-                rootURL: rootURL, scope: .note, ownerID: Self.noteModuleMediaOwnerID(identifier)
-            ), fileManager.fileExists(atPath: folder.path) {
-                try fileManager.removeItem(at: folder)
             }
             let created = Self.nowMilliseconds() / 1_000
             try db.execute(sql: """

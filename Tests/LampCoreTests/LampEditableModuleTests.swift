@@ -148,13 +148,17 @@ struct LampEditableModuleTests {
         #expect(try await library.installedModules().isEmpty)
     }
 
-    @Test func creationClearsPicturesLeftAfterACommittedDelete() async throws {
+    @Test(arguments: ["study", "Study"])
+    func mintingSkipsAnExistingPictureFolder(folderID: String) async throws {
         defer { try? FileManager.default.removeItem(at: root) }
-        let folder = root.appendingPathComponent("Media/Notes/module-study")
+        let folder = root.appendingPathComponent("Media/Notes/module-\(folderID)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try Data([1]).write(to: folder.appendingPathComponent("old.png"))
-        #expect(try await library.createEditableModule(kind: .notes, name: "Study").id == "study")
-        #expect(!FileManager.default.fileExists(atPath: folder.path))
+        let picture = folder.appendingPathComponent("old.png")
+        try Data([1]).write(to: picture)
+        let candidate = root.appendingPathComponent("Media/Notes/module-study")
+        let expectedID = FileManager.default.fileExists(atPath: candidate.path) ? "study-2" : "study"
+        #expect(try await library.createEditableModule(kind: .notes, name: "Study").id == expectedID)
+        #expect(try Data(contentsOf: picture) == Data([1]))
     }
 
     @Test func explicitIDKeepsPicturesPlacedBeforeConversion() async throws {
@@ -168,7 +172,7 @@ struct LampEditableModuleTests {
     }
 
     @Test(arguments: ["Databases", "Modules"])
-    func mintingSkipsAnInstallMissingFromTheCatalog(directory: String) async throws {
+    func anInstallMissingFromTheCatalogReservesItsID(directory: String) async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = self.library
         let key = SHA256.hash(data: Data("study".utf8)).map { String(format: "%02x", $0) }.joined()
@@ -177,12 +181,10 @@ struct LampEditableModuleTests {
         let file = location.appendingPathComponent(key).appendingPathExtension(directory == "Databases" ? "sqlite" : "lamp")
         try Data("damaged".utf8).write(to: file)
         #expect(try await library.installedModules().isEmpty)
-        let folder = root.appendingPathComponent("Media/Notes/module-study")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let picture = folder.appendingPathComponent("held.png")
-        try Data([1]).write(to: picture)
         #expect(try await library.createEditableModule(kind: .notes, name: "Study").id == "study-2")
-        #expect(try Data(contentsOf: picture) == Data([1]))
+        await #expect(throws: LampLibraryError.reservedModuleIdentifier("study")) {
+            try await library.createEditableModule(kind: .notes, name: "Study", id: "study")
+        }
     }
 
     @Test func explicitIDsFitThePictureFolderExactly() async throws {
