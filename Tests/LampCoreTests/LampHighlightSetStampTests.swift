@@ -84,10 +84,8 @@ struct LampHighlightSetStampTests {
     @Test func aRenameWithoutAModuleKeepsTheStoredModuleID() async throws {
         let (library, root) = library()
         defer { try? FileManager.default.removeItem(at: root) }
-        let first = try await library.saveHighlightSet(LampHighlightSet(
-            id: setID, name: "Study", translationID: "KJV", moduleID: "phone-study"
-        ))
-        #expect(first.moduleID == "phone-study")
+        try await library.saveHighlightSet(LampHighlightSet(id: setID, name: "Study", translationID: "KJV"))
+        try await library.recordHighlightSetModuleID("phone-study", forSet: setID)
         let renamed = try await library.saveHighlightSet(LampHighlightSet(
             id: setID, name: "Psalms", translationID: "KJV"
         ))
@@ -97,19 +95,89 @@ struct LampHighlightSetStampTests {
         #expect(stored.first?.moduleID == "phone-study")
     }
 
-    /// A translation's default set, named as `saveVerseHighlight` names it,
-    /// keeps the module it was published under, as the phone's conversion
-    /// saves it.
-    @Test func aDefaultSetStoresItsModuleID() async throws {
+    @Test func recordingADefaultSetsModuleDoesNotMakeItANewerEdit() async throws {
+        let (library, root) = library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let id = "personal-highlights:HEB1"
+        try await library.saveVerseHighlight(translationID: "HEB1", reference: 43_011_035, startOffset: 0, endOffset: 1)
+        // Put both dates in the past so even a write in the same millisecond shows up.
+        let database = try DatabaseQueue(path: root.appendingPathComponent("UserData.sqlite").path)
+        try await database.write { db in
+            try db.execute(sql: "UPDATE highlight_sets SET last_modified = 42 WHERE id = ?", arguments: [id])
+            try db.execute(sql: """
+                UPDATE personal_sync_ledger SET present_since = 42001 WHERE kind = ? AND item_key = ?
+                """, arguments: [LampPersonalItemKind.highlightSet.rawValue, id])
+        }
+
+        try await library.recordHighlightSetModuleID("personal-highlights-HEB1", forSet: id)
+        let stored = try await library.highlightSets(translationID: "HEB1")
+        #expect(stored.first?.moduleID == "personal-highlights-HEB1")
+        #expect(stored.first?.lastModified == Date(timeIntervalSince1970: 42))
+        let ledger = try await library.personalDeletionLedger()
+        #expect(ledger.entry(.highlightSet, id)?.presentSince == 42001)
+    }
+
+    @Test func aHistoricalPhoneModuleIDCanBeRecordedAndCleared() async throws {
+        let (library, root) = library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try await library.saveHighlightSet(LampHighlightSet(id: setID, name: "Study", translationID: "KJV"))
+        try await library.recordHighlightSetModuleID("kjv+-highlights", forSet: setID)
+        #expect(try await library.highlightSets().first?.moduleID == "kjv+-highlights")
+        try await library.recordHighlightSetModuleID(nil, forSet: setID)
+        #expect(try await library.highlightSets().map(\.moduleID) == [nil])
+    }
+
+    @Test func recordingAModuleRequiresAnExistingSetWithTheExactID() async throws {
+        let (library, root) = library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try await library.saveVerseHighlight(
+            translationID: "KJV", reference: 43_011_035, startOffset: 0, endOffset: 1, setID: "caf\u{e9}"
+        )
+        // Swift considers these spellings equal, but only the composed ID exists in SQLite.
+        let missing = "cafe\u{301}"
+        await #expect(throws: LampLibraryError.invalidPersonalContent("Highlight set \(missing) does not exist.")) {
+            try await library.recordHighlightSetModuleID("phone-study", forSet: missing)
+        }
+        await #expect(throws: LampLibraryError.self) {
+            try await library.recordHighlightSetModuleID("phone-study", forSet: "caf\u{e9}\0other")
+        }
+        #expect(try await library.highlightSets().map(\.moduleID) == [nil])
+    }
+
+    @Test func aRecordedModuleIDCannotBeEmptyOrContainNUL() async throws {
+        let (library, root) = library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try await library.saveHighlightSet(LampHighlightSet(id: setID, name: "Study", translationID: "KJV"))
+        for invalid in ["", "phone\0study"] {
+            await #expect(throws: LampLibraryError.self) {
+                try await library.recordHighlightSetModuleID(invalid, forSet: setID)
+            }
+        }
+    }
+
+    @Test func savingASetIgnoresAnySuppliedModuleID() async throws {
         let (library, root) = library()
         defer { try? FileManager.default.removeItem(at: root) }
         let saved = try await library.saveHighlightSet(LampHighlightSet(
-            id: "personal-highlights:HEB1", name: "My Highlights", translationID: "HEB1",
-            moduleID: "personal-highlights-HEB1"
+            id: setID, name: "Study", translationID: "KJV", moduleID: "ignored"
         ))
-        #expect(saved.moduleID == "personal-highlights-HEB1")
-        let stored = try await library.highlightSets(translationID: "HEB1")
-        #expect(stored.first { $0.id == "personal-highlights:HEB1" }?.moduleID == "personal-highlights-HEB1")
+        #expect(saved.moduleID == nil)
+        #expect(try await library.highlightSets().first?.moduleID == nil)
+        try await library.recordHighlightSetModuleID("phone-study", forSet: setID)
+        let renamed = try await library.saveHighlightSet(LampHighlightSet(
+            id: setID, name: "Psalms", translationID: "KJV", moduleID: "kjv+-highlights"
+        ))
+        #expect(renamed.moduleID == "phone-study")
+        #expect(try await library.highlightSets().first?.moduleID == "phone-study")
+    }
+
+    @Test func savingASetRejectsADefaultSetID() async throws {
+        let (library, root) = library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let id = "personal-highlights:NASB"
+        await #expect(throws: LampLibraryError.unsafeModuleIdentifier(id)) {
+            try await library.saveHighlightSet(LampHighlightSet(id: id, name: "My Highlights", translationID: "HEB1"))
+        }
     }
 
     /// Dated by the clock alone, a rename of a set dated ahead went in older

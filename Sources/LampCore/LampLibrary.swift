@@ -4834,22 +4834,36 @@ public actor LampLibrary {
         )
     }
 
+    /// The phone's conversion keeps the module ID a set was published under.
+    /// This metadata leaves the set's edit time and ledger alone. Sync doesn't read the column.
+    public func recordHighlightSetModuleID(_ moduleID: String?, forSet setID: String) throws {
+        if let moduleID, moduleID.isEmpty || moduleID.utf8.contains(0) {
+            throw LampLibraryError.invalidPersonalContent("A module ID must be non-empty and contain no NUL.")
+        }
+        // GRDB binds text up to the first NUL, which could match a different set.
+        guard !setID.utf8.contains(0) else {
+            throw LampLibraryError.invalidPersonalContent("A highlight set ID cannot contain NUL.")
+        }
+        let queue = try openUserDatabase()
+        try queue.write { db in
+            try db.execute(
+                sql: "UPDATE highlight_sets SET module_id = ? WHERE id = ?",
+                arguments: [moduleID, setID]
+            )
+            guard db.changesCount > 0 else {
+                throw LampLibraryError.invalidPersonalContent("Highlight set \(setID) does not exist.")
+            }
+        }
+    }
+
+    /// A save preserves the stored module ID and ignores any supplied on the set.
     @discardableResult
     public func saveHighlightSet(_ set: LampHighlightSet) throws -> LampHighlightSet {
         let name = set.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else {
             throw LampLibraryError.invalidPersonalContent("A highlight set needs a name.")
         }
-        // A translation's default set is `personal-highlights:<translation>`,
-        // as `saveVerseHighlight` names it and the deletion ledger keys it;
-        // the phone's conversion saves those too, with their module.
-        let defaultPrefix = "personal-highlights:"
-        if set.id.hasPrefix(defaultPrefix) {
-            try validateIdentifier(String(set.id.dropFirst(defaultPrefix.count)))
-        } else {
-            try validateIdentifier(set.id)
-        }
-        if let moduleID = set.moduleID { try validateIdentifier(moduleID) }
+        try validateIdentifier(set.id)
         let queue = try openUserDatabase()
         // Its own edit is stored in a later second than the stored copy and
         // any deletion (`saveStamp`): by the clock alone, a rename of a set
@@ -4875,12 +4889,12 @@ public actor LampLibrary {
                 translationID: LampTranslationID.original(set.translationID),
                 created: Date(timeIntervalSince1970: TimeInterval(created)),
                 lastModified: Date(timeIntervalSince1970: Double(stamp / 1_000)),
-                moduleID: set.moduleID ?? stored?["module_id"]
+                moduleID: stored?["module_id"]
             )
             try db.execute(sql: """
                 INSERT INTO highlight_sets (
                     id, name, description, translation_id, created, last_modified, module_id
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, NULL)
                 ON CONFLICT(id) DO UPDATE SET
                     name = excluded.name,
                     description = excluded.description,
@@ -4889,7 +4903,7 @@ public actor LampLibrary {
                     module_id = COALESCE(excluded.module_id, highlight_sets.module_id)
                 """, arguments: [
                     saved.id, saved.name, saved.description, saved.translationID,
-                    created, stamp / 1_000, set.moduleID,
+                    created, stamp / 1_000,
                 ])
             try Self.recordPresence(db, .highlightSet, set.id, at: now)
             return saved

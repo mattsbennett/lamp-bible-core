@@ -1,9 +1,14 @@
 # 0174. A converted highlight set keeps its module ID
 
 The nullable `highlight_sets.module_id` column in UserData stores the module
-ID under which a highlight set was published. The phone writes it during
-conversion so the set keeps that ID even with sync off. Saving a set without
-supplying a module ID preserves the stored value.
+ID under which a highlight set was published. During conversion the phone
+uses `recordHighlightSetModuleID` to store it as metadata on an existing set,
+even with sync off. Historical IDs such as `kjv+-highlights` need not meet
+today's filename rules.
+
+Recording the ID leaves the set's edit time and deletion ledger unchanged.
+Advancing either could make an older name win a merge. `saveHighlightSet`
+ignores any supplied module ID and preserves the stored one.
 
 Sync neither reads nor writes the column. When the current source has no
 record for a set, discovery finds its module if the server holds it. If the
