@@ -4273,13 +4273,19 @@ public actor LampLibrary {
                 FROM personal_sync_ledger
                 """) ?? 0
             let modules = try Row.fetchOne(db, sql: """
-                SELECT MAX(renamed_at) AS renamed, COUNT(*) AS total FROM editable_modules
+                SELECT MAX(renamed_at) AS renamed, COUNT(*) AS total,
+                       CAST(TOTAL(created) AS INTEGER) AS creationSum,
+                       CAST(TOTAL(renamed_at) AS INTEGER) AS renameSum
+                FROM editable_modules
                 """)
             stamp = max(stamp, modules?["renamed"] ?? 0)
             let plans = try Self.readPlanProgressLedger(db)
             for mark in Array(plans.selections.values) + Array(plans.readings.values) {
                 stamp = max(stamp, max(mark.presentSince ?? 0, mark.deletedAt ?? 0))
             }
+            // A replacement can keep the count, and another clock can hold the maximum.
+            stamp &+= modules?["creationSum"] ?? 0
+            stamp &+= modules?["renameSum"] ?? 0
             return stamp &+ (modules?["total"] ?? 0)
         }
     }
@@ -4542,12 +4548,14 @@ public actor LampLibrary {
         guard kind == .notes || kind == .devotional else { throw LampLibraryError.unsupportedModuleSchema }
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
-        let installed = Set(try installedModules().map(\.id))
+        let installed = try installedModules().map(\.id)
         return try openUserDatabase().write { db in
-            let held = try installed.union(String.fetchAll(db, sql: "SELECT id FROM editable_modules"))
+            let editable = try String.fetchAll(db, sql: "SELECT id FROM editable_modules")
+            // Distinct IDs can share a picture folder on a case-insensitive volume.
+            let heldKeys = Set((installed + editable).map(LampBookMediaFiles.fileSystemKey))
             let identifier: String
             if let id {
-                try Self.checkModuleID(id, held: held, creating: kind)
+                try Self.checkModuleID(id, heldKeys: heldKeys, creating: kind)
                 identifier = id
             } else {
                 let slug = name.trimmingCharacters(in: .whitespaces).lowercased()
@@ -4559,7 +4567,7 @@ public actor LampLibrary {
                 var suffix = 1
                 while true {
                     do {
-                        try Self.checkModuleID(candidate, held: held, creating: kind)
+                        try Self.checkModuleID(candidate, heldKeys: heldKeys, creating: kind)
                         break
                     } catch LampLibraryError.reservedModuleIdentifier {
                         suffix += 1
@@ -4567,6 +4575,13 @@ public actor LampLibrary {
                     }
                 }
                 identifier = candidate
+            }
+            // A delete can commit and crash before removing its pictures. Only an
+            // unclaimed ID can reach here, and the ID lock still excludes installs.
+            if kind == .notes, let folder = LampPortableDevotionalMedia.folderURL(
+                rootURL: rootURL, scope: .note, ownerID: Self.noteModuleMediaOwnerID(identifier)
+            ), fileManager.fileExists(atPath: folder.path) {
+                try fileManager.removeItem(at: folder)
             }
             let created = Self.nowMilliseconds() / 1_000
             try db.execute(sql: """

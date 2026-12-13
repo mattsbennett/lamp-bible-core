@@ -11,9 +11,9 @@ extension LampLibrary {
     }
 
     /// Creation excludes installed IDs too. An install may replace an installed copy.
-    nonisolated static func checkModuleID(_ id: String, held: Set<String>, creating kind: LampModuleKind? = nil) throws {
+    nonisolated static func checkModuleID(_ id: String, heldKeys: Set<String>, creating kind: LampModuleKind? = nil) throws {
         guard LampModuleIdentifier.isValid(id) else { throw LampLibraryError.unsafeModuleIdentifier(id) }
-        guard LampPersonalModule(rawValue: id) == nil, !held.contains(id) else {
+        guard LampPersonalModule(rawValue: id) == nil, !heldKeys.contains(LampBookMediaFiles.fileSystemKey(id)) else {
             throw LampLibraryError.reservedModuleIdentifier(id)
         }
         guard let kind else { return }
@@ -46,7 +46,7 @@ extension LampLibrary {
             at: url, fallbackID: fallbackID, compressedByteCount: compressedByteCount,
             verifyIntegrity: verifyIntegrity
         )
-        try checkModuleID(module.id, held: editableIDs)
+        try checkModuleID(module.id, heldKeys: Set(editableIDs.map(LampBookMediaFiles.fileSystemKey)))
         try validateInstalledEntries(of: module, at: url)
         try LampPortableModuleInspector.validateOwnership(
             databaseURL: url,

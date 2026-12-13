@@ -94,6 +94,92 @@ struct LampEditableModuleTests {
         }
     }
 
+    private func studyNotes() throws -> URL {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let url = root.appendingPathComponent("Study.lamp")
+        _ = try LampModuleCompiler().compile(data: Data(#"""
+            {"meta":{"schemaVersion":"1.1","id":"Study","type":"notes","name":"Study Notes"},
+             "book":"Gen","bookNumber":1,"chapters":[{"chapter":1,"verses":[
+               {"sv":1001001,"commentary":{"text":"Beginning"}}]}]}
+            """#.utf8), sourceFilename: "Study.json", destinationURL: url)
+        return url
+    }
+
+    @Test func installedPicturesSurviveACaseOnlyCollision() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        _ = try await library.install(from: studyNotes())
+        let folder = root.appendingPathComponent("Media/Notes/module-Study")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let picture = folder.appendingPathComponent("held.png")
+        try Data([1]).write(to: picture)
+        let minted = try await library.createEditableModule(kind: .notes, name: "Study")
+        #expect(minted.id == "study-2")
+        try await library.setPersonalVerseNote(reference: verse, moduleID: minted.id, content: "Mine")
+        try await library.setPersonalVerseNote(reference: verse, moduleID: minted.id, content: "")
+        try await library.deleteEditableModule(id: minted.id)
+        await #expect(throws: LampLibraryError.reservedModuleIdentifier("study")) {
+            try await library.createEditableModule(kind: .notes, name: "Study", id: "study")
+        }
+        #expect(try Data(contentsOf: picture) == Data([1]))
+    }
+
+    @Test func editableIDReservesItsFolderAcrossCase() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        try await library.createEditableModule(kind: .notes, name: "Study", id: "study")
+        await #expect(throws: LampLibraryError.reservedModuleIdentifier("STUDY")) {
+            try await library.createEditableModule(kind: .devotional, name: "STUDY", id: "STUDY")
+        }
+        await #expect(throws: LampLibraryError.reservedModuleIdentifier("Study")) {
+            try await library.install(from: studyNotes())
+        }
+        #expect(try await library.installedModules().isEmpty)
+    }
+
+    @Test func creationClearsPicturesLeftAfterACommittedDelete() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("Media/Notes/module-study")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data([1]).write(to: folder.appendingPathComponent("old.png"))
+        try await library.createEditableModule(kind: .notes, name: "Study", id: "study")
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    @Test func explicitIDsFitThePictureFolderExactly() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        let fits = String(repeating: "é", count: 124)
+        #expect(try await library.createEditableModule(kind: .notes, name: "Fits", id: fits).id == fits)
+        let over = fits + "a"
+        await #expect(throws: LampLibraryError.unsafeModuleIdentifier(over)) {
+            try await library.createEditableModule(kind: .notes, name: "Too long", id: over)
+        }
+    }
+
+    @Test func replacingAnUndatedModuleBetweenPollsChangesTheStamp() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        try await library.createEditableModule(kind: .notes, name: "Old", renamedAt: nil)
+        try await database().write { db in
+            try db.execute(sql: "UPDATE editable_modules SET created = 1")
+        }
+        let before = try await library.personalChangeStamp()
+        try await library.deleteEditableModule(id: "old")
+        try await library.createEditableModule(kind: .notes, name: "New", renamedAt: nil)
+        #expect(try await library.personalChangeStamp() != before)
+    }
+
+    @Test func renameBelowAnotherModulesMaximumChangesTheStamp() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        try await library.createEditableModule(kind: .notes, name: "Ahead", renamedAt: 4_000_000_000_000)
+        try await library.createEditableModule(kind: .notes, name: "Study", renamedAt: 3_000_000_000_000)
+        let before = try await library.personalChangeStamp()
+        try await library.renameEditableModule(id: "study", name: "Reading")
+        #expect(try await library.personalChangeStamp() != before)
+    }
+
     @Test func writingIsReservedOnlyForCreation() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = self.library
@@ -295,6 +381,27 @@ struct LampEditableModuleTests {
         #expect(result.notes.map(\.content) == ["Mine"])
     }
 
+    // Only accept a direct equality in the outer WHERE. More complex queries
+    // need review before joining the exact statement allowlist.
+    private func scopesNotes(_ sql: String) -> Bool {
+        guard sql.range(of: #"^(select|update|delete)\b"#, options: .regularExpression) != nil,
+              sql.dropFirst().range(of: #"\b(select|union|except|intersect|case|between)\b"#,
+                                    options: .regularExpression) == nil else { return false }
+        var outer = sql
+        while let group = outer.range(of: #"\([^()]*\)"#, options: .regularExpression) {
+            outer.replaceSubrange(group, with: " ")
+        }
+        guard let whereClause = outer.range(of: #"\bwhere\b"#, options: .regularExpression) else { return false }
+        let tail = outer[whereClause.upperBound...]
+        let end = tail.range(of: #"\b(order|group|having|limit|returning)\b"#, options: .regularExpression)
+        let clause = tail[..<(end?.lowerBound ?? tail.endIndex)]
+        guard clause.range(of: #"\bor\b"#, options: .regularExpression) == nil else { return false }
+        return clause.range(
+            of: #"(?:^|\band\b)\s*module_id\s*=\s*(?:\?|'personal-notes'|'notes')\s*(?:$|and\b)"#,
+            options: .regularExpression
+        ) != nil
+    }
+
     @Test func noteSQLNamesItsModuleOrWorksByID() throws {
         // Each key identifies one row across all modules. Conflicts and imports use the
         // item's key, saves and deletes check its owner, and the ledger applies tombstones by key.
@@ -341,34 +448,60 @@ struct LampEditableModuleTests {
         let files = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
         // Start at the SQL literal itself so quotes in comments cannot hide the next query.
         let literals = try NSRegularExpression(
-            pattern: #"(?i)\"\"\"([\s\S]*?)\"\"\"|\"(?:select|insert|update|delete|replace)\b[^\"\n]*\""#
+            pattern: #"(?i)\"\"\"([\s\S]*?)\"\"\"|\"(?:(?:select|insert|update|delete|replace)\b|[^\"\n]*personal_notes)[^\"\n]*\""#
         )
         var checked = 0
-        for case let file as URL in files where file.pathExtension == "swift" {
-            let source = try String(contentsOf: file, encoding: .utf8)
-            let name = file.deletingPathExtension().lastPathComponent
-            guard source.lowercased().contains("personal_notes") || source.contains(#"\("#) else { continue }
+        func violations(in source: String, name: String) -> [String] {
+            var failures: [String] = []
+            // The schema migration passes the table name separately to ALTER TABLE.
+            let source = source.replacingOccurrences(
+                of: #"Self.addColumn("media_json", type: "TEXT", to: "personal_notes","#, with: ""
+            )
             let text = source as NSString
             for match in literals.matches(in: source, range: NSRange(location: 0, length: text.length)) {
                 let literal = text.substring(with: match.range).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
                 for part in literal.lowercased().split(separator: ";") {
                     let sql = part.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-                    guard sql.range(of: #"\b(select|insert|update|delete|replace)\b"#, options: .regularExpression) != nil,
-                          !sql.hasPrefix("create trigger") else { continue }
+                    let notes = sql.contains("personal_notes")
+                    if sql.hasPrefix("create trigger") || sql.hasPrefix("create table ")
+                        || sql.hasPrefix("create index ") || sql.hasPrefix("alter table ")
+                        || sql == "pragma table_info(personal_notes)" { continue }
+                    guard notes || sql.range(of: #"\b(select|insert|update|delete|replace)\b"#,
+                                              options: .regularExpression) != nil else { continue }
                     for table in tables.matches(in: sql, range: NSRange(sql.startIndex..., in: sql)) {
                         let expression = (sql as NSString).substring(with: table.range(at: 1))
                         let allowed = name == "LampLibrary" ? otherTables.contains(sql)
                             : portableTables[name]?.contains(expression) == true
-                        #expect(allowed, "\(file.lastPathComponent) \(sql)")
+                        if !allowed { failures.append(sql) }
                     }
-                    guard sql.range(of: #"\bpersonal_notes\b"#, options: .regularExpression) != nil else { continue }
+                    guard notes else { continue }
                     checked += 1
-                    let scoped = sql.range(of: #"\bwhere\b.*\bmodule_id *(=|in\b)"#, options: .regularExpression) != nil
                     let insert = sql.hasPrefix("insert or replace into personal_notes ( id, module_id,")
-                    #expect(scoped || insert || byID.contains(sql), "\(file.lastPathComponent) \(sql)")
+                    if !insert && !byID.contains(sql) && !scopesNotes(sql) { failures.append(sql) }
                 }
+            }
+            return failures
+        }
+
+        for case let file as URL in files where file.pathExtension == "swift" {
+            let source = try String(contentsOf: file, encoding: .utf8)
+            guard source.lowercased().contains("personal_notes") || source.contains(#"\("#) else { continue }
+            let name = file.deletingPathExtension().lastPathComponent
+            for sql in violations(in: source, name: name) {
+                Issue.record("\(file.lastPathComponent) \(sql)")
             }
         }
         #expect(checked >= 15)
+
+        for mutation in [
+            #"source: "personal_notes""#,
+            #""SELECT * FROM " + "personal_notes""#,
+            #""SELECT * FROM personal_notes WHERE verse_id = ? OR module_id = ?""#,
+            #""SELECT * FROM personal_notes WHERE module_id = ? OR verse_id = ?""#,
+            #""SELECT * FROM personal_notes WHERE EXISTS (SELECT 1 FROM other WHERE module_id = ?)""#,
+            #""SELECT * FROM personal_notes WHERE module_id = ? UNION SELECT * FROM personal_notes""#
+        ] {
+            #expect(violations(in: mutation, name: "LampLibrary").count == 1, "\(mutation)")
+        }
     }
 }
