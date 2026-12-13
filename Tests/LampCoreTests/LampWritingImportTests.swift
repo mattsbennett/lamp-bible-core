@@ -778,7 +778,7 @@ struct LampWritingImportTests {
         func writingDeletion(id: String) async throws -> LampPersonalDeletionLedger.Entry? {
             try await library.writingDeletion(id: id)
         }
-        func writingRefusal(id: String) async -> String? { await library.writingRefusal(id: id) }
+        func writingRefusal(id: String) async throws -> String? { try await library.writingRefusal(id: id) }
         func saveImportedWriting(_ writing: LampDevotional, expecting current: LampDevotional?) async throws -> LampDevotional? {
             try await library.saveImportedWriting(writing, expecting: current)
         }

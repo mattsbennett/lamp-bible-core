@@ -466,7 +466,10 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         ) { path in
             try await readRemote(path)
         }
-        return span
+        for id in span.skippedIDs {
+            log(.warning, "Skipped a writing held by another module", id)
+        }
+        return (span.before, span.after)
     }
 
     /// `Gathered.agrees`, with the revision read after the export.
@@ -948,7 +951,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     private func writingID(ofWorkspaceFolder folder: String) async -> String? {
         LampWritingWorkspaceLayout.writingID(
             ofFolder: folder,
-            among: (try? await library.personalDevotionals().map(\.id)) ?? []
+            among: (try? await library.heldWritingIDs()) ?? []
         )
     }
 

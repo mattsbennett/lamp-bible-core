@@ -2785,31 +2785,29 @@ public actor LampLibrary {
         }
     }
 
-    /// Just the identifiers in My Writing.
-    ///
-    /// `personalDevotionals()` selects every column — content, content JSON,
-    /// media JSON — which is a great deal of reading to take an identifier
-    /// off. The deck sweep asks which writings are held on every sync pass
-    /// once any writing has ever been deleted, the launch pass included,
-    /// where this actor is already competing with the reader's first chapter.
-    public func personalDevotionalIDs() throws -> Set<String> {
-        let queue = try openUserDatabase()
-        return try queue.read { db in
-            Set(try String.fetchAll(db, sql: "SELECT id FROM personal_devotionals WHERE module_id = 'personal-devotionals'"))
+    /// Include editable modules in cleanup decisions. Keep byte-distinct IDs
+    /// for workspace lookup, even when Swift would coalesce them in a Set.
+    public func heldWritingIDs() throws -> [String] {
+        try openUserDatabase().read { db in
+            try String.fetchAll(db, sql: "SELECT id FROM personal_devotionals")
         }
     }
 
-    /// When each entry in My Writing was last saved, by id.
-    ///
-    /// Two columns rather than every column, for `personalDevotionalIDs()`'s
-    /// reason: the Mac's source-offload sweep asks this after each sync pass,
-    /// and `personalDevotionals()` would read every writing's whole body —
-    /// content, content JSON and media JSON — to take a date off.
-    ///
-    /// The statement is named rather than written inline so the test can
-    /// explain *this* query rather than a copy of it: a test that pins the
-    /// index while the query quietly goes back to `SELECT *` would pass while
-    /// the sweep read every writing's body again.
+    /// The Mac's source-offload sweep needs dates across modules without reading bodies.
+    public func heldWritingModificationDates() throws -> [(id: String, modified: Date)] {
+        try writingModificationDates(sql: Self.heldWritingDatesStatement)
+    }
+
+    public static let heldWritingDatesStatement = "SELECT id, last_modified FROM personal_devotionals"
+
+    /// Just the identifiers in My Writing.
+    public func personalDevotionalIDs() throws -> Set<String> {
+        try openUserDatabase().read { db in
+            try String.fetchSet(db, sql: "SELECT id FROM personal_devotionals WHERE module_id = 'personal-devotionals'")
+        }
+    }
+
+    /// The change query for My Writing's search index.
     public static let personalDevotionalDatesStatement =
         "SELECT id, last_modified FROM personal_devotionals WHERE module_id = 'personal-devotionals'"
 
@@ -2819,17 +2817,21 @@ public actor LampLibrary {
     public static let heldWritingRevisionStatement =
         "SELECT last_modified FROM personal_devotionals INDEXED BY idx_personal_devotionals_modified WHERE id = ?"
 
-    ///
+    /// When each entry in My Writing was last saved.
+    public func personalDevotionalModificationDates() throws -> [(id: String, modified: Date)] {
+        try writingModificationDates(sql: Self.personalDevotionalDatesStatement)
+    }
+
     /// A list of pairs, not a dictionary keyed by id. Swift compares strings
     /// by canonical equivalence, so two ids SQLite holds as different bytes —
     /// an imported writing's path-derived id spelled once composed and once
     /// not — would be one key, and the second row's date would overwrite the
     /// first. Each writing's workspace folder is named from its id's bytes,
     /// so each has to keep its own date.
-    public func personalDevotionalModificationDates() throws -> [(id: String, modified: Date)] {
+    private func writingModificationDates(sql: String) throws -> [(id: String, modified: Date)] {
         let queue = try openUserDatabase()
         return try queue.read { db in
-            try Row.fetchAll(db, sql: Self.personalDevotionalDatesStatement).compactMap { row in
+            try Row.fetchAll(db, sql: sql).compactMap { row in
                 guard let id: String = row["id"] else { return nil }
                 let seconds: Int64 = row["last_modified"] ?? 0
                 return (id, Date(timeIntervalSince1970: TimeInterval(seconds)))
@@ -2957,7 +2959,7 @@ public actor LampLibrary {
     /// What a write of a writing came to.
     private enum PersonalDevotionalWrite {
         case written(saved: LampDevotional, stored: LampDevotional?)
-        /// The stored copy was not the one the condition named, or newer.
+        /// A stale conditional save, or an import blocked by another module.
         case refused
         /// There was no stored copy, and the write needed one.
         case notStored
@@ -2970,7 +2972,8 @@ public actor LampLibrary {
         notNewerThan: Date? = nil,
         mustBeStored: Bool = false,
         datedAfter: Int? = nil,
-        recordingPresence: Bool = false
+        recordingPresence: Bool = false,
+        importing: Bool = false
     ) throws -> PersonalDevotionalWrite {
         let title = devotional.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasAuthoredContent = [
@@ -3096,14 +3099,21 @@ public actor LampLibrary {
             ).map { makePersonalDevotional($0, moduleName: moduleName) }
         }
 
-        let lock = try lockModuleIDs()
-        defer { lock.unlock() }
         let queue = try openUserDatabase()
-        return try queue.write { db -> PersonalDevotionalWrite in
+        func save(_ db: Database, canInsert: Bool) throws -> PersonalDevotionalWrite? {
             guard let name = try Self.writingModuleName(db, id: devotional.moduleID) else {
                 throw LampLibraryError.moduleNotFound(devotional.moduleID)
             }
-            try Self.checkWritingOwner(db, id: identifier, moduleID: devotional.moduleID)
+            let owner = try Self.writingOwner(db, id: identifier)
+            // A held save or replacement cannot insert a missing row.
+            let requiresRow = mustBeStored || (condition ?? nil) != nil
+            if owner == nil && !canInsert && !requiresRow {
+                return nil
+            }
+            if try Self.heldElsewhere(db, id: identifier, owner: owner, moduleID: devotional.moduleID) {
+                if importing { return .refused }
+                throw LampLibraryError.invalidPersonalContent(Self.otherWritingModule)
+            }
             if let condition {
                 // A rename changes the display name, never the copy the writer held.
                 let stored = try Row.fetchOne(
@@ -3156,16 +3166,26 @@ public actor LampLibrary {
             guard let saved = written else { preconditionFailure("a save that went in wrote its row") }
             return .written(saved: saved, stored: try readBack(db, saved.id, moduleName: name))
         }
+
+        // Check and update in one transaction. Release SQLite before waiting
+        // for the module lock, then check ownership again under both locks.
+        if let result = try queue.write({ try save($0, canInsert: false) }) { return result }
+        let lock = try lockModuleIDs()
+        defer { lock.unlock() }
+        guard let result = try queue.write({ try save($0, canInsert: true) }) else {
+            preconditionFailure("a locked save never needs to retry")
+        }
+        return result
     }
 
-    private static func checkWritingOwner(_ db: Database, id: String, moduleID: String) throws {
-        if let owner = try String.fetchOne(db, sql: "SELECT module_id FROM personal_devotionals WHERE id = ?",
-                                           arguments: [id]) {
-            guard LampExactID.same(owner, moduleID) else {
-                throw LampLibraryError.invalidPersonalContent("This writing belongs to another module.")
-            }
-            return
-        }
+    static let otherWritingModule = "This writing belongs to another module."
+
+    private static func writingOwner(_ db: Database, id: String) throws -> String? {
+        try String.fetchOne(db, sql: "SELECT module_id FROM personal_devotionals WHERE id = ?", arguments: [id])
+    }
+
+    private static func heldElsewhere(_ db: Database, id: String, owner: String?, moduleID: String) throws -> Bool {
+        if let owner { return !LampExactID.same(owner, moduleID) }
         // A new ID must not share another module's media folder or review marks.
         let key = LampBookMediaFiles.fileSystemKey(id)
         let modules = try String.fetchAll(db, sql: "SELECT id FROM editable_modules WHERE kind = 'devotional'")
@@ -3174,16 +3194,27 @@ public actor LampLibrary {
                                              arguments: [other])
             while let held = try ids.next() {
                 if LampBookMediaFiles.fileSystemKey(held) == key {
-                    throw LampLibraryError.invalidPersonalContent("This writing belongs to another module.")
+                    return true
                 }
             }
         }
+        return false
+    }
+
+    private static func heldOutsideMyWriting(_ db: Database, id: String) throws -> Bool {
+        try heldElsewhere(db, id: id, owner: writingOwner(db, id: id), moduleID: LampPersonalModule.writing.id)
+    }
+
+    func heldOutsideMyWriting(id: String) throws -> Bool {
+        try openUserDatabase().read { try Self.heldOutsideMyWriting($0, id: id) }
     }
 
     public func deletePersonalDevotional(id: String) throws {
         let queue = try openUserDatabase()
         try queue.write { db in
-            try Self.checkWritingOwner(db, id: id, moduleID: LampPersonalModule.writing.id)
+            if try Self.heldOutsideMyWriting(db, id: id) {
+                throw LampLibraryError.invalidPersonalContent(Self.otherWritingModule)
+            }
             try Self.recordWritingDeletion(db, id)
             try db.execute(sql: "DELETE FROM personal_devotionals WHERE id = ?", arguments: [id])
         }
@@ -3289,6 +3320,16 @@ public actor LampLibrary {
         return devotionals
     }
 
+    /// The imported writings, in file order, and the IDs left with another module.
+    public struct WritingImportResult: RandomAccessCollection, Sendable {
+        public let imported: [LampDevotional]
+        public let skippedIDs: [String]
+
+        public var startIndex: Int { imported.startIndex }
+        public var endIndex: Int { imported.endIndex }
+        public subscript(index: Int) -> LampDevotional { imported[index] }
+    }
+
     /// Imports writing from a file.
     ///
     /// - Parameter forSync: the file comes from sync, so writing deleted here
@@ -3299,21 +3340,25 @@ public actor LampLibrary {
     public func importPersonalDevotional(
         from sourceURL: URL,
         forSync: Bool = false
-    ) throws -> [LampDevotional] {
+    ) throws -> WritingImportResult {
         let devotionals = try personalDevotionalCandidates(from: sourceURL)
         // Compare against the same byte-exact ID that SQLite will upsert.
         let existing = Dictionary(
             try personalDevotionals().map { (LampExactID($0.id), $0) }, uniquingKeysWith: { first, _ in first }
         )
         let queue = try openUserDatabase()
+        var skippedIDs: [String] = []
         /// Written as it comes, with its own time; one the person asked to
         /// import is recorded present in the same write, at that time or now
         /// if later: at the clock, in a write of its own, a presence behind
         /// the second it is stored as isn't read as its record.
-        func saveImported(_ devotional: LampDevotional) throws -> LampDevotional {
+        func saveImported(_ devotional: LampDevotional) throws -> LampDevotional? {
             guard case .written(let saved, _) = try writePersonalDevotional(
-                devotional, preserveLastModified: true, condition: nil, recordingPresence: !forSync
-            ) else { preconditionFailure("an unconditional save is never refused") }
+                devotional, preserveLastModified: true, condition: nil, recordingPresence: !forSync, importing: true
+            ) else {
+                skippedIDs.append(devotional.id)
+                return nil
+            }
             return saved
         }
         let imported: [LampDevotional] = try devotionals.compactMap { devotional in
@@ -3362,7 +3407,7 @@ public actor LampLibrary {
             }
             return try saveImported(devotional)
         }
-        return imported
+        return WritingImportResult(imported: imported, skippedIDs: skippedIDs)
     }
 
     /// One of the person's writings, by id.
@@ -3403,10 +3448,11 @@ public actor LampLibrary {
 
     /// Carry over disagreements already awaiting a choice, regardless of the
     /// current timestamps. Each personal item key appears once, classified
-    /// by its last copy in archive order.
+    /// by its last copy in archive order. Writings held by another module
+    /// are reported in skippedIDs, separate from missing items.
     public func setAsideSyncConflicts(
         from url: URL
-    ) throws -> (setAside: [String], notHeld: [String], alreadyMatching: [String]) {
+    ) throws -> (setAside: [String], notHeld: [String], alreadyMatching: [String], skippedIDs: [String]) {
         let scope = LampSecurityScope(url)
         defer { scope.end() }
         return try readStudyArchive(at: url, fallbackModuleID: url.deletingPathExtension().lastPathComponent) {
@@ -3424,6 +3470,7 @@ public actor LampLibrary {
             case .devotional:
                 let writings = try devotionalsFromDatabase(at: databaseURL)
                 return try setAside(writings, key: { $0.id }) { db, writing, id in
+                    if try Self.heldOutsideMyWriting(db, id: id) { return .skipped }
                     guard let row = try Row.fetchOne(
                         db, sql: "SELECT * FROM personal_devotionals WHERE module_id = 'personal-devotionals' AND id = ?", arguments: [id]
                     ) else { return .notHeld }
@@ -3439,15 +3486,16 @@ public actor LampLibrary {
         }
     }
 
-    private enum HandInResult { case setAside, notHeld, alreadyMatching }
+    private enum HandInResult { case setAside, notHeld, alreadyMatching, skipped }
 
     private func setAside<Item>(
         _ items: [Item], key: (Item) -> String, stashIfHeld: (Database, Item, String) throws -> HandInResult
-    ) throws -> (setAside: [String], notHeld: [String], alreadyMatching: [String]) {
+    ) throws -> (setAside: [String], notHeld: [String], alreadyMatching: [String], skippedIDs: [String]) {
         try openUserDatabase().write { db in
             var setAside: [String] = []
             var notHeld: [String] = []
             var alreadyMatching: [String] = []
+            var skippedIDs: [String] = []
             // Notes arrive ordered by verse then ID. Skip earlier copies
             // before writing, since the last may already match the live row.
             for (index, item) in items.enumerated() {
@@ -3457,9 +3505,10 @@ public actor LampLibrary {
                 case .setAside: setAside.append(id)
                 case .notHeld: notHeld.append(id)
                 case .alreadyMatching: alreadyMatching.append(id)
+                case .skipped: skippedIDs.append(id)
                 }
             }
-            return (setAside, notHeld, alreadyMatching)
+            return (setAside, notHeld, alreadyMatching, skippedIDs)
         }
     }
 
@@ -4715,6 +4764,8 @@ public actor LampLibrary {
         }
     }
 
+    @TaskLocal static var logWritingCleanupFailure: @Sendable (String) -> Void = { NSLog("%@", $0) }
+
     /// Run the same local sweeps as the next sync pass, after commit and
     /// before another writer can claim these IDs. Leave sources and chats alone.
     private func removeDeletedWritingFiles(_ ids: [String]) {
@@ -4724,18 +4775,29 @@ public actor LampLibrary {
         func local(_ folder: URL) -> Bool {
             LampSyncLocalWork.isReachedWithoutALink(folder, from: rootURL.standardizedFileURL, fileManager: fileManager)
         }
+        func sweep(_ kind: String, _ body: () throws -> Void) {
+            do { try body() }
+            catch {
+                let failure = error as NSError
+                Self.logWritingCleanupFailure("Could not remove writing \(kind) (\(failure.domain) \(failure.code))")
+            }
+        }
         if local(reviews.directoryURL) {
-            _ = try? reviews.deletions(deleted: Set(ids), held: [], members: [:], now: now)
+            sweep("review marks") {
+                _ = try reviews.deletions(deleted: Set(ids), held: [], members: [:], now: now)
+            }
         }
         let documents = LampWritingDocumentStore(rootURL: LampWritingWorkspace.root(libraryRootURL: rootURL))
         // Workspace folders use the ID's bytes. A Set would collapse equivalent spellings.
         for id in ids {
             if local(documents.folderURL(writingID: id)) {
-                _ = try? documents.deletions(deleted: [id], held: [], members: [:], now: now)
+                sweep("documents") {
+                    _ = try documents.deletions(deleted: [id], held: [], members: [:], now: now)
+                }
             }
             if let folder = LampPortableDevotionalMedia.folderURL(rootURL: rootURL, scope: .devotional, ownerID: id),
-               local(folder) {
-                try? fileManager.removeItem(at: folder)
+               local(folder), fileManager.fileExists(atPath: folder.path) {
+                sweep("media") { try fileManager.removeItem(at: folder) }
             }
         }
     }
@@ -5746,10 +5808,12 @@ public actor LampLibrary {
     }
 
     /// `importNotesForSync(from:)` for a synced writing file.
-    public func importWritingsForSync(from url: URL) throws -> (before: PersonalRevision, after: PersonalRevision) {
+    public func importWritingsForSync(
+        from url: URL
+    ) throws -> (before: PersonalRevision, after: PersonalRevision, skippedIDs: [String]) {
         let before = try personalRevision(of: .devotional)
-        _ = try importPersonalDevotional(from: url, forSync: true)
-        return (before, try personalRevision(of: .devotional))
+        let result = try importPersonalDevotional(from: url, forSync: true)
+        return (before, try personalRevision(of: .devotional), result.skippedIDs)
     }
 
     /// A highlight set as a sync pass compares it before and after taking
@@ -5930,7 +5994,8 @@ public actor LampLibrary {
             for source in try fileManager.contentsOfDirectory(at: mediaSource, includingPropertiesForKeys: nil) {
                 let destination = mediaDestination.appendingPathComponent(source.lastPathComponent)
                 guard LampBookMediaFiles.fileSystemKey(source.lastPathComponent)
-                        == LampBookMediaFiles.fileSystemKey(LampMediaScope.devotional.folder) else {
+                        == LampBookMediaFiles.fileSystemKey(LampMediaScope.devotional.folder),
+                      try fileManager.attributesOfItem(atPath: source.path)[.type] as? FileAttributeType != .typeSymbolicLink else {
                     try fileManager.copyItem(at: source, to: destination)
                     continue
                 }
@@ -7391,6 +7456,11 @@ public actor LampLibrary {
                 CREATE INDEX IF NOT EXISTS idx_personal_devotionals_date
                     ON personal_devotionals(devotional_date, last_modified);
                 CREATE INDEX IF NOT EXISTS idx_personal_devotionals_modified
+                -- Covering, so heldWritingModificationDates() reads dates
+                -- without walking the writings' bodies. Reaching last_modified
+                -- past the body in a table scan traverses overflow pages:
+                -- measured at 402 page-cache accesses against 2, for 100
+                -- writings of 15 KB each.
                     ON personal_devotionals(id, last_modified);
                 CREATE TABLE IF NOT EXISTS highlight_sets (
                     id TEXT PRIMARY KEY,

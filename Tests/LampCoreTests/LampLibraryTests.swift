@@ -5,11 +5,7 @@ import LampModuleKit
 import Testing
 
 struct LampLibraryTests {
-    /// The cheap identifier query and the full one have to agree, because the
-    /// deck sweep trusts the cheap one to say which writings are held and
-    /// deletes the decks of every writing it does not name. A `WHERE` clause
-    /// added to one and not the other would not fail a build: it would
-    /// quietly start deleting decks of writings that are still there.
+    /// Without editable modules, both projections agree with My Writing.
     @Test func thecheapIdentifierQueryNamesTheSameWritings() async throws {
         let fixtureURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("lamp-ids-\(UUID().uuidString)", isDirectory: true)
@@ -30,6 +26,7 @@ struct LampLibraryTests {
         let whole = Set(try await library.personalDevotionals().map(\.id))
         #expect(whole.count == 3)
         #expect(try await library.personalDevotionalIDs() == whole)
+        #expect(Set(try await library.heldWritingIDs()) == whole)
 
         let gone = try #require(whole.first)
         try await library.deletePersonalDevotional(id: gone)
@@ -45,7 +42,7 @@ struct LampLibraryTests {
         defer { try? FileManager.default.removeItem(at: fixtureURL) }
         let library = LampLibrary(rootURL: fixtureURL.appendingPathComponent("Library"))
 
-        #expect(try await library.personalDevotionalModificationDates().isEmpty)
+        #expect(try await library.heldWritingModificationDates().isEmpty)
 
         for title in ["First", "Second"] {
             _ = try await library.savePersonalDevotional(
@@ -56,7 +53,7 @@ struct LampLibraryTests {
             )
         }
 
-        let dates = try await library.personalDevotionalModificationDates()
+        let dates = try await library.heldWritingModificationDates()
         let writings = try await library.personalDevotionals()
         #expect(dates.count == writings.count)
         for writing in writings {
@@ -72,7 +69,7 @@ struct LampLibraryTests {
 
         let gone = try #require(writings.first?.id)
         try await library.deletePersonalDevotional(id: gone)
-        #expect(try await library.personalDevotionalModificationDates().contains { $0.id == gone } == false)
+        #expect(try await library.heldWritingModificationDates().contains { $0.id == gone } == false)
     }
 
     /// Two ids that differ only in Unicode form keep a date each.
@@ -100,21 +97,13 @@ struct LampLibraryTests {
             )
         }
 
-        let dates = try await library.personalDevotionalModificationDates()
+        let dates = try await library.heldWritingModificationDates()
         #expect(
             dates.filter { $0.id == composed }.count == 2,
             "both rows come back, rather than one overwriting the other"
         )
     }
 
-    /// The date query reads dates, not bodies.
-    ///
-    /// `last_modified` is the table's final column, so a scan of the table
-    /// itself traverses every writing's content, content JSON and media JSON
-    /// in their overflow pages to reach it — which is the cost
-    /// `personalDevotionalModificationDates()` exists to avoid, and it would
-    /// pay it silently while holding this actor. Measured at 402 SQLite
-    /// page-cache accesses against 2, for 100 writings of 15 KB each.
     /// A held save's check reads one writing's date from the index, not its
     /// row: by the primary key it walked a long writing's body pages inside
     /// the write, 98 page-cache hits against 2 for a 300 KB writing.
@@ -145,7 +134,8 @@ struct LampLibraryTests {
         #expect(plan.contains("COVERING INDEX idx_personal_devotionals_modified"), "The plan is “\(plan)”.")
     }
 
-    @Test func thewritingDateQueryNeverReadsAwritingsBody() async throws {
+    @Test(arguments: [LampLibrary.personalDevotionalDatesStatement, LampLibrary.heldWritingDatesStatement])
+    func thewritingDateQueryNeverReadsAwritingsBody(statement: String) async throws {
         let fixtureURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("lamp-date-plan-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: fixtureURL, withIntermediateDirectories: true)
@@ -166,7 +156,7 @@ struct LampLibraryTests {
         let plan = try await queue.read { db in
             try String.fetchAll(
                 db,
-                sql: "EXPLAIN QUERY PLAN " + LampLibrary.personalDevotionalDatesStatement,
+                sql: "EXPLAIN QUERY PLAN " + statement,
                 adapter: ColumnMapping(["0": "detail"])
             )
         }.joined(separator: " / ")

@@ -201,7 +201,7 @@ extension LampSyncBundleLedgers {
         // library and is recorded as gone in the same pass. The phone never publishes
         // decks, so this is the only place that can act on its deletion.
         applied.decksRemoved += try LampPresentationDeckSync.removeDecksOfDeletedWritings(
-            heldWritingIDs: try await library.personalDevotionalIDs(),
+            heldWritingIDs: Set(try await library.heldWritingIDs()),
             deletedWritings: try await library.personalDeletionLedger(),
             in: library.rootURL,
             fileManager: fileManager,

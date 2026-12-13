@@ -13,6 +13,40 @@ import Testing
 /// controller; these run anywhere core does, Linux included.
 @MainActor
 struct LampSyncLibraryPassInstallChecksTests {
+    @Test func olderDeletionLeavesModuleWritingFilesAlone() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let library = client.library
+        try await library.createEditableModule(kind: .devotional, name: "Study")
+        try await library.savePersonalDevotional(LampDevotional(
+            id: "one", moduleID: "study", moduleName: "Study", title: "One", content: "Body",
+            lastModified: Date(timeIntervalSince1970: 1_700_000_000)
+        ), preserveLastModified: true)
+        var ledger = LampPersonalDeletionLedger()
+        ledger.recordDeletion(.devotional, "one", at: 1_600_000_000_000)
+        try await library.mergePersonalDeletionLedger(ledger)
+        try await client.store.seed(.init(personalDeletions: ledger.encoded()))
+        let documents = LampWritingDocumentStore(rootURL: client.documentsRoot)
+        #expect(try documents.write(Data([1]), writingID: "one", name: "Outline.md", replacing: nil))
+        let reviews = LampWritingReviewStore(rootURL: library.rootURL)
+        try reviews.save(LampWritingReview(writingID: "one"))
+        var deck = LampPresentationDeck(title: "Talk", slides: [
+            .init(layout: .scripture, blocks: [.init(kind: .title, text: "Talk")])
+        ])
+        deck.source = LampPresentationSource(kind: .devotional, id: "one")
+        let file = try LampPresentationDeckStore(rootURL: library.rootURL).save(deck)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 1_500_000_000)], ofItemAtPath: file.path
+        )
+        _ = try await client.pass(syncsWorkspaceFiles: true)
+        #expect(try await library.devotional(moduleID: "study", id: "one") != nil)
+        #expect(try await library.heldWritingIDs() == ["one"])
+        #expect(try await library.heldWritingModificationDates().first?.modified == Date(timeIntervalSince1970: 1_700_000_000))
+        #expect(try FileManager.default.fileExists(atPath: documents.url(writingID: "one", name: "Outline.md").path))
+        #expect(try reviews.writingIDs() == ["one"])
+        #expect(FileManager.default.fileExists(atPath: file.path))
+    }
+
     @Test func decksOffLeavesDecksAndAssetsOnTheirOwnSide() async throws {
         let client = try Client(sharing: MemoryStore(listsRevisions: false))
         let other = try Client(sharing: client.store)

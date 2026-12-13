@@ -726,9 +726,10 @@ public struct LampSyncLibraryPass {
         // everywhere, and are swept first, so a file removed here is not
         // also offered for upload.
         let personalLedger = try await library.personalDeletionLedger()
+        let held = Set(try await library.heldWritingIDs())
         let reviewDeletions = try LampWritingReviewStore(rootURL: library.rootURL).deletions(
             deleted: LampWritingReviewStore.deletedWritings(in: personalLedger),
-            held: Set(writings.map(\.id)),
+            held: held,
             members: Dictionary(manifest.members.map { ($0.path, $0.presentSince ?? 0) }, uniquingKeysWith: max),
             now: Int64(Date().timeIntervalSince1970 * 1_000)
         )
@@ -740,7 +741,7 @@ public struct LampSyncLibraryPass {
         ))
         let documentDeletions = try documentStore.deletions(
             deleted: LampWritingReviewStore.deletedWritings(in: personalLedger),
-            held: Set(writings.map(\.id)),
+            held: held,
             members: Dictionary(manifest.members.map { ($0.path, $0.presentSince ?? 0) }, uniquingKeysWith: max),
             now: Int64(Date().timeIntervalSince1970 * 1_000)
         )

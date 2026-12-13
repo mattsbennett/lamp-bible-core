@@ -1509,8 +1509,9 @@ extension LampLibrary: LampWritingImportStore {
         try personalDevotionals()
     }
 
-    /// None: every writing the library holds is the person's own, and offered.
-    public func writingRefusal(id: String) -> String? { nil }
+    public func writingRefusal(id: String) throws -> String? {
+        try heldOutsideMyWriting(id: id) ? Self.otherWritingModule : nil
+    }
 
     public func saveImportedWriting(
         _ writing: LampDevotional, expecting current: LampDevotional?

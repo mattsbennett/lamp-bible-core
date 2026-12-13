@@ -459,6 +459,122 @@ struct LampEditableModuleTests {
                               created: date, lastModified: date, isEditable: true)
     }
 
+    private func incomingWritings() async throws -> (LampLibrary, URL) {
+        let library = self.library
+        try await library.createEditableModule(kind: .devotional, name: "Study")
+        for id in ["a", "B"] {
+            try await library.savePersonalDevotional(writing(id, in: "study"))
+        }
+        let file = root.appendingPathComponent("writing.lamp")
+        let data = try LampPersonalWritingFile.archive(
+            ["a", "b", "c"].map { writing($0, body: "Incoming") }, moduleID: "writing", name: "Writing"
+        )
+        try data.write(to: file)
+        return (library, file)
+    }
+
+    @Test(arguments: [false, true])
+    func importsContinuePastOtherModules(sync: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (library, file) = try await incomingWritings()
+        if sync {
+            let result = try await library.importWritingsForSync(from: file)
+            #expect(result.skippedIDs == ["a", "b"])
+        } else {
+            let result = try await library.importPersonalDevotional(from: file)
+            #expect(result.skippedIDs == ["a", "b"])
+            #expect(result.map(\.id) == ["c"])
+        }
+        #expect(try await library.personalDevotionalIDs() == ["c"])
+        #expect(try await library.devotionals(moduleID: "study").map(\.content) == ["Hope", "Hope"])
+    }
+
+    @Test func conflictHandInReportsOtherModulesSeparately() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (library, file) = try await incomingWritings()
+        try await library.savePersonalDevotional(writing("c"))
+        let result = try await library.setAsideSyncConflicts(from: file)
+        #expect(result.skippedIDs == ["a", "b"])
+        #expect(result.notHeld.isEmpty)
+        #expect(result.setAside == ["c"])
+        #expect(try await library.pendingSyncConflicts().count == 1)
+    }
+
+    @Test func markdownPlanRejectsOtherModulesBeforeMediaPlacement() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (library, _) = try await incomingWritings()
+        let files = ["a", "b", "c"].map { id in
+            LampWritingImportFile(path: "\(id).md", markdown: "---\nid: \(id)\ntitle: Talk\n---\nBody.")
+        }
+        let plan = try await LampWritingImport.plan(files, in: library, workspace: LampWritingImportNoWorkspace())
+        #expect(plan.items.map(\.action) == [.rejected, .rejected, .create])
+        for item in plan.items.prefix(2) {
+            #expect(item.errors == ["This writing belongs to another module."])
+        }
+    }
+
+    @Test func autosaveDoesNotOpenTheModuleLock() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        let saved = try await library.savePersonalDevotional(writing("mine"))
+        // Opening a directory for writing fails immediately, even on a system without flock.
+        let lock = root.appendingPathComponent(".module-ids.lock")
+        try FileManager.default.removeItem(at: lock)
+        try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: false)
+        await #expect(throws: (any Error).self) { try await library.savePersonalDevotional(writing("new")) }
+        _ = try await library.savePersonalDevotional(writing("mine", body: "Edited"), overCopySavedAt: saved.lastModified)
+        #expect(try await library.personalDevotional(id: "mine")?.content == "Edited")
+    }
+
+    @Test func backupCopiesTheDevotionalsLinkItself() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let media = root.appendingPathComponent("Media")
+        let target = root.appendingPathComponent("pictures")
+        for folder in [media, target] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        try FileManager.default.createSymbolicLink(at: media.appendingPathComponent("Devotionals"), withDestinationURL: target)
+        let backup = root.appendingPathComponent("backup")
+        _ = try await library.exportPortableBackup(to: backup)
+        let link = backup.appendingPathComponent("Media/Devotionals")
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path) == target.path)
+    }
+
+    @Test func writingDeletionKeepsSourcesAndChats() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        try await library.createEditableModule(kind: .devotional, name: "Study")
+        try await library.savePersonalDevotional(writing("one", in: "study"))
+        let documents = LampWritingDocumentStore(rootURL: LampWritingWorkspace.root(libraryRootURL: root))
+        let folder = documents.folderURL(writingID: "one")
+        let files = ["Context/source.md", ".lamp/native-chat-test.json"].map { folder.appendingPathComponent($0) }
+        for file in files {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(file.path.utf8).write(to: file)
+        }
+        try await library.deleteEditableModule(id: "study")
+        for file in files { #expect(try Data(contentsOf: file) == Data(file.path.utf8)) }
+    }
+
+    @Test func failedSweepsAreLoggedAfterCommit() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        try await library.createEditableModule(kind: .devotional, name: "Study")
+        try await library.savePersonalDevotional(writing("one", in: "study"))
+        let documents = LampWritingDocumentStore(rootURL: LampWritingWorkspace.root(libraryRootURL: root))
+        // Neither store can enumerate a regular file as a directory.
+        for folder in [LampWritingReviewStore(rootURL: root).directoryURL, documents.folderURL(writingID: "one")] {
+            try FileManager.default.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data([1]).write(to: URL(fileURLWithPath: folder.path, isDirectory: false))
+        }
+        try await confirmation(expectedCount: 2) { logged in
+            try await LampLibrary.$logWritingCleanupFailure.withValue({ _ in logged() }) {
+                try await library.deleteEditableModule(id: "study")
+            }
+        }
+        #expect(try await library.editableModule(id: "study") == nil)
+    }
+
     @Test func installedWritingsDoNotNeedThePersonalDatabase() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -673,6 +789,9 @@ struct LampEditableModuleTests {
         // Each key identifies one row across all modules. Conflicts and imports use the
         // item's key, saves and deletes check its owner, and the ledger applies tombstones by key.
         let byID: Set<String> = [
+            // Workspace lookup and sweeps need all held IDs and dates.
+            "select id from personal_devotionals",
+            "select id, last_modified from personal_devotionals",
             // Ownership, revision and retained fields are checked by the global writing ID.
             // Conditional writes read the same key back. Ledger deletions span modules.
             "select module_id from personal_devotionals where id = ?",
