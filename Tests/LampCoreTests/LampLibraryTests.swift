@@ -419,13 +419,8 @@ struct LampLibraryTests {
         #expect(try await target.verseNotes(reference: 43_003_016).first?.content == "Remote note")
     }
 
-    /// A per-file sync needs each module's kind and file, and places it by
-    /// its ID: the file on disk is named by the library's storage key.
-    @Test func anInstalledModuleIsListedWithItsFileAndSyncPath() async throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("lamp-module-files-\(UUID().uuidString)", isDirectory: true)
+    private func installSelectedDictionary(at root: URL) async throws -> LampLibrary {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: root) }
         let sourceURL = root.appendingPathComponent("source.sqlite")
         let archiveURL = root.appendingPathComponent("selected.lamp")
         let queue = try DatabaseQueue(path: sourceURL.path)
@@ -440,6 +435,52 @@ struct LampLibraryTests {
         try (LampZlib.compress(Data(contentsOf: sourceURL))).write(to: archiveURL)
         let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
         _ = try await library.install(from: archiveURL)
+        return library
+    }
+
+    @Test func installedDatabaseOpensReadOnlyAtItsStorageKey() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lamp-database-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try await installSelectedDictionary(at: root)
+        #expect(library.installedDatabaseURL(moduleID: "missing") == nil)
+        let file = try #require(try await library.installedModuleFiles().first)
+        let url = try #require(library.installedDatabaseURL(moduleID: "selected"))
+        #expect(url == library.rootURL.appendingPathComponent("Databases")
+            .appendingPathComponent(file.fileURL.deletingPathExtension().lastPathComponent)
+            .appendingPathExtension("sqlite"))
+
+        var configuration = Configuration()
+        configuration.readonly = true
+        let queue = try DatabaseQueue(path: url.path, configuration: configuration)
+        let count = try await queue.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM dictionary_entries WHERE module_id = 'selected'")
+        }
+        #expect(count == 1)
+        try queue.close()
+        try FileManager.default.removeItem(at: url)
+        #expect(library.installedDatabaseURL(moduleID: "selected") == nil)
+    }
+
+    @Test func installedDatabaseLookupNeedsNoArchive() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lamp-no-archive-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try await installSelectedDictionary(at: root)
+        let file = try #require(try await library.installedModuleFiles().first)
+        let url = try #require(library.installedDatabaseURL(moduleID: "selected"))
+        try FileManager.default.removeItem(at: file.fileURL)
+        let reopened = LampLibrary(rootURL: library.rootURL)
+        #expect(reopened.installedDatabaseURL(moduleID: "selected") == url)
+    }
+
+    /// A per-file sync needs each module's kind and file, and places it by
+    /// its ID: the file on disk is named by the library's storage key.
+    @Test func anInstalledModuleIsListedWithItsFileAndSyncPath() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lamp-module-files-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try await installSelectedDictionary(at: root)
 
         let files = try await library.installedModuleFiles()
         #expect(files.map(\.module.id) == ["selected"])
@@ -2298,6 +2339,7 @@ struct LampLibraryTests {
         let modules = try await library.installedModules()
         #expect(modules.count == 6)
         #expect(modules.filter { !$0.isBundled }.isEmpty)
+        #expect(library.installedDatabaseURL(moduleID: "BIBLE") == nil)
         #expect(try await library.chapter(moduleID: "BIBLE", bookNumber: 1, chapterNumber: 1)
             .verses.first?.text == "In the beginning")
         #expect(try await library.searchDictionaries(query: "alpha").first?.moduleID == "DICT")

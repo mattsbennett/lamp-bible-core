@@ -27,9 +27,10 @@ can no longer reliably tell which entries came from a module.
   Sync gathers writing media only for My Writing, so it does not republish
   those attachments either. Support is planned with media for installed
   modules.
-- Installed modules share one ID space. A writing ID shared with a folded
-  copy can make selection ambiguous. Older clients can still fold and
-  republish entries.
+- Installed modules share one ID space. Storage keys hash the ID alone, so
+  the installer refuses to replace a local module with one of another kind.
+  A writing ID shared with a folded copy can make selection ambiguous.
+  Older clients can still fold and republish entries.
 - If a damaged derived database lacks a required metadata column, reinstalling
   can trap in the inspection code's non-throwing decode, which predates this change.
 - Conformance checks tables, columns and identity but not every row's values,

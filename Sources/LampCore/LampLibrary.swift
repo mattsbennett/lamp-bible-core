@@ -6227,7 +6227,7 @@ public actor LampLibrary {
         LampDevotional.libraryOrder(lhs, rhs)
     }
 
-    private var databasesURL: URL {
+    private nonisolated var databasesURL: URL {
         rootURL.appendingPathComponent("Databases", isDirectory: true)
     }
 
@@ -6259,11 +6259,19 @@ public actor LampLibrary {
         return (try openReadOnlyDatabase(at: url), CachedModuleKey(moduleID: moduleID, path: url.path))
     }
 
-    private func databaseURL(moduleID: String) throws -> URL {
+    /// The derived SQLite database for the one local module with this ID,
+    /// whatever its kind. Open it read-only and never write to it.
+    /// Returns nil without a local database, even for a bundled module,
+    /// which lives in the bundle's own database. Never reads the `.lamp`.
+    public nonisolated func installedDatabaseURL(moduleID: String) -> URL? {
         let url = databasesURL
             .appendingPathComponent(storageKey(for: moduleID))
             .appendingPathExtension("sqlite")
-        if fileManager.fileExists(atPath: url.path) {
+        return fileManager.fileExists(atPath: url.path) ? url : nil
+    }
+
+    private func databaseURL(moduleID: String) throws -> URL {
+        if let url = installedDatabaseURL(moduleID: moduleID) {
             return url
         }
         if try bundledModules().contains(where: { $0.id == moduleID }),
@@ -8170,7 +8178,11 @@ public actor LampLibrary {
         return value
     }
 
-    private func storageKey(for moduleID: String) -> String {
+    /// The key hashes the ID alone, so only one local module can hold an ID
+    /// across all kinds. Installation refuses to replace a different kind.
+    /// A bundled module of another kind can share the ID because it lives
+    /// in the bundle's own database. Lookups by ID open the local one first.
+    private nonisolated func storageKey(for moduleID: String) -> String {
         SHA256.hash(data: Data(moduleID.utf8))
             .map { String(format: "%02x", $0) }
             .joined()
