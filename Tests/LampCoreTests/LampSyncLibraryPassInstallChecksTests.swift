@@ -338,6 +338,56 @@ struct LampSyncLibraryPassInstallChecksTests {
         }
     }
 
+    @Test func incomingNotesCannotChangeAnUnpublishedBookOrItsUpload() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let source = try SyncModuleFixture.studyBook(in: client.root)
+        let book = try await client.library.install(from: source)
+        let bookBytes = try Data(contentsOf: source)
+        let notes = try SyncModuleFixture.study.file(in: client.root, content: "Study notes")
+        let path = SyncModuleFixture.study.path
+        _ = try await LampSyncSettingsStore.readOrClaim(from: client.store)
+        _ = try await client.store.write(fileAt: notes, to: path, condition: .ifAbsent)
+
+        _ = try await client.pass()
+
+        let outcome = try #require(client.lastOutcome)
+        let conflict = LampLibraryError.moduleKindConflict(id: "study", installed: .book, incoming: .notes)
+        #expect(outcome.failures == ["\(path): \(conflict.localizedDescription)"])
+        #expect(!outcome.installed.contains(path))
+        #expect(client.record(path) == nil)
+        #expect(try await client.library.installedModules() == [book])
+        #expect(outcome.uploaded.contains("Books/study.lamp"))
+        #expect(client.store.body(at: "Books/study.lamp") == bookBytes)
+        #expect(try client.store.body(at: path) == Data(contentsOf: notes))
+    }
+
+    @Test func aRemoteModuleCannotClaimMyWritingID() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        try await Self.addSomething(to: .writing, in: client.library)
+        let mine = try await client.library.personalDevotionals()
+        let original = try #require(mine.first)
+        let id = LampPersonalModule.writing.id
+        let path = "Writing/\(id).lamp"
+        let incoming = try LampPersonalWritingFile.archive([
+            LampDevotional(id: original.id, moduleID: id, moduleName: "Other", title: "Other", content: "Theirs")
+        ], moduleID: id, name: "Other")
+        _ = try await LampSyncSettingsStore.readOrClaim(from: client.store)
+        _ = try await client.store.write(incoming, to: path, condition: .ifAbsent)
+
+        _ = try await client.pass()
+
+        let outcome = try #require(client.lastOutcome)
+        #expect(outcome.failures == ["\(path): \(LampLibraryError.reservedModuleIdentifier(id).localizedDescription)"])
+        #expect(!outcome.installed.contains(path))
+        #expect(client.record(path) == nil)
+        #expect(try await client.library.installedModules().isEmpty)
+        #expect(try await client.library.personalDevotionals() == mine)
+        #expect(try await client.library.devotionals() == mine)
+        #expect(try await client.library.devotional(moduleID: id, id: original.id) == original)
+    }
+
     @Test func aRecordedFoldWithoutAFileDownloadsOnce() async throws {
         let client = try Client()
         defer { client.remove() }

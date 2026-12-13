@@ -73,6 +73,39 @@ struct LampStreamedInstallTests {
         #expect(fixture.nothingStaged)
     }
 
+    @Test func notesCannotReplaceABookWithTheSameID() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let book = try await fixture.library.install(from: SyncModuleFixture.studyBook(in: fixture.root))
+        let archive = try fixture.installed("Modules", "lamp")
+        let database = try fixture.installed("Databases", "sqlite")
+        let bookBytes = try Data(contentsOf: archive)
+        let databaseBytes = try Data(contentsOf: database)
+        let notes = try SyncModuleFixture.study.file(in: fixture.root, content: "Study notes")
+
+        await #expect(throws: LampLibraryError.moduleKindConflict(id: "study", installed: .book, incoming: .notes)) {
+            try await fixture.library.install(from: notes)
+        }
+        #expect(try Data(contentsOf: archive) == bookBytes)
+        #expect(try Data(contentsOf: database) == databaseBytes)
+        #expect(try await fixture.library.installedModules() == [book])
+    }
+
+    @Test func theLocalNotesIDIsReservedEvenForACompiledInstall() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let database = fixture.root.appendingPathComponent("notes.sqlite")
+        let notes = try LampPersonalNotesFile.archive([
+            LampVerseNote(id: "personal-notes:1001001", reference: 1_001_001, content: "Outside")
+        ])
+        try LampZlib.decompress(notes).write(to: database)
+
+        await #expect(throws: LampLibraryError.reservedModuleIdentifier(LampPersonalModule.notes.id)) {
+            try await fixture.library.install(compiledDatabaseAt: database)
+        }
+        #expect(try await fixture.library.installedModules().isEmpty)
+    }
+
     /// A module reached through a link is stored as a file, never as the link.
     @Test func aModuleReachedThroughALinkIsStoredAsAFile() async throws {
         let fixture = try Fixture()

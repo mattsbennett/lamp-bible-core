@@ -1923,6 +1923,8 @@ public enum LampLibraryError: Error, LocalizedError, Equatable, Sendable {
     case unsupportedModuleSchema
     case missingModuleMetadata
     case unsafeModuleIdentifier(String)
+    case reservedModuleIdentifier(String)
+    case moduleKindConflict(id: String, installed: LampModuleKind, incoming: LampModuleKind)
     case moduleNotFound(String)
     case notATranslation(String)
     case emptyChapter(book: Int, chapter: Int)
@@ -1958,6 +1960,10 @@ public enum LampLibraryError: Error, LocalizedError, Equatable, Sendable {
             return "The module database does not contain readable metadata."
         case .unsafeModuleIdentifier(let identifier):
             return "The module identifier ‘\(identifier)’ is not safe to install."
+        case .reservedModuleIdentifier(let identifier):
+            return "The module identifier ‘\(identifier)’ is reserved for a personal collection."
+        case .moduleKindConflict(let id, let installed, let incoming):
+            return "Cannot install the \(incoming.rawValue) module ‘\(id)’. An installed \(installed.rawValue) module already uses that identifier."
         case .moduleNotFound(let identifier):
             return "The module ‘\(identifier)’ is not installed."
         case .notATranslation(let identifier):

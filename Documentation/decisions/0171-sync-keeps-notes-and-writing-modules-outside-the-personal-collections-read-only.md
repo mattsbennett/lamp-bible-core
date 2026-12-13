@@ -14,6 +14,9 @@ can no longer reliably tell which entries came from a module.
 - The installer refuses an ID outside the identifier rule without folding
   the module. If the filename and embedded ID disagree, sync can fetch the
   file repeatedly or publish it under the embedded ID.
+- As with other modules, sync claims the installed file under a lowercase
+  `.lamp` extension. It claims `Notes/study.LAMP` as `Notes/study.lamp`
+  and fetches the remote file again on each pass.
 - Four-part note media paths lose the module ID. Extra writing media can
   collide by writing ID or download repeatedly.
 - Installed modules share one ID space. A writing ID shared with a folded
