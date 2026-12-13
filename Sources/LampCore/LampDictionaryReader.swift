@@ -134,27 +134,32 @@ extension LampDictionaryReader {
         fileprivate let orderIndex: Int
         fileprivate let key: Data
 
-        // Decoding malformed text replaces bytes and can move the cursor
-        // backwards. Round-trip the file's bytes as TEXT for SQLite's index.
-        fileprivate init(_ row: Row) {
+        // Keep the cursor in UTF-8 regardless of the file's byte order.
+        // GRDB converts text to UTF-8 Data. For UTF-8 files take the bytes
+        // directly so decoding malformed text can't move the cursor back.
+        fileprivate init(_ row: Row, utf8: Bool) {
             moduleID = LampExactID(row["module_id"])
-            division = row["division_bytes"]
+            division = row[utf8 ? "division_bytes" : "division"]
             orderIndex = row["order_index"]
-            key = row["key_bytes"]
+            key = row[utf8 ? "key_bytes" : "key"]
         }
 
-        fileprivate func continuation(_ arguments: inout StatementArguments) -> String {
+        fileprivate func continuation(_ arguments: inout StatementArguments, utf8: Bool) -> String {
+            func argument(_ bytes: Data) -> DatabaseValue {
+                utf8 ? bytes.databaseValue : String(decoding: bytes, as: UTF8.self).databaseValue
+            }
+            let text = utf8 ? "CAST(? AS TEXT)" : "?"
             if let division {
-                arguments += [division, orderIndex, key]
+                arguments += [argument(division), orderIndex, argument(key)]
                 return """
                     AND (division COLLATE BINARY, order_index, key COLLATE BINARY)
-                        > (CAST(? AS TEXT), ?, CAST(? AS TEXT))
+                        > (\(text), ?, \(text))
                     """
             }
             // A tuple comparison with NULL would lose the rest of the
             // unnamed division and every named division after it.
-            arguments += [orderIndex, key]
-            return "AND (division IS NOT NULL OR (order_index, key COLLATE BINARY) > (?, CAST(? AS TEXT)))"
+            arguments += [orderIndex, argument(key)]
+            return "AND (division IS NOT NULL OR (order_index, key COLLATE BINARY) > (?, \(text)))"
         }
     }
 
@@ -184,11 +189,13 @@ extension LampDictionaryReader {
         guard limit > 0, validID(module.id), after == nil || after?.moduleID == LampExactID(module.id),
               try hasArticles(in: db) else { return .empty }
         let count = min(limit, 200)
+        let utf8 = try String.fetchOne(db, sql: "PRAGMA encoding") == "UTF-8"
+        let cursorColumns = utf8 ? ", CAST(division AS BLOB) AS division_bytes, CAST(key AS BLOB) AS key_bytes" : ""
         var arguments: StatementArguments = [module.id]
-        let continuation = after?.continuation(&arguments) ?? ""
+        let continuation = after?.continuation(&arguments, utf8: utf8) ?? ""
         arguments += [count + 1]
         let rows = try Row.fetchAll(db, sql: """
-            SELECT \(summaryColumns), CAST(division AS BLOB) AS division_bytes, CAST(key AS BLOB) AS key_bytes
+            SELECT \(summaryColumns)\(cursorColumns)
             FROM dictionary_articles
             WHERE \(address) \(continuation) AND \(summaryFilter)
             ORDER BY division COLLATE BINARY, order_index, key COLLATE BINARY LIMIT ?
@@ -203,7 +210,7 @@ extension LampDictionaryReader {
             }
             divisions[divisions.count - 1].articles.append(summary)
         }
-        let next = rows.count > count ? BrowseCursor(rows[count - 1]) : nil
+        let next = rows.count > count ? BrowseCursor(rows[count - 1], utf8: utf8) : nil
         return BrowsePage(divisions: divisions, next: next)
     }
 }

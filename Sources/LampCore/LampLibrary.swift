@@ -2183,7 +2183,7 @@ public actor LampLibrary {
     ) throws -> T {
         guard LampDictionaryReader.validID(moduleID) else { return otherwise }
         let local = localDatabaseURL(moduleID: moduleID)
-        if fileManager.fileExists(atPath: local.path) {
+        if try isVisibleLocalDatabase(local) {
             // Only a different module leaves the bundle visible. A local
             // dictionary owns even a missing article or damaged metadata.
             let result: T? = try openReadOnlyDatabase(at: local).read { db in
@@ -2200,6 +2200,16 @@ public actor LampLibrary {
             else { return otherwise }
             return try read(db, module)
         }
+    }
+
+    // Match the inventory's skipsHiddenFiles without enumerating the folder.
+    private func isVisibleLocalDatabase(_ url: URL) throws -> Bool {
+        guard fileManager.fileExists(atPath: url.path) else { return false }
+        #if canImport(Darwin)
+        return try url.resourceValues(forKeys: [.isHiddenKey]).isHidden != true
+        #else
+        return true
+        #endif
     }
 
     nonisolated static func isLocalDictionary(in db: Database, moduleID: String) throws -> Bool {
@@ -7202,7 +7212,8 @@ public actor LampLibrary {
                 throw LampLibraryError.missingModuleMetadata
             }
             let buffer = UnsafeBufferPointer(start: bytes, count: Int(sqlite3_column_bytes(sql, i)))
-            guard buffer.count <= LampDictionaryReader.metadataBytes, !buffer.contains(0),
+            guard inspectionTables != nil || buffer.count <= LampDictionaryReader.metadataBytes,
+                  !buffer.contains(0),
                   let value = String(validating: buffer, as: UTF8.self) else {
                 throw LampLibraryError.missingModuleMetadata
             }
@@ -7259,7 +7270,12 @@ public actor LampLibrary {
         for table in ["translation_meta", "translations"] {
             if let result = try module(table, "*", .translation, Metadata.translation) { return result }
         }
-        if let result = try module("module_metadata", "id, name, language", .dictionary, Metadata.dictionary) {
+        // Lookup needs the same columns as inspection for index selection,
+        // but only inspection uses the name and language values.
+        let dictionaryColumns = inspectionTables == nil
+            ? "id, octet_length(name), octet_length(language)"
+            : "id, name, language"
+        if let result = try module("module_metadata", dictionaryColumns, .dictionary, Metadata.dictionary) {
             return result
         }
         if let result = try module("series_meta", "*", .commentary, Metadata.series) { return result }

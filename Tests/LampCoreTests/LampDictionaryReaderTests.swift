@@ -296,6 +296,34 @@ struct LampDictionaryReaderTests {
         }
     }
 
+    @Test(arguments: ["UTF-16le", "UTF-16be"])
+    func browseAdvancesThroughUTF16(_ encoding: String) throws {
+        func dictionary(_ encoding: String) throws -> DatabaseQueue {
+            let queue = try DatabaseQueue()
+            try queue.writeWithoutTransaction { db in
+                try db.execute(sql: "PRAGMA encoding = '\(encoding)'")
+                try db.execute(sql: articleTable)
+                #expect(try String.fetchOne(db, sql: "PRAGMA encoding") == encoding)
+                try db.execute(sql: """
+                    INSERT INTO dictionary_articles(module_id, key, division) VALUES
+                    ('words','a','A'), ('words','b','A')
+                    """)
+            }
+            return queue
+        }
+        let queue = try dictionary(encoding)
+        let first = try queue.read { try Reader.articles(in: $0, module: words, limit: 1) }
+        #expect(first.divisions.first?.articles.map(\.key) == ["a"])
+        let cursor = try #require(first.next)
+        // A replacement of the same dictionary can use the other byte order.
+        let replacement = try dictionary(encoding == "UTF-16le" ? "UTF-16be" : "UTF-16le")
+        for source in [queue, replacement] {
+            let last = try source.read { try Reader.articles(in: $0, module: words, after: cursor, limit: 1) }
+            #expect(last.divisions.first?.articles.map(\.key) == ["b"])
+            #expect(last.next == nil)
+        }
+    }
+
     @Test func browseAdvancesThroughMalformedUTF8() throws {
         try DatabaseQueue().write { db in
             try db.execute(sql: articleTable)
@@ -709,6 +737,41 @@ struct LampDictionaryReaderTests {
         #expect(article?.summary.key == (duplicate ? nil : "G26"))
     }
 
+    @Test func legacyDictionaryIdentityBoundsTheMetadataProjection() async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("words.sqlite")
+        let queue = try DatabaseQueue(path: url.path)
+        try await queue.write { db in
+            try db.execute(sql: articleTable)
+            try db.execute(sql: """
+                CREATE TABLE module_metadata(id TEXT, name TEXT, language TEXT);
+                INSERT INTO module_metadata VALUES ('words','Words',printf('%1048576s','en'));
+                INSERT INTO dictionary_articles(module_id, key) VALUES ('words','word');
+                """)
+
+            // Replay the lookup to measure the columns SQLite actually returns.
+            let projection = LockedValue<String?>(nil)
+            db.trace { event in
+                if case let .statement(statement) = event, statement.sql.contains("FROM module_metadata") {
+                    projection.withLock { $0 = statement.expandedSQL }
+                }
+            }
+            #expect(try LampLibrary.isLocalDictionary(in: db, moduleID: "words"))
+            db.trace(nil)
+            let sql = try #require(projection.withLock { $0 })
+            let bytes = try #require(try Int.fetchOne(db, sql: """
+                WITH projected(id, name, language) AS (\(sql))
+                SELECT octet_length(language) FROM projected
+                """))
+            #expect(bytes <= Reader.metadataBytes + 1)
+        }
+        try queue.close()
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        try await library.install(compiledDatabaseAt: url)
+        #expect(try await library.dictionaryArticle(moduleID: "words", key: "word")?.summary.key == "word")
+    }
+
     enum DictionaryIdentity: CaseIterable {
         case missingType, missingID, indexedView
     }
@@ -776,6 +839,30 @@ struct LampDictionaryReaderTests {
         #expect(installed.id == "words" && installed.kind == .dictionary)
         #expect(try await library.dictionaryArticle(moduleID: "words", key: "G26") == nil)
     }
+
+    #if canImport(Darwin)
+    @Test func hiddenLocalDictionaryLeavesTheBundledDictionaryVisible() async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"),
+                                  bundledModulesArchiveURL: try await bundle(in: root, typed: true))
+        try compile(in: root, data: mixed).close()
+        _ = try await library.install(from: root.appendingPathComponent("words.lamp"))
+        #expect(try await library.dictionaryArticle(moduleID: "words", key: "word") != nil)
+
+        let files = try FileManager.default.contentsOfDirectory(
+            at: library.rootURL.appendingPathComponent("Databases"), includingPropertiesForKeys: nil
+        )
+        var url = try #require(files.first { $0.pathExtension == "sqlite" })
+        var values = URLResourceValues()
+        values.isHidden = true
+        try url.setResourceValues(values)
+        let modules = try await library.installedModules()
+        #expect(modules.contains { $0.id == "words" && $0.isBundled })
+        #expect(try await library.dictionaryArticle(moduleID: "words", key: "word") == nil)
+        #expect(try await library.dictionaryArticle(moduleID: "words", key: "G26")?.summary.key == "G26")
+    }
+    #endif
 
     @Test func busyLocalDictionaryDoesNotFallBackToBundledArticle() async throws {
         let root = try folder()

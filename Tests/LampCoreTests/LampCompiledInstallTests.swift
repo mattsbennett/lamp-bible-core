@@ -78,6 +78,29 @@ struct LampCompiledInstallTests {
     }
     #endif
 
+    @Test func aBookWithALongIDInstallsAndSurvivesReinspection() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let id = String(repeating: "B", count: 16_385)
+        let database = fixture.root.appendingPathComponent("book.sqlite")
+        try compiler.makeEmptyDatabase(kind: .book, moduleID: id, at: database)
+        let queue = try DatabaseQueue(path: database.path)
+        try await queue.write { db in
+            try db.execute(sql: """
+                INSERT INTO book_modules(id, title, language, schema_version) VALUES (?, 'Book', 'en', '1.0')
+                """, arguments: [id])
+        }
+        try queue.close()
+        try compiler.finishDatabase(at: database)
+        let installed = try await fixture.library.install(compiledDatabaseAt: database)
+        #expect(installed.kind == .book)
+        #expect(installed.id == id)
+
+        let reopened = LampLibrary(rootURL: fixture.libraryRoot)
+        #expect(try await reopened.installedModules() == [installed])
+        #expect(await reopened.installedModuleInspections == 1)
+    }
+
     @Test func aDatabaseNamingNoModuleCannotTakeItsFilename() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
