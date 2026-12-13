@@ -1,7 +1,7 @@
 # The tests core runs on Linux, by name, as check.sh --record last wrote
 # them. check.sh fails where one is no longer listed, or where fewer
 # than the floor ran.
-# floor 4112
+# floor 4125
 LampCoreTests.AgentRemoteModelConformanceTests/admit()
 LampCoreTests.AgentRemoteModelConformanceTests/approvalAnswer()
 LampCoreTests.AgentRemoteModelConformanceTests/channelOpens()
@@ -517,6 +517,17 @@ LampCoreTests.LampDictionaryStyleTests/aStyleFarFromItsOffsetsIsStillFoundByItsW
 LampCoreTests.LampDictionaryStyleTests/aStylesWordsFindItThoughItsOffsetsAreInTrimmedSpace()
 LampCoreTests.LampDictionaryStyleTests/offsetsInGraphemesDoNotCutAStylesWords()
 LampCoreTests.LampDictionaryStyleTests/stylesLandOnTheWordsTheyName()
+LampCoreTests.LampEditableModuleFileTests/archiveRoundTrip(kind:)
+LampCoreTests.LampEditableModuleFileTests/foreignRowsAndLegacyKeysCannotCrossModules(sync:)
+LampCoreTests.LampEditableModuleFileTests/importedRenameNeedsAValidSuccessor(time:)
+LampCoreTests.LampEditableModuleFileTests/legacyPhoneFileWithoutFormatOrEditability()
+LampCoreTests.LampEditableModuleFileTests/legacyWritingCollectionCanSetAsideWhatItImports(id:)
+LampCoreTests.LampEditableModuleFileTests/missingVersionUsesPhoneDefault(kind:)
+LampCoreTests.LampEditableModuleFileTests/notesMergeInTheirModuleAndHandImportRollsBackOnConflict()
+LampCoreTests.LampEditableModuleFileTests/phoneFilesHaveNoRenameTime()
+LampCoreTests.LampEditableModuleFileTests/recordJoinTakesOneWholeRecordByBytes()
+LampCoreTests.LampEditableModuleFileTests/refusesReadOnlyAndRepeatedVerses()
+LampCoreTests.LampEditableModuleFileTests/writingSkipAndConflictStayInTheirModules(sync:)
 LampCoreTests.LampEditableModuleTests/aModuleNeverFoldsBackIntoMyNotes()
 LampCoreTests.LampEditableModuleTests/aModuleNeverFoldsBackIntoMyWriting()
 LampCoreTests.LampEditableModuleTests/anEarlyClockStillAdvancesTheRename()
@@ -1997,6 +2008,7 @@ LampCoreTests.LampSyncLibrarySideTests/anAttachmentArrivingOnItsOwnIsPutAway(rem
 LampCoreTests.LampSyncLibrarySideTests/anInstallsExportIsAgreedOnlyWhereNothingChangedAroundIt()
 LampCoreTests.LampSyncLibrarySideTests/atombstonedModulePathNamesTheModuleToRemove()
 LampCoreTests.LampSyncLibrarySideTests/dailyIsReadableOutsideMyWriting()
+LampCoreTests.LampSyncLibrarySideTests/installedPictureCannotOverwriteAnEditableModulesFolder()
 LampCoreTests.LampSyncLibrarySideTests/installingADeckTwiceReplacesItRatherThanFailing()
 LampCoreTests.LampSyncLibrarySideTests/installingAHighlightModuleRemembersWhichSetItIsFor()
 LampCoreTests.LampSyncLibrarySideTests/manyPicturesInstallWithoutListingTheModules(_:)
@@ -2936,6 +2948,7 @@ LampCoreTests.SyncModelConformanceTests/documentDeletion()
 LampCoreTests.SyncModelConformanceTests/documentMerge()
 LampCoreTests.SyncModelConformanceTests/documentSweep()
 LampCoreTests.SyncModelConformanceTests/earlierLibrary()
+LampCoreTests.SyncModelConformanceTests/editableModuleRecords()
 LampCoreTests.SyncModelConformanceTests/emptyBundlePath()
 LampCoreTests.SyncModelConformanceTests/entryFate()
 LampCoreTests.SyncModelConformanceTests/everyTableIsCheckedAndEveryCheckHasATable()
