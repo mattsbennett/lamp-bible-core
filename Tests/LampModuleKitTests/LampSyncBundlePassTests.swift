@@ -2465,6 +2465,32 @@ struct LampSyncBundlePassTests {
         #expect(!store.operations.contains("revision \(deleted)"))
     }
 
+    /// Only the closing manifest has the live spelling. The probe of the
+    /// old one and a conditional delete both reach the restored file.
+    @Test func aLateRestorationUnderAnotherSpellingStopsTheReap() async throws {
+        let deleted = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "Outline.md")
+        let live = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "outline.md")
+        let revision = "\"o1\""
+        let store = try seeded(path: deleted, revision: revision, deletedAt: 1_500)
+        store.sameFileAs[deleted] = live
+        store.bodies[live] = store.bodies.removeValue(forKey: deleted)
+        store.revisions[live] = store.revisions.removeValue(forKey: deleted)
+        var records = LampSyncFileRecords()
+        let outcome = try await LampSyncBundlePass(
+            store: store, library: StubLibrary(), source: source, now: { 2_000 }
+        ).run(
+            gathering: { gathered([]) }, records: &records, patience: immediate,
+            contributing: { bundle in
+                bundle.manifest = try bundle.manifest.recordingWrite(live, revision: revision, replacing: nil, at: 1_900)
+            }
+        )
+        #expect(store.operations.contains("revision \(deleted)"))
+        #expect(outcome.written?.bundle.manifest.entry(at: deleted)?.deletedAt == 1_500)
+        #expect(outcome.written?.bundle.manifest.entry(at: live)?.isMember == true)
+        #expect(!store.operations.contains("delete \(deleted)"))
+        #expect(store.bodies[live] == Data("remote".utf8))
+    }
+
     /// A held file the manifest names under another spelling is never asked
     /// about: a server folding case would answer with that file's revision.
     @Test func aPathTheManifestNamesUnderAnotherSpellingIsNotAskedAbout() async throws {
@@ -3233,10 +3259,11 @@ private final class FakeStore: LampSyncRemoteStore, @unchecked Sendable {
             failingDeletes[path] = left - 1
             throw DeleteFailed()
         }
-        if case .ifRevision(let expected) = condition, revisions[path] != expected {
+        let file = sameFileAs[path] ?? path
+        if case .ifRevision(let expected) = condition, revisions[file] != expected {
             throw LampSyncConditionalWrite.WriteError.conflict
         }
-        bodies[path] = nil
-        revisions[path] = nil
+        bodies[file] = nil
+        revisions[file] = nil
     }
 }

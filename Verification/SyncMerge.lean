@@ -5557,13 +5557,14 @@ theorem oneBundleWriteAtMost (w : PassWork) : (passTrace w).count .writeBundle �
 
 /-! ## Devices running the per-file pass
 
-Two devices and the server, one path: the plan and the manifest both decide
-path by path, so paths do not interact. A pass reads the bundle's entry and
+Two devices and the server, one listed path. A pass reads the bundle's entry and
 the listing and plans with `filePlanAction`; it then acts — takes what came
 down, merges, uploads conditioned on the revision it planned against,
 deletes locally, makes one bundle update recording each write and adoption at
 the pass's time and each tombstone at its deletion's time, and reaps only
-if the committed entry is not live and the listed revision still matches.
+if the committed entry is a tombstone, no spelling of the path is live and
+the listed revision still matches. The conformance table supplies whether
+another spelling is live. The system runs use a single spelling.
 Reading and acting are separate steps,
 so the other device can act in between, and a write it beats is refused.
 
@@ -5704,7 +5705,7 @@ def send (w : World) (who : Who) (content : Nat) (seen : List Nat) (c : WriteCon
     ({ w' with server := some ⟨w.clock, content, who, seen⟩, clock := w.clock + 1 }, some (w.clock, previous))
   else (w, none)
 
-def act (p : Policy) (w : World) (who : Who) : World :=
+def act (p : Policy) (w : World) (who : Who) (liveAlias : Bool := false) : World :=
   match (w.device who).plan with
   | none => w
   | some (action, listed, planned, readEntry, readDeletion) =>
@@ -5764,7 +5765,8 @@ def act (p : Policy) (w : World) (who : Who) : World :=
     -- Only a completed reap settles a deletion still waiting for it.
     match action.reap with
     | some r =>
-      if !entryIsMember entry && conditionHolds w.server (.ifRevision r) then
+      if entry.deletedAt.isSome && !entryIsMember entry && !liveAlias &&
+          conditionHolds w.server (.ifRevision r) then
         let d := w.device who
         let w := if d.deletedHere == readDeletion then w.setDevice who { d with deletedHere := none } else w
         { w with server := none }
@@ -5856,14 +5858,24 @@ def startHeld (deletable : Bool) : World :=
 def startAhead (deletable : Bool) : World :=
   { startHeld deletable with entry := ⟨some 0, some 0, some 100, some 0⟩ }
 
--- A queues a deletion at time 1 and plans to reap revision 0. The bundle
--- update also sees a write of that same revision at `time`.
-def reapedAfterUpdate (time : Nat) : Bool :=
-  let w := read shipped (delete (startHeld true) .a) .a
-  let entry := recordWrite w.entry (some 0) none time
-  (act shipped { w with entry := entry } .a).server.isNone
+-- A plans to reap revision 0. Either its queued deletion at 1 meets a
+-- write of that revision, or the tombstone it read disappears by the update.
+def reapedAfterUpdate (time : Option Nat) (liveAlias : Bool) : Bool :=
+  let (w, entry) := match time with
+    | some t =>
+      let w := read shipped (delete (startHeld true) .a) .a
+      (w, recordWrite w.entry (some 0) none t)
+    | none =>
+      let w := { startEmpty true with
+        server := (startHeld true).server
+        entry := removeFile emptyEntry 1 (some 0) }
+      (read shipped w .a, emptyEntry)
+  (act shipped { w with entry := entry } .a liveAlias).server.isNone
 
-theorem aRestorationStopsAPlannedReap : reapedAfterUpdate 2 = false := by decide +kernel
+theorem aRestorationStopsAPlannedReap :
+    reapedAfterUpdate (some 2) false = false ∧
+    reapedAfterUpdate (some 1) true = false ∧
+    reapedAfterUpdate none false = false := by decide +kernel
 
 -- What a start already holds: a tombstone in it is a deletion made by nobody
 -- who held every edit — and, on a path no library deletes, no deletion at all.
@@ -6826,9 +6838,10 @@ def bundleCopies : List BundleCopy :=
         IO.println <| conformanceLine "earlierLibrary"
           [toString mac, toString phone, toString content,
            earlierLibraryName (earlierLibrary mac phone content)]
-  for time in [0, 1, 2] do
-    IO.println <| conformanceLine "reapedAfterUpdate"
-      [toString time, toString (FilePasses.reapedAfterUpdate time)]
+  for time in [none, some 0, some 1, some 2] do
+    for liveAlias in [false, true] do
+      IO.println <| conformanceLine "reapedAfterUpdate"
+        [optNat time, toString liveAlias, toString (FilePasses.reapedAfterUpdate time liveAlias)]
   for mask in List.range 64 do
     let bit := fun (i : Nat) => (mask >>> i) % 2 == 1
     let w : PassWork := ⟨bit 0, bit 1, bit 2, bit 3, bit 4, bit 5⟩

@@ -96,52 +96,72 @@ struct LampSyncLibraryPassSettingsTests {
         #expect(part.commits.isEmpty)
     }
 
-    /// With only opaque settings, joining the version leaves the current
-    /// bundle equal. With a deletion, joining it must also survive the retry.
+    /// A version carrying only settings leaves the bundle core compares
+    /// unchanged. The part sees it only if it was there at preparation.
     @Test(arguments: [false, true])
-    func aLateVersionReachesThePartBeforeResolution(withDeletion: Bool) async throws {
+    func thePartReceivesTheVersionsPresentAtPreparation(arrivesLate: Bool) async throws {
         let store = VersionedStore()
         let client = try Client(sharing: store)
         defer { client.remove() }
         try await store.seed(.init())
-        var ledger = LampPersonalDeletionLedger()
-        ledger.recordDeletion(.note, "a", at: 5)
         let version = LampSyncSettingsBundle(
-            userSettings: Data("late".utf8), macSettings: Data("other Mac".utf8),
-            preferences: .init(fields: ["reader.fontSize": .init(value: .number(24))]),
-            personalDeletions: withDeletion ? try ledger.encoded() : nil
+            userSettings: Data("other phone".utf8), macSettings: Data("other Mac".utf8),
+            preferences: .init(fields: ["reader.fontSize": .init(value: .number(24))])
         )
         let part = Part()
         let bytes = try version.encoded()
-        _ = try await client.pass(settings: .client(part), whileGathering: { store.arrive(bytes) })
-        #expect(part.received.map(\.versions) == [[], [.init(bundle: version, revision: "late")]])
+        if !arrivesLate { store.arrive(bytes) }
+        _ = try await client.pass(settings: .client(part), whileGathering: {
+            if arrivesLate { store.arrive(bytes) }
+        })
+        #expect(part.received.map(\.versions) == [arrivesLate ? [] : [.init(bundle: version, revision: "late")]])
         let written = try #require(try await LampSyncSettingsStore.read(from: store))
         #expect(part.commits == [written])
         #expect(written.versions.isEmpty)
-        #expect(written.bundle.userSettings == version.userSettings)
+        #expect(written.bundle.userSettings == (arrivesLate ? Data("phone".utf8) : version.userSettings))
         #expect(written.bundle.macSettings == nil)
         #expect(written.bundle.preferences.fields.isEmpty)
-        #expect(written.bundle.personalDeletions == version.personalDeletions)
     }
 
-    @Test func aVersionRestoringTheDeletedRevisionKeepsItsFile() async throws {
+    /// Only one of the two copies tombstones the listed file. The other
+    /// wins during the gather. When the tombstone was current the pass has
+    /// planned a reap. Otherwise it should adopt the file from the listing.
+    @Test(arguments: [false, true], [false, true])
+    func aDisappearingTombstoneKeepsTheListedFile(macDefaults: Bool, tombstoneCurrent: Bool) async throws {
         let store = VersionedStore()
         let client = try Client(sharing: store)
         defer { client.remove() }
         let path = SyncModuleFixture.study.path
-        let file = try SyncModuleFixture.study.file(in: client.root, content: "Restored")
+        let file = try SyncModuleFixture.study.file(in: client.root, content: "Kept")
         let revision = try #require(try await store.write(fileAt: file, to: path, condition: .ifAbsent))
         let deleted = try LampSyncLibraryManifest().removing(path, at: 10, revision: revision)
-        let restored = try deleted.recordingWrite(path, revision: revision, replacing: nil, at: 11)
-        try await store.seed(.init(manifest: deleted))
-        store.arrive(try LampSyncSettingsBundle(manifest: restored).encoded())
+        let tombstone = LampSyncSettingsBundle(manifest: deleted)
+        let empty = LampSyncSettingsBundle()
+        try await store.seed(tombstoneCurrent ? tombstone : empty)
+        store.arrive(try (tombstoneCurrent ? empty : tombstone).encoded())
+        let part = Part()
 
-        let installed = try await client.pass(settings: .client(Part()))
+        let installed = try await client.pass(settings: macDefaults ? .macDefaults : .client(part), whileGathering: {
+            if tombstoneCurrent {
+                do {
+                    let bundle = LampSyncFolderLayout.bundlePath
+                    let current = try #require(try await store.revision(path: bundle))
+                    _ = try await store.resolveVersions(
+                        of: bundle, writing: empty.encoded(), ifRevision: current, resolving: ["late"]
+                    )
+                } catch { Issue.record(error) }
+            } else {
+                store.disappear()
+            }
+        })
 
-        #expect(installed.contains(path))
-        #expect(client.lastOutcome?.reaped == [])
-        #expect(client.lastOutcome?.written?.bundle.manifest.entry(at: path)?.isMember == true)
+        let outcome = try #require(client.lastOutcome)
+        let written = try #require(outcome.written)
+        #expect(written.bundle.manifest.entry(at: path)?.isMember == (tombstoneCurrent ? nil : true))
+        #expect(installed.contains(path) == !tombstoneCurrent)
+        #expect(outcome.reaped.isEmpty)
         #expect(try store.body(at: path) == Data(contentsOf: file))
+        if !macDefaults { #expect(part.received.count == (tombstoneCurrent ? 2 : 1)) }
     }
 
     /// The retry takes the restoration into the bundle after the pass has
@@ -163,9 +183,8 @@ struct LampSyncLibraryPassSettingsTests {
         try records.save(toLibraryAt: client.library.rootURL)
 
         _ = try await client.pass(settings: macDefaults ? .macDefaults : .client(Part()), whileGathering: {
-            // The Mac prepares from the current copy alone. Another device
-            // resolves the conflict before the Mac prepares again.
-            store.arrive(bytes, resolveAfterRead: macDefaults)
+            // Another device resolves the conflict before the pass prepares again.
+            store.arrive(bytes, resolveAfterRead: true)
         })
 
         let outcome = try #require(client.lastOutcome)
@@ -173,42 +192,6 @@ struct LampSyncLibraryPassSettingsTests {
         #expect(outcome.reaped.isEmpty)
         #expect(try store.body(at: path) == Data(contentsOf: file))
         #expect(client.record(path) == records.record(path, in: client.source))
-    }
-
-    @Test func aVersionOnlyDeletionRemovesTheNoteBeforePublication() async throws {
-        let store = VersionedStore()
-        let client = try Client(sharing: store)
-        defer { client.remove() }
-        let note = try #require(try await client.library.setPersonalVerseNote(reference: 1_001_001, content: "Deleted"))
-        try await client.library.setPersonalVerseNote(reference: 1_001_002, content: "Kept")
-        var ledger = LampPersonalDeletionLedger()
-        ledger.recordDeletion(.note, note.id, at: 4_000_000_000_000)
-        try await store.seed(.init())
-        store.arrive(try LampSyncSettingsBundle(personalDeletions: ledger.encoded()).encoded())
-
-        _ = try await client.pass(settings: .client(Part()))
-
-        #expect(try await client.library.verseNotes(reference: 1_001_001).isEmpty)
-        let published = try await client.reading("Notes/notes.lamp")
-        #expect(try await published.verseNotes(reference: 1_001_001).isEmpty)
-        #expect(try await published.verseNotes(reference: 1_001_002).first?.content == "Kept")
-    }
-
-    @Test func aRemovedVersionPreparesThePartAgain() async throws {
-        let store = VersionedStore()
-        let client = try Client(sharing: store)
-        defer { client.remove() }
-        try await store.seed(.init())
-        let version = LampSyncSettingsBundle(userSettings: Data("gone".utf8))
-        store.arrive(try version.encoded())
-        let part = Part()
-
-        _ = try await client.pass(settings: .client(part), whileGathering: { store.disappear() })
-
-        #expect(part.received.map(\.versions) == [[.init(bundle: version, revision: "late")], []])
-        let written = try #require(try await LampSyncSettingsStore.read(from: store))
-        #expect(written.bundle.userSettings == Data("phone".utf8))
-        #expect(part.commits == [written])
     }
 
     @Test(arguments: [false, true], [false, true])

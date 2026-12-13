@@ -62,10 +62,10 @@ reached the items that wait for a real app.
   the client handles its own settings and shared preferences. It receives
   the snapshot and its versions before the gather, computes its contribution
   on each write attempt and records the result once the update succeeds.
-  The pass applies the ledgers and plans files from the copies the settings
-  handler receives. Mac defaults receive the current copy alone. For a client
-  part the pass joins membership and ledgers across all those copies before
-  gathering. Adding or removing a version makes the part prepare again.
+  Both paths apply ledgers and plan files from the current copy alone.
+  The update merges conflict versions before comparing the result with
+  that copy. A difference repeats preparation without replanning files.
+  A change to the set of versions alone does not trigger a retry.
   The pass stays `@MainActor` and logs through a closure. The Mac hands in
   its workspace setting, its log, the hold that keeps it from quitting
   while the records are written, and its deck prune. Its controller keeps

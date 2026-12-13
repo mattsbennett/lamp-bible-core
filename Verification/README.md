@@ -31,7 +31,7 @@ the code it describes:
   any error or warning.
 - **The model and Swift answer alike.** The model's last section prints a table
   for each decision that has a Swift counterpart: its inputs and the model's
-  answer, 11,698 cases across 92 decisions. `SyncModelConformanceTests` asks the
+  answer, 11,703 cases across 92 decisions. `SyncModelConformanceTests` asks the
   shipped Swift decision every one of those questions. A decision changed on one
   side and not the other fails the suite and names the case that differs. So
   does a table with no Swift check, or a check with no table.
@@ -173,11 +173,13 @@ of work in which merges publish their results. When both sides change a
 read-only installed module, the library takes the whole remote copy as it
 would for a download, without publishing it.
 
-The closing update can restore the very revision the pass planned to reap.
-If the committed manifest names the path as a member, the pass keeps the
-server file and its record (`aRestorationStopsAPlannedReap`). The
-`reapedAfterUpdate` table checks a write of that revision before, at and
-after the queued deletion's time.
+A planned reap of a listed file needs a tombstone in the committed
+manifest. Unlisted files can lose their tombstones to age alone. For
+either kind a live member under the same folded spelling stops the reap,
+even at the very revision the pass planned to delete
+(`aRestorationStopsAPlannedReap`). The `reapedAfterUpdate` table checks
+a disappearing tombstone and a write before, at and after a queued
+deletion. Each case runs with and without a live spelling differing in case.
 
 ### When nothing has changed
 
@@ -595,12 +597,13 @@ merge with no baseline, which may bring back an unseen deletion once.
 ### The per-file pass
 
 The section "Devices running the per-file pass" runs the plan and the bundle
-update across two devices over one path — the plan and the manifest both
-decide path by path, so paths do not interact. A pass reads, then acts:
-downloads and merges, uploads conditioned on the revision it planned against,
-deletes locally, makes one bundle update stamping each write and adoption at
-the pass's time and each tombstone at its deletion's, and reaps only if the
-committed entry is not live and the listed revision still matches.
+update across two devices over one listed path. A pass reads, then acts.
+It downloads and merges, uploads conditioned on the revision it planned
+against, deletes locally and makes one bundle update stamping each write
+and adoption at the pass's time and each tombstone at its deletion's.
+It reaps only when the committed entry is a tombstone, no spelling of
+the path is live and the listed revision still matches. The system runs
+use one spelling. The conformance table supplies the live alias flag.
 Reading and acting are separate steps, so the other device
 can act in between and a write it beats is refused. Each device encodes
 content its own way.

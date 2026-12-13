@@ -216,9 +216,6 @@ public struct LampSyncBundlePass {
         /// Every local file: its remote path, its kind and its digest.
         public var local: [LampSyncLocalFile] = []
         package var sourceAttachments: [String: LampSyncSourceAttachment]?
-        /// The membership the library gathered against, including any
-        /// conflict versions it joined before gathering.
-        package var preparedManifest: LampSyncLibraryManifest?
         /// What this client has deleted since its last pass, by remote path.
         public var deletedLocally: [String: Int64] = [:]
         /// Revisions for paths no folder listing reaches — writing
@@ -357,7 +354,7 @@ public struct LampSyncBundlePass {
         // Only now: the library has had the other devices' deletions applied
         // to it, so this is what it actually holds.
         let gathered = try await gathering()
-        let manifest = gathered.preparedManifest ?? opened.bundle.manifest
+        let manifest = opened.bundle.manifest
 
         func folded(_ path: String) -> String { Self.folded(path) }
         // A refusal has to be known before the listing, which asks the
@@ -919,10 +916,19 @@ public struct LampSyncBundlePass {
 
         // 7. Only now may the bytes go. Before the bundle named the deletion,
         //    a missing file reads as one nobody has uploaded yet.
+        // A restoration can keep the very revision we planned to reap,
+        // even under another spelling on a store that folds case.
+        let committed = snapshot.bundle.manifest
+        let liveSpellings = plan.reap.isEmpty ? [] : Set(
+            committed.entries.values.lazy.filter(\.isMember).map { folded($0.path) }
+        )
         for (path, revision) in plan.reap.sorted(by: { $0.key < $1.key }) {
-            // The update can restore the very revision we planned to reap.
-            // Keep both the file and its record (`aRestorationStopsAPlannedReap`).
-            guard snapshot.bundle.manifest.entry(at: path)?.isMember != true else { continue }
+            guard !liveSpellings.contains(folded(path)) else { continue }
+            // A listed file keeps its tombstone through pruning. If it
+            // vanished, the update no longer authorizes this deletion.
+            // Unlisted files can lose their tombstones to age alone.
+            if LampSyncFolderLayout.kind(of: path)?.isListed == true,
+               committed.entry(at: path)?.deletedAt == nil { continue }
             do {
                 try await store.delete(path: path, condition: .ifRevision(revision))
                 // Reaping the server copy says nothing about a local

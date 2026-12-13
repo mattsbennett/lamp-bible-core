@@ -311,18 +311,6 @@ public struct LampSyncLibraryPass {
         // applying it to a newer one would publish a decision made about
         // something else, and quietly drop whatever the other device wrote.
         var preparedFrom: LampSyncSettingsBundle?
-        var preparedVersions: [Data]?
-        var mergingVersions: [Data] = []
-
-        // Omit the parts this pass leaves to someone else. A missing ledger
-        // keeps the current copy's bytes, even when that copy has none.
-        func merge(_ bundle: inout LampSyncSettingsBundle, _ version: LampSyncSettingsStore.Version) throws {
-            var other = version.bundle
-            if !syncsDecks { other.deckDeletions = nil }
-            if case .client = settings { other.preferences = .init() }
-            try bundle.merge(version: other)
-        }
-
         var plannedSettings: LampSyncBundleSettings.Planned?
         var ledgers: LampSyncBundleLedgers.Contribution?
         var manifest = LampSyncLibraryManifest()
@@ -381,19 +369,17 @@ public struct LampSyncLibraryPass {
             },
             records: &records,
             mergingVersion: { bundle, version in
-                if preparedVersions != nil { mergingVersions.append(Data(version.revision.utf8)) }
-                try merge(&bundle, version)
+                // Leave shared preferences to the client part. Omitting
+                // a disabled ledger preserves the current copy's bytes.
+                var other = version.bundle
+                if !syncsDecks { other.deckDeletions = nil }
+                if case .client = settings { other.preferences = .init() }
+                try bundle.merge(version: other)
             },
             plannedKinds: syncs,
             receiving: { snapshot in
-                // Mac defaults prepare from the current copy alone. A part
-                // receives every copy, so apply and plan from their join.
-                var bundle = snapshot.bundle
-                if case .client(let part) = settings {
-                    try await part.receive(snapshot)
-                    preparedVersions = snapshot.versions.map { Data($0.revision.utf8) }
-                    for version in snapshot.versions { try merge(&bundle, version) }
-                }
+                let bundle = snapshot.bundle
+                if case .client(let part) = settings { try await part.receive(snapshot) }
                 manifest = bundle.manifest
                 preparedFrom = bundle
                 plannedSettings = try macSettings?.receive(bundle)
@@ -409,16 +395,10 @@ public struct LampSyncLibraryPass {
                 )
             },
             contributing: { bundle in
-                // The store folds versions in revision order before every
-                // contribution, including each retry of a refused write.
-                defer { mergingVersions.removeAll() }
-                if let preparedVersions, mergingVersions != preparedVersions {
-                    throw LampSyncBundlePass.PrepareAgain()
-                }
                 guard bundle == preparedFrom else {
-                    // Another device wrote between the read and this write.
-                    // The pass takes it from the top rather than publishing a
-                    // merge decided against a bundle that has moved on.
+                    // The update folds in conflict versions before this
+                    // comparison. Refresh the contribution alone if the
+                    // result differs from the current copy we prepared from.
                     throw LampSyncBundlePass.PrepareAgain()
                 }
                 if case .client(let part) = settings {
@@ -511,7 +491,6 @@ public struct LampSyncLibraryPass {
         learned: LampSyncLibrarySide.Learned
     ) async throws -> GatheredLibrary {
         var result = GatheredLibrary()
-        result.gathered.preparedManifest = manifest
         var candidates: [LampSyncLocalFiles.Candidate] = []
 
         let modules = try await library.installedModuleFiles()
