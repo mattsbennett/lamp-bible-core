@@ -154,6 +154,7 @@ public enum LampDevotionalFootnotes {
         linkingMarkers: Bool = false
     ) -> String {
         guard !numbered.footnotes.isEmpty else { return numbered.source }
+        // As in numbering, the first definition of a label wins.
         let markers = Dictionary(
             numbered.footnotes.map { footnote in
                 let shown = superscript(footnote.number)

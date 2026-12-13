@@ -49,7 +49,7 @@ public struct LampCompatibilityManifest: Codable, Equatable, Sendable {
     }
 
     public func baseRevision(for path: String) -> String? {
-        files.first(where: { LampExactID.same($0.path, path) })?.baseRevision
+        files.first(where: { $0.path == path })?.baseRevision
     }
 
     public func supersedes(path: String, revision: String?) -> Bool {
@@ -69,20 +69,18 @@ public struct LampCompatibilityManifest: Codable, Equatable, Sendable {
             throw ManifestError.unsupportedVersion(formatVersion)
         }
         let prefix = LampPortableBackupLayout.compatibleDirectory + "/"
-        var payloads: [LampExactID: Data] = [:]
-        for entry in entries where LampSyncArchive.isCompatibleModulePath(entry.path) {
-            guard let path = LampPath.removingPrefix(prefix, from: entry.path) else { continue }
-            guard payloads.updateValue(entry.data, forKey: LampExactID(path)) == nil else {
-                throw ManifestError.duplicatePath(path)
-            }
-        }
-        var seen = Set<LampExactID>()
+        // Keep the first payload for each path, as baseRevision does for files.
+        let payloads = Dictionary(entries
+            .filter { LampSyncArchive.isCompatibleModulePath($0.path) }
+            .compactMap { entry in
+                LampPath.removingPrefix(prefix, from: entry.path).map { ($0, entry.data) }
+            }, uniquingKeysWith: { first, _ in first })
+        var seen = Set<String>()
         for file in files {
-            let key = LampExactID(file.path)
-            guard seen.insert(key).inserted else {
+            guard seen.insert(file.path).inserted else {
                 throw ManifestError.duplicatePath(file.path)
             }
-            guard let payload = payloads[key] else {
+            guard let payload = payloads[file.path] else {
                 throw ManifestError.missingPayload(file.path)
             }
             guard file.sha256 == File(path: file.path, data: payload, baseRevision: nil).sha256 else {
@@ -94,7 +92,7 @@ public struct LampCompatibilityManifest: Codable, Equatable, Sendable {
             }
         }
         for path in payloads.keys where !seen.contains(path) {
-            throw ManifestError.missingPayload(path.string)
+            throw ManifestError.missingPayload(path)
         }
     }
 }

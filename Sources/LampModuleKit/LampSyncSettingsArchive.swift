@@ -73,21 +73,18 @@ public enum LampSyncSettingsArchive {
         from observed: LampSyncArchive?,
         to current: LampSyncArchive?
     ) -> Bool {
-        let excluded = Set([LampExactID(path), LampExactID(legacyManifestPath)])
-        func contents(_ archive: LampSyncArchive?) -> [LampExactID: Data]? {
-            var files: [LampExactID: Data] = [:]
-            for entry in archive?.entries ?? [] {
-                let key = LampExactID(entry.path)
-                if excluded.contains(key) { continue }
-                // An unvalidated archive repeating a path cannot prove preservation.
-                guard files.updateValue(entry.data, forKey: key) == nil else { return nil }
-            }
-            return files
-        }
-        guard let original = contents(observed), var updated = contents(current) else { return false }
+        let excluded = Set([path, legacyManifestPath])
+        // Archive validation rejects duplicate paths. For unvalidated inputs,
+        // keep the first entry for each path on both sides.
+        let original = Dictionary((observed?.entries ?? [])
+            .filter { !excluded.contains($0.path) }
+            .map { ($0.path, $0.data) }, uniquingKeysWith: { first, _ in first })
+        var updated = Dictionary((current?.entries ?? [])
+            .filter { !excluded.contains($0.path) }
+            .map { ($0.path, $0.data) }, uniquingKeysWith: { first, _ in first })
         if observed == nil {
             // Creating a settings-only archive also creates its manifest.
-            updated.removeValue(forKey: LampExactID(LampPortableBackupLayout.manifestPath))
+            updated.removeValue(forKey: LampPortableBackupLayout.manifestPath)
         }
         return original == updated
     }

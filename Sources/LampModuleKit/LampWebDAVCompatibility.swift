@@ -151,12 +151,12 @@ public enum LampWebDAVPersonalArchiveAdapter {
         var statement: OpaquePointer?
         var translationID: String?
         if sqlite3_prepare_v2(
-            database, "SELECT id, translation_id FROM highlight_meta", -1, &statement, nil
+            database, "SELECT id, translation_id FROM highlight_meta LIMIT 1", -1, &statement, nil
         ) != SQLITE_OK {
             if statement != nil { sqlite3_finalize(statement) }
             statement = nil
             guard sqlite3_prepare_v2(
-                database, "SELECT id FROM highlight_meta", -1, &statement, nil
+                database, "SELECT id FROM highlight_meta LIMIT 1", -1, &statement, nil
             ) == SQLITE_OK else { return nil }
         }
         guard let statement else { return nil }
@@ -166,14 +166,6 @@ public enum LampWebDAVPersonalArchiveAdapter {
         let id = String(cString: value)
         if sqlite3_column_count(statement) > 1 {
             translationID = sqlite3_column_text(statement, 1).map { String(cString: $0) }
-        }
-        // Discovery must learn nothing from ambiguous metadata. The importer
-        // reports the offending file when the pass takes it in.
-        var ids: Set<String> = [id]
-        while sqlite3_step(statement) == SQLITE_ROW {
-            guard let value = sqlite3_column_text(statement, 0) else { continue }
-            let other = String(cString: value)
-            guard LampExactID.same(ids.insert(other).memberAfterInsert, other) else { return nil }
         }
 
         // A file written before a set could say who it was carries the

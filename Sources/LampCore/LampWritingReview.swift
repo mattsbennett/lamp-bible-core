@@ -1208,6 +1208,7 @@ public struct LampWritingReview: Codable, Equatable, Sendable {
             // answer. The work is the same for all of them, and a
             // restore of a long writing is exactly where there are many.
             guard held != text else {
+                // Keep the first answer for each mark. All its edits still stand.
                 return Dictionary(edits.map { ($0.markID, .stands) }, uniquingKeysWith: { first, _ in first })
             }
             let alignment = LampTextAlignment(from: held, to: text, absorbingSmallEqualities: false)

@@ -241,11 +241,9 @@ public struct LampSyncLibraryPass {
         // ID to whichever entry Dictionary happened to yield first, which is
         // unordered and seeded per process: the same library would delete the
         // right set on one run and silently delete nothing on the next.
-        let existingSetIDs = try await library.highlightSets().map(\.id)
-        var spellings = LampHighlightSetSpellings()
-        for id in existingSetIDs { try spellings.check(id) }
         let setIDsByModule = LampSyncHighlightModules.setIDsByModule(
-            highlightModuleIDs, existingSetIDs: existingSetIDs
+            highlightModuleIDs,
+            existingSetIDs: try await library.highlightSets().map(\.id)
         )
         let passLibrary = LampSyncLibrarySide(
             library: library, workspace: staging, fileManager: fileManager, defaults: defaults, learned: learned,
@@ -450,12 +448,8 @@ public struct LampSyncLibraryPass {
         // left a set whose bytes this device already had waiting for ever.
         var moduleIDs = highlightModuleIDs
         let sets = try await library.highlightSets()
-        var spellings = LampHighlightSetSpellings()
-        for set in sets { try spellings.check(set.id) }
         if sets.contains(where: { moduleIDs[$0.id] == nil }) {
-            let onServer = try await LampSyncHighlightModules.discover(
-                in: store, checking: spellings, refused: &result.gathered.refused
-            )
+            let onServer = try await LampSyncHighlightModules.discover(in: store)
             // What is recorded wins: it is this device's own history with this
             // source, and discovery is only filling gaps.
             moduleIDs.merge(onServer) { recorded, _ in recorded }

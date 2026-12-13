@@ -889,7 +889,6 @@ public enum LampAgentError: Error, LocalizedError, Equatable, Sendable {
     /// differs: the caller has nothing to correct, and the module may hold the
     /// text under another book.
     case bookNotInModule(book: String, moduleID: String)
-    case repeatedBookNumber(moduleID: String, book: Int)
     case referenceRangeTooLarge(Int)
     case moduleNotAllowed(String)
     case noMatchingModule(LampModuleKind)
@@ -905,8 +904,6 @@ public enum LampAgentError: Error, LocalizedError, Equatable, Sendable {
             "‘\(moduleID)’ has no \(book). A module may cover only part of the Bible, "
                 + "or number a book's chapters inside another, as a Septuagint "
                 + "numbers Nehemiah inside Ezra."
-        case .repeatedBookNumber(let moduleID, let book):
-            "Malformed module ‘\(moduleID)’ repeats book number \(book)."
         case .referenceRangeTooLarge(let maximum):
             "That passage is too large. Request at most \(maximum) verses at a time."
         case .moduleNotAllowed(let moduleID):

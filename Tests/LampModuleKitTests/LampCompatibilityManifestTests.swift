@@ -3,25 +3,6 @@ import Testing
 @testable import LampModuleKit
 
 struct LampCompatibilityManifestTests {
-    @Test func unicodeCompatibilityPathsHaveTheirOwnPayloadAndRevision() throws {
-        let paths = ["Notes/Café.lamp", "Notes/Cafe\u{301}.lamp"]
-        let entries = paths.map {
-            LampSyncArchive.Entry(path: "Compatibility/" + $0, data: Data($0.utf8), modifiedAt: .distantPast)
-        }
-        let manifest = LampCompatibilityManifest(files: paths.enumerated().map { index, path in
-            .init(path: path, data: Data(path.utf8), baseRevision: "\"\(index)\"")
-        })
-        try manifest.validatePayloads(in: entries)
-        #expect(manifest.baseRevision(for: paths[1]) == "\"1\"")
-        #expect(throws: LampCompatibilityManifest.ManifestError.self) {
-            try manifest.validatePayloads(in: entries + [entries[0]])
-        }
-        #expect(throws: LampCompatibilityManifest.ManifestError.self) {
-            let wrongPath = LampSyncArchive.Entry(path: entries[1].path, data: entries[0].data, modifiedAt: .distantPast)
-            try LampCompatibilityManifest(files: [manifest.files[0]]).validatePayloads(in: [wrongPath])
-        }
-    }
-
     @Test func validatesCommittedPayloadAndRejectsStaleOrDamagedMetadata() throws {
         let backup = LampPortableBackupManifest(
             generatedAt: .distantPast,

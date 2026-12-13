@@ -979,18 +979,6 @@ struct WritingRestoreSpellingTests {
         #expect(moved.applied(to: page) == "Tea Café Cafe\u{301} Café")
     }
 
-    @Test func unicodeRepeatedMarkInARestoreAnswersOnce() {
-        let id = UUID()
-        let plan = LampWritingReview.RestorePlan(edits: [
-            .init(markID: id, range: NSRange(location: 2, length: 1),
-                  replacement: "Cafe\u{301}", discarded: "B", unread: true),
-            .init(markID: id, range: NSRange(location: 0, length: 1),
-                  replacement: "Café", discarded: "A", unread: true),
-        ])
-        let held = plan.applied(to: "A B")
-        #expect(plan.standingByMark(from: held, in: held) == [id: .stands])
-    }
-
     private let empty = LampWritingReview(writingID: "w")
 
     private func whole(_ text: String) -> NSRange {
