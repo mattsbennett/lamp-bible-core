@@ -1,0 +1,198 @@
+import GRDB
+import LampModuleKit
+
+/// An article's place in print, without reading its body.
+public struct LampDictionaryArticleSummary: Identifiable, Equatable, Sendable {
+    public struct ID: Hashable, Sendable {
+        public let moduleID: LampExactID
+        public let key: LampExactID
+    }
+
+    public var id: ID { ID(moduleID: LampExactID(moduleID), key: LampExactID(key)) }
+    public let moduleID: String
+    public let key: String
+    public let title: String
+    public let division: String?
+    public let orderIndex: Int
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.id == rhs.id && lhs.title == rhs.title && lhs.orderIndex == rhs.orderIndex
+            && lhs.division.map(LampExactID.init) == rhs.division.map(LampExactID.init)
+    }
+
+    fileprivate init(_ row: Row) {
+        moduleID = row["module_id"]
+        key = row["key"]
+        title = row["title"]
+        division = row["division"]
+        orderIndex = row["order_index"]
+    }
+}
+
+public struct LampDictionaryArticle: Sendable {
+    public let summary: LampDictionaryArticleSummary
+    public let blocks: [LampBookContentBlock]
+    public let blocksJSON: String?
+    public let media: [LampBookMedia]
+}
+
+/// Reads a dictionary in its own file or in a database shared by several modules.
+public enum LampDictionaryReader {
+    public struct Module: Sendable {
+        public let id: String
+        public let name: String
+        public let isHeadword: Bool
+
+        public init(id: String, name: String, isHeadword: Bool) {
+            self.id = id
+            self.name = name
+            self.isHeadword = isHeadword
+        }
+
+        func accepts(_ key: String) -> Bool {
+            !isHeadword || LampStrongsKey.typedKey(key) == nil
+        }
+    }
+
+    static let metadataBytes = 16 * 1024
+    static let jsonBytes = 4 * 1024 * 1024
+
+    static func validID(_ id: String) -> Bool {
+        !id.isEmpty && id.utf8.count <= metadataBytes && !id.utf8.contains(0)
+    }
+
+    // GRDB reads a string up to its first NUL. A key or division cut short
+    // would open another entry or put the next page back before this row.
+    // Byte limits use the file's encoding. Compiled files use UTF-8.
+    // Conversion from a hand-made UTF-16 file still uses bounded memory.
+    static func text(_ column: String, bytes: Int = metadataBytes) -> String {
+        "(typeof(\(column)) = 'text' AND octet_length(\(column)) <= \(bytes) AND instr(\(column), char(0)) = 0)"
+    }
+
+    static let address = """
+        module_id COLLATE BINARY = ? AND \(text("module_id"))
+        AND \(text("key")) AND octet_length(key) > 0
+        """
+    private static let summaryColumns = "module_id, key, title, division, order_index"
+    private static let summaryFilter = """
+        \(text("title")) AND (division IS NULL OR \(text("division"))) AND typeof(order_index) = 'integer'
+        """
+
+    private static func hasArticles(in db: Database) throws -> Bool {
+        let columns = try LampModuleText.columnNames(in: db, table: "dictionary_articles")
+        return columns.isSuperset(of: ["module_id", "key", "title", "division", "order_index", "blocks_json"])
+    }
+
+    // The index holds the stored spelling. Only a miss needs the ASCII
+    // case fold, with a stable choice where several spellings match.
+    static func lookup(
+        in db: Database, module: Module, key: String, table: String, columns: String, filter: String
+    ) throws -> Row? {
+        for collation in ["BINARY", "NOCASE"] {
+            if let storedKey = try String.fetchOne(db, sql: """
+                SELECT key FROM \(table)
+                WHERE \(address) AND key COLLATE \(collation) = ?
+                ORDER BY key COLLATE BINARY LIMIT 1
+                """, arguments: [module.id, key]) {
+                // A damaged row still owns its spelling.
+                return try Row.fetchOne(db, sql: """
+                    SELECT \(columns) FROM \(table)
+                    WHERE \(address) AND key COLLATE BINARY = ? AND \(filter) LIMIT 1
+                    """, arguments: [module.id, storedKey])
+            }
+        }
+        return nil
+    }
+
+    public static func article(
+        in db: Database, module: Module, key: String
+    ) throws -> LampDictionaryArticle? {
+        guard validID(module.id), validID(key), module.accepts(key), try hasArticles(in: db),
+              let row = try lookup(
+                in: db, module: module, key: key, table: "dictionary_articles",
+                columns: "\(summaryColumns), blocks_json",
+                filter: "\(summaryFilter) AND \(text("blocks_json", bytes: jsonBytes))"
+              ) else { return nil }
+        let json: String = row["blocks_json"]
+        return LampDictionaryArticle(
+            summary: LampDictionaryArticleSummary(row),
+            blocks: LampPortableBookJSON.decodeArray(json, as: LampBookContentBlock.self).items,
+            blocksJSON: json, media: []
+        )
+    }
+}
+
+extension LampDictionaryReader {
+    public struct BrowseCursor: Hashable, Sendable {
+        fileprivate let moduleID: LampExactID
+        fileprivate let division: LampExactID?
+        fileprivate let orderIndex: Int
+        fileprivate let key: LampExactID
+
+        fileprivate init(_ row: LampDictionaryArticleSummary) {
+            moduleID = row.id.moduleID
+            division = row.division.map(LampExactID.init)
+            orderIndex = row.orderIndex
+            key = row.id.key
+        }
+
+        fileprivate func continuation(_ arguments: inout StatementArguments) -> String {
+            if let division {
+                arguments += [division.string, orderIndex, key.string]
+                return "AND (division COLLATE BINARY, order_index, key COLLATE BINARY) > (?, ?, ?)"
+            }
+            // A tuple comparison with NULL would lose the rest of the
+            // unnamed division and every named division after it.
+            arguments += [orderIndex, key.string]
+            return "AND (division IS NOT NULL OR (order_index, key COLLATE BINARY) > (?, ?))"
+        }
+    }
+
+    public struct Division: Sendable {
+        public let name: String?
+        public fileprivate(set) var articles: [LampDictionaryArticleSummary]
+    }
+
+    public struct BrowsePage: Sendable {
+        public let divisions: [Division]
+        public let next: BrowseCursor?
+
+        static let empty = BrowsePage(divisions: [], next: nil)
+    }
+
+    /// Up to 200 rows in print order within each division. Follow the
+    /// cursor even on an empty page. A headword dictionary may have
+    /// skipped every key on it, and a division can span several pages.
+    /// The compiler rejects duplicate keys. In a hand-made file, two rows
+    /// sharing (division, order_index, key) both appear on one page, but
+    /// only the first appears if the page ends between them.
+    /// Browse skips bodies, so a row with damaged or oversized blocks_json
+    /// can appear here even when opening it with article returns nil.
+    public static func articles(
+        in db: Database, module: Module, after: BrowseCursor? = nil, limit: Int = 100
+    ) throws -> BrowsePage {
+        guard limit > 0, validID(module.id), after == nil || after?.moduleID == LampExactID(module.id),
+              try hasArticles(in: db) else { return .empty }
+        let count = min(limit, 200)
+        var arguments: StatementArguments = [module.id]
+        let continuation = after?.continuation(&arguments) ?? ""
+        arguments += [count + 1]
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT \(summaryColumns) FROM dictionary_articles
+            WHERE \(address) \(continuation) AND \(summaryFilter)
+            ORDER BY division COLLATE BINARY, order_index, key COLLATE BINARY LIMIT ?
+            """, arguments: arguments)
+
+        var divisions: [Division] = []
+        for row in rows.prefix(count) {
+            let summary = LampDictionaryArticleSummary(row)
+            guard module.accepts(summary.key) else { continue }
+            if divisions.isEmpty || divisions.last?.name.map(LampExactID.init) != summary.division.map(LampExactID.init) {
+                divisions.append(Division(name: summary.division, articles: []))
+            }
+            divisions[divisions.count - 1].articles.append(summary)
+        }
+        let next = rows.count > count ? BrowseCursor(LampDictionaryArticleSummary(rows[count - 1])) : nil
+        return BrowsePage(divisions: divisions, next: next)
+    }
+}

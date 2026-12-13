@@ -2,13 +2,13 @@
 
 Status: **planned and approved** (owner, 2026-12-06). Planned by Fable; its
 load-bearing claims were checked against the code before this was written.
-C1 to C3 and P2 are done; C4 is next.
+C1 to C4 and P2 are done. C5 is next.
 
 A lexicon gains article entries: a headword entry whose body is a run of
 blocks (headings, paragraphs, lists, tables, figures, cross-references, a
 byline), not senses. The Dictionary of New Testament Background (DNTB, the
-owner's personal copy) is the first source; ISBE is a later second, so the
-shape is not DNTB's alone.
+owner's personal copy) is the source; its bodies are the book's blocks, so
+the shape is not DNTB's alone.
 
 ## Owner decisions (2026-12-03, record 0144)
 
@@ -41,6 +41,12 @@ shape is not DNTB's alone.
 6. **Scripture references** ship as plain text in the first module (the DNTB
    model has none: the Scripture Index's links are counted, not followed);
    X2 links them next.
+
+## Owner decisions (2026-12-12)
+
+- ISBE is dropped.
+- Once 3.1 is done, the CWSD lexicons are re-assessed and their parsing
+  improved (X3).
 
 ## The shape
 
@@ -101,8 +107,13 @@ Core first; each lands green.
   3.1. The inspector refuses notes and media in an article (C6 lifts the media
   refusal and adds a `media` list to 3.1) and warns of links to a missing
   entry or anchor; entry keys match without case, anchors by bytes.
-- **C4.** Reader: an article by (module, key) with its media; a browse list
-  by division and print order without bodies; links to entry and anchor.
+- **C4. Done.** `LampDictionaryReader` has `article`, `articles` (a page of
+  summaries by division and print order, with a cursor) and `resolve`;
+  `LampLibrary` has `dictionaryArticle`, `dictionaryArticles` and
+  `resolveDictionaryLink`. Media is empty until C6. Limits: 4 MiB per blocks
+  or senses JSON, 16 KiB per metadata string or lookup id, 200 browse rows a
+  page. `resolve` reads a 3.x-shaped `dictionary_entries`; links into older
+  dictionaries from other modules are C7's.
 - **C5.** Search: article hits in dictionary and unified search.
 - **C6.** Media: a dictionary media sync kind and a third
   `LampBookMediaFiles.Kind`. The only item touching `Verification/`
@@ -120,7 +131,12 @@ Core first; each lands green.
   Greek and Hebrew lexicons.
 - **Modules.** X1: emit 3.1 from the DNTB source model through core's
   builder, output under the ignored `outputs/`, only after P2, M2 and P3.
-  X2: scripture references, checked against the printed index. X3: ISBE.
+  X2: scripture references, checked against the printed index. X3: after
+  3.1, re-assess the CWSD lexicons (`wsd_hebrew`, `wsd_greek`) and improve
+  their parsing. Their source is a flat Accordance RTF copy-out (one indent
+  for the whole file), so entry boundaries, outline levels and Strong's
+  references are inferred from the printed text; a structured EPUB would help
+  if its markup is semantic, so a store sample's markup is checked first.
 
 ## Records and glossary
 

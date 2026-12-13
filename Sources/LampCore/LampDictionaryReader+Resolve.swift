@@ -1,0 +1,57 @@
+import GRDB
+import LampModuleKit
+
+extension LampDictionaryReader {
+    public struct LinkDestination: Sendable {
+        public let entry: LampDictionaryResult
+        public let article: LampDictionaryArticle?
+        public let anchor: LampBlockAnchor?
+    }
+
+    /// Resolve the entry and its article in the same read. A link whose
+    /// anchor has gone still opens the entry at its top.
+    /// Requires a 3.x dictionary_entries table with id, module_id,
+    /// transliteration and pronunciation. C4 links come only from 3.1
+    /// articles, whose tables have these columns. C7 covers links from
+    /// other modules into older dictionaries.
+    public static func resolve(
+        _ link: LampApplicationLink, in db: Database, module: Module
+    ) throws -> LinkDestination? {
+        guard case let .dictionaryEntry(moduleID, key, anchor) = link,
+              validID(moduleID), LampExactID(moduleID) == LampExactID(module.id),
+              validID(key), module.accepts(key) else { return nil }
+        let columns = try LampModuleText.columnNames(in: db, table: "dictionary_entries")
+        guard columns.isSuperset(of: [
+            "id", "module_id", "key", "lemma", "transliteration", "pronunciation", "senses_json"
+        ]) else { return nil }
+        let filter = """
+            (id IS NULL OR typeof(id) = 'integer' OR \(text("id")))
+            AND \(text("lemma"))
+            AND (transliteration IS NULL OR \(text("transliteration")))
+            AND (pronunciation IS NULL OR \(text("pronunciation")))
+            AND (senses_json IS NULL OR \(text("senses_json", bytes: jsonBytes)))
+            """
+        guard let row = try lookup(
+            in: db, module: module, key: key, table: "dictionary_entries",
+            columns: "id, key, lemma, transliteration, pronunciation, senses_json", filter: filter
+        ) else { return nil }
+
+        let storedKey: String = row["key"]
+        let id: DatabaseValue = row["id"]
+        let entry = LampDictionaryResult(
+            entryID: String.fromDatabaseValue(id) ?? Int64.fromDatabaseValue(id).map(String.init)
+                ?? "\(module.id):\(storedKey)",
+            moduleID: module.id, moduleName: module.name, key: storedKey, lemma: row["lemma"],
+            transliteration: row["transliteration"], pronunciation: row["pronunciation"],
+            senses: LampDictionarySense.senses(fromJSON: row["senses_json"])
+        )
+        let body = try article(in: db, module: module, key: storedKey)
+        let place: LampBlockAnchor?
+        if let body, let anchor, anchor.utf8.count <= metadataBytes {
+            place = LampBlockAnchor.find(anchor, in: body.blocks)
+        } else {
+            place = nil
+        }
+        return LinkDestination(entry: entry, article: body, anchor: place)
+    }
+}
