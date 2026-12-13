@@ -7,10 +7,12 @@ import LampModuleKit
 public struct LampSearchedModule: Hashable, Sendable {
     public let id: String
     public let name: String
+    public let isHeadwordDictionary: Bool
 
-    public init(id: String, name: String) {
+    public init(id: String, name: String, isHeadwordDictionary: Bool = false) {
         self.id = id
         self.name = name
+        self.isHeadwordDictionary = isHeadwordDictionary
     }
 }
 
@@ -265,7 +267,7 @@ public enum LampModuleSearch {
     }
 
     /// Which of `rowids` an index finds the query's words in together.
-    private static func rowidsHoldingPhrase(
+    static func rowidsHoldingPhrase(
         _ rowids: [Int64],
         index: String,
         query: LampSearchQuery,
@@ -1239,8 +1241,17 @@ public enum LampModuleSearch {
             named: { $0.kind == .quiz ? [$0.subtitle ?? ""] : [$0.title, $0.subtitle ?? ""] + $0.glosses },
             shown: { $0.kind == .quiz ? [$0.title, $0.snippet] : [$0.snippet] },
             holdingPhrase: \.holdsPhrase,
-            from: { ($0.kind.rawValue, turnStream(module: $0.moduleID, frontMatter: $0.opensCommentaryFrontMatter)) }
+            from: { ($0.kind.rawValue, turnStream(of: $0)) }
         )
+    }
+
+    private static let articleSuffix = "\u{0}article"
+
+    /// Articles and entries come from separate searches. Each takes its
+    /// own turns on ties, as a commentary's sections and units do.
+    public static func turnStream(of result: LampModuleSearchResult) -> String {
+        if result.opensDictionaryArticle { return result.moduleID + articleSuffix }
+        return turnStream(module: result.moduleID, frontMatter: result.opensCommentaryFrontMatter)
     }
 
     /// What a result takes turns as among the equals of its kind in a merge:
@@ -1412,6 +1423,13 @@ public enum LampModuleSearch {
         return rank
     }
 
+    // Keep existing searches' tie order. A shared database can hold two
+    // article streams whose module ids Swift takes for the same string.
+    private enum Stream: Hashable {
+        case article(LampExactID)
+        case existing(String)
+    }
+
     /// The same merge for an app's own kind of result, by the texts that name
     /// it, the texts that show it, whether its text holds the query's words
     /// together, and the kind and module it came from.
@@ -1425,7 +1443,7 @@ public enum LampModuleSearch {
         from source: (Result) -> (kind: String, module: String)
     ) -> [Result] {
         var kinds: [String: Int] = [:]
-        var taken: [String: [String: Int]] = [:]
+        var taken: [String: [Stream: Int]] = [:]
         let keys = results.map { result -> (rank: Double, kind: Int, turn: Int) in
             let (kind, module) = source(result)
             // The kinds in `kindOrder`; any it doesn't name after them, in
@@ -1433,8 +1451,9 @@ public enum LampModuleSearch {
             let kindOrder = kindOrderNames.firstIndex(of: kind)
                 ?? kindOrderNames.count + (kinds[kind] ?? kinds.count)
             if kindOrderNames.firstIndex(of: kind) == nil, kinds[kind] == nil { kinds[kind] = kinds.count }
-            let turn = taken[kind, default: [:]][module, default: 0]
-            taken[kind, default: [:]][module] = turn + 1
+            let stream: Stream = module.hasSuffix(articleSuffix) ? .article(LampExactID(module)) : .existing(module)
+            let turn = taken[kind, default: [:]][stream, default: 0]
+            taken[kind, default: [:]][stream] = turn + 1
             let rank = mergeRank(
                 names: names(result), shown: shown(result), holdsPhrase: holdsPhrase(result), query: query
             )

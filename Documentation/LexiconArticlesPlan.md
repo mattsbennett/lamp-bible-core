@@ -2,7 +2,7 @@
 
 Status: **planned and approved** (owner, 2026-12-06). Planned by Fable; its
 load-bearing claims were checked against the code before this was written.
-C1 to C4 and P2 are done. C5 is next.
+C1 to C5 and P2 are done. C6 is next.
 
 A lexicon gains article entries: a headword entry whose body is a run of
 blocks (headings, paragraphs, lists, tables, figures, cross-references, a
@@ -60,7 +60,7 @@ the shape is not DNTB's alone.
   `standardFields` (`Sources/LampModuleKit/DictionaryModuleCompiler.swift:231-236`),
   or the whole article is copied into `metadata_json` too.
 - **Why not the entry row.** The Mac text-searches the active dictionaries on
-  every Strong's lookup (Mac `StudyInspectorView.swift:2460-2464`), and the
+  every Strong's lookup (Mac `StudyInspectorView.swift:2499-2503`), and the
   phone keeps its own FTS over `lemma` and `search_text`: article words there
   would be scanned on every tap, and an older reader would find articles by
   words it cannot show.
@@ -80,11 +80,12 @@ the shape is not DNTB's alone.
   already writes. The entry is found by key within the module, the anchor by
   `LampBlockAnchor`. Tables are `table` blocks, a captioned one a figure;
   figures name `media`, drawn by caption until C6.
-- **Search.** Article words only in `dictionary_articles`, searched as front
-  matter is (`Sources/LampCore/LampModuleSearch.swift:358-407`); a hit is a
-  `.dictionary` result opened by the exact-key read.
+- **Search.** Article words stay in `dictionary_articles`. An article hit
+  replaces an entry hit with the same module and key. It opens by its
+  `place` through `resolveDictionaryLink` on Mac or `LampDictionaryReader.resolve`
+  on the phone. A Strong's lookup skips articles.
 - **Strong's.** Unchanged: `dictionaryEntries(keys:)` drops Strong's-shaped
-  keys for a headword dictionary (`Sources/LampCore/LampLibrary.swift:1978-2001`);
+  keys for a headword dictionary (`Sources/LampCore/LampLibrary.swift:1985-2008`);
   the article read goes by (module, key) under the same rule.
 
 ## Items
@@ -114,21 +115,25 @@ Core first; each lands green.
   or senses JSON, 16 KiB per metadata string or lookup id, 200 browse rows a
   page. `resolve` reads a 3.x-shaped `dictionary_entries`; links into older
   dictionaries from other modules are C7's.
-- **C5.** Search: article hits in dictionary and unified search.
+- **C5. Done.** M2 and P3 pass `includesDictionaryArticles: true` and branch
+  on `opensDictionaryArticle` before opening a dictionary hit by `entryKey`.
 - **C6.** Media: a dictionary media sync kind and a third
   `LampBookMediaFiles.Kind`. The only item touching `Verification/`
   (`coverage.json:544-556`); one commit agreed with both apps.
 - **C7.** Links into a lexicon from a book or commentary.
 - **C8.** The agent reads an article, sectioned under
   `maximumItemCharacters`.
-- **Phone.** P1: done with C1. P2: done; the phone lands, copies, deletes
-  and searches `dictionary_articles`, and the inspector refuses an article
+- **Phone.** P1: done with C1. P2 is done. The phone lands, copies, deletes
+  and indexes `dictionary_articles`, and the inspector refuses an article
   owned by another module. P3: the article reader, reusing
-  `BookContentBlockView`.
+  `BookContentBlockView`. Set `isHeadwordDictionary` from `modules.key_type`,
+  pass `\.strongsKey` as the result shape's `entryKey` and keep the article's
+  place through result and snippet conversion.
 - **Mac.** M1: done with C1. M2: the
   article view from the book block views, browse, links, and headword
   dictionaries in the pane's typed search, which today asks only the default
-  Greek and Hebrew lexicons.
+  Greek and Hebrew lexicons. Pair `searchDictionaryArticles` with
+  `searchDictionaries` and combine them with `entriesBesideArticles`.
 - **Modules.** X1: emit 3.1 from the DNTB source model through core's
   builder, output under the ignored `outputs/`, only after P2, M2 and P3.
   X2: scripture references, checked against the printed index. X3: after

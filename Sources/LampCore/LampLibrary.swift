@@ -2182,42 +2182,54 @@ public actor LampLibrary {
         _ read: (Database, LampDictionaryReader.Module) throws -> T
     ) throws -> T {
         guard LampDictionaryReader.validID(moduleID) else { return otherwise }
-        let local = databasesURL.appendingPathComponent(storageKey(for: moduleID)).appendingPathExtension("sqlite")
-        let url: URL
-        if fileManager.fileExists(atPath: local.path), try installedDatabases().contains(where: {
-            $0.module.kind == .dictionary && LampExactID($0.module.id) == LampExactID(moduleID)
-        }) {
-            url = local
-        } else if let bundle = try preparedBundledDatabaseURL() {
-            url = bundle
-        } else {
-            return otherwise
+        guard let file = try dictionaryFile(moduleID: moduleID) else { return otherwise }
+        return try openReadOnlyDatabase(at: file.url).read { db in
+            guard let module = try dictionaryModule(in: db, moduleID: moduleID, bundled: file.bundled)
+            else { return otherwise }
+            return try read(db, module)
         }
+    }
 
-        let bundled = url.path != local.path
-        return try openReadOnlyDatabase(at: url).read { db in
-            let table = bundled ? "lexicons" : "module_metadata"
-            let columns = try columnNames(in: db, table: table)
-            guard columns.isSuperset(of: ["id", "name"]) else { return otherwise }
-            // A missing key type is allowed. Treating an oversized one
-            // as missing could let a headword dictionary answer a Strong's key.
-            let typed = columns.contains("key_type")
-            let keyType = typed ? "CASE WHEN typeof(key_type) = 'text' THEN key_type END" : "NULL"
-            let bound = typed ? "AND (typeof(key_type) != 'text' OR \(LampDictionaryReader.text("key_type")))" : ""
-            let checks = "\(LampDictionaryReader.text("id")) AND \(LampDictionaryReader.text("name")) \(bound)"
-            guard let row = try Row.fetchOne(db, sql: """
-                WITH first AS (
-                    SELECT rowid AS chosen, CASE WHEN \(checks) THEN 1 ELSE 0 END AS ok
-                    FROM \(table) WHERE id COLLATE BINARY = ?
-                    ORDER BY rowid LIMIT 1
-                )
-                SELECT name, \(keyType) AS key_type FROM \(table)
-                JOIN first ON \(table).rowid = first.chosen WHERE first.ok
-                """, arguments: [moduleID]) else { return otherwise }
-            return try read(db, .init(
-                id: moduleID, name: row["name"], isHeadword: dictionaryIsHeadword(row["key_type"] as DatabaseValue)
-            ))
+    /// A local book with the same id does not hide a bundled dictionary.
+    /// A search already knows the local dictionaries for every file.
+    private func dictionaryFile(
+        moduleID: String, localIDs: Set<LampExactID>? = nil
+    ) throws -> (url: URL, bundled: Bool)? {
+        let local = databasesURL.appendingPathComponent(storageKey(for: moduleID)).appendingPathExtension("sqlite")
+        let id = LampExactID(moduleID)
+        if fileManager.fileExists(atPath: local.path),
+           try localIDs?.contains(id) ?? installedDatabases().contains(where: {
+               $0.module.kind == .dictionary && LampExactID($0.module.id) == id
+           }) {
+            return (local, false)
         }
+        return try preparedBundledDatabaseURL().map { ($0, true) }
+    }
+
+    private func dictionaryModule(
+        in db: Database, moduleID: String, bundled: Bool
+    ) throws -> LampDictionaryReader.Module? {
+        let table = bundled ? "lexicons" : "module_metadata"
+        let columns = try columnNames(in: db, table: table)
+        guard columns.isSuperset(of: ["id", "name"]) else { return nil }
+        // A missing key type is allowed. Treating an oversized one
+        // as missing could let a headword dictionary answer a Strong's key.
+        let typed = columns.contains("key_type")
+        let keyType = typed ? "CASE WHEN typeof(key_type) = 'text' THEN key_type END" : "NULL"
+        let bound = typed ? "AND (typeof(key_type) != 'text' OR \(LampDictionaryReader.text("key_type")))" : ""
+        let checks = "\(LampDictionaryReader.text("id")) AND \(LampDictionaryReader.text("name")) \(bound)"
+        guard let row = try Row.fetchOne(db, sql: """
+            WITH first AS (
+                SELECT rowid AS chosen, CASE WHEN \(checks) THEN 1 ELSE 0 END AS ok
+                FROM \(table) WHERE id COLLATE BINARY = ?
+                ORDER BY rowid LIMIT 1
+            )
+            SELECT name, \(keyType) AS key_type FROM \(table)
+            JOIN first ON \(table).rowid = first.chosen WHERE first.ok
+            """, arguments: [moduleID]) else { return nil }
+        return .init(
+            id: moduleID, name: row["name"], isHeadword: dictionaryIsHeadword(row["key_type"] as DatabaseValue)
+        )
     }
 
     /// Whether the dictionary `moduleID` in `db` is keyed by headword
@@ -3601,6 +3613,28 @@ public actor LampLibrary {
         }
     }
 
+    /// Articles alone for a dictionary pane. Cut snippets after the merge,
+    /// for at most 500 hits across all the dictionaries asked for.
+    public func searchDictionaryArticles(
+        query: String, moduleIDs: Set<String>? = nil, limit: Int = 100
+    ) throws -> [LampModuleSearchResult] {
+        let request = LampModuleSearchRequest(
+            query: query, kinds: [.dictionary], moduleIDs: moduleIDs, includesDictionaryArticles: true
+        )
+        guard request.hasWords, limit > 0 else { return [] }
+        let reads = ModuleSearchReads()
+        let sources = LampModuleSearchSources<LampModuleSearchResult>(
+            shape: .core,
+            databases: { _ in try self.dictionaryArticleDatabases(for: request, reads: reads) },
+            results: { hits, _, _, _ in hits },
+            translations: { [] }, verses: nil, dictionaries: nil, plans: nil, highlights: nil
+        )
+        let count = min(limit, 500)
+        guard let found = try LampModuleSearch.gather(request, perKind: count, from: sources) else { return [] }
+        listWordsIfNeeded(request, reads)
+        return try found.ranked(limit: count)
+    }
+
     public func searchModules(
         query: String,
         kinds: Set<LampModuleKind>? = nil,
@@ -3613,13 +3647,15 @@ public actor LampLibrary {
         listsHighlights: Bool = false,
         devotionalCriteria: LampDevotionalSearchCriteria = .init(),
         includesCommentaryFrontMatter: Bool = false,
+        includesDictionaryArticles: Bool = false,
         limit: Int = 200
     ) throws -> [LampModuleSearchResult] {
         let request = LampModuleSearchRequest(
             query: query, kinds: kinds, moduleIDs: moduleIDs, bookRange: bookRange, strongsKey: strongsKey,
             highlightColors: highlightColors, highlightStyles: highlightStyles, highlightThemes: highlightThemes,
             listsHighlights: listsHighlights, devotionalCriteria: devotionalCriteria,
-            includesCommentaryFrontMatter: includesCommentaryFrontMatter
+            includesCommentaryFrontMatter: includesCommentaryFrontMatter,
+            includesDictionaryArticles: includesDictionaryArticles
         )
         // Nothing to look for: the library isn't read.
         guard request.asksForAnything else { return [] }
@@ -3666,6 +3702,7 @@ public actor LampLibrary {
         devotionalCriteria: LampDevotionalSearchCriteria = .init(),
         preferredTranslationID: String? = nil,
         includesCommentaryFrontMatter: Bool = false,
+        includesDictionaryArticles: Bool = false,
         limit: Int = 200
     ) throws -> [LampModuleSearchKindResults] {
         // At most 499, so one past it fits under the 500 every kind's own
@@ -3676,7 +3713,8 @@ public actor LampLibrary {
             highlightColors: highlightColors, highlightStyles: highlightStyles, highlightThemes: highlightThemes,
             listsHighlights: listsHighlights, devotionalCriteria: devotionalCriteria,
             preferredTranslationID: preferredTranslationID,
-            includesCommentaryFrontMatter: includesCommentaryFrontMatter
+            includesCommentaryFrontMatter: includesCommentaryFrontMatter,
+            includesDictionaryArticles: includesDictionaryArticles
         )
         guard request.asksForAnything else { return [] }
         let reads = ModuleSearchReads()
@@ -3734,6 +3772,9 @@ public actor LampLibrary {
         return LampModuleSearchSources(
             shape: .core,
             databases: { kind in
+                if kind == .dictionary {
+                    return try self.dictionaryArticleDatabases(for: request, reads: reads)
+                }
                 // My Notes and My Writing through their indexes, then each
                 // database of the kind.
                 var searched: [(url: URL, modules: [LampSearchedModule])] = []
@@ -3844,6 +3885,39 @@ public actor LampLibrary {
                 )
             }
         )
+    }
+
+    private func dictionaryArticleDatabases(
+        for request: LampModuleSearchRequest, reads: ModuleSearchReads
+    ) throws -> [LampModuleSearchDatabase] {
+        let asked = request.moduleIDs.map { Set($0.map(LampExactID.init)) }
+        let local = try installedDatabases().map(\.module).filter { $0.kind == .dictionary }
+        let localIDs = Set(local.map { LampExactID($0.id) })
+        let dictionaries = local + (try bundledModules().filter { $0.kind == .dictionary })
+        var seen = Set<LampExactID>()
+        var files: [(url: URL, bundled: Bool, ids: [String])] = []
+        for dictionary in dictionaries.sorted(by: { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) {
+            try Task.checkCancellation()
+            let id = LampExactID(dictionary.id)
+            guard LampDictionaryReader.validID(dictionary.id), asked?.contains(id) != false, seen.insert(id).inserted,
+                  let file = try dictionaryFile(moduleID: dictionary.id, localIDs: localIDs) else { continue }
+            if file.bundled, let index = files.firstIndex(where: { $0.bundled }) {
+                files[index].ids.append(dictionary.id)
+            } else {
+                files.append((file.url, file.bundled, [dictionary.id]))
+            }
+        }
+        return try files.map { url, bundled, ids in
+            try Task.checkCancellation()
+            reads.databases.append(url)
+            return LampModuleSearchDatabase(id: url.path, modules: { db in
+                try ids.compactMap { id in
+                    try Task.checkCancellation()
+                    guard let module = try self.dictionaryModule(in: db, moduleID: id, bundled: bundled) else { return nil }
+                    return LampSearchedModule(id: id, name: module.name, isHeadwordDictionary: module.isHeadword)
+                }
+            }, read: { body in try self.openReadOnlyDatabase(at: url).read(body) })
+        }
     }
 
     /// The installed modules of `kind` a search covers, by the database each

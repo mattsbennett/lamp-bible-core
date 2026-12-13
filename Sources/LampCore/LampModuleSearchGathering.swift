@@ -35,6 +35,9 @@ public struct LampModuleSearchRequest: Sendable {
     /// app that opens a commentary hit by its unit's id asks only once it
     /// can open a section.
     public let includesCommentaryFrontMatter: Bool
+    /// Ask only when the app can open a dictionary hit by its place.
+    /// A Strong's lookup always searches entries alone.
+    public let includesDictionaryArticles: Bool
     /// The query by the shared grammar.
     public let parsedQuery: LampSearchQuery
 
@@ -50,7 +53,8 @@ public struct LampModuleSearchRequest: Sendable {
         listsHighlights: Bool = false,
         devotionalCriteria: LampDevotionalSearchCriteria = .init(),
         preferredTranslationID: String? = nil,
-        includesCommentaryFrontMatter: Bool = false
+        includesCommentaryFrontMatter: Bool = false,
+        includesDictionaryArticles: Bool = false
     ) {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         self.query = trimmed
@@ -66,6 +70,7 @@ public struct LampModuleSearchRequest: Sendable {
         self.devotionalCriteria = devotionalCriteria
         self.preferredTranslationID = preferredTranslationID
         self.includesCommentaryFrontMatter = includesCommentaryFrontMatter
+        self.includesDictionaryArticles = includesDictionaryArticles
         self.parsedQuery = LampSearchQuery(trimmed)
     }
 
@@ -97,8 +102,8 @@ public struct LampModuleSearchRequest: Sendable {
     }
 }
 
-/// A database core searches with its own searches of commentary, books,
-/// notes, writing and quizzes, the modules of one kind in it, and how to
+/// A database core searches for articles, commentary, books, notes,
+/// writing and quizzes, the modules of one kind in it, and how to
 /// read it. The Mac keeps a module in a file of its own and the bundled ones
 /// together; the phone keeps every module it installs in one database.
 public struct LampModuleSearchDatabase {
@@ -156,6 +161,8 @@ extension LampModuleSearch {
 public struct LampModuleSearchResultShape<Result> {
     public let kind: (Result) -> LampModuleKind
     public let module: (Result) -> String
+    /// The key of an entry that can give way to its article.
+    public let entryKey: (Result) -> String?
     /// The texts that name the result and the texts that show it, and
     /// whether its text holds the query's words together
     /// (`LampModuleSearch.mergeRank`).
@@ -176,7 +183,8 @@ public struct LampModuleSearchResultShape<Result> {
         shown: @escaping (Result) -> [String],
         holdsPhrase: @escaping (Result) -> Bool,
         withSnippet: @escaping (Result, String) -> Result,
-        withPlace: @escaping (Result, LampApplicationLink?) -> Result = { result, _ in result }
+        withPlace: @escaping (Result, LampApplicationLink?) -> Result = { result, _ in result },
+        entryKey: @escaping (Result) -> String? = { _ in nil }
     ) {
         self.kind = kind
         self.module = module
@@ -185,6 +193,7 @@ public struct LampModuleSearchResultShape<Result> {
         self.holdsPhrase = holdsPhrase
         self.withSnippet = withSnippet
         self.withPlace = withPlace
+        self.entryKey = entryKey
     }
 }
 
@@ -200,7 +209,8 @@ extension LampModuleSearchResultShape where Result == LampModuleSearchResult {
             shown: { $0.kind == .quiz ? [$0.title, $0.snippet] : [$0.snippet] },
             holdsPhrase: \.holdsPhrase,
             withSnippet: { $0.withSnippet($1) },
-            withPlace: { $0.withPlace($1) }
+            withPlace: { $0.withPlace($1) },
+            entryKey: \.entryKey
         )
     }
 }
@@ -210,7 +220,7 @@ extension LampModuleSearchResultShape where Result == LampModuleSearchResult {
 /// built its sources for.
 public struct LampModuleSearchSources<Result> {
     public let shape: LampModuleSearchResultShape<Result>
-    /// The databases searched for one kind: commentary, books, notes,
+    /// The databases searched for one kind: articles, commentary, books, notes,
     /// writing or quizzes, in the order searched. Asked only for the kinds a
     /// search covers.
     public let databases: (LampModuleKind) throws -> [LampModuleSearchDatabase]
@@ -313,13 +323,14 @@ public struct LampModuleSearchGathering<Result> {
             shown: { shape.shown($0.result) },
             holdingPhrase: { shape.holdsPhrase($0.result) },
             from: { found in
-                (
-                    shape.kind(found.result).rawValue,
-                    LampModuleSearch.turnStream(
-                        module: shape.module(found.result),
-                        frontMatter: found.deferred?.hit.opensCommentaryFrontMatter == true
-                    )
-                )
+                let kind = shape.kind(found.result).rawValue
+                if let hit = found.deferred?.hit, hit.opensDictionaryArticle {
+                    return (kind, LampModuleSearch.turnStream(of: hit))
+                }
+                return (kind, LampModuleSearch.turnStream(
+                    module: shape.module(found.result),
+                    frontMatter: found.deferred?.hit.opensCommentaryFrontMatter == true
+                ))
             }
         )
     }
@@ -346,6 +357,7 @@ public struct LampModuleSearchGathering<Result> {
                 for (kind, hits) in kinds {
                     let query = request.parsedQuery
                     let snipped: [LampModuleSearchResult] = switch kind {
+                    case .dictionary: try LampModuleSearch.dictionaryArticleSnippets(for: hits, in: db, query: query)
                     case .commentary: try LampModuleSearch.commentarySnippets(for: hits, in: db, query: query)
                     case .book: try LampModuleSearch.bookSnippets(for: hits, in: db, query: query)
                     case .notes: try LampModuleSearch.noteSnippets(for: hits, in: db, query: query)
@@ -389,6 +401,7 @@ extension LampModuleSearch {
     /// - Scripture and dictionaries for words or a Strong's key. Scripture
     ///   comes from the preferred translation where one is given and there
     ///   are others (`LampScriptureChoice`).
+    /// - Dictionary articles where asked, for words without a Strong's key.
     /// - Commentary, books, notes, reading plans and quizzes for words; a
     ///   commentary's front matter too where the request includes it.
     /// - Writing for words, or for its date, tags and kind alone.
@@ -444,13 +457,16 @@ extension LampModuleSearch {
             }
         }
 
+        let entryStart = found.count
         if (request.hasWords || request.strongsKey != nil) && request.wants(.dictionary),
            let dictionaries = sources.dictionaries {
             try Task.checkCancellation()
             add(try dictionaries(limit))
         }
 
+        let entries = entryStart..<found.count
         let searchedInDatabases: [(kind: LampModuleKind, searched: Bool)] = [
+            (.dictionary, request.hasWords && request.strongsKey == nil && request.includesDictionaryArticles),
             (.commentary, request.hasWords),
             (.book, request.hasWords),
             (.notes, request.hasWords),
@@ -458,6 +474,7 @@ extension LampModuleSearch {
             (.quiz, request.hasWords),
         ]
         for (kind, searched) in searchedInDatabases where searched && request.wants(kind) {
+            let start = found.count
             for database in try sources.databases(kind) {
                 try Task.checkCancellation()
                 let index = databases.count
@@ -466,6 +483,8 @@ extension LampModuleSearch {
                     let modules = try database.modules(db)
                     guard !modules.isEmpty else { return [] }
                     let hits: [LampModuleSearchResult] = switch kind {
+                    case .dictionary:
+                        try dictionaryArticles(in: db, modules: modules, query: query, limit: limit, snippets: false)
                     case .commentary:
                         // The units, then the front matter where asked, each
                         // up to the limit, for the merge to cut.
@@ -499,6 +518,13 @@ extension LampModuleSearch {
                         .init(result: result, deferred: kind == .quiz ? nil : (index, kind, hit))
                     }
                 }
+            }
+            if kind == .dictionary, !entries.isEmpty, start < found.count {
+                let kept = entriesBesideArticles(
+                    Array(found[entries]), articles: found[start...].compactMap { $0.deferred?.hit },
+                    module: { sources.shape.module($0.result) }, key: { sources.shape.entryKey($0.result) }
+                )
+                found.replaceSubrange(entries, with: kept)
             }
         }
 

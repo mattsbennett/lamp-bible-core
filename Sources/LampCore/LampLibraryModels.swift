@@ -381,8 +381,8 @@ public struct LampModuleSearchResult: Identifiable, Equatable, Sendable {
     /// what the merge ranks it by after its title (`LampModuleSearch.ranked`).
     public let holdsPhrase: Bool
     /// A dictionary hit's entry key, such as G2434: what looks the entry up
-    /// again, or analyses it. Not in `id`, whose entry part is the row's own
-    /// id and, for a bundled dictionary, a row number.
+    /// again, or analyses it. An entry hit's id uses the row's own id,
+    /// an article hit's the escaped key.
     public let entryKey: String?
     /// What a dictionary entry means, in the words it is glossed with: names
     /// it goes by in the search's language, which the merge ranks as names
@@ -390,7 +390,8 @@ public struct LampModuleSearchResult: Identifiable, Equatable, Sendable {
     public let glosses: [String]
     /// The place the result opens, as a link names it: a commentary unit by
     /// its passage, with its suffix and declared id where it has them, or a
-    /// commentary's front-matter section by its book and section id. Nil for
+    /// commentary's front-matter section by its book and section id, or a
+    /// dictionary article by its entry key. Nil for
     /// every other kind, and for a unit no link can name, such as one whose
     /// passage has no chapter, or whose link opens another row
     /// (`LampCommentaryReader.resolve`), as a chapter's introduction that
