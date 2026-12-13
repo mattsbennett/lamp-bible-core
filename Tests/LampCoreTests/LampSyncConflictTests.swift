@@ -661,3 +661,105 @@ extension LampSyncConflictTests {
         #expect(pair == .devotional(thisDevice: live, otherDevice: cloud))
     }
 }
+
+extension LampSyncConflictTests {
+    // Publishing reads allPersonalNotes. Import the actual bytes on a fresh device
+    // so a row visible only through verseNotes cannot pass this check.
+    private func checkPublishedNote(_ library: LampLibrary, devices: Devices, content: String) async throws {
+        let rows = try await library.verseNotes(reference: 43_003_000)
+        #expect(rows.map(\.moduleID) == ["personal-notes"])
+        #expect(rows.map(\.content) == [content])
+        let file = devices.root.appendingPathComponent("published.lamp")
+        try await library.personalArchive(.notes, moduleID: "notes").write(to: file)
+        _ = try await devices.b.importNotesForSync(from: file)
+        #expect(try await devices.b.verseNotes(reference: 43_003_000).map(\.content) == [content])
+    }
+
+    @Test func legacyNotePayloadBelongsToMyNotesBeforeAndAfterChoosingIt() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        _ = try await handInFiles(devices)
+        let database = try DatabaseQueue(path: devices.root.appendingPathComponent("A/UserData.sqlite").path)
+        let payload = #"{"id":"personal-notes:43003000","moduleID":"notes","reference":43003000,"content":"There","lastModified":1700000000}"#
+        try await database.write { db in
+            try db.execute(sql: """
+                INSERT INTO sync_conflicts (kind, id, payload_json, detected)
+                VALUES ('note', 'personal-notes:43003000', ?, 1700000000)
+                """, arguments: [payload])
+        }
+        let id = "note:personal-notes:43003000"
+        guard case .note(_, let other) = try await devices.a.syncConflictCopies(id: id) else {
+            Issue.record("Missing note pair"); return
+        }
+        #expect(other.moduleID == "personal-notes")
+        _ = try await devices.a.resolveSyncConflict(id: id, keeping: .otherDevice)
+        try await checkPublishedNote(devices.a, devices: devices, content: "There")
+    }
+
+    @Test func openingRepairsAnAlreadyChosenNoteOnce() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        _ = try await handInFiles(devices)
+        let root = devices.root.appendingPathComponent("A")
+        let database = try DatabaseQueue(path: root.appendingPathComponent("UserData.sqlite").path)
+        try await database.write { db in
+            try db.execute(sql: "UPDATE personal_notes SET module_id = 'notes' WHERE id = 'personal-notes:43003000'")
+        }
+        let reopened = LampLibrary(rootURL: root)
+        try await checkPublishedNote(reopened, devices: devices, content: "Here")
+        let revision = try await reopened.personalRevision(of: .note)
+        #expect(try await LampLibrary(rootURL: root).personalRevision(of: .note) == revision)
+    }
+
+    @Test func ordinarySyncStashesAndRestoresThePersonalModuleID() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let files = try await handInFiles(devices)
+        _ = try await devices.a.importNotesForSync(from: files.notes)
+        // Inspect the wire value before the legacy decoder can repair it.
+        let payload = try #require(try await storedConflicts(devices).first?[2])
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any])
+        #expect(object["moduleID"] as? String == "personal-notes")
+        guard case .note(let chosen) = try await devices.a.resolveSyncConflict(
+            id: "note:personal-notes:43003000", keeping: .otherDevice
+        ) else { Issue.record("Missing sync conflict"); return }
+        #expect(chosen.moduleID == "personal-notes")
+        try await checkPublishedNote(devices.a, devices: devices, content: "There")
+    }
+
+    @Test func handInSkipsMatchingNotesAndWritingsDespiteDifferentDates() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let files = try await handInFiles(devices)
+        let later = Date(timeIntervalSince1970: 1_700_000_100)
+        let note = LampVerseNote(id: "phone", reference: 43_003_000, title: "Introduction",
+                                 content: "Here", lastModified: later)
+        try LampPersonalNotesFile.archive([note], moduleID: "notes").write(to: files.notes)
+        // Export wraps plain text in paragraph blocks. Hold those same
+        // blocks locally so the two copies agree on formatting too.
+        var matching = writing("w", title: "Here", body: "Local writing", modified: later)
+        matching.contentJSON = try LampPersonalWritingFile.contentJSON(for: matching)
+        try await devices.a.savePersonalDevotional(matching)
+        try LampPersonalWritingFile.archive([matching]).write(to: files.writings)
+        let notes = try await devices.a.setAsideSyncConflicts(from: files.notes)
+        let writings = try await devices.a.setAsideSyncConflicts(from: files.writings)
+        #expect(notes.alreadyMatching == ["personal-notes:43003000"])
+        #expect(writings.alreadyMatching == ["w"])
+        #expect(notes.setAside.isEmpty && notes.notHeld.isEmpty)
+        #expect(writings.setAside.isEmpty && writings.notHeld.isEmpty)
+        #expect(try await storedConflicts(devices).isEmpty)
+    }
+
+    @Test func handInReportsARepeatedVerseOnceAndKeepsTheLastCopy() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let files = try await handInFiles(devices)
+        let copies = ["a", "b"].map { LampVerseNote(id: $0, reference: 43_003_000, content: $0) }
+        try LampPersonalNotesFile.archive(copies, moduleID: "notes").write(to: files.notes)
+        let result = try await devices.a.setAsideSyncConflicts(from: files.notes)
+        #expect(result.setAside == ["personal-notes:43003000"])
+        let pair = try await devices.a.syncConflictCopies(id: "note:personal-notes:43003000")
+        guard case .note(_, let other) = pair else { Issue.record("Missing repeated verse"); return }
+        #expect(other.content == "b")
+    }
+}

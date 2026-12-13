@@ -3252,7 +3252,7 @@ public actor LampLibrary {
                 return nil
             }
             if let local = existing[LampExactID(devotional.id)] {
-                let sameCore = local.differingAuthoredFields(from: devotional).isEmpty
+                let (sameCore, sameContent) = Self.compareWriting(local, devotional)
                 if sameCore,
                    (local.mediaJSON == nil && devotional.mediaJSON != nil
                     || local.contentJSON == nil && devotional.contentJSON != nil) {
@@ -3264,13 +3264,7 @@ public actor LampLibrary {
                 let decision = LampSyncMerge.decide(
                     localModified: local.lastModified.map { Int($0.timeIntervalSince1970) },
                     incomingModified: devotional.lastModified.map { Int($0.timeIntervalSince1970) },
-                    sameContent: sameCore
-                        && (LampSyncJSONComparison.sameValue(
-                                local.contentJSON, devotional.contentJSON
-                            ) || devotional.contentJSON == nil)
-                        && (LampSyncJSONComparison.sameValue(
-                                local.mediaJSON, devotional.mediaJSON
-                            ) || devotional.mediaJSON == nil)
+                    sameContent: sameContent
                 )
                 // On a sync run, keep this device's copy and set the other
                 // aside: one writing two devices disagree about is not a
@@ -3316,11 +3310,24 @@ public actor LampLibrary {
     }
 
 
+    private static func compareWriting(
+        _ local: LampDevotional, _ incoming: LampDevotional
+    ) -> (sameCore: Bool, sameContent: Bool) {
+        let sameCore = local.differingAuthoredFields(from: incoming).isEmpty
+        let sameContent = sameCore
+            && (incoming.contentJSON == nil || LampSyncJSONComparison.sameValue(local.contentJSON, incoming.contentJSON))
+            && (incoming.mediaJSON == nil || LampSyncJSONComparison.sameValue(local.mediaJSON, incoming.mediaJSON))
+        return (sameCore, sameContent)
+    }
+
     // MARK: - Sync conflicts
 
     /// Carry over disagreements already awaiting a choice, regardless of the
-    /// current timestamps. Both lists contain personal item keys, not conflict IDs.
-    public func setAsideSyncConflicts(from url: URL) throws -> (setAside: [String], notHeld: [String]) {
+    /// current timestamps. Each personal item key appears once, classified
+    /// by its last copy in archive order.
+    public func setAsideSyncConflicts(
+        from url: URL
+    ) throws -> (setAside: [String], notHeld: [String], alreadyMatching: [String]) {
         let scope = LampSecurityScope(url)
         defer { scope.end() }
         return try readStudyArchive(at: url, fallbackModuleID: url.deletingPathExtension().lastPathComponent) {
@@ -3329,18 +3336,23 @@ public actor LampLibrary {
             case .notes:
                 let (notes, carriesMedia) = try archivedNotes(archive, databaseURL: databaseURL, moduleID: moduleID)
                 return try setAside(notes, key: Self.importedNoteID) { db, note, id in
-                    let (existing, incoming) = try Self.importedNote(db, note, id: id, carriesMedia: carriesMedia)
-                    guard existing != nil else { return false }
-                    try Self.stashConflict(db, note: incoming)
-                    return true
+                    let pair = try Self.importedNote(db, note, id: id, carriesMedia: carriesMedia)
+                    guard pair.existingTimestamp != nil else { return .notHeld }
+                    guard !pair.sameContent else { return .alreadyMatching }
+                    try Self.stashConflict(db, note: pair.incoming)
+                    return .setAside
                 }
             case .devotional:
                 let writings = try devotionalsFromDatabase(at: databaseURL)
                 return try setAside(writings, key: { $0.id }) { db, writing, id in
-                    guard try Row.fetchOne(db, sql: "SELECT 1 FROM personal_devotionals WHERE id = ?",
-                                           arguments: [id]) != nil else { return false }
+                    guard let row = try Row.fetchOne(
+                        db, sql: "SELECT * FROM personal_devotionals WHERE id = ?", arguments: [id]
+                    ) else { return .notHeld }
+                    guard !Self.compareWriting(makePersonalDevotional(row), writing).sameContent else {
+                        return .alreadyMatching
+                    }
                     try Self.stashConflict(db, devotional: writing)
-                    return true
+                    return .setAside
                 }
             default:
                 throw LampLibraryError.unsupportedModuleSchema
@@ -3348,21 +3360,27 @@ public actor LampLibrary {
         }
     }
 
+    private enum HandInResult { case setAside, notHeld, alreadyMatching }
+
     private func setAside<Item>(
-        _ items: [Item], key: (Item) -> String, stashIfHeld: (Database, Item, String) throws -> Bool
-    ) throws -> (setAside: [String], notHeld: [String]) {
+        _ items: [Item], key: (Item) -> String, stashIfHeld: (Database, Item, String) throws -> HandInResult
+    ) throws -> (setAside: [String], notHeld: [String], alreadyMatching: [String]) {
         try openUserDatabase().write { db in
             var setAside: [String] = []
             var notHeld: [String] = []
-            for item in items {
+            var alreadyMatching: [String] = []
+            // Notes arrive ordered by verse then ID. Skip earlier copies
+            // before writing, since the last may already match the live row.
+            for (index, item) in items.enumerated() {
                 let id = key(item)
-                if try stashIfHeld(db, item, id) {
-                    setAside.append(id)
-                } else {
-                    notHeld.append(id)
+                if index + 1 < items.count, LampExactID(key(items[index + 1])) == LampExactID(id) { continue }
+                switch try stashIfHeld(db, item, id) {
+                case .setAside: setAside.append(id)
+                case .notHeld: notHeld.append(id)
+                case .alreadyMatching: alreadyMatching.append(id)
                 }
             }
-            return (setAside, notHeld)
+            return (setAside, notHeld, alreadyMatching)
         }
     }
 
@@ -5844,10 +5862,18 @@ public actor LampLibrary {
         "personal-notes:\(note.reference)"
     }
 
+    private struct ImportedNote {
+        let existingTimestamp: Int?
+        let incoming: LampVerseNote
+        let referencesJSON: String
+        let footnotesJSON: String
+        let sameContent: Bool
+    }
+
     /// A choice must restore exactly what importing this note would write.
     private static func importedNote(
         _ db: Database, _ note: LampVerseNote, id: String, carriesMedia: Bool
-    ) throws -> (Row?, LampVerseNote) {
+    ) throws -> ImportedNote {
         let existing = try Row.fetchOne(db, sql: """
             SELECT title, content, verse_refs_json, footnotes_json, media_json,
                    last_modified
@@ -5870,13 +5896,35 @@ public actor LampLibrary {
         let incomingMedia: String? = carriesMedia
             ? note.mediaJSON
             : existing?["media_json"]
-        return (existing, LampVerseNote(
+        let incoming = LampVerseNote(
             // A sync archive calls the collection "notes". A chosen copy
             // belongs to My Notes just as a directly imported one does.
             id: id, moduleID: LampPersonalModule.notes.id, reference: note.reference, title: incomingTitle,
             content: note.content, verseReferences: note.verseReferences, footnotes: note.footnotes,
             mediaJSON: incomingMedia, lastModified: note.lastModified
-        ))
+        )
+        let referencesData = try JSONEncoder().encode(note.verseReferences)
+        let referencesJSON = String(decoding: referencesData, as: UTF8.self)
+        let footnotes = note.footnotes.map { footnote -> [String: String] in
+            var value = ["id": footnote.id, "content": footnote.content]
+            if let kind = footnote.kind { value["type"] = kind }
+            return value
+        }
+        let footnotesData = try JSONSerialization.data(
+            withJSONObject: footnotes,
+            options: [.sortedKeys]
+        )
+        let footnotesJSON = String(decoding: footnotesData, as: UTF8.self)
+        // A file predating the media column says nothing about pictures.
+        let sameContent = existingTitle == incoming.title
+            && (existing?["content"] as String?) == incoming.content
+            && LampSyncJSONComparison.sameValue(existing?["verse_refs_json"], referencesJSON)
+            && LampSyncJSONComparison.sameValue(existing?["footnotes_json"], footnotesJSON)
+            && (!carriesMedia || LampSyncJSONComparison.sameValue(existing?["media_json"], incoming.mediaJSON))
+        return ImportedNote(
+            existingTimestamp: existing?["last_modified"], incoming: incoming,
+            referencesJSON: referencesJSON, footnotesJSON: footnotesJSON, sameContent: sameContent
+        )
     }
 
     /// Takes in notes from a file.
@@ -5911,46 +5959,13 @@ public actor LampLibrary {
                     skippedCount += 1
                     continue
                 }
-                let referencesData = try JSONEncoder().encode(note.verseReferences)
-                let referencesJSON = String(decoding: referencesData, as: UTF8.self)
-                let footnotes = note.footnotes.map { footnote -> [String: String] in
-                    var value = ["id": footnote.id, "content": footnote.content]
-                    if let kind = footnote.kind { value["type"] = kind }
-                    return value
-                }
-                let footnotesData = try JSONSerialization.data(
-                    withJSONObject: footnotes,
-                    options: [.sortedKeys]
-                )
-                let footnotesJSON = String(decoding: footnotesData, as: UTF8.self)
-                let (existing, incoming) = try Self.importedNote(db, note, id: id, carriesMedia: carriesMedia)
-                let existingTimestamp: Int? = existing?["last_modified"]
-                let existingTitle: String? = existing?["title"]
-                if let existingTimestamp {
-                    let existingContent: String? = existing?["content"]
-                    let existingReferences: String? = existing?["verse_refs_json"]
-                    let existingFootnotes: String? = existing?["footnotes_json"]
-                    let existingMedia: String? = existing?["media_json"]
+                let pair = try Self.importedNote(db, note, id: id, carriesMedia: carriesMedia)
+                let incoming = pair.incoming
+                if let existingTimestamp = pair.existingTimestamp {
                     let decision = LampSyncMerge.decide(
                         localModified: existingTimestamp,
                         incomingModified: incomingTimestamp,
-                        sameContent: existingTitle == incoming.title
-                            && existingContent == note.content
-                            && LampSyncJSONComparison.sameValue(
-                                existingReferences, referencesJSON
-                            )
-                            && LampSyncJSONComparison.sameValue(
-                                existingFootnotes, footnotesJSON
-                            )
-                            // A picture is part of the note: attaching or
-                            // removing one is an edit, and two notes whose
-                            // text agrees but whose pictures do not have not
-                            // got the same content. Only where the file can
-                            // speak about media at all — otherwise it is
-                            // silence, not disagreement.
-                            && (!carriesMedia || LampSyncJSONComparison.sameValue(
-                                existingMedia, note.mediaJSON
-                            ))
+                        sameContent: pair.sameContent
                     )
                     let outcome = LampSyncMerge.importOutcome(decision, forSync: forSync)
                     // Set aside rather than thrown, for the same reason a
@@ -5987,8 +6002,8 @@ public actor LampLibrary {
                         components.verse,
                         incoming.title,
                         note.content,
-                        referencesJSON,
-                        footnotesJSON,
+                        pair.referencesJSON,
+                        pair.footnotesJSON,
                         incoming.mediaJSON,
                         storedSecond,
                     ])
@@ -7078,6 +7093,11 @@ public actor LampLibrary {
                 try db.execute(sql: "DROP TABLE sync_conflicts")
                 try db.execute(sql: Self.syncConflictsTable)
             }
+            // Choosing the other device's note used to keep the archive's
+            // module ID, hiding it from sync and backups. Only old rows match.
+            try db.execute(sql: """
+                UPDATE personal_notes SET module_id = 'personal-notes' WHERE module_id = 'notes'
+                """)
             // Reading IDs are rebuilt from the columns that hold the truth, so
             // the Mac's old "plan_1_r0_2026" becomes the phone's
             // "plan_1_0_2026" and the two apps name a reading alike. Rows

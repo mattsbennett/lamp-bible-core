@@ -290,7 +290,8 @@ enum LampSyncConflictPayload {
             }
         return LampVerseNote(
             id: id,
-            moduleID: object["moduleID"] as? String ?? "personal-notes",
+            // Older sync conflicts kept the archive's "notes" ID.
+            moduleID: LampPersonalModule.notes.id,
             reference: reference,
             title: object["title"] as? String,
             content: content,
