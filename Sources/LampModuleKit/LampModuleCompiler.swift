@@ -30,6 +30,10 @@ public struct LampModuleCompiler: Sendable {
         kind: LampModuleKind, moduleID: String, at url: URL, asSeries: Bool = false
     ) throws {
         guard !moduleID.isEmpty else { throw ModuleCompilationError.missingValue(path: "/meta/id") }
+        // GRDB binds text only up to the first NUL.
+        guard !moduleID.utf8.contains(0) else {
+            throw ModuleCompilationError.invalidValue(path: "/meta/id", expected: "a module ID without a NUL character")
+        }
         guard !asSeries || kind == .commentary else {
             throw ModuleCompilationError.invalidValue(path: "asSeries", expected: "a commentary")
         }

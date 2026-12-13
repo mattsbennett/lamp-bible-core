@@ -97,6 +97,27 @@ struct LampCompiledInstallTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func aDatabaseInOldImportStagingIsRefusedBeforeCleanup(throughLink: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let manager = FileManager.default
+        let staging = fixture.libraryRoot.appendingPathComponent(LampLibrary.importStagingFolderName)
+        let old = staging.appendingPathComponent("old")
+        try manager.createDirectory(at: old, withIntermediateDirectories: true)
+        let database = old.appendingPathComponent("input.sqlite")
+        try manager.moveItem(at: quiz(in: fixture), to: database)
+        try manager.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_600_000_000)], ofItemAtPath: old.path)
+        let link = fixture.root.appendingPathComponent("link")
+        try manager.createSymbolicLink(at: link, withDestinationURL: old)
+        let source = throughLink ? link.appendingPathComponent("input.sqlite") : database
+
+        await #expect(throws: LampLibraryError.databaseInImportStaging) {
+            try await fixture.library.install(compiledDatabaseAt: source)
+        }
+        #expect(manager.fileExists(atPath: database.path))
+    }
+
     @Test func thePackerStampsOnlyTheStagedCopy() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
@@ -169,11 +190,13 @@ struct LampCompiledInstallTests {
         #expect(try await library.quizQuestions(moduleID: "Q", day: 1).map(\.question) == ["Why?"])
     }
 
-    @Test func carriedMediaIsPlacedAndStrippedFromBothStoredFiles() async throws {
+    @Test func carriedMediaIsPlacedAndStrippedBeforeTheOnlyPack() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
         let url = try bookWithPicture(in: fixture)
         let installation = try await fixture.library.installReporting(compiledDatabaseAt: url)
+        let packs = await fixture.library.stagedModulePacks
+        #expect(packs == 1)
         #expect(installation.media.files == [.init(path: "figures/one.png", outcome: .placed)])
         #expect(try Data(contentsOf: fixture.libraryRoot.appendingPathComponent("Media/Books/B/figures/one.png")) == Media.one)
         #expect(try fixture.tables(in: url).contains("module_media"))
@@ -181,6 +204,17 @@ struct LampCompiledInstallTests {
         let unpacked = fixture.root.appendingPathComponent("stored.sqlite")
         try LampZlib.decompress(fileAt: fixture.stored("Modules", "lamp"), to: unpacked)
         #expect(try !fixture.tables(in: unpacked).contains("module_media"))
+    }
+
+    @Test func aNULInTheModuleIDIsRefusedBeforeCreatingTheDatabase() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let url = fixture.root.appendingPathComponent("empty.sqlite")
+        do {
+            try compiler.makeEmptyDatabase(kind: .quiz, moduleID: "Q\0other", at: url)
+            Issue.record("Accepted a module ID containing a NUL")
+        } catch ModuleCompilationError.invalidValue(path: "/meta/id", expected: _) {}
+        #expect(!FileManager.default.fileExists(atPath: url.path))
     }
 
     private func example(_ kind: LampModuleKind, asSeries: Bool, in fixture: Fixture) throws -> ModuleCompilationResult {

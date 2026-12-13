@@ -325,7 +325,8 @@ public actor LampLibrary {
     /// Installs a closed, standalone compiled database. It must name its
     /// own module and stay closed for the duration of the copy. The packer
     /// stamps the staged copy, leaving the caller's database untouched.
-    /// Neither installation destination can itself be the source.
+    /// The source must be outside the library's import staging folder
+    /// and cannot be either installation destination.
     @discardableResult
     public func installReporting(compiledDatabaseAt sourceURL: URL) throws -> LampModuleInstallation {
         defer { forgetOpenDatabases() }
@@ -340,6 +341,12 @@ public actor LampLibrary {
             return file
         }
 
+        // Making a staging folder clears old imports before we copy the source.
+        if sourceURL.isFileURL, LampPath.relativePath(
+            of: sourceURL.resolvingSymlinksInPath(), under: importStagingURL.resolvingSymlinksInPath()
+        ) != nil {
+            throw LampLibraryError.databaseInImportStaging
+        }
         let source = try checkedFile(sourceURL)
         guard !fileManager.fileExists(atPath: sourceURL.path + "-wal"),
               !fileManager.fileExists(atPath: sourceURL.path + "-journal") else {
@@ -361,14 +368,17 @@ public actor LampLibrary {
         }
         try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: database.path)
         let verified = try Self.importable(databaseAt: database, fallbackID: nil)
-        try packStaged(database, to: module)
         return try installStaged(
             moduleURL: module, databaseURL: database, fallbackID: nil, staging: staging,
             verified: verified, sourceDatabase: source
         )
     }
 
+    /// Counts packs so a test can catch packing a module before its media is stripped.
+    private(set) var stagedModulePacks = 0
+
     private func packStaged(_ database: URL, to module: URL) throws {
+        stagedModulePacks += 1
         do {
             try LampPublishedSQLite.pack(fileAt: database, to: module)
         } catch LampPublishedSQLite.Failure.notVerified {
@@ -382,10 +392,8 @@ public actor LampLibrary {
     ) throws -> LampModuleInstallation {
         let module = importable.module
 
-        // A module carrying media: each file is staged and checked, and the
-        // module stripped of the table, before anything is written here, by
-        // the steps the phone takes too (`LampModuleMedia.prepare`). Without
-        // a table the stored module stays the source's bytes.
+        // Stage and check the media before packing. An archive of the whole
+        // database would take up space during the strip's free-space check.
         var installed = module
         var databaseToStore = stagedDatabaseURL
         var moduleToStore = stagedModuleURL
@@ -412,7 +420,10 @@ public actor LampLibrary {
             databaseToStore = strippedDatabaseURL
             moduleToStore = strippedModuleURL
         } else {
-            // An unpacked database was inspected before its packed size was known.
+            // With no media table to strip, keep an existing archive byte for byte.
+            if sourceDatabase != nil {
+                try packStaged(stagedDatabaseURL, to: stagedModuleURL)
+            }
             installed.compressedByteCount = try Self.byteCount(of: stagedModuleURL, fileManager)
         }
         try prepareDirectories()
@@ -466,9 +477,7 @@ public actor LampLibrary {
                 prepared,
                 destination: prepared.files.isEmpty
                     ? { _ in nil } : try mediaDestination(of: installed, media: prepared.media),
-                placement: LampExclusivePlacement(
-                    stagingFolder: rootURL.appendingPathComponent(Self.importStagingFolderName, isDirectory: true)
-                ),
+                placement: LampExclusivePlacement(stagingFolder: importStagingURL),
                 placed: &placedHere
             )
             try Self.replace(installedDatabaseURL, withFileAt: databaseSource)
@@ -562,11 +571,15 @@ public actor LampLibrary {
     /// made once and kept, so installing never moves the root's date again.
     static let importStagingFolderName = ".lamp-import-staging"
 
+    private var importStagingURL: URL {
+        rootURL.appendingPathComponent(Self.importStagingFolderName, isDirectory: true)
+    }
+
     /// A folder of its own for one install, in `importStagingFolderName`.
     /// Any left by an install that died more than a day ago go first; a
     /// younger one may be another process's, still installing.
     private func makeImportStaging() throws -> URL {
-        let parent = rootURL.appendingPathComponent(Self.importStagingFolderName, isDirectory: true)
+        let parent = importStagingURL
         try fileManager.createDirectory(at: parent, withIntermediateDirectories: true)
         let dayAgo = Date().addingTimeInterval(-86_400)
         for name in (try? fileManager.contentsOfDirectory(atPath: parent.path)) ?? [] {

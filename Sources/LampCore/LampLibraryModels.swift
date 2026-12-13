@@ -1910,6 +1910,7 @@ public enum LampLibraryError: Error, LocalizedError, Equatable, Sendable {
     case invalidFileExtension
     case decompressionFailed
     case databaseNotFinished
+    case databaseInImportStaging
     /// The module unpacks to more than Lamp takes (`LampZlib.largestModule`).
     case moduleTooLarge
     /// The media a module carries (`LampModuleMedia`) fails a check, for
@@ -1940,6 +1941,8 @@ public enum LampLibraryError: Error, LocalizedError, Equatable, Sendable {
             return "The file is not a valid compressed Lamp module."
         case .databaseNotFinished:
             return "Finish and close the module database in DELETE journal mode before installing it."
+        case .databaseInImportStaging:
+            return "Move the database out of the library’s import staging folder before installing it."
         case .moduleTooLarge:
             return "The module unpacks to more than Lamp can take."
         case .invalidModuleMedia(let reason):
