@@ -167,7 +167,7 @@ extension LampModuleCompiler {
         ]
     }
 
-    private func createTranslationSchema(in db: Database) throws {
+    func createTranslationSchema(in db: Database) throws {
         try db.execute(sql: """
             CREATE TABLE translation_meta (
                 id TEXT PRIMARY KEY,

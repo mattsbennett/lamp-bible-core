@@ -310,13 +310,76 @@ public actor LampLibrary {
             == .typeRegular else { throw LampLibraryError.decompressionFailed }
         try Self.unpack(stagedModuleURL, to: stagedDatabaseURL)
 
-        // What it reads as, its ID, its rows its own, and its media table,
-        // checked as an export checks what it writes (`importable`).
-        let importable = try Self.importable(
-            databaseAt: stagedDatabaseURL,
-            fallbackID: sourceURL.deletingPathExtension().lastPathComponent,
-            compressedByteCount: try fileManager.attributesOfItem(atPath: stagedModuleURL.path)[.size] as? Int ?? 0
+        let fallbackID = sourceURL.deletingPathExtension().lastPathComponent
+        return try installStaged(
+            moduleURL: stagedModuleURL, databaseURL: stagedDatabaseURL, fallbackID: fallbackID,
+            staging: staging, verified: Self.importable(databaseAt: stagedDatabaseURL, fallbackID: fallbackID)
         )
+    }
+
+    @discardableResult
+    public func install(compiledDatabaseAt sourceURL: URL) throws -> LampInstalledModule {
+        try installReporting(compiledDatabaseAt: sourceURL).module
+    }
+
+    /// Installs a closed, standalone compiled database. It must name its
+    /// own module and stay closed for the duration of the copy. The packer
+    /// stamps the staged copy, leaving the caller's database untouched.
+    /// Neither installation destination can itself be the source.
+    @discardableResult
+    public func installReporting(compiledDatabaseAt sourceURL: URL) throws -> LampModuleInstallation {
+        defer { forgetOpenDatabases() }
+        let scope = LampSecurityScope(sourceURL)
+        defer { scope.end() }
+
+        func checkedFile(_ url: URL) throws -> LampFileIdentity {
+            guard url.isFileURL, let file = try? LampFileIdentity(regularFileAt: url) else {
+                throw LampLibraryError.databaseNotFinished
+            }
+            guard file.size <= LampZlib.largestModule else { throw LampLibraryError.moduleTooLarge }
+            return file
+        }
+
+        let source = try checkedFile(sourceURL)
+        guard !fileManager.fileExists(atPath: sourceURL.path + "-wal"),
+              !fileManager.fileExists(atPath: sourceURL.path + "-journal") else {
+            throw LampLibraryError.databaseNotFinished
+        }
+        let staging = try makeImportStaging()
+        defer { try? fileManager.removeItem(at: staging) }
+        let database = staging.appendingPathComponent("module.sqlite")
+        let module = staging.appendingPathComponent("module.lamp")
+        try fileManager.copyItem(at: sourceURL, to: database)
+        _ = try checkedFile(database)
+        // A checkpointed WAL database can have no sidecars. Check both
+        // file format versions before SQLite opens the copy.
+        do {
+            let file = try FileHandle(forReadingFrom: database)
+            defer { try? file.close() }
+            try file.seek(toOffset: 18)
+            guard try file.read(upToCount: 2) == Data([1, 1]) else { throw LampLibraryError.databaseNotFinished }
+        }
+        try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: database.path)
+        let verified = try Self.importable(databaseAt: database, fallbackID: nil)
+        try packStaged(database, to: module)
+        return try installStaged(
+            moduleURL: module, databaseURL: database, fallbackID: nil, staging: staging,
+            verified: verified, sourceDatabase: source
+        )
+    }
+
+    private func packStaged(_ database: URL, to module: URL) throws {
+        do {
+            try LampPublishedSQLite.pack(fileAt: database, to: module)
+        } catch LampPublishedSQLite.Failure.notVerified {
+            throw LampLibraryError.decompressionFailed
+        }
+    }
+
+    private func installStaged(
+        moduleURL stagedModuleURL: URL, databaseURL stagedDatabaseURL: URL,
+        fallbackID: String?, staging: URL, verified importable: Importable, sourceDatabase: LampFileIdentity? = nil
+    ) throws -> LampModuleInstallation {
         let module = importable.module
 
         // A module carrying media: each file is staged and checked, and the
@@ -334,16 +397,12 @@ public actor LampLibrary {
             let strippedModuleURL = staging.appendingPathComponent("stripped.lamp")
             // Checked before either file is installed: a pack that does not
             // unpack to the stripped file would be stored, and synced, as is.
-            do {
-                try LampPublishedSQLite.pack(fileAt: strippedDatabaseURL, to: strippedModuleURL)
-            } catch LampPublishedSQLite.Failure.notVerified {
-                throw LampLibraryError.decompressionFailed
-            }
+            try packStaged(strippedDatabaseURL, to: strippedModuleURL)
             // `prepare` has just run `quick_check` on this same file. Found
             // by Codex.
             installed = try Self.inspectDatabase(
                 at: strippedDatabaseURL,
-                fallbackID: sourceURL.deletingPathExtension().lastPathComponent,
+                fallbackID: fallbackID,
                 compressedByteCount: try Self.byteCount(of: strippedModuleURL, fileManager),
                 verifyIntegrity: false
             )
@@ -352,6 +411,9 @@ public actor LampLibrary {
             }
             databaseToStore = strippedDatabaseURL
             moduleToStore = strippedModuleURL
+        } else {
+            // An unpacked database was inspected before its packed size was known.
+            installed.compressedByteCount = try Self.byteCount(of: stagedModuleURL, fileManager)
         }
         try prepareDirectories()
 
@@ -362,6 +424,13 @@ public actor LampLibrary {
         let installedModuleURL = modulesURL
             .appendingPathComponent(storageKey)
             .appendingPathExtension("lamp")
+        if let sourceDatabase {
+            for destination in [installedDatabaseURL, installedModuleURL] {
+                if let existing = try? LampFileIdentity(url: destination), existing.place == sourceDatabase.place {
+                    throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: destination.path])
+                }
+            }
+        }
 
         // Both files are on their destinations' volumes before either goes
         // in, so a folder mounted elsewhere fails the install before the

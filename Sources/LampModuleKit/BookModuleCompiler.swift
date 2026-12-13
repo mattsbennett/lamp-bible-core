@@ -131,7 +131,7 @@ extension LampModuleCompiler {
         return ["book_modules": 1, "book_sections": sectionCount]
     }
 
-    private func createBookSchema(in db: Database) throws {
+    func createBookSchema(in db: Database) throws {
         try db.execute(sql: """
             CREATE TABLE book_modules (
                 id TEXT PRIMARY KEY,

@@ -80,7 +80,7 @@ extension LampModuleCompiler {
         return ["plans": 1, "plan_days": days.count]
     }
 
-    private func createPlanSchema(in db: Database) throws {
+    func createPlanSchema(in db: Database) throws {
         try db.execute(sql: """
             CREATE TABLE plans (
                 id TEXT PRIMARY KEY,

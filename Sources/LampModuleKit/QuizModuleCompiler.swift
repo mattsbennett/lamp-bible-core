@@ -84,7 +84,7 @@ extension LampModuleCompiler {
         return ["quiz_modules": 1, "quiz_questions": questionCount]
     }
 
-    private func createQuizSchema(in db: Database) throws {
+    func createQuizSchema(in db: Database) throws {
         try db.execute(sql: """
             CREATE TABLE quiz_modules (
                 id TEXT PRIMARY KEY,

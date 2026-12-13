@@ -82,7 +82,7 @@ extension LampModuleCompiler {
         return ["module_meta": 1, "devotional_entries": 1]
     }
 
-    private func createDevotionalSchema(in db: Database) throws {
+    func createDevotionalSchema(in db: Database) throws {
         try db.execute(sql: """
             CREATE TABLE module_meta (
                 id TEXT PRIMARY KEY,

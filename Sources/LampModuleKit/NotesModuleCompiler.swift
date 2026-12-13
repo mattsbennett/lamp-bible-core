@@ -189,7 +189,7 @@ extension LampModuleCompiler {
     /// empty column would have told the importer the reader had no
     /// pictures — taking them off every note on the next sync. The suite
     /// caught exactly that.
-    private func createNotesSchema(in db: Database, carryingMedia: Bool) throws {
+    func createNotesSchema(in db: Database, carryingMedia: Bool) throws {
         try db.execute(sql: """
             CREATE TABLE module_meta (
                 id TEXT PRIMARY KEY,

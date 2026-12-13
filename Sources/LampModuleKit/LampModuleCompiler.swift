@@ -22,6 +22,62 @@ public struct LampModuleCompiler: Sendable {
 
     public init() {}
 
+    /// Creates a new compiled database with its format row and no module
+    /// content. A commentary can be a single volume or a series. Notes use
+    /// the schema for notes without embedded media.
+    /// Fill the content tables, close the writer, then call `finishDatabase(at:)`.
+    public func makeEmptyDatabase(
+        kind: LampModuleKind, moduleID: String, at url: URL, asSeries: Bool = false
+    ) throws {
+        guard !moduleID.isEmpty else { throw ModuleCompilationError.missingValue(path: "/meta/id") }
+        guard !asSeries || kind == .commentary else {
+            throw ModuleCompilationError.invalidValue(path: "asSeries", expected: "a commentary")
+        }
+        try Data().write(to: url, options: .withoutOverwriting)
+        do {
+            let queue = try makeDatabaseQueue(at: url)
+            try queue.write { db in
+                switch kind {
+                case .translation: try createTranslationSchema(in: db)
+                case .dictionary: try createDictionarySchema(in: db)
+                case .commentary where asSeries: try createSeriesSchema(in: db)
+                case .commentary: try createCommentarySchema(in: db)
+                case .book: try createBookSchema(in: db)
+                case .devotional: try createDevotionalSchema(in: db)
+                case .notes: try createNotesSchema(in: db, carryingMedia: false)
+                case .plan: try createPlanSchema(in: db)
+                case .highlights: try createHighlightsSchema(in: db)
+                case .quiz: try createQuizSchema(in: db)
+                }
+                try createFormatMetadata(in: db, kind: kind, moduleID: moduleID)
+            }
+            // A compiled schema includes the word lists and SQLite's statistics tables.
+            try optimize(queue)
+        } catch {
+            try? FileManager.default.removeItem(at: url)
+            throw error
+        }
+    }
+
+    /// Builds the search indexes and checks a database filled after
+    /// `makeEmptyDatabase(kind:moduleID:at:asSeries:)`. Close it before finishing.
+    public func finishDatabase(at url: URL) throws {
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: url.path])
+        }
+        let queue = try makeDatabaseQueue(at: url)
+        try queue.write { db in
+            // Every compiled FTS5 index reads its content from a separate table.
+            for index in try LampSearchWords.indexes(in: db) {
+                let table = index.quotedDatabaseIdentifier
+                try db.execute(sql: "INSERT INTO \(table)(\(table)) VALUES('rebuild')")
+            }
+        }
+        try optimize(queue)
+        try queue.close()
+        try verifyDatabase(at: url)
+    }
+
     public func compile(
         sourceURL: URL,
         destinationURL: URL? = nil

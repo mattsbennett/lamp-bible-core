@@ -102,7 +102,7 @@ extension LampModuleCompiler {
         return isHex ? color.uppercased() : color
     }
 
-    private func createHighlightsSchema(in db: Database) throws {
+    func createHighlightsSchema(in db: Database) throws {
         try db.execute(sql: """
             CREATE TABLE highlight_meta (
                 id TEXT PRIMARY KEY,

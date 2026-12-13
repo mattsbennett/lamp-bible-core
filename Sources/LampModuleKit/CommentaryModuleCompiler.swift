@@ -92,7 +92,7 @@ extension LampModuleCompiler {
         return ["commentary_books": 1, "commentary_units": builder.units.count, "commentary_front_matter": builder.frontMatterRows.count]
     }
 
-    private func createCommentarySchema(in db: Database) throws {
+    func createCommentarySchema(in db: Database) throws {
         try db.execute(sql: """
             CREATE TABLE commentary_books (
                 id TEXT PRIMARY KEY,

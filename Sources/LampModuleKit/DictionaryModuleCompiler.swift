@@ -131,7 +131,7 @@ extension LampModuleCompiler {
         )
     }
 
-    private func createDictionarySchema(in db: Database) throws {
+    func createDictionarySchema(in db: Database) throws {
         try db.execute(sql: """
             CREATE TABLE module_metadata (
                 id TEXT PRIMARY KEY,

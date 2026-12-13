@@ -7,7 +7,7 @@ public struct LampInstalledModule: Identifiable, Equatable, Sendable {
     public let name: String
     public let abbreviation: String?
     public let language: String?
-    public let compressedByteCount: Int
+    public internal(set) var compressedByteCount: Int
     public let isBundled: Bool
     /// Whether a translation declares its words tagged with Strong's numbers
     /// (`features.strongs`), which the apps mark it by. A name no longer
@@ -1909,6 +1909,7 @@ public enum LampBibleReferenceFormatter {
 public enum LampLibraryError: Error, LocalizedError, Equatable, Sendable {
     case invalidFileExtension
     case decompressionFailed
+    case databaseNotFinished
     /// The module unpacks to more than Lamp takes (`LampZlib.largestModule`).
     case moduleTooLarge
     /// The media a module carries (`LampModuleMedia`) fails a check, for
@@ -1937,6 +1938,8 @@ public enum LampLibraryError: Error, LocalizedError, Equatable, Sendable {
             return "Choose a file with the .lamp extension."
         case .decompressionFailed:
             return "The file is not a valid compressed Lamp module."
+        case .databaseNotFinished:
+            return "Finish and close the module database in DELETE journal mode before installing it."
         case .moduleTooLarge:
             return "The module unpacks to more than Lamp can take."
         case .invalidModuleMedia(let reason):

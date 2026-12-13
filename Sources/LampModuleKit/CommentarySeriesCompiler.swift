@@ -664,7 +664,7 @@ extension LampModuleCompiler {
     /// The tables `commentary_series_to_sqlite.py` creates, as it creates
     /// them: what the phone's series import and the readers expect of a
     /// series file.
-    private func createSeriesSchema(in db: Database) throws {
+    func createSeriesSchema(in db: Database) throws {
         try db.execute(sql: """
             CREATE TABLE series_meta (
                 id TEXT PRIMARY KEY,
