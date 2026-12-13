@@ -1,0 +1,1102 @@
+import Foundation
+import Testing
+@testable import LampCore
+
+struct LampWritingReviewPageChangeTests {
+    // MARK: - What the page is told a restore would do
+
+    /// The crossing is positional: one entry to each range the marks are
+    /// drawn in, in the order they stand, because that is the order the
+    /// page finds its markers in. An entry that did not line up would put
+    /// one passage's wording under another's button.
+    private func changes(
+        _ review: LampWritingReview, in text: String
+    ) -> [LampWritingReview.Change?] {
+        review.changes(in: text, ranges: review.highlightedRanges(in: text))
+    }
+
+    @Test func thePageIsToldWhatComesBackAndWhatGoes() throws {
+        let review = LampWritingReview(writingID: "w")
+            .markingAssistantChange(from: "The quick brown fox.", to: "The slow red fox.")
+        let told = changes(review, in: "The slow red fox.")
+        #expect(told.count == 1)
+        #expect(told[0]?.now == "slow red")
+        #expect(told[0]?.before == "quick brown")
+        #expect(told[0]?.reason == nil)
+    }
+
+    /// What goes is the mark *and* the space the assistant put in with it,
+    /// so the page shows the writer the same thing the restore does.
+    @Test func whatGoesIncludesTheSpaceThatCameWithIt() throws {
+        let review = LampWritingReview(writingID: "w")
+            .markingAssistantChange(from: "One two.", to: "One alpha two.")
+        let told = changes(review, in: "One alpha two.")
+        #expect(told[0]?.now == "alpha ")
+        #expect(told[0]?.before == "")
+    }
+
+    /// Where the assistant only took words out there is nothing to see in
+    /// the text at all, which is why the page is told rather than left to
+    /// work it out from a zero-width marker.
+    @Test func aPlaceWordsWereTakenOutSaysWhatWouldComeBack() throws {
+        let old = "First sentence. Second sentence. Third sentence."
+        let review = LampWritingReview(writingID: "w")
+            .markingAssistantChange(from: old, to: "First sentence. Third sentence.")
+        let told = changes(review, in: "First sentence. Third sentence.")
+        #expect(told[0]?.now == "")
+        #expect(told[0]?.before == "Second sentence. ")
+    }
+
+    @Test func aPassageTypedIntoSaysWhyItCannotComeBack() throws {
+        let review = LampWritingReview(writingID: "w")
+            .markingAssistantChange(from: "One two three.", to: "One alpha beta three.")
+        let typed = "One alpha mine beta three."
+        let carried = review.carryingWriterEdit(from: "One alpha beta three.", to: typed)
+        let told = changes(carried, in: typed)
+        #expect(told.allSatisfy { $0?.before == nil })
+        #expect(told.contains { $0?.reason == "edited" })
+    }
+
+    /// A passage whose wording was never kept is not the writer's doing, so
+    /// the page is given nothing to say about it rather than a reason that
+    /// would read as an accusation.
+    @Test func aPassageWhoseWordingWasNeverKeptSaysNothing() throws {
+        var review = LampWritingReview(writingID: "w")
+            .markingAssistantChange(from: "The quick brown fox.", to: "The slow red fox.")
+        review.wordings = []
+        #expect(changes(review, in: "The slow red fox.") == [nil])
+    }
+
+    /// The page presses by this label, not by a range of the writing's
+    /// Markdown: it widens a range to a whole link when it writes markers,
+    /// which put two changes in one link label under one button.
+    @Test func eachEntryNamesTheMarksItsPassageStandsIn() throws {
+        let review = LampWritingReview(writingID: "w")
+            .markingAssistantChange(from: "The quick brown fox.", to: "The slow red fox.")
+        let told = changes(review, in: "The slow red fox.")
+        let id = try #require(review.marks.first?.id)
+        #expect(told[0]?.id == id.uuidString)
+    }
+
+    @Test func anEntryNamingSeveralMarksSortsThem() throws {
+        let one = UUID(uuidString: "FFFFFFFF-0000-0000-0000-000000000001")!
+        let two = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
+        #expect(LampWritingReview.Change.id(of: [one, two]) == "\(two.uuidString),\(one.uuidString)")
+    }
+
+    @Test func thereIsOneEntryToEachDrawnPassageInTheOrderTheyStand() throws {
+        let old = "Alpha stands here.\n\nBeta stands here.\n\nGamma stands here."
+        let new = "Alpha sits here.\n\nBeta stands here.\n\nGamma rests here."
+        let review = LampWritingReview(writingID: "w").markingAssistantChange(from: old, to: new)
+        let told = changes(review, in: new)
+        #expect(told.count == review.highlightedRanges(in: new).count)
+        #expect(told.compactMap { $0?.before } == ["stands", "stands"])
+        #expect(told.compactMap { $0?.now } == ["sits", "rests"])
+    }
+}
+
+@MainActor
+struct LampWritingReviewSessionTests {
+    private func library() throws -> URL {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("review-session-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        return root
+    }
+
+    @MainActor
+    private final class Clock {
+        struct Wait: Sendable {
+            let duration: Duration
+            let wake: AsyncStream<Void>.Continuation
+            let finished: AsyncStream<Void>
+            func release() { wake.finish() }
+        }
+
+        private let waits = AsyncStream<Wait>.makeStream()
+        private(set) var cancelled: [Duration] = []
+
+        func sleep(_ duration: Duration) async throws {
+            let (stream, wake) = AsyncStream<Void>.makeStream()
+            let (finished, end) = AsyncStream<Void>.makeStream()
+            defer { end.finish() }
+            waits.continuation.yield(Wait(duration: duration, wake: wake, finished: finished))
+            for await _ in stream {}
+            if Task.isCancelled { cancelled.append(duration) }
+            try Task.checkCancellation()
+        }
+
+        func next(_ duration: Duration) async -> Wait {
+            var iterator = waits.stream.makeAsyncIterator()
+            let wait = await iterator.next()!
+            #expect(wait.duration == duration)
+            return wait
+        }
+    }
+
+    private typealias Session = LampWritingReviewSession
+    private typealias Place = LampWritingReviewPlace
+
+    @MainActor
+    private final class Events {
+        var shown: [Session.Shown] = []
+        var writes: [Place] = []
+        var holds = 0
+        var owed: Set<UUID> = []
+        var pressed: [Session.Clear] = []
+        var registrations: [Set<UUID>] = []
+        var places: [Place] = []
+        var readings: [Session.Clear] = []
+        var queue: Task<Void, Never>?
+
+        func begin(_ place: Place, _ clear: Session.Clear) -> @MainActor (Task<Bool, Never>) -> Void {
+            let ids = owed
+            pressed.append(clear)
+            places.append(place)
+            return { [self] written in
+                registrations.append(ids)
+                queue = Task { [queue] in
+                    await queue?.value
+                    if await written.value { self.readings.append(clear) }
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private final class Fixture {
+        let clock = Clock()
+        let events = Events()
+        let shared = LampWritingReviewTexts()
+        let session: Session
+        var last: Session.Shown { events.shown.last! }
+        var deliveries: [Session.Delivery] { events.shown.compactMap(\.delivery) }
+
+        init(work: LampWritingReviewWork? = nil, operations: Session.Operations = .init()) {
+            session = Session(
+                work: work ?? LampWritingReviewWork(), texts: shared,
+                hold: { [events] in
+                    events.holds += 1
+                    return { events.holds -= 1 }
+                },
+                clearing: events.begin, didWrite: { [events] in events.writes.append($0) },
+                sleep: clock.sleep, operations: operations
+            )
+            session.onShown = { [events] in events.shown.append($0) }
+        }
+
+        /// Follow through the first read and stop at the poll, leaving
+        /// subsequent reads and every settle under the test's control.
+        func start(_ root: URL, _ text: String, id: String = "w", document: String? = nil) async {
+            let following = Task {
+                await session.follow(writingID: id, document: document, text: text, libraryRootURL: root, isShown: true)
+            }
+            _ = await clock.next(.seconds(1))
+            following.cancel()
+            await following.value
+            await session.drawn()
+        }
+
+        func finish() async {
+            await events.queue?.value
+            await session.drawn()
+        }
+
+        func settle() async {
+            await clock.next(.milliseconds(300)).release()
+            await session.settled()
+        }
+    }
+
+    @Test func theMarksAreReadAndCounted() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LampWritingReviewStore(rootURL: root)
+        let new = "One deux three.\n\nFour cinq six."
+        try store.save(LampWritingReview(writingID: "w").markingAssistantChange(
+            from: "One two three.\n\nFour five six.", to: new
+        ))
+        let fixture = Fixture()
+        await fixture.start(root, new)
+        #expect(fixture.last.count == 2)
+        #expect(fixture.last.ranges.map { (new as NSString).substring(with: $0) } == ["deux", "cinq"])
+    }
+
+    /// Review's case: the writer types into a marked passage and clears it
+    /// before the save that would carry the marks. The clear still lands.
+    @Test func aClearAfterTypingIntoAMarkStillClears() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LampWritingReviewStore(rootURL: root)
+        let new = "One alpha beta gamma three."
+        try store.save(LampWritingReview(writingID: "w").markingAssistantChange(from: "One two three.", to: new))
+        let fixture = Fixture()
+        let session = fixture.session
+        await fixture.start(root, new)
+        #expect(fixture.last.count == 1)
+
+        let typed = "One alpha mine beta gamma three."
+        session.textChanged(typed)
+        session.clear(range: (typed as NSString).range(of: "gamma"))
+        await fixture.finish()
+        await fixture.settle()
+        let review = try store.review(writingID: "w")
+        #expect(review.highlightedRanges(in: typed).map { (typed as NSString).substring(with: $0) } == ["alpha", "beta"])
+    }
+
+    /// Codex's case: the ✓ is pressed on text the page holds but has not
+    /// reported yet, twice, and typing goes on past both before the text is
+    /// reported. Each clear lands, in the text it was made in.
+    @Test func clearsAheadOfTheirTextLandAsTypingGoesOn() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LampWritingReviewStore(rootURL: root)
+        let new = "One alpha three.\n\nFour beta six.\n\nSeven gamma nine."
+        try store.save(LampWritingReview(writingID: "w").markingAssistantChange(
+            from: "One two three.\n\nFour five six.\n\nSeven eight nine.", to: new
+        ))
+        let firstResult = Gate(), secondResult = Gate()
+        defer { firstResult.release(); secondResult.release() }
+        let results = Log<Bool>()
+        var ops = Session.Operations()
+        ops.result = { write in
+            let result = await write.value
+            await (results.append(true) == 1 ? firstResult : secondResult).pause()
+            return result
+        }
+        let fixture = Fixture(operations: ops)
+        let session = fixture.session
+        await fixture.start(root, new)
+        #expect(fixture.last.count == 3)
+
+        let first = "One alpha three.\n\nFour beta six. More."
+        let written = session.clear(markedMarkdown: marking("beta", in: first), pageText: first)
+        await firstResult.entered()
+        let second = "One alpha three.\n\nFour beta six. More.\n\nSeven gamma nine. And"
+        session.clear(markedMarkdown: marking("alpha", in: second), pageText: second)
+        let reported = "One alpha three.\n\nFour beta six. More.\n\nSeven gamma nine. And more."
+        session.textChanged(reported)
+        await secondResult.entered()
+        firstResult.release()
+        _ = await written?.value
+        secondResult.release()
+        await fixture.finish()
+        await fixture.settle()
+        let review = try store.review(writingID: "w")
+        let known = fixture.shared.known(for: Place(writingID: "w"))
+        #expect(review.carryingToText(reported, from: known).highlightedRanges(in: reported)
+            .map { (reported as NSString).substring(with: $0) } == ["gamma"])
+        #expect(fixture.last.count == 1)
+    }
+
+    /// The page takes a block's marks off as its ✓ is pressed, so every
+    /// clear from it is answered with the marks, drawn again and sent: one
+    /// that changes nothing in the record, and one this cannot place,
+    /// would otherwise leave whatever the page took off, off.
+    @Test func aClearFromThePageIsAlwaysAnsweredWithTheMarks() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LampWritingReviewStore(rootURL: root)
+        let id = "answered-\(UUID().uuidString)"
+        let new = "One alpha three.\n\nFour five six."
+        try store.save(LampWritingReview(writingID: id).markingAssistantChange(
+            from: "One two three.\n\nFour five six.", to: new
+        ))
+        let fixture = Fixture()
+        let session = fixture.session
+        await fixture.start(root, new, id: id)
+        #expect(fixture.last.count == 1 && fixture.deliveries.count > 0)
+        let before = try store.review(writingID: id)
+
+        // A block with no marks in it: the record is unchanged.
+        let original = try #require(fixture.last.delivery?.markedMarkdown)
+        let settled = fixture.deliveries.count
+        session.clear(
+            markedMarkdown: new.replacingOccurrences(
+                of: "Four five six.", with: "\(LampWritingReview.markStart)Four five six.\(LampWritingReview.markEnd)"
+            ),
+            pageText: new
+        )
+        await fixture.finish()
+        #expect(fixture.deliveries.count == settled + 1)
+        #expect(fixture.last.delivery?.markedMarkdown == original)
+        #expect(try store.review(writingID: id) == before)
+
+        // Text neither here nor the page's: nothing can be placed.
+        let placed = fixture.deliveries.count
+        session.clear(markedMarkdown: "Elsewhere \(LampWritingReview.markStart)entirely\(LampWritingReview.markEnd).")
+        await fixture.finish()
+        #expect(fixture.deliveries.count == placed + 1)
+        #expect(fixture.last.delivery?.markedMarkdown == original)
+        #expect(try store.review(writingID: id) == before)
+    }
+
+    /// The owner's case (2026-11-26): a ✓ was accepted, unaccepted and
+    /// accepted again a second later. The page takes the marks off as it is
+    /// pressed; a draw worked out from the record before the clear landed
+    /// (one already running, or one asked for while the write was in
+    /// flight) sent them back. Nothing sent after the press may hold the
+    /// cleared mark.
+    @Test func nothingSentWhileAClearIsWrittenPutsItsMarkBack() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try markedStore(root)
+        let old = Gate(), write = Gate()
+        defer { old.release(); write.release() }
+        let draws = Log<String>()
+        var ops = Session.Operations()
+        let draw = ops.draw
+        ops.draw = { review, text, known, sends in
+            let result = await draw(review, text, known, sends)
+            if draws.append(text) == 2 { await old.pause() }
+            return result
+        }
+        ops.result = {
+            let result = await $0.value
+            await write.pause()
+            return result
+        }
+        let fixture = Fixture(operations: ops)
+        let session = fixture.session
+        await fixture.start(root, body)
+        #expect(fixture.last.count == 1 && fixture.last.delivery?.markedMarkdown?.contains("alpha") == true)
+        let before = fixture.events.shown.count
+        session.clear(markedMarkdown: "Elsewhere")
+        await old.entered()
+        let drawing = session.drawing
+        session.clear(markedMarkdown: marking("alpha", in: body), pageText: body)
+        await write.entered()
+        session.clear(markedMarkdown: "Elsewhere")
+        old.release()
+        await drawing?.value
+        await session.drawn()
+        #expect(fixture.events.shown.count == before)
+        write.release()
+        await fixture.finish()
+        #expect(fixture.events.shown.count == before + 1)
+        #expect(fixture.last.count == 0)
+        #expect(fixture.last.delivery != nil && fixture.last.delivery?.markedMarkdown == nil)
+    }
+
+    /// The owner's footnote (2026-11-26): a passage reaching into a
+    /// footnote through its label, and a footnote opening with bold, are
+    /// cleared whole by the footnote's ✓. The page asks from inside the
+    /// `**`, after the label it draws apart; a selection would not reach.
+    @Test func aFootnotesCheckClearsItsLabelAndOpeningEmphasis() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LampWritingReviewStore(rootURL: root)
+        let id = "footnote-\(UUID().uuidString)"
+        let new = "Body here.\n\n[^1]: **Note** on it."
+        try store.save(LampWritingReview(writingID: id).markingAssistantChange(from: "Body here.", to: new))
+        let fixture = Fixture()
+        let session = fixture.session
+        await fixture.start(root, new, id: id)
+        #expect(fixture.last.count == 1)
+        let line = (new as NSString).range(of: "[^1]: **Note** on it.")
+        // What the page sends for the footnote's block: its text, from
+        // inside the bold.
+        let pressed = "Body here.\n\n[^1]: **\(LampWritingReview.markStart)Note** on it.\(LampWritingReview.markEnd)"
+        session.clear(markedMarkdown: pressed, pageText: new, wholeBlock: true)
+        await fixture.finish()
+        let left = (try? store.review(writingID: id))?.highlightedRanges(in: new)
+            .filter { NSIntersectionRange($0, line).length > 0 } ?? [line]
+        #expect(left.isEmpty)
+    }
+
+    /// Codex's case: markers can change how the page writes what is round
+    /// them, so the marked Markdown with its markers taken out is text the
+    /// page never held. A page that sends no text of its own clears only
+    /// where its marked Markdown matches the writing here, and nothing is
+    /// remembered from it.
+    @Test func aClearWithNoPageTextIsMadeOnlyInTheWritingHere() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LampWritingReviewStore(rootURL: root)
+        let id = "no-page-text-\(UUID().uuidString)"
+        let new = "One alpha three.\n\nFour beta six."
+        try store.save(LampWritingReview(writingID: id).markingAssistantChange(
+            from: "One two three.\n\nFour five six.", to: new
+        ))
+        let before = try store.review(writingID: id)
+        let fixture = Fixture()
+        let session = fixture.session
+        await fixture.start(root, new, id: id)
+        #expect(fixture.last.count == 2)
+
+        let ahead = "One alpha three.\n\nFour beta six. More."
+        session.clear(markedMarkdown: ahead.replacingOccurrences(
+            of: "beta", with: "\(LampWritingReview.markStart)beta\(LampWritingReview.markEnd)"
+        ))
+        await fixture.finish()
+        #expect(fixture.events.pressed.isEmpty)
+        #expect(try store.review(writingID: id) == before)
+        #expect(!session.texts.contains(ahead))
+    }
+
+    /// Codex's case: a selection inside an autolink. The page (iOS a70d4db,
+    /// its script in the Mac's copy) takes the whole link between its
+    /// markers and writes it as it always does, and sends its own text
+    /// beside it; the clear lands, from the writing here or from that text.
+    @Test func aSelectionInsideAnAutolinkClears() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LampWritingReviewStore(rootURL: root)
+        let id = "autolink-\(UUID().uuidString)"
+        let link = "<https://example.org>"
+        let new = "See \(link) now."
+        try store.save(LampWritingReview(writingID: id).markingAssistantChange(from: "See it now.", to: new))
+        let fixture = Fixture()
+        let session = fixture.session
+        await fixture.start(root, new, id: id)
+        #expect(fixture.last.count == 1)
+
+        let marked = "See \(LampWritingReview.markStart)\(link)\(LampWritingReview.markEnd) now."
+        session.clear(markedMarkdown: marked, pageText: new)
+        await fixture.finish()
+        #expect((try? store.review(writingID: id))?.isEmpty == true)
+
+        // Ahead of the writing here: made in the page's own text.
+        try store.save(LampWritingReview(writingID: id + "-ahead").markingAssistantChange(from: "See it now.", to: new))
+        let ahead = new + " More."
+        let second = Fixture()
+        let other = second.session
+        await second.start(root, new, id: id + "-ahead")
+        #expect(second.last.count == 1)
+        other.clear(
+            markedMarkdown: "See \(LampWritingReview.markStart)\(link)\(LampWritingReview.markEnd) now. More.",
+            pageText: ahead
+        )
+        await second.finish()
+        #expect((try? store.review(writingID: id + "-ahead"))?.isEmpty == true)
+    }
+
+    /// Codex's case: typing into a marked passage, not yet saved, splits it.
+    /// Both halves are still counted and drawn, not nothing.
+    @Test func unsavedTypingIntoAMarkKeepsItCounted() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LampWritingReviewStore(rootURL: root)
+        let new = "One alpha beta gamma three."
+        try store.save(LampWritingReview(writingID: "w").markingAssistantChange(from: "One two three.", to: new))
+        let fixture = Fixture()
+        let session = fixture.session
+        await fixture.start(root, new)
+        #expect(fixture.last.count == 1)
+
+        let typed = "One alpha mine beta gamma three."
+        session.textChanged(typed)
+        await fixture.settle()
+        #expect(fixture.last.ranges.map { (typed as NSString).substring(with: $0) } == ["alpha", "beta gamma"])
+        #expect(fixture.last.count > 0)
+    }
+
+    /// Codex's case: another window took the assistant's draft in, and its
+    /// marks are made, but its save has not landed. A clear in a window that
+    /// still holds the text before carries nothing from the draft it never
+    /// held, so the draft's new words keep their mark.
+    @Test func aClearLeavesTheMarksOfADraftItsWindowNeverHeld() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LampWritingReviewStore(rootURL: root)
+        let id = "other-window-\(UUID().uuidString)"
+        let held = "One alpha three.\n\nFour five six."
+        let draft = "One alpha three.\n\nFour beta six."
+        try store.save(
+            LampWritingReview(writingID: id)
+                .markingAssistantChange(from: "One two three.\n\nFour five six.", to: held)
+                .markingAssistantChange(from: held, to: draft)
+        )
+        let fixture = Fixture()
+        fixture.shared.remember(draft, for: Place(writingID: id))
+        let session = fixture.session
+        await fixture.start(root, held, id: id)
+        #expect(fixture.last.count == 1)
+
+        session.clear(range: (held as NSString).range(of: "alpha"))
+        await fixture.finish()
+        let review = try store.review(writingID: id)
+        #expect(review.highlightedRanges(in: draft).map { (draft as NSString).substring(with: $0) } == ["beta"])
+    }
+
+    /// Codex's case: the window takes an assistant's draft in and the
+    /// writer types into it before the text settles. The draft is held at
+    /// once, so a clear still carries its mark from it.
+    @Test func aDraftTakenInIsHeldBeforeTypingIntoIt() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LampWritingReviewStore(rootURL: root)
+        let id = "draft-held-\(UUID().uuidString)"
+        let before = "One two three."
+        let draft = "One alpha beta gamma three."
+        try store.save(LampWritingReview(writingID: id).markingAssistantChange(from: before, to: draft))
+        let fixture = Fixture()
+        let session = fixture.session
+        await fixture.start(root, before, id: id)
+        #expect(session.texts == [before])
+
+        session.holds(draft)
+        let typed = "One alpha mine beta gamma three."
+        session.textChanged(typed)
+        session.clear(range: (typed as NSString).range(of: "gamma"))
+        await fixture.finish()
+        await fixture.settle()
+        let review = try store.review(writingID: id)
+        #expect(review.highlightedRanges(in: typed).map { (typed as NSString).substring(with: $0) } == ["alpha", "beta"])
+    }
+
+    /// Codex's case: marks turned off and on again, with an edit between.
+    /// The texts the editor held before are kept, to carry from.
+    @Test func turningMarksOffAndOnKeepsTheTextsHeld() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let id = "off-and-on-\(UUID().uuidString)"
+        let fixture = Fixture()
+        let session = fixture.session
+        await fixture.start(root, "One alpha three.", id: id)
+        #expect(session.texts == ["One alpha three."])
+        await session.follow(writingID: id, text: "One alpha three. More.", libraryRootURL: root, isShown: false)
+        await fixture.start(root, "One alpha three. More.", id: id)
+        #expect(session.texts == ["One alpha three.", "One alpha three. More."])
+        await fixture.start(root, "Else.", id: "another-\(id)")
+        #expect(session.texts == ["Else."])
+    }
+
+    /// Stop after the operation has its result, before the session takes
+    /// it up. Neither the file lock nor an executor thread is held.
+    private final class Gate: Sendable {
+        private let arrived = AsyncStream<Void>.makeStream()
+        private let resume = AsyncStream<Void>.makeStream()
+
+        func pause() async {
+            arrived.continuation.finish()
+            for await _ in resume.stream {}
+        }
+
+        func entered() async {
+            for await _ in arrived.stream {}
+        }
+
+        func release() { resume.continuation.finish() }
+    }
+
+    private final class Log<Value: Sendable>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var entries: [Value] = []
+        var values: [Value] { lock.withLock { entries } }
+
+        @discardableResult
+        func append(_ value: Value) -> Int {
+            lock.withLock {
+                entries.append(value)
+                return entries.count
+            }
+        }
+    }
+
+    private let body = "One alpha three.\n\nFour five six."
+    private func markedStore(_ root: URL, document: String? = nil) throws -> LampWritingReviewStore {
+        let store = LampWritingReviewStore(rootURL: root)
+        try store.save(LampWritingReview(writingID: "w", document: document)
+            .markingAssistantChange(from: "One two three.\n\nFour five six.", to: body))
+        return store
+    }
+
+    private func marking(_ word: String, in text: String) -> String {
+        text.replacingOccurrences(of: word, with: "\(LampWritingReview.markStart)\(word)\(LampWritingReview.markEnd)")
+    }
+
+    @Test func pollAndSettleRunIndependently() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try markedStore(root)
+        let reads = Log<Place>()
+        var ops = Session.Operations()
+        let snapshot = ops.snapshot
+        ops.snapshot = { store, place in
+            reads.append(place)
+            return await snapshot(store, place)
+        }
+        let fixture = Fixture(operations: ops)
+        let session = fixture.session
+        let following = Task {
+            await session.follow(writingID: "w", text: body, libraryRootURL: root, isShown: true)
+        }
+        defer { following.cancel() }
+        let poll = await fixture.clock.next(.seconds(1))
+        await session.drawn()
+        #expect(reads.values.count == 1)
+        session.textChanged(body + " A")
+        let first = await fixture.clock.next(.milliseconds(300))
+        session.textChanged(body + " B")
+        let second = await fixture.clock.next(.milliseconds(300))
+        first.release()
+        for await _ in first.finished {}
+        second.release()
+        await session.settled()
+        #expect(!session.texts.contains(body + " A"))
+        #expect(fixture.last.text == body + " B")
+        #expect(fixture.events.shown.count == 3)
+        #expect(reads.values.count == 1)
+        poll.release()
+        _ = await fixture.clock.next(.seconds(1))
+        following.cancel()
+        await following.value
+        #expect(reads.values.count == 2)
+        #expect(fixture.clock.cancelled == [.milliseconds(300), .seconds(1)])
+    }
+
+    @Test func externalReloadUsesTheSameWriteExclusion() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let gate = Gate()
+        defer { gate.release() }
+        let reads = Log<Place>()
+        var ops = Session.Operations()
+        let snapshot = ops.snapshot
+        ops.snapshot = { store, place in
+            reads.append(place)
+            return await snapshot(store, place)
+        }
+        ops.result = { write in
+            let result = await write.value
+            await gate.pause()
+            return result
+        }
+        let fixture = Fixture(operations: ops)
+        await fixture.start(root, body)
+        #expect(fixture.last.count == 0)
+        _ = try markedStore(root)
+        await fixture.session.reload()
+        await fixture.session.drawn()
+        #expect(fixture.last.count == 1)
+        fixture.session.clearAll()
+        await gate.entered()
+        await fixture.session.reload()
+        #expect(reads.values.count == 2)
+        #expect(fixture.last.count == 1)
+        gate.release()
+        await fixture.finish()
+        #expect(fixture.last.count == 0)
+    }
+
+    @Test func aReadAcrossACompletedWriteIsDropped() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try markedStore(root)
+        let gate = Gate()
+        defer { gate.release() }
+        let reads = Log<Place>()
+        var ops = Session.Operations()
+        let snapshot = ops.snapshot
+        ops.snapshot = { store, place in
+            guard let read = await snapshot(store, place) else { return nil }
+            if reads.append(place) == 2 {
+                await gate.pause()
+                return .init(review: read.review, modified: Date(timeIntervalSince1970: 12))
+            }
+            return read
+        }
+        let fixture = Fixture(operations: ops)
+        await fixture.start(root, body)
+        #expect(fixture.last.restorable.count == 1)
+        let reload = Task { await fixture.session.reload() }
+        await gate.entered()
+        fixture.session.clearAll()
+        await fixture.finish()
+        let cleared = fixture.events.shown.count
+        gate.release()
+        await reload.value
+        await fixture.session.drawn()
+        #expect(fixture.events.shown.count == cleared)
+        #expect(fixture.last.count == 0 && fixture.last.restorable.isEmpty)
+        #expect(fixture.last.ranges.isEmpty && fixture.last.restorations.isEmpty)
+        #expect(fixture.last.status == .read && fixture.last.text == body)
+    }
+
+    @Test func twoOutstandingWritesHoldOnlyTheirOwnPlace() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try markedStore(root)
+        _ = try markedStore(root, document: "other.md")
+        let first = Gate(), second = Gate()
+        defer { first.release(); second.release() }
+        let writes = Log<Bool>()
+        var ops = Session.Operations()
+        ops.result = {
+            let result = await $0.value
+            await (writes.append(true) == 1 ? first : second).pause()
+            return result
+        }
+        let fixture = Fixture(operations: ops)
+        let session = fixture.session
+        await fixture.start(root, body)
+        let before = fixture.events.shown.count
+        let one = session.clear(range: (body as NSString).range(of: "five"))
+        await first.entered()
+        session.clearAll()
+        await second.entered()
+        first.release()
+        _ = await one?.value
+        session.clear(markedMarkdown: "Elsewhere")
+        await session.drawn()
+        #expect(fixture.events.shown.count == before)
+        second.release()
+        await fixture.finish()
+        #expect(fixture.last.count == 0 && fixture.events.shown.count == before + 1)
+
+        let work = LampWritingReviewWork()
+        let pending = work.reserve()
+        defer { pending.giveUp() }
+        let other = Fixture(work: work)
+        await other.start(root, body, document: "other.md")
+        other.session.clearAll()
+        _ = try markedStore(root)
+        await other.start(root, body)
+        #expect(other.last.status == .read && other.last.place == Place(writingID: "w") && other.last.count == 1)
+        pending.giveUp()
+        await other.finish()
+        #expect(other.last.place == Place(writingID: "w") && other.last.count == 1)
+    }
+
+    @Test func aFailedClearStillAnswersAndTypingLeavesThatAnswerAlone() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try markedStore(root)
+        var ops = Session.Operations()
+        ops.update = { _, _, _ in nil }
+        let fixture = Fixture(operations: ops)
+        let session = fixture.session
+        await fixture.start(root, body)
+        let before = fixture.deliveries.count
+        session.clear(markedMarkdown: marking("alpha", in: body), pageText: body)
+        await fixture.finish()
+        #expect(fixture.events.holds == 0 && fixture.events.writes.isEmpty)
+        #expect(fixture.deliveries.count == before + 1)
+        let marked = try #require(fixture.last.delivery?.markedMarkdown)
+        session.textChanged(body + " More.")
+        await fixture.settle()
+        #expect(fixture.last.delivery == nil)
+        #expect(fixture.deliveries.last?.markedMarkdown == marked)
+        session.clear(markedMarkdown: "Elsewhere", reply: nil)
+        await session.drawn()
+        #expect(fixture.deliveries.count == before + 1)
+        session.clear(markedMarkdown: "Elsewhere", reply: .inText(body))
+        await session.drawn()
+        #expect(fixture.last.text == body && fixture.last.delivery != nil)
+    }
+
+    @Test func proseRunsIndependentlyAndDocumentWritesPrecedeRenameEvenAfterRelease() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try markedStore(root)
+        _ = try markedStore(root, document: "notes.md")
+        let order = Log<String>()
+        var runs = 0
+        let work = LampWritingReviewWork {
+            runs += 1
+            return {}
+        }
+        let reservation = work.reserve()
+        defer { reservation.giveUp() }
+        var ops = Session.Operations()
+        let update = ops.update
+        ops.update = { store, place, edit in
+            order.append(place.document ?? "prose")
+            return update(store, place, edit)
+        }
+        var fixture: Fixture? = Fixture(work: work, operations: ops)
+        let events = try #require(fixture?.events)
+        await fixture?.start(root, body)
+        let prose = fixture?.session.clearAll()
+        // A run takes a second work-line hold synchronously. Release the
+        // reservation before awaiting a wrongly queued prose write.
+        if runs != 1 { reservation.giveUp() }
+        #expect(runs == 1)
+        #expect(await prose?.value == true)
+        #expect(events.holds == 0)
+        await fixture?.start(root, body, document: "notes.md")
+        let document = fixture?.session.clearAll()
+        #expect(events.holds == 1)
+        work.run {
+            order.append("rename")
+            do {
+                var moved = try store.review(writingID: "w", document: "notes.md")
+                moved.document = "renamed.md"
+                try store.save(moved)
+                try store.remove(writingID: "w", document: "notes.md")
+            } catch { Issue.record(error) }
+        }
+        let released = { [weak session = fixture?.session] in session == nil }
+        fixture = nil
+        #expect(released())
+        let filled = reservation.fill { order.append("reserved") }
+        #expect(filled)
+        await work.drained()
+        #expect(await document?.value == true)
+        await events.queue?.value
+        #expect(order.values == ["prose", "reserved", "notes.md", "rename"])
+        #expect(try store.review(writingID: "w", document: "renamed.md").isEmpty)
+        #expect(events.holds == 0 && events.writes.map(\.document) == [nil, "notes.md"])
+    }
+
+    @Test func onlyDrawingCarriesFromAnotherEditorsDraft() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try markedStore(root)
+        let drawn = Log<[String]>(), cleared = Log<[String]>()
+        var ops = Session.Operations()
+        let draw = ops.draw, clear = ops.clear
+        ops.draw = {
+            drawn.append($2)
+            return await draw($0, $1, $2, $3)
+        }
+        ops.clear = {
+            cleared.append($3)
+            return clear($0, $1, $2, $3)
+        }
+        let fixture = Fixture(operations: ops)
+        let session = fixture.session
+        fixture.shared.remember("other draft", for: Place(writingID: "w"))
+        await fixture.start(root, body)
+        session.clear(range: (body as NSString).range(of: "alpha"))
+        await fixture.finish()
+        #expect(drawn.values.first == ["other draft", body])
+        #expect(cleared.values == [[body]])
+        for i in 0..<28 { session.holds("draft \(i)") }
+        await session.follow(writingID: "w", text: "hidden", libraryRootURL: root, isShown: false)
+        await fixture.start(root, body)
+        let expected = (6..<28).map { "draft \($0)" } + ["hidden", body]
+        #expect(session.texts == expected)
+    }
+
+    @Test func aSelectionReachesOverHeadingSyntaxInUTF16() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LampWritingReviewStore(rootURL: root)
+        let text = "📖\n\n# Title"
+        let review = LampWritingReview(writingID: "w").markingAssistantChange(from: "📖\n\nTitle", to: text)
+        try store.save(review)
+        let fixture = Fixture()
+        await fixture.start(root, text)
+        let words = (text as NSString).range(of: "Title")
+        #expect(words.location == 6 && !review.isEmpty)
+        fixture.session.clear(range: words)
+        await fixture.finish()
+        #expect(fixture.events.pressed == [.passages(NSRange(location: 4, length: 7), text)])
+        #expect(try store.review(writingID: "w").isEmpty)
+    }
+
+    @Test func clearRegistrationsCaptureThePressAndReadOnlySuccessesInOrder() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try markedStore(root)
+        let first = Gate(), second = Gate()
+        defer { first.release(); second.release() }
+        let results = Log<Bool>()
+        var ops = Session.Operations()
+        ops.result = {
+            let result = await $0.value
+            switch results.append(true) {
+            case 1: await first.pause()
+            case 2: await second.pause()
+            default: return nil
+            }
+            return result
+        }
+        let fixture = Fixture(operations: ops)
+        let events = fixture.events
+        await fixture.start(root, body)
+        let a = UUID(), b = UUID()
+        events.owed = [a]
+        let page = body + " More."
+        let request = Session.Clear.passages((page as NSString).range(of: "alpha"), page)
+        fixture.session.clear(markedMarkdown: marking("alpha", in: page), pageText: page)
+        await first.entered()
+        events.owed.insert(b)
+        let all = fixture.session.clearAll()
+        await second.entered()
+        let failed = fixture.session.clear(range: (body as NSString).range(of: "five"))
+        #expect(events.registrations == [[a], [a, b], [a, b]])
+        #expect(events.places == Array(repeating: Place(writingID: "w"), count: 3))
+        #expect(events.pressed == [request, .all, .passages((body as NSString).range(of: "five"), body)])
+        #expect(await failed?.value == false)
+        second.release()
+        #expect(await all?.value == true)
+        #expect(events.readings.isEmpty)
+        first.release()
+        await fixture.finish()
+        #expect(events.readings == [request, .all])
+        #expect(events.writes.count == 2 && events.holds == 0)
+    }
+
+    @Test func planningUsesIDsAndExactCarriedPassagesAndDropsAStaleResult() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LampWritingReviewStore(rootURL: root)
+        let text = "[The red fox ran to the tall tree](https://example.org)"
+        let review = LampWritingReview(writingID: "w").markingAssistantChange(
+            from: "[The grey fox ran to the old tree](https://example.org)", to: text
+        )
+        try store.save(review)
+        let gate = Gate()
+        defer { gate.release() }
+        var ops = Session.Operations()
+        let plan = ops.plan
+        ops.plan = { range, text, review, known in
+            let outcome = await plan(range, text, review, known)
+            if text.contains("https://") { await gate.pause() }
+            return outcome
+        }
+        let fixture = Fixture(operations: ops)
+        let session = fixture.session
+        await fixture.start(root, text)
+        let marks = review.located(in: text)
+        #expect(marks.count == 2)
+        let id = try #require(marks.first { $0.ranges.contains((text as NSString).range(of: "red")) }?.id)
+        let chosen = await session.pageRestore(ids: id.uuidString, pageText: text)
+        #expect(chosen?.plan.marks == [id])
+        #expect(chosen?.restored == "[The grey fox ran to the tall tree](https://example.org)")
+        #expect(await session.pageRestore(ids: "bad,,ids", pageText: text) == nil)
+        let pending = Task { await session.restoring((text as NSString).range(of: "red")) }
+        await gate.entered()
+        session.clearAll()
+        await fixture.finish()
+        gate.release()
+        #expect(await pending.value == nil)
+
+        let base = "A plain word stands _firmly_ here."
+        let page = "A plain word stands *firmly* here."
+        let original = "A plain word stands here."
+        let spelling = LampWritingReview(writingID: "w").markingAssistantChange(from: original, to: base)
+        try store.save(spelling)
+        await fixture.start(root, base)
+        let ids = spelling.marks.map { $0.id.uuidString }.joined(separator: ",")
+        let carried = await session.pageRestore(ids: ids, pageText: page)
+        #expect(carried?.base == page && carried?.restored == original)
+        let different = await session.pageRestore(ids: ids, pageText: "Unrelated.")
+        #expect(different?.base == base && different?.restored == original)
+
+        let new = "One alpha beta three.\n\nFour cinq six."
+        try store.save(LampWritingReview(writingID: "w")
+            .markingAssistantChange(from: "One two three.\n\nFour five six.", to: new))
+        await fixture.start(root, new)
+        let edited = "One alpha mine beta three.\n\nFour cinq six."
+        #expect(await session.restoring(NSRange(location: 0, length: edited.utf16.count), in: edited) == .notExact)
+    }
+
+    @Test func aRestoreAfterSwitchingRecordsOnlyThePromisedMarksInTheOriginalDocument() async throws {
+        for unreviewable in [false, true] {
+            let root = try library()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let store = try markedStore(root, document: "b.md")
+            let a = Place(writingID: "w", document: "a.md")
+            let text = "The bird sat.\n\nThe sky is blue."
+            let review = LampWritingReview(writingID: "w", document: a.document)
+                .markingAssistantChange(from: "The cat sat.\n\nThe sky is grey.", to: "The dog sat.\n\nThe sky is grey.")
+                .markingAssistantChange(from: "The dog sat.\n\nThe sky is grey.", to: text)
+            try store.save(review)
+            let fixture = Fixture()
+            let session = fixture.session
+            await fixture.start(root, text, document: a.document)
+            let ids = fixture.last.restorable.map { $0.markID.uuidString }.joined(separator: ",")
+            let proposed = await session.pageRestore(ids: ids, pageText: nil)
+            let restore = try #require(proposed)
+            #expect(restore.plan.marks.count == 2)
+            let dog = try #require(restore.plan.edits.first { $0.unread && $0.replacement.contains("dog") })
+            let before = try store.snapshot(writingID: "w", document: "b.md")
+            if unreviewable {
+                await session.follow(writingID: "w", text: "Loose", libraryRootURL: root, isShown: false, hasMarks: false)
+                #expect(session.texts.isEmpty && fixture.last.status == .off)
+            } else {
+                await fixture.start(root, body, document: "b.md")
+                #expect(fixture.last.count == 1)
+            }
+            let shown = fixture.events.shown.count
+            let held = restore.restored + " More."
+            let done = AsyncStream<Void>.makeStream()
+            var completions: [Bool] = []
+            session.recordRestore(restore, held: held, for: a, only: [dog.markID], remarkingUnread: false) {
+                completions.append($0)
+                done.continuation.finish()
+            }
+            for await _ in done.stream {}
+            await session.drawn()
+            #expect(completions == [true])
+            #expect(fixture.events.writes == [a] && fixture.events.holds == 0)
+            #expect(fixture.events.shown.count == shown)
+            #expect(session.text == (unreviewable ? "Loose" : body))
+            #expect(try store.snapshot(writingID: "w", document: "b.md") == before)
+            let recorded = try store.review(writingID: "w", document: a.document)
+            #expect(recorded.restorations.map(\.markID) == [dog.markID])
+            #expect(Set(recorded.marks.map(\.id)) == Set(restore.plan.marks).subtracting([dog.markID]))
+            #expect(fixture.shared.known(for: a).suffix(2) == [text, held])
+        }
+    }
+
+    @Test func anImmediateRestoreChangesTextButDelayedRecordingKeepsLaterTyping() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try markedStore(root)
+        let fixture = Fixture()
+        let session = fixture.session
+        await fixture.start(root, body)
+        let id = try #require(fixture.last.restorable.first?.markID)
+        let planned = await session.pageRestore(ids: id.uuidString, pageText: nil)
+        let restore = try #require(planned)
+        let write = session.restored(restore.plan, in: body, to: restore.restored)
+        #expect(session.text == restore.restored)
+        #expect(await write?.value == true)
+        await session.drawn()
+        #expect(fixture.last.text == restore.restored)
+        #expect(try store.review(writingID: "w").restorations.map(\.markID) == [id])
+
+        _ = try markedStore(root)
+        await fixture.start(root, body)
+        let next = try #require(fixture.last.restorable.first?.markID)
+        let delayed = await session.pageRestore(ids: next.uuidString, pageText: nil)
+        let accepted = try #require(delayed)
+        let later = accepted.restored + " More."
+        session.textChanged(later)
+        await fixture.settle()
+        let recorded = await withCheckedContinuation { continuation in
+            session.recordRestore(accepted, held: accepted.restored, for: Place(writingID: "w")) {
+                continuation.resume(returning: $0)
+            }
+        }
+        await session.drawn()
+        #expect(recorded && session.text == later && fixture.last.text == later)
+        #expect(fixture.last.restorations.map(\.markID) == [next])
+    }
+
+    @Test func aFailedReadKeepsTheDrawingAndRecoveryRedrawsEvenTheSameRecord() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = Fixture()
+        await fixture.start(root, body)
+        #expect(fixture.events.shown.map(\.status) == [.unread, .read])
+        #expect(fixture.last.count == 0 && fixture.last.delivery != nil)
+        let store = try markedStore(root)
+        let url = try store.url(writingID: "w")
+        let data = try Data(contentsOf: url)
+        func read(_ data: Data) async throws {
+            try data.write(to: url)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 42)], ofItemAtPath: url.path)
+            await fixture.session.reload()
+            await fixture.session.drawn()
+        }
+        try await read(Data("broken".utf8))
+        #expect(fixture.last.status == .unread && fixture.last.delivery == nil)
+        try await read(data)
+        let drawn = fixture.last
+        #expect(drawn.status == .read && drawn.count == 1 && drawn.delivery?.markedMarkdown != nil)
+        let sent = fixture.deliveries.count
+        try await read(Data("broken".utf8))
+        #expect(fixture.last.status == .unread && fixture.deliveries.count == sent)
+        #expect(fixture.last.ranges == drawn.ranges && fixture.last.restorable == drawn.restorable)
+        #expect(fixture.last.count == drawn.count)
+        try await read(data)
+        #expect(fixture.last.status == .read && fixture.deliveries.count == sent + 1)
+        #expect(fixture.last.delivery?.markedMarkdown == drawn.delivery?.markedMarkdown)
+    }
+}

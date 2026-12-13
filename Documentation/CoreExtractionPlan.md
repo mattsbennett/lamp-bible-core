@@ -250,19 +250,10 @@ values handed to the pass.
      missed at intake and removal.
    - The documents-only work poll still enumerates context files.
 
-**The review (core and the Mac).** One core engine with an adapter in each
-app's `WritingReviewSession.swift`, extracted from the Mac's. Item 7 puts it
-in core and the Mac adopts it; the phone adopting it, and sharing the work
-line, belong to the phone's own track (What stays out), and change no phone
-file here. The two apps
-differ in where a clear is written, which texts a write carries from, how
-`clear(range:)` reaches over block syntax, and where restores owed are kept
-(on disk on the Mac, in memory on the phone); which to keep is the owner's
-call before the phone adopts the engine. The owner chose the Mac's for the
-first three (2026-12-11): a clear written on its own with no draw from a
-record being written (0032), carried from the editor's own text, reaching
-over block syntax. The phone keeps its restores owed in memory until the
-owner says otherwise.
+**The review (core and the Mac).** The Mac uses the shared work line and
+session engine. Phone adoption belongs to the phone's own track. Each app
+keeps its own record of restores owed: the Mac on disk, the phone in memory
+until the owner says otherwise.
 
 1. Done: the work line and a save's carry (`LampWritingReviewWork`) are
    core's. What holds the app open while work waits is the caller's (the
@@ -287,11 +278,18 @@ owner says otherwise.
      carries queued lets an overtaken one run.
    - A prose write with no document isn't in the line, so `drained()`
      doesn't wait for it.
-2. The session engine, with the Mac's adapter.
+2. Done. `LampWritingReviewSession` follows one editor, plans and records
+   restores, and keeps reads and draws clear of that session's writes.
+   The Mac adapter keeps Observation, page identity, warnings, agent notes
+   and the queue for restores owed.
 
-In the phone's track: the phone takes the work line and the engine, with the
-owner's choices above, and, if the owner wants it, one record of restores
-owed.
+The phone takes the Mac's rules when it adopts the engine: the owner's
+choices, the first three on 2026-12-11 and the rest on 2026-12-12. Prose clears
+run independently and document clears keep their place before renames.
+Clears carry from the editor's own texts and reach over block syntax.
+Any applicable clear suppresses fresh marks for a restore already owed.
+A page restore can fall back to the editor's spelling. A draw that sends
+marks can satisfy a resend requested while it was running.
 
 Stays out of item 7: the agent runtime and what prepares a workspace for an
 agent (item 8), the chat panes and both editors' bridges, and the Mac
