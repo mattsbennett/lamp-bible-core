@@ -1,7 +1,7 @@
 # The tests core runs on Linux, by name, as check.sh --record last wrote
 # them. check.sh fails where one is no longer listed, or where fewer
 # than the floor ran.
-# floor 4015
+# floor 4023
 LampCoreTests.AgentRemoteModelConformanceTests/admit()
 LampCoreTests.AgentRemoteModelConformanceTests/approvalAnswer()
 LampCoreTests.AgentRemoteModelConformanceTests/channelOpens()
@@ -558,8 +558,16 @@ LampCoreTests.LampHebrewMorphologyTests/withoutAnumberTheLeastUnlikelyMorphemeIs
 LampCoreTests.LampHighlightSearchTests/aHighlightFoundByWordsMarksItsOwnWords()
 LampCoreTests.LampHighlightSearchTests/coloursAndStylesNarrowTogetherAndAThemeIsFoundBesides()
 LampCoreTests.LampHighlightSearchTests/usesYellowDefaultAndPreservesSelectedText()
+LampCoreTests.LampHighlightSetStampTests/aHistoricalPhoneModuleIDCanBeRecordedAndCleared()
+LampCoreTests.LampHighlightSetStampTests/aRecordedModuleIDCannotBeEmptyOrContainNUL()
 LampCoreTests.LampHighlightSetStampTests/aRenameOfASetDatedAheadIsStoredAfterIt()
+LampCoreTests.LampHighlightSetStampTests/aRenameWithoutAModuleKeepsTheStoredModuleID()
 LampCoreTests.LampHighlightSetStampTests/deletingASetDatedAheadRecordsTheDeletionAtTheClock()
+LampCoreTests.LampHighlightSetStampTests/openingAnOldLibraryAddsANullableModuleIDAndKeepsItsSets()
+LampCoreTests.LampHighlightSetStampTests/recordingADefaultSetsModuleDoesNotMakeItANewerEdit()
+LampCoreTests.LampHighlightSetStampTests/recordingAModuleRequiresAnExistingSetWithTheExactID()
+LampCoreTests.LampHighlightSetStampTests/savingASetIgnoresAnySuppliedModuleID()
+LampCoreTests.LampHighlightSetStampTests/savingASetRejectsADefaultSetID()
 LampCoreTests.LampInstallIdentityTests/theIdentityIsCreatedOnceAndKept()
 LampCoreTests.LampInstalledModuleIndexTests/aChangedArchiveSizeIsRecorded()
 LampCoreTests.LampInstalledModuleIndexTests/aChangedFileIsInspectedAgain()
