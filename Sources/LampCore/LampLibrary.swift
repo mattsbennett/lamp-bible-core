@@ -1623,8 +1623,8 @@ public actor LampLibrary {
         let file: String
         /// Its shape: a file stamped with another is made again.
         let version: Int
-        /// The UserData table it is derived from, by `id` and `last_modified`.
-        let source: String
+        /// The IDs and change times of the UserData rows this index covers.
+        let changeQuery: String
         /// Its rows, by `id` and stamped with the `last_modified` they were
         /// read at and when, `indexed_at`, and their full-text index, which
         /// shares their rowids, so that a row's entry is found to be
@@ -1638,7 +1638,8 @@ public actor LampLibrary {
     /// author and tags are in its search text too, as the in-memory search
     /// matched them; accents fold as that search folded them.
     private static let writingIndex = PersonalIndex(
-        file: "PersonalDevotionals.sqlite", version: 2, source: "personal_devotionals",
+        file: "PersonalDevotionals.sqlite", version: 2,
+        changeQuery: "SELECT id, last_modified FROM personal_devotionals",
         entries: "devotional_entries", fts: "devotional_entries_fts", schema: """
             CREATE TABLE devotional_entries (
                 id TEXT PRIMARY KEY, module_id TEXT NOT NULL, title TEXT NOT NULL,
@@ -1654,7 +1655,8 @@ public actor LampLibrary {
     /// My Notes, as the phone keeps its notes: searched by title and by
     /// search text, which holds a note's text and footnotes.
     private static let noteIndex = PersonalIndex(
-        file: "PersonalNotes.sqlite", version: 1, source: "personal_notes",
+        file: "PersonalNotes.sqlite", version: 1,
+        changeQuery: "SELECT id, last_modified FROM personal_notes WHERE module_id = 'personal-notes'",
         entries: "note_entries", fts: "note_fts", schema: """
             CREATE TABLE note_entries (
                 id TEXT PRIMARY KEY, module_id TEXT NOT NULL, verse_id INTEGER NOT NULL,
@@ -1718,7 +1720,7 @@ public actor LampLibrary {
                         let chunk = Array(ids[start..<min(start + 500, ids.count)])
                         return try Row.fetchAll(db, sql: """
                             SELECT id, verse_id, title, content, footnotes_json FROM personal_notes
-                            WHERE id IN (\(chunk.map { _ in "?" }.joined(separator: ", ")))
+                            WHERE module_id = 'personal-notes' AND id IN (\(chunk.map { _ in "?" }.joined(separator: ", ")))
                             """, arguments: StatementArguments(chunk)).map { ($0["id"] as String, $0) }
                     }
                 }
@@ -1793,7 +1795,7 @@ public actor LampLibrary {
 
         let current = Dictionary(
             try openUserDatabase().read { db in
-                try Row.fetchAll(db, sql: "SELECT id, last_modified FROM \(index.source)")
+                try Row.fetchAll(db, sql: index.changeQuery)
                     .map { ($0["id"] as String, $0["last_modified"] as Int64) }
             },
             uniquingKeysWith: { first, _ in first }
@@ -4255,13 +4257,14 @@ public actor LampLibrary {
         }
     }
 
-    /// The latest moment this library's own study content changed, in
-    /// milliseconds, or 0 when it never has.
+    /// Compare for changes. An empty module can arrive without a rename
+    /// time or disappear, so the latest time alone misses membership changes.
     ///
-    /// Items and plans record changes in their ledgers. A module can be
-    /// named or renamed while empty, so its name's time counts too.
+    /// Read from the ledgers because every personal change already has to
+    /// record itself there for sync to be correct. A separate list of writers
+    /// can miss a call site and leave a change stranded on this device.
     ///
-    /// Cheap enough to ask often: two aggregates and one small blob.
+    /// Cheap enough to ask often, with two aggregates and one small blob.
     public func personalChangeStamp() throws -> Int64 {
         let queue = try openUserDatabase()
         return try queue.read { db in
@@ -4269,12 +4272,15 @@ public actor LampLibrary {
                 SELECT COALESCE(MAX(MAX(COALESCE(present_since, 0), COALESCE(deleted_at, 0))), 0)
                 FROM personal_sync_ledger
                 """) ?? 0
-            stamp = max(stamp, try Int64.fetchOne(db, sql: "SELECT MAX(renamed_at) FROM editable_modules") ?? 0)
+            let modules = try Row.fetchOne(db, sql: """
+                SELECT MAX(renamed_at) AS renamed, COUNT(*) AS total FROM editable_modules
+                """)
+            stamp = max(stamp, modules?["renamed"] ?? 0)
             let plans = try Self.readPlanProgressLedger(db)
             for mark in Array(plans.selections.values) + Array(plans.readings.values) {
                 stamp = max(stamp, max(mark.presentSince ?? 0, mark.deletedAt ?? 0))
             }
-            return stamp
+            return stamp &+ (modules?["total"] ?? 0)
         }
     }
 
@@ -4541,18 +4547,19 @@ public actor LampLibrary {
             let held = try installed.union(String.fetchAll(db, sql: "SELECT id FROM editable_modules"))
             let identifier: String
             if let id {
-                try Self.checkModuleID(id, kind: kind, held: held)
+                try Self.checkModuleID(id, held: held, creating: kind)
                 identifier = id
             } else {
                 let slug = name.trimmingCharacters(in: .whitespaces).lowercased()
                     .replacingOccurrences(of: " ", with: "-")
                     .replacingOccurrences(of: "[^a-z0-9-]", with: "", options: .regularExpression)
-                let base = slug.isEmpty ? (kind == .notes ? "notes-module" : "writing-module") : slug
+                // The ASCII slug leaves room for a numeric suffix and the file or folder name.
+                let base = slug.isEmpty ? (kind == .notes ? "notes-module" : "writing-module") : String(slug.prefix(200))
                 var candidate = base
                 var suffix = 1
                 while true {
                     do {
-                        try Self.checkModuleID(candidate, kind: kind, held: held)
+                        try Self.checkModuleID(candidate, held: held, creating: kind)
                         break
                     } catch LampLibraryError.reservedModuleIdentifier {
                         suffix += 1
@@ -4592,7 +4599,10 @@ public actor LampLibrary {
     }
 
     public func deleteEditableModule(id: String) throws {
-        try openUserDatabase().write { db in
+        // Keep the ID unavailable until the old pictures are gone.
+        let lock = try lockModuleIDs()
+        defer { lock.unlock() }
+        let wasNotes = try openUserDatabase().write { db in
             guard let kind = try String.fetchOne(db, sql: "SELECT kind FROM editable_modules WHERE id = ?", arguments: [id])
             else { throw LampLibraryError.moduleNotFound(id) }
             if kind == LampModuleKind.notes.rawValue {
@@ -4607,6 +4617,12 @@ public actor LampLibrary {
                     """, arguments: [id])
             }
             try db.execute(sql: "DELETE FROM editable_modules WHERE id = ?", arguments: [id])
+            return kind == LampModuleKind.notes.rawValue
+        }
+        if wasNotes, let folder = LampPortableDevotionalMedia.folderURL(
+            rootURL: rootURL, scope: .note, ownerID: Self.noteModuleMediaOwnerID(id)
+        ) {
+            try? fileManager.removeItem(at: folder)
         }
     }
 
@@ -6923,7 +6939,11 @@ public actor LampLibrary {
                     try db.execute(sql: "DELETE FROM personal_devotionals WHERE id = ?", arguments: [id])
                 }
             }
-            for row in try Row.fetchAll(db, sql: "SELECT id, last_modified FROM personal_notes") {
+            for row in try Row.fetchAll(db, sql: """
+                SELECT id, last_modified FROM personal_notes WHERE id IN (
+                    SELECT item_key FROM personal_sync_ledger WHERE kind = 'note' AND deleted_at IS NOT NULL
+                )
+                """) {
                 let id: String = row["id"]
                 if ledger.isDeleted(.note, id, itemModified: row["last_modified"]) {
                     try db.execute(sql: "DELETE FROM personal_notes WHERE id = ?", arguments: [id])

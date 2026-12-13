@@ -11,11 +11,19 @@ extension LampLibrary {
     }
 
     /// Creation excludes installed IDs too. An install may replace an installed copy.
-    nonisolated static func checkModuleID(_ id: String, kind: LampModuleKind, held: Set<String>) throws {
+    nonisolated static func checkModuleID(_ id: String, held: Set<String>, creating kind: LampModuleKind? = nil) throws {
         guard LampModuleIdentifier.isValid(id) else { throw LampLibraryError.unsafeModuleIdentifier(id) }
-        guard LampPersonalModule(rawValue: id) == nil,
-              !["notes", "writing", "devotionals", "bible-notes"].contains(id), !held.contains(id)
-        else { throw LampLibraryError.reservedModuleIdentifier(id) }
+        guard LampPersonalModule(rawValue: id) == nil, !held.contains(id) else {
+            throw LampLibraryError.reservedModuleIdentifier(id)
+        }
+        guard let kind else { return }
+        guard !["notes", "writing", "devotionals", "bible-notes"].contains(id) else {
+            throw LampLibraryError.reservedModuleIdentifier(id)
+        }
+        // The longest filename prefix is the notes picture folder's "module-".
+        guard id.utf8.count <= 255 - "module-".utf8.count else {
+            throw LampLibraryError.unsafeModuleIdentifier(id)
+        }
         _ = try LampSyncFolderLayout.modulePath(kind: LampSyncContentKind(kind), moduleID: id)
     }
 
@@ -38,7 +46,7 @@ extension LampLibrary {
             at: url, fallbackID: fallbackID, compressedByteCount: compressedByteCount,
             verifyIntegrity: verifyIntegrity
         )
-        try checkModuleID(module.id, kind: module.kind, held: editableIDs)
+        try checkModuleID(module.id, held: editableIDs)
         try validateInstalledEntries(of: module, at: url)
         try LampPortableModuleInspector.validateOwnership(
             databaseURL: url,
