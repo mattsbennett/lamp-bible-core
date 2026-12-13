@@ -638,7 +638,10 @@ public enum LampSyncSettingsStore {
     /// it twice. A change that leaves the bundle as it was writes nothing.
     ///
     /// Where the store kept versions, each is folded in by `mergingVersion`
-    /// before `change` runs, and the write resolves exactly those versions.
+    /// before `change` runs. The write resolves all of them by default.
+    /// For a partial merge, `shouldResolve` compares this attempt's current
+    /// copy with each version. A version it declines stays on the server
+    /// and in the returned snapshot.
     /// Pass `LampSyncSettingsBundle.merge(version:)` from LampCore, which
     /// joins everything but the apps' own settings, plus whatever merge the
     /// app makes of those. It may check a version against the ones its
@@ -662,6 +665,7 @@ public enum LampSyncSettingsStore {
         attempts: Int = 3,
         patience: LampSyncConditionalWrite.Patience = .standard,
         mergingVersion: ((inout LampSyncSettingsBundle, Version) throws -> Void)? = nil,
+        shouldResolve: (LampSyncSettingsBundle, Version) -> Bool = { _, _ in true },
         _ change: (inout LampSyncSettingsBundle) throws -> Void
     ) async throws -> Snapshot {
         for attempt in 0..<max(attempts, 1) {
@@ -681,6 +685,7 @@ public enum LampSyncSettingsStore {
                 changed: bundle != current?.bundle || current?.mustBeWritten == true
             )
             let revision: String
+            var unresolved: [Version] = []
             do {
                 switch decision {
                 case .needsMerge:
@@ -693,9 +698,19 @@ public enum LampSyncSettingsStore {
                     guard let current, let versioned = store as? any LampSyncVersionedStore else {
                         throw StoreError.versionsNeedAMerge
                     }
+                    // Even an empty set needs a coordinated resolving write.
+                    // A plain replacement refuses any outstanding conflict.
+                    var resolving: Set<String> = []
+                    for version in versions {
+                        if shouldResolve(current.bundle, version) {
+                            resolving.insert(version.revision)
+                        } else {
+                            unresolved.append(version)
+                        }
+                    }
                     revision = try await versioned.resolveVersions(
                         of: path, writing: bundle.encoded(), ifRevision: current.revision,
-                        resolving: Set(versions.map(\.revision))
+                        resolving: resolving
                     )
                 case .create, .replace:
                     switch try await LampSyncConditionalWrite.write(
@@ -711,7 +726,7 @@ public enum LampSyncSettingsStore {
             } catch where LampSyncConditionalWrite.isRefusal(error) {
                 continue
             }
-            return Snapshot(bundle: bundle, revision: revision)
+            return Snapshot(bundle: bundle, revision: revision, versions: unresolved)
         }
         throw StoreError.tooManyAttempts
     }

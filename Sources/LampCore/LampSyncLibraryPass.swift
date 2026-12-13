@@ -383,6 +383,17 @@ public struct LampSyncLibraryPass {
                 }
                 try bundle.merge(version: other)
             },
+            shouldResolve: { current, version in
+                // A deck-enabled client still needs any deletion we left
+                // out, including a later deletion of the same deck.
+                guard !syncsDecks, let data = version.bundle.deckDeletions,
+                      data != current.deckDeletions else { return true }
+                guard let incoming = try? JSONDecoder().decode(LampPresentationDeckDeletionLedger.self, from: data),
+                      incoming.formatVersion == LampPresentationDeckDeletionLedger.currentFormatVersion
+                else { return false }
+                let ledger = LampSyncBundleLedgers.deckDeletions(in: current) ?? .init()
+                return incoming.deletedAt.allSatisfy { ledger.deletes($0.key, modifiedAt: $0.value) }
+            },
             plannedKinds: syncs,
             receiving: { snapshot in
                 let bundle = snapshot.bundle
@@ -458,7 +469,6 @@ public struct LampSyncLibraryPass {
             outcome.tombstoned + outcome.settled, carried: carriedDeletions,
             inLibraryAt: library.rootURL, fileManager: fileManager
         )
-        try clientCommit.get()
         if let macSettings, let plannedSettings {
             try macSettings.remember(plannedSettings)
         }
@@ -473,6 +483,7 @@ public struct LampSyncLibraryPass {
                 deleted: Set(written.manifest.tombstones.map(\.path))
             ))
         }
+        try clientCommit.get()
         return Result(
             outcome: outcome, gaps: gaps, skippedHighlightSets: skippedHighlightSets,
             manifest: manifest, preferences: plannedSettings?.merge

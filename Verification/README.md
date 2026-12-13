@@ -320,10 +320,11 @@ ahead exactly when the coordinated check allowed it
 file (`unresolvedVersionsStopTheFile`), and a reap never removes a copy other
 than the one named (`aDeleteNeverRemovesAnotherCopy`). The settings bundle is
 the one file whose versions are merged. Only a format-3 bundle is merged
-(`anArchiveVersionIsNeverMerged`). A version is merged and resolved by the
-write, or it stops the update; it is never dropped unmerged, and merged
-versions are written even when nothing changed (`aVersionIsMergedOrStops`,
-`mergedVersionsAreAlwaysResolved`). Core's merge of a version joins what it
+(`anArchiveVersionIsNeverMerged`). With versions present, the update needs
+a merge and uses a resolving write even when nothing changed
+(`aVersionIsMergedOrStops`, `mergedVersionsAreAlwaysResolved`). Swift names
+only the versions fully merged. A pass with decks off leaves a version
+with an unmerged deck deletion for another client. Core's merge joins what it
 can and keeps the apps' own settings for them to merge. The joined parts come
 out the same whichever copy iCloud kept as current, and fold in any order
 (`versionMergeIgnoresWhichCopyIsCurrent`, `versionsFoldInAnyOrder`). That

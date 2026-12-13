@@ -4916,7 +4916,7 @@ theorem aDeleteNeverRemovesAnotherCopy (r v : Nat) (placeholder unresolved : Boo
 iCloud keeps a losing write as a conflict version instead of refusing it, so
 the settings bundle can come back as a current copy with others beside it.
 `LampSyncSettingsStore.update` folds each version in, then writes over the
-current copy and resolves exactly the versions it merged. -/
+current copy and resolves exactly the versions it fully merged. -/
 
 -- Nothing at the bundle path: a marker an earlier sync left, or any file in a
 -- kind folder, means nobody has migrated this library yet. A folder the Mac
@@ -5037,8 +5037,8 @@ def settingsWrite (current versions merges changed : Bool) : SettingsWrite :=
   else if !current then .create
   else if changed then .replace else .nothing
 
--- A version is merged and resolved by the write, or it stops the update. It
--- is never dropped unmerged, and never left behind by a write.
+-- Versions require a resolving write or stop the update. Swift selects
+-- the fully merged revisions to name in that write.
 theorem aVersionIsMergedOrStops (current merges changed : Bool) :
     settingsWrite current true merges changed = (if merges then .resolve else .needsMerge) := by
   simp [settingsWrite]

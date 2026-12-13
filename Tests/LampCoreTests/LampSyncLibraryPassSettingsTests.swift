@@ -100,6 +100,32 @@ struct LampSyncLibraryPassSettingsTests {
         #expect(part.commits.isEmpty)
     }
 
+    @Test func aFailedClientCommitStillReportsTheWrittenManifest() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        try await client.store.seed(.init())
+        let path = SyncModuleFixture.study.path
+        let file = try SyncModuleFixture.study.file(in: client.root, content: "Adopted")
+        _ = try await client.store.write(fileAt: file, to: path, condition: .ifAbsent)
+        let part = Part()
+        part.failCommit = true
+        var observations: [LampSyncLibraryPass.Observation] = []
+        let pass = LampSyncLibraryPass(
+            library: client.library, store: client.store, source: client.source, preferenceSource: client.source,
+            workspace: client.root, defaults: client.defaults, defaultsDomain: client.suiteName,
+            deviceName: "Test device", syncsWorkspaceFiles: false, settings: .client(part),
+            observe: { observations.append($0) }
+        )
+        await #expect(throws: CommitFailed.self) { _ = try await pass.run() }
+        let written = try #require(try await LampSyncSettingsStore.read(from: client.store))
+        #expect(written.bundle.manifest.entry(at: path)?.isMember == true)
+        let opened = try #require(observations.first)
+        #expect(!opened.members.contains(path))
+        let members = Set(written.bundle.manifest.members.map(\.path))
+        let deleted = Set(written.bundle.manifest.tombstones.map(\.path))
+        #expect(observations == [opened, opened.with(members: members, deleted: deleted)])
+    }
+
     @Test func thePartReceivesTheVersionsPresentAtPreparation() async throws {
         let store = VersionedStore()
         let client = try Client(sharing: store)
@@ -280,12 +306,36 @@ struct LampSyncLibraryPassSettingsTests {
         let original = hasLedger ? try decks.encoded() + Data("  ".utf8) : nil
         try await store.seed(.init(deckDeletions: original))
         decks.record("advent", at: Date(timeIntervalSince1970: 2_000))
-        store.arrive(try LampSyncSettingsBundle(deckDeletions: decks.encoded()).encoded())
+        let version = try LampSyncSettingsBundle(deckDeletions: decks.encoded())
+        store.arrive(try version.encoded())
 
-        _ = try await client.pass(syncsDecks: false, settings: macDefaults ? .macDefaults : .client(Part()))
+        let part = Part()
+        _ = try await client.pass(syncsDecks: false, settings: macDefaults ? .macDefaults : .client(part))
 
         let written = try #require(try await LampSyncSettingsStore.read(from: store))
-        #expect(written.versions.isEmpty)
+        #expect(written.versions == [.init(bundle: version, revision: "late")])
+        #expect(written.bundle.deckDeletions == original)
+        if !macDefaults { #expect(part.commits == [written]) }
+    }
+
+    @Test(arguments: [900, 1_000, 1_100])
+    func decksOffOnlyResolvesDeletionsTheCurrentLedgerCovers(_ seconds: Int) async throws {
+        let store = VersionedStore()
+        let client = try Client(sharing: store)
+        defer { client.remove() }
+        var decks = LampPresentationDeckDeletionLedger()
+        decks.record("sunday", at: Date(timeIntervalSince1970: 1_000))
+        let original = try decks.encoded() + Data("  ".utf8)
+        try await store.seed(.init(deckDeletions: original))
+        let incoming = LampPresentationDeckDeletionLedger(
+            deletedAt: ["sunday": Date(timeIntervalSince1970: Double(seconds))]
+        )
+        store.arrive(try LampSyncSettingsBundle(deckDeletions: incoming.encoded()).encoded())
+
+        _ = try await client.pass(syncsDecks: false)
+
+        let written = try #require(try await LampSyncSettingsStore.read(from: store))
+        #expect(written.versions.isEmpty == (seconds <= 1_000))
         #expect(written.bundle.deckDeletions == original)
     }
 
