@@ -2183,11 +2183,11 @@ public actor LampLibrary {
     ) throws -> T {
         guard LampDictionaryReader.validID(moduleID) else { return otherwise }
         let local = localDatabaseURL(moduleID: moduleID)
-        if fileManager.fileExists(atPath: local.path), let queue = try? openReadOnlyDatabase(at: local) {
+        if fileManager.fileExists(atPath: local.path) {
             // Only a different module leaves the bundle visible. A local
             // dictionary owns even a missing article or damaged metadata.
-            let result: T? = try queue.read { db in
-                guard (try? isLocalDictionary(in: db, moduleID: moduleID)) == true else { return nil }
+            let result: T? = try openReadOnlyDatabase(at: local).read { db in
+                guard try isLocalDictionary(in: db, moduleID: moduleID) else { return nil }
                 guard let module = try dictionaryModule(in: db, moduleID: moduleID, bundled: false)
                 else { return .some(otherwise) }
                 return .some(try read(db, module))
@@ -2255,10 +2255,22 @@ public actor LampLibrary {
         let hasRowID = try Int.fetchOne(db, sql: """
             SELECT 1 FROM pragma_table_list(?) WHERE schema = 'main' AND type = 'table' AND wr = 0
             """, arguments: [table]) != nil
+        let order: String
+        if hasRowID {
+            order = "ORDER BY rowid"
+        } else {
+            // A covering index can return a later row first on a WITHOUT ROWID
+            // table. Qualify the key columns so they cannot name a SELECT alias.
+            let keys = try String.fetchAll(db, sql: """
+                SELECT '\(table)."' || replace(name, '"', '""') || '"'
+                FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk
+                """, arguments: [table])
+            order = keys.isEmpty ? "" : "ORDER BY " + keys.joined(separator: ", ")
+        }
         guard let row = try Row.fetchOne(db, sql: """
             SELECT CASE WHEN \(checks) THEN name END AS name, \(keyType) AS key_type
             FROM \(table) WHERE id COLLATE BINARY = ?
-            \(hasRowID ? "ORDER BY rowid" : "") LIMIT 1
+            \(order) LIMIT 1
             """, arguments: [moduleID]), let name: String = row["name"] else { return nil }
         return .init(
             id: moduleID, name: name, isHeadword: dictionaryIsHeadword(row["key_type"] as DatabaseValue)

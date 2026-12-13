@@ -640,7 +640,8 @@ struct LampDictionaryReaderTests {
         #expect(try await library.dictionaryArticle(moduleID: "words", key: "word")?.summary.key == "word")
     }
 
-    @Test func invalidFirstMetadataRowCannotBeSkipped() async throws {
+    @Test(arguments: [false, true])
+    func invalidFirstMetadataRowCannotBeSkipped(withoutRowID: Bool) async throws {
         let root = try folder()
         defer { try? FileManager.default.removeItem(at: root) }
         let url = root.appendingPathComponent("words.sqlite")
@@ -649,9 +650,12 @@ struct LampDictionaryReaderTests {
             try db.execute(sql: articleTable)
             try db.execute(sql: entryTable)
             try db.execute(sql: """
-                CREATE TABLE module_metadata(id TEXT, name TEXT, key_type TEXT, language TEXT);
-                INSERT INTO module_metadata(id, name, key_type) VALUES
-                ('words','W' || char(0),'headword'), ('words','W','strongs');
+                CREATE TABLE module_metadata(
+                    position INTEGER PRIMARY KEY, id TEXT, name TEXT, key_type TEXT, language TEXT
+                ) \(withoutRowID ? "WITHOUT ROWID" : "");
+                CREATE INDEX by_name ON module_metadata(id, name, key_type);
+                INSERT INTO module_metadata(position, id, name, key_type) VALUES
+                (1,'words','W' || char(0),'headword'), (2,'words','W','strongs');
                 INSERT INTO dictionary_entries(module_id, key) VALUES ('words','G26');
                 INSERT INTO dictionary_articles(module_id, key) VALUES ('words','G26');
                 """)
@@ -661,6 +665,35 @@ struct LampDictionaryReaderTests {
         try LampZlib.compress(Data(contentsOf: url)).write(to: archive)
         let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
         _ = try await library.install(from: archive)
+        #expect(try await library.dictionaryArticle(moduleID: "words", key: "G26") == nil)
+    }
+
+    @Test func busyLocalDictionaryDoesNotFallBackToBundledArticle() async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"),
+                                  bundledModulesArchiveURL: try await bundle(in: root, typed: true))
+        #expect(try await library.dictionaryArticle(moduleID: "words", key: "G26")?.summary.key == "G26")
+        try compile(in: root, data: mixed).close()
+        _ = try await library.install(from: root.appendingPathComponent("words.lamp"))
+        let modules = try await library.installedModules()
+        #expect(modules.contains { $0.id == "words" && !$0.isBundled })
+        #expect(try await library.dictionaryArticle(moduleID: "words", key: "G26") == nil)
+
+        let files = try FileManager.default.contentsOfDirectory(
+            at: library.rootURL.appendingPathComponent("Databases"), includingPropertiesForKeys: nil
+        )
+        let url = try #require(files.first { $0.pathExtension == "sqlite" })
+        let writer = try DatabaseQueue(path: url.path)
+        // Keep the exclusive lock after commit until this connection closes.
+        try await writer.writeWithoutTransaction { db in
+            try db.execute(sql: "PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT")
+        }
+        let error = try await #require(throws: DatabaseError.self) {
+            try await library.dictionaryArticle(moduleID: "words", key: "G26")
+        }
+        #expect(error.resultCode == .SQLITE_BUSY)
+        try writer.close()
         #expect(try await library.dictionaryArticle(moduleID: "words", key: "G26") == nil)
     }
 
