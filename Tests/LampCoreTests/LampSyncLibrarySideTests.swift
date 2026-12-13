@@ -1,5 +1,4 @@
 import Foundation
-import GRDB
 import LampModuleKit
 import Testing
 @testable import LampCore
@@ -610,13 +609,13 @@ struct LampSyncLibrarySideTests {
 enum SyncModuleFixture: String, CaseIterable {
     case study, daily
 
-    static func studyBook(in folder: URL) throws -> URL {
+    static func studyBook(in folder: URL, title: String = "Study") throws -> URL {
         let books = folder.appendingPathComponent("Books")
         try FileManager.default.createDirectory(at: books, withIntermediateDirectories: true)
         let file = books.appendingPathComponent("study.lamp")
         _ = try LampModuleCompiler().compile(
             data: Data(#"""
-            {"meta":{"schemaVersion":"1.0","id":"study","type":"book","title":"Study","language":"en"},
+            {"meta":{"schemaVersion":"1.0","id":"study","type":"book","title":"\#(title)","language":"en"},
              "sections":[{"id":"one","type":"chapter","title":"One",
                "content":[{"type":"paragraph","content":{"text":"A lamp to the feet."}}]}]}
             """#.utf8),
@@ -649,61 +648,6 @@ enum SyncModuleFixture: String, CaseIterable {
 }
 
 extension LampSyncLibrarySideTests {
-    private func olderArchive(_ fixture: SyncModuleFixture, in root: URL, sql: String) throws -> URL {
-        let archive = try fixture.file(in: root, content: "Original")
-        let database = root.appendingPathComponent("older.sqlite")
-        try LampZlib.decompress(fileAt: archive, to: database)
-        let queue = try DatabaseQueue(path: database.path)
-        try queue.write { try $0.execute(sql: sql) }
-        try queue.close()
-        try LampZlib.compress(Data(contentsOf: database)).write(to: archive)
-        return archive
-    }
-
-    @Test func writingWithoutSeriesColumnsListsAndOpensAlongsideOtherWritings() async throws {
-        let (library, root, workspace) = try makeLibrary()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let older = try olderArchive(.daily, in: root, sql: """
-            DROP INDEX idx_dev_series;
-            ALTER TABLE devotional_entries DROP COLUMN series_name;
-            ALTER TABLE devotional_entries DROP COLUMN series_order;
-            """)
-        let newer = root.appendingPathComponent("weekly.lamp")
-        try LampPersonalWritingFile.archive([
-            LampDevotional(id: "sunday", moduleID: "weekly", moduleName: "Weekly",
-                           title: "Sunday", seriesName: "Advent", seriesOrder: 2, content: "New")
-        ], moduleID: "weekly", name: "Weekly").write(to: newer)
-        let side = passLibrary(library, workspace: workspace)
-        try await side.install("Writing/weekly.lamp", from: newer)
-        try await side.install("Writing/daily.lamp", from: older)
-
-        let opened = try #require(try await library.devotional(moduleID: "daily", id: "morning"))
-        #expect(opened.content == "Original")
-        #expect(opened.seriesName == nil)
-        #expect(opened.seriesOrder == nil)
-        let writings = try await library.devotionals()
-        #expect(writings.filter { $0.moduleID == "daily" } == [opened])
-        let sunday = try #require(writings.first { $0.moduleID == "weekly" })
-        #expect(sunday.seriesName == "Advent")
-        #expect(sunday.seriesOrder == 2)
-    }
-
-    @Test func notesWithoutModuleIDDisplayUnderTheInstalledID() async throws {
-        let (library, root, workspace) = try makeLibrary()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let older = try olderArchive(.study, in: root, sql: """
-            DROP INDEX idx_note_module;
-            ALTER TABLE note_entries DROP COLUMN module_id;
-            """)
-        try await passLibrary(library, workspace: workspace).install("Notes/study.lamp", from: older)
-
-        let chapter = await library.moduleVerseNotes(moduleIDs: ["study"], bookNumber: 1, chapterNumber: 1)
-        #expect(chapter.map(\.content) == ["Original"])
-        #expect(chapter.map(\.moduleID) == ["study"])
-        let verse = try await library.moduleVerseNotes(moduleID: "study", reference: 1_001_001)
-        #expect(verse == chapter)
-    }
-
     @Test func aNewerStudyNoteLeavesMyNoteAndConflictsAlone() async throws {
         let (library, root, workspace) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }

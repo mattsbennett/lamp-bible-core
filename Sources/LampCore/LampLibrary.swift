@@ -280,6 +280,12 @@ public actor LampLibrary {
     /// module goes in, and the module is stored without them.
     @discardableResult
     public func installReporting(from sourceURL: URL) throws -> LampModuleInstallation {
+        try installReporting(from: sourceURL, expectedKind: nil)
+    }
+
+    /// Sync can constrain the kind by folder. Check the staged copy, so
+    /// the file inspected is the one that would replace the installed files.
+    func installReporting(from sourceURL: URL, expectedKind: LampModuleKind?) throws -> LampModuleInstallation {
         // Installing replaces a database file that a cached connection may be
         // holding open, so no connection outlives this call.
         defer { forgetOpenDatabases() }
@@ -312,9 +318,13 @@ public actor LampLibrary {
         try Self.unpack(stagedModuleURL, to: stagedDatabaseURL)
 
         let fallbackID = sourceURL.deletingPathExtension().lastPathComponent
+        let verified = try Self.importable(databaseAt: stagedDatabaseURL, fallbackID: fallbackID)
+        if let expectedKind, verified.module.kind != expectedKind {
+            throw LampPortableModuleInspector.InspectionError.wrongKind(expected: expectedKind, actual: verified.module.kind)
+        }
         return try installStaged(
             moduleURL: stagedModuleURL, databaseURL: stagedDatabaseURL, fallbackID: fallbackID,
-            staging: staging, verified: Self.importable(databaseAt: stagedDatabaseURL, fallbackID: fallbackID)
+            staging: staging, verified: verified
         )
     }
 
@@ -404,9 +414,6 @@ public actor LampLibrary {
         fallbackID: String?, staging: URL, verified importable: Importable, sourceDatabase: LampFileIdentity? = nil
     ) throws -> LampModuleInstallation {
         let module = importable.module
-        guard module.id != LampPersonalModule.notes.id, module.id != LampPersonalModule.writing.id else {
-            throw LampLibraryError.reservedModuleIdentifier(module.id)
-        }
 
         // Stage and check the media before packing. An archive of the whole
         // database would take up space during the strip's free-space check.
@@ -461,12 +468,22 @@ public actor LampLibrary {
 
         // Both filenames use the ID alone. Sync may already have gathered
         // the archive at this URL for upload under the existing kind.
-        let existing: LampInstalledModule?
-        if fileManager.fileExists(atPath: installedDatabaseURL.path) {
-            existing = try Self.inspectDatabase(
-                at: installedDatabaseURL, fallbackID: module.id, compressedByteCount: 0, verifyIntegrity: false
+        // The database is derived. If it is lost, the portable file can
+        // still tell us the kind. Losing both must not prevent recovery.
+        func inspectExisting(_ database: URL) -> LampInstalledModule? {
+            guard (try? LampFileIdentity(regularFileAt: database)) != nil else { return nil }
+            return try? Self.inspectDatabase(
+                at: database, fallbackID: module.id, compressedByteCount: 0, verifyIntegrity: false
             )
-        } else {
+        }
+        var existing = inspectExisting(installedDatabaseURL)
+        if existing == nil, (try? LampFileIdentity(regularFileAt: installedModuleURL)) != nil {
+            let unpacked = staging.appendingPathComponent("existing.sqlite")
+            if (try? Self.unpack(installedModuleURL, to: unpacked)) != nil {
+                existing = inspectExisting(unpacked)
+            }
+        }
+        if existing == nil {
             existing = try bundledModules().first { LampExactID.same($0.id, module.id) && $0.kind != module.kind }
         }
         if let existing, existing.kind != module.kind {
@@ -2641,11 +2658,8 @@ public actor LampLibrary {
                 }
                 let whereClause = conditions.isEmpty
                     ? "" : "WHERE \(conditions.joined(separator: " AND "))"
-                let missingSeriesColumns = ["series_name", "series_order"]
-                    .filter { !columns.contains($0) }
-                    .map { ", NULL AS \($0)" }.joined()
                 return try Row.fetchAll(db, sql: """
-                    SELECT *\(missingSeriesColumns) FROM devotional_entries
+                    SELECT * FROM devotional_entries
                     \(whereClause)
                     ORDER BY COALESCE(series_name, ''), COALESCE(series_order, 0),
                              COALESCE(date, ''), title
@@ -4383,7 +4397,7 @@ public actor LampLibrary {
                 throw LampLibraryError.unsupportedModuleSchema
             }
             let selection = Self.noteEntrySelection(
-                columns: try columnNames(in: db, table: "note_entries"), moduleIDIfAbsent: moduleID
+                columns: try columnNames(in: db, table: "note_entries")
             )
             return try Row.fetchAll(db, sql: """
                 SELECT \(selection)
@@ -4410,7 +4424,7 @@ public actor LampLibrary {
                 throw LampLibraryError.unsupportedModuleSchema
             }
             return try Row.fetchAll(db, sql: """
-                SELECT \(Self.noteEntrySelection(columns: columns, moduleIDIfAbsent: moduleID))
+                SELECT \(Self.noteEntrySelection(columns: columns))
                 FROM note_entries
                 WHERE book = ? AND chapter = ?
                 ORDER BY verse, last_modified DESC, id
@@ -7377,14 +7391,20 @@ public actor LampLibrary {
     /// error: a module built before a column existed is still a module, and
     /// `NULL AS` gives `makeVerseNote` the shape it expects.
     ///
-    /// Older rows omit the module ID, which the caller knows from the file.
+    /// `moduleIDIfAbsent` is for a file whose rows do not name their module —
+    /// on import the module is known from outside the table.
     private static func noteEntrySelection(
-        columns: Set<String>, moduleIDIfAbsent moduleID: String
+        columns: Set<String>, moduleIDIfAbsent moduleID: String? = nil
     ) -> String {
         func column(_ name: String, or substitute: String = "NULL") -> String {
             columns.contains(name) ? name : "\(substitute) AS \(name)"
         }
-        let module = column("module_id", or: "'\(moduleID.replacingOccurrences(of: "'", with: "''"))'")
+        let module: String
+        if let moduleID, !columns.contains("module_id") {
+            module = "'\(moduleID.replacingOccurrences(of: "'", with: "''"))' AS module_id"
+        } else {
+            module = "module_id"
+        }
         let references = columns.contains("verse_refs")
             && !columns.contains("verse_refs_json")
             ? "verse_refs AS verse_refs_json"

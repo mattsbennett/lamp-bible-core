@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import LampModuleKit
 
 extension LampLibrary {
@@ -12,10 +13,10 @@ extension LampLibrary {
     /// The import's checks of an unpacked module, short of staging and
     /// placing, in its order: what it reads as (`inspectDatabase`, with its
     /// `quick_check` unless `verifyIntegrity` is false), an ID the library
-    /// installs, the rows its own, and its media table (`LampModuleMedia`).
+    /// installs, the columns its readers need, its own rows and media (`LampModuleMedia`).
     /// The one home of those checks: an install asks them of what it is
     /// given, and an export of what it writes, so that Lamp never writes a
-    /// file it would refuse (decisions/0149). `fallbackID` names a module
+    /// file it would refuse. `fallbackID` names a module
     /// whose file does not, which only an import from a file has.
     nonisolated static func importable(
         databaseAt url: URL,
@@ -30,6 +31,10 @@ extension LampLibrary {
         guard LampModuleIdentifier.isValid(module.id) else {
             throw LampLibraryError.unsafeModuleIdentifier(module.id)
         }
+        guard module.id != LampPersonalModule.notes.id, module.id != LampPersonalModule.writing.id else {
+            throw LampLibraryError.reservedModuleIdentifier(module.id)
+        }
+        try validateInstalledEntries(of: module, at: url)
         try LampPortableModuleInspector.validateOwnership(
             databaseURL: url,
             expectedID: module.id,
@@ -38,5 +43,53 @@ extension LampLibrary {
         )
         let media = try LampModuleMedia.inspect(databaseAt: url, moduleID: module.id, kind: module.kind)
         return Importable(module: module, media: media)
+    }
+
+    /// The personal importer can fill gaps as it copies rows. An installed
+    /// module is read and searched in place, and its filename changes when
+    /// it is staged and again when it is stored.
+    private nonisolated static func validateInstalledEntries(of module: LampInstalledModule, at url: URL) throws {
+        let table: String
+        let required: [String]
+        switch module.kind {
+        case .notes:
+            // The notes compiler omits media_json when there is no media.
+            table = "note_entries"
+            required = [
+                "id", "module_id", "verse_id", "book", "chapter", "verse", "title", "content",
+                "verse_refs_json", "footnotes_json", "last_modified", "search_text"
+            ]
+        case .devotional:
+            table = "devotional_entries"
+            required = [
+                "id", "module_id", "title", "subtitle", "author", "date", "tags", "category",
+                "series_name", "series_order", "key_scriptures_json", "summary_json",
+                "content_json", "footnotes_json", "created", "last_modified", "search_text"
+            ]
+        default:
+            return
+        }
+
+        var configuration = Configuration()
+        configuration.readonly = true
+        let queue = try DatabaseQueue(path: url.path, configuration: configuration)
+        try queue.read { db in
+            let tables = try LampModuleText.tableNames(in: db)
+            let formatID = tables.contains("module_format")
+                ? try String.fetchOne(db, sql: "SELECT module_id FROM module_format LIMIT 1") : nil
+            let metadataID = tables.contains("module_meta")
+                ? try String.fetchOne(db, sql: "SELECT id FROM module_meta LIMIT 1") : nil
+            guard let id = formatID ?? metadataID, LampExactID.same(id, module.id) else {
+                throw LampPortableModuleInspector.InspectionError.missingIdentity
+            }
+            let columns = try LampModuleText.columnNames(in: db, table: table)
+            if let missing = required.first(where: { !columns.contains($0) }) {
+                throw LampPortableModuleInspector.InspectionError.missingImportSchema("\(table).\(missing)")
+            }
+            // Search also selects the implicit rowid, absent from table_info.
+            guard (try? db.makeStatement(sql: "SELECT rowid FROM \(table)")) != nil else {
+                throw LampPortableModuleInspector.InspectionError.missingImportSchema("\(table).rowid")
+            }
+        }
     }
 }

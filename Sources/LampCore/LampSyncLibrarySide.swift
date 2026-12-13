@@ -343,7 +343,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                 remoteModuleID: Self.remoteWritingModuleID, filename: "\(Self.remoteWritingModuleID).lamp"
             )
             return try await agrees(.devotional, span) ? exported : nil
-        case .module:
+        case .module(let folder):
             // A commentary's pictures are not fetched here by the names its
             // volumes give: each arrives as a manifest member, as a book's
             // do, so each is fetched once.
@@ -354,7 +354,12 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             // recorded is the one downloaded, so the next pass sees the
             // stored module differ and publishes it stripped, and the
             // pictures beside it as members of their own (plan D7).
-            let installation = try await library.installReporting(from: try named(url, as: path))
+            let expected: LampModuleKind? = switch folder {
+            case .notes: .notes
+            case .devotionals: .devotional
+            default: nil
+            }
+            let installation = try await library.installReporting(from: try named(url, as: path), expectedKind: expected)
             let installed = installation.module
             logMedia(installation.media, of: path)
             // And counts for the folders its pictures, and others', go in,

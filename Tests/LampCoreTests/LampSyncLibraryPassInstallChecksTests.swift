@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import LampModuleKit
 import Testing
 @testable import LampCore
@@ -336,6 +337,117 @@ struct LampSyncLibraryPassInstallChecksTests {
         case .highlights: try await !library.verseHighlights(translationID: "KJVs", reference: 19_001_002).isEmpty
         case .writing: try await library.personalDevotionals().contains { $0.id == "epiphany" }
         }
+    }
+
+    private func archive(_ fixture: SyncModuleFixture, in root: URL, changing sql: String) throws -> URL {
+        let file = try fixture.file(in: root, content: "Daybreak")
+        let database = root.appendingPathComponent("older.sqlite")
+        try LampZlib.decompress(fileAt: file, to: database)
+        let queue = try DatabaseQueue(path: database.path)
+        try queue.write { try $0.execute(sql: sql) }
+        try queue.close()
+        try LampZlib.compress(Data(contentsOf: database)).write(to: file)
+        return file
+    }
+
+    // Each case opens a direct library and runs a whole pass on another.
+    @Test(.serialized, arguments: [
+        (SyncModuleFixture.study, "identity", "DROP TABLE module_format; DROP TABLE module_meta"),
+        // With no entry owners to contradict it, a scratch filename used to pass as the ID.
+        (.daily, "identity", "DELETE FROM module_format; DELETE FROM module_meta; DELETE FROM devotional_entries"),
+        (.study, "note_entries.module_id", "DROP INDEX idx_note_module; ALTER TABLE note_entries DROP COLUMN module_id"),
+        (.study, "note_entries.search_text", "ALTER TABLE note_entries DROP COLUMN search_text"),
+        (.study, "note_entries.rowid", """
+            DROP TABLE note_entries;
+            CREATE TABLE note_entries (
+                id TEXT PRIMARY KEY, module_id, verse_id, book, chapter, verse, title, content,
+                verse_refs_json, footnotes_json, last_modified, search_text
+            ) WITHOUT ROWID
+            """),
+        (.daily, "devotional_entries.series_name", "ALTER TABLE devotional_entries DROP COLUMN series_name"),
+        (.daily, "devotional_entries.series_order", "DROP INDEX idx_dev_series; ALTER TABLE devotional_entries DROP COLUMN series_order"),
+        (.daily, "devotional_entries.date", "DROP INDEX idx_dev_date; ALTER TABLE devotional_entries DROP COLUMN date"),
+        (.daily, "devotional_entries.search_text", "ALTER TABLE devotional_entries DROP COLUMN search_text"),
+        (.daily, "devotional_entries.subtitle", "ALTER TABLE devotional_entries DROP COLUMN subtitle"),
+    ])
+    func anIncompleteModuleIsNeitherInstalledNorFolded(_ fixture: SyncModuleFixture, missing: String, sql: String) async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let file = try archive(fixture, in: client.root, changing: sql)
+        let error: LampPortableModuleInspector.InspectionError = missing == "identity"
+            ? .missingIdentity : .missingImportSchema(missing)
+        let direct = LampLibrary(rootURL: client.root.appendingPathComponent("Direct"))
+        await #expect(throws: error) { try await direct.install(from: file) }
+        try await expectNoInstalledFiles(in: direct)
+
+        _ = try await LampSyncSettingsStore.readOrClaim(from: client.store)
+        _ = try await client.store.write(fileAt: file, to: fixture.path, condition: .ifAbsent)
+        _ = try await client.pass()
+
+        let outcome = try #require(client.lastOutcome)
+        #expect(outcome.failures == ["\(fixture.path): \(error.localizedDescription)"])
+        #expect(!outcome.installed.contains(fixture.path))
+        #expect(client.record(fixture.path) == nil)
+        try await expectNoInstalledFiles(in: client.library)
+        #expect(try await client.library.verseNotes(reference: 1_001_001).isEmpty)
+        #expect(try await client.library.personalDevotionals().isEmpty)
+    }
+
+    // An archive installed under a scratch name can be invisible to the inventory.
+    private func expectNoInstalledFiles(in library: LampLibrary) async throws {
+        #expect(try await library.installedModules().isEmpty)
+        for folder in ["Modules", "Databases"] {
+            let files = try FileManager.default.contentsOfDirectory(atPath: library.rootURL.appendingPathComponent(folder).path)
+            #expect(files.isEmpty)
+        }
+    }
+
+    @Test(.serialized, arguments: SyncModuleFixture.allCases, ["module_format", "module_meta"])
+    func eitherIdentitySufficesForASearchableModule(_ fixture: SyncModuleFixture, dropping table: String) async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let file = try archive(fixture, in: client.root, changing: "DROP TABLE \(table)")
+        _ = try await LampSyncSettingsStore.readOrClaim(from: client.store)
+        _ = try await client.store.write(fileAt: file, to: fixture.path, condition: .ifAbsent)
+        _ = try await client.pass()
+
+        #expect(client.lastOutcome?.failures.isEmpty == true)
+        #expect(client.lastOutcome?.installed.contains(fixture.path) == true)
+        let results = try await client.library.searchModules(query: "Daybreak", kinds: [.notes, .devotional])
+        #expect(results.map(\.moduleID) == [fixture.rawValue])
+    }
+
+    @Test(arguments: ["Notes/study.lamp", "Writing/study.lamp"])
+    func aMisfiledBookCannotChangeAnUnpublishedBookOrItsUpload(_ path: String) async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let source = try SyncModuleFixture.studyBook(in: client.root)
+        let book = try await client.library.install(from: source)
+        let installed = try #require(try await client.library.installedModuleFiles().first)
+        let database = try #require(FileManager.default.contentsOfDirectory(
+            at: client.library.rootURL.appendingPathComponent("Databases"), includingPropertiesForKeys: nil
+        ).first { $0.pathExtension == "sqlite" })
+        let bookBytes = try Data(contentsOf: installed.fileURL)
+        let databaseBytes = try Data(contentsOf: database)
+        let other = try SyncModuleFixture.studyBook(in: client.root.appendingPathComponent("Other"), title: "Replacement")
+        _ = try await LampSyncSettingsStore.readOrClaim(from: client.store)
+        _ = try await client.store.write(fileAt: other, to: path, condition: .ifAbsent)
+
+        _ = try await client.pass()
+
+        let outcome = try #require(client.lastOutcome)
+        let error = LampPortableModuleInspector.InspectionError.wrongKind(
+            expected: path == "Notes/study.lamp" ? .notes : .devotional, actual: .book
+        )
+        #expect(outcome.failures == ["\(path): \(error.localizedDescription)"])
+        #expect(!outcome.installed.contains(path))
+        #expect(client.record(path) == nil)
+        #expect(try await client.library.installedModules() == [book])
+        #expect(try Data(contentsOf: installed.fileURL) == bookBytes)
+        #expect(try Data(contentsOf: database) == databaseBytes)
+        #expect(outcome.uploaded.contains("Books/study.lamp"))
+        #expect(client.store.body(at: "Books/study.lamp") == bookBytes)
+        #expect(try client.store.body(at: path) == Data(contentsOf: other))
     }
 
     @Test func incomingNotesCannotChangeAnUnpublishedBookOrItsUpload() async throws {

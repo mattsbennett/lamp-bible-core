@@ -11,6 +11,9 @@ can no longer reliably tell which entries came from a module.
 
 ## Consequences
 
+- Outside the two collection paths, sync refuses older notes or writing
+  modules that lack an embedded ID or columns needed for reading and
+  search, leaving both personal collections untouched.
 - The installer refuses an ID outside the identifier rule without folding
   the module. If the filename and embedded ID disagree, sync can fetch the
   file repeatedly or publish it under the embedded ID.
