@@ -177,9 +177,9 @@
 
     "linkTarget": {
       "type": "object",
-      "description": "A place in an installed module, by kind and declared ID: never a stored row ID. Exactly one route: a commentary passage (sv), a commentary volume's front matter (book and section), or a book section (section).",
+      "description": "A target names one place in an installed module by kind and declared ID. It can name a commentary passage, a commentary volume's front matter, a book section or a dictionary entry.",
       "properties": {
-        "kind": { "type": "string", "enum": ["commentary", "book"], "description": "Omitted: the kind of the module the link is in." },
+        "kind": { "type": "string", "enum": ["commentary", "book", "dictionary"], "description": "Omitted: the kind of the module the link is in." },
         "module": { "type": "string", "minLength": 1, "description": "The target module's declared ID; a commentary's series ID. Omitted: this module." },
         "sv": { "$ref": "#/definitions/linkVerse" },
         "ev": { "$ref": "#/definitions/linkVerse" },
@@ -187,22 +187,22 @@
         "unit": { "type": "string", "minLength": 1, "description": "Commentary, with sv: the declared ID of a section or pericope starting at sv. Omitted: the note on the passage." },
         "book": { "type": "integer", "minimum": 1, "maximum": 66, "description": "Commentary front matter: the volume's Bible book." },
         "section": { "type": "string", "minLength": 1, "description": "A book's section ID, or with book a commentary volume's front-matter section." },
-        "anchor": { "type": "string", "minLength": 1, "description": "A block id inside the unit or section the rest of the target finds." }
+        "anchor": { "type": "string", "minLength": 1, "description": "A block id inside the unit, section or article." },
+        "entry": { "type": "string", "minLength": 1, "description": "A dictionary entry's key." }
       },
       "dependencies": { "module": ["kind"] },
-      "not": {
-        "required": ["entry"],
-        "description": "A dictionary entry, which a link in this kind of module does not yet name."
-      },
       "oneOf": [
         { "required": ["sv", "kind", "module"], "properties": { "kind": { "const": "commentary" } },
-          "not": { "anyOf": [ { "required": ["section"] }, { "required": ["book"] } ] },
+          "not": { "anyOf": [ { "required": ["section"] }, { "required": ["book"] }, { "required": ["entry"] } ] },
           "description": "A commentary passage: in a book, always another module's, so named with its kind." },
         { "required": ["book", "section", "kind", "module"], "properties": { "kind": { "const": "commentary" } },
-          "not": { "anyOf": [ { "required": ["sv"] }, { "required": ["ev"] }, { "required": ["suffix"], "properties": { "suffix": { "minLength": 1 } } }, { "required": ["unit"] } ] },
+          "not": { "anyOf": [ { "required": ["sv"] }, { "required": ["ev"] }, { "required": ["suffix"], "properties": { "suffix": { "minLength": 1 } } }, { "required": ["unit"] }, { "required": ["entry"] } ] },
           "description": "A commentary volume's front matter: in a book, always another module's." },
         { "required": ["section"], "properties": { "kind": { "const": "book" } },
-          "not": { "anyOf": [ { "required": ["sv"] }, { "required": ["ev"] }, { "required": ["suffix"], "properties": { "suffix": { "minLength": 1 } } }, { "required": ["unit"] }, { "required": ["book"] } ] } }
+          "not": { "anyOf": [ { "required": ["sv"] }, { "required": ["ev"] }, { "required": ["suffix"], "properties": { "suffix": { "minLength": 1 } } }, { "required": ["unit"] }, { "required": ["book"] }, { "required": ["entry"] } ] } },
+        { "required": ["entry", "kind", "module"], "properties": { "kind": { "const": "dictionary" } },
+          "not": { "anyOf": [ { "required": ["sv"] }, { "required": ["ev"] }, { "required": ["suffix"], "properties": { "suffix": { "minLength": 1 } } }, { "required": ["unit"] }, { "required": ["book"] }, { "required": ["section"] } ] },
+          "description": "A dictionary entry by key, with an optional anchor in its article." }
       ]
     },
 

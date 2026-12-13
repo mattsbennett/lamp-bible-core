@@ -286,6 +286,33 @@ public enum LampBookDrawnText {
         text(of: LampPortableBookJSON.decodeArray(json, as: LampBookContentBlock.self).items)
     }
 
+    /// One drawn line as plain text. A field with no words contributes
+    /// nothing, even if the annotated projection would keep a marker.
+    package static func projectedLine(_ line: [Field]) -> String {
+        var text = ""
+        appendLine(line.filter { !$0.text.text.isEmpty }, to: &text)
+        return text
+    }
+
+    private static func appendLine(
+        _ line: [Field], to text: inout String, separator: String = "",
+        place: (String, LampBookAnnotatedText) -> Void = { _, _ in }
+    ) {
+        var pending = separator
+        var column = 0
+        for field in line {
+            // A separator for each column step keeps words under their headings.
+            for _ in 0..<max(field.column - column, 0) { pending += cellSeparator }
+            column = field.column
+            let words = field.isCell ? onOneLine(field.text.text) : field.text.text
+            let join = inserted(pending, after: text.last, before: words.first)
+            text += join
+            place(join, field.text)
+            text += words
+            pending = ""
+        }
+    }
+
     /// The blocks as one annotated text, for a reader that knows only one:
     /// their lines joined — blocks by `blockSeparator`, lines by
     /// `lineSeparator`, a row's cells by a `cellSeparator` for each column
@@ -316,10 +343,6 @@ public enum LampBookDrawnText {
         var length = 0
         var annotations: [LampBookAnnotation] = []
         var references: [LampBookFootnoteReference] = []
-        func append(_ text: String) {
-            projected += text
-            length += text.unicodeScalars.count
-        }
         // Each text as the resolver would draw it — annotations it keeps and
         // `resolve` applies, clipped; markers clamped — offsets still its
         // own. Judged empty only then, against the empty default: judged
@@ -365,28 +388,16 @@ public enum LampBookDrawnText {
         }
         let empty = LampBookAnnotatedText(text: "")
         var firstBlock = true
-        // The separators since the last field, written as one join before
-        // the next, through `inserted`.
-        var pending = ""
         for block in blocks {
             let blockLines = lines(of: block, figures: figures)
                 .map { $0.map { Field(column: $0.column, text: kept($0.text, isCell: $0.isCell), isCell: $0.isCell) }.filter { $0.text != empty } }
                 .filter { !$0.isEmpty }
             guard !blockLines.isEmpty else { continue }
-            if !firstBlock { pending += blockSeparator }
+            var separator = firstBlock ? "" : blockSeparator
             firstBlock = false
-            for (lineIndex, line) in blockLines.enumerated() {
-                if lineIndex > 0 { pending += lineSeparator }
-                // A cell separator for each column from the last field's to
-                // this one's, so a row's words stay under their headings.
-                var column = 0
-                for field in line {
-                    for _ in 0..<max(field.column - column, 0) { pending += cellSeparator }
-                    column = field.column
-                    let piece = field.text
-                    let words = field.isCell ? onOneLine(piece.text) : piece.text
-                    append(inserted(pending, after: projected.last, before: words.first))
-                    pending = ""
+            for line in blockLines {
+                appendLine(line, to: &projected, separator: separator) { join, piece in
+                    length += join.unicodeScalars.count
                     // Clipped already, so only now moved: nothing from a
                     // file is added to.
                     let base = length
@@ -399,8 +410,9 @@ public enum LampBookDrawnText {
                     for reference in piece.footnoteReferences {
                         references.append(LampBookFootnoteReference(id: reference.id, offset: base + reference.offset))
                     }
-                    append(words)
+                    length += piece.text.unicodeScalars.count
                 }
+                separator = lineSeparator
             }
         }
         return LampBookAnnotatedText(

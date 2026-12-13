@@ -79,7 +79,9 @@ public enum LampDictionaryReader {
         \(text("title")) AND (division IS NULL OR \(text("division"))) AND typeof(order_index) = 'integer'
         """
 
-    private static func hasArticles(in db: Database) throws -> Bool {
+    static let articleFilter = "\(summaryFilter) AND \(text("blocks_json", bytes: jsonBytes))"
+
+    static func hasArticles(in db: Database) throws -> Bool {
         let columns = try LampModuleText.columnNames(in: db, table: "dictionary_articles")
         return columns.isSuperset(of: ["module_id", "key", "title", "division", "order_index", "blocks_json"])
     }
@@ -115,8 +117,7 @@ public enum LampDictionaryReader {
         let spelling = exact ? key : try storedKey(in: db, module: module, key: key, table: "dictionary_articles")
         guard let spelling, let row = try Row.fetchOne(db, sql: """
             SELECT \(summaryColumns), blocks_json FROM dictionary_articles
-            WHERE \(address) AND key COLLATE BINARY = ? AND \(summaryFilter)
-                AND \(text("blocks_json", bytes: jsonBytes)) LIMIT 1
+            WHERE \(address) AND key COLLATE BINARY = ? AND \(articleFilter) LIMIT 1
             """, arguments: [module.id, spelling]) else { return nil }
         let json: String = row["blocks_json"]
         return LampDictionaryArticle(

@@ -105,10 +105,12 @@ public actor LampAgentLibrary {
             bookRange: try range.map(LampReferenceParser.books),
             strongsKey: strongsKey,
             highlightColors: highlightColors,
+            includesDictionaryArticles: true,
             limit: boundedLimit
         )
-        return results.map { result in
-            LampAgentSearchResult(
+        return results.compactMap { result in
+            if result.opensDictionaryArticle && !allowsArticle(in: result.moduleID) { return nil }
+            return LampAgentSearchResult(
                 id: result.id,
                 kind: result.kind,
                 moduleID: result.moduleID,
@@ -116,7 +118,8 @@ public actor LampAgentLibrary {
                 title: result.title,
                 subtitle: result.subtitle,
                 snippet: limitedText(result.snippet),
-                reference: result.referenceDescription
+                reference: result.referenceDescription,
+                entryKey: result.opensDictionaryArticle ? result.entryKey : nil
             )
         }
     }
@@ -348,6 +351,30 @@ public actor LampAgentLibrary {
         )
     }
 
+    // Set<String> equates Unicode spellings that a dictionary stores separately.
+    private func allowsArticle(in moduleID: String) -> Bool {
+        policy.allowedModuleIDs?.contains { LampExactID($0) == LampExactID(moduleID) } ?? true
+    }
+
+    public func readDictionaryArticle(
+        moduleID: String, key: String, from cursor: String? = nil
+    ) async throws -> LampAgentDictionaryArticle {
+        try requireAllowed(moduleID)
+        guard allowsArticle(in: moduleID),
+              try await permittedInstalledModules(kinds: [.dictionary]).contains(where: {
+                  LampExactID($0.id) == LampExactID(moduleID)
+              }) else { throw LampAgentError.moduleNotAllowed(moduleID) }
+        let article = try await library.dictionaryArticle(moduleID: moduleID, key: key)
+        try requireAllowed(moduleID)
+        guard allowsArticle(in: moduleID) else { throw LampAgentError.moduleNotAllowed(moduleID) }
+        guard let article else { throw LampAgentError.itemNotFound(key) }
+        // A client sets a larger reply aside whole. Keep the smaller of the
+        // policy limit and readCommentary's 30,000 characters.
+        return try LampDictionaryArticleParts.page(
+            of: article, from: cursor, budget: min(policy.maximumItemCharacters, Self.commentaryCharacterBudget)
+        )
+    }
+
     public func searchDictionary(
         query: String,
         moduleIDs: Set<String>? = nil,
@@ -360,11 +387,24 @@ public actor LampAgentLibrary {
             defaultLimit: nil
         )
         guard !modules.isEmpty else { throw LampAgentError.noMatchingModule(.dictionary) }
-        return try await library.searchDictionaries(
+        let entries = try await library.searchDictionaries(
             query: query,
             moduleIDs: Set(modules.map(\.id)),
             limit: min(max(limit, 1), policy.maximumSearchResults)
-        ).map { LampAgentDictionaryEntry($0) }
+        )
+        return try await dictionaryEntries(entries)
+    }
+
+    private func dictionaryEntries(
+        _ entries: [LampDictionaryResult], mappedFrom: [String: [String]] = [:]
+    ) async throws -> [LampAgentDictionaryEntry] {
+        let articles = try await library.dictionaryArticleIDs(for: entries.filter { allowsArticle(in: $0.moduleID) })
+        return entries.map { entry in
+            let id = LampDictionaryArticleSummary.ID(moduleID: LampExactID(entry.moduleID), key: LampExactID(entry.key))
+            return LampAgentDictionaryEntry(
+                entry, mappedFrom: mappedFrom[entry.key.uppercased()], hasArticle: articles.contains(id) ? true : nil
+            )
+        }
     }
 
     public func lookupDictionaryKeys(
@@ -399,10 +439,8 @@ public actor LampAgentLibrary {
         let mapped = targets.isEmpty ? [] : try await library.dictionaryEntries(keys: targets, moduleIDs: moduleIDs)
             .filter { !directIDs.contains("\($0.moduleID):\($0.entryID)") }
         var seen = Set<String>()
-        return (direct + mapped).compactMap { entry -> LampAgentDictionaryEntry? in
-            let result = LampAgentDictionaryEntry(entry, mappedFrom: sourcesByTarget[entry.key.uppercased()])
-            return seen.insert(result.id).inserted ? result : nil
-        }
+        let entries = (direct + mapped).filter { seen.insert($0.id).inserted }
+        return try await dictionaryEntries(entries, mappedFrom: sourcesByTarget)
     }
 
     public func listReadingPlans() async throws -> [LampAgentReadingPlan] {

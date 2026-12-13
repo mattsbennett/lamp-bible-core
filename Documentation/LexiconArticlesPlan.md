@@ -2,7 +2,7 @@
 
 Status: **planned and approved** (owner, 2026-12-06). Planned by Fable; its
 load-bearing claims were checked against the code before this was written.
-C1 to C5 and P2 are done. C6 is next.
+C1 to C5, C7, C8, M2, P2 and P3 are done. C6 is next.
 
 A lexicon gains article entries: a headword entry whose body is a run of
 blocks (headings, paragraphs, lists, tables, figures, cross-references, a
@@ -113,27 +113,34 @@ Core first; each lands green.
   `LampLibrary` has `dictionaryArticle`, `dictionaryArticles` and
   `resolveDictionaryLink`. Media is empty until C6. Limits: 4 MiB per blocks
   or senses JSON, 16 KiB per metadata string or lookup id, 200 browse rows a
-  page. `resolve` reads a 3.x-shaped `dictionary_entries`; links into older
-  dictionaries from other modules are C7's.
+  page. `resolve` reads `id`, `transliteration` and `pronunciation` from
+  `dictionary_entries`, columns every dictionary producer wrote. A link to
+  an entry resolves even if the dictionary has no article tables.
 - **C5. Done.** M2 and P3 pass `includesDictionaryArticles: true` and branch
   on `opensDictionaryArticle` before opening a dictionary hit by `entryKey`.
-- **C6.** Media: a dictionary media sync kind and a third
-  `LampBookMediaFiles.Kind`. The only item touching `Verification/`
-  (`coverage.json:544-556`); one commit agreed with both apps.
-- **C7.** Links into a lexicon from a book or commentary.
-- **C8.** The agent reads an article, sectioned under
-  `maximumItemCharacters`.
-- **Phone.** P1: done with C1. P2 is done. The phone lands, copies, deletes
-  and indexes `dictionary_articles`, and the inspector refuses an article
-  owned by another module. P3: the article reader, reusing
-  `BookContentBlockView`. Set `isHeadwordDictionary` from `modules.key_type`,
-  pass `\.strongsKey` as the result shape's `entryKey` and keep the article's
-  place through result and snippet conversion.
-- **Mac.** M1: done with C1. M2: the
-  article view from the book block views, browse, links, and headword
-  dictionaries in the pane's typed search, which today asks only the default
-  Greek and Hebrew lexicons. Pair `searchDictionaryArticles` with
-  `searchDictionaries` and combine them with `entriesBesideArticles`.
+- **C6.** Media: a dictionary media sync kind (`DictionaryMedia/<module>/<file>`)
+  and a third `LampBookMediaFiles.Kind`, the commentary half of
+  `LampBookMediaFiles` parameterised by kind rather than copied; a 3.1 `media`
+  list, and `dictionary_articles.media_json` per article. The only item
+  touching `Verification/`: the prose at `coverage.json` for
+  `LampSyncLocalFiles.swift` and `LampSyncLocalDeletion.swift`, and two rows in
+  `SyncModelConformanceTests`; the Lean model needs no change (a lexicon's
+  picture is already `FileClass.media`). The phone's sync switches are
+  exhaustive, so core and the phone land together; the Mac needs only its view.
+- **C7. Done.** A book or commentary links to an entry with a `link`
+  annotation whose `data.target` is `{ kind: "dictionary", module, entry, anchor? }`.
+- **C8. Done.** The agent's `read_dictionary_article` (Mac MCP tool) serves an
+  article in parts, each reply at most `min(policy.maximumItemCharacters,
+  30_000)` UTF-16 units, with an opaque cursor; agent search includes article
+  hits, and a dictionary entry says whether it has an article.
+- **Phone.** P1: done with C1. P2: done; the phone lands, copies, deletes and
+  indexes `dictionary_articles`. P3: done; the article sheet, browse, links,
+  search hits, and labels and superscripts in the book renderer. It opens
+  articles only from the user's database (the bundle holds none).
+- **Mac.** M1: done with C1. M2: done; the article view in the study pane,
+  browse, links, search hits, and labels and superscripts in both renderers.
+  Typed search asks every visible dictionary for articles and the defaults for
+  entries; a headword dictionary with senses only answers once picked.
 - **Modules.** X1: emit 3.1 from the DNTB source model through core's
   builder, output under the ignored `outputs/`, only after P2, M2 and P3.
   X2: scripture references, checked against the printed index. X3: after

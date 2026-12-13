@@ -1,7 +1,7 @@
 import Foundation
 
 /// A place in an installed module that a link names: by the module's kind
-/// and declared ID, and a passage, a unit, a section or an anchor in it —
+/// and declared ID, and a passage, a unit, a section or an entry in it —
 /// never a stored row ID, which the phone renames on import and a rebuild
 /// renumbers (`Documentation/RichModulesPlan.md`, "Link address").
 ///
@@ -21,10 +21,9 @@ public struct LampLinkTarget: Codable, Hashable, Sendable {
     /// A commentary volume's Bible book, for its front matter.
     public let book: Int?
     public let section: String?
-    /// A block's `id` inside the unit or section the rest of the target finds.
+    /// A block's `id` inside the unit, section or article.
     public let anchor: String?
-    /// A dictionary entry's key, in a dictionary (`kind` `dictionary`): an
-    /// article's cross-reference to another.
+    /// A dictionary entry's key. A book or commentary must name the dictionary.
     public let entry: String?
 
     enum CodingKeys: String, CodingKey {
@@ -100,7 +99,8 @@ public struct LampLinkTarget: Codable, Hashable, Sendable {
     /// Exactly one route per target: a commentary passage (`sv`, perhaps
     /// with `ev`, `suffix` and `unit`); a commentary volume's front matter
     /// (`book` and `section`); a book's section (`section`, in a book); or a
-    /// dictionary's entry (`entry`, in a dictionary).
+    /// dictionary's entry (`kind` `dictionary` and `entry`: in a dictionary,
+    /// or with `module` in a book or commentary).
     /// A target mixing them — a book target with a passage, a commentary
     /// target with a section but no `book` — names none.
     public func destination(in containingKind: String) -> Destination? {
@@ -144,10 +144,7 @@ public struct LampLinkTarget: Codable, Hashable, Sendable {
             else { return nil }
             return .bookSection(section: section, anchor: anchor)
         case "dictionary":
-            // Read only in a dictionary until a book or commentary may name
-            // an entry (`Documentation/LexiconArticlesPlan.md`, C7), so no
-            // module of another kind reads differently.
-            guard containingKind == "dictionary",
+            guard containingKind == "dictionary" || containingKind == "book" || containingKind == "commentary",
                   startReference == nil, endReference == nil, suffix == nil,
                   unit == nil, book == nil, section == nil, let entry
             else { return nil }

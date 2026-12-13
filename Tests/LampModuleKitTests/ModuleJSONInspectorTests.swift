@@ -409,6 +409,28 @@ struct ModuleJSONInspectorTests {
         #expect(mixed.issues.contains { $0.severity == .warning && $0.path == "/chapters" }, "\(mixed.issues)")
     }
 
+    @Test func aBookCanLinkToAnEntryInAnotherModule() throws {
+        let book = try inspector.inspect(Data(#"""
+        {"meta":{"schemaVersion":"1.0","id":"guide","type":"book","title":"Guide","language":"en"},
+         "sections":[{"id":"one","type":"chapter","title":"One","content":[
+           {"type":"paragraph","content":{"text":"Temple","annotations":[
+             {"type":"link","start":0,"end":6,"data":{"target":{"kind":"dictionary","module":"words","entry":"temple","anchor":"courts"}}}
+           ]}},
+           {"type":"paragraph","content":{"text":"Temple","annotations":[
+             {"type":"link","start":0,"end":6,"data":{"target":{"kind":"dictionary","entry":"temple"}}}
+           ]}},
+           {"type":"paragraph","content":{"text":"John 3:16","annotations":[
+             {"type":"scripture","start":0,"end":9,"data":{"sv":43003016,"target":{"kind":"dictionary","module":"words","entry":"temple"}}}
+           ]}}
+         ]}]}
+        """#.utf8))
+        #expect(book.canCompile)
+        let dead = book.issues.filter {
+            $0.severity == .warning && $0.message.hasSuffix("no place a reader of this book can open.")
+        }
+        #expect(dead.map(\.path) == ["/sections/0/content/1", "/sections/0/content/2"], "\(book.issues)")
+    }
+
     @Test func validatesHierarchicalBookSections() throws {
         let book = try inspector.inspect(Data(#"""
         {

@@ -16,6 +16,7 @@ struct LinkTargetSchemaTests {
     struct Container: Sendable, CustomStringConvertible {
         let schema: String
         let kind: String
+        var admitsEntry: Bool { kind != LampTranslationNoteText.containingKind }
         var description: String { "\(schema) in a \(kind)" }
     }
 
@@ -67,9 +68,6 @@ struct LinkTargetSchemaTests {
             ("book", [nil, 43, 67, 0]),
             ("section", [nil, "s", ""]),
             ("anchor", [nil, "b", ""]),
-            // A dictionary's entry, which only a lexicon's articles name
-            // until a book or commentary may (`Documentation/LexiconArticlesPlan.md`,
-            // C7): refused beside any other route, as the reader refuses it.
             ("entry", [nil, "e", ""]),
         ]
         var targets: [[String: Any]] = [[:]]
@@ -100,7 +98,7 @@ struct LinkTargetSchemaTests {
             }
         }
         // Each route opened somewhere, or the matrix says nothing of it.
-        let expected: Set<String> = container.kind == "dictionary"
+        let expected: Set<String> = container.admitsEntry
             ? ["passage", "front matter", "book section", "dictionary entry"]
             : ["passage", "front matter", "book section"]
         #expect(routes == expected, "\(routes)")
@@ -153,7 +151,7 @@ struct LinkTargetSchemaTests {
             ["kind": "commentary", "module": "M", "sv": 43_003_016, "ev": 43_003_017, "suffix": "a", "unit": "u", "anchor": "b"],
             ["kind": "commentary", "module": "M", "book": 43, "section": "s", "anchor": "b"],
             ["kind": "book", "module": "B", "section": "s", "anchor": "b"],
-        ] + (container.kind == "dictionary" ? [["kind": "dictionary", "module": "D", "entry": "e", "anchor": "b"]] : [])
+        ] + (container.admitsEntry ? [["kind": "dictionary", "module": "D", "entry": "e", "anchor": "b"]] : [])
         let kinds: [Any] = ["x", 7, 7.5, true, NSNull(), [1], ["a": 1]]
         var mismatches: [String] = []
         for route in routes {

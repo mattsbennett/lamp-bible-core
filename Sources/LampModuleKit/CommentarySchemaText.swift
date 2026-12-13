@@ -1780,13 +1780,14 @@ enum CommentarySchemaText {
     },
     "linkTarget": {
       "type": "object",
-      "description": "A place in an installed module, by kind and declared ID. In a commentary, an omitted kind is this commentary: a passage (sv) or a volume's front matter (book and section), here or in another commentary, or a book module's section.",
+      "description": "An omitted kind means commentary. A target can name a passage or front matter in this or another commentary, a book section or a dictionary entry.",
       "properties": {
         "kind": {
           "type": "string",
           "enum": [
             "commentary",
-            "book"
+            "book",
+            "dictionary"
           ],
           "description": "Omitted: the kind of the module the link is in."
         },
@@ -1823,7 +1824,12 @@ enum CommentarySchemaText {
         "anchor": {
           "type": "string",
           "minLength": 1,
-          "description": "A block id inside the unit or section the rest of the target finds."
+          "description": "A block id inside the unit, section or article."
+        },
+        "entry": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A dictionary entry's key."
         }
       },
       "dependencies": {
@@ -1851,6 +1857,11 @@ enum CommentarySchemaText {
               {
                 "required": [
                   "book"
+                ]
+              },
+              {
+                "required": [
+                  "entry"
                 ]
               }
             ]
@@ -1892,6 +1903,11 @@ enum CommentarySchemaText {
               {
                 "required": [
                   "unit"
+                ]
+              },
+              {
+                "required": [
+                  "entry"
                 ]
               }
             ]
@@ -1940,10 +1956,67 @@ enum CommentarySchemaText {
                 "required": [
                   "book"
                 ]
+              },
+              {
+                "required": [
+                  "entry"
+                ]
               }
             ]
           },
           "description": "A book module's section: always another module, so named with its kind."
+        },
+        {
+          "required": [
+            "entry",
+            "kind",
+            "module"
+          ],
+          "properties": {
+            "kind": {
+              "const": "dictionary"
+            }
+          },
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "sv"
+                ]
+              },
+              {
+                "required": [
+                  "ev"
+                ]
+              },
+              {
+                "required": [
+                  "suffix"
+                ],
+                "properties": {
+                  "suffix": {
+                    "minLength": 1
+                  }
+                }
+              },
+              {
+                "required": [
+                  "unit"
+                ]
+              },
+              {
+                "required": [
+                  "book"
+                ]
+              },
+              {
+                "required": [
+                  "section"
+                ]
+              }
+            ]
+          },
+          "description": "A dictionary entry by key, with an optional anchor in its article."
         }
       ],
       "additionalProperties": false

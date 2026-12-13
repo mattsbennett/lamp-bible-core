@@ -10,10 +10,9 @@ extension LampDictionaryReader {
 
     /// Resolve the entry and its article in the same read. A link whose
     /// anchor has gone still opens the entry at its top.
-    /// Requires a 3.x dictionary_entries table with id, module_id,
-    /// transliteration and pronunciation. C4 links come only from 3.1
-    /// articles, whose tables have these columns. C7 covers links from
-    /// other modules into older dictionaries.
+    /// `resolve` reads `id`, `transliteration` and `pronunciation` from
+    /// `dictionary_entries`, columns every dictionary producer wrote.
+    /// A link to an entry resolves even if the dictionary has no article tables.
     public static func resolve(
         _ link: LampApplicationLink, in db: Database, module: Module
     ) throws -> LinkDestination? {

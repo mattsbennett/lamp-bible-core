@@ -18,6 +18,7 @@ struct LampBookUnreadTests {
           }},
           {"type": "link", "start": 19, "end": 27, "data": {"url": "https://example.org", "target": {"kind": "book", "module": "B", "section": "s", "anchor": "a"}}},
           {"type": "link", "start": 0, "end": 3, "data": {"target": {"kind": "commentary", "module": "N", "book": 43, "section": "intro"}}},
+          {"type": "link", "start": 0, "end": 3, "data": {"target": {"kind": "dictionary", "module": "D", "entry": "e", "anchor": "x"}}},
           {"type": "strongs", "start": 0, "end": 3, "data": {"strongs": "G25", "source": "x"}},
           {"type": "emphasis", "start": 0, "end": 3, "data": {"style": "bold"}},
           {"type": "footnote", "start": 0, "end": 3, "data": {"footnoteId": "1"}},

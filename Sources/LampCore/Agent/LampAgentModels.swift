@@ -70,6 +70,8 @@ public struct LampAgentSearchResult: Codable, Equatable, Identifiable, Sendable 
     public let subtitle: String?
     public let snippet: String
     public let reference: String?
+    /// A dictionary article found by its title or words.
+    public let entryKey: String?
 
     public init(
         id: String,
@@ -79,7 +81,8 @@ public struct LampAgentSearchResult: Codable, Equatable, Identifiable, Sendable 
         title: String,
         subtitle: String?,
         snippet: String,
-        reference: String?
+        reference: String?,
+        entryKey: String? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -89,6 +92,7 @@ public struct LampAgentSearchResult: Codable, Equatable, Identifiable, Sendable 
         self.subtitle = subtitle
         self.snippet = snippet
         self.reference = reference
+        self.entryKey = entryKey
     }
 }
 
@@ -321,9 +325,11 @@ public struct LampAgentDictionaryEntry: Codable, Equatable, Identifiable, Sendab
     /// to, often more than one, and two numbers can lead to one entry.
     /// Absent for an entry found only by the key itself.
     public let mappedFrom: [String]?
+    public let hasArticle: Bool?
 
-    public init(_ entry: LampDictionaryResult, mappedFrom: [String]? = nil) {
+    public init(_ entry: LampDictionaryResult, mappedFrom: [String]? = nil, hasArticle: Bool? = nil) {
         self.mappedFrom = mappedFrom
+        self.hasArticle = hasArticle
         entryID = entry.entryID
         moduleID = entry.moduleID
         moduleName = entry.moduleName
@@ -333,6 +339,33 @@ public struct LampAgentDictionaryEntry: Codable, Equatable, Identifiable, Sendab
         pronunciation = entry.pronunciation
         senses = entry.senses.map(LampAgentDictionarySense.init)
     }
+}
+
+/// One page in print order. Block numbers start at zero.
+public struct LampAgentDictionaryArticle: Codable, Equatable, Sendable {
+    public struct Heading: Codable, Equatable, Sendable {
+        public let title: String
+        public let level: Int
+        public let block: Int
+    }
+
+    public struct Part: Codable, Equatable, Sendable {
+        /// Present where the heading is drawn, once across all pages.
+        public let heading: String?
+        public let block: Int
+        public let text: String
+        /// Only a line too long for a page on its own is shortened.
+        public let wasTruncated: Bool?
+    }
+
+    public let moduleID: String
+    public let key: String
+    public let title: String
+    public let division: String?
+    /// As many as fit on the first page, up to 200.
+    public let headings: [Heading]?
+    public let parts: [Part]
+    public let next: String?
 }
 
 public struct LampAgentReadingPlan: Codable, Equatable, Identifiable, Sendable {
@@ -894,6 +927,8 @@ public enum LampAgentError: Error, LocalizedError, Equatable, Sendable {
     case moduleNotAllowed(String)
     case noMatchingModule(LampModuleKind)
     case itemNotFound(String)
+    case invalidArticleCursor
+    case articleMetadataTooLarge
 
     public var errorDescription: String? {
         switch self {
@@ -915,6 +950,10 @@ public enum LampAgentError: Error, LocalizedError, Equatable, Sendable {
             "No permitted \(kind.rawValue) module is available."
         case .itemNotFound(let identifier):
             "No permitted library item matches ‘\(identifier)’."
+        case .invalidArticleCursor:
+            "Use the previous page’s next value for this article, or start again without from."
+        case .articleMetadataTooLarge:
+            "The article’s identifying details exceed the reply limit."
         }
     }
 }
