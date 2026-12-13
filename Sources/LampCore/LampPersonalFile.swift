@@ -10,7 +10,7 @@ import LampModuleKit
 /// new and upload its own in reply — a sync that never settles, from a
 /// difference nobody would call a bug on either side.
 public enum LampPersonalFile {
-    /// The metadata table every personal file opens with, written here so
+    /// The metadata table the personal collections use, written here so
     /// that its text — which `sqlite_master` keeps verbatim, and which is
     /// therefore part of the bytes — is the same whoever writes the file.
     public static let metaSchema = """
@@ -19,6 +19,30 @@ public enum LampPersonalFile {
             author TEXT, version TEXT, is_editable INTEGER NOT NULL DEFAULT 1
         );
         """
+
+    /// The collections keep their original DDL. Only a named editable module
+    /// has a rename time, including a NULL for an undated name from a phone.
+    static func archive(
+        _ module: LampEditableModule, entrySchema: String, entries: (Database) throws -> Void
+    ) throws -> Data {
+        let schema = """
+            CREATE TABLE module_meta (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT,
+                author TEXT, version TEXT, is_editable INTEGER NOT NULL DEFAULT 1,
+                renamed_at INTEGER
+            );
+            \(entrySchema)
+            """
+        return try archive(kind: module.kind, moduleID: module.id, schema: schema) { db in
+            try db.execute(sql: """
+                INSERT INTO module_meta (id, name, description, author, version, is_editable, renamed_at)
+                VALUES (?, ?, ?, ?, ?, 1, ?)
+                """, arguments: [
+                    module.id, module.name, module.description, module.author, module.version, module.renamedAt
+                ])
+            try entries(db)
+        }
+    }
 
     /// The whole published file, compressed, from records alone.
     ///

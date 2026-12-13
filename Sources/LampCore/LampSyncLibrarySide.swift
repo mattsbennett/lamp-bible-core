@@ -410,7 +410,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         case .noteMedia where LampSyncLocalFiles.isNoteModuleMedia(path):
             // A notes module's pictures are not inside its .lamp, so they
             // arrive on their own as a book's do.
-            try installNoteModuleMedia(from: url, remotePath: path)
+            try await installNoteModuleMedia(from: url, remotePath: path)
             return nil
         case .noteMedia, .devotionalMedia:
             // One of the reader's own attachments, arriving on its own.
@@ -512,7 +512,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         try place(url, at: destination)
     }
 
-    private func installNoteModuleMedia(from url: URL, remotePath: String) throws {
+    private func installNoteModuleMedia(from url: URL, remotePath: String) async throws {
         let components = LampPath.components(remotePath)
         guard components.count == 3,
               let destination = LampPortableDevotionalMedia.folderURL(
@@ -520,7 +520,9 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                   ownerID: LampLibrary.noteModuleMediaOwnerID(components[1])
               )?.appendingPathComponent(components[2])
         else { throw PassError.unsupported(remotePath) }
-        try place(url, at: destination)
+        try await library.withInstalledNoteMediaFolder(moduleID: components[1]) {
+            try place(url, at: destination)
+        }
     }
 
     private func place(_ url: URL, at destination: URL) throws {

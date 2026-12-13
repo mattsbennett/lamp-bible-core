@@ -3140,6 +3140,69 @@ theorem thesameTimeAtAnotherRevisionIsRecorded :
     recordsAdeletion (some ⟨some 1, none, some 5, some 2⟩) (some ⟨some 1, none, some 5, some 3⟩)
       = true := by decide
 
+/-! ### Editable modules
+
+For one module ID and kind, bytes ranks the portable fields in their UTF-8
+order. No time sorts below even a recorded zero. -/
+
+structure ModuleRecord where
+  renamedAt : Option Nat
+  bytes : Nat
+  deriving DecidableEq, Repr
+
+def recordAfter (a b : ModuleRecord) : Prop :=
+  optKey a.renamedAt > optKey b.renamedAt ∨
+    (a.renamedAt = b.renamedAt ∧ a.bytes > b.bytes)
+
+instance (a b : ModuleRecord) : Decidable (recordAfter a b) := by
+  unfold recordAfter; infer_instance
+
+def joinRecord (a b : ModuleRecord) : ModuleRecord := if recordAfter a b then a else b
+
+theorem aLaterRenameWins (a b : ModuleRecord) (h : optKey a.renamedAt > optKey b.renamedAt) :
+    joinRecord a b = a := by
+  simp [joinRecord, recordAfter, h]
+
+theorem aRecordWithNoTimeNeverRenames (t a b : Nat) :
+    joinRecord ⟨none, a⟩ ⟨some t, b⟩ = ⟨some t, b⟩ := by
+  simp [joinRecord, recordAfter, optKey]
+
+theorem joinRecord_comm (a b : ModuleRecord) : joinRecord a b = joinRecord b a := by
+  obtain ⟨ta, x⟩ := a
+  obtain ⟨tb, y⟩ := b
+  by_cases h : ta = tb
+  · subst tb
+    simp [joinRecord, recordAfter]
+    split <;> split <;> simp_all <;> omega
+  · have ne : optKey ta ≠ optKey tb := fun e => h (optKey_inj e)
+    simp [joinRecord, recordAfter, h, Ne.symm h]
+    split <;> split <;> first | rfl | omega
+
+theorem joinRecord_assoc (a b c : ModuleRecord) :
+    joinRecord (joinRecord a b) c = joinRecord a (joinRecord b c) := by
+  have inj : ∀ x y, x = y ↔ optKey x = optKey y :=
+    fun _ _ => ⟨congrArg optKey, optKey_inj⟩
+  unfold joinRecord recordAfter
+  simp only [inj]
+  repeat' split
+  all_goals first | rfl | omega
+
+theorem joinRecord_idem (a : ModuleRecord) : joinRecord a a = a := by
+  simp [joinRecord]
+
+def stampRecord (now : Nat) (held : Option Nat) : Nat :=
+  match held with
+  | none => now
+  | some t => max now (t + 1)
+
+theorem aRenameHoldsWhereItWasMade (now : Nat) (held : ModuleRecord) (bytes : Nat) :
+    let edit : ModuleRecord := ⟨some (stampRecord now held.renamedAt), bytes⟩
+    joinRecord held edit = edit := by
+  intro edit
+  rw [joinRecord_comm]
+  apply aLaterRenameWins
+  cases h : held.renamedAt <;> simp [edit, stampRecord, h, optKey] <;> omega
+
 /-! ### What a pass does with each file
 
 `LampSyncFilePlan.plan` decides, per path, from the manifest entry, this
@@ -6002,6 +6065,18 @@ def spelledName : Option SpelledRevision → String
 def fieldName (fresh : Nat) : Option PrefField → String
   | none => "-"
   | some f => optNat f.value ++ "@" ++ (if f.revision == fresh then "fresh" else toString f.revision)
+
+#eval show IO Unit from do
+  for t in [none, some 0, some 2] do
+    for now in [0, 2, 5] do
+      IO.println <| conformanceLine "moduleRecordStamp"
+        [toString now, optNat t, toString (stampRecord now t)]
+    for u in [none, some 0, some 2] do
+      for a in [0, 1, 2, 3] do
+        for b in [0, 1, 2, 3] do
+          let joined := joinRecord ⟨t, a⟩ ⟨u, b⟩
+          IO.println <| conformanceLine "moduleRecord"
+            [optNat t, toString a, optNat u, toString b, optNat joined.renamedAt, toString joined.bytes]
 
 #eval show IO Unit from do
   for c in [0, 1, 2] do

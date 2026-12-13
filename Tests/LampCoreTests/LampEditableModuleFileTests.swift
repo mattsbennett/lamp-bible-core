@@ -1,0 +1,318 @@
+import Foundation
+import GRDB
+@testable import LampCore
+import LampModuleKit
+import Testing
+
+struct LampEditableModuleFileTests {
+    private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private let media = #"[{"id":"pic","type":"image","filename":"sun.png","mimeType":"image/png"}]"#
+    private let moment = Date(timeIntervalSince1970: 1_700_000_000)
+    private let verse = 1_001_001
+
+    private func file(_ data: Data) throws -> URL {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appendingPathComponent("renamed-by-hand.lamp")
+        try data.write(to: file)
+        return file
+    }
+
+    private func picture(_ path: String, in library: LampLibrary) throws {
+        let folder = library.rootURL.appendingPathComponent("Media/\(path)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for name in ["sun.png", "orphan.png"] {
+            try Data([42]).write(to: folder.appendingPathComponent(name))
+        }
+    }
+
+    private func checkHeader(_ bytes: Data, id: String, kind: LampModuleKind) async throws {
+        let url = root.appendingPathComponent(UUID().uuidString)
+        try LampZlib.decompress(bytes, to: url)
+        let queue = try DatabaseQueue(path: url.path)
+        let header = try await queue.read { db in
+            let format = try #require(try Row.fetchOne(db, sql: "SELECT * FROM module_format"))
+            let meta = try #require(try Row.fetchOne(db, sql: "SELECT * FROM module_meta"))
+            return (
+                kind: format["module_type"] as String?, id: format["module_id"] as String?,
+                owner: meta["id"] as String?, editable: meta["is_editable"] as Int?,
+                renamed: meta["renamed_at"] as Int64?, name: meta["name"] as String?,
+                description: meta["description"] as String?, author: meta["author"] as String?,
+                version: meta["version"] as String?
+            )
+        }
+        #expect(header.kind == kind.rawValue)
+        #expect(header.id == id)
+        #expect(header.owner == id)
+        #expect(header.editable == 1)
+        #expect(header.renamed == 4_000_000_000_001)
+        #expect(header.name == "Dawn")
+        #expect(header.description == "Morning")
+        #expect(header.author == "Reader")
+        #expect(header.version == "2")
+    }
+
+    @Test(arguments: [LampModuleKind.notes, .devotional])
+    func archiveRoundTrip(kind: LampModuleKind) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let a = LampLibrary(rootURL: root.appendingPathComponent("a"))
+        let b = LampLibrary(rootURL: root.appendingPathComponent("b"))
+        let id = try await a.createEditableModule(
+            kind: kind, name: "Morning", description: "Morning", author: "Reader", version: "2",
+            id: "study", renamedAt: 4_000_000_000_000
+        ).id
+        try await a.renameEditableModule(id: id, name: "Dawn")
+        for library in [a, b] {
+            try picture(kind == .notes ? "Notes/module-study" : "Devotionals/a", in: library)
+        }
+        if kind == .notes {
+            for v in [verse + 1, verse] {
+                try await a.saveVerseNote(LampVerseNote(
+                    id: "\(id):\(v)", moduleID: id, reference: v, title: "Title", content: "Verse \(v)",
+                    verseReferences: [verse + 2], footnotes: [.init(id: "a", kind: "note", content: "See")],
+                    mediaJSON: media, lastModified: moment
+                ), preserveLastModified: true)
+            }
+        } else {
+            for key in ["b", "a"] {
+                try await a.savePersonalDevotional(LampDevotional(
+                    id: key, moduleID: id, moduleName: "Dawn", title: "Same", tags: ["one", "two"],
+                    seriesName: "Talks", seriesOrder: 1, summary: "Summary", content: "Body \(key)",
+                    footnotes: "Text", mediaJSON: key == "a" ? media : nil, created: moment, lastModified: moment
+                ), preserveLastModified: true)
+            }
+        }
+        let bytes = try await a.editableModuleArchive(id: id)
+        try await checkHeader(bytes, id: id, kind: kind)
+        let url = try file(bytes)
+        let result = try await b.importEditableModule(from: url, forSync: true)
+        #expect(result.module.id == id)
+        #expect(result.module.renamedAt == 4_000_000_000_001)
+        #expect(result.importedCount == 2)
+        #expect(try await b.personalDeletionLedger().isEmpty)
+        let again = try await b.importEditableModule(from: url, forSync: true)
+        #expect(again.importedCount == 0)
+        #expect(again.skippedCount == 2)
+        #expect(try await b.pendingSyncConflicts().isEmpty)
+        let files = try await b.editableModuleMedia(id: id)
+        #expect(files.missing.isEmpty)
+        let expected = kind == .notes ? "NoteMedia/study/sun.png" : "WritingMedia/study/a/sun.png"
+        #expect(files.candidates.map(\.path) == [expected])
+        if kind == .notes {
+            let rows = try await a.verseNotes(bookNumber: 1, chapterNumber: 1, moduleID: id)
+            #expect(try await b.verseNotes(bookNumber: 1, chapterNumber: 1, moduleID: id) == rows)
+            #expect(try await b.verseNotes(reference: verse).isEmpty)
+        } else {
+            let rows = try await a.devotionals(moduleID: id)
+            #expect(try await b.devotionals(moduleID: id) == rows)
+            #expect(try await b.personalDevotionals().isEmpty)
+        }
+        #expect(try await b.editableModuleArchive(id: id) == bytes)
+    }
+
+    // ModuleSyncManager.notesArchive and writingsArchive hand these stored
+    // rows to core. In particular the phone writes [] for both missing lists,
+    // and an old note's id need not have been minted from its verse.
+    @Test func phoneFilesHaveNoRenameTime() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        let notes = try file(LampPersonalNotesFile.archive(rows: [
+            .init(id: "old-key", moduleID: "study", reference: verse, content: "Phone",
+                  verseReferencesJSON: "[]", footnotesJSON: "[]", mediaJSON: media, lastModified: 42)
+        ], moduleID: "study", name: "Z", description: "Old", author: "A", version: "1"))
+        let database = root.appendingPathComponent("phone.sqlite")
+        try LampZlib.decompress(Data(contentsOf: notes), to: database)
+        let columns = try await DatabaseQueue(path: database.path).read { db in
+            try db.columns(in: "module_meta").map(\.name)
+        }
+        #expect(!columns.contains("renamed_at"))
+        let first = try await library.importEditableModule(from: notes)
+        #expect(first.module.renamedAt == nil)
+        #expect(first.module.description == "Old")
+        #expect(first.importedCount == 1)
+        let row = try #require(try await library.verseNotes(reference: verse, moduleID: "study").first)
+        #expect(row.id == "study:1001001")
+        #expect(row.mediaJSON == media)
+        #expect(try await library.personalDeletionLedger().entry(.note, row.id)?.presentSince != nil)
+        let renamed = try await library.renameEditableModule(id: "study", name: "A")
+        #expect(try await library.importEditableModule(from: notes, forSync: true).module == renamed)
+
+        let writings = try file(LampPersonalWritingFile.archive(rows: [
+            .init(id: "w", moduleID: "talks", title: "First", tags: "hope,light", seriesID: "s",
+                  seriesName: "Lent", seriesOrder: 1, contentJSON: "Prose", created: 41,
+                  lastModified: 42, isReadOnly: 0, mediaJSON: media)
+        ], moduleID: "talks", name: "Talks"))
+        let second = try await library.importEditableModule(from: writings)
+        #expect(second.module.renamedAt == nil)
+        #expect(second.importedCount == 1)
+        let writing = try #require(try await library.devotional(moduleID: "talks", id: "w"))
+        #expect(writing.content == "Prose")
+        #expect(writing.tags == ["hope", "light"])
+        #expect(writing.mediaJSON == media)
+        #expect(try await library.personalDeletionLedger().entry(.devotional, "w")?.presentSince != nil)
+    }
+
+    @Test func recordJoinTakesOneWholeRecordByBytes() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let a = LampLibrary(rootURL: root.appendingPathComponent("a"))
+        let b = LampLibrary(rootURL: root.appendingPathComponent("b"))
+        for time: Int64? in [nil, 0, 8] {
+            let id = "study-\(time ?? 10)"
+            try await a.createEditableModule(kind: .notes, name: "Cafe\u{301}", author: "Z", id: id, renamedAt: time)
+            try await b.createEditableModule(kind: .notes, name: "Café", id: id, renamedAt: time)
+            let expected = try await b.editableModuleArchive(id: id)
+            let incoming = try file(expected)
+            let joined = try await a.importEditableModule(from: incoming, forSync: true).module
+            #expect(joined.name.utf8.elementsEqual("Café".utf8))
+            #expect(joined.author == nil)
+            #expect(try await a.editableModuleArchive(id: id) == expected)
+        }
+        typealias Rules = LampSyncEditableModules
+        let old = Rules.ModuleRecord(name: "Z", renamedAt: 0)
+        let new = Rules.ModuleRecord(name: "A", renamedAt: 1)
+        let undated = Rules.ModuleRecord(name: "ZZ", renamedAt: nil)
+        #expect(Rules.joinRecord(old, new) == new)
+        #expect(Rules.joinRecord(undated, old) == old)
+        #expect(Rules.joinRecord(old, undated) == old)
+        #expect(Rules.stampRecord(now: 1, held: .max) == nil)
+    }
+
+    @Test func notesMergeInTheirModuleAndHandImportRollsBackOnConflict() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let a = LampLibrary(rootURL: root.appendingPathComponent("a"))
+        let b = LampLibrary(rootURL: root.appendingPathComponent("b"))
+        try await a.createEditableModule(kind: .notes, name: "After", id: "study", renamedAt: 2)
+        let before = try await b.createEditableModule(kind: .notes, name: "Before", id: "study", renamedAt: 1)
+        try await b.setPersonalVerseNote(reference: verse, content: "Mine")
+        for (index, time) in [201, 199, 200, 200].enumerated() {
+            let v = verse + index
+            for (library, text, second) in [(a, "Other", time), (b, "Here", 200)] {
+                try await library.saveVerseNote(LampVerseNote(
+                    id: "study:\(v)", moduleID: "study", reference: v, content: text,
+                    lastModified: Date(timeIntervalSince1970: Double(second))
+                ), preserveLastModified: true)
+            }
+        }
+        try await b.deleteVerseNote(id: "study:1001003")
+        let url = try file(try await a.editableModuleArchive(id: "study"))
+        await #expect(throws: LampLibraryError.importConflict("Your note on Genesis 1:4")) {
+            try await b.importEditableModule(from: url)
+        }
+        #expect(try await b.editableModule(id: "study") == before)
+        #expect(try await b.verseNotes(reference: verse, moduleID: "study").first?.content == "Here")
+        let result = try await b.importEditableModule(from: url, forSync: true)
+        #expect(result.module.name == "After")
+        #expect(result.importedCount == 1)
+        #expect(result.skippedCount == 3)
+        let rows = try await b.verseNotes(bookNumber: 1, chapterNumber: 1, moduleID: "study")
+        #expect(rows.map(\.content) == ["Other", "Here", "Here"])
+        #expect(rows.map(\.reference) == [verse, verse + 1, verse + 3])
+        #expect(try await b.verseNotes(reference: verse).map(\.content) == ["Mine"])
+        #expect(try await b.pendingSyncConflicts().map(\.itemKey) == ["study:1001004"])
+        let key = "note:study:1001004"
+        try await b.discardSyncConflict(id: key)
+        let handIn = try await b.setAsideSyncConflicts(from: url)
+        #expect(handIn.setAside == ["study:1001002", "study:1001004"])
+        #expect(handIn.notHeld == ["study:1001003"])
+        _ = try await b.resolveSyncConflict(id: key, keeping: .otherDevice)
+        #expect(try await b.verseNotes(reference: verse + 3, moduleID: "study").first?.content == "Other")
+    }
+
+    @Test(arguments: [false, true])
+    func writingSkipAndConflictStayInTheirModules(sync: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        try await library.createEditableModule(kind: .devotional, name: "Talks", id: "talks")
+        for (id, owner) in [("a", LampPersonalModule.writing.id), ("c", "talks")] {
+            try await library.savePersonalDevotional(LampDevotional(
+                id: id, moduleID: owner, moduleName: "Held", title: "Here", content: "Here", lastModified: moment
+            ), preserveLastModified: true)
+        }
+        let url = try file(LampPersonalWritingFile.archive(rows: (sync ? ["a", "b", "c"] : ["a", "b"]).map {
+            .init(id: $0, moduleID: "talks", title: "Title \($0)", contentJSON: "Other",
+                  created: 1, lastModified: 1_700_000_000)
+        }, moduleID: "talks", name: "Talks"))
+        let result = try await library.importEditableModule(from: url, forSync: sync)
+        #expect(result.skippedIDs == ["a"])
+        #expect(result.skipped.map(\.title) == ["Title a"])
+        #expect(result.importedCount == 1)
+        #expect(try await library.personalDevotional(id: "a")?.content == "Here")
+        #expect(try await library.devotional(moduleID: "talks", id: "b")?.content == "Other")
+        guard sync else { return }
+        #expect(try await library.pendingSyncConflicts().map(\.id) == ["devotional:c"])
+        try await library.discardSyncConflict(id: "devotional:c")
+        let handIn = try await library.setAsideSyncConflicts(from: url)
+        #expect(handIn.skippedIDs == ["a"])
+        #expect(handIn.setAside == ["c"])
+        _ = try await library.resolveSyncConflict(id: "devotional:c", keeping: .otherDevice)
+        #expect(try await library.devotional(moduleID: "talks", id: "c")?.content == "Other")
+        #expect(try await library.personalDevotional(id: "c") == nil)
+    }
+
+    @Test func legacyPhoneFileWithoutFormatOrEditability() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        let bytes = try LampPersonalFile.archive(kind: .notes, moduleID: "study", schema: """
+            DROP TABLE module_format;
+            CREATE TABLE module_meta (id TEXT PRIMARY KEY, name TEXT);
+            CREATE TABLE note_entries (
+                id TEXT PRIMARY KEY, module_id TEXT, verse_id INTEGER, book INTEGER, chapter INTEGER,
+                verse INTEGER, content TEXT, last_modified INTEGER
+            );
+            """) { db in
+                try db.execute(sql: """
+                    INSERT INTO module_meta VALUES ('study','Old');
+                    INSERT INTO note_entries VALUES ('n','study',1001001,1,1,1,'Copy',20);
+                    """)
+            }
+        let url = try file(bytes)
+        let result = try await library.importEditableModule(from: url, forSync: true)
+        #expect(result.module.renamedAt == nil)
+        #expect(result.module.name == "Old")
+        #expect(result.importedCount == 1)
+        try await library.setPersonalVerseNote(reference: verse, moduleID: "study", content: "Here")
+        #expect(try await library.setAsideSyncConflicts(from: url).setAside == ["study:1001001"])
+    }
+
+    @Test func foreignRowsAndLegacyKeysCannotCrossModules() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        let url = try file(LampPersonalWritingFile.archive(rows: [
+            .init(id: "one", moduleID: "different", title: "Foreign", contentJSON: "Other", created: 1)
+        ], moduleID: "talks"))
+        await #expect(throws: LampPortableModuleInspector.InspectionError.foreignRows("devotional_entries")) {
+            try await library.importEditableModule(from: url, forSync: true)
+        }
+        let key = "study:1001001"
+        try await library.saveVerseNote(LampVerseNote(id: key, reference: verse, content: "Legacy"))
+        let incoming = LampVerseNote(id: key, moduleID: "study", reference: verse, content: "Other",
+                                     lastModified: Date(timeIntervalSince1970: 4_000_000_000))
+        try LampPersonalNotesFile.archive([incoming], moduleID: "study").write(to: url)
+        await #expect(throws: LampLibraryError.invalidPersonalContent("This note belongs to another module.")) {
+            try await library.importEditableModule(from: url, forSync: true)
+        }
+        #expect(try await library.verseNotes(reference: verse).map(\.content) == ["Legacy"])
+        #expect(try await library.editableModules().isEmpty)
+    }
+
+    @Test func refusesReadOnlyAndRepeatedVerses() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        let bytes = try LampPersonalFile.archive(
+            kind: .notes, moduleID: "study", schema: LampPersonalFile.metaSchema + LampPersonalNotesFile.schema
+        ) { db in
+            try db.execute(sql: "INSERT INTO module_meta(id,name,is_editable) VALUES ('study','Study',0)")
+        }
+        let url = try file(bytes)
+        for sync in [false, true] {
+            await #expect(throws: LampLibraryError.invalidPersonalContent("This module is read-only.")) {
+                try await library.importEditableModule(from: url, forSync: sync)
+            }
+        }
+        let copies = ["first", "second"].map { LampVerseNote(id: $0, reference: verse, content: $0) }
+        try LampPersonalNotesFile.archive(copies, moduleID: "study").write(to: url)
+        await #expect(throws: LampLibraryError.invalidPersonalContent("A module with two notes on one verse is read-only.")) {
+            try await library.importEditableModule(from: url)
+        }
+        #expect(try await library.editableModules().isEmpty)
+    }
+}

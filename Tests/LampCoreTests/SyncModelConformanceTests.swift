@@ -95,6 +95,7 @@ enum SyncModel {
 struct SyncModelConformanceTests {
     /// Every rule the model prints, with the Swift decision it describes.
     static let checkedRules: Set<String> = [
+        "moduleRecord", "moduleRecordStamp",
         "decide", "importOutcome", "landing", "tombstone", "tombstoneSecondsCopy", "tombstoneMerge", "baselessReading",
         "namesSameRevision", "needsImport", "preferenceMerge", "replaceFile", "deckPull",
         "mergeMembership", "chooseWholeValue", "chooseReading", "folderSealAccepts",
@@ -172,6 +173,26 @@ struct SyncModelConformanceTests {
     }
 
     // MARK: - Record decisions
+
+    @Test func editableModuleRecords() throws {
+        typealias Rules = LampSyncEditableModules
+        func record(_ time: String, _ rank: String) -> Rules.ModuleRecord {
+            // Two spellings Swift takes for equal, and a missing and an empty field.
+            let name = rank == "3" ? "Café" : "Cafe\u{301}"
+            let version: String? = switch rank {
+            case "1": ""
+            case "2": "v"
+            default: nil
+            }
+            return .init(name: name, version: version, renamedAt: Int64(time))
+        }
+        try conform("moduleRecord") { f in
+            Rules.joinRecord(record(f[0], f[1]), record(f[2], f[3])) == record(f[4], f[5])
+        }
+        try conform("moduleRecordStamp") { f in
+            Rules.stampRecord(now: Int64(f[0])!, held: Int64(f[1])) == Int64(f[2])
+        }
+    }
 
     @Test func recordDecision() throws {
         try conform("decide") { f in

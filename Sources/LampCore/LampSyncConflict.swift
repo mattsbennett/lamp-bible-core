@@ -188,6 +188,8 @@ enum LampSyncConflictPayload {
     static func encode(_ devotional: LampDevotional) throws -> String {
         var object: [String: Any] = [
             "id": devotional.id,
+            "moduleID": devotional.moduleID,
+            "moduleName": devotional.moduleName,
             "title": devotional.title,
             "tags": devotional.tags,
             "content": devotional.content,
@@ -228,8 +230,8 @@ enum LampSyncConflictPayload {
             }
         return LampDevotional(
             id: id,
-            moduleID: "personal-devotionals",
-            moduleName: "My Writing",
+            moduleID: object["moduleID"] as? String ?? LampPersonalModule.writing.id,
+            moduleName: object["moduleName"] as? String ?? LampPersonalModule.writing.name,
             title: object["title"] as? String ?? "Untitled",
             subtitle: object["subtitle"] as? String,
             author: object["author"] as? String,

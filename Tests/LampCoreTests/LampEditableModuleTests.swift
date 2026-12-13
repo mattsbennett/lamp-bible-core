@@ -812,7 +812,6 @@ struct LampEditableModuleTests {
             "select module_id from personal_notes where id = ?",
             "select module_id, verse_id from personal_notes where id = ?",
             "delete from personal_notes where id = ?",
-            "select title, content, verse_refs_json, footnotes_json, media_json, last_modified from personal_notes where id = ?",
             "select id, last_modified from personal_notes where id in ( select item_key from personal_sync_ledger where kind = 'note' and deleted_at is not null )"
         ]
         // These tables belong to installed translations, their metadata or imported highlights.

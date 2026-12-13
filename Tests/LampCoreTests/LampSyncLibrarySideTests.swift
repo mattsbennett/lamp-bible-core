@@ -536,6 +536,24 @@ struct LampSyncLibrarySideTests {
         )
     }
 
+    @Test func installedPictureCannotOverwriteAnEditableModulesFolder() async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let module = try await library.createEditableModule(kind: .notes, name: "Study")
+        let incoming = workspace.appendingPathComponent("incoming")
+        try Data([2]).write(to: incoming)
+        let folder = root.appendingPathComponent("Media/Notes/module-\(module.id)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let picture = folder.appendingPathComponent("map.png")
+        try Data([1]).write(to: picture)
+        for id in [module.id, module.id.uppercased()] {
+            await #expect(throws: LampLibraryError.reservedModuleIdentifier(id)) {
+                try await passLibrary(library, workspace: workspace).install("NoteMedia/\(id)/map.png", from: incoming)
+            }
+        }
+        #expect(try Data(contentsOf: picture) == Data([1]))
+    }
+
     /// A notes module's picture is keyed by the module rather than a verse,
     /// so it goes somewhere a verse can never be named — and never through
     /// the path above.
@@ -924,17 +942,17 @@ extension LampSyncLibrarySideTests {
     }
 
     @Test func aDownloadCarriesReviewInAModuleWritingsWorkspace() async throws {
-        try await checkReviewCarry(heldPrefix: "", suffix: Data(), moduleID: "study")
+        try await checkReviewCarry(heldPrefix: "", suffix: Data(), inModule: true)
     }
 
     private func checkReviewCarry(
-        heldPrefix: String, suffix: Data, moduleID: String = "personal-devotionals"
+        heldPrefix: String, suffix: Data, inModule: Bool = false
     ) async throws {
         let (library, root, workspace) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }
-        if moduleID == "study" {
-            try await library.createEditableModule(kind: .devotional, name: "Study")
-        }
+        let moduleID = inModule
+            ? try await library.createEditableModule(kind: .devotional, name: "Study").id
+            : LampPersonalModule.writing.id
         _ = try await library.savePersonalDevotional(LampDevotional(
             id: "w", moduleID: moduleID, moduleName: "Writing",
             title: "Writing", content: "A draft."

@@ -349,10 +349,12 @@ public enum LampPersonalWritingFile {
     /// writings alike. Content held as one paragraph of plain text reads as
     /// that text; richer blocks are kept beside it. A `created` of zero, which
     /// `row(for:)` never writes, reads as none.
-    public static func writing(from row: Row, moduleName: String = "My Writing") -> LampDevotional {
+    public static func writing(
+        from row: Row, moduleName: String = "My Writing", moduleID: String = LampPersonalModule.writing.id
+    ) -> LampDevotional {
         LampDevotional(
             id: row.id,
-            moduleID: "personal-devotionals",
+            moduleID: moduleID,
             moduleName: moduleName,
             title: row.title,
             subtitle: row.subtitle,

@@ -31,7 +31,7 @@ the code it describes:
   any error or warning.
 - **The model and Swift answer alike.** The model's last section prints a table
   for each decision that has a Swift counterpart: its inputs and the model's
-  answer, 11,711 cases across 91 decisions. `SyncModelConformanceTests` asks the
+  answer, 11,848 cases across 93 decisions. `SyncModelConformanceTests` asks the
   shipped Swift decision every one of those questions. A decision changed on one
   side and not the other fails the suite and names the case that differs. So
   does a table with no Swift check, or a check with no table.
@@ -332,6 +332,22 @@ supersede a locally checked write (`stableICloudReadDoesNotProtectLaterWrite`).
 Every iCloud write goes through `LampSyncDirectoryStore`'s coordinated check;
 the phone's reads stop on a conflict the OS reports
 (`reportedICloudVersionConflictStopsRead`).
+
+### Editable modules
+
+For one notes or writing module, the later rename wins (`aLaterRenameWins`).
+An older writer drops `module_meta.renamed_at` when it rewrites the file.
+That undated record loses to any timed one (`aRecordWithNoTimeNeverRenames`).
+A device with no dated copy cannot recover the lost time. Equal times,
+including two absent times, take the greater record by UTF-8 bytes, comparing
+name, description, author and version in order, absent before present.
+The model represents this order by a rank. Creation time stays local.
+
+The join is independent of arrival order and repetition (`joinRecord_comm`,
+`joinRecord_assoc`, `joinRecord_idem`). A rename here advances past the held
+time even with a slow clock (`aRenameHoldsWhereItWasMade`). The tables
+`moduleRecord` and `moduleRecordStamp` check both decisions. The items
+themselves follow the personal import and deletion rules below.
 
 ### Records, conflicts and deletions
 
