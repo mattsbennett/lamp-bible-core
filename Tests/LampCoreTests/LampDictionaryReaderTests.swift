@@ -709,6 +709,52 @@ struct LampDictionaryReaderTests {
         #expect(article?.summary.key == (duplicate ? nil : "G26"))
     }
 
+    enum DictionaryIdentity: CaseIterable {
+        case missingType, missingID, indexedView
+    }
+
+    @Test(arguments: DictionaryIdentity.allCases)
+    func localDictionaryAgreesWithInspection(_ fixture: DictionaryIdentity) async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("words.sqlite")
+        let queue = try DatabaseQueue(path: url.path)
+        try await queue.write { db in
+            try db.execute(sql: articleTable)
+            try db.execute(sql: """
+                CREATE TABLE metadata(id TEXT, name TEXT, language TEXT);
+                INSERT INTO metadata VALUES ('words','Words','en');
+                CREATE VIEW module_metadata AS SELECT id, name, language FROM metadata;
+                INSERT INTO dictionary_articles(module_id, key) VALUES ('words','word');
+                """)
+            switch fixture {
+            case .missingType:
+                try db.execute(sql: "CREATE VIEW module_format AS SELECT 'words' AS module_id, NULL AS module_type")
+            case .missingID:
+                try db.execute(sql: "CREATE VIEW module_format AS SELECT NULL AS module_id, 'dictionary' AS module_type")
+            case .indexedView:
+                // An id-only projection can read 'abc' first through the covering index.
+                try db.execute(sql: """
+                    INSERT INTO metadata VALUES ('abc','Other','en');
+                    CREATE INDEX by_id ON metadata(id);
+                    """)
+            }
+        }
+        let inspected = try LampLibrary.inspectDatabase(at: url, fallbackID: nil, compressedByteCount: 0)
+        #expect(inspected.id == "words" && inspected.kind == .dictionary)
+        try await queue.read { db in
+            let matches = try LampLibrary.isLocalDictionary(in: db, moduleID: inspected.id)
+            let matchesOther = try LampLibrary.isLocalDictionary(in: db, moduleID: "abc")
+            #expect(matches)
+            #expect(!matchesOther)
+        }
+        try queue.close()
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        try await library.install(compiledDatabaseAt: url)
+        let article = try await library.dictionaryArticle(moduleID: inspected.id, key: "word")
+        #expect(article?.summary.moduleID == inspected.id)
+    }
+
     @Test func declaredLocalDictionaryWithoutMetadataHidesBundledArticle() async throws {
         let root = try folder()
         defer { try? FileManager.default.removeItem(at: root) }
