@@ -54,6 +54,49 @@ struct LampHighlightSetStampTests {
         return url
     }
 
+    @Test func openingAnOldLibraryAddsANullableModuleIDAndKeepsItsSets() async throws {
+        let (library, root) = library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let database = try DatabaseQueue(path: root.appendingPathComponent("UserData.sqlite").path)
+        try await database.write { db in
+            try db.execute(sql: """
+                CREATE TABLE highlight_sets (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT,
+                    translation_id TEXT NOT NULL, created INTEGER NOT NULL, last_modified INTEGER NOT NULL
+                );
+                INSERT INTO highlight_sets VALUES
+                    ('a', 'Acts', NULL, 'KJV', 1, 2), ('b', 'Psalms', 'Songs', 'KJV', 3, 4);
+                """)
+        }
+        let sets = try await library.highlightSets()
+        #expect(sets.map(\.id) == ["a", "b"])
+        #expect(sets.last?.description == "Songs")
+        #expect(sets.allSatisfy { $0.moduleID == nil })
+        let columns = try await database.read { db in
+            try String.fetchAll(db, sql: """
+                SELECT name FROM pragma_table_info('highlight_sets') WHERE type = 'TEXT' AND "notnull" = 0
+                """)
+        }
+        #expect(columns.contains("module_id"))
+    }
+
+    @Test func aRenameWithoutAModuleKeepsTheStoredModuleID() async throws {
+        let (library, root) = library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = try await library.saveHighlightSet(LampHighlightSet(
+            id: setID, name: "Study", translationID: "KJV", moduleID: "phone-study"
+        ))
+        #expect(first.moduleID == "phone-study")
+        let renamed = try await library.saveHighlightSet(LampHighlightSet(
+            id: setID, name: "Psalms", translationID: "KJV"
+        ))
+        #expect(renamed.moduleID == "phone-study")
+        let stored = try await library.highlightSets(translationID: "KJV")
+        #expect(stored.first?.name == "Psalms")
+        #expect(stored.first?.moduleID == "phone-study")
+    }
+
     /// Dated by the clock alone, a rename of a set dated ahead went in older
     /// than it, and that set's name won at the merge.
     @Test func aRenameOfASetDatedAheadIsStoredAfterIt() async throws {

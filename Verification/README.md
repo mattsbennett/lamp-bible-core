@@ -196,13 +196,17 @@ device's (`recordingAStagedInstallSendsTheOldCopyBack`).
 
 ### Which highlight set a module ID names
 
-The Mac publishes each highlight set under a module ID, and a pass acting on a
-path resolves that ID back to a set. The recorded mapping outlives the sets in
-it — a set deleted here keeps its entry, and the phone gives a new set on the
-same translation the same ID — so the Mac resolves an ID only through the sets
-that exist (`setForModule`, `aModuleIDResolvesToASetThatExists`). Inverting the
-whole mapping instead let a deleted set's entry win, by whichever entry came
-first (`invertingTheWholeMappingCanNameADeletedSet`).
+For each highlight set the pass uses the module ID recorded for this source,
+then one discovered on the server, then an unclaimed `highlight_sets.module_id`
+from the phone conversion. It reserves these names before minting any others.
+Sync leaves the column alone.
+
+A tombstone names a path. Before minting, the pass gives the combined mapping
+to `setIDsByModule`. The model takes that mapping as input and resolves a module
+ID to the first matching set that exists, in library order (`setForModule`,
+`aModuleIDResolvesToASetThatExists`). A deleted set keeps its record and the
+phone can reuse its module ID, so inverting all records could name a deleted
+set (`invertingTheWholeMappingCanNameADeletedSet`).
 
 ### Save times
 

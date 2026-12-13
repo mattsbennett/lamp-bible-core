@@ -3,15 +3,10 @@ import LampModuleKit
 
 /// Which module each highlight set is published under.
 ///
-/// The mapping is not derivable: a set's module ID is chosen once, written
-/// inside the module as `highlight_meta.id`, and thereafter exists only
-/// there. A client whose library keeps its sets apart from their modules, as
-/// `LampLibrary` does, and has lost it — a fresh install, a library moved, a
-/// sync source it has not used before — must read it back off the server, because
-/// choosing a new one publishes a second module for a set that already has
-/// one, and the person then has the same highlights twice. Learned only from
-/// an install, it would never be learned for a module whose bytes the client
-/// already had, and that set would be skipped every pass, for ever.
+/// A set's ID need not match its module ID. A client without a record for
+/// this source reads the set ID from each module and the module ID from its
+/// path. Even a set that kept a module ID during conversion can have a
+/// different name on this server. Publishing under both duplicates the set.
 public enum LampSyncHighlightModules {
     /// The file deletions a pass queues for highlight sets the ledger
     /// records as deleted, by path, each at its deletion's time.
@@ -87,7 +82,7 @@ public enum LampSyncHighlightModules {
     /// made safe for a path.
     ///
     /// `taken` is every module ID already spoken for: the ones discovered on
-    /// the server and the ones this client has recorded for other sets. Without
+    /// the server, recorded here or reserved from other sets' rows. Without
     /// it the name is a pure function of the set ID, and two different sets
     /// can land on one module — a set here called "ESVs" mints
     /// `esvs-highlights`, which is exactly what the phone names an ESVs set

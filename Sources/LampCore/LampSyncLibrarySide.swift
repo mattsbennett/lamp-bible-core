@@ -138,6 +138,13 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         /// module it is published as; nil until a gather read highlights.
         private var highlights: [String: String]?
 
+        /// The gather resolves module paths for deletions before any install runs.
+        private var setIDsByModule: [String: String] = [:]
+        var highlightSetIDsByModule: [String: String] {
+            get { lock.withLock { setIDsByModule } }
+            set { lock.withLock { setIDsByModule = newValue } }
+        }
+
         func gathered(_ kind: LampPersonalItemKind, at revision: LampLibrary.PersonalRevision) {
             lock.withLock { revisions[kind] = revision }
         }
@@ -212,15 +219,12 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// fail as a volume without them does.
     public typealias ExclusiveMoves = LampExclusivePlacement.Moves
 
-    /// What a pass learns from the files it installs, for the caller to keep.
+    /// What a pass learns while gathering and installing, for the caller to keep.
     ///
     /// A reference because installing happens inside the pass, which holds
     /// the records exclusively while it runs.
     public final class Learned: @unchecked Sendable {
-        /// Each highlight set's module ID, read from the module that carries
-        /// it. Without this a set stays unpublished for ever: a set with no
-        /// recorded module ID is skipped rather than given a fresh one, and
-        /// the ID only exists in the module already on the server.
+        /// The module IDs this source uses, kept separately from the sets themselves.
         public private(set) var highlightModuleIDsBySet: [String: String] = [:]
 
         public init() {}
@@ -235,10 +239,6 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     private let fileManager: FileManager
     private let defaults: UserDefaults
     private let learned: Learned
-    /// Module ID to highlight set ID, the inverse of what the records keep.
-    /// A tombstone names a module path; deleting the set it stands for needs
-    /// the set's own ID, and this is the only place that direction is known.
-    private let highlightSetIDsByModule: [String: String]
     private let readRemote: (String) async throws -> Data
     /// Set by the gather; see `Placement`.
     public let placement: Placement
@@ -277,13 +277,13 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         self.exclusiveMoves = exclusiveMoves
         self.placement = placement
         self.beforePlacingAPicture = beforePlacingAPicture
-        self.highlightSetIDsByModule = highlightSetIDsByModule
         self.library = library
         self.workspace = workspace
         self.fileManager = fileManager
         self.defaults = defaults
         self.learned = learned
         self.readRemote = readRemote
+        gathered.highlightSetIDsByModule = highlightSetIDsByModule
     }
 
     // MARK: - Installing
@@ -315,8 +315,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             return try await agrees(.note, span) ? exported : nil
         case .module(.highlights):
             let file = try named(url, as: path)
-            // Read before importing: the set ID is in the module, and this is
-            // the only place the mapping to its module ID can be learned.
+            // The module carries the set ID. Its path gives the ID this source uses.
             let setID = (try? LampWebDAVPersonalArchiveAdapter.highlightSetID(
                 in: try Data(contentsOf: file, options: .mappedIfSafe)
             )) ?? nil
@@ -925,7 +924,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             // is this one. Without the mapping the library cannot tell which set
             // the module stands for and must not guess.
             if LampSyncFolderLayout.kind(of: path) == .module(.highlights) {
-                guard let setID = highlightSetIDsByModule[moduleID] else {
+                guard let setID = gathered.highlightSetIDsByModule[moduleID] else {
                     throw PassError.unsupported(path)
                 }
                 try await library.deleteHighlightSet(id: setID)

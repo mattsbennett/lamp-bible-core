@@ -1577,6 +1577,8 @@ public struct LampHighlightSet: Identifiable, Equatable, Sendable {
     public let translationID: String
     public let created: Date
     public let lastModified: Date
+    /// The module the phone used before conversion. A sync source can have its own mapping.
+    public let moduleID: String?
 
     public init(
         id: String = UUID().uuidString,
@@ -1584,7 +1586,8 @@ public struct LampHighlightSet: Identifiable, Equatable, Sendable {
         description: String? = nil,
         translationID: String,
         created: Date = Date(),
-        lastModified: Date = Date()
+        lastModified: Date = Date(),
+        moduleID: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -1592,6 +1595,7 @@ public struct LampHighlightSet: Identifiable, Equatable, Sendable {
         self.translationID = translationID
         self.created = created
         self.lastModified = lastModified
+        self.moduleID = moduleID
     }
 }
 

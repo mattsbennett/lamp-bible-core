@@ -57,6 +57,77 @@ struct LampSyncLibraryPassInstallChecksTests {
         }
     }
 
+    @Test func aSetWithoutARecordPublishesUnderItsOwnModuleID() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        try await client.addSet("study", moduleID: "phone-psalms")
+        _ = try await client.pass()
+
+        #expect(client.store.paths.filter { $0.hasPrefix("Highlights/") } == ["Highlights/phone-psalms.lamp"])
+        #expect(client.recordedModules == ["study": "phone-psalms"])
+        let other = try Client(sharing: client.store)
+        defer { other.remove() }
+        _ = try await other.pass()
+        let received = try #require(try await other.library.highlightSets().first)
+        #expect(received.id == "study")
+        #expect(received.moduleID == nil)
+        #expect(other.recordedModules == ["study": "phone-psalms"])
+    }
+
+    @Test func theServersModuleOutranksTheSetsOwnModuleID() async throws {
+        let publisher = try Client()
+        let client = try Client(sharing: publisher.store)
+        defer { publisher.remove(); client.remove() }
+        _ = try await publisher.holding(.highlights)
+        try await client.addSet("set-1", moduleID: "phone-psalms")
+        _ = try await client.pass()
+
+        #expect(client.store.paths.filter { $0.hasPrefix("Highlights/") } == ["Highlights/set-1-highlights.lamp"])
+        #expect(client.recordedModules == ["set-1": "set-1-highlights"])
+        #expect(try await client.library.highlightSets().first?.moduleID == "phone-psalms")
+    }
+
+    @Test func anotherSetsModuleNameIsNeverReused() async throws {
+        let publisher = try Client()
+        let client = try Client(sharing: publisher.store)
+        defer { publisher.remove(); client.remove() }
+        _ = try await publisher.holding(.highlights)
+        // The first set would mint the second's name. The third asks for it explicitly.
+        try await client.addSet("a", moduleID: nil)
+        try await client.addSet("b", moduleID: "a-highlights")
+        try await client.addSet("c", moduleID: "a-highlights")
+        // A fourth asks for the name a different set already has on the server.
+        try await client.addSet("d", moduleID: "set-1-highlights")
+        _ = try await client.pass()
+        let expected = [
+            "a": "a-highlights-2", "b": "a-highlights", "c": "c-highlights",
+            "d": "d-highlights", "set-1": "set-1-highlights",
+        ]
+        #expect(client.recordedModules == expected)
+        for (setID, moduleID) in expected {
+            let file = try #require(client.store.body(at: "Highlights/\(moduleID).lamp"))
+            #expect(try LampWebDAVPersonalArchiveAdapter.highlightSetID(in: file) == setID)
+        }
+    }
+
+    @Test func aTombstoneFindsASetThroughItsOwnModuleID() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let path = "Highlights/phone-psalms.lamp"
+        // A file tombstone alone, so no entry in the personal ledger can delete the set.
+        try LampSyncRemovedModules.update(inLibraryAt: client.library.rootURL) {
+            $0.record(path, at: 4_000_000_000_000)
+        }
+        _ = try await client.pass()
+        try #require(client.lastOutcome?.tombstoned == [path])
+        try await client.addSet("study", moduleID: "phone-psalms")
+        try #require(client.recordedModules.isEmpty)
+        _ = try await client.pass()
+
+        #expect(client.lastOutcome?.deletedLocally == [path])
+        #expect(try await client.library.highlightSets().isEmpty)
+    }
+
     @Test(arguments: Collection.allCases)
     func anUnchangedInstallSendsNothing(_ collection: Collection) async throws {
         let client = try Client()
@@ -904,6 +975,19 @@ struct LampSyncLibraryPassInstallChecksTests {
             }
             lastOutcome = outcome
             return Set(outcome.installed + outcome.reconciled)
+        }
+
+        var recordedModules: [String: String] {
+            LampSyncFileRecords.load(fromLibraryAt: library.rootURL).highlightModuleIDs(in: source)
+        }
+
+        func addSet(_ id: String, moduleID: String?) async throws {
+            try await library.saveHighlightSet(LampHighlightSet(
+                id: id, name: id, translationID: "KJVs", moduleID: moduleID
+            ))
+            try await library.saveVerseHighlight(
+                translationID: "KJVs", reference: 19_001_001, startOffset: 0, endOffset: 7, setID: id
+            )
         }
 
         func record(_ path: String) -> LampSyncFileRecords.Record? {

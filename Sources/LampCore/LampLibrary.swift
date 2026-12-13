@@ -4816,19 +4816,22 @@ public actor LampLibrary {
                 arguments = ids.arguments
             }
             sql += " ORDER BY name COLLATE NOCASE, created"
-            return try Row.fetchAll(db, sql: sql, arguments: arguments).map { row in
-                let created: Int = row["created"]
-                let lastModified: Int = row["last_modified"]
-                return LampHighlightSet(
-                    id: row["id"],
-                    name: row["name"],
-                    description: row["description"],
-                    translationID: row["translation_id"],
-                    created: Date(timeIntervalSince1970: TimeInterval(created)),
-                    lastModified: Date(timeIntervalSince1970: TimeInterval(lastModified))
-                )
-            }
+            return try Row.fetchAll(db, sql: sql, arguments: arguments).map(makeHighlightSet)
         }
+    }
+
+    private func makeHighlightSet(_ row: Row) -> LampHighlightSet {
+        let created: Int = row["created"]
+        let lastModified: Int = row["last_modified"]
+        return LampHighlightSet(
+            id: row["id"],
+            name: row["name"],
+            description: row["description"],
+            translationID: row["translation_id"],
+            created: Date(timeIntervalSince1970: TimeInterval(created)),
+            lastModified: Date(timeIntervalSince1970: TimeInterval(lastModified)),
+            moduleID: row["module_id"]
+        )
     }
 
     @discardableResult
@@ -4838,20 +4841,7 @@ public actor LampLibrary {
             throw LampLibraryError.invalidPersonalContent("A highlight set needs a name.")
         }
         try validateIdentifier(set.id)
-        let created = Date(timeIntervalSince1970: TimeInterval(Int(set.created.timeIntervalSince1970)))
-        // Recorded by the translation's first ID, which every device writes
-        // alike, so sync never sees two sets disagree about it.
-        func dated(_ second: Int) -> LampHighlightSet {
-            LampHighlightSet(
-                id: set.id,
-                name: name,
-                description: set.description?.nilIfBlank,
-                translationID: LampTranslationID.original(set.translationID),
-                created: created,
-                lastModified: Date(timeIntervalSince1970: Double(second))
-            )
-        }
-        var saved = dated(Int(Date().timeIntervalSince1970))
+        if let moduleID = set.moduleID { try validateIdentifier(moduleID) }
         let queue = try openUserDatabase()
         // Its own edit is stored in a later second than the stored copy and
         // any deletion (`saveStamp`): by the clock alone, a rename of a set
@@ -4859,42 +4849,44 @@ public actor LampLibrary {
         // the merge. Its presence stays at the clock: the pass reads a set's
         // ledger times as its file's, against a tombstone dated by the clock
         // (`LampSyncSavedAt`, `LampSyncHighlightModules.queuedDeletions`).
-        try queue.write { db in
+        return try queue.write { db in
             let now = Self.nowMilliseconds()
-            let storedSecond: Int? = try Row.fetchOne(
-                db, sql: Self.highlightSetSecondStatement, arguments: [set.id]
-            )?[0]
+            let stored = try Row.fetchOne(db, sql: """
+                SELECT created, last_modified, module_id FROM highlight_sets WHERE id = ?
+                """, arguments: [set.id])
             let stamp = LampPersonalSaveStamp.save(
-                now: now, storedSecond: storedSecond,
+                now: now, storedSecond: stored?["last_modified"],
                 deletedAt: try LampPersonalLedgerStore.entry(db, .highlightSet, set.id)?.deletedAt
             )
-            do {
-                saved = dated(Int(stamp / 1_000))
-                try db.execute(sql: """
-                    INSERT INTO highlight_sets (
-                        id, name, description, translation_id, created, last_modified
-                    ) VALUES (?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(id) DO UPDATE SET
-                        name = excluded.name,
-                        description = excluded.description,
-                        translation_id = excluded.translation_id,
-                        last_modified = excluded.last_modified
-                    """, arguments: [
-                        saved.id,
-                        saved.name,
-                        saved.description,
-                        saved.translationID,
-                        Int(saved.created.timeIntervalSince1970),
-                        Int(saved.lastModified.timeIntervalSince1970),
-                    ])
-            }
+            // Recorded by the translation's first ID, which every device writes alike.
+            let created: Int = stored?["created"] ?? Int(set.created.timeIntervalSince1970)
+            let saved = LampHighlightSet(
+                id: set.id,
+                name: name,
+                description: set.description?.nilIfBlank,
+                translationID: LampTranslationID.original(set.translationID),
+                created: Date(timeIntervalSince1970: TimeInterval(created)),
+                lastModified: Date(timeIntervalSince1970: Double(stamp / 1_000)),
+                moduleID: set.moduleID ?? stored?["module_id"]
+            )
+            try db.execute(sql: """
+                INSERT INTO highlight_sets (
+                    id, name, description, translation_id, created, last_modified, module_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    name = excluded.name,
+                    description = excluded.description,
+                    translation_id = excluded.translation_id,
+                    last_modified = excluded.last_modified,
+                    module_id = COALESCE(excluded.module_id, highlight_sets.module_id)
+                """, arguments: [
+                    saved.id, saved.name, saved.description, saved.translationID,
+                    created, stamp / 1_000, set.moduleID,
+                ])
             try Self.recordPresence(db, .highlightSet, set.id, at: now)
+            return saved
         }
-        return saved
     }
-
-    /// A highlight set's stored second, for its stamps.
-    static let highlightSetSecondStatement = "SELECT last_modified FROM highlight_sets WHERE id = ?"
 
     public func deleteHighlightSet(id: String) throws {
         let queue = try openUserDatabase()
@@ -6935,7 +6927,8 @@ public actor LampLibrary {
                     description TEXT,
                     translation_id TEXT NOT NULL,
                     created INTEGER NOT NULL,
-                    last_modified INTEGER NOT NULL
+                    last_modified INTEGER NOT NULL,
+                    module_id TEXT
                 );
                 CREATE INDEX IF NOT EXISTS idx_highlight_sets_translation
                     ON highlight_sets(translation_id);
@@ -6967,6 +6960,10 @@ public actor LampLibrary {
             }
             try Self.addColumn("media_json", type: "TEXT", to: "personal_notes",
                                existing: personalNoteColumns, in: db)
+            let highlightSetColumns = try Row.fetchAll(db, sql: "PRAGMA table_info(highlight_sets)")
+                .compactMap { $0["name"] as String? }
+            try Self.addColumn("module_id", type: "TEXT", to: "highlight_sets",
+                               existing: highlightSetColumns, in: db)
             let devotionalColumns = try Row.fetchAll(db, sql: "PRAGMA table_info(personal_devotionals)")
                 .compactMap { $0["name"] as String? }
             if !devotionalColumns.contains("media_json") {
@@ -7898,18 +7895,7 @@ public actor LampLibrary {
         ) in
             let sets = try Row.fetchAll(db, sql: """
                 SELECT * FROM highlight_sets ORDER BY name COLLATE NOCASE, created, id
-                """).map { row in
-                    let created: Int = row["created"]
-                    let modified: Int = row["last_modified"]
-                    return LampHighlightSet(
-                        id: row["id"],
-                        name: row["name"],
-                        description: row["description"],
-                        translationID: row["translation_id"],
-                        created: Date(timeIntervalSince1970: TimeInterval(created)),
-                        lastModified: Date(timeIntervalSince1970: TimeInterval(modified))
-                    )
-                }
+                """).map(makeHighlightSet)
             // Every query here needs a total order: sync compares this export's
             // bytes with the last one uploaded (`anUnchangedLibraryExportsTheSameBytes`).
             // Highlights tied on the rest come back in `id` order with or without
