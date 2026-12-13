@@ -136,10 +136,6 @@ public final class LampWritingReviewSession {
     /// the first read is drawn even when it finds nothing, so the agent is
     /// told that nothing is marked.
     private var hasRead = false
-    /// A new follow invalidates the outstanding read, even for the same place.
-    private var followGeneration = 0
-    private enum ReadState { case idle, reading, readAgain }
-    private var readState = ReadState.idle
     private var settleTask: Task<Void, Never>?
     private var drawGeneration = 0
     /// Changes to each document's marks file being written. Its marks are
@@ -185,8 +181,7 @@ public final class LampWritingReviewSession {
         writingID: String, document: String? = nil, text: String,
         libraryRootURL: URL, isShown: Bool, hasMarks: Bool = true
     ) async {
-        // Nothing read or drawn for what was followed before may land now.
-        followGeneration += 1
+        // Nothing drawn for what was followed before may land now.
         settleTask?.cancel()
         drawing = nil
         drawGeneration += 1
@@ -211,9 +206,8 @@ public final class LampWritingReviewSession {
         store = hasMarks && isShown ? LampWritingReviewStore(rootURL: libraryRootURL) : nil
         publish(in: text, delivery: Delivery(markedMarkdown: nil, changes: []))
         guard hasMarks && isShown else { return }
-        let generation = followGeneration
-        while !Task.isCancelled, generation == followGeneration {
-            await reload()
+        while !Task.isCancelled {
+            await reloadIfMoved()
             do { try await sleep(Self.checkInterval) } catch { return }
         }
     }
@@ -670,41 +664,17 @@ public final class LampWritingReviewSession {
     /// read: the record and its date together, under the file's lock, so a
     /// write can never be taken for the one before it. Off the main actor,
     /// for the same reason as `change`.
-    ///
-    /// The Mac only polls, so it already waits for each read. An explicit
-    /// reload during a read asks for one more and returns. Two detached
-    /// reads could take the store lock in either order.
-    public func reload() async {
-        guard readState == .idle else {
-            guard let key, writesInFlight[key] == nil else { return }
-            readState = .readAgain
-            return
-        }
-        readState = .reading
-        await readOnce()
-        while readState == .readAgain {
-            // The poll that started the chain may have been cancelled by
-            // a new follow. Its cancellation must not drop the new read.
-            await Task {
-                readState = .reading
-                await readOnce()
-            }.value
-        }
-        readState = .idle
-    }
-
-    private func readOnce() async {
+    private func reloadIfMoved() async {
         guard let store, let place = key else { return }
         // Not while a write is being made: the read could take the record
         // from before it and be taken up after it. The next look reads.
         guard writesInFlight[place] == nil else { return }
         let begun = writesBegun
-        let generation = followGeneration
         let snapshot = operations.snapshot
         let read = await Task.detached(priority: .utility) {
             await snapshot(store, place)
         }.value
-        guard generation == followGeneration, key == place, !Task.isCancelled else { return }
+        guard key == place, !Task.isCancelled else { return }
         // Not a read that a write of this session's began during, or is still
         // being made across: it can hold the record from before the write,
         // with a date other than the one the write left, and taken up it put

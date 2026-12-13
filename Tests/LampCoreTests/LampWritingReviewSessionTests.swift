@@ -184,6 +184,27 @@ struct LampWritingReviewSessionTests {
             await session.drawn()
         }
 
+        /// Run one more poll per step. A missing poll returns to the
+        /// assertion below even if the step it skipped would have paused.
+        func poll(
+            _ root: URL, _ text: String, betweenPolls steps: [@MainActor () async throws -> Void],
+            sourceLocation: SourceLocation = #_sourceLocation
+        ) async {
+            var remaining = steps[...]
+            clock.onSleep = { [session] duration in
+                guard duration == .seconds(1), let step = remaining.popFirst() else { throw CancellationError() }
+                await session.drawn()
+                do { try await step() } catch {
+                    Issue.record(error, sourceLocation: sourceLocation)
+                    throw error
+                }
+            }
+            defer { clock.onSleep = nil }
+            await session.follow(writingID: "w", text: text, libraryRootURL: root, isShown: true)
+            await session.drawn()
+            #expect(clock.registered == Array(repeating: .seconds(1), count: steps.count + 1), sourceLocation: sourceLocation)
+        }
+
         func finish() async {
             await events.queue?.value
             await session.drawn()
@@ -662,7 +683,26 @@ struct LampWritingReviewSessionTests {
         #expect(clock.registered == [.seconds(1), .milliseconds(300), .milliseconds(300), .seconds(1)])
     }
 
-    @Test func externalReloadUsesTheSameWriteExclusion() async throws {
+    @Test func anAlreadyCancelledFollowDoesNotStopTheActivePoll() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = Fixture()
+        let session = fixture.session
+        await fixture.poll(root, body, betweenPolls: [{
+            // A superseded editor task first runs while the live one sleeps.
+            let stale = Task { @MainActor in
+                #expect(Task.isCancelled)
+                await session.follow(writingID: "w", text: body, libraryRootURL: root, isShown: true)
+            }
+            stale.cancel()
+            await stale.value
+            _ = try markedStore(root)
+        }])
+        #expect(fixture.last.place == Place(writingID: "w"))
+        #expect(fixture.last.status == .read && fixture.last.count == 1)
+    }
+
+    @Test func aPollSkipsAWriteInFlight() async throws {
         let root = try library()
         defer { try? FileManager.default.removeItem(at: root) }
         let gate = Gate()
@@ -680,123 +720,21 @@ struct LampWritingReviewSessionTests {
             return result
         }
         let fixture = Fixture(operations: ops)
-        await fixture.start(root, body)
-        #expect(fixture.last.count == 0)
-        _ = try markedStore(root)
-        await fixture.session.reload()
-        await fixture.session.drawn()
-        #expect(fixture.last.count == 1)
-        try await gate.waitForResult(of: fixture.session.clearAll())
-        await fixture.session.reload()
+        await fixture.poll(root, body, betweenPolls: [
+            {
+                #expect(fixture.last.count == 0)
+                _ = try markedStore(root)
+            },
+            {
+                #expect(fixture.last.count == 1)
+                try await gate.waitForResult(of: fixture.session.clearAll())
+            }
+        ])
         #expect(reads.values.count == 2)
         #expect(fixture.last.count == 1)
         gate.release()
         await fixture.finish()
         #expect(fixture.last.count == 0)
-    }
-
-    @Test(arguments: [false, true], [false, true])
-    func aReloadFromAnEarlierFollowOfTheSamePlaceIsDropped(hasMarks: Bool, cancelled: Bool) async throws {
-        let root = try library()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let old = Gate()
-        defer { old.release() }
-        let reads = Log<Place>()
-        var ops = Session.Operations()
-        let snapshot = ops.snapshot
-        ops.snapshot = { store, place in
-            let read = await snapshot(store, place)
-            if reads.append(place) == 2 { await old.pause() }
-            return read
-        }
-        let fixture = Fixture(operations: ops)
-        let session = fixture.session
-        await fixture.start(root, body)
-        let reload = try await old.runUntilPausedOrFinished { await session.reload() }
-        try #require(reads.values.count == 2)
-        if cancelled { reload.cancel() }
-        _ = try markedStore(root)
-        await session.follow(writingID: "w", text: body, libraryRootURL: root, isShown: true, hasMarks: hasMarks)
-        #expect(reads.values.count == 2)
-        #expect(fixture.last.status == (hasMarks ? .unread : .off))
-        let before = fixture.events.shown.count
-        old.release()
-        await reload.value
-        await session.drawn()
-        // The old empty record would publish synchronously, even before
-        // the replacement's first draw could supersede it.
-        #expect(reads.values.count == (hasMarks ? 3 : 2))
-        #expect(fixture.events.shown.count == before + (hasMarks ? 1 : 0))
-        #expect(fixture.last.count == (hasMarks ? 1 : 0))
-        #expect(fixture.last.status == (hasMarks ? .read : .off))
-    }
-
-    @Test func reloadsDuringAPollShareOneFollowUp() async throws {
-        let root = try library()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let poll = Gate()
-        defer { poll.release() }
-        let reads = Log<String>()
-        var ops = Session.Operations()
-        let snapshot = ops.snapshot
-        ops.snapshot = { store, place in
-            if reads.append("start") == 1 { await poll.pause() }
-            let read = await snapshot(store, place)
-            reads.append("finish")
-            return read
-        }
-        let fixture = Fixture(operations: ops)
-        let following = try await poll.runUntilPausedOrFinished { await fixture.start(root, body) }
-        for _ in 0..<3 { await fixture.session.reload() }
-        #expect(reads.values == ["start"])
-        poll.release()
-        await following.value
-        #expect(reads.values == ["start", "finish", "start", "finish"])
-    }
-
-    @Test(arguments: [false, true])
-    func aSyncClearBetweenSnapshotsCannotBringBackTheOldMarks(pauseBeforeSnapshot: Bool) async throws {
-        let root = try library()
-        defer { try? FileManager.default.removeItem(at: root) }
-        _ = try markedStore(root)
-        let poll = Gate()
-        defer { poll.release() }
-        let starts = Log<Place>()
-        let reads = Log<Bool>()
-        var ops = Session.Operations()
-        let snapshot = ops.snapshot
-        ops.snapshot = { store, place in
-            let nextPoll = starts.append(place) == 2
-            if nextPoll && pauseBeforeSnapshot { await poll.pause() }
-            let read = await snapshot(store, place)
-            // Sync clears the marks after whichever request reaches the
-            // store first. Starting a read first needn't win that lock.
-            if reads.append(read?.modified != nil) == 2 {
-                do { try store.remove(writingID: place.writingID) }
-                catch { Issue.record(error) }
-            }
-            if nextPoll && !pauseBeforeSnapshot { await poll.pause() }
-            return read
-        }
-        let fixture = Fixture(operations: ops)
-        // Let the first poll draw the marks, then overlap the next with a reload.
-        fixture.clock.onSleep = { [clock = fixture.clock] _ in
-            if clock.registered.count > 1 { throw CancellationError() }
-            await fixture.session.drawn()
-        }
-        defer { fixture.clock.onSleep = nil }
-        let following = try await poll.runUntilPausedOrFinished {
-            await fixture.session.follow(writingID: "w", text: body, libraryRootURL: root, isShown: true)
-        }
-        try #require(fixture.last.count == 1)
-        let before = fixture.events.shown.count
-        await fixture.session.reload()
-        poll.release()
-        await following.value
-        await fixture.session.drawn()
-        #expect(reads.values == [true, true, false])
-        #expect(fixture.events.shown.dropFirst(before).map(\.count) == [0])
-        #expect(fixture.last.status == .read && fixture.last.restorable.isEmpty)
     }
 
     @Test func aReadAcrossACompletedWriteIsDropped() async throws {
@@ -817,16 +755,17 @@ struct LampWritingReviewSessionTests {
             return read
         }
         let fixture = Fixture(operations: ops)
-        await fixture.start(root, body)
-        #expect(fixture.last.restorable.count == 1)
-        let reload = try await gate.runUntilPausedOrFinished { await fixture.session.reload() }
+        let following = try await gate.runUntilPausedOrFinished {
+            await fixture.poll(root, body, betweenPolls: [{
+                #expect(fixture.last.restorable.count == 1)
+            }])
+        }
         #expect(reads.values.count == 2)
         fixture.session.clearAll()
         await fixture.finish()
         let cleared = fixture.events.shown.count
         gate.release()
-        await reload.value
-        await fixture.session.drawn()
+        await following.value
         #expect(fixture.events.shown.count == cleared)
         #expect(fixture.last.count == 0 && fixture.last.restorable.isEmpty)
         #expect(fixture.last.ranges.isEmpty && fixture.last.restorations.isEmpty)
@@ -1203,30 +1142,27 @@ struct LampWritingReviewSessionTests {
         let root = try library()
         defer { try? FileManager.default.removeItem(at: root) }
         let fixture = Fixture()
-        await fixture.start(root, body)
-        #expect(fixture.events.shown.map(\.status) == [.unread, .read])
-        #expect(fixture.last.count == 0 && fixture.last.delivery != nil)
         let store = try markedStore(root)
         let url = try store.url(writingID: "w")
         let data = try Data(contentsOf: url)
-        func read(_ data: Data) async throws {
+        try store.remove(writingID: "w")
+        func replace(_ data: Data) throws {
             try data.write(to: url)
             try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 42)], ofItemAtPath: url.path)
-            await fixture.session.reload()
-            await fixture.session.drawn()
         }
-        try await read(Data("broken".utf8))
-        #expect(fixture.last.status == .unread && fixture.last.delivery == nil)
-        try await read(data)
-        let drawn = fixture.last
-        #expect(drawn.status == .read && drawn.count == 1 && drawn.delivery?.markedMarkdown != nil)
-        let sent = fixture.deliveries.count
-        try await read(Data("broken".utf8))
-        #expect(fixture.last.status == .unread && fixture.deliveries.count == sent)
-        #expect(fixture.last.ranges == drawn.ranges && fixture.last.restorable == drawn.restorable)
-        #expect(fixture.last.count == drawn.count)
-        try await read(data)
-        #expect(fixture.last.status == .read && fixture.deliveries.count == sent + 1)
-        #expect(fixture.last.delivery?.markedMarkdown == drawn.delivery?.markedMarkdown)
+        let broken = Data("broken".utf8)
+        await fixture.poll(root, body, betweenPolls: [
+            { try replace(broken) }, { try replace(data) },
+            { try replace(broken) }, { try replace(data) }
+        ])
+        let shown = fixture.events.shown
+        try #require(shown.map(\.status) == [.unread, .read, .unread, .read, .unread, .read])
+        #expect(shown[1].count == 0 && shown[1].delivery != nil)
+        #expect(shown[2].delivery == nil)
+        let drawn = shown[3], unread = shown[4], recovered = shown[5]
+        #expect(drawn.count == 1 && drawn.delivery?.markedMarkdown != nil)
+        #expect(unread.delivery == nil && unread.count == drawn.count)
+        #expect(unread.ranges == drawn.ranges && unread.restorable == drawn.restorable)
+        #expect(recovered.delivery?.markedMarkdown == drawn.delivery?.markedMarkdown)
     }
 }
