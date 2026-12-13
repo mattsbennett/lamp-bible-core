@@ -1,7 +1,7 @@
 # The tests core runs on Linux, by name, as check.sh --record last wrote
 # them. check.sh fails where one is no longer listed, or where fewer
 # than the floor ran.
-# floor 3823
+# floor 3829
 LampCoreTests.AgentRemoteModelConformanceTests/admit()
 LampCoreTests.AgentRemoteModelConformanceTests/approvalAnswer()
 LampCoreTests.AgentRemoteModelConformanceTests/channelOpens()
@@ -2462,6 +2462,12 @@ LampCoreTests.LampWritingReviewTests/whatTheAssistantPutInIsMarked()
 LampCoreTests.LampWritingReviewTests/whatTheWriterTypesInsideAMarkIsTheirs()
 LampCoreTests.LampWritingReviewTests/writingWhereWordsWereTakenOutClearsThePoint()
 LampCoreTests.LampWritingReviewTouchIndexTests/theIndexFindsWhatTryingEveryMarkFinds()
+LampCoreTests.LampWritingReviewWorkTests/aCarryReportsOnlyAChangeAndRemembersTheText()
+LampCoreTests.LampWritingReviewWorkTests/aLaterSuccessfulSaveOvertakesAnEarlierCarry()
+LampCoreTests.LampWritingReviewWorkTests/aPlaceInLineIsFilledInOrderAndGivingUpMovesTheLineOn()
+LampCoreTests.LampWritingReviewWorkTests/aSaveNoLongerStoredLeavesTheMarksAlone()
+LampCoreTests.LampWritingReviewWorkTests/eachRunHoldsFromQueueingUntilItFinishes()
+LampCoreTests.LampWritingReviewWorkTests/workFilledInAfterItsPlaceGaveUpIsDroppedNotRunLate()
 LampCoreTests.LampWritingSaveOverNewerTests/aSaveOverAHeldCopyThatIsGoneWritesNothing()
 LampCoreTests.LampWritingSaveOverNewerTests/aSaveOverANewerCopyWritesNothing()
 LampCoreTests.LampWritingSaveOverNewerTests/aSaveOverTheHeldCopyOrAnyStoredOneGoesIn()
