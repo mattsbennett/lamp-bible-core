@@ -923,11 +923,20 @@ extension LampSyncLibrarySideTests {
         try await checkReviewCarry(heldPrefix: "\0", suffix: Data())
     }
 
-    private func checkReviewCarry(heldPrefix: String, suffix: Data) async throws {
+    @Test func aDownloadCarriesReviewInAModuleWritingsWorkspace() async throws {
+        try await checkReviewCarry(heldPrefix: "", suffix: Data(), moduleID: "study")
+    }
+
+    private func checkReviewCarry(
+        heldPrefix: String, suffix: Data, moduleID: String = "personal-devotionals"
+    ) async throws {
         let (library, root, workspace) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }
+        if moduleID == "study" {
+            try await library.createEditableModule(kind: .devotional, name: "Study")
+        }
         _ = try await library.savePersonalDevotional(LampDevotional(
-            id: "w", moduleID: "personal-devotionals", moduleName: "My Writing",
+            id: "w", moduleID: moduleID, moduleName: "Writing",
             title: "Writing", content: "A draft."
         ))
         let pass = passLibrary(library, workspace: workspace)

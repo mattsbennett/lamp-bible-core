@@ -3320,10 +3320,11 @@ public actor LampLibrary {
         return devotionals
     }
 
-    /// The imported writings, in file order, and the IDs left with another module.
+    /// The imported writings, in file order, and the skipped items as named in the file.
     public struct WritingImportResult: RandomAccessCollection, Sendable {
         public let imported: [LampDevotional]
-        public let skippedIDs: [String]
+        public let skipped: [(id: String, title: String)]
+        public var skippedIDs: [String] { skipped.map(\.id) }
 
         public var startIndex: Int { imported.startIndex }
         public var endIndex: Int { imported.endIndex }
@@ -3347,7 +3348,7 @@ public actor LampLibrary {
             try personalDevotionals().map { (LampExactID($0.id), $0) }, uniquingKeysWith: { first, _ in first }
         )
         let queue = try openUserDatabase()
-        var skippedIDs: [String] = []
+        var skipped: [(id: String, title: String)] = []
         /// Written as it comes, with its own time; one the person asked to
         /// import is recorded present in the same write, at that time or now
         /// if later: at the clock, in a write of its own, a presence behind
@@ -3356,7 +3357,7 @@ public actor LampLibrary {
             guard case .written(let saved, _) = try writePersonalDevotional(
                 devotional, preserveLastModified: true, condition: nil, recordingPresence: !forSync, importing: true
             ) else {
-                skippedIDs.append(devotional.id)
+                skipped.append((devotional.id, devotional.title))
                 return nil
             }
             return saved
@@ -3407,7 +3408,7 @@ public actor LampLibrary {
             }
             return try saveImported(devotional)
         }
-        return WritingImportResult(imported: imported, skippedIDs: skippedIDs)
+        return WritingImportResult(imported: imported, skipped: skipped)
     }
 
     /// One of the person's writings, by id.
@@ -7455,12 +7456,14 @@ public actor LampLibrary {
                 );
                 CREATE INDEX IF NOT EXISTS idx_personal_devotionals_date
                     ON personal_devotionals(devotional_date, last_modified);
+                """)
+            // Covering, so heldWritingModificationDates() reads dates
+            // without walking the writings' bodies. Reaching last_modified
+            // past the body in a table scan traverses overflow pages:
+            // measured at 402 page-cache accesses against 2, for 100
+            // writings of 15 KB each.
+            try db.execute(sql: """
                 CREATE INDEX IF NOT EXISTS idx_personal_devotionals_modified
-                -- Covering, so heldWritingModificationDates() reads dates
-                -- without walking the writings' bodies. Reaching last_modified
-                -- past the body in a table scan traverses overflow pages:
-                -- measured at 402 page-cache accesses against 2, for 100
-                -- writings of 15 KB each.
                     ON personal_devotionals(id, last_modified);
                 CREATE TABLE IF NOT EXISTS highlight_sets (
                     id TEXT PRIMARY KEY,

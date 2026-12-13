@@ -123,6 +123,10 @@ struct LampLibraryTests {
         )
 
         let queue = try DatabaseQueue(path: root.appendingPathComponent("UserData.sqlite").path)
+        let indexSQL = try await queue.read { db in
+            try String.fetchOne(db, sql: "SELECT sql FROM sqlite_master WHERE name = 'idx_personal_devotionals_modified'")
+        }
+        #expect(try #require(indexSQL).contains("--") == false)
         let plan = try await queue.read { db in
             try String.fetchAll(
                 db,

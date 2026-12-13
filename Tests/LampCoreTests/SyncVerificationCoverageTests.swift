@@ -196,6 +196,11 @@ struct SyncVerificationCoverageTests {
         }
     }
 
+    @Test func librarySideBoundaryExplainsSkippedWritings() throws {
+        let boundary = try #require(try manifest().sources["Sources/LampCore/LampSyncLibrarySide.swift"]?.boundary)
+        #expect(boundary.contains("Reconciliation skips and logs a writing whose ID another module holds, so the re-export leaves it out."))
+    }
+
     @Test func revisionBoundaryExplainsHowOrderingAffectsSync() throws {
         let path = "Sources/LampCore/LampDevotionalAgentRevisionStore.swift"
         let boundary = try #require(try manifest().sources[path]?.boundary)
