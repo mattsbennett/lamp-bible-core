@@ -453,9 +453,204 @@ struct LampEditableModuleTests {
         #expect(result.notes.map(\.content) == ["Mine"])
     }
 
+    private func writing(_ id: String, in moduleID: String = "personal-devotionals", body: String = "Hope") -> LampDevotional {
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        return LampDevotional(id: id, moduleID: moduleID, moduleName: "Stale", title: id, content: body,
+                              created: date, lastModified: date, isEditable: true)
+    }
+
+    @Test func installedWritingsDoNotNeedThePersonalDatabase() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let archive = try LampPersonalWritingFile.archive([writing("one")], moduleID: "booklet", name: "Booklet")
+        let file = root.appendingPathComponent("booklet.lamp")
+        try archive.write(to: file)
+        let library = self.library
+        _ = try await library.install(from: file)
+        try Data("unreadable".utf8).write(to: root.appendingPathComponent("UserData.sqlite"))
+        #expect(try await library.devotional(moduleID: "booklet", id: "one")?.content == "Hope")
+        #expect(try await library.devotionals(moduleID: "booklet").map(\.id) == ["one"])
+    }
+
+    @Test func oldDatabaseKeepsItsWritings() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let queue = try database()
+        try await queue.write { db in
+            try db.execute(sql: """
+                CREATE TABLE personal_devotionals (
+                    id TEXT PRIMARY KEY, title TEXT NOT NULL, subtitle TEXT, author TEXT, devotional_date TEXT,
+                    tags_json TEXT NOT NULL, category TEXT, series_name TEXT, series_order INTEGER,
+                    key_scriptures_json TEXT NOT NULL, summary TEXT, content TEXT NOT NULL, footnotes TEXT,
+                    created INTEGER NOT NULL, last_modified INTEGER NOT NULL
+                );
+                INSERT INTO personal_devotionals (id,title,tags_json,key_scriptures_json,content,created,last_modified)
+                VALUES ('old','Kept','[]','[]','Body',1,2);
+                """)
+        }
+        let library = self.library
+        #expect(try await library.devotional(id: "old")?.content == "Body")
+        #expect(try await library.personalDevotionals().map(\.moduleID) == ["personal-devotionals"])
+        try await queue.read { db in
+            let column = try #require(try db.columns(in: "personal_devotionals").first { $0.name == "module_id" })
+            #expect(column.isNotNull)
+            #expect(column.defaultValueSQL == "'personal-devotionals'")
+            #expect(try db.primaryKey("personal_devotionals").columns == ["id"])
+            #expect(try db.indexes(on: "personal_devotionals").contains { $0.columns.first == "module_id" })
+        }
+    }
+
+    @Test func writingSavesKeepTheirModuleAcrossRenames() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        try await library.createEditableModule(kind: .devotional, name: "Study")
+        let revision = try await library.personalTableRevision(.devotional)
+        let draft = writing("one", in: "study")
+        let saved = try await library.savePersonalDevotional(draft, preserveLastModified: true)
+        #expect(saved.moduleName == "Study")
+        #expect(saved.moduleID == "study")
+        #expect(try await library.personalTableRevision(.devotional) == revision + 1)
+        #expect(try await library.devotionals(moduleID: "study", query: "hope") == [saved])
+        #expect(try await library.devotionals(moduleIDs: ["study"]) == [saved])
+        #expect(try await library.devotional(moduleID: "study", id: "one") == saved)
+        try await library.renameEditableModule(id: "study", name: "Renamed")
+        #expect(try await library.devotional(moduleID: "study", id: "one")?.moduleName == "Renamed")
+        let edit = writing("one", in: "study", body: "Edited")
+        let updated = try #require(try await library.savePersonalDevotional(edit, preserveLastModified: true, onlyOver: saved))
+        #expect(updated.moduleName == "Renamed")
+        #expect(updated.content == "Edited")
+        #expect(try await library.devotionals(moduleID: "study") == [updated])
+        let held = try await library.savePersonalDevotional(draft, overCopySavedAt: updated.lastModified)
+        let stored = try #require(try await library.devotional(moduleID: "study", id: "one"))
+        #expect(held == .saved(stored))
+        #expect(stored.content == "Hope")
+        #expect(try await library.personalTableRevision(.devotional) == revision + 4)
+    }
+
+    @Test func writingOwnershipIsCheckedBeforeEverySave() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        try await library.createEditableModule(kind: .devotional, name: "Study")
+        try await library.createEditableModule(kind: .devotional, name: "Other")
+        try await library.createEditableModule(kind: .notes, name: "Notes", id: "memo")
+        let mine = try await library.savePersonalDevotional(writing("mine"), preserveLastModified: true)
+        let theirs = try await library.savePersonalDevotional(writing("one", in: "study"), preserveLastModified: true)
+        let revision = try await library.personalTableRevision(.devotional)
+        for draft in [writing("new", in: "missing"), writing("new", in: "memo"), writing("new", in: "Study"),
+                      writing("mine", in: "study"), writing("one"), writing("one", in: "other"),
+                      writing("MINE", in: "study"), writing("ONE")] {
+            await #expect(throws: LampLibraryError.self) { try await library.savePersonalDevotional(draft) }
+        }
+        await #expect(throws: LampLibraryError.self) {
+            try await library.savePersonalDevotional(writing("one"), preserveLastModified: true)
+        }
+        await #expect(throws: LampLibraryError.self) {
+            try await library.savePersonalDevotional(writing("one"), overCopySavedAt: .distantPast)
+        }
+        await #expect(throws: LampLibraryError.self) { try await library.deletePersonalDevotional(id: "one") }
+        #expect(try await library.personalDevotionals() == [mine])
+        #expect(try await library.devotionals(moduleID: "study") == [theirs])
+        #expect(try await library.personalTableRevision(.devotional) == revision)
+        #expect(try await library.personalDeletionLedger().isEmpty)
+    }
+
+    @Test func aModuleNeverFoldsBackIntoMyWriting() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        let control = LampLibrary(rootURL: root.appendingPathComponent("control"))
+        let mine = try await library.savePersonalDevotional(writing("mine"), preserveLastModified: true)
+        try await control.savePersonalDevotional(mine, preserveLastModified: true)
+        try await library.createEditableModule(kind: .devotional, name: "Study")
+        try await library.savePersonalDevotional(writing("extra", in: "study", body: "Hope hidden"))
+        #expect(try await library.devotionals() == [mine])
+        #expect(try await library.devotional(id: "extra") == nil)
+        #expect(try await library.devotional(moduleID: "study", id: "mine") == nil)
+        #expect(try await library.personalDevotional(id: "extra") == nil)
+        #expect(try await library.personalDevotionals(query: "Hope") == [mine])
+        #expect(try await library.personalDevotionalIDs() == ["mine"])
+        #expect(try await library.personalDevotionalModificationDates().map(\.id) == ["mine"])
+        let bytes = try await control.personalArchive(.writing, moduleID: "writing")
+        let document = try await control.personalDevotionalDocument(id: "mine")
+        #expect(try await library.personalArchive(.writing, moduleID: "writing") == bytes)
+        #expect(try await library.personalDevotionalDocument(id: "mine") == document)
+        await #expect(throws: LampLibraryError.self) { try await library.personalDevotionalDocument(id: "extra") }
+        for query in ["Hope", "hidden"] {
+            let expected = try await control.searchModules(query: query, kinds: [.devotional])
+            #expect(expected.count == (query == "Hope" ? 1 : 0))
+            #expect(try await library.searchModules(query: query, kinds: [.devotional]) == expected)
+        }
+        for format in [LampModuleExportFormat.lamp, .markdown] {
+            let a = root.appendingPathComponent("actual")
+            let b = root.appendingPathComponent("expected")
+            try await library.exportPersonalModule(.writing, format: format, to: a)
+            try await control.exportPersonalModule(.writing, format: format, to: b)
+            #expect(try Data(contentsOf: a) == Data(contentsOf: b))
+        }
+        let backup = root.appendingPathComponent("backup")
+        for id in ["mine", "extra"] {
+            let folder = root.appendingPathComponent("Media/Devotionals/\(id)")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data([1]).write(to: folder.appendingPathComponent("image.png"))
+        }
+        #expect(try await library.exportPortableBackup(to: backup).devotionalDocumentCount == 1)
+        let ledger = backup.appendingPathComponent(LampPortableBackupLayout.deletionLedgerPath)
+        #expect(!FileManager.default.fileExists(atPath: ledger.path))
+        let media = backup.appendingPathComponent("Media/Devotionals")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: media.path) == ["mine"])
+    }
+
+    @Test func deletingWritingModuleCommitsBeforeSweepingFiles() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        try await library.createEditableModule(kind: .devotional, name: "Study")
+        let documents = LampWritingDocumentStore(rootURL: LampWritingWorkspace.root(libraryRootURL: root))
+        let reviews = LampWritingReviewStore(rootURL: root)
+        let ids = ["one", "two", "mine"]
+        func files(_ id: String) throws -> [URL] {
+            [try documents.url(writingID: id, name: "Outline.md"), try reviews.url(writingID: id),
+             try reviews.url(writingID: id, document: "Outline.md"),
+             root.appendingPathComponent("Media/Devotionals/\(id)/image.png")]
+        }
+        for id in ids {
+            try await library.savePersonalDevotional(writing(id, in: id == "mine" ? "personal-devotionals" : "study"))
+            try reviews.save(LampWritingReview(writingID: id))
+            try reviews.save(LampWritingReview(writingID: id, document: "Outline.md"))
+            #expect(try documents.write(Data("Plan".utf8), writingID: id, name: "Outline.md", replacing: nil))
+            let image = try files(id)[3]
+            try FileManager.default.createDirectory(at: image.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data([2]).write(to: image)
+        }
+        let queue = try database()
+        try await queue.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER stop_delete BEFORE DELETE ON editable_modules
+                BEGIN SELECT RAISE(ABORT, 'rollback'); END
+                """)
+        }
+        let before = try await library.personalDeletionLedger()
+        let revision = try await library.personalTableRevision(.devotional)
+        await #expect(throws: DatabaseError.self) { try await library.deleteEditableModule(id: "study") }
+        #expect(try await library.personalDeletionLedger() == before)
+        #expect(try await library.devotionals(moduleID: "study").count == 2)
+        for id in ids {
+            for url in try files(id) { #expect(FileManager.default.fileExists(atPath: url.path)) }
+        }
+        try await queue.write { try $0.execute(sql: "DROP TRIGGER stop_delete") }
+        try await library.deleteEditableModule(id: "study")
+        #expect(try await library.editableModule(id: "study") == nil)
+        #expect(try await library.personalTableRevision(.devotional) == revision + 3)
+        #expect(try await library.personalDevotionalIDs() == ["mine"])
+        let after = try await library.personalDeletionLedger()
+        for id in ids {
+            #expect(after.isDeleted(.devotional, id, itemModified: nil) == (id != "mine"))
+            for url in try files(id) { #expect(FileManager.default.fileExists(atPath: url.path) == (id == "mine")) }
+        }
+        try await library.createEditableModule(kind: .devotional, name: "Study")
+        #expect(try await library.devotionals(moduleID: "study").isEmpty)
+    }
+
     // Only accept a direct equality in the outer WHERE. More complex queries
     // need review before joining the exact statement allowlist.
-    private func scopesNotes(_ sql: String) -> Bool {
+    private func scopesModule(_ sql: String) -> Bool {
         guard sql.range(of: #"^(select|update|delete)\b"#, options: .regularExpression) != nil,
               sql.dropFirst().range(of: #"\b(select|union|except|intersect|case|between)\b"#,
                                     options: .regularExpression) == nil else { return false }
@@ -469,15 +664,23 @@ struct LampEditableModuleTests {
         let clause = tail[..<(end?.lowerBound ?? tail.endIndex)]
         guard clause.range(of: #"\bor\b"#, options: .regularExpression) == nil else { return false }
         return clause.range(
-            of: #"(?:^|\band\b)\s*module_id\s*=\s*(?:\?|'personal-notes'|'notes')\s*(?:$|and\b)"#,
+            of: #"(?:^|\band\b)\s*module_id\s*=\s*(?:\?|'personal-notes'|'notes'|'personal-devotionals')\s*(?:$|and\b)"#,
             options: .regularExpression
         ) != nil
     }
 
-    @Test func noteSQLNamesItsModuleOrWorksByID() throws {
+    @Test func personalSQLNamesItsModuleOrWorksByID() throws {
         // Each key identifies one row across all modules. Conflicts and imports use the
         // item's key, saves and deletes check its owner, and the ledger applies tombstones by key.
         let byID: Set<String> = [
+            // Ownership, revision and retained fields are checked by the global writing ID.
+            // Conditional writes read the same key back. Ledger deletions span modules.
+            "select module_id from personal_devotionals where id = ?",
+            "select last_modified from personal_devotionals indexed by idx_personal_devotionals_modified where id = ?",
+            "select content, content_json, media_json from personal_devotionals where id = ?",
+            "select * from personal_devotionals where id = ?",
+            "delete from personal_devotionals where id = ?",
+            "select id, last_modified from personal_devotionals where id in ( select item_key from personal_sync_ledger where kind = 'devotional' and deleted_at is not null )",
             "select * from personal_notes where id = ?",
             "select last_modified from personal_notes where id = ?",
             "select module_id from personal_notes where id = ?",
@@ -520,25 +723,33 @@ struct LampEditableModuleTests {
         let files = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
         // Start at the SQL literal itself so quotes in comments cannot hide the next query.
         let literals = try NSRegularExpression(
-            pattern: #"(?i)\"\"\"([\s\S]*?)\"\"\"|\"(?:(?:select|insert|update|delete|replace)\b|[^\"\n]*personal_notes)[^\"\n]*\""#
+            pattern: #"(?i)\"\"\"([\s\S]*?)\"\"\"|\"(?:(?:select|insert|update|delete|replace)\b|[^\"\n]*(?:personal_notes|personal_devotionals))[^\"\n]*\""#
         )
         var checked = 0
+        var writings = 0
         func violations(in source: String, name: String) -> [String] {
             var failures: [String] = []
             // The schema migration passes the table name separately to ALTER TABLE.
             let source = source.replacingOccurrences(
                 of: #"Self.addColumn("media_json", type: "TEXT", to: "personal_notes","#, with: ""
             )
+            .replacingOccurrences(
+                of: #"to: "personal_devotionals", existing: devotionalColumns, in: db)"#, with: ""
+            )
             let text = source as NSString
             for match in literals.matches(in: source, range: NSRange(location: 0, length: text.length)) {
                 let literal = text.substring(with: match.range).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
                 for part in literal.lowercased().split(separator: ";") {
                     let sql = part.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-                    let notes = sql.contains("personal_notes")
-                    if sql.hasPrefix("create trigger") || sql.hasPrefix("create table ")
-                        || sql.hasPrefix("create index ") || sql.hasPrefix("alter table ")
-                        || sql == "pragma table_info(personal_notes)" { continue }
-                    guard notes || sql.range(of: #"\b(select|insert|update|delete|replace)\b"#,
+                    let personal = sql.contains("personal_notes") || sql.contains("personal_devotionals")
+                    if sql.hasPrefix("create trigger"), let body = sql.range(of: " begin "),
+                       sql[body.upperBound...].hasPrefix("update personal_revisions set revision = revision + 1 where kind = '"),
+                       !sql[body.upperBound...].contains("personal_devotionals"),
+                       !sql[body.upperBound...].contains("personal_notes") { continue }
+                    if (sql.hasPrefix("create table ") || sql.hasPrefix("create index ") || sql.hasPrefix("alter table ")),
+                       !sql.contains("select ") { continue }
+                    if sql == "pragma table_info(personal_notes)" || sql == "pragma table_info(personal_devotionals)" { continue }
+                    guard personal || sql.range(of: #"\b(select|insert|update|delete|replace)\b"#,
                                               options: .regularExpression) != nil else { continue }
                     for table in tables.matches(in: sql, range: NSRange(sql.startIndex..., in: sql)) {
                         let expression = (sql as NSString).substring(with: table.range(at: 1))
@@ -546,10 +757,13 @@ struct LampEditableModuleTests {
                             : portableTables[name]?.contains(expression) == true
                         if !allowed { failures.append(sql) }
                     }
-                    guard notes else { continue }
-                    checked += 1
+                    guard personal else { continue }
+                    if sql.contains("personal_devotionals") { writings += 1 } else { checked += 1 }
                     let insert = sql.hasPrefix("insert or replace into personal_notes ( id, module_id,")
-                    if !insert && !byID.contains(sql) && !scopesNotes(sql) { failures.append(sql) }
+                    let writingInsert = sql.hasPrefix("insert into personal_devotionals ( id, module_id,")
+                        && sql.contains("on conflict(id) do update set ")
+                        && sql.components(separatedBy: "module_id").count == 2
+                    if !insert && !writingInsert && !byID.contains(sql) && !scopesModule(sql) { failures.append(sql) }
                 }
             }
             return failures
@@ -557,15 +771,23 @@ struct LampEditableModuleTests {
 
         for case let file as URL in files where file.pathExtension == "swift" {
             let source = try String(contentsOf: file, encoding: .utf8)
-            guard source.lowercased().contains("personal_notes") || source.contains(#"\("#) else { continue }
+            guard source.lowercased().contains("personal_notes") || source.lowercased().contains("personal_devotionals")
+                    || source.contains(#"\("#) else { continue }
             let name = file.deletingPathExtension().lastPathComponent
             for sql in violations(in: source, name: name) {
                 Issue.record("\(file.lastPathComponent) \(sql)")
             }
         }
         #expect(checked >= 15)
+        #expect(writings >= 15)
 
         for mutation in [
+            #""CREATE TABLE snapshot AS SELECT * FROM personal_devotionals""#,
+            #""CREATE TRIGGER clear AFTER DELETE ON other BEGIN DELETE FROM personal_devotionals; END""#,
+            #""SELECT module_id FROM personal_devotionals""#,
+            #""SELECT * FROM personal_devotionals WHERE module_id = ? OR title LIKE ?""#,
+            #""SELECT * FROM personal_devotionals WHERE id IN (SELECT id FROM other WHERE module_id = ?)""#,
+            #""INSERT INTO personal_devotionals ( id, module_id, title ) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET module_id = excluded.module_id""#,
             #"source: "personal_notes""#,
             #""SELECT * FROM " + "personal_notes""#,
             #""SELECT * FROM personal_notes WHERE verse_id = ? OR module_id = ?""#,

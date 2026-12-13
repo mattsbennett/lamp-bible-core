@@ -27,7 +27,7 @@ struct LampPersonalWritingFileTests {
     private func export(from library: LampLibrary, at root: URL) async throws -> Data {
         let moment = Date(timeIntervalSince1970: 1_700_000_000)
         _ = try await library.savePersonalDevotional(LampDevotional(
-            id: "writing-1", moduleID: "personal-writing", moduleName: "My Writing",
+            id: "writing-1", moduleID: LampPersonalModule.writing.id, moduleName: "My Writing",
             title: "The Weight", subtitle: "A talk", author: "A Reader",
             date: "2026-11-11", tags: ["talk", "john"], category: "talk",
             seriesName: "Lent", seriesOrder: 2,
@@ -89,7 +89,7 @@ struct LampPersonalWritingFileTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = LampLibrary(rootURL: root)
         _ = try await library.savePersonalDevotional(LampDevotional(
-            id: "undated", moduleID: "personal-writing", moduleName: "My Writing",
+            id: "undated", moduleID: LampPersonalModule.writing.id, moduleName: "My Writing",
             title: "No dates given", content: "Body."
         ))
         for writing in try await library.personalDevotionals() {
@@ -105,7 +105,7 @@ struct LampPersonalWritingFileTests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data("a picture".utf8).write(to: folder.appendingPathComponent("tomb.png"))
         _ = try await library.savePersonalDevotional(LampDevotional(
-            id: "writing-2", moduleID: "personal-writing", moduleName: "My Writing",
+            id: "writing-2", moduleID: LampPersonalModule.writing.id, moduleName: "My Writing",
             title: "At the tomb",
             content: "He wept.\n\n![the tomb](lamp-media://writing-2/tomb.png)\n",
             created: Date(timeIntervalSince1970: 1_700_000_000),
