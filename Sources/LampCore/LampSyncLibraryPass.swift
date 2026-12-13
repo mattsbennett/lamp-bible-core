@@ -105,7 +105,7 @@ public struct LampSyncLibraryPass {
     /// A client's part of the bundle for one pass.
     public protocol SettingsPart {
         /// Prepare from the current copy and all its versions before the
-        /// gather. Replace that preparation if the bundle moves during sync.
+        /// gather. Replace that preparation if the bundle or its versions change during sync.
         @MainActor func receive(_ snapshot: LampSyncSettingsStore.Snapshot) async throws
 
         /// Only compute, using the last preparation. The store can repeat
@@ -311,6 +311,10 @@ public struct LampSyncLibraryPass {
         // applying it to a newer one would publish a decision made about
         // something else, and quietly drop whatever the other device wrote.
         var preparedFrom: LampSyncSettingsBundle?
+        // A version may change only settings the client merges itself,
+        // leaving the bundle compared below unchanged.
+        var receivedVersions: Set<String> = []
+        var resolvingVersions: Set<String> = []
         var plannedSettings: LampSyncBundleSettings.Planned?
         var ledgers: LampSyncBundleLedgers.Contribution?
         var manifest = LampSyncLibraryManifest()
@@ -373,13 +377,19 @@ public struct LampSyncLibraryPass {
                 // a disabled ledger preserves the current copy's bytes.
                 var other = version.bundle
                 if !syncsDecks { other.deckDeletions = nil }
-                if case .client = settings { other.preferences = .init() }
+                if case .client = settings {
+                    resolvingVersions.insert(version.revision)
+                    other.preferences = .init()
+                }
                 try bundle.merge(version: other)
             },
             plannedKinds: syncs,
             receiving: { snapshot in
                 let bundle = snapshot.bundle
-                if case .client(let part) = settings { try await part.receive(snapshot) }
+                if case .client(let part) = settings {
+                    try await part.receive(snapshot)
+                    receivedVersions = Set(snapshot.versions.map(\.revision))
+                }
                 manifest = bundle.manifest
                 preparedFrom = bundle
                 plannedSettings = try macSettings?.receive(bundle)
@@ -395,10 +405,10 @@ public struct LampSyncLibraryPass {
                 )
             },
             contributing: { bundle in
-                guard bundle == preparedFrom else {
-                    // The update folds in conflict versions before this
-                    // comparison. Refresh the contribution alone if the
-                    // result differs from the current copy we prepared from.
+                // The store folds in versions afresh on each write attempt,
+                // even when it retries without another receive.
+                defer { resolvingVersions.removeAll() }
+                guard bundle == preparedFrom, resolvingVersions == receivedVersions else {
                     throw LampSyncBundlePass.PrepareAgain()
                 }
                 if case .client(let part) = settings {
@@ -410,14 +420,6 @@ public struct LampSyncLibraryPass {
             }
         )
         }
-            // A highlight set's module ID lives only in the module on the
-            // server. Keep it even if the client fails to record the commit.
-            for (setID, moduleID) in learned.highlightModuleIDsBySet {
-                records.setHighlightModuleID(moduleID, forSet: setID, in: source)
-            }
-            if case .client(let part) = settings, let written = outcome.written {
-                try part.committed(written)
-            }
         } catch {
             // Kept even so: a pass that stopped after writing files leaves
             // their revisions in `records`, unrecorded in the manifest, and
@@ -427,6 +429,18 @@ public struct LampSyncLibraryPass {
             throw error
         }
 
+        // A highlight set's module ID lives only in the module on the
+        // server. Keep it even if the client fails to record the commit.
+        for (setID, moduleID) in learned.highlightModuleIDsBySet {
+            records.setHighlightModuleID(moduleID, forSet: setID, in: source)
+        }
+        // The bundle succeeded. Save its records and retire its deletions
+        // before reporting any error recording the client's settings.
+        let clientCommit = Swift.Result {
+            if case .client(let part) = settings, let written = outcome.written {
+                try part.committed(written)
+            }
+        }
         try await Self.saveRecords(records, inLibraryAt: recordsRoot, fileManager: recordsFiles, holding: holdWhileSavingRecords)
         // The manifest carries these now, so this device need not. `tombstoned`
         // is what the manifest took, not what the plan asked for, which
@@ -444,6 +458,7 @@ public struct LampSyncLibraryPass {
             outcome.tombstoned + outcome.settled, carried: carriedDeletions,
             inLibraryAt: library.rootURL, fileManager: fileManager
         )
+        try clientCommit.get()
         if let macSettings, let plannedSettings {
             try macSettings.remember(plannedSettings)
         }

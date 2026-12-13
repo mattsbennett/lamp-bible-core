@@ -23,9 +23,12 @@ struct LampSyncLibraryPassSettingsTests {
         #expect(result.preferences != nil)
     }
 
+    private struct CommitFailed: Error {}
+
     private final class Part: LampSyncLibraryPass.SettingsPart {
         var received: [LampSyncSettingsStore.Snapshot] = []
         var commits: [LampSyncSettingsStore.Snapshot] = []
+        var failCommit = false
 
         func receive(_ snapshot: LampSyncSettingsStore.Snapshot) {
             received.append(snapshot)
@@ -35,7 +38,8 @@ struct LampSyncLibraryPassSettingsTests {
             bundle.userSettings = received.last?.versions.first?.bundle.userSettings ?? Data("phone".utf8)
         }
 
-        func committed(_ written: LampSyncSettingsStore.Snapshot) {
+        func committed(_ written: LampSyncSettingsStore.Snapshot) throws {
+            if failCommit { throw CommitFailed() }
             commits.append(written)
         }
     }
@@ -96,10 +100,7 @@ struct LampSyncLibraryPassSettingsTests {
         #expect(part.commits.isEmpty)
     }
 
-    /// A version carrying only settings leaves the bundle core compares
-    /// unchanged. The part sees it only if it was there at preparation.
-    @Test(arguments: [false, true])
-    func thePartReceivesTheVersionsPresentAtPreparation(arrivesLate: Bool) async throws {
+    @Test func thePartReceivesTheVersionsPresentAtPreparation() async throws {
         let store = VersionedStore()
         let client = try Client(sharing: store)
         defer { client.remove() }
@@ -109,18 +110,36 @@ struct LampSyncLibraryPassSettingsTests {
             preferences: .init(fields: ["reader.fontSize": .init(value: .number(24))])
         )
         let part = Part()
-        let bytes = try version.encoded()
-        if !arrivesLate { store.arrive(bytes) }
-        _ = try await client.pass(settings: .client(part), whileGathering: {
-            if arrivesLate { store.arrive(bytes) }
-        })
-        #expect(part.received.map(\.versions) == [arrivesLate ? [] : [.init(bundle: version, revision: "late")]])
+        store.arrive(try version.encoded())
+        _ = try await client.pass(settings: .client(part))
+        #expect(part.received.map(\.versions) == [[.init(bundle: version, revision: "late")]])
         let written = try #require(try await LampSyncSettingsStore.read(from: store))
         #expect(part.commits == [written])
         #expect(written.versions.isEmpty)
-        #expect(written.bundle.userSettings == (arrivesLate ? Data("phone".utf8) : version.userSettings))
+        #expect(written.bundle.userSettings == version.userSettings)
         #expect(written.bundle.macSettings == nil)
         #expect(written.bundle.preferences.fields.isEmpty)
+    }
+
+    /// The core merge leaves user settings alone, so the current bundle
+    /// still compares equal even after the other phone's version arrives.
+    @Test func thePartReceivesLateUserSettingsBeforeResolvingTheVersion() async throws {
+        let store = VersionedStore()
+        let client = try Client(sharing: store)
+        defer { client.remove() }
+        try await store.seed(.init())
+        let version = LampSyncSettingsBundle(userSettings: Data("other phone".utf8))
+        let bytes = try version.encoded()
+        let part = Part()
+        _ = try await client.pass(settings: .client(part), whileGathering: {
+            #expect(part.received.map(\.versions) == [[]])
+            store.arrive(bytes)
+        })
+        #expect(part.received.map(\.versions) == [[], [.init(bundle: version, revision: "late")]])
+        let written = try #require(try await LampSyncSettingsStore.read(from: store))
+        #expect(written.versions.isEmpty)
+        #expect(written.bundle.userSettings == version.userSettings)
+        #expect(part.commits == [written])
     }
 
     /// Only one of the two copies tombstones the listed file. The other
@@ -161,7 +180,7 @@ struct LampSyncLibraryPassSettingsTests {
         #expect(installed.contains(path) == !tombstoneCurrent)
         #expect(outcome.reaped.isEmpty)
         #expect(try store.body(at: path) == Data(contentsOf: file))
-        if !macDefaults { #expect(part.received.count == (tombstoneCurrent ? 2 : 1)) }
+        if !macDefaults { #expect(part.received.map { $0.versions.map(\.revision) } == [["late"], []]) }
     }
 
     /// The retry takes the restoration into the bundle after the pass has
@@ -194,10 +213,12 @@ struct LampSyncLibraryPassSettingsTests {
         #expect(client.record(path) == records.record(path, in: client.source))
     }
 
+    enum RestorationCase: CaseIterable { case macDefaults, client, failedCommit }
+
     /// The restored revision is also the one this client deleted. A deletion
     /// left queued would be dated past the restoration on the next pass.
-    @Test(arguments: [false, true])
-    func aDocumentRestoredDuringGatherSurvivesTheNextPass(macDefaults: Bool) async throws {
+    @Test(arguments: RestorationCase.allCases)
+    func aDocumentRestoredDuringGatherSurvivesTheNextPass(_ scenario: RestorationCase) async throws {
         let store = VersionedStore()
         let client = try Client(sharing: store)
         defer { client.remove() }
@@ -215,16 +236,28 @@ struct LampSyncLibraryPassSettingsTests {
         try LampSyncRemovedModules.update(inLibraryAt: client.library.rootURL) { $0.record(path, at: deletion) }
         let restored = try original.recordingWrite(path, revision: revision, replacing: nil, at: deletion + 1)
         let bytes = try LampSyncSettingsBundle(manifest: restored).encoded()
-        let settings: LampSyncLibraryPass.Settings = macDefaults ? .macDefaults : .client(Part())
+        let part = Part()
+        let settings: LampSyncLibraryPass.Settings = scenario == .macDefaults ? .macDefaults : .client(part)
 
-        _ = try await client.pass(settings: settings, whileGathering: {
-            store.arrive(bytes, resolveAfterRead: true)
-        })
-        let first = try #require(client.lastOutcome)
-        #expect(first.written?.bundle.manifest.entry(at: path)?.isMember == true)
-        #expect(first.reaped.isEmpty)
-        #expect(first.tombstoned.isEmpty)
-        #expect(first.settled.contains(path))
+        func firstPass() async throws {
+            _ = try await client.pass(settings: settings, whileGathering: {
+                store.arrive(bytes, resolveAfterRead: true)
+            })
+        }
+        if scenario == .failedCommit {
+            part.failCommit = true
+            await #expect(throws: CommitFailed.self) { try await firstPass() }
+            part.failCommit = false
+            let written = try #require(try await LampSyncSettingsStore.read(from: store))
+            #expect(written.bundle.manifest.entry(at: path)?.isMember == true)
+        } else {
+            try await firstPass()
+            let first = try #require(client.lastOutcome)
+            #expect(first.written?.bundle.manifest.entry(at: path)?.isMember == true)
+            #expect(first.reaped.isEmpty)
+            #expect(first.tombstoned.isEmpty)
+            #expect(first.settled.contains(path))
+        }
         #expect(LampSyncRemovedModules.load(fromLibraryAt: client.library.rootURL).removedAt[path] == nil)
 
         let installed = try await client.pass(settings: settings)
