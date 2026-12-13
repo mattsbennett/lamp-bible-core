@@ -5517,7 +5517,7 @@ structure PassWork where
   reap : Bool
   deriving DecidableEq, Repr
 
--- Which steps a pass takes. A merge is published, so it uploads a module.
+-- Here the merge flag models only merges that publish a module.
 -- The bundle is written when something changes what it records: an upload
 -- or a tombstone. A download or a local deletion records nothing new.
 def PassWork.does (w : PassWork) : PassStep → Bool

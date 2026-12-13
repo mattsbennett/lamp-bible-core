@@ -168,8 +168,10 @@ order. A pass takes a subset of eleven steps, always in one order
 - bytes are reaped only with the bundle write that records their deletion
   (`aReapComesWithItsBundleWrite`).
 
-The `passTrace` table runs the engine itself for every combination of work and
-compares the steps it took, in order.
+The `passTrace` table checks the engine's step order for every combination
+of work in which merges publish their results. When both sides change a
+read-only installed module, the library takes the whole remote copy as it
+would for a download, without publishing it.
 
 ### When nothing has changed
 

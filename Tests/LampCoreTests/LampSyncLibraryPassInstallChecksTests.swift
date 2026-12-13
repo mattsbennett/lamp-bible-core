@@ -361,6 +361,14 @@ struct LampSyncLibraryPassInstallChecksTests {
         (.daily, "devotional_entries.rowid", "ALTER TABLE devotional_entries ADD COLUMN OiD TEXT"),
         (.daily, "devotional_entries.rowid", "ALTER TABLE devotional_entries ADD COLUMN _ROWID_ TEXT AS (title)"),
         (.study, "note_entries.rowid", """
+            ALTER TABLE note_entries RENAME TO stored_notes;
+            CREATE VIEW note_entries AS SELECT * FROM stored_notes
+            """),
+        (.daily, "devotional_entries.rowid", """
+            ALTER TABLE devotional_entries RENAME TO stored_writings;
+            CREATE VIEW devotional_entries AS SELECT * FROM stored_writings
+            """),
+        (.study, "note_entries.rowid", """
             DROP TABLE note_entries;
             CREATE TABLE note_entries (
                 id TEXT PRIMARY KEY, module_id, verse_id, book, chapter, verse, title, content,
@@ -418,40 +426,6 @@ struct LampSyncLibraryPassInstallChecksTests {
         #expect(client.lastOutcome?.installed.contains(fixture.path) == true)
         let results = try await client.library.searchModules(query: "Daybreak", kinds: [.notes, .devotional])
         #expect(results.map(\.moduleID) == [fixture.rawValue])
-    }
-
-    @Test(arguments: ["Notes", "Books"])
-    func anOlderExtensionSpellingCannotReplaceOrRepublishAHeldModule(_ folder: String) async throws {
-        let client = try Client()
-        defer { client.remove() }
-        func archive(_ text: String) throws -> URL {
-            let root = client.root.appendingPathComponent(text)
-            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-            return try folder == "Notes" ? SyncModuleFixture.study.file(in: root, content: text)
-                : SyncModuleFixture.studyBook(in: root, title: text)
-        }
-        let path = "\(folder)/study.lamp"
-        let other = "\(folder)/study.LAMP"
-        try await client.library.install(from: archive("Current"))
-        _ = try await client.pass()
-        let installed = try #require(try await client.library.installedModuleFiles().first)
-        let current = try Data(contentsOf: installed.fileURL)
-        let previous = try #require(client.record(path))
-        let older = try Data(contentsOf: archive("Older"))
-        try #require(older != current)
-        _ = try await client.store.write(older, to: other, condition: .ifAbsent)
-
-        for _ in 0..<2 {
-            _ = try await client.pass()
-            let outcome = try #require(client.lastOutcome)
-            #expect(outcome.failures == ["\(other): another file in the library differs from it only in case: \(other), \(path)"])
-            #expect(client.store.downloads(of: other) == 0)
-            #expect(client.record(other) == nil)
-            #expect(client.record(path) == previous)
-            #expect(try Data(contentsOf: installed.fileURL) == current)
-            #expect(!outcome.uploaded.contains(path))
-            #expect(client.store.body(at: path) == current)
-        }
     }
 
     @Test func notesListedAsABookCannotReplaceSyncedNotes() async throws {

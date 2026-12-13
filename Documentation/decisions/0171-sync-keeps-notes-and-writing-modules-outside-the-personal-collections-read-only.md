@@ -17,9 +17,10 @@ can no longer reliably tell which entries came from a module.
 - Sync refuses a standalone module whose embedded ID disagrees with its
   filename. The installer also refuses invalid IDs and IDs reserved for
   personal collections. A refusal leaves the collections free to reconcile.
-- As with other modules, sync claims the installed file under a lowercase
-  `.lamp` extension. It claims `Notes/study.LAMP` as `Notes/study.lamp`
-  and fetches the remote file again on each pass.
+- An older `.LAMP` spelling on a case-sensitive server can replace a held
+  `.lamp` module's archive and be uploaded over it. This is pre-existing
+  for every module kind, since Lamp itself writes lowercase `.lamp`.
+  We record it here and leave it unresolved.
 - Four-part note media paths lose the module ID. Extra writing media can
   collide by writing ID or download repeatedly.
 - Installing a standalone writing module does not fetch its attachments.

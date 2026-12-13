@@ -507,32 +507,11 @@ public struct LampSyncBundlePass {
         // ask the volume, and a receiver that *could* hold both would
         // publish the ambiguity onward. `Documentation/decisions/0013`.
         var collisions: [String: String] = [:]
-        func collision(_ spellings: [String]) -> String {
+        for (_, spellings) in Dictionary(grouping: plan.downloads, by: folded)
+        where spellings.count > 1 {
             let named = spellings.sorted().joined(separator: ", ")
-            return "another file in the library differs from it only in case: \(named)"
-        }
-        for spellings in Dictionary(grouping: plan.downloads, by: folded).values where spellings.count > 1 {
-            let reason = collision(spellings)
             for path in spellings {
-                collisions[path] = reason
-            }
-        }
-        // A module is stored by ID, so even one download can replace the
-        // file held under another spelling of the extension. Include names
-        // listed without a revision and files fetched for reconciliation.
-        func isModule(_ path: String) -> Bool {
-            if case .module = LampSyncFolderLayout.kind(of: path) { return true }
-            return false
-        }
-        let incomingModules = Set(plan.downloads.filter(isModule)).union(plan.merge.keys.filter(isModule))
-        if !incomingModules.isEmpty {
-            let modules = held.union(listed.found).union(listing.keys).filter(isModule)
-            let byStem = Dictionary(grouping: modules) { $0.dropLast(LampSyncFolderLayout.moduleExtension.count) }
-            for spellings in byStem.values where spellings.count > 1 {
-                let reason = collision(spellings)
-                for path in spellings where incomingModules.contains(path) {
-                    collisions[path] = reason
-                }
+                collisions[path] = "another file in the library differs from it only in case: \(named)"
             }
         }
         if !collisions.isEmpty {

@@ -489,6 +489,10 @@ public actor LampLibrary {
                 return try Self.inspectDatabase(
                     at: unpacked ?? file, fallbackID: module.id, compressedByteCount: 0, verifyIntegrity: false
                 )
+            } catch ResultCode.SQLITE_ERROR where unpacked == nil {
+                // A missing metadata table or column in the derived database
+                // leaves the portable archive to tell us the installed kind.
+                return nil
             } catch LampLibraryError.decompressionFailed, LampLibraryError.unsupportedModuleSchema,
                     LampLibraryError.missingModuleMetadata, ResultCode.SQLITE_CORRUPT,
                     ResultCode.SQLITE_NOTADB, ResultCode.SQLITE_FORMAT {

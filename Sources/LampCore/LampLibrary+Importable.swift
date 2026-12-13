@@ -87,11 +87,15 @@ extension LampLibrary {
             if let missing = required.first(where: { !columns.contains($0) }) {
                 throw LampPortableModuleInspector.InspectionError.missingImportSchema("\(table).\(missing)")
             }
-            // Search reads the implicit integer rowid. Even a generated
-            // column (omitted by table_info) can shadow one of its names.
+            // Search decodes rowid as a non-optional integer. A view can
+            // return NULL, and even a generated column can shadow an alias.
+            let isRowIDTable = try Int.fetchOne(db, sql: """
+                SELECT 1 FROM pragma_table_list(?)
+                WHERE schema = 'main' AND type = 'table' AND wr = 0
+                """, arguments: [table]) != nil
             let aliases: Set<String> = ["rowid", "oid", "_rowid_"]
-            guard !declared.contains(where: { aliases.contains(($0["name"] as String).lowercased()) }),
-                  (try? db.makeStatement(sql: "SELECT rowid FROM \(table)")) != nil else {
+            guard isRowIDTable,
+                  !declared.contains(where: { aliases.contains(($0["name"] as String).lowercased()) }) else {
                 throw LampPortableModuleInspector.InspectionError.missingImportSchema("\(table).rowid")
             }
         }

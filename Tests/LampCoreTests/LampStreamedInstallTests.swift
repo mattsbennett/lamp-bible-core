@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import LampModuleKit
 import Testing
 @testable import LampCore
@@ -172,6 +173,26 @@ struct LampStreamedInstallTests {
 
         #expect(try await fixture.library.install(from: source) == book)
         #expect(try Data(contentsOf: archive) == Data(contentsOf: source))
+        #expect(try Data(contentsOf: database) == LampZlib.decompress(Data(contentsOf: source)))
+        #expect(fixture.nothingStaged)
+    }
+
+    @Test func aBookReinstallRepairsAMissingModuleType() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let source = try SyncModuleFixture.studyBook(in: fixture.root)
+        let book = try await fixture.library.install(from: source)
+        let database = try fixture.installed("Databases", "sqlite")
+        let queue = try DatabaseQueue(path: database.path)
+        try await queue.write { try $0.execute(sql: "ALTER TABLE module_format DROP COLUMN module_type") }
+        try queue.close()
+
+        // The archive still protects the book from a different kind with the same ID.
+        let notes = try SyncModuleFixture.study.file(in: fixture.root, content: "Study notes")
+        await #expect(throws: LampLibraryError.moduleKindConflict(id: "study", installed: .book, incoming: .notes)) {
+            try await fixture.library.install(from: notes)
+        }
+        #expect(try await fixture.library.install(from: source) == book)
         #expect(try Data(contentsOf: database) == LampZlib.decompress(Data(contentsOf: source)))
         #expect(fixture.nothingStaged)
     }
