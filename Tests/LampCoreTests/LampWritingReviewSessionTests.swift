@@ -162,6 +162,10 @@ struct LampWritingReviewSessionTests {
         var last: Session.Shown { events.shown.last! }
         var deliveries: [Session.Delivery] { events.shown.compactMap(\.delivery) }
 
+        // The loop clears this again before its first look. Only the
+        // clearing Shown can tell us whether a follow began owing a look.
+        var checkOwed: Bool? { Mirror(reflecting: session).descendant("checkOwed") as? Bool }
+
         init(work: LampWritingReviewWork? = nil, operations: Session.Operations = .init()) {
             session = Session(
                 work: work ?? LampWritingReviewWork(), texts: shared,
@@ -198,6 +202,8 @@ struct LampWritingReviewSessionTests {
                     Issue.record(error, sourceLocation: sourceLocation)
                     throw error
                 }
+                // A notice woke this wait before its interval ran out.
+                try Task.checkCancellation()
             }
             defer { clock.onSleep = nil }
             await session.follow(writingID: "w", text: text, libraryRootURL: root, isShown: true)
@@ -634,6 +640,203 @@ struct LampWritingReviewSessionTests {
         text.replacingOccurrences(of: word, with: "\(LampWritingReview.markStart)\(word)\(LampWritingReview.markEnd)")
     }
 
+    private func watchingReads(_ reads: Log<Place>, holdingFirstAt gate: Gate? = nil) -> Session.Operations {
+        var ops = Session.Operations()
+        let snapshot = ops.snapshot
+        ops.snapshot = { store, place in
+            let number = reads.append(place)
+            let read = await snapshot(store, place)
+            if number == 1 { await gate?.pause() }
+            return read
+        }
+        return ops
+    }
+
+    @Test func noticesDuringALookAskForJustOneMore() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let gate = Gate()
+        defer { gate.release() }
+        let reads = Log<Place>()
+        let fixture = Fixture(operations: watchingReads(reads, holdingFirstAt: gate))
+        let following = try await gate.runUntilPausedOrFinished {
+            await fixture.start(root, body)
+        }
+        for _ in 0..<100 { fixture.session.checkNow() }
+        #expect(reads.values.count == 1)
+        gate.release()
+        await following.value
+        #expect(reads.values.count == 2)
+        #expect(fixture.clock.registered == [.seconds(1)])
+    }
+
+    @Test func aNoticeEndsTheWaitForTheNextLook() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = Fixture()
+        await fixture.poll(root, body, betweenPolls: [{
+            #expect(fixture.last.count == 0)
+            _ = try markedStore(root)
+            fixture.session.checkNow()
+            #expect(Task.isCancelled)
+        }])
+        #expect(fixture.last.status == .read && fixture.last.count == 1)
+    }
+
+    @Test func aNoticeDuringAClearNeitherReadsNorDraws() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try markedStore(root)
+        let gate = Gate()
+        defer { gate.release() }
+        let reads = Log<Place>()
+        var ops = watchingReads(reads)
+        ops.result = { write in
+            let result = await write.value
+            await gate.pause()
+            return result
+        }
+        let fixture = Fixture(operations: ops)
+        var before = 0
+        await fixture.poll(root, body, betweenPolls: [{
+            #expect(fixture.last.count == 1)
+            before = fixture.events.shown.count
+            try await gate.waitForResult(of: fixture.session.clearAll())
+            fixture.session.checkNow()
+            #expect(Task.isCancelled)
+        }])
+        #expect(reads.values.count == 1)
+        #expect(fixture.events.shown.count == before)
+        gate.release()
+        await fixture.finish()
+        #expect(fixture.events.shown.count == before + 1)
+        #expect(fixture.last.status == .read && fixture.last.count == 0)
+    }
+
+    /// Same place, so only the cancellation keeps the old look from landing.
+    @Test func aCancelledLookCannotPutBackMarksTurnedOff() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try markedStore(root)
+        let gate = Gate()
+        defer { gate.release() }
+        let fixture = Fixture(operations: watchingReads(Log<Place>(), holdingFirstAt: gate))
+        let session = fixture.session
+        let following = try await gate.runUntilPausedOrFinished {
+            await session.follow(writingID: "w", text: body, libraryRootURL: root, isShown: true)
+        }
+        following.cancel()
+        await session.follow(writingID: "w", text: body, libraryRootURL: root, isShown: false)
+        #expect(fixture.last.status == .off && fixture.last.count == 0)
+        let cleared = fixture.events.shown.count
+        gate.release()
+        await following.value
+        await session.drawn()
+        #expect(fixture.events.shown.count == cleared)
+    }
+
+    @Test func aNoticeIsNotOwedAtTheNextPlace() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let gate = Gate()
+        defer { gate.release() }
+        let reads = Log<Place>()
+        let fixture = Fixture(operations: watchingReads(reads, holdingFirstAt: gate))
+        let session = fixture.session
+        let following = try await gate.runUntilPausedOrFinished {
+            await session.follow(writingID: "a", text: body, libraryRootURL: root, isShown: true)
+        }
+        session.checkNow()
+        #expect(fixture.checkOwed == true)
+        following.cancel()
+        let shown = session.onShown
+        defer { session.onShown = shown }
+        session.onShown = { value in
+            if value.status == .unread { #expect(fixture.checkOwed == false) }
+            shown?(value)
+        }
+        await fixture.start(root, body, id: "b")
+        gate.release()
+        await following.value
+        #expect(reads.values == [Place(writingID: "a"), Place(writingID: "b")])
+        #expect(fixture.clock.registered == [.seconds(1)])
+    }
+
+    /// After each notice, change the file without telling the session.
+    /// The very next interval must take up that change.
+    @Test func pollingContinuesAfterNotices() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LampWritingReviewStore(rootURL: root)
+        let reading = Gate(), writing = Gate()
+        defer { reading.release(); writing.release() }
+        let reads = Log<Place>()
+        var ops = Session.Operations()
+        let snapshot = ops.snapshot
+        ops.snapshot = { store, place in
+            let read = await snapshot(store, place)
+            if reads.append(place) == 2 { await reading.pause() }
+            return read
+        }
+        ops.result = { write in
+            let result = await write.value
+            await writing.pause()
+            return result
+        }
+        let fixture = Fixture(operations: ops)
+        let session = fixture.session
+        await session.follow(writingID: "w", text: body, libraryRootURL: root, isShown: false)
+        session.checkNow()
+        let following = try await reading.runUntilPausedOrFinished {
+            await fixture.poll(root, body, betweenPolls: [
+                { _ = try markedStore(root) },
+                {
+                    // The second look was held and a third was owed.
+                    #expect(reads.values.count == 3)
+                    #expect(fixture.last.count == 1)
+                    try store.remove(writingID: "w")
+                },
+                {
+                    #expect(fixture.last.count == 0)
+                    session.checkNow()
+                },
+                { _ = try markedStore(root) },
+                {
+                    #expect(fixture.last.count == 1)
+                    try await writing.waitForResult(of: session.clearAll())
+                    session.checkNow()
+                },
+                {
+                    writing.release()
+                    await fixture.finish()
+                    #expect(fixture.last.count == 0)
+                    _ = try markedStore(root)
+                    // Give the new file a date distinct from the clear's.
+                    let url = try store.url(writingID: "w")
+                    try FileManager.default.setAttributes(
+                        [.modificationDate: Date(timeIntervalSince1970: 42)], ofItemAtPath: url.path
+                    )
+                }
+            ])
+        }
+        session.checkNow()
+        reading.release()
+        await following.value
+        #expect(fixture.last.status == .read && fixture.last.count == 1)
+    }
+
+    @Test func aNoticeWithMarksOffDoesNothing() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let reads = Log<Place>()
+        let fixture = Fixture(operations: watchingReads(reads))
+        await fixture.session.follow(writingID: "w", text: body, libraryRootURL: root, isShown: false)
+        fixture.session.checkNow()
+        #expect(fixture.checkOwed == false)
+        #expect(reads.values.isEmpty && fixture.clock.registered.isEmpty)
+        #expect(fixture.events.shown.map(\.status) == [.off])
+    }
+
     @Test func pollAndSettleRunIndependently() async throws {
         let root = try library()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -648,6 +851,9 @@ struct LampWritingReviewSessionTests {
         let fixture = Fixture(operations: ops)
         let session = fixture.session
         let clock = fixture.clock
+        let following = Task {
+            await session.follow(writingID: "w", text: body, libraryRootURL: root, isShown: true)
+        }
         defer { clock.onSleep = nil }
         clock.onSleep = { duration in
             switch (clock.registered.count, duration) {
@@ -669,14 +875,11 @@ struct LampWritingReviewSessionTests {
             case (3, .milliseconds(300)):
                 break
             case (4, .seconds(1)):
-                withUnsafeCurrentTask { $0?.cancel() }
+                following.cancel()
             default:
                 Issue.record("Unexpected wait for \(duration)")
                 throw CancellationError()
             }
-        }
-        let following = Task {
-            await session.follow(writingID: "w", text: body, libraryRootURL: root, isShown: true)
         }
         await following.value
         #expect(reads.values.count == 2)

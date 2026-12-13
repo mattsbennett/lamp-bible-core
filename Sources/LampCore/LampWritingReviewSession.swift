@@ -136,6 +136,8 @@ public final class LampWritingReviewSession {
     /// the first read is drawn even when it finds nothing, so the agent is
     /// told that nothing is marked.
     private var hasRead = false
+    private var nap: Task<Bool, Never>?
+    private var checkOwed = false
     private var settleTask: Task<Void, Never>?
     private var drawGeneration = 0
     /// Changes to each document's marks file being written. Its marks are
@@ -203,15 +205,48 @@ public final class LampWritingReviewSession {
         review = nil
         fileDate = nil
         hasRead = false
+        checkOwed = false
         needsResend = false
         resentFor = nil
         store = hasMarks && isShown ? LampWritingReviewStore(rootURL: libraryRootURL) : nil
         publish(in: text, delivery: Delivery(markedMarkdown: nil, changes: []))
         guard hasMarks && isShown else { return }
         while !Task.isCancelled {
+            checkOwed = false
             await reloadIfMoved()
-            do { try await sleep(Self.checkInterval) } catch { return }
+            guard await pause() else { return }
         }
+    }
+
+    /// A notice that the marks may have changed ends the wait for the
+    /// next look. If a look is under way, any number of notices ask for
+    /// one more when it finishes. The notice reads nothing itself, so
+    /// two reads cannot land out of order. With marks off it does nothing.
+    public func checkNow() {
+        guard store != nil else { return }
+        checkOwed = true
+        nap?.cancel()
+    }
+
+    /// A notice cancels just the wait. Cancelling the follow ends both.
+    private func pause() async -> Bool {
+        guard !Task.isCancelled else { return false }
+        if checkOwed { return true }
+        let nap = Task { [sleep] () -> Bool in
+            do {
+                try await sleep(Self.checkInterval)
+                return true
+            } catch { return false }
+        }
+        self.nap = nap
+        let slept = await withTaskCancellationHandler {
+            await nap.value
+        } onCancel: {
+            nap.cancel()
+        }
+        if self.nap == nap { self.nap = nil }
+        guard !Task.isCancelled else { return false }
+        return slept || checkOwed
     }
 
     /// The writing's text moved: what to draw is worked out again once it
