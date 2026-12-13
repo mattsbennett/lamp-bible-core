@@ -6263,6 +6263,13 @@ public actor LampLibrary {
     /// whatever its kind. Open it read-only and never write to it.
     /// Returns nil without a local database, even for a bundled module,
     /// which lives in the bundle's own database. Never reads the `.lamp`.
+    ///
+    /// It checks only that the file exists, which is looser than the
+    /// inventory (a hidden file, or one that doesn't hold that module, is
+    /// still returned), so ask only for IDs the inventory lists. A reinstall
+    /// may replace the file, or a removal delete it, after this returns:
+    /// open it and handle failure. A replacement is a whole-file rename, so
+    /// the path never names a half-written file.
     public nonisolated func installedDatabaseURL(moduleID: String) -> URL? {
         let url = databasesURL
             .appendingPathComponent(storageKey(for: moduleID))
@@ -8179,9 +8186,13 @@ public actor LampLibrary {
     }
 
     /// The key hashes the ID alone, so only one local module can hold an ID
-    /// across all kinds. Installation refuses to replace a different kind.
-    /// A bundled module of another kind can share the ID because it lives
-    /// in the bundle's own database. Lookups by ID open the local one first.
+    /// across all kinds. Installation refuses to replace a module of a
+    /// different kind when it can read the existing one's kind (when both its
+    /// database and archive are unreadable it installs anyway, to allow
+    /// recovery). A bundled module of another kind can share the ID because
+    /// it lives in the bundle's own database; `databaseURL(moduleID:)` then
+    /// opens the local one, while readers that go by kind (a dictionary's
+    /// lookup, the installed list) keep the bundled one of their kind.
     private nonisolated func storageKey(for moduleID: String) -> String {
         SHA256.hash(data: Data(moduleID.utf8))
             .map { String(format: "%02x", $0) }

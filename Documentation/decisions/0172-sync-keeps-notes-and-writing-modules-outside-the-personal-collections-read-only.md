@@ -28,7 +28,9 @@ can no longer reliably tell which entries came from a module.
   those attachments either. Support is planned with media for installed
   modules.
 - Installed modules share one ID space. Storage keys hash the ID alone, so
-  the installer refuses to replace a local module with one of another kind.
+  the installer refuses to replace a local module with one of another kind,
+  when it can read the existing one's kind (with both its database and archive
+  unreadable it installs anyway, to allow recovery).
   A writing ID shared with a folded copy can make selection ambiguous.
   Older clients can still fold and republish entries.
 - If a damaged derived database lacks a required metadata column, reinstalling
@@ -38,8 +40,10 @@ can no longer reliably tell which entries came from a module.
 - Removing a module clears plan progress for its ID only when it's a plan, so
   a notes or writing module that shares an ID with a plan leaves the plan alone.
 - A local module whose ID matches a bundled module of another kind is allowed,
-  as before; lookups by ID open the local one first, so a synced
-  `Notes/KJV.lamp` hides the bundled translation `KJV` from its readers.
+  as before. Lookups that go by ID alone (`databaseURL(moduleID:)`) open the
+  local one first, so a synced `Notes/KJV.lamp` hides the bundled translation
+  `KJV` from readers that open by ID; readers that go by kind (a dictionary's
+  lookup, the installed list) keep the bundled module of their kind.
 - The live-digest check before an independent replacement runs before the
   library's install turn, so a same-ID local reinstall finishing in between can
   be replaced and recorded as agreed.
