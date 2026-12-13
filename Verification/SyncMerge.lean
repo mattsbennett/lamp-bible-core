@@ -4915,8 +4915,8 @@ theorem aDeleteNeverRemovesAnotherCopy (r v : Nat) (placeholder unresolved : Boo
 
 iCloud keeps a losing write as a conflict version instead of refusing it, so
 the settings bundle can come back as a current copy with others beside it.
-`LampSyncSettingsStore.update` folds each version in. It writes if the current
-copy needs updating or any fully merged version needs resolving. -/
+`LampSyncSettingsStore.update` folds each version in, then writes over the
+current copy and resolves exactly the versions it merged. -/
 
 -- Nothing at the bundle path: a marker an earlier sync left, or any file in a
 -- kind folder, means nobody has migrated this library yet. A folder the Mac
@@ -5031,33 +5031,28 @@ inductive SettingsWrite where
   | needsMerge | resolve | create | replace | nothing
   deriving DecidableEq, Repr
 
--- Swift selects the fully merged revisions. `resolving` says whether
--- there is at least one such revision to acknowledge.
-def settingsWrite (current versions merges resolving changed : Bool) : SettingsWrite :=
-  if versions then
-    if !merges then .needsMerge
-    else if current && !resolving && !changed then .nothing else .resolve
+-- What `update` writes once `change` has run.
+def settingsWrite (current versions merges changed : Bool) : SettingsWrite :=
+  if versions then (if merges then .resolve else .needsMerge)
   else if !current then .create
   else if changed then .replace else .nothing
 
-theorem aVersionIsMergedOrStops (current resolving changed : Bool) :
-    settingsWrite current true false resolving changed = .needsMerge := by
-  rfl
-
--- Fully merged versions are written even when the merge changed nothing, or they
--- would stay, and every check after would find them again.
-theorem mergedVersionsAreAlwaysResolved (current changed : Bool) :
-    settingsWrite current true true true changed = .resolve := by
+-- A version is merged and resolved by the write, or it stops the update. It
+-- is never dropped unmerged, and never left behind by a write.
+theorem aVersionIsMergedOrStops (current merges changed : Bool) :
+    settingsWrite current true merges changed = (if merges then .resolve else .needsMerge) := by
   simp [settingsWrite]
 
-theorem deferredVersionsAloneNeedNoWrite :
-    settingsWrite true true true false false = .nothing := by rfl
+-- Merged versions are written even when the merge changed nothing, or they
+-- would stay, and every check after would find them again.
+theorem mergedVersionsAreAlwaysResolved (current changed : Bool) :
+    settingsWrite current true true changed = .resolve := by
+  simp [settingsWrite]
 
-theorem nothingIsWrittenOnlyOverAnUnchangedCopy (current versions merges resolving changed : Bool)
-    (h : settingsWrite current versions merges resolving changed = .nothing) :
-    current = true ∧ changed = false ∧ (versions = false ∨ (merges = true ∧ resolving = false)) := by
-  cases current <;> cases versions <;> cases merges <;> cases resolving <;> cases changed <;>
-    simp_all [settingsWrite]
+theorem nothingIsWrittenOnlyOverAnUnchangedCopy (current versions merges changed : Bool)
+    (h : settingsWrite current versions merges changed = .nothing) :
+    current = true ∧ versions = false ∧ changed = false := by
+  cases current <;> cases versions <;> cases merges <;> cases changed <;> simp_all [settingsWrite]
 
 /-! The shared preferences join field by field. Each field carries when it was
 set, always later than the field it replaced, and its revision, and the
@@ -5085,6 +5080,12 @@ theorem aSetFieldBeatsWhatItReplaced (now t r r' : Nat) :
     preferenceJoin (some t, some r) (some (preferenceStamp now (some t)), some r')
       = (some (preferenceStamp now (some t)), some r') :=
   (aLaterEditSurvivesEitherWay _ _ (by unfold stampLE; simp [optKey, preferenceStamp]; omega)).2
+
+-- With decks off, join the versions' deletion stamps per deck. Swift keeps
+-- the current ledger's bytes (or its absence) if no deck advances.
+theorem deckDeletionAdvances (current incoming : Option Nat) :
+    later current incoming ≠ current ↔ optKey current < optKey incoming := by
+  cases current <;> cases incoming <;> simp [later, optKey] <;> omega
 
 -- One copy of the bundle, reduced to a path's manifest entry, a preference
 -- field, and an app's own settings, which are opaque to core.
@@ -5383,8 +5384,8 @@ theorem aMoveBesideVersionsIsLeftForTheUpdate (o : WriteOutcome) :
 -- was, so the moved bundle lands.
 def updateChanged (differs formatThree : Bool) : Bool := differs || formatThree
 
-theorem aFormatThreeCopyIsAlwaysWritten (versions merges resolving differs : Bool) :
-    settingsWrite true versions merges resolving (updateChanged differs true) ≠ .nothing := by
+theorem aFormatThreeCopyIsAlwaysWritten (versions merges differs : Bool) :
+    settingsWrite true versions merges (updateChanged differs true) ≠ .nothing := by
   cases versions <;> cases merges <;> simp [settingsWrite, updateChanged]
 
 /-! ### The Mac's migration
@@ -6900,11 +6901,10 @@ def bundleCopies : List BundleCopy :=
   for current in [true, false] do
     for versions in [true, false] do
       for merges in [true, false] do
-        for resolving in [true, false] do
-          for changed in [true, false] do
-            IO.println <| conformanceLine "settingsWrite"
-              [toString current, toString versions, toString merges, toString resolving, toString changed,
-               settingsWriteName (settingsWrite current versions merges resolving changed)]
+        for changed in [true, false] do
+          IO.println <| conformanceLine "settingsWrite"
+            [toString current, toString versions, toString merges, toString changed,
+             settingsWriteName (settingsWrite current versions merges changed)]
   for now in [3, 9] do
     for replaced in [none, some 2, some 9] do
       IO.println <| conformanceLine "preferenceStamp"

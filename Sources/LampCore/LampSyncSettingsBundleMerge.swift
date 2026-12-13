@@ -30,14 +30,7 @@ extension LampSyncSettingsBundle {
             }
         }
         deckDeletions = Self.joined(deckDeletions, other.deckDeletions) { ours, theirs in
-            func decoded(_ data: Data) throws -> LampPresentationDeckDeletionLedger {
-                let ledger = try JSONDecoder().decode(LampPresentationDeckDeletionLedger.self, from: data)
-                guard ledger.formatVersion == LampPresentationDeckDeletionLedger.currentFormatVersion else {
-                    throw CocoaError(.coderReadCorrupt)
-                }
-                return ledger
-            }
-            guard var ledger = try? decoded(ours), let incoming = try? decoded(theirs) else { return ours }
+            guard var ledger = Self.deckLedger(ours), let incoming = Self.deckLedger(theirs) else { return ours }
             ledger.merge(incoming)
             return (try? ledger.encoded()) ?? ours
         }
@@ -61,6 +54,27 @@ extension LampSyncSettingsBundle {
             default: return ours
             }
         }
+    }
+
+    /// With decks off, carry forward only deletions that advance the ledger.
+    /// A covered deletion leaves even a noncanonical encoding untouched.
+    mutating func mergeDeckDeletions(_ incoming: LampPresentationDeckDeletionLedger) throws {
+        let current: LampPresentationDeckDeletionLedger
+        if let deckDeletions {
+            guard let ledger = Self.deckLedger(deckDeletions) else { return }
+            current = ledger
+        } else {
+            current = .init()
+        }
+        var joined = current
+        joined.merge(incoming)
+        if joined != current { deckDeletions = try joined.encoded() }
+    }
+
+    private static func deckLedger(_ data: Data) -> LampPresentationDeckDeletionLedger? {
+        guard let ledger = try? JSONDecoder().decode(LampPresentationDeckDeletionLedger.self, from: data),
+              ledger.formatVersion == LampPresentationDeckDeletionLedger.currentFormatVersion else { return nil }
+        return ledger
     }
 
     /// One copy's ledger where only one has it, and both joined where both do.

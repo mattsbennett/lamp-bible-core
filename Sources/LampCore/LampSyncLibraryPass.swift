@@ -315,6 +315,7 @@ public struct LampSyncLibraryPass {
         // leaving the bundle compared below unchanged.
         var receivedVersions: Set<String> = []
         var resolvingVersions: Set<String> = []
+        var versionDeckDeletions = LampPresentationDeckDeletionLedger()
         var plannedSettings: LampSyncBundleSettings.Planned?
         var ledgers: LampSyncBundleLedgers.Contribution?
         var manifest = LampSyncLibraryManifest()
@@ -373,26 +374,20 @@ public struct LampSyncLibraryPass {
             },
             records: &records,
             mergingVersion: { bundle, version in
-                // Leave shared preferences to the client part. Omitting
-                // a disabled ledger preserves the current copy's bytes.
                 var other = version.bundle
-                if !syncsDecks { other.deckDeletions = nil }
+                // With decks off, preparation never reads the deck ledger.
+                // Join these deletions after the check below, or the same
+                // version would invalidate every preparation.
+                if !syncsDecks, let incoming = LampSyncBundleLedgers.deckDeletions(in: other) {
+                    versionDeckDeletions.merge(incoming)
+                    other.deckDeletions = nil
+                }
+                // Leave shared preferences to the client part.
                 if case .client = settings {
                     resolvingVersions.insert(version.revision)
                     other.preferences = .init()
                 }
                 try bundle.merge(version: other)
-            },
-            shouldResolve: { current, version in
-                // A deck-enabled client still needs any deletion we left
-                // out, including a later deletion of the same deck.
-                guard !syncsDecks, let data = version.bundle.deckDeletions,
-                      data != current.deckDeletions else { return true }
-                guard let incoming = try? JSONDecoder().decode(LampPresentationDeckDeletionLedger.self, from: data),
-                      incoming.formatVersion == LampPresentationDeckDeletionLedger.currentFormatVersion
-                else { return false }
-                let ledger = LampSyncBundleLedgers.deckDeletions(in: current) ?? .init()
-                return incoming.deletedAt.allSatisfy { ledger.deletes($0.key, modifiedAt: $0.value) }
             },
             plannedKinds: syncs,
             receiving: { snapshot in
@@ -418,7 +413,10 @@ public struct LampSyncLibraryPass {
             contributing: { bundle in
                 // The store folds in versions afresh on each write attempt,
                 // even when it retries without another receive.
-                defer { resolvingVersions.removeAll() }
+                defer {
+                    resolvingVersions.removeAll()
+                    versionDeckDeletions = .init()
+                }
                 guard bundle == preparedFrom, resolvingVersions == receivedVersions else {
                     throw LampSyncBundlePass.PrepareAgain()
                 }
@@ -428,6 +426,9 @@ public struct LampSyncLibraryPass {
                     try macSettings.contribute(plannedSettings, to: &bundle)
                 }
                 try ledgers?.apply(to: &bundle)
+                if !versionDeckDeletions.isEmpty {
+                    try bundle.mergeDeckDeletions(versionDeckDeletions)
+                }
             }
         )
         }

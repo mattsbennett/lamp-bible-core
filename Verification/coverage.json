@@ -159,7 +159,7 @@
         "aQuietRoundConverges",
         "publishedContentIsNeverLost"
       ],
-      "boundary": "On every run a Design B pass over a LampLibrary gathers and plans writing documents, claims extra notes and writing modules by their installed files, and allows only merged collections, including empty highlight sets, to claim a module path without a file. The client supplies its device name for kept copies, the wording `here` for reasons the gather and the library side leave files alone, and `syncsWorkspaceFiles` for the other workspace files. With `syncsDecks` off, the pass skips decks and their assets, including revision requests and refusals, and preserves the current copy's deck ledger byte for byte. A conflict version stays unresolved if it carries a deck deletion missing from the current ledger or newer than its entry. Listed paths still count for tombstone pruning. The deleted-writing sweep still uses each document lock outside the workspace owner. The exporter runs on that owner before the gather hashes the files. The `settings` input defaults to `.macDefaults`, which recovers the journal and syncs `macSettings` and shared preferences through defaults. With `.client(part)` core leaves those fields, the journal and the Mac bases alone and requires no defaults domain. The part receives the snapshot before the gather, computes its contribution on each attempt and sees the committed snapshot once on success. Both paths apply enabled ledgers and plan files from the current copy alone. Both throw LampSyncBundlePass.PrepareAgain when the bundle after merging versions differs from the copy used for preparation. With `.macDefaults`, a change in versions alone does not trigger a retry. With `.client`, the pass also retries when the set of version revisions received by the client differs from the set considered for resolution. A retry prepares the contribution again without repeating file operations. LampSyncLibraryPassInstallChecksTests exercise a real library."
+      "boundary": "On every run a Design B pass over a LampLibrary gathers and plans writing documents, claims extra notes and writing modules by their installed files, and allows only merged collections, including empty highlight sets, to claim a module path without a file. The client supplies its device name for kept copies, the wording `here` for reasons the gather and the library side leave files alone, and `syncsWorkspaceFiles` for the other workspace files. With `syncsDecks` off, the pass skips deck files and their assets, including revision requests and refusals. Both settings paths resolve all merged versions. After the preparation check they join any new or later deck deletions from those versions. Otherwise they preserve the current ledger byte for byte, including its absence. Listed paths still count for tombstone pruning. The deleted-writing sweep still uses each document lock outside the workspace owner. The exporter runs on that owner before the gather hashes the files. The `settings` input defaults to `.macDefaults`, which recovers the journal and syncs `macSettings` and shared preferences through defaults. With `.client(part)` core leaves those fields, the journal and the Mac bases alone and requires no defaults domain. The part receives the snapshot before the gather, computes its contribution on each attempt and sees the committed snapshot once on success. Both paths apply enabled ledgers and plan files from the current copy alone. Both throw LampSyncBundlePass.PrepareAgain if the merged bundle differs from the copy used for preparation, before joining deck deletions when decks are off. With `.macDefaults`, a change in versions alone does not trigger a retry. With `.client`, the pass also retries when the set of version revisions received by the client differs from the set considered for resolution. A retry prepares the contribution again without repeating file operations. LampSyncLibraryPassInstallChecksTests exercise a real library."
     },
     "Sources/LampCore/LampSyncLibrarySide.swift": {
       "rules": [
@@ -311,6 +311,7 @@
       "rules": [
         "mergeVersion",
         "versionMergeIgnoresWhichCopyIsCurrent",
+        "deckDeletionAdvances",
         "versionsFoldInAnyOrder",
         "mergeManifestEntry_comm",
         "mergeTombstone_comm",
@@ -325,7 +326,7 @@
         "planVersionMerge",
         "readingVersionMerge"
       ],
-      "boundary": "The apps' own settings are opaque and kept as the current copy has them, for each app to merge. An unreadable ledger never stops the merge: of two personal ledgers, two plan-progress ledgers or two book-reading ledgers the readable one stands, and an unreadable deck ledger leaves this copy's, as the passes do."
+      "boundary": "The apps' own settings are opaque and kept as the current copy has them, for each app to merge. An unreadable ledger never stops the merge: of two personal ledgers, two plan-progress ledgers or two book-reading ledgers the readable one stands, and an unreadable deck ledger leaves this copy's. With decks off, `deckDeletionAdvances` models which stamps change the ledger. LampSyncLibraryPassSettingsTests checks byte preservation and resolution in Swift."
     },
     "Sources/LampCore/LampSyncSettingsCommit.swift": {
       "rules": [
@@ -920,7 +921,6 @@
         "settingsWrite",
         "aVersionIsMergedOrStops",
         "mergedVersionsAreAlwaysResolved",
-        "deferredVersionsAloneNeedNoWrite",
         "nothingIsWrittenOnlyOverAnUnchangedCopy",
         "bundleRead",
         "uploadingFirstLocksAFreshLibraryOut",
@@ -953,7 +953,7 @@
         "archiveKeeper",
         "formatFourMoveStep"
       ],
-      "boundary": "Reading and the one-HEAD checks are Swift's; the retry and its bound, what an empty path means, which version formats can merge and the choice of a resolving write are held by tables. Swift selects which revisions to resolve and returns the unresolved versions in the snapshot. The table checks that deferring every version leaves an unchanged copy unwritten unless the store must write it for migration. `change` and `mergingVersion` must be merges that only compute, which the types cannot enforce. A weak revision is waited out within `patience` before `unversioned`: Apache, which the user's Synology runs, tags a file weak for the second after it changes."
+      "boundary": "Reading and the one-HEAD checks are Swift's; the retry and its bound, what an empty path means, which version formats can merge and the choice of a resolving write are held by tables. The write resolves every merged revision even when the bundle is unchanged. `change` and `mergingVersion` must be merges that only compute, which the types cannot enforce. A weak revision is waited out within `patience` before `unversioned`: Apache, which the user's Synology runs, tags a file weak for the second after it changes."
     },
     "Sources/LampModuleKit/LampSyncThreeWaySet.swift": {
       "rules": [

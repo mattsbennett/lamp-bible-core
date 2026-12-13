@@ -307,8 +307,7 @@ public struct LampSyncBundlePass {
     /// wrote at once. It is the caller's because merging a bundle needs to
     /// merge the ledgers inside it, and those belong to the library rather
     /// than to a pass. Without one, a bundle with versions stops rather than
-    /// guessing which to keep. When only part of a version was merged,
-    /// `shouldResolve` can leave it for a client that handles the rest.
+    /// guessing which to keep.
     ///
     /// `gathering` runs **after** `receiving`, and that order is load-bearing:
     /// applying the deletion records removes content from this library, so a
@@ -336,7 +335,6 @@ public struct LampSyncBundlePass {
         mergingVersion: (
             (inout LampSyncSettingsBundle, LampSyncSettingsStore.Version) throws -> Void
         )? = nil,
-        shouldResolve: (LampSyncSettingsBundle, LampSyncSettingsStore.Version) -> Bool = { _, _ in true },
         plannedKinds: (LampSyncFileKind) -> Bool = { _ in true },
         confirmByReading: (LampSyncFileKind) -> Bool = { _ in false },
         patience: LampSyncConditionalWrite.Patience = .standard,
@@ -881,7 +879,7 @@ public struct LampSyncBundlePass {
                 snapshot = try await update(
                     adopt: adopt, tombstone: tombstone, written: written, recovered: recovered, listing: listing,
                     present: present, supersede: plan.supersede,
-                    time: time, mergingVersion: mergingVersion, shouldResolve: shouldResolve, patience: patience,
+                    time: time, mergingVersion: mergingVersion, patience: patience,
                     attempts: attempts, contributing: contributing
                 )
                 break
@@ -1003,7 +1001,6 @@ public struct LampSyncBundlePass {
         supersede: [String: Int64],
         time: Int64,
         mergingVersion: ((inout LampSyncSettingsBundle, LampSyncSettingsStore.Version) throws -> Void)?,
-        shouldResolve: (LampSyncSettingsBundle, LampSyncSettingsStore.Version) -> Bool,
         patience: LampSyncConditionalWrite.Patience,
         attempts: Int,
         contributing: (inout LampSyncSettingsBundle) throws -> Void
@@ -1012,8 +1009,7 @@ public struct LampSyncBundlePass {
             in: store,
             attempts: attempts,
             patience: patience,
-            mergingVersion: mergingVersion,
-            shouldResolve: shouldResolve
+            mergingVersion: mergingVersion
         ) { bundle in
             try contributing(&bundle)
             // A copy that survived a tombstone is recorded after it, however

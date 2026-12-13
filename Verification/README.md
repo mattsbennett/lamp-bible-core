@@ -307,12 +307,11 @@ file (`unresolvedVersionsStopTheFile`), and a reap never removes a copy other
 than the one named (`aDeleteNeverRemovesAnotherCopy`). The settings bundle is
 the one file whose versions are merged. The store accepts format 4 and
 moves format 3 before merging (`anArchiveVersionIsNeverMerged`). Versions
-require a merge (`aVersionIsMergedOrStops`). A fully merged version needs
-a resolving write even when the bundle is unchanged
-(`mergedVersionsAreAlwaysResolved`). With decks off, the pass defers any
-version carrying a deck deletion the current ledger does not cover. If it
-defers every version and the current copy needs no update, it returns the
-snapshot without writing (`deferredVersionsAloneNeedNoWrite`).
+require a merge (`aVersionIsMergedOrStops`). The write resolves every
+merged version even when the bundle is unchanged
+(`mergedVersionsAreAlwaysResolved`). With decks off, the pass still joins
+each new or later deck deletion from the versions (`deckDeletionAdvances`).
+If none advances the ledger, Swift keeps its exact bytes or leaves it absent.
 
 Core leaves each app to merge its own settings. The parts core joins come
 out the same whichever copy iCloud kept as current, and fold in any order

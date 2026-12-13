@@ -52,10 +52,11 @@ reached the items that wait for a real app.
   `LampSyncEditableInstallChecks` over it on a real library, on Linux too.
   The pass gathers and plans a writing's documents even when
   `syncsWorkspaceFiles` is off. Decks and their assets sync by default.
-  With `syncsDecks` off, the pass skips their files and revision requests,
-  keeps the current copy's deck ledger byte for byte, and keeps listed
-  paths for tombstone pruning. A conflict version stays unresolved if it
-  records a deck deletion missing from that ledger or newer than its entry.
+  With `syncsDecks` off, the pass skips their files and revision requests
+  but keeps listed paths for tombstone pruning. It resolves all merged
+  versions. If any version adds a deck deletion or advances its stamp,
+  the pass joins those deletions into the current ledger. Otherwise it
+  keeps the ledger byte for byte, leaving it absent if it was absent.
   The client supplies `here` for reasons a file was left alone, separately
   from the device name on kept copies. The `settings` input defaults to
   `.macDefaults`, which recovers the Mac's journal and syncs `macSettings`
@@ -66,6 +67,8 @@ reached the items that wait for a real app.
   Both paths apply ledgers and plan files from the current copy alone.
   The update merges conflict versions before comparing the result with
   that copy. A difference repeats preparation without replanning files.
+  With decks off, the pass joins deck deletions after this check because
+  they play no part in preparation.
   With `.macDefaults`, a change to the version set alone does not trigger
   a retry. With `.client`, preparation also repeats when the versions the
   client received differ from those the update considers for resolution.

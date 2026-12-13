@@ -191,98 +191,107 @@ struct LampSyncLibraryPassSettingsTests {
         #expect(part.commits == [written])
     }
 
-    @Test(arguments: [false, true], [false, true])
-    func decksOffPreservesTheCurrentLedgerThroughResolution(macDefaults: Bool, hasLedger: Bool) async throws {
+    @Test(arguments: [false, true], [nil, 900, 1_000] as [Int?])
+    func decksOffPreservesTheCurrentLedgerThroughResolution(macDefaults: Bool, seconds: Int?) async throws {
         let store = VersionedStore()
         let client = try Client(sharing: store)
         defer { client.remove() }
         var decks = LampPresentationDeckDeletionLedger()
         decks.record("sunday", at: Date(timeIntervalSince1970: 1_000))
-        // Whitespace makes even a lossless re-encoding visible.
-        let original = hasLedger ? try decks.encoded() + Data("  ".utf8) : nil
+        // Whitespace makes even a lossless re-encoding visible. An empty
+        // incoming ledger must not create one where there was none.
+        let original = seconds == nil ? nil : try decks.encoded() + Data("  ".utf8)
         try await store.seed(.init(deckDeletions: original))
-        decks.record("advent", at: Date(timeIntervalSince1970: 2_000))
-        let version = try LampSyncSettingsBundle(deckDeletions: decks.encoded())
-        store.arrive(try version.encoded())
+        var incoming = LampPresentationDeckDeletionLedger()
+        if let seconds { incoming.record("sunday", at: Date(timeIntervalSince1970: Double(seconds))) }
+        store.arrive(try LampSyncSettingsBundle(deckDeletions: incoming.encoded()).encoded())
+
+        _ = try await client.pass(syncsDecks: false, settings: macDefaults ? .macDefaults : .client(Part()))
+
+        let written = try #require(try await LampSyncSettingsStore.read(from: store))
+        #expect(written.versions.isEmpty)
+        #expect(written.bundle.deckDeletions == original)
+    }
+
+    @Test(arguments: [false, true])
+    func decksOffJoinsNewAndLaterDeletionsBeforeResolving(macDefaults: Bool) async throws {
+        let store = VersionedStore()
+        let client = try Client(sharing: store)
+        defer { client.remove() }
+        let earlier = Date(timeIntervalSince1970: 1_000)
+        let later = Date(timeIntervalSince1970: 2_000)
+        let current = LampPresentationDeckDeletionLedger(deletedAt: ["sunday": earlier, "easter": earlier])
+        try await store.seed(.init(deckDeletions: current.encoded()))
+        for deck in ["advent", "sunday"] {
+            let incoming = LampPresentationDeckDeletionLedger(deletedAt: [deck: later])
+            store.arrive(try LampSyncSettingsBundle(deckDeletions: incoming.encoded()).encoded(), revision: deck)
+        }
 
         let part = Part()
         _ = try await client.pass(syncsDecks: false, settings: macDefaults ? .macDefaults : .client(part))
 
         let written = try #require(try await LampSyncSettingsStore.read(from: store))
-        #expect(written.versions == [.init(bundle: version, revision: "late")])
-        #expect(written.bundle.deckDeletions == original)
+        let joined = try #require(LampSyncBundleLedgers.deckDeletions(in: written.bundle))
+        #expect(joined.deletedAt == ["advent": later, "sunday": later, "easter": earlier])
+        #expect(written.versions.isEmpty)
+        #expect(try await !LampSyncSettingsStore.hasChanged(since: written.revision, in: store))
         if !macDefaults { #expect(part.commits == [written]) }
     }
 
-    @Test func decksOffDoesNotRewriteAnUnchangedBundleForADeferredVersion() async throws {
+    @Test(arguments: [false, true])
+    func decksOffPrunesASharedExpiredTombstoneAndFinishesTheNextPass(macDefaults: Bool) async throws {
         let store = VersionedStore()
         let client = try Client(sharing: store)
         defer { client.remove() }
-        // Publish this client's contribution before the conflict arrives.
-        _ = try await client.pass(syncsDecks: false, settings: .client(Part()))
-        var decks = LampPresentationDeckDeletionLedger()
-        decks.record("sunday", at: Date(timeIntervalSince1970: 1_000))
-        let version = try LampSyncSettingsBundle(deckDeletions: decks.encoded())
-        store.arrive(try version.encoded())
-        let current = try #require(try await LampSyncSettingsStore.read(from: store))
-        #expect(current.versions == [.init(bundle: version, revision: "late")])
-        let before = store.writeCount
+        let path = SyncModuleFixture.study.path
+        let manifest = try LampSyncLibraryManifest().removing(path, at: 1, revision: nil)
+        try await store.seed(.init(manifest: manifest))
+        let decks = LampPresentationDeckDeletionLedger(deletedAt: ["sunday": Date(timeIntervalSince1970: 1_000)])
+        store.arrive(try LampSyncSettingsBundle(deckDeletions: decks.encoded(), manifest: manifest).encoded())
 
+        // The first pass prunes the tombstone. A version left behind would
+        // restore it on every attempt to contribute during the second pass.
         for _ in 0..<2 {
-            let part = Part()
-            _ = try await client.pass(syncsDecks: false, settings: .client(part))
-            #expect(part.commits == [current])
+            _ = try await client.pass(syncsDecks: false, settings: macDefaults ? .macDefaults : .client(Part()))
+            let written = try #require(try await LampSyncSettingsStore.read(from: store))
+            #expect(written.bundle.manifest.entry(at: path) == nil)
+            #expect(written.versions.isEmpty)
+            #expect(LampSyncBundleLedgers.deckDeletions(in: written.bundle) == decks)
         }
-        #expect(store.writeCount - before == 0)
-    }
-
-    @Test(arguments: [900, 1_000, 1_100])
-    func decksOffOnlyResolvesDeletionsTheCurrentLedgerCovers(_ seconds: Int) async throws {
-        let store = VersionedStore()
-        let client = try Client(sharing: store)
-        defer { client.remove() }
-        var decks = LampPresentationDeckDeletionLedger()
-        decks.record("sunday", at: Date(timeIntervalSince1970: 1_000))
-        let original = try decks.encoded() + Data("  ".utf8)
-        try await store.seed(.init(deckDeletions: original))
-        let incoming = LampPresentationDeckDeletionLedger(
-            deletedAt: ["sunday": Date(timeIntervalSince1970: Double(seconds))]
-        )
-        store.arrive(try LampSyncSettingsBundle(deckDeletions: incoming.encoded()).encoded())
-
-        _ = try await client.pass(syncsDecks: false)
-
-        let written = try #require(try await LampSyncSettingsStore.read(from: store))
-        #expect(written.versions.isEmpty == (seconds <= 1_000))
-        #expect(written.bundle.deckDeletions == original)
     }
 
     private final class VersionedStore: MemoryStore, LampSyncVersionedStore, @unchecked Sendable {
         private let versionLock = NSLock()
-        private var late: Data?
+        private var conflicts: [String: Data] = [:]
 
-        func arrive(_ data: Data) { versionLock.withLock { late = data } }
-        func disappear() { versionLock.withLock { late = nil } }
+        func arrive(_ data: Data, revision: String = "late") {
+            versionLock.withLock { conflicts[revision] = data }
+        }
+        func disappear() { versionLock.withLock { conflicts.removeAll() } }
 
         func hasVersions(path: String) async throws -> Bool {
-            versionLock.withLock { late != nil }
+            versionLock.withLock { !conflicts.isEmpty }
         }
 
         func readWithVersions(
             path: String, into destination: URL
         ) async throws -> (current: LampSyncDownloadedFile?, versions: [LampSyncDownloadedFile]) {
             let current = try await read(path: path, into: destination)
-            guard let bytes = versionLock.withLock({ late }) else { return (current, []) }
-            let copy = destination.appendingPathExtension("late")
-            try bytes.write(to: copy)
-            return (current, [.init(url: copy, revision: "late")])
+            let versions = versionLock.withLock { conflicts.sorted { $0.key < $1.key } }
+            return (current, try versions.map { revision, bytes in
+                let copy = destination.appendingPathExtension(revision)
+                try bytes.write(to: copy)
+                return LampSyncDownloadedFile(url: copy, revision: revision)
+            })
         }
 
         func resolveVersions(
             of path: String, writing data: Data, ifRevision revision: String, resolving versions: Set<String>
         ) async throws -> String {
             let written = try await write(data, to: path, condition: .ifRevision(revision))
-            if versions.contains("late") { disappear() }
+            versionLock.withLock {
+                for version in versions { conflicts[version] = nil }
+            }
             return try #require(written)
         }
     }

@@ -2092,10 +2092,9 @@ struct SyncModelConformanceTests {
     @Test func settingsWrite() throws {
         try conform("settingsWrite") { f in
             let write = LampSyncSettingsStore.write(
-                current: f[0] == "true", versions: f[1] == "true", merges: f[2] == "true",
-                resolving: f[3] == "true", changed: f[4] == "true"
+                current: f[0] == "true", versions: f[1] == "true", merges: f[2] == "true", changed: f[3] == "true"
             )
-            return "\(write)" == f[5]
+            return "\(write)" == f[4]
         }
     }
 
