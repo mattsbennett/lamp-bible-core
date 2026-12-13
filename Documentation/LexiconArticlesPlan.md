@@ -1,8 +1,10 @@
 # Lexicon 3.1: article entries — plan
 
-Status: **planned and approved** (owner, 2026-12-06). Planned by Fable; its
-load-bearing claims were checked against the code before this was written.
-Core C1 through C8, M2, P2 and P3 are done. Both apps still need C6.
+Status: **done** (2026-12-13). Every item has landed: core C1 to C8, the
+Mac's M2 and C6 view, the phone's P2, P3 and C6 half, and the modules'
+X1 to X3. Left for the owner: whether DNTB ships its pictures before every
+device has C6 (it ships without them meanwhile), and X3's owner-gated
+follow-ups below.
 
 A lexicon gains article entries: a headword entry whose body is a run of
 blocks (headings, paragraphs, lists, tables, figures, cross-references, a
@@ -117,8 +119,11 @@ Core first; each lands green.
   an entry resolves even if the dictionary has no article tables.
 - **C5. Done.** M2 and P3 pass `includesDictionaryArticles: true` and branch
   on `opensDictionaryArticle` before opening a dictionary hit by `entryKey`.
-- **C6. Core done.** The phone must copy `dictionary_articles.media_json`, handle `DictionaryMedia`, withhold absent modules and fetch by name.
-  Both apps must draw article media from their own folders and keep captions when files are missing.
+- **C6. Done** (record 0171). Articles carry pictures: a 3.1 `media` list,
+  `dictionary_articles.media_json` per article, `DictionaryMedia/` sync, and
+  both apps drawing them from their own folders, captions kept when a file is
+  missing. A device without C6 drops the pictures until the module's file
+  changes.
 - **C7. Done.** A book or commentary links to an entry with a `link`
   annotation whose `data.target` is `{ kind: "dictionary", module, entry, anchor? }`.
 - **C8. Done.** The agent's `read_dictionary_article` (Mac MCP tool) serves an
@@ -133,14 +138,16 @@ Core first; each lands green.
   browse, links, search hits, and labels and superscripts in both renderers.
   Typed search asks every visible dictionary for articles and the defaults for
   entries; a headword dictionary with senses only answers once picked.
-- **Modules.** X1: emit 3.1 from the DNTB source model through core's
-  builder, output under the ignored `outputs/`, only after P2, M2 and P3.
-  X2: scripture references, checked against the printed index. X3: after
-  3.1, re-assess the CWSD lexicons (`wsd_hebrew`, `wsd_greek`) and improve
-  their parsing. Their source is a flat Accordance RTF copy-out (one indent
-  for the whole file), so entry boundaries, outline levels and Strong's
-  references are inferred from the printed text; a structured EPUB would help
-  if its markup is semantic, so a store sample's markup is checked first.
+- **Modules.** X1: done; `scripts/dntb_to_lexicon_schema.py` emits the DNTB
+  as 3.1 (569 articles), restricted, without pictures. X2: done;
+  `scripts/dntb_scripture.py` links its Bible references (about 8,000),
+  checked against the printed Scripture Index. X3: done for the exact fixes
+  (heads, concordance seams, Strong's forms in `scripts/wsd_to_json.py`).
+  Owner-gated and not done: nested senses for the CWSD outlines (a series
+  rule and the owner's reading of ambiguous continuation paragraphs), carried
+  scripture runs, and whether a structured EPUB would help, which a store
+  sample's markup decides (nested lists or level classes, linked numbers and
+  references, ids per entry).
 
 ## Records and glossary
 
