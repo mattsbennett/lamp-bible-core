@@ -1,7 +1,7 @@
 # The tests core runs on Linux, by name, as check.sh --record last wrote
 # them. check.sh fails where one is no longer listed, or where fewer
 # than the floor ran.
-# floor 4066
+# floor 4068
 LampCoreTests.AgentRemoteModelConformanceTests/admit()
 LampCoreTests.AgentRemoteModelConformanceTests/approvalAnswer()
 LampCoreTests.AgentRemoteModelConformanceTests/channelOpens()
@@ -623,6 +623,8 @@ LampCoreTests.LampLibraryTests/idsThatDifferOnlyInUnicodeFormKeepTheirOwnDates()
 LampCoreTests.LampLibraryTests/importsPersonalNotesAndDevotionalsFromMarkdown()
 LampCoreTests.LampLibraryTests/importsRichDevotionalMarkdownMetadata()
 LampCoreTests.LampLibraryTests/installRejectsForeignOwnedRowsBeforeReplacingModule()
+LampCoreTests.LampLibraryTests/installedDatabaseLookupNeedsNoArchive()
+LampCoreTests.LampLibraryTests/installedDatabaseOpensReadOnlyAtItsStorageKey()
 LampCoreTests.LampLibraryTests/installsAndReadsCompiledTranslation()
 LampCoreTests.LampLibraryTests/installsAndReadsPortableStudyModules()
 LampCoreTests.LampLibraryTests/installsLegacyCompactHighlightsWithoutUsingSetIDAsModuleID()
