@@ -110,22 +110,124 @@ struct LampSyncLibraryPassInstallChecksTests {
         }
     }
 
-    @Test func aTombstoneFindsASetThroughItsOwnModuleID() async throws {
-        let client = try Client()
-        defer { client.remove() }
+    @Test func anUnrelatedServersDeletionKeepsEveryConvertedHighlight() async throws {
+        let publisher = try Client()
+        let client = try Client(sharing: publisher.store)
+        defer { publisher.remove(); client.remove() }
+        let path = "Highlights/kjv-highlights.lamp"
+        try await publisher.addSet("kjv", moduleID: nil)
+        _ = try await publisher.pass()
+        let revision = try #require(try await publisher.store.revision(path: path))
+        try await LampSyncSettingsStore.update(in: publisher.store) {
+            $0.manifest = try $0.manifest.removing(path, at: 4_000_000_000_000, revision: revision)
+        }
+        try await publisher.store.delete(path: path, condition: .ifRevision(revision))
+
+        // A file record alone says nothing about which set occupied the path.
+        var records = LampSyncFileRecords()
+        records.recordInstall(path, in: client.source, revision: revision)
+        try records.save(toLibraryAt: client.library.rootURL)
+        try await client.addSet("study", moduleID: "kjv-highlights")
+        try await client.library.saveVerseHighlight(
+            translationID: "KJVs", reference: 19_001_002, startOffset: 1, endOffset: 5, setID: "study"
+        )
+        let before = try await client.library.verseHighlights(translationID: "KJVs", bookNumber: 19, chapterNumber: 1)
+        try #require(before.count == 2)
+        _ = try await client.pass()
+        #expect(client.lastOutcome?.failures == [])
+        #expect(client.lastOutcome?.deletedLocally == [])
+        #expect(client.record(path) == nil)
+        #expect(try await client.library.verseHighlights(translationID: "KJVs", bookNumber: 19, chapterNumber: 1) == before)
+        try await client.expectQuietPass()
+        #expect(try await client.library.verseHighlights(translationID: "KJVs", bookNumber: 19, chapterNumber: 1) == before)
+    }
+
+    @Test func aFirstPassCannotDeleteASetByItsPreferredName() async throws {
+        let publisher = try Client()
+        let client = try Client(sharing: publisher.store)
+        defer { publisher.remove(); client.remove() }
         let path = "Highlights/phone-psalms.lamp"
-        // A file tombstone alone, so no entry in the personal ledger can delete the set.
-        try LampSyncRemovedModules.update(inLibraryAt: client.library.rootURL) {
+        try LampSyncRemovedModules.update(inLibraryAt: publisher.library.rootURL) {
             $0.record(path, at: 4_000_000_000_000)
         }
-        _ = try await client.pass()
-        try #require(client.lastOutcome?.tombstoned == [path])
+        _ = try await publisher.pass()
+        try #require(publisher.lastOutcome?.tombstoned == [path])
         try await client.addSet("study", moduleID: "phone-psalms")
-        try #require(client.recordedModules.isEmpty)
+        try #require(client.recordedModules.isEmpty && client.record(path) == nil)
         _ = try await client.pass()
 
-        #expect(client.lastOutcome?.deletedLocally == [path])
-        #expect(try await client.library.highlightSets().isEmpty)
+        #expect(client.lastOutcome?.failures == [])
+        #expect(client.lastOutcome?.deletedLocally == [])
+        #expect(try await client.library.highlightSets().map(\.id) == ["study"])
+        #expect(client.recordedModules["study"] != "phone-psalms")
+        try await client.expectQuietPass()
+        #expect(try await client.library.highlightSets().map(\.id) == ["study"])
+    }
+
+    @Test func anEmptyRecreatedSetCannotQueueADeletionByItsPreferredName() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        try await client.addSet("study", moduleID: nil)
+        try await client.library.deleteHighlightSet(id: "study")
+        try await client.library.saveHighlightSet(LampHighlightSet(
+            id: "study", name: "Study", translationID: "KJVs", moduleID: "phone-psalms"
+        ))
+        try #require(try await client.library.personalDeletionLedger().entry(.highlightSet, "study")?.deletedAt != nil)
+        _ = try await client.pass()
+        #expect(client.lastOutcome?.tombstoned == [])
+        #expect(client.recordedModules.isEmpty)
+        try await client.expectQuietPass()
+        #expect(client.lastOutcome?.tombstoned == [])
+    }
+
+    @Test(arguments: ["notes", "Notes", "writing", "personal-notes", "personal-devotionals", "personal-highlights", ".study"])
+    func anUnpublishableOrReservedNameMintsInstead(_ name: String) async throws {
+        let client = try Client()
+        defer { client.remove() }
+        try await client.library.setPersonalVerseNote(reference: 1_001_001, content: "My note")
+        try await client.addSet("study", moduleID: name)
+        _ = try await client.pass()
+        #expect(client.lastOutcome?.failures == [])
+        #expect(client.recordedModules == ["study": "study-highlights"])
+        #expect(client.store.paths.filter { $0.hasPrefix("Highlights/") } == ["Highlights/study-highlights.lamp"])
+        let sent = try await client.reading("Notes/notes.lamp")
+        #expect(try await sent.verseNotes(reference: 1_001_001).first?.content == "My note")
+    }
+
+    @Test func anUndecodableListingStillReservesItsName() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let path = "Highlights/kjv-highlights.lamp"
+        let bytes = Data("unreadable highlights".utf8)
+        _ = try await LampSyncSettingsStore.readOrClaim(from: client.store)
+        _ = try await client.store.write(bytes, to: path, condition: .ifAbsent)
+        try await client.addSet("study", moduleID: "kjv-highlights")
+        _ = try await client.pass()
+        #expect(client.recordedModules == ["study": "study-highlights"])
+        #expect(client.store.body(at: path) == bytes)
+        let sent = try #require(client.store.body(at: "Highlights/study-highlights.lamp"))
+        #expect(try LampWebDAVPersonalArchiveAdapter.highlightSetID(in: sent) == "study")
+    }
+
+    @Test func anInstalledHighlightModuleKeepsItsPath() async throws {
+        let publisher = try Client()
+        let client = try Client()
+        defer { publisher.remove(); client.remove() }
+        try await publisher.addSet("kjv", moduleID: nil)
+        _ = try await publisher.pass()
+        let path = "Highlights/kjv-highlights.lamp"
+        let bytes = try #require(publisher.store.body(at: path))
+        let file = client.root.appendingPathComponent("kjv-highlights.lamp")
+        try bytes.write(to: file)
+        let installed = try await client.library.install(from: file)
+        try #require(installed.id == "kjv-highlights" && installed.kind == .highlights)
+        try await client.addSet("study", moduleID: "kjv-highlights")
+        _ = try await client.pass()
+        #expect(client.lastOutcome?.failures == [])
+        #expect(client.recordedModules == ["study": "study-highlights"])
+        #expect(client.store.body(at: path) == bytes)
+        let sent = try #require(client.store.body(at: "Highlights/study-highlights.lamp"))
+        #expect(try LampWebDAVPersonalArchiveAdapter.highlightSetID(in: sent) == "study")
     }
 
     @Test(arguments: Collection.allCases)
