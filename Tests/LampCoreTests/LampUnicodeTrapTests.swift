@@ -31,7 +31,7 @@ struct LampUnicodeTrapTests {
         #expect(modules.map(\.name) == ["First"])
     }
 
-    @Test func repeatedBookNumberUsesLastChapterCount() async throws {
+    @Test func repeatedBookNumberRefusesPassage() async throws {
         let root = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         let bundle = try await database(in: root, sql: """
@@ -47,52 +47,104 @@ struct LampUnicodeTrapTests {
             INSERT INTO translation_verses VALUES ('T', 1002001, 1, 2, 1, 'Thus the heavens', 0);
             """)
         let library = LampLibrary(rootURL: root.appendingPathComponent("Library"), bundledModulesArchiveURL: bundle)
-        let modules = try await library.installedModules()
-        #expect(modules.map(\.coveredBooks) == [[1: 2]])
         let agent = LampAgentLibrary(library: library)
-        let passages = try await agent.readPassage(reference: "Genesis 2")
-        #expect(passages.first?.verses.map(\.referenceID) == [1002001])
+        await #expect(throws: LampAgentError.repeatedBookNumber(moduleID: "T", book: 1)) {
+            try await agent.readPassage(reference: "Genesis 2")
+        }
     }
 
-    @Test func devotionalImportUsesFirstWriting() async throws {
+    private func incomingDevotional(in root: URL) throws -> URL {
+        let file = root.appendingPathComponent("writing.json")
+        try Data("""
+            {"meta":{"id":"Cafe\u{301}","title":"Incoming","lastModified":200},
+             "content":[{"type":"paragraph","content":{"text":"Incoming"}}]}
+            """.utf8).write(to: file)
+        return file
+    }
+
+    @Test func devotionalImportComparesTheRowItWouldOverwrite() async throws {
         let root = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         let library = LampLibrary(rootURL: root)
-        let time = Date(timeIntervalSince1970: 1_700_000_000)
-        for (id, body) in [("Café", "First"), ("Cafe\u{301}", "Second")] {
+        // Title order puts the older, composed writing first.
+        for (id, body, second) in [("Café", "First", 100.0), ("Cafe\u{301}", "Second", 300.0)] {
+            let time = Date(timeIntervalSince1970: second)
             try await library.savePersonalDevotional(LampDevotional(
                 id: id, moduleID: "personal-devotionals", moduleName: "My Writing",
                 title: body, content: body, created: time, lastModified: time
             ), preserveLastModified: true)
         }
-        let file = root.appendingPathComponent("writing.json")
-        // At the same timestamp the second writing would cause an import conflict.
-        let document = try await library.personalDevotionalDocument(id: "Café")
-        try document.jsonData.write(to: file)
+        let file = try incomingDevotional(in: root)
+        let before = try await library.personalDevotionals()
+        #expect(before.map { LampExactID($0.id) } == [LampExactID("Café"), LampExactID("Cafe\u{301}")])
         #expect(try await library.importPersonalDevotional(from: file).isEmpty)
+        #expect(try await library.personalDevotionals() == before)
     }
 
-    @Test func highlightIDsKeepFirstMetadata() async throws {
+    @Test func devotionalImportAddsMissingTwinEvenWhenOlder() async throws {
         let root = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        try await library.savePersonalDevotional(LampDevotional(
+            id: "Café", moduleID: "personal-devotionals", moduleName: "My Writing",
+            title: "Local", content: "Local", lastModified: Date(timeIntervalSince1970: 300)
+        ), preserveLastModified: true)
+        let file = try incomingDevotional(in: root)
+        _ = try await library.importPersonalDevotional(from: file)
+        #expect(try await library.personalDevotional(id: "Café")?.content == "Local")
+        #expect(try await library.personalDevotional(id: "Cafe\u{301}")?.content == "Incoming")
+    }
+
+    private func twinHighlightArchive(
+        in root: URL, secondTranslation: String, compact: Bool = false
+    ) async throws -> URL {
         let db = try await database(in: root, sql: """
             CREATE TABLE highlight_sets (
                 id TEXT PRIMARY KEY, module_id TEXT, name TEXT, description TEXT, translation_id TEXT,
                 created INTEGER, last_modified INTEGER
             );
-            INSERT INTO highlight_sets VALUES ('Café', 'source', 'First', NULL, 'T', 1, 2),
-                                              ('Cafe\u{301}', 'source', 'Second', NULL, 'T', 3, 4);
+            INSERT INTO highlight_sets VALUES ('Café', 'source', 'First', NULL, 'BSB', 1, 2),
+                                              ('Cafe\u{301}', 'source', 'Second', NULL, '\(secondTranslation)', 3, 4);
             CREATE TABLE highlights (
                 id INTEGER PRIMARY KEY, set_id TEXT, ref INTEGER, sc INTEGER, ec INTEGER, style INTEGER, color TEXT
             );
             INSERT INTO highlights VALUES (1, 'Café', 1001001, 0, 1, 0, NULL), (2, 'Cafe\u{301}', 1001001, 2, 3, 0, NULL);
+            \(compact ? "ALTER TABLE highlight_sets RENAME TO highlight_meta;" : "")
             """)
-        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
         let source = root.appendingPathComponent("source.lamp")
         try LampZlib.compress(Data(contentsOf: db)).write(to: source)
+        return source
+    }
+
+    @Test(arguments: ["BSB", "BSBs"])
+    func highlightIDsKeepFirstMetadata(secondTranslation: String) async throws {
+        let root = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = try await twinHighlightArchive(in: root, secondTranslation: secondTranslation)
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
         _ = try await library.importPersonalStudyData(from: source)
         let sets = try await library.highlightSets()
         #expect(sets.map(\.name) == ["First"])
+        let highlights = try await library.verseHighlights(translationID: "BSB", reference: 1001001)
+        #expect(highlights.map(\.startOffset) == [0, 2])
+    }
+
+    @Test(arguments: [false, true])
+    func twinHighlightIDsRefuseDifferentTranslationsBeforeWriting(compact: Bool) async throws {
+        let root = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = try await twinHighlightArchive(in: root, secondTranslation: "KJV", compact: compact)
+        let destination = root.appendingPathComponent("Library")
+        let library = LampLibrary(rootURL: destination)
+        do {
+            _ = try await library.importPersonalStudyData(from: source)
+            Issue.record("Imported one highlight set across two translations")
+        } catch LampLibraryError.invalidPersonalContent {}
+        #expect(!FileManager.default.fileExists(atPath: destination.appendingPathComponent("UserData.sqlite").path))
+        #expect(try await library.highlightSets().isEmpty)
+        for translation in ["BSB", "KJV"] {
+            #expect(try await library.verseHighlights(translationID: translation, reference: 1001001).isEmpty)
+        }
     }
 
     @Test func footnoteLabelsKeepFirstNumber() {

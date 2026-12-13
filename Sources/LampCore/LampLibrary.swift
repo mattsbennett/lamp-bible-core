@@ -2963,9 +2963,9 @@ public actor LampLibrary {
         forSync: Bool = false
     ) throws -> [LampDevotional] {
         let devotionals = try personalDevotionalCandidates(from: sourceURL)
-        // Match personalDevotionalDocument by taking the first writing for each ID.
+        // Compare against the same byte-exact ID that SQLite will upsert.
         let existing = Dictionary(
-            try personalDevotionals().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
+            try personalDevotionals().map { (LampExactID($0.id), $0) }, uniquingKeysWith: { first, _ in first }
         )
         let queue = try openUserDatabase()
         /// Written as it comes, with its own time; one the person asked to
@@ -2987,7 +2987,7 @@ public actor LampLibrary {
             }) {
                 return nil
             }
-            if let local = existing[devotional.id] {
+            if let local = existing[LampExactID(devotional.id)] {
                 let sameCore = local.differingAuthoredFields(from: devotional).isEmpty
                 if sameCore,
                    (local.mediaJSON == nil && devotional.mediaJSON != nil
@@ -5337,6 +5337,26 @@ public actor LampLibrary {
                     kind: .highlights,
                     verifyIntegrity: false
                 )
+                // The merge groups by String and writes one translation per set.
+                // Check even sets without marks before their spellings collapse.
+                var owners: [String: (id: String, translation: String)] = [:]
+                for table in ["highlight_sets", "highlight_meta"] where tables.contains(table) {
+                    let rows = try Row.fetchCursor(db, sql: "SELECT id, translation_id FROM \(table)")
+                    while let row = try rows.next() {
+                        guard let id: String = row["id"],
+                              let translation: String = row["translation_id"] else { continue }
+                        guard let first = owners[id] else {
+                            owners[id] = (id, translation)
+                            continue
+                        }
+                        if !LampExactID.same(first.id, id),
+                           !LampTranslationID.sameTranslation(first.translation, translation) {
+                            throw LampLibraryError.invalidPersonalContent(
+                                "Highlight set ‘\(id)’ names two different translations."
+                            )
+                        }
+                    }
+                }
                 let highlights = try readModuleHighlights(
                     in: db,
                     referenceRange: 1_000_000...66_999_999

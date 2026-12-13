@@ -138,11 +138,12 @@ public actor LampAgentLibrary {
 
         var passages: [LampAgentTranslationPassage] = []
         for translation in translations {
-            // Like LampTranslationCoverage, use the last row for a repeated book number.
-            let books = Dictionary(
-                try await library.translationBooks(moduleID: translation.id).map { ($0.id, $0) },
-                uniquingKeysWith: { _, last in last }
-            )
+            var books: [Int: LampTranslationBook] = [:]
+            for book in try await library.translationBooks(moduleID: translation.id) {
+                guard books.updateValue(book, forKey: book.id) == nil else {
+                    throw LampAgentError.repeatedBookNumber(moduleID: translation.id, book: book.id)
+                }
+            }
             try validate(range, against: books, in: translation.id, source: reference)
             var verses: [LampAgentVerse] = []
             var headings: [LampAgentHeading] = []
