@@ -1,6 +1,6 @@
 import Foundation
 
-/// A record that two devices changed to different content at the same moment.
+/// Two copies awaiting a choice, including disagreements carried over from another library.
 ///
 /// Sync chooses by modification time, so when both sides carry the same one it
 /// has nothing left to choose with. Rather than guess, it keeps what is on this
@@ -134,6 +134,12 @@ public struct LampSyncConflict: Identifiable, Equatable, Sendable {
         let itemKey = String(id[id.index(after: divider)...])
         return itemKey.isEmpty ? nil : (kind, itemKey)
     }
+}
+
+/// The live record and the whole copy set aside for the person's choice.
+public enum LampSyncConflictCopies: Equatable, Sendable {
+    case devotional(thisDevice: LampDevotional, otherDevice: LampDevotional)
+    case note(thisDevice: LampVerseNote, otherDevice: LampVerseNote)
 }
 
 /// What a resolved conflict left behind, for a caller that wants to show it.

@@ -528,3 +528,136 @@ struct LampSyncConflictTests {
         #expect(columns.sorted() == ["detected", "id", "kind", "payload_json"])
     }
 }
+
+extension LampSyncConflictTests {
+    private func handInFiles(_ devices: Devices, offset: TimeInterval = 0) async throws -> (notes: URL, writings: URL) {
+        let moment = Date(timeIntervalSince1970: 1_700_000_000)
+        let other = moment.addingTimeInterval(offset)
+        let picture = #"[{"id":"8A1F","type":"image","filename":"tomb.png","alt":"Tomb"}]"#
+        try await devices.a.saveVerseNote(
+            LampVerseNote(id: "personal-notes:43003000", reference: 43_003_000,
+                          title: "At night", content: "Here", lastModified: moment),
+            preserveLastModified: true
+        )
+        try await devices.a.savePersonalDevotional(
+            writing("w", title: "Here", body: "Local writing", modified: moment), preserveLastModified: true
+        )
+        let note = LampVerseNote(
+            id: "phone-id", reference: 43_003_000, title: "Introduction", content: "There",
+            verseReferences: [43_003_016], footnotes: [.init(id: "a", kind: "note", content: "See also")],
+            mediaJSON: picture, lastModified: other
+        )
+        var cloud = writing("w", title: "There", body: "Cloud writing", modified: other)
+        cloud.mediaJSON = picture
+        let notes = devices.root.appendingPathComponent("notes.lamp")
+        let writings = devices.root.appendingPathComponent("writing.lamp")
+        try LampPersonalNotesFile.archive(
+            rows: [LampPersonalNotesFile.row(for: note, moduleID: "notes")], moduleID: "notes"
+        ).write(to: notes)
+        try LampPersonalWritingFile.archive(rows: [LampPersonalWritingFile.row(for: cloud)]).write(to: writings)
+        return (notes, writings)
+    }
+
+    // Detection is dated at each hand-in. Compare every other column, before
+    // listing can prune a conflict that should never have been stored.
+    private func storedConflicts(_ devices: Devices) async throws -> [[String]] {
+        let database = try DatabaseQueue(path: devices.root.appendingPathComponent("A/UserData.sqlite").path)
+        return try await database.read { db in
+            try Row.fetchAll(db, sql: "SELECT kind, id, payload_json FROM sync_conflicts ORDER BY kind, id")
+                .map { [$0["kind"], $0["id"], $0["payload_json"]] }
+        }
+    }
+
+    @Test func handInMatchesSyncForBothArchives() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let files = try await handInFiles(devices)
+        _ = try await devices.a.importNotesForSync(from: files.notes)
+        _ = try await devices.a.importWritingsForSync(from: files.writings)
+        let expected = try await storedConflicts(devices)
+        let listed = try await devices.a.pendingSyncConflicts()
+        #expect(listed.count == 2)
+        for conflict in listed { try await devices.a.discardSyncConflict(id: conflict.id) }
+
+        let notes = try await devices.a.setAsideSyncConflicts(from: files.notes)
+        let writings = try await devices.a.setAsideSyncConflicts(from: files.writings)
+        #expect(notes.setAside == ["personal-notes:43003000"] && notes.notHeld.isEmpty)
+        #expect(writings.setAside == ["w"] && writings.notHeld.isEmpty)
+        #expect(try await storedConflicts(devices) == expected)
+        #expect(try await devices.a.pendingSyncConflicts().map(\.id).sorted() == listed.map(\.id).sorted())
+    }
+
+    @Test func handInRestoresTheOtherNoteWhole() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let files = try await handInFiles(devices)
+        _ = try await devices.a.setAsideSyncConflicts(from: files.notes)
+        let id = "note:personal-notes:43003000"
+        let live = try #require(try await devices.a.verseNotes(reference: 43_003_000).first)
+        func expected(at date: Date) -> LampVerseNote {
+            LampVerseNote(
+                id: "personal-notes:43003000", reference: 43_003_000, title: "At night", content: "There",
+                verseReferences: [43_003_016], footnotes: [.init(id: "a", kind: "note", content: "See also")],
+                mediaJSON: #"[{"id":"8A1F","type":"image","filename":"tomb.png","alt":"Tomb"}]"#,
+                lastModified: date
+            )
+        }
+        let pair = try await devices.a.syncConflictCopies(id: id)
+        #expect(pair == .note(thisDevice: live, otherDevice: expected(at: live.lastModified)))
+        _ = try await devices.a.resolveSyncConflict(id: id, keeping: .otherDevice)
+        let kept = try #require(try await devices.a.verseNotes(reference: 43_003_000).first)
+        #expect(kept == expected(at: kept.lastModified))
+        #expect(try await devices.a.syncConflictCopies(id: id) == nil)
+    }
+
+    @Test func handInReportsMissingItemsWithoutStashingThem() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let files = try await handInFiles(devices)
+        try await devices.a.deleteVerseNote(id: "personal-notes:43003000")
+        let notes = try await devices.a.setAsideSyncConflicts(from: files.notes)
+        #expect(notes.notHeld == ["personal-notes:43003000"] && notes.setAside.isEmpty)
+        let moment = Date(timeIntervalSince1970: 1_700_000_000)
+        try LampPersonalWritingFile.archive([
+            writing("w", title: "Here", body: "Cloud", modified: moment),
+            writing("missing", title: "Absent", body: "Other", modified: moment)
+        ]).write(to: files.writings)
+        let writings = try await devices.a.setAsideSyncConflicts(from: files.writings)
+        #expect(writings.notHeld == ["missing"] && writings.setAside == ["w"])
+        #expect(try await storedConflicts(devices).map { $0[1] } == ["w"])
+    }
+
+    @Test func handInLeavesRowsLedgerAndRevisionsAloneEvenForNewerCopies() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let files = try await handInFiles(devices, offset: 100)
+        let library = devices.a
+        let notes = try await library.verseNotes(reference: 43_003_000)
+        let writings = try await library.personalDevotionals()
+        let ledger = try await library.personalDeletionLedger()
+        let noteRevision = try await library.personalRevision(of: .note)
+        let writingRevision = try await library.personalRevision(of: .devotional)
+        _ = try await library.setAsideSyncConflicts(from: files.notes)
+        _ = try await library.setAsideSyncConflicts(from: files.writings)
+        #expect(try await library.pendingSyncConflicts().count == 2)
+        #expect(try await library.verseNotes(reference: 43_003_000) == notes)
+        #expect(try await library.personalDevotionals() == writings)
+        #expect(try await library.personalDeletionLedger() == ledger)
+        #expect(try await library.personalRevision(of: .note) == noteRevision)
+        #expect(try await library.personalRevision(of: .devotional) == writingRevision)
+    }
+
+    @Test func handInCopiesPairTheLatestEditWithTheStoredWriting() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let files = try await handInFiles(devices, offset: -100)
+        let cloud = try #require(try await devices.a.personalDevotionalCandidates(from: files.writings).first)
+        _ = try await devices.a.setAsideSyncConflicts(from: files.writings)
+        try await devices.a.savePersonalDevotional(
+            writing("w", title: "Edited", body: "After hand-in", modified: Date(timeIntervalSince1970: 1_700_000_100))
+        )
+        let live = try #require(try await devices.a.personalDevotional(id: "w"))
+        let pair = try await devices.a.syncConflictCopies(id: "devotional:w")
+        #expect(pair == .devotional(thisDevice: live, otherDevice: cloud))
+    }
+}

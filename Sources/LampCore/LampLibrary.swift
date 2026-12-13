@@ -3282,11 +3282,9 @@ public actor LampLibrary {
                 case .stop:
                     throw LampLibraryError.importConflict("Your writing “\(local.title)”")
                 case .setAside:
-                    try stashConflict(
-                        kind: .devotional,
-                        itemKey: devotional.id,
-                        payload: LampSyncConflictPayload.encode(devotional)
-                    )
+                    try queue.write { db in
+                        try Self.stashConflict(db, devotional: devotional)
+                    }
                     return nil
                 case .keepLocal:
                     return nil
@@ -3320,6 +3318,54 @@ public actor LampLibrary {
 
     // MARK: - Sync conflicts
 
+    /// Carry over disagreements already awaiting a choice, regardless of the
+    /// current timestamps. Both lists contain personal item keys, not conflict IDs.
+    public func setAsideSyncConflicts(from url: URL) throws -> (setAside: [String], notHeld: [String]) {
+        let scope = LampSecurityScope(url)
+        defer { scope.end() }
+        return try readStudyArchive(at: url, fallbackModuleID: url.deletingPathExtension().lastPathComponent) {
+            archive, databaseURL, _, kind, moduleID in
+            switch kind {
+            case .notes:
+                let (notes, carriesMedia) = try archivedNotes(archive, databaseURL: databaseURL, moduleID: moduleID)
+                return try setAside(notes, key: Self.importedNoteID) { db, note, id in
+                    let (existing, incoming) = try Self.importedNote(db, note, id: id, carriesMedia: carriesMedia)
+                    guard existing != nil else { return false }
+                    try Self.stashConflict(db, note: incoming)
+                    return true
+                }
+            case .devotional:
+                let writings = try devotionalsFromDatabase(at: databaseURL)
+                return try setAside(writings, key: { $0.id }) { db, writing, id in
+                    guard try Row.fetchOne(db, sql: "SELECT 1 FROM personal_devotionals WHERE id = ?",
+                                           arguments: [id]) != nil else { return false }
+                    try Self.stashConflict(db, devotional: writing)
+                    return true
+                }
+            default:
+                throw LampLibraryError.unsupportedModuleSchema
+            }
+        }
+    }
+
+    private func setAside<Item>(
+        _ items: [Item], key: (Item) -> String, stashIfHeld: (Database, Item, String) throws -> Bool
+    ) throws -> (setAside: [String], notHeld: [String]) {
+        try openUserDatabase().write { db in
+            var setAside: [String] = []
+            var notHeld: [String] = []
+            for item in items {
+                let id = key(item)
+                if try stashIfHeld(db, item, id) {
+                    setAside.append(id)
+                } else {
+                    notHeld.append(id)
+                }
+            }
+            return (setAside, notHeld)
+        }
+    }
+
     /// Conflicts still waiting for someone to choose a version.
     ///
     /// Only this device's copy is read live, from the table it already lives
@@ -3341,11 +3387,12 @@ public actor LampLibrary {
                 let payload: String = row["payload_json"]
                 let detectedTimestamp: Int = row["detected"]
                 let detected = Date(timeIntervalSince1970: TimeInterval(detectedTimestamp))
-                let conflict: LampSyncConflict? = switch LampSyncConflict.Kind(rawValue: rawKind) {
-                case .devotional:
-                    try devotionalConflict(db, itemKey: itemKey, payload: payload, detected: detected)
-                case .note:
-                    try noteConflict(db, itemKey: itemKey, payload: payload, detected: detected)
+                let copies = try conflictCopies(db, kind: rawKind, itemKey: itemKey, payload: payload)
+                let conflict: LampSyncConflict? = switch copies {
+                case .devotional(let local, let incoming):
+                    devotionalConflict(local, incoming, itemKey: itemKey, detected: detected)
+                case .note(let local, let incoming):
+                    noteConflict(local, incoming, itemKey: itemKey, detected: detected)
                 case nil:
                     nil
                 }
@@ -3365,18 +3412,40 @@ public actor LampLibrary {
         }
     }
 
+    /// Read both sides in one snapshot. A deleted live row leaves no pair.
+    public func syncConflictCopies(id: String) throws -> LampSyncConflictCopies? {
+        guard let (kind, key) = LampSyncConflict.parse(id: id) else { return nil }
+        return try openUserDatabase().read { db in
+            guard let payload = try String.fetchOne(
+                db, sql: "SELECT payload_json FROM sync_conflicts WHERE kind = ? AND id = ?",
+                arguments: [kind.rawValue, key]
+            ) else { return nil }
+            return try conflictCopies(db, kind: kind.rawValue, itemKey: key, payload: payload)
+        }
+    }
+
+    private func conflictCopies(
+        _ db: Database, kind: String, itemKey: String, payload: String
+    ) throws -> LampSyncConflictCopies? {
+        switch LampSyncConflict.Kind(rawValue: kind) {
+        case .devotional:
+            guard let incoming = LampSyncConflictPayload.devotional(from: payload),
+                  let row = try Row.fetchOne(db, sql: "SELECT * FROM personal_devotionals WHERE id = ?",
+                                             arguments: [itemKey]) else { return nil }
+            return .devotional(thisDevice: makePersonalDevotional(row), otherDevice: incoming)
+        case .note:
+            guard let incoming = LampSyncConflictPayload.note(from: payload),
+                  let row = try Row.fetchOne(db, sql: "SELECT * FROM personal_notes WHERE id = ?",
+                                             arguments: [itemKey]) else { return nil }
+            return .note(thisDevice: makeVerseNote(row), otherDevice: incoming)
+        case nil:
+            return nil
+        }
+    }
+
     private func devotionalConflict(
-        _ db: Database,
-        itemKey: String,
-        payload: String,
-        detected: Date
-    ) throws -> LampSyncConflict? {
-        guard let incoming = LampSyncConflictPayload.devotional(from: payload),
-              let localRow = try Row.fetchOne(
-                  db, sql: "SELECT * FROM personal_devotionals WHERE id = ?",
-                  arguments: [itemKey]
-              ) else { return nil }
-        let local = makePersonalDevotional(localRow)
+        _ local: LampDevotional, _ incoming: LampDevotional, itemKey: String, detected: Date
+    ) -> LampSyncConflict {
         return LampSyncConflict(
             id: LampSyncConflict.identifier(kind: .devotional, itemKey: itemKey),
             kind: .devotional,
@@ -3394,17 +3463,8 @@ public actor LampLibrary {
     /// A note is named by the verse it is attached to when it has no title of
     /// its own, which most notes do not.
     private func noteConflict(
-        _ db: Database,
-        itemKey: String,
-        payload: String,
-        detected: Date
-    ) throws -> LampSyncConflict? {
-        guard let incoming = LampSyncConflictPayload.note(from: payload),
-              let localRow = try Row.fetchOne(
-                  db, sql: "SELECT * FROM personal_notes WHERE id = ?",
-                  arguments: [itemKey]
-              ) else { return nil }
-        let local = makeVerseNote(localRow)
+        _ local: LampVerseNote, _ incoming: LampVerseNote, itemKey: String, detected: Date
+    ) -> LampSyncConflict {
         // A chapter introduction is filed at verse zero, which has no verse to
         // name; it belongs to the chapter.
         let parts = LampBibleReferenceFormatter.components(of: local.reference)
@@ -3536,19 +3596,16 @@ public actor LampLibrary {
 
     /// Set the incoming copy aside, whole, so a choice made days later still
     /// has something to choose from.
-    private func stashConflict(
-        kind: LampSyncConflict.Kind,
-        itemKey: String,
-        payload: String
-    ) throws {
-        let queue = try openUserDatabase()
-        try queue.write { db in
-            try Self.stashConflict(db, kind: kind, itemKey: itemKey, payload: payload)
-        }
+    private static func stashConflict(_ db: Database, devotional: LampDevotional) throws {
+        try stashConflict(db, kind: .devotional, itemKey: devotional.id,
+                          payload: LampSyncConflictPayload.encode(devotional))
     }
 
-    /// The same, for a caller already inside a write — importing notes stashes
-    /// one disagreement and carries on with the rest in the same transaction.
+    private static func stashConflict(_ db: Database, note: LampVerseNote) throws {
+        try stashConflict(db, kind: .note, itemKey: note.id,
+                          payload: LampSyncConflictPayload.encode(note))
+    }
+
     private static func stashConflict(
         _ db: Database,
         kind: LampSyncConflict.Kind,
@@ -5619,11 +5676,10 @@ public actor LampLibrary {
         return data
     }
 
-    private func importPersonalStudyArchive(
-        at archiveURL: URL,
-        fallbackModuleID: String,
-        forSync: Bool
-    ) throws -> LampStudyImportResult {
+    private func readStudyArchive<T>(
+        at archiveURL: URL, fallbackModuleID: String,
+        read: (Database, URL, Set<String>, LampModuleKind?, String) throws -> T
+    ) throws -> T {
         let databaseURL = fileManager.temporaryDirectory
             .appendingPathComponent("lamp-study-import-\(UUID().uuidString)")
             .appendingPathExtension("sqlite")
@@ -5650,20 +5706,38 @@ public actor LampLibrary {
                 : nil
             let moduleID = formatModuleID ?? metadataModuleID ?? fallbackModuleID
 
+            return try read(db, databaseURL, tables, declaredKind, moduleID)
+        }
+    }
+
+    private func archivedNotes(
+        _ db: Database, databaseURL: URL, moduleID: String
+    ) throws -> (notes: [LampVerseNote], carriesMedia: Bool) {
+        try LampPortableModuleInspector.validateOwnership(
+            databaseURL: databaseURL,
+            expectedID: moduleID,
+            kind: .notes,
+            verifyIntegrity: false
+        )
+        let columns = try columnNames(in: db, table: "note_entries")
+        let notes = try Row.fetchAll(db, sql: """
+            SELECT \(Self.noteEntrySelection(columns: columns, moduleIDIfAbsent: moduleID))
+            FROM note_entries
+            ORDER BY verse_id, id
+            """).map(makeVerseNote)
+        let carriesMedia = columns.contains("media_json")
+        return (notes, carriesMedia)
+    }
+
+    private func importPersonalStudyArchive(
+        at archiveURL: URL,
+        fallbackModuleID: String,
+        forSync: Bool
+    ) throws -> LampStudyImportResult {
+        try readStudyArchive(at: archiveURL, fallbackModuleID: fallbackModuleID) {
+            db, databaseURL, tables, declaredKind, moduleID in
             if declaredKind == .notes || tables.contains("note_entries") {
-                try LampPortableModuleInspector.validateOwnership(
-                    databaseURL: databaseURL,
-                    expectedID: moduleID,
-                    kind: .notes,
-                    verifyIntegrity: false
-                )
-                let columns = try columnNames(in: db, table: "note_entries")
-                let notes = try Row.fetchAll(db, sql: """
-                    SELECT \(Self.noteEntrySelection(columns: columns, moduleIDIfAbsent: moduleID))
-                    FROM note_entries
-                    ORDER BY verse_id, id
-                    """).map(makeVerseNote)
-                let carriesMedia = columns.contains("media_json")
+                let (notes, carriesMedia) = try archivedNotes(db, databaseURL: databaseURL, moduleID: moduleID)
                 return try mergeImportedNotes(
                     notes, moduleID: moduleID, forSync: forSync, carriesMedia: carriesMedia
                 )
@@ -5766,6 +5840,45 @@ public actor LampLibrary {
         }
     }
 
+    private static func importedNoteID(_ note: LampVerseNote) -> String {
+        "personal-notes:\(note.reference)"
+    }
+
+    /// A choice must restore exactly what importing this note would write.
+    private static func importedNote(
+        _ db: Database, _ note: LampVerseNote, id: String, carriesMedia: Bool
+    ) throws -> (Row?, LampVerseNote) {
+        let existing = try Row.fetchOne(db, sql: """
+            SELECT title, content, verse_refs_json, footnotes_json, media_json,
+                   last_modified
+            FROM personal_notes WHERE id = ?
+            """, arguments: [id])
+        let existingTitle: String? = existing?["title"]
+        // A chapter introduction from a version that couldn't carry its
+        // title arrives with the default one; the title here stands.
+        let incomingTitle = LampBibleReferenceFormatter.components(of: note.reference).verse == 0
+            && note.title == Self.defaultIntroductionTitle
+            && existingTitle?.nilIfBlank != nil
+            ? existingTitle : note.title
+        // What the incoming note's pictures are: a file that carries
+        // media is taken at its word, one that predates the column
+        // leaves this device's own alone — silence is not an empty
+        // list. Worked out before the merge because the conflict
+        // payload needs it as much as the write does: a note set
+        // aside without it came back, when the reader chose it, as a
+        // note whose pictures had been taken off.
+        let incomingMedia: String? = carriesMedia
+            ? note.mediaJSON
+            : existing?["media_json"]
+        return (existing, LampVerseNote(
+            // A sync archive calls the collection "notes". A chosen copy
+            // belongs to My Notes just as a directly imported one does.
+            id: id, moduleID: LampPersonalModule.notes.id, reference: note.reference, title: incomingTitle,
+            content: note.content, verseReferences: note.verseReferences, footnotes: note.footnotes,
+            mediaJSON: incomingMedia, lastModified: note.lastModified
+        ))
+    }
+
     /// Takes in notes from a file.
     ///
     /// `carriesMedia` is whether the file had a media column at all, which
@@ -5792,7 +5905,7 @@ public actor LampLibrary {
                     skippedCount += 1
                     continue
                 }
-                let id = "personal-notes:\(note.reference)"
+                let id = Self.importedNoteID(note)
                 let incomingTimestamp = Int(note.lastModified.timeIntervalSince1970)
                 if forSync, try Self.isDeleted(db, .note, id, itemModified: incomingTimestamp) {
                     skippedCount += 1
@@ -5810,29 +5923,9 @@ public actor LampLibrary {
                     options: [.sortedKeys]
                 )
                 let footnotesJSON = String(decoding: footnotesData, as: UTF8.self)
-                let existing = try Row.fetchOne(db, sql: """
-                    SELECT title, content, verse_refs_json, footnotes_json, media_json,
-                           last_modified
-                    FROM personal_notes WHERE id = ?
-                    """, arguments: [id])
+                let (existing, incoming) = try Self.importedNote(db, note, id: id, carriesMedia: carriesMedia)
                 let existingTimestamp: Int? = existing?["last_modified"]
                 let existingTitle: String? = existing?["title"]
-                // A chapter introduction from a version that couldn't carry its
-                // title arrives with the default one; the title here stands.
-                let incomingTitle = components.verse == 0
-                    && note.title == Self.defaultIntroductionTitle
-                    && existingTitle?.nilIfBlank != nil
-                    ? existingTitle : note.title
-                // What the incoming note's pictures are: a file that carries
-                // media is taken at its word, one that predates the column
-                // leaves this device's own alone — silence is not an empty
-                // list. Worked out before the merge because the conflict
-                // payload needs it as much as the write does: a note set
-                // aside without it came back, when the reader chose it, as a
-                // note whose pictures had been taken off.
-                let incomingMedia: String? = carriesMedia
-                    ? note.mediaJSON
-                    : existing?["media_json"]
                 if let existingTimestamp {
                     let existingContent: String? = existing?["content"]
                     let existingReferences: String? = existing?["verse_refs_json"]
@@ -5841,7 +5934,7 @@ public actor LampLibrary {
                     let decision = LampSyncMerge.decide(
                         localModified: existingTimestamp,
                         incomingModified: incomingTimestamp,
-                        sameContent: existingTitle == incomingTitle
+                        sameContent: existingTitle == incoming.title
                             && existingContent == note.content
                             && LampSyncJSONComparison.sameValue(
                                 existingReferences, referencesJSON
@@ -5868,27 +5961,7 @@ public actor LampLibrary {
                         throw LampLibraryError.importConflict("Your note on \(Self.notePlace(note.reference))")
                     }
                     if outcome == .setAside {
-                        try Self.stashConflict(
-                            db,
-                            kind: .note,
-                            itemKey: id,
-                            // Keyed and titled as it would have been written,
-                            // not as the document carried it, so choosing it
-                            // later replaces the note rather than joining it.
-                            payload: LampSyncConflictPayload.encode(
-                                LampVerseNote(
-                                    id: id,
-                                    moduleID: note.moduleID,
-                                    reference: note.reference,
-                                    title: incomingTitle,
-                                    content: note.content,
-                                    verseReferences: note.verseReferences,
-                                    footnotes: note.footnotes,
-                                    mediaJSON: incomingMedia,
-                                    lastModified: note.lastModified
-                                )
-                            )
-                        )
+                        try Self.stashConflict(db, note: incoming)
                         skippedCount += 1
                         continue
                     }
@@ -5899,7 +5972,7 @@ public actor LampLibrary {
                 }
                 let storedSecond = incomingTimestamp > 0 ? incomingTimestamp : importTimestamp
                 // This is INSERT OR REPLACE, so a column left out of it is a
-                // column emptied; `incomingMedia` above is what goes in.
+                // column emptied; `incoming.mediaJSON` above is what goes in.
                 try db.execute(sql: """
                     INSERT OR REPLACE INTO personal_notes (
                         id, module_id, verse_id, book, chapter, verse,
@@ -5912,11 +5985,11 @@ public actor LampLibrary {
                         components.book,
                         components.chapter,
                         components.verse,
-                        incomingTitle,
+                        incoming.title,
                         note.content,
                         referencesJSON,
                         footnotesJSON,
-                        incomingMedia,
+                        incoming.mediaJSON,
                         storedSecond,
                     ])
                 // At its own time, where that is ahead of the clock: a presence
