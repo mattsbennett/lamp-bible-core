@@ -234,6 +234,25 @@ struct LampCompiledInstallTests {
         #expect(try !fixture.tables(in: unpacked).contains("module_media"))
     }
 
+    @Test(arguments: ["-journal", "-wal", "-shm"])
+    func anExistingSidecarIsPreservedAndPreventsDatabaseCreation(_ suffix: String) throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let url = fixture.root.appendingPathComponent("empty.sqlite")
+        let sidecar = URL(fileURLWithPath: url.path + suffix)
+        let original = try Data(contentsOf: quiz(in: fixture))
+        try original.write(to: sidecar)
+
+        do {
+            try compiler.makeEmptyDatabase(kind: .quiz, moduleID: "Q", at: url)
+            Issue.record("Created a database beside an existing \(suffix) file")
+        } catch ModuleCompilationError.invalidValue(let path, _) {
+            #expect(path == sidecar.path)
+        }
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+        #expect(try Data(contentsOf: sidecar) == original)
+    }
+
     @Test func aNULInTheModuleIDIsRefusedBeforeCreatingTheDatabase() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

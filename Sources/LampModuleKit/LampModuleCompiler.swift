@@ -37,6 +37,16 @@ public struct LampModuleCompiler: Sendable {
         guard !asSeries || kind == .commentary else {
             throw ModuleCompilationError.invalidValue(path: "asSeries", expected: "a commentary")
         }
+        // Opening even a new database can make SQLite delete existing sidecars.
+        for suffix in ["-journal", "-wal", "-shm"] {
+            let path = url.path + suffix
+            do {
+                _ = try FileManager.default.attributesOfItem(atPath: path)
+            } catch CocoaError.fileReadNoSuchFile {
+                continue
+            }
+            throw ModuleCompilationError.invalidValue(path: path, expected: "an unused SQLite sidecar path")
+        }
         try Data().write(to: url, options: .withoutOverwriting)
         do {
             let queue = try makeDatabaseQueue(at: url)
