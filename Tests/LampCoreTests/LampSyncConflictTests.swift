@@ -696,6 +696,30 @@ extension LampSyncConflictTests {
         try await checkPublishedNote(devices.a, devices: devices, content: "There")
     }
 
+    /// Only the collection's published "notes" ID (or none) maps to My Notes:
+    /// a copy stored from another notes module keeps its own.
+    @Test(arguments: [
+        (#"{"id":"personal-notes:43003000","moduleID":"study","reference":43003000,"content":"There","lastModified":1700000000}"#, "study"),
+        (#"{"id":"personal-notes:43003000","moduleID":"notes","reference":43003000,"content":"There","lastModified":1700000000}"#, "personal-notes"),
+        (#"{"id":"personal-notes:43003000","reference":43003000,"content":"There","lastModified":1700000000}"#, "personal-notes"),
+    ])
+    func aStoredNoteKeepsAnyModuleButTheCollectionsPublishedOne(payload: String, expected: String) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        _ = try await handInFiles(devices)
+        let database = try DatabaseQueue(path: devices.root.appendingPathComponent("A/UserData.sqlite").path)
+        try await database.write { db in
+            try db.execute(sql: """
+                INSERT OR REPLACE INTO sync_conflicts (kind, id, payload_json, detected)
+                VALUES ('note', 'personal-notes:43003000', ?, 1700000000)
+                """, arguments: [payload])
+        }
+        guard case .note(_, let other) = try await devices.a.syncConflictCopies(id: "note:personal-notes:43003000") else {
+            Issue.record("Missing note pair"); return
+        }
+        #expect(other.moduleID == expected)
+    }
+
     @Test func openingRepairsAnAlreadyChosenNoteOnce() async throws {
         let devices = try Devices()
         defer { devices.remove() }

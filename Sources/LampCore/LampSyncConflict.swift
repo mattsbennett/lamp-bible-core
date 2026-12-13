@@ -290,8 +290,14 @@ enum LampSyncConflictPayload {
             }
         return LampVerseNote(
             id: id,
-            // Older sync conflicts kept the archive's "notes" ID.
-            moduleID: LampPersonalModule.notes.id,
+            // Older sync conflicts kept the archive's published "notes" ID for
+            // My Notes. Only that ID (or none) maps to the collection, so a
+            // copy from another notes module keeps its own.
+            moduleID: {
+                let stored = object["moduleID"] as? String
+                return stored == nil || stored == LampSyncLibrarySide.remoteNotesModuleID
+                    ? LampPersonalModule.notes.id : stored!
+            }(),
             reference: reference,
             title: object["title"] as? String,
             content: content,
