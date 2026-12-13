@@ -668,6 +668,69 @@ struct LampDictionaryReaderTests {
         #expect(try await library.dictionaryArticle(moduleID: "words", key: "G26") == nil)
     }
 
+    enum MetadataSchema: CaseIterable {
+        case table, descendingPrimaryKey, view
+    }
+
+    @Test(arguments: MetadataSchema.allCases, [false, true])
+    func dictionaryRequiresExactlyOneMatchingMetadataRow(schema: MetadataSchema, duplicate: Bool) async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("words.sqlite")
+        let queue = try DatabaseQueue(path: url.path)
+        try await queue.write { db in
+            try db.execute(sql: articleTable)
+            let table = schema == .view ? "metadata" : "module_metadata"
+            let descending = schema == .descendingPrimaryKey
+            try db.execute(sql: """
+                CREATE TABLE \(table)(
+                    position INTEGER PRIMARY KEY \(descending ? "DESC" : ""),
+                    id TEXT, name TEXT, key_type TEXT, language TEXT
+                ) \(descending ? "WITHOUT ROWID" : "");
+                CREATE INDEX by_name ON \(table)(id, name, key_type);
+                INSERT INTO \(table) VALUES (1,'words','Words','strongs','en');
+                INSERT INTO dictionary_articles(module_id, key) VALUES ('words','G26');
+                """)
+            if schema == .view {
+                try db.execute(sql: """
+                    CREATE VIEW module_metadata AS
+                    SELECT position AS rowid, id, name, key_type, language FROM metadata
+                    """)
+            }
+            if duplicate {
+                // Either row alone would allow the article, whichever SQLite returns first.
+                try db.execute(sql: "INSERT INTO \(table) VALUES (2,'words','Another','strongs','en')")
+            }
+        }
+        try queue.close()
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        try await library.install(compiledDatabaseAt: url)
+        let article = try await library.dictionaryArticle(moduleID: "words", key: "G26")
+        #expect(article?.summary.key == (duplicate ? nil : "G26"))
+    }
+
+    @Test func declaredLocalDictionaryWithoutMetadataHidesBundledArticle() async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"),
+                                  bundledModulesArchiveURL: try await bundle(in: root, typed: true))
+        #expect(try await library.dictionaryArticle(moduleID: "words", key: "G26")?.summary.key == "G26")
+        let url = root.appendingPathComponent("words.sqlite")
+        let queue = try DatabaseQueue(path: url.path)
+        try await queue.write { db in
+            try db.execute(sql: """
+                CREATE TABLE module_format(module_id TEXT, module_type TEXT);
+                INSERT INTO module_format VALUES ('words','dictionary');
+                CREATE TABLE book_modules(id TEXT, title TEXT, language TEXT);
+                INSERT INTO book_modules VALUES ('words','Local','en');
+                """)
+        }
+        try queue.close()
+        let installed = try await library.install(compiledDatabaseAt: url)
+        #expect(installed.id == "words" && installed.kind == .dictionary)
+        #expect(try await library.dictionaryArticle(moduleID: "words", key: "G26") == nil)
+    }
+
     @Test func busyLocalDictionaryDoesNotFallBackToBundledArticle() async throws {
         let root = try folder()
         defer { try? FileManager.default.removeItem(at: root) }

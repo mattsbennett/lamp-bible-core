@@ -2209,7 +2209,6 @@ public actor LampLibrary {
             SELECT name FROM sqlite_master WHERE type IN ('table','view')
             AND name IN ('module_format','translation_meta','translations','module_metadata')
             """))
-        guard tables.contains("module_metadata") else { return false }
         if tables.contains("module_format"), let row = try Row.fetchOne(db, sql: """
             SELECT CASE WHEN \(LampDictionaryReader.text("module_id")) THEN module_id COLLATE BINARY = ? END AS matches,
                    CASE WHEN \(LampDictionaryReader.text("module_type")) THEN module_type END AS kind
@@ -2218,6 +2217,7 @@ public actor LampLibrary {
             guard row["matches"] as Bool? == true, let kind: String = row["kind"] else { return false }
             return LampModuleKind(schemaValue: kind) == .dictionary
         }
+        guard tables.contains("module_metadata") else { return false }
         for table in ["translation_meta", "translations"] where tables.contains(table) {
             if try Int.fetchOne(db, sql: "SELECT 1 FROM \(table) LIMIT 1") != nil { return false }
         }
@@ -2250,28 +2250,13 @@ public actor LampLibrary {
         let keyType = typed ? "CASE WHEN \(LampDictionaryReader.text("key_type")) THEN key_type END" : "NULL"
         let bound = typed ? "AND (typeof(key_type) != 'text' OR \(LampDictionaryReader.text("key_type")))" : ""
         let checks = "\(LampDictionaryReader.text("id")) AND \(LampDictionaryReader.text("name")) \(bound)"
-        // Validate the first match in place. Filtering in WHERE could
-        // silently switch to a later row with a different key type.
-        let hasRowID = try Int.fetchOne(db, sql: """
-            SELECT 1 FROM pragma_table_list(?) WHERE schema = 'main' AND type = 'table' AND wr = 0
-            """, arguments: [table]) != nil
-        let order: String
-        if hasRowID {
-            order = "ORDER BY rowid"
-        } else {
-            // A covering index can return a later row first on a WITHOUT ROWID
-            // table. Qualify the key columns so they cannot name a SELECT alias.
-            let keys = try String.fetchAll(db, sql: """
-                SELECT '\(table)."' || replace(name, '"', '""') || '"'
-                FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk
-                """, arguments: [table])
-            order = keys.isEmpty ? "" : "ORDER BY " + keys.joined(separator: ", ")
-        }
-        guard let row = try Row.fetchOne(db, sql: """
+        // Even an invalid second match makes the key type ambiguous.
+        // Keep validation in the projection so every matching row counts.
+        let rows = try Row.fetchAll(db, sql: """
             SELECT CASE WHEN \(checks) THEN name END AS name, \(keyType) AS key_type
-            FROM \(table) WHERE id COLLATE BINARY = ?
-            \(order) LIMIT 1
-            """, arguments: [moduleID]), let name: String = row["name"] else { return nil }
+            FROM \(table) WHERE id COLLATE BINARY = ? LIMIT 2
+            """, arguments: [moduleID])
+        guard rows.count == 1, let row = rows.first, let name: String = row["name"] else { return nil }
         return .init(
             id: moduleID, name: name, isHeadword: dictionaryIsHeadword(row["key_type"] as DatabaseValue)
         )
