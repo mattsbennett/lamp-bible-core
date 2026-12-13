@@ -384,3 +384,7 @@ save a writing's documents.
 
 0174 (a converted highlight set keeps its module ID) covers storage at phone
 conversion and why sync ignores the column (stage 3, C2).
+
+0175 (the phone fetches a module for the library, rebuilds only what the server
+never had, and otherwise waits) covers how the phone's stage 4 converts its
+read-only modules into core's library.
