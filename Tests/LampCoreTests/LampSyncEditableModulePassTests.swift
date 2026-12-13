@@ -385,8 +385,8 @@ struct LampSyncEditableModulePassTests {
             title: "Mine", content: "Draft", created: modified, lastModified: modified
         ), preserveLastModified: true)
         _ = try await a.pass()
-        // My Writing and Daily recompiled. Both notes archives stayed warm.
-        #expect(await a.library.personalArchiveCompiles == warm + 2)
+        // Only My Writing recompiled. Both editable modules stayed warm.
+        #expect(await a.library.personalArchiveCompiles == warm + 1)
         #expect(a.lastOutcome?.uploaded == ["Writing/writing.lamp"])
     }
 

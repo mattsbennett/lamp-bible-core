@@ -771,6 +771,185 @@ struct LampEditableModuleTests {
         #expect(try await library.devotionals(moduleID: "study").isEmpty)
     }
 
+    private func saveItem(_ kind: LampModuleKind, in library: LampLibrary, moduleID: String, body: String) async throws {
+        if kind == .notes {
+            try await library.saveVerseNote(LampVerseNote(
+                id: "\(moduleID):\(verse)", moduleID: moduleID, reference: verse, content: body
+            ))
+        } else {
+            try await library.savePersonalDevotional(writing("item-\(moduleID)", in: moduleID, body: body))
+        }
+    }
+
+    @Test(arguments: [LampModuleKind.notes, .devotional])
+    func aCollectionEditCompilesNoEditableModule(kind: LampModuleKind) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        let mine = kind == .notes ? LampPersonalModule.notes.id : LampPersonalModule.writing.id
+        try await library.createEditableModule(kind: kind, name: "Study")
+        try await saveItem(kind, in: library, moduleID: mine, body: "First")
+        _ = try await library.editableModuleArchive(id: "study")
+        let warm = await library.personalArchiveCompiles
+        try await saveItem(kind, in: library, moduleID: mine, body: "Edited")
+        _ = try await library.editableModuleArchive(id: "study")
+        #expect(await library.personalArchiveCompiles == warm)
+        let queue = try database()
+        #expect(try await queue.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM personal_revisions WHERE kind LIKE '%:personal-%'")
+        } == 0)
+    }
+
+    @Test(arguments: [LampModuleKind.notes, .devotional])
+    func onlyTheChangedModuleRecompiles(kind: LampModuleKind) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        for id in ["study", "other"] {
+            try await library.createEditableModule(kind: kind, name: id)
+        }
+        var previous = try await library.editableModuleArchive(id: "study")
+        _ = try await library.editableModuleArchive(id: "other")
+        func checkChange() async throws {
+            let warm = await library.personalArchiveCompiles
+            _ = try await library.editableModuleArchive(id: "other")
+            #expect(await library.personalArchiveCompiles == warm)
+            let current = try await library.editableModuleArchive(id: "study")
+            #expect(await library.personalArchiveCompiles == warm + 1)
+            #expect(current != previous)
+            previous = current
+        }
+        for body in ["First", "Edited"] {
+            try await saveItem(kind, in: library, moduleID: "study", body: body)
+            try await checkChange()
+        }
+        try await library.renameEditableModule(id: "study", name: "New name")
+        try await checkChange()
+        // A note save uses REPLACE. Exercise UPDATE independently, as well as deletion.
+        let queue = try database()
+        let table = kind == .notes ? "personal_notes" : "personal_devotionals"
+        try await queue.write { db in
+            try db.execute(sql: "UPDATE \(table) SET content = 'Changed' WHERE module_id = 'study'")
+        }
+        try await checkChange()
+        try await queue.write { db in
+            try db.execute(sql: "DELETE FROM \(table) WHERE module_id = 'study'")
+        }
+        try await checkChange()
+    }
+
+    @Test func onlyTheWritingModulesOwnPicturesInvalidateItsArchive() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        try await library.createEditableModule(kind: .devotional, name: "Study")
+        try await library.savePersonalDevotional(writing("mine"))
+        try await library.savePersonalDevotional(writing("one", in: "study", body: "![sun](lamp-media://one/sun.png)"))
+        func picture(_ id: String) throws -> URL {
+            let folder = root.appendingPathComponent("Media/Devotionals/\(id)")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appendingPathComponent("sun.png")
+            try Data([42]).write(to: file)
+            return file
+        }
+        let own = try picture("one")
+        _ = try await library.editableModuleArchive(id: "study")
+        let warm = await library.personalArchiveCompiles
+        _ = try picture("mine")
+        _ = try await library.editableModuleArchive(id: "study")
+        #expect(await library.personalArchiveCompiles == warm)
+        try FileManager.default.removeItem(at: own)
+        await #expect(throws: LampWebDAVCompatibilityError.self) {
+            try await library.editableModuleArchive(id: "study")
+        }
+    }
+
+    private func moduleRevision(_ kind: LampModuleKind, in queue: DatabaseQueue) async throws -> Int64? {
+        let key = kind == .notes ? "note:study" : "devotional:study"
+        return try await queue.read { db in
+            try Int64.fetchOne(db, sql: "SELECT revision FROM personal_revisions WHERE kind = ?", arguments: [key])
+        }
+    }
+
+    @Test(arguments: [LampModuleKind.notes, .devotional])
+    func deletingAModuleDropsItsRevision(kind: LampModuleKind) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        let writer = self.library
+        try await writer.createEditableModule(kind: kind, name: "Study")
+        let queue = try database()
+        #expect(try await moduleRevision(kind, in: queue) == 1)
+        try await saveItem(kind, in: writer, moduleID: "study", body: "First")
+        let old = try await library.editableModuleArchive(id: "study")
+        try await writer.deleteEditableModule(id: "study")
+        #expect(try await moduleRevision(kind, in: queue) == nil)
+        // Another writer can reuse the ID and reach the very same revision.
+        try await writer.createEditableModule(kind: kind, name: "Study")
+        try await saveItem(kind, in: writer, moduleID: "study", body: "Replacement")
+        #expect(try await moduleRevision(kind, in: queue) == 2)
+        #expect(try await library.editableModuleArchive(id: "study") != old)
+    }
+
+    @Test(arguments: [LampModuleKind.notes, .devotional])
+    func oldDatabaseCachesModulesBeforeTheirFirstEdit(kind: LampModuleKind) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let writer = self.library
+        try await writer.createEditableModule(kind: kind, name: "Study")
+        try await saveItem(kind, in: writer, moduleID: "study", body: "Before")
+        let queue = try database()
+        try await queue.write { db in
+            let names = try String.fetchAll(db, sql: """
+                SELECT name FROM sqlite_master WHERE type = 'trigger' AND name GLOB 'module_archive_*'
+                """)
+            try #require(!names.isEmpty)
+            for name in names { try db.execute(sql: "DROP TRIGGER \(name)") }
+            try db.execute(sql: "DELETE FROM personal_revisions WHERE kind LIKE '%:%'")
+        }
+        let library = self.library
+        let old = try await library.editableModuleArchive(id: "study")
+        #expect(try await library.editableModuleArchive(id: "study") == old)
+        #expect(await library.personalArchiveCompiles == 1)
+        #expect(try await moduleRevision(kind, in: queue) == nil)
+        try await saveItem(kind, in: library, moduleID: "study", body: "After")
+        #expect(try await moduleRevision(kind, in: queue) == 1)
+        #expect(try await library.editableModuleArchive(id: "study") != old)
+        #expect(await library.personalArchiveCompiles == 2)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["LAMP_MEASURE_EDITABLE"] == "1"))
+    func measureEditableModuleGather() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        for index in 0..<10 {
+            let id = "study-\(index)"
+            try await library.createEditableModule(kind: .notes, name: id)
+            for offset in 0..<200 {
+                let reference = verse + (offset / 20) * 1_000 + offset % 20
+                try await library.saveVerseNote(LampVerseNote(
+                    id: "\(id):\(reference)", moduleID: id, reference: reference, content: "Note \(offset)"
+                ))
+            }
+        }
+        let mine = LampPersonalModule.notes.id
+        try await saveItem(.notes, in: library, moduleID: mine, body: "First")
+        let side = LampSyncLibrarySide(library: library, workspace: root.appendingPathComponent("Gather")) { _ in Data() }
+        func gather(_ label: String, expecting count: Int) async throws {
+            let before = await library.personalArchiveCompiles
+            let start = DispatchTime.now().uptimeNanoseconds
+            _ = try await side.editableCollections { _ in nil }
+            let ms = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+            let compiles = await library.personalArchiveCompiles - before
+            print("editable-measure: \(label) \(ms) ms, \(compiles) compiles")
+            #expect(compiles == count)
+        }
+        try await gather("cold", expecting: 12)
+        try await gather("quiet", expecting: 0)
+        for id in [mine, "study-0"] {
+            for edit in 1...5 {
+                try await saveItem(.notes, in: library, moduleID: id, body: "Edit \(edit)")
+                // The collection still uses the kind's revision.
+                try await gather("\(id) edit \(edit)", expecting: id == mine ? 1 : 2)
+            }
+        }
+    }
+
     // Only accept a direct equality in the outer WHERE. More complex queries
     // need review before joining the exact statement allowlist.
     private func scopesModule(_ sql: String) -> Bool {
@@ -814,6 +993,21 @@ struct LampEditableModuleTests {
             "delete from personal_notes where id = ?",
             "select id, last_modified from personal_notes where id in ( select item_key from personal_sync_ledger where kind = 'note' and deleted_at is not null )"
         ]
+        // These triggers read only the changed row's owner. The helper writes
+        // personal_revisions, and never reads either personal table.
+        var moduleTriggers = Set<String>()
+        for (suffix, table, collection, kind) in [
+            ("notes", "personal_notes", "personal-notes", "note"),
+            ("writings", "personal_devotionals", "personal-devotionals", "devotional")
+        ] {
+            for event in ["insert", "update", "delete"] {
+                let owner = event == "delete" ? "old.module_id" : "new.module_id"
+                moduleTriggers.insert(
+                    "create trigger if not exists module_archive_\(suffix)_\(event) after \(event) on \(table) "
+                    + "when \(owner) <> '\(collection)' begin \\(bumpmodulerevision(\"'\(kind):' || \(owner)\")) end"
+                )
+            }
+        }
         // These tables belong to installed translations, their metadata or imported highlights.
         // The index tables are in separate derived databases, never UserData.
         let otherTables: Set<String> = [
@@ -867,6 +1061,7 @@ struct LampEditableModuleTests {
                 for part in literal.lowercased().split(separator: ";") {
                     let sql = part.split(whereSeparator: \.isWhitespace).joined(separator: " ")
                     let personal = sql.contains("personal_notes") || sql.contains("personal_devotionals")
+                    if moduleTriggers.contains(sql) { continue }
                     if sql.hasPrefix("create trigger"), let body = sql.range(of: " begin "),
                        sql[body.upperBound...].hasPrefix("update personal_revisions set revision = revision + 1 where kind = '"),
                        !sql[body.upperBound...].contains("personal_devotionals"),

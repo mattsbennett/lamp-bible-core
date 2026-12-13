@@ -4780,19 +4780,42 @@ public actor LampLibrary {
         }
     }
 
+    // A module deleted and recreated by another writer can reach the same
+    // revision while these bytes are still cached. New modules get a negative
+    // revision rowid from the editable_module counter before the insert
+    // advances it. Older modules start at zero and get a positive rowid
+    // on first edit.
+    private func editableArchiveStamp(id: String) throws -> (
+        kind: LampModuleKind, rowID: Int64?, revision: Int64, writingIDs: [String]?
+    ) {
+        try openUserDatabase().read { db in
+            guard let row = try Row.fetchOne(db, sql: "SELECT * FROM editable_modules WHERE id = ?", arguments: [id])
+            else { throw LampLibraryError.moduleNotFound(id) }
+            let kind = try Self.editableModule(row).kind
+            let key = kind == .notes ? "note:\(id)" : "devotional:\(id)"
+            let stamp = try Row.fetchOne(db, sql: "SELECT rowid, revision FROM personal_revisions WHERE kind = ?",
+                                         arguments: [key])
+            // The module index covers the IDs. Leave the bodies unread on a cache hit.
+            let ids = kind == .devotional ? try String.fetchAll(
+                db, sql: "SELECT id FROM personal_devotionals WHERE module_id = ?", arguments: [id]
+            ) : nil
+            return (kind, stamp?["rowid"], stamp?["revision"] ?? 0, ids)
+        }
+    }
+
     /// The compressed database. Its pictures and recordings travel beside it.
     public func editableModuleArchive(id: String) async throws -> Data {
-        guard let kind = try editableModule(id: id)?.kind else { throw LampLibraryError.moduleNotFound(id) }
         // As for the collections, take the stamp before reading the entries.
         let key = "editable:\(id)"
-        let stamp = try personalTableRevision(kind == .notes ? .note : .devotional)
-        let media = kind == .devotional ? devotionalMediaFingerprint() : nil
-        if let held = personalArchives[key], held.stamp == stamp, held.media == media {
+        let stamp = try editableArchiveStamp(id: id)
+        let media = stamp.writingIDs.map { devotionalMediaFingerprint(writingIDs: $0) }
+        if let held = personalArchives[key], held.moduleRowID == stamp.rowID,
+           held.stamp == stamp.revision, held.media == media {
             return held.bytes
         }
         let generation = personalArchiveGeneration
         let (module, items) = try editableContents(id: id)
-        guard module.kind == kind else { throw LampLibraryError.reservedModuleIdentifier(id) }
+        guard module.kind == stamp.kind else { throw LampLibraryError.reservedModuleIdentifier(id) }
         let root = rootURL
         personalArchiveCompiles += 1
         let bytes = try await Task.detached(priority: .utility) {
@@ -4810,7 +4833,9 @@ public actor LampLibrary {
             }
         }.value
         if generation == personalArchiveGeneration {
-            personalArchives[key] = PersonalArchive(stamp: stamp, media: media, bytes: bytes)
+            personalArchives[key] = PersonalArchive(
+                stamp: stamp.revision, media: media, bytes: bytes, moduleRowID: stamp.rowID
+            )
         }
         return bytes
     }
@@ -7825,6 +7850,7 @@ public actor LampLibrary {
                 CREATE INDEX IF NOT EXISTS idx_personal_devotionals_module
                 ON personal_devotionals(module_id, id, last_modified)
                 """)
+            try db.execute(sql: Self.moduleArchiveRevisionsSchema)
             try db.execute(sql: Self.syncConflictsTable)
             // The stash only ever holds a copy the other device still has, so a
             // layout from before it stopped being devotional-shaped is dropped
@@ -7946,6 +7972,62 @@ public actor LampLibrary {
             UPDATE personal_revisions SET revision = revision + 1 WHERE kind = 'note';
         END;
         """
+
+    // Install after the writing migration adds module_id. The pass still
+    // needs the kind-wide counters above to spot edits during a gather.
+    private static let moduleArchiveRevisionsSchema = """
+        CREATE TRIGGER IF NOT EXISTS module_archive_notes_insert
+        AFTER INSERT ON personal_notes WHEN NEW.module_id <> 'personal-notes' BEGIN
+            \(bumpModuleRevision("'note:' || NEW.module_id"))
+        END;
+        CREATE TRIGGER IF NOT EXISTS module_archive_notes_update
+        AFTER UPDATE ON personal_notes WHEN NEW.module_id <> 'personal-notes' BEGIN
+            \(bumpModuleRevision("'note:' || NEW.module_id"))
+        END;
+        CREATE TRIGGER IF NOT EXISTS module_archive_notes_delete
+        AFTER DELETE ON personal_notes WHEN OLD.module_id <> 'personal-notes' BEGIN
+            \(bumpModuleRevision("'note:' || OLD.module_id"))
+        END;
+        CREATE TRIGGER IF NOT EXISTS module_archive_writings_insert
+        AFTER INSERT ON personal_devotionals WHEN NEW.module_id <> 'personal-devotionals' BEGIN
+            \(bumpModuleRevision("'devotional:' || NEW.module_id"))
+        END;
+        CREATE TRIGGER IF NOT EXISTS module_archive_writings_update
+        AFTER UPDATE ON personal_devotionals WHEN NEW.module_id <> 'personal-devotionals' BEGIN
+            \(bumpModuleRevision("'devotional:' || NEW.module_id"))
+        END;
+        CREATE TRIGGER IF NOT EXISTS module_archive_writings_delete
+        AFTER DELETE ON personal_devotionals WHEN OLD.module_id <> 'personal-devotionals' BEGIN
+            \(bumpModuleRevision("'devotional:' || OLD.module_id"))
+        END;
+        CREATE TRIGGER IF NOT EXISTS module_archive_record_insert
+        BEFORE INSERT ON editable_modules BEGIN
+            INSERT OR IGNORE INTO personal_revisions (rowid, kind, revision)
+            SELECT -revision - 1, \(newModuleRevisionKey), 0 FROM personal_revisions WHERE kind = 'editable_module';
+            UPDATE personal_revisions SET revision = revision + 1 WHERE kind = \(newModuleRevisionKey);
+        END;
+        CREATE TRIGGER IF NOT EXISTS module_archive_record_update
+        AFTER UPDATE ON editable_modules BEGIN
+            \(bumpModuleRevision(newModuleRevisionKey))
+        END;
+        CREATE TRIGGER IF NOT EXISTS module_archive_record_delete
+        AFTER DELETE ON editable_modules BEGIN
+            DELETE FROM personal_revisions
+            WHERE kind = CASE OLD.kind WHEN 'notes' THEN 'note:' ELSE 'devotional:' END || OLD.id;
+        END;
+        """
+
+    private static let newModuleRevisionKey = "CASE NEW.kind WHEN 'notes' THEN 'note:' ELSE 'devotional:' END || NEW.id"
+
+    // An outer INSERT OR REPLACE (a note save) overrides OR IGNORE inside
+    // its trigger. Only offer a missing row or every save resets it to one.
+    private static func bumpModuleRevision(_ key: String) -> String {
+        """
+        INSERT OR IGNORE INTO personal_revisions (kind, revision)
+        SELECT \(key), 0 WHERE NOT EXISTS (SELECT 1 FROM personal_revisions WHERE kind = \(key));
+        UPDATE personal_revisions SET revision = revision + 1 WHERE kind = \(key);
+        """
+    }
 
     /// Narrow on purpose: everything that tells two versions apart lives in the
     /// payload, so a new kind of conflicted record needs no column of its own.
@@ -8583,6 +8665,7 @@ public actor LampLibrary {
         /// for a collection that names no files.
         let media: String?
         let bytes: Data
+        var moduleRowID: Int64? = nil
     }
 
     /// How many times rows of one kind have changed in this library, as the
@@ -8612,29 +8695,31 @@ public actor LampLibrary {
     /// when no row moved — which is exactly the case the row stamp cannot
     /// see, since a picture can arrive by sync on its own.
     ///
-    /// A walk of the media folder's metadata, not its bytes: proportional to
-    /// how many pictures there are, against a compile proportional to how
-    /// much has been written.
-    private func devotionalMediaFingerprint() -> String {
-        let directory = rootURL
-            .appendingPathComponent("Media", isDirectory: true)
-            .appendingPathComponent(LampMediaScope.devotional.folder, isDirectory: true)
+    /// The collection walks the whole tree. For an editable module, check
+    /// just its owners' folders. Both read file metadata only.
+    private func devotionalMediaFingerprint(writingIDs: [String]? = nil) -> String {
+        let folders: [URL]
+        if let writingIDs {
+            folders = writingIDs.compactMap {
+                LampPortableDevotionalMedia.folderURL(rootURL: rootURL, scope: .devotional, ownerID: $0)
+            }
+        } else {
+            folders = [rootURL.appendingPathComponent("Media", isDirectory: true)
+                .appendingPathComponent(LampMediaScope.devotional.folder, isDirectory: true)]
+        }
         // Hidden names included, because the archive requires them like any
         // other: a picture stored from a source called `.photo.png` is kept
         // as `.photo-xxxxxxxx.png`, and a fingerprint that skipped it would
         // serve bytes for a collection that is in fact refused.
-        guard let walker = fileManager.enumerator(
-            at: directory,
-            includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
-            options: []
-        ) else { return "none" }
         var lines: [String] = []
-        for case let url as URL in walker {
-            guard let values = try? url.resourceValues(forKeys: [
-                .contentModificationDateKey, .isRegularFileKey,
-            ]), values.isRegularFile == true else { continue }
-            let modified = values.contentModificationDate?.timeIntervalSince1970 ?? 0
-            lines.append("\(url.path):\(Int64(modified * 1_000))")
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isRegularFileKey]
+        for folder in folders where fileManager.fileExists(atPath: folder.path) {
+            guard let walker = fileManager.enumerator(at: folder, includingPropertiesForKeys: Array(keys)) else { continue }
+            for case let url as URL in walker {
+                guard let values = try? url.resourceValues(forKeys: keys), values.isRegularFile == true else { continue }
+                let modified = values.contentModificationDate?.timeIntervalSince1970 ?? 0
+                lines.append("\(url.path):\(Int64(modified * 1_000))")
+            }
         }
         return LampSyncContentRevision.digest(
             for: Data(lines.sorted().joined(separator: "\n").utf8)
