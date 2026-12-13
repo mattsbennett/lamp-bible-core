@@ -242,6 +242,20 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         }
 
         private let lock = NSLock()
+        // Writing sorts before WritingMedia. Keep the response metadata
+        // for the planned download without retaining the picture's bytes.
+        typealias FetchedMedia = (url: URL, revision: String?, digest: String)
+        private var fetched: [LampExactID: FetchedMedia] = [:]
+
+        func note(fetched file: LampSyncRemoteFile, at path: String, placedAt url: URL) {
+            let digest = LampSyncContentRevision.digest(for: file.data)
+            lock.withLock { fetched[LampExactID(path)] = (url, file.revision, digest) }
+        }
+
+        func fetchedMedia(_ path: String) -> FetchedMedia? {
+            lock.withLock { fetched[LampExactID(path)] }
+        }
+
         private var highlights: [String: String] = [:]
         private var skipped: [SkippedItem] = []
         public var skippedItems: [SkippedItem] { lock.withLock { skipped } }
@@ -536,15 +550,18 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         }
         let itemKind: LampPersonalItemKind = kind == .notes ? .note : .devotional
         reportSkipped(result.skipped, kind: itemKind, path: path)
-        let digest: String
+        let digest: String?
         do {
             let file = try await exportEditableModule(id: id, path: path)
             digest = try LampSyncContentRevision.digest(forFileAt: file)
         } catch {
             try Task.checkCancellation()
-            return nil
+            digest = nil
         }
+        // The merge changed the shared revision even if the export failed.
+        // Check it for later installs of this kind in the same pass.
         let unchanged = try await agrees(itemKind, (span.before, span.after))
+        guard let digest else { return nil }
         return LampSyncEditableModules.answersOwnExport(
             unchanged: unchanged, held: result.heldRecord ?? result.arrivedRecord, arrived: result.arrivedRecord
         ) ? digest : nil

@@ -266,6 +266,59 @@ struct LampSyncEditableModulePassTests {
         #expect(a.store.reads(of: path) - before == 1)
     }
 
+    @Test func concurrentMediaFetchesKeepEachResponse() {
+        let learned = LampSyncLibrarySide.Learned()
+        let folder = URL(fileURLWithPath: "/media")
+        DispatchQueue.concurrentPerform(iterations: 128) { index in
+            let path = "WritingMedia/study/\(index)/sun.png"
+            let url = folder.appendingPathComponent(path)
+            let file = LampSyncRemoteFile(data: Data([UInt8(index)]), revision: String(index))
+            learned.note(fetched: file, at: path, placedAt: url)
+            let response = learned.fetchedMedia(path)
+            #expect(response?.url == url)
+            #expect(response?.revision == file.revision)
+            #expect(response?.digest == LampSyncContentRevision.digest(for: file.data))
+        }
+    }
+
+    @Test func aFailedModuleExportDoesNotRepublishMyWriting() async throws {
+        let a = try Client()
+        let b = try Client(sharing: a.store)
+        defer { a.remove(); b.remove() }
+        try await create(.devotional, in: b)
+        try placePicture(.devotional, in: b)
+        try await add("a", kind: .devotional, in: b, picture: true)
+        _ = try await b.pass()
+
+        // The arriving module lacks a, so only the export needs its picture.
+        try await create(.devotional, in: a)
+        try await add("b", kind: .devotional, in: a)
+        let module = try await a.library.editableModuleArchive(id: "study")
+        _ = try await a.store.write(module, to: writing, condition: .unconditional)
+        let collection = "Writing/writing.lamp"
+        try await a.library.savePersonalDevotional(LampDevotional(
+            id: "mine", moduleID: LampPersonalModule.writing.id, moduleName: "My Writing",
+            title: "Mine", content: "Draft", created: modified, lastModified: modified
+        ), preserveLastModified: true)
+        let mine = try await a.library.personalArchive(.writing, moduleID: "writing")
+        let other = try LampSyncEditableInstallChecks.respelled(mine, at: collection)
+        _ = try await a.store.write(other, to: collection, condition: .unconditional)
+        let url = picture(.devotional, in: b)
+        b.store.beforeDownload(writing) { try FileManager.default.removeItem(at: url) }
+        _ = try await b.pass()
+        let outcome = try #require(b.lastOutcome)
+        #expect(outcome.failures == [])
+        #expect(outcome.installed == [writing, collection])
+        #expect(try await items(.devotional, in: b.library) == ["a", "b"])
+        await #expect(throws: LampWebDAVCompatibilityError.self) {
+            try await b.library.editableModuleArchive(id: "study")
+        }
+        try placePicture(.devotional, in: b)
+        _ = try await b.pass()
+        #expect(b.lastOutcome?.failures == [])
+        #expect(b.lastOutcome?.uploaded.contains(collection) == false)
+    }
+
     @Test func aWritingModuleMissingAPictureIsRefusedNotAbsent() async throws {
         let a = try Client()
         let b = try Client(sharing: a.store)

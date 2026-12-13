@@ -313,9 +313,6 @@ public struct LampSyncLibraryPass {
             highlightModuleIDs,
             existingSetIDs: try await library.highlightSets().map(\.id)
         )
-        // Writing sorts before WritingMedia. Keep the revision and digest
-        // from a module's early fetch, never the picture's bytes.
-        var fetched: [LampExactID: (url: URL, revision: String?, digest: String)] = [:]
         let passLibrary = LampSyncLibrarySide(
             library: library, workspace: staging, fileManager: fileManager, defaults: defaults, learned: learned,
             highlightSetIDsByModule: setIDsByModule,
@@ -331,9 +328,7 @@ public struct LampSyncLibraryPass {
                    let folder = LampPortableDevotionalMedia.folderURL(
                        rootURL: library.rootURL, scope: .devotional, ownerID: parts[2]
                    ) {
-                    fetched[LampExactID(path)] = (
-                        folder.appendingPathComponent(parts[3]), file.revision, LampSyncContentRevision.digest(for: file.data)
-                    )
+                    learned.note(fetched: file, at: path, placedAt: folder.appendingPathComponent(parts[3]))
                 }
             }
             return file.data
@@ -404,7 +399,7 @@ public struct LampSyncLibraryPass {
                 observation = gathered.observation
                 carriedDeletions = gathered.gathered.deletedLocally
                 var files = gathered.gathered
-                files.fetchedMedia = { fetched[LampExactID($0)] }
+                files.fetchedMedia = learned.fetchedMedia
                 return files
             },
             records: &records,
