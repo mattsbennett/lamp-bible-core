@@ -338,8 +338,8 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                 _ = try await library.importPersonalStudyData(from: file, forSync: true)
                 return nil
             }
-            learned.note(setID: setID, moduleID: moduleID)
             let span = try await library.importHighlightSetForSync(from: file, setID: setID, moduleID: moduleID)
+            learned.note(setID: setID, moduleID: moduleID)
             guard let after = span.after, let document = after.document,
                   let exported = try? compileHighlights(document),
                   gathered.agrees(
@@ -712,10 +712,14 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         // Set IDs are read before importing, while the downloaded file is
         // still the only place they are written down.
         var highlightSets: [String: String] = [:]
-        for (path, url) in downloaded where LampSyncFolderLayout.kind(of: path) == .module(.highlights) {
-            highlightSets[path] = try LampWebDAVPersonalArchiveAdapter.highlightSetID(
-                in: try Data(contentsOf: url, options: .mappedIfSafe)
-            )
+        var spellings = LampHighlightSetSpellings()
+        for path in downloaded.keys.sorted() where LampSyncFolderLayout.kind(of: path) == .module(.highlights) {
+            guard let url = downloaded[path],
+                  let setID = try LampWebDAVPersonalArchiveAdapter.highlightSetID(
+                      in: try Data(contentsOf: url, options: .mappedIfSafe)
+                  ) else { continue }
+            try spellings.check(setID, path: path)
+            highlightSets[path] = setID
         }
 
         for path in downloaded.keys.sorted() {
@@ -727,7 +731,12 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                 // was downloaded.
                 try await takeInDocument(path, from: url, agreedDigest: nil)
             } else {
-                try await install(path, from: url)
+                do {
+                    try await install(path, from: url)
+                } catch LampLibraryError.invalidPersonalContent(let reason) {
+                    // The pass reports a merge as a group, so identify the file here.
+                    throw LampLibraryError.invalidPersonalContent("\(path): \(reason)")
+                }
             }
         }
 

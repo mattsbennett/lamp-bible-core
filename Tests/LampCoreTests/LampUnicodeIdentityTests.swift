@@ -48,7 +48,7 @@ struct LampUnicodeIdentityTests {
         #expect(installed.map { LampExactID($0.id) } == [LampExactID("Cafe\u{301}")])
     }
 
-    @Test func unicodeBookNamesWithRepeatedNumberUseFirstRow() async throws {
+    @Test func agentRefusesARepeatedBookNumberEvenForAChapterInBothRows() async throws {
         let root = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         let bundle = try await database(in: root, sql: """
@@ -64,16 +64,9 @@ struct LampUnicodeIdentityTests {
             INSERT INTO translation_verses VALUES ('T', 1001001, 1, 1, 1, 'In the beginning', 0);
             """)
         let library = LampLibrary(rootURL: root.appendingPathComponent("Library"), bundledModulesArchiveURL: bundle)
-        let modules = try await library.installedModules()
-        #expect(modules.map(\.coveredBooks) == [[1: 1]])
-        let counts = try await DatabaseQueue(path: bundle.path).read { db in
-            try LampTranslationCoverage.chapterCounts(in: db, translationID: "T")
-        }
-        #expect(counts == [1: 1])
         let agent = LampAgentLibrary(library: library)
-        #expect(try await agent.readPassage(reference: "Genesis 1").count == 1)
-        await #expect(throws: LampAgentError.invalidReference("Genesis 2")) {
-            try await agent.readPassage(reference: "Genesis 2")
+        await #expect(throws: LampAgentError.repeatedBookNumber(moduleID: "T", book: 1)) {
+            try await agent.readPassage(reference: "Genesis 1")
         }
     }
 
@@ -99,7 +92,12 @@ struct LampUnicodeIdentityTests {
         #expect(try await library.personalDevotionals().map(\.content) == ["First", "Second"])
     }
 
-    @Test func unicodeHighlightSetTwinsUseOneSetWithTheFirstMetadata() async throws {
+    private let ambiguousSets = LampLibraryError.invalidPersonalContent(
+        "Two highlight set IDs have different Unicode spellings of the same text."
+    )
+
+    @Test(arguments: ["T", "U", nil])
+    func highlightSetTwinsLeaveTheLibraryUnchanged(secondTranslation: String?) async throws {
         let root = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         let db = try await database(in: root, sql: """
@@ -108,23 +106,142 @@ struct LampUnicodeIdentityTests {
                 created INTEGER, last_modified INTEGER
             );
             INSERT INTO highlight_sets VALUES ('Café', 'source', 'First', NULL, 'T', 1, 2),
-                                              ('Cafe\u{301}', 'source', 'Second', NULL, 'T', 3, 4);
+                                              ('Cafe\u{301}', 'source', 'Second', NULL, '\(secondTranslation ?? "T")', 3, 4);
             CREATE TABLE highlights (
                 id INTEGER PRIMARY KEY, set_id TEXT, ref INTEGER, sc INTEGER, ec INTEGER, style INTEGER, color TEXT
             );
             INSERT INTO highlights VALUES (1, 'Café', 1001001, 0, 1, 0, NULL), (2, 'Cafe\u{301}', 1001001, 2, 3, 0, NULL);
             CREATE TABLE highlight_themes (set_id TEXT, color TEXT, style INTEGER, name TEXT, description TEXT);
             INSERT INTO highlight_themes VALUES ('Café', 'FFFF00', 0, 'One', NULL), ('Cafe\u{301}', '00FF00', 0, 'Two', NULL);
+            \(secondTranslation == nil ? "DELETE FROM highlights; DELETE FROM highlight_themes;" : "")
             """)
         let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
         let source = root.appendingPathComponent("source.lamp")
         try LampZlib.compress(Data(contentsOf: db)).write(to: source)
-        _ = try await library.importPersonalStudyData(from: source)
+        let saved = try await library.saveVerseHighlight(
+            translationID: "T", reference: 1001001, startOffset: 4, endOffset: 5, setID: "Café"
+        )
         let sets = try await library.highlightSets()
-        #expect(sets.map { LampExactID($0.id) } == [LampExactID("Café")])
-        #expect(sets.map(\.name) == ["First"])
-        let marks = try await library.verseHighlights(translationID: "T", reference: 1001001)
-        #expect(marks.map { LampExactID($0.setID) } == [LampExactID("Café"), LampExactID("Café")])
-        #expect(try await library.highlightThemes(setID: "Café").map(\.name) == ["One", "Two"])
+        let ledger = try await library.personalDeletionLedger()
+        await #expect(throws: ambiguousSets) {
+            try await library.importPersonalStudyData(from: source)
+        }
+        #expect(try await library.highlightSets() == sets)
+        #expect(try await library.verseHighlights(translationID: "T", reference: 1001001) == [saved])
+        #expect(try await library.verseHighlights(translationID: "U", reference: 1001001).isEmpty)
+        #expect(try await library.highlightThemes(setID: "Café").isEmpty)
+        #expect(try await library.highlightThemes(setID: "Cafe\u{301}").isEmpty)
+        #expect(try await library.personalDeletionLedger() == ledger)
+    }
+
+    private func compactHighlightTwins(in root: URL) async throws -> Data {
+        let db = try await database(in: root, sql: """
+            CREATE TABLE highlight_meta (
+                id TEXT PRIMARY KEY, name TEXT, description TEXT, translation_id TEXT, created INTEGER, last_modified INTEGER
+            );
+            INSERT INTO highlight_meta VALUES ('Café', 'First', NULL, 'T', 1, 2),
+                                              ('Cafe\u{301}', 'Second', NULL, 'U', 3, 4);
+            CREATE TABLE highlights (
+                id INTEGER PRIMARY KEY, ref INTEGER, sc INTEGER, ec INTEGER, style INTEGER, color TEXT
+            );
+            INSERT INTO highlights VALUES (1, 1001001, 0, 1, 0, NULL);
+            """)
+        return try LampZlib.compress(Data(contentsOf: db))
+    }
+
+    @Test func refusedSyncImportDoesNotCreateALibrary() async throws {
+        let root = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        let source = root.appendingPathComponent("source.lamp")
+        try await compactHighlightTwins(in: root).write(to: source)
+        await #expect(throws: ambiguousSets) {
+            try await library.importHighlightSetForSync(from: source, setID: "Café", moduleID: "source")
+        }
+        #expect(!FileManager.default.fileExists(atPath: library.rootURL.path))
+    }
+
+    @Test @MainActor func syncReportsTheRefusedFileWithoutLearningItsSet() async throws {
+        let client = try LampSyncLibraryPassInstallChecksTests.Client()
+        defer { client.remove() }
+        _ = try await client.pass()
+        // A set without a recorded module makes the pass discover mappings before installing.
+        try await client.library.saveHighlightSet(.init(id: "local", name: "Here", translationID: "T"))
+        let path = "Highlights/source.lamp"
+        let data = try await compactHighlightTwins(in: client.root)
+        _ = try await client.store.write(data, to: path, condition: .ifAbsent)
+        let installed = try await client.pass()
+        #expect(!installed.contains(path))
+        #expect(client.lastOutcome?.failures == ["\(path): \(ambiguousSets.localizedDescription)"])
+        #expect(try await client.library.highlightSets().map(\.id) == ["local"])
+        let records = LampSyncFileRecords.load(fromLibraryAt: client.library.rootURL)
+        #expect(records.sources.values.allSatisfy { $0.highlightModuleIDsBySet["Café"] == nil })
+    }
+
+    private func twinModules(for client: LampSyncLibraryPassInstallChecksTests.Client) async throws -> [String: URL] {
+        var files: [String: URL] = [:]
+        for (module, id) in [("one", "Café"), ("two", "Cafe\u{301}")] {
+            let folder = client.root.appendingPathComponent(module)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let db = try await database(in: folder, sql: """
+                CREATE TABLE highlight_meta (id TEXT, name TEXT, translation_id TEXT);
+                INSERT INTO highlight_meta VALUES ('\(id)', 'Set', 'T');
+                CREATE TABLE highlights (id INTEGER, ref INTEGER, sc INTEGER, ec INTEGER, style INTEGER, color TEXT);
+                INSERT INTO highlights VALUES (1, 1001001, 0, 1, 0, NULL);
+                """)
+            let path = "Highlights/\(module).lamp"
+            let data = try LampZlib.compress(Data(contentsOf: db))
+            let url = folder.appendingPathComponent("\(module).lamp")
+            try data.write(to: url)
+            files[path] = url
+            _ = try await client.store.write(data, to: path, condition: .ifAbsent)
+        }
+        return files
+    }
+
+    @Test @MainActor func syncRefusesTwinSpellingsAcrossTwoModulesBeforeMergingEither() async throws {
+        let client = try LampSyncLibraryPassInstallChecksTests.Client()
+        defer { client.remove() }
+        let files = try await twinModules(for: client)
+        let side = LampSyncLibrarySide(library: client.library, workspace: client.root) { _ in Data() }
+        let error = LampLibraryError.invalidPersonalContent("Highlights/two.lamp: \(ambiguousSets.localizedDescription)")
+        await #expect(throws: error) { try await LampSyncHighlightModules.discover(in: client.store) }
+        await #expect(throws: error) { try await side.reconcile(files) }
+        #expect(try await client.library.highlightSets().isEmpty)
+    }
+
+    @Test(arguments: [false, true]) @MainActor
+    func separateSyncInstallsReportTheConflictingFile(discovering: Bool) async throws {
+        let client = try LampSyncLibraryPassInstallChecksTests.Client()
+        defer { client.remove() }
+        _ = try await client.pass()
+        if discovering {
+            try await client.library.saveHighlightSet(.init(id: "local", name: "Here", translationID: "T"))
+        }
+        _ = try await twinModules(for: client)
+        let installed = try await client.pass()
+        #expect(!installed.contains("Highlights/two.lamp"))
+        #expect(client.lastOutcome?.failures.contains("Highlights/two.lamp: \(ambiguousSets.localizedDescription)") == true)
+        let sets = try await client.library.highlightSets()
+        #expect(!sets.contains { LampExactID.same($0.id, "Cafe\u{301}") })
+    }
+
+    @Test @MainActor func syncNamesTheRefusedFileWhenBothCopiesChanged() async throws {
+        let client = try LampSyncLibraryPassInstallChecksTests.Client()
+        defer { client.remove() }
+        let path = try await client.holding(.highlights).path
+        try await client.library.saveVerseHighlight(
+            translationID: "KJVs", reference: 19_001_002, startOffset: 0, endOffset: 4, setID: "set-1"
+        )
+        let revision = try #require(try await client.store.revision(path: path))
+        let data = try await compactHighlightTwins(in: client.root)
+        _ = try await client.store.write(data, to: path, condition: .ifRevision(revision))
+        let installed = try await client.pass()
+        #expect(!installed.contains(path))
+        let failure = try #require(client.lastOutcome?.failures.first)
+        #expect(failure.contains(path))
+        #expect(failure.contains(ambiguousSets.localizedDescription))
+        #expect(try await client.library.highlightSets().map(\.id) == ["set-1"])
+        #expect(client.store.body(at: path) == data)
     }
 }

@@ -1,6 +1,20 @@
 import Foundation
 import LampModuleKit
 
+/// Sync keys a set's module by String, but SQLite distinguishes the two spellings.
+/// Check before grouping so neither set can acquire the other's marks or module.
+struct LampHighlightSetSpellings {
+    private var ids = Set<String>()
+
+    mutating func check(_ id: String, path: String? = nil) throws {
+        let stored = ids.insert(id).memberAfterInsert
+        guard LampExactID.same(stored, id) else {
+            let reason = "Two highlight set IDs have different Unicode spellings of the same text."
+            throw LampLibraryError.invalidPersonalContent(path.map { "\($0): \(reason)" } ?? reason)
+        }
+    }
+}
+
 /// Which module each highlight set is published under.
 ///
 /// The mapping is not derivable: a set's module ID is chosen once, written
@@ -62,11 +76,26 @@ public enum LampSyncHighlightModules {
     public static func discover(
         in store: any LampSyncRemoteStore
     ) async throws -> [String: String] {
+        var refused: [String: String] = [:]
+        let found = try await discover(in: store, checking: LampHighlightSetSpellings(), refused: &refused)
+        if let path = refused.keys.min(), let reason = refused[path] {
+            throw LampLibraryError.invalidPersonalContent("\(path): \(reason)")
+        }
+        return found
+    }
+
+    /// A pass can report a bad file and continue with unrelated files.
+    static func discover(
+        in store: any LampSyncRemoteStore,
+        checking spellings: LampHighlightSetSpellings,
+        refused: inout [String: String]
+    ) async throws -> [String: String] {
         guard let entries = try await store.list(
             directory: LampSyncContentKind.highlights.rawValue
         ) else { return [:] }
 
         var found: [String: String] = [:]
+        var spellings = spellings
         for entry in entries where !entry.isDirectory {
             guard let moduleID = LampSyncFolderLayout.remoteModuleID(of: entry.path),
                   let file = try? await store.read(path: entry.path),
@@ -74,6 +103,12 @@ public enum LampSyncHighlightModules {
                       in: file.data
                   )) ?? nil
             else { continue }
+            do {
+                try spellings.check(setID)
+            } catch LampLibraryError.invalidPersonalContent(let reason) {
+                refused[entry.path] = reason
+                continue
+            }
             found[setID] = moduleID
         }
         return found

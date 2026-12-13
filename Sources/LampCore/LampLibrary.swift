@@ -127,6 +127,7 @@ public actor LampLibrary {
 
     public func installedModules() throws -> [LampInstalledModule] {
         let localModules = try installedDatabases().map(\.module)
+        // We control the modules shipped in our own bundle.
         // Lookups use String equality. Keep the first bundled module for
         // each kind and ID, then let a local copy shadow it.
         var modulesByKey = Dictionary(
@@ -5053,7 +5054,9 @@ public actor LampLibrary {
     public func importHighlightSetForSync(
         from url: URL, setID: String, moduleID: String
     ) throws -> (before: SyncedHighlightSet?, after: SyncedHighlightSet?) {
-        let before = syncedHighlightSet(setID: setID, moduleID: moduleID)
+        // A snapshot must not create a user database for a file we may refuse.
+        let before = fileManager.fileExists(atPath: userDatabaseURL.path)
+            ? syncedHighlightSet(setID: setID, moduleID: moduleID) : nil
         _ = try importPersonalStudyData(from: url, forSync: true)
         return (before, syncedHighlightSet(setID: setID, moduleID: moduleID))
     }
@@ -5337,6 +5340,13 @@ public actor LampLibrary {
                     kind: .highlights,
                     verifyIntegrity: false
                 )
+                var spellings = LampHighlightSetSpellings()
+                if tables.contains("highlight_meta") {
+                    // Check even a compact file with no marks before taking its first row.
+                    for id in try String.fetchAll(db, sql: "SELECT id FROM highlight_meta") {
+                        try spellings.check(id)
+                    }
+                }
                 let highlights = try readModuleHighlights(
                     in: db,
                     referenceRange: 1_000_000...66_999_999
@@ -5348,24 +5358,23 @@ public actor LampLibrary {
                 let description: String? = metadata?["description"]
                 let created: Int? = metadata?["created"]
                 let lastModified: Int? = metadata?["last_modified"]
-                let setMetadata: [String: ImportedHighlightSetMetadata]
+                var setMetadata: [LampExactID: ImportedHighlightSetMetadata] = [:]
                 if tables.contains("highlight_sets") {
-                    // Sync assigns one module per String set ID. Keep the
-                    // first metadata row when two spellings name that set.
-                    setMetadata = Dictionary(try Row.fetchAll(db, sql: """
+                    for row in try Row.fetchAll(db, sql: """
                         SELECT id, name, description, created, last_modified
                         FROM highlight_sets
-                        """).map { row in
-                            let id: String = row["id"]
-                            return (id, ImportedHighlightSetMetadata(
-                                name: row["name"],
-                                description: row["description"],
-                                created: row["created"],
-                                lastModified: row["last_modified"]
-                            ))
-                        }, uniquingKeysWith: { first, _ in first })
-                } else {
-                    setMetadata = [:]
+                        """) {
+                        let id: String = row["id"]
+                        try spellings.check(id)
+                        let key = LampExactID(id)
+                        guard setMetadata[key] == nil else { continue }
+                        setMetadata[key] = ImportedHighlightSetMetadata(
+                            name: row["name"],
+                            description: row["description"],
+                            created: row["created"],
+                            lastModified: row["last_modified"]
+                        )
+                    }
                 }
                 let themes: [LampHighlightTheme]
                 if tables.contains("highlight_themes") {
@@ -5400,6 +5409,7 @@ public actor LampLibrary {
                     lastModified: lastModified,
                     themes: themes,
                     setMetadata: setMetadata,
+                    spellings: spellings,
                     forSync: forSync
                 )
             }
@@ -5585,9 +5595,14 @@ public actor LampLibrary {
         created: Int? = nil,
         lastModified: Int? = nil,
         themes: [LampHighlightTheme] = [],
-        setMetadata: [String: ImportedHighlightSetMetadata] = [:],
+        setMetadata: [LampExactID: ImportedHighlightSetMetadata],
+        spellings: LampHighlightSetSpellings,
         forSync: Bool
     ) throws -> LampStudyImportResult {
+        var spellings = spellings
+        for highlight in highlights { try spellings.check(highlight.setID) }
+        for theme in themes { try spellings.check(theme.setID) }
+
         // A translation's default set used to be exported under its module
         // name, which cannot hold the colon in that set's id. Read back, it
         // is the same set — so the name is guessed back.
@@ -5619,18 +5634,28 @@ public actor LampLibrary {
         }
         // Prefer metadata declared under the set's own ID to a flattened alias.
         var metadataByID = setMetadata
-        if let renamed, metadataByID[renamed] == nil {
-            metadataByID[renamed] = setMetadata[moduleID]
+        if let renamed {
+            try spellings.check(renamed)
+            if metadataByID[LampExactID(renamed)] == nil {
+                metadataByID[LampExactID(renamed)] = setMetadata[LampExactID(moduleID)]
+            }
         }
+        let groups = Dictionary(grouping: highlights, by: { LampExactID($0.setID) })
         let queue = try openUserDatabase()
         let now = Int(Date().timeIntervalSince1970)
         var importedCount = 0
         var skippedCount = 0
         try queue.write { db in
-            for setGroup in Dictionary(grouping: highlights, by: \.setID) {
-                let setID = setGroup.key
+            if forSync {
+                // A pass may install the two spellings from separate files.
+                for id in try String.fetchAll(db, sql: "SELECT id FROM highlight_sets") {
+                    try spellings.check(id)
+                }
+            }
+            for setGroup in groups {
+                let setID = setGroup.key.string
                 guard let translationID = setGroup.value.first?.translationID else { continue }
-                let metadata = metadataByID[setID]
+                let metadata = metadataByID[setGroup.key]
                 if forSync, try Self.isDeleted(
                     db, .highlightSet, setID,
                     itemModified: metadata?.lastModified ?? lastModified
@@ -5722,7 +5747,7 @@ public actor LampLibrary {
                     importedCount += 1
                 }
                 if !forSync { try Self.recordPresence(db, .highlightSet, setID) }
-                for theme in themes where theme.setID == setID {
+                for theme in themes where LampExactID(theme.setID) == setGroup.key {
                     let themeKey = Self.highlightThemeKey(
                         setID: setID, color: theme.color, style: theme.style.rawValue
                     )

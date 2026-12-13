@@ -74,10 +74,7 @@ public enum LampTranslationCoverage {
             db, sql: "SELECT translation_id, book_number, chapter_count FROM translation_books"
         ) {
             let id: String = row["translation_id"]
-            // Passage validation uses the first row for a repeated book.
-            let book: Int = row["book_number"]
-            guard byTranslation[id]?[book] == nil else { continue }
-            byTranslation[id, default: [:]][book] = row["chapter_count"] ?? 0
+            byTranslation[id, default: [:]][row["book_number"]] = row["chapter_count"] ?? 0
         }
         return byTranslation
     }
@@ -150,7 +147,7 @@ public enum LampTranslationCoverage {
 
     private static func counts(_ rows: [Row]) -> [Int: Int] {
         var counts: [Int: Int] = [:]
-        for row in rows where counts[row["book"]] == nil {
+        for row in rows {
             counts[row["book"]] = row["chapter_count"] ?? 0
         }
         return counts
