@@ -308,6 +308,7 @@ public actor LampLibrary {
         try fileManager.copyItem(at: resolvedSourceURL, to: stagedModuleURL)
         guard (try fileManager.attributesOfItem(atPath: stagedModuleURL.path))[.type] as? FileAttributeType
             == .typeRegular else { throw LampLibraryError.decompressionFailed }
+        try makeStagedCopyVisible(stagedModuleURL)
         try Self.unpack(stagedModuleURL, to: stagedDatabaseURL)
 
         let fallbackID = sourceURL.deletingPathExtension().lastPathComponent
@@ -358,6 +359,7 @@ public actor LampLibrary {
         let module = staging.appendingPathComponent("module.lamp")
         try fileManager.copyItem(at: sourceURL, to: database)
         _ = try checkedFile(database)
+        try makeStagedCopyVisible(database)
         // A checkpointed WAL database can have no sidecars. Check both
         // file format versions before SQLite opens the copy.
         do {
@@ -372,6 +374,17 @@ public actor LampLibrary {
             moduleURL: module, databaseURL: database, fallbackID: nil, staging: staging,
             verified: verified, sourceDatabase: source
         )
+    }
+
+    // A copy can inherit the source's hidden flag. The library and sync
+    // both skip hidden databases when listing installed modules.
+    private func makeStagedCopyVisible(_ url: URL) throws {
+        #if canImport(Darwin)
+        var copy = url
+        var values = URLResourceValues()
+        values.isHidden = false
+        try copy.setResourceValues(values)
+        #endif
     }
 
     /// Counts packs so a test can catch packing a module before its media is stripped.

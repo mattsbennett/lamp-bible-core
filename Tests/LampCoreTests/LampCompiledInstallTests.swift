@@ -50,6 +50,34 @@ struct LampCompiledInstallTests {
         #expect(try await other.quizQuestions(moduleID: "Q", day: 1) == rows)
     }
 
+    // Apple only: copyItem can preserve the source file's UF_HIDDEN flag.
+    #if canImport(Darwin)
+    @Test(arguments: [false, true])
+    func aHiddenSourceInstallsVisiblyForTheLibraryAndSync(unpacked: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let result = try compile(Self.quiz, id: "Q", in: fixture)
+        var source = try unpacked ? unpack(result) : result.outputURL
+        var values = URLResourceValues()
+        values.isHidden = true
+        try source.setResourceValues(values)
+
+        let library = fixture.library
+        let installed = if unpacked {
+            try await library.install(compiledDatabaseAt: source)
+        } else {
+            try await library.install(from: source)
+        }
+
+        #expect(try await library.installedModules() == [installed])
+        let files = try await library.installedModuleFiles()
+        #expect(files.map(\.module) == [installed])
+        let archive = try fixture.stored("Modules", "lamp")
+        #expect(try archive.resourceValues(forKeys: [.isHiddenKey]).isHidden == false)
+        #expect(try URL(fileURLWithPath: source.path).resourceValues(forKeys: [.isHiddenKey]).isHidden == true)
+    }
+    #endif
+
     @Test func aDatabaseNamingNoModuleCannotTakeItsFilename() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
