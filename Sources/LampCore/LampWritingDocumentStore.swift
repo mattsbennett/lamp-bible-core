@@ -26,11 +26,13 @@ public struct LampWritingDocumentStore: Sendable {
         /// In NFC.
         public let name: String
         public let data: Data
+        /// A non-text file stays listed with its bytes intact.
+        public let opened: LampWritingDocumentText?
         /// Read from the file system, never from a URL's cached values.
         public let modified: Date?
 
         public var id: String { name }
-        public var text: String { String(decoding: data, as: UTF8.self) }
+        public var text: String? { opened?.text }
         public var isKeptCopy: Bool { LampWritingWorkspaceLayout.isKeptCopy(name) }
     }
 
@@ -73,7 +75,10 @@ public struct LampWritingDocumentStore: Sendable {
                 guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
                       values.isRegularFile == true, values.isSymbolicLink != true,
                       let data = try? Data(contentsOf: url) else { return nil }
-                return Document(name: name, data: data, modified: Self.modified(url))
+                return Document(
+                    name: name, data: data, opened: LampWritingDocumentText(opening: data),
+                    modified: Self.modified(url)
+                )
             }
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
@@ -434,7 +439,8 @@ public struct LampWritingDocumentStore: Sendable {
         (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
     }
 
-    /// Main Prose has its own reconciliation and stores its exact submission.
+    /// The Mac reads and writes Main Prose (draft.md) as raw UTF-8 elsewhere.
+    /// The document codec would refuse a prose restore containing NUL.
     static func writeOpened(_ contents: String, to url: URL) throws {
         try locks.holding(url) {
             let before = try LampDocumentPublication.Observation(at: url, data: Self.contents(of: url))
@@ -459,8 +465,8 @@ public struct LampWritingDocumentStore: Sendable {
             var publication: LampDocumentPublication?
             let result = openedDocumentSave(contents, current: current?.text, expecting: expectation)
             if case .saved = result {
-                let data = try LampWorkspaceTextFileStore.editableData(
-                    contents, preservingSignature: current?.hasSignature == true
+                let data = try LampWritingDocumentText.encode(
+                    contents, keepingSignature: current?.hasSignature == true
                 )
                 if current == nil {
                     // Readers outside the lock must see the whole file on first sight.

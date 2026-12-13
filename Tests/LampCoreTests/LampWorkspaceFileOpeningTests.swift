@@ -328,30 +328,28 @@ struct LampWorkspaceFileOpeningTests {
         }
     }
 
-    @Test func aLiteralLeadingMarkCannotBecomeASignature() throws {
+    @Test func aLiteralLeadingMarkIsWrittenBehindASignature() throws {
         let workspace = try makeWorkspace()
         defer { try? FileManager.default.removeItem(at: workspace) }
-        let file = workspace.appendingPathComponent("notes.md")
         let submitted = "\u{FEFF}typed"
-        #expect(throws: CocoaError.self) {
-            try LampWorkspaceTextFileStore.createMarkdownDocument(
-                named: "notes.md", in: workspace, initialContents: submitted
+        let created = try LampWorkspaceTextFileStore.createMarkdownDocument(
+            named: "notes.md", in: workspace, initialContents: submitted
+        )
+        func check(_ file: URL) throws {
+            #expect(try Data(contentsOf: file) == Data("\u{FEFF}\u{FEFF}typed".utf8))
+            #expect(try LampWorkspaceTextFileStore.openableSnapshot(at: file, in: workspace).contents == submitted)
+        }
+        try check(created.url)
+        let file = workspace.appendingPathComponent("outline.md")
+        for expectation in [LampWorkspaceTextFileStore.Expectation.absent, .force, .text("original")] {
+            let previous = expectation == .absent ? nil : "original"
+            if let previous { try Data(previous.utf8).write(to: file) }
+            let save = try LampWorkspaceTextFileStore.writeOpened(
+                submitted, to: file, in: workspace, expecting: expectation
             )
+            #expect(save.result == .saved(previous: previous))
+            try check(file)
         }
-        #expect(throws: CocoaError.self) {
-            try LampWorkspaceTextFileStore.writeOpened(submitted, to: file, in: workspace, expecting: .absent)
-        }
-        #expect(!FileManager.default.fileExists(atPath: file.path))
-        let original = Data("original".utf8)
-        try original.write(to: file)
-        #expect {
-            try LampWorkspaceTextFileStore.writeOpened(submitted, to: file, in: workspace, expecting: .force)
-        } throws: { ($0 as? CocoaError)?.code == .fileWriteInapplicableStringEncoding }
-        #expect(try Data(contentsOf: file) == original)
-        #expect(throws: CocoaError.self) {
-            try LampWorkspaceTextFileStore.writeOpened(submitted, to: file, in: workspace, expecting: .text("original"))
-        }
-        #expect(try Data(contentsOf: file) == original)
     }
 
     @Test func identicalTextPreservesBytesAndDateAndForceReturnsTheDisplacedText() throws {

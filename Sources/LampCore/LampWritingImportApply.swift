@@ -479,8 +479,8 @@ public extension LampWritingImport {
                 do {
                     if file.kind == .document {
                         let data = try file.readContents()
-                        guard String(data: data, encoding: .utf8) != nil else {
-                            rows.append(row(.unreadable, "It is not UTF-8 text, which a document must be. Name it under sources to keep it for reference."))
+                        guard LampWritingDocumentText(opening: data) != nil else {
+                            rows.append(row(.unreadable, "A document must be UTF-8 text without null characters. Name it under sources to keep it for reference."))
                             continue
                         }
                         file.digest = fingerprint(data)

@@ -125,16 +125,36 @@ struct LampWritingDocumentStoreTests {
         defer { try? FileManager.default.removeItem(at: store.rootURL) }
         let original = String(repeating: "\u{FEFF}", count: count) + "Cafe\u{301}"
         #expect(try store.write(Data(original.utf8), writingID: "w", name: "notes.md", replacing: nil))
-        let opened = try #require(try store.documents(writingID: "w").first)
-        #expect(opened.text.utf8.elementsEqual(original.utf8))
+        let document = try #require(try store.documents(writingID: "w").first)
+        let opened = try #require(document.opened)
+        let text = try #require(document.text)
+        let expected = String(original.unicodeScalars.dropFirst(min(count, 1)))
+        #expect(text.utf8.elementsEqual(expected.utf8))
+        #expect(opened.bytes == document.data)
+        let snapshot = try LampWorkspaceTextFileStore.openableSnapshot(
+            at: store.url(writingID: "w", name: document.name), in: store.folderURL(writingID: "w")
+        )
+        #expect(snapshot.contents.utf8.elementsEqual(text.utf8))
+        #expect(LampWritingReview.digest(of: text) == LampWritingReview.digest(of: snapshot.contents))
 
-        let submitted = opened.text + " edited"
+        let submitted = text + " edited"
         #expect(try store.write(
-            Data(submitted.utf8), writingID: "w", name: "notes.md", replacing: Data(opened.text.utf8)
+            opened.encode(submitted), writingID: "w", name: document.name, replacing: document.data
         ))
         let reopened = try #require(try store.documents(writingID: "w").first)
         #expect(reopened.data == Data((original + " edited").utf8))
-        #expect(reopened.text.utf8.elementsEqual(reopened.data))
+        #expect(reopened.text?.utf8.elementsEqual(submitted.utf8) == true)
+    }
+
+    @Test(arguments: [Data([0xFF, 0x41]), Data("a\0b".utf8)])
+    func aNonTextDocumentKeepsItsBytesWithoutOfferingText(bytes: Data) throws {
+        let store = try temporaryStore()
+        defer { try? FileManager.default.removeItem(at: store.rootURL) }
+        try store.write(bytes, writingID: "w", name: "notes.md", replacing: nil)
+        let document = try #require(try store.documents(writingID: "w").first)
+        #expect(document.data == bytes)
+        #expect(document.opened == nil)
+        #expect(document.text == nil)
     }
 
     /// A new name that differs from one already there only in case is

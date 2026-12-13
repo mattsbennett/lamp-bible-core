@@ -73,7 +73,7 @@ public enum LampWorkspaceTextFileStore {
             ])
         }
 
-        let data = try editableData(initialContents)
+        let data = try LampWritingDocumentText.encode(initialContents, keepingSignature: false)
         var isDirectory: ObjCBool = false
         if fileManager.fileExists(atPath: workspaceURL.path, isDirectory: &isDirectory) {
             let values = try workspaceURL.resourceValues(forKeys: [.isSymbolicLinkKey])
@@ -135,12 +135,12 @@ public enum LampWorkspaceTextFileStore {
                     return nil
                 }
                 guard let data = try? Data(contentsOf: file),
-                      let contents = editableText(in: data) else {
+                      let opened = LampWritingDocumentText(opening: data) else {
                     unreadable(file)
                     return nil
                 }
                 return LampWorkspaceTextFileSnapshot(
-                    url: file, contents: contents, generation: LampDocumentPublication.generation(at: file)
+                    url: file, contents: opened.text, generation: LampDocumentPublication.generation(at: file)
                 )
             }
         }.sorted {
@@ -194,35 +194,15 @@ public enum LampWorkspaceTextFileStore {
         return fileComponents.dropFirst(workspaceComponents.count).joined(separator: "/")
     }
 
-    private static let signature = Data("\u{FEFF}".utf8)
-
-    static func editableData(_ text: String, preservingSignature: Bool = false) throws -> Data {
-        // Without an existing signature the editor would consume the writer's
-        // first scalar on reopening. Never invent a signature to escape it.
-        guard !text.utf8.contains(0), preservingSignature || text.unicodeScalars.first != "\u{FEFF}" else {
-            throw CocoaError(.fileWriteInapplicableStringEncoding)
-        }
-        return preservingSignature ? signature + Data(text.utf8) : Data(text.utf8)
-    }
-
-    /// The Mac editor consumes one signature. Document.text decodes all bytes.
-    static func editorText(_ data: Data) -> String? {
-        let bytes = data.starts(with: signature) ? data.dropFirst(signature.count) : data
-        return String(validating: bytes, as: UTF8.self)
-    }
-
     public static func editableText(in data: Data) -> String? {
-        guard let text = editorText(data), !text.utf8.contains(0) else { return nil }
-        return text
+        LampWritingDocumentText(opening: data)?.text
     }
 
-    static func editableFile(_ data: Data, at url: URL) throws -> (text: String, hasSignature: Bool) {
-        guard let text = editableText(in: data) else {
-            throw CocoaError(.fileReadInapplicableStringEncoding, userInfo: [
-                NSLocalizedDescriptionKey: "\(url.lastPathComponent) is not a text file, so it can't be edited here.",
-            ])
+    static func editableFile(_ data: Data, at url: URL) throws -> LampWritingDocumentText {
+        guard let opened = LampWritingDocumentText(opening: data) else {
+            throw LampWritingDocumentText.notText(named: url.lastPathComponent)
         }
-        return (text, data.starts(with: signature))
+        return opened
     }
 
     /// Opens any readable text file inside the workspace, at any depth,
@@ -376,7 +356,9 @@ public enum LampWorkspaceTextFileStore {
                 if expected != nil || expectedBytes != nil { throw TrashRefusal.fileChanged(name) }
                 throw error
             }
-            if let expected, editorText(data) != expected { throw TrashRefusal.fileChanged(name) }
+            if let expected, LampWritingDocumentText.read(data)?.text != expected {
+                throw TrashRefusal.fileChanged(name)
+            }
             if let expectedBytes, data != expectedBytes { throw TrashRefusal.fileChanged(name) }
             let before = LampDocumentPublication.Observation(at: fileURL, data: data)
             try trash(fileURL)

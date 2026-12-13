@@ -378,5 +378,9 @@ covers lexicon 3.1 pictures and recordings.
 0172 (sync keeps notes and writing modules outside the personal collections
 read-only) records the owner's decision of 2026-12-12.
 
+0173 (a leading signature is not a document's text, and a text that starts
+with U+FEFF is written behind one) covers how the Mac and phone read and
+save a writing's documents.
+
 0174 (a converted highlight set keeps its module ID) covers storage at phone
 conversion and why sync ignores the column (stage 3, C2).

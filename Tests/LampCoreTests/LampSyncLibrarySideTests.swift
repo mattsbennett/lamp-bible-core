@@ -953,11 +953,13 @@ extension LampSyncLibrarySideTests {
         let file = try store.url(writingID: "w", name: name)
         let folder = store.folderURL(writingID: "w")
         if suffix.isEmpty {
-            #expect(document.text.utf8.elementsEqual(bytes))
+            let text = try #require(document.text)
+            #expect(text.utf8.elementsEqual(edited.utf8))
             let opened = try LampWorkspaceTextFileStore.openableSnapshot(at: file, in: folder)
             #expect(opened.contents.utf8.elementsEqual(edited.utf8))
-            #expect(anchors == [LampWritingReview.digest(of: edited)])
+            #expect(anchors == [LampWritingReview.digest(of: text)])
         } else {
+            #expect(document.text == nil)
             #expect(throws: CocoaError.self) {
                 try LampWorkspaceTextFileStore.openableSnapshot(at: file, in: folder)
             }

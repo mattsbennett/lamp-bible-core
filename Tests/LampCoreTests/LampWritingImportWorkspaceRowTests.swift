@@ -476,6 +476,25 @@ struct LampWritingImportWorkspaceRowTests {
         #expect(outcome.workspace?.last?.countsAgainstComplete == true)
     }
 
+    @Test func aFileWithNullIsRefusedAsADocumentButKeptAsASource() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = try bundle(in: root)
+        let bytes = Data("one\0two".utf8)
+        try bytes.write(to: folder.appendingPathComponent("noah/outline.md"))
+        try bytes.write(to: folder.appendingPathComponent("noah/research/flood.txt"))
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
+        let workspace = Workspace()
+        let plan = try await LampWritingImport.plan(LampWritingImport.files(at: folder), in: library, workspace: workspace)
+        let row = try #require(plan.items.first { $0.kind == .workspace })
+        #expect(row.workspace?.files.first?.plan == .unreadable)
+        let result = try await LampWritingImport.apply(plan, selecting: everything(plan), to: library, workspace: workspace)
+        let outcome = try #require(result.outcomes.first { $0.item.kind == .workspace })
+        #expect(outcome.workspace?.first?.state == .failed)
+        #expect(await workspace.data(.document, "outline.md", writingID: "days-of-noah") == nil)
+        #expect(await workspace.data(.source, "research/flood.txt", writingID: "days-of-noah") == bytes)
+    }
+
     @Test func aDocumentThatIsNotTextCannotBeAdded() async throws {
         let root = try scratch()
         defer { try? FileManager.default.removeItem(at: root) }

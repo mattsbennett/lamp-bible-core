@@ -667,12 +667,11 @@ Swift tests also exercise declaration evidence, filesystem alias checks,
 page ordering and quit recovery. Undo waits for ordered history.
 The model makes no claim about observer positions or actor scheduling.
 
-The model assumes a submission the editor can save and read back. The Mac
-editor and its review carry consume one UTF-8 signature. The conditional
+The model assumes a submission the editor can save and read back.
+`Document.text`, the Mac editor and review carry consume one UTF-8
+signature, so the phone and Mac agree on review digests. The conditional
 writer decides conflicts before encoding. It preserves an existing signature
-and refuses a leading U+FEFF that would disappear on reopening.
-`Document.text` decodes all bytes, including that first mark, so review
-digests can differ between devices.
+and writes a literal leading U+FEFF behind one so it survives reopening.
 
 **Still outside the model.**
 

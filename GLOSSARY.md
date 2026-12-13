@@ -180,6 +180,10 @@ beside the **Writing**, such as an outline or notes for a leader; it syncs to
 the phone.
 _Avoid_: companion, attachment
 
+**Signature**:
+The first U+FEFF at the start of a **Document** file. It identifies UTF-8.
+Any further U+FEFF belongs to the writer's text.
+
 **Download generation**:
 The position of a completed change at one local **Document** path while Lamp
 is running. A save or removal advances it too, even when earlier words return.
