@@ -10,14 +10,20 @@ extension LampLibrary {
         let media: LampModuleMedia.Carried
     }
 
+    private static let reservedCreationKeys = Set(
+        (["notes", "writing", "devotionals", "bible-notes"] + LampPersonalModule.allCases.map(\.id))
+            .map(LampBookMediaFiles.fileSystemKey)
+    )
+
     /// Creation excludes installed IDs too. An install may replace an installed copy.
     nonisolated static func checkModuleID(_ id: String, heldKeys: Set<String>, creating kind: LampModuleKind? = nil) throws {
         guard LampModuleIdentifier.isValid(id) else { throw LampLibraryError.unsafeModuleIdentifier(id) }
-        guard LampPersonalModule(rawValue: id) == nil, !heldKeys.contains(LampBookMediaFiles.fileSystemKey(id)) else {
+        let key = LampBookMediaFiles.fileSystemKey(id)
+        guard LampPersonalModule(rawValue: id) == nil, !heldKeys.contains(key) else {
             throw LampLibraryError.reservedModuleIdentifier(id)
         }
         guard let kind else { return }
-        guard !["notes", "writing", "devotionals", "bible-notes"].contains(id) else {
+        guard !reservedCreationKeys.contains(key) else {
             throw LampLibraryError.reservedModuleIdentifier(id)
         }
         // The longest filename prefix is the notes picture folder's "module-".

@@ -468,13 +468,7 @@ public actor LampLibrary {
         }
         try prepareDirectories()
 
-        let storageKey = storageKey(for: module.id)
-        let installedDatabaseURL = databasesURL
-            .appendingPathComponent(storageKey)
-            .appendingPathExtension("sqlite")
-        let installedModuleURL = modulesURL
-            .appendingPathComponent(storageKey)
-            .appendingPathExtension("lamp")
+        let (installedDatabaseURL, installedModuleURL) = installedFileURLs(for: module.id)
         if let sourceDatabase {
             for destination in [installedDatabaseURL, installedModuleURL] {
                 if let existing = try? LampFileIdentity(url: destination), existing.place == sourceDatabase.place {
@@ -924,15 +918,32 @@ public actor LampLibrary {
         }
     }
 
+    private func installedFileURLs(for moduleID: String) -> (database: URL, archive: URL) {
+        let key = storageKey(for: moduleID)
+        return (
+            databasesURL.appendingPathComponent(key).appendingPathExtension("sqlite"),
+            modulesURL.appendingPathComponent(key).appendingPathExtension("lamp")
+        )
+    }
+
+    /// The catalog skips unreadable databases and archive-only installs.
+    /// Only a missing file lets us rule out a claim on the pictures.
+    private func hasInstalledFile(for moduleID: String) throws -> Bool {
+        let files = installedFileURLs(for: moduleID)
+        for file in [files.database, files.archive] {
+            do {
+                _ = try fileManager.attributesOfItem(atPath: file.path)
+                return true
+            } catch CocoaError.fileReadNoSuchFile {
+                continue
+            }
+        }
+        return false
+    }
+
     public func remove(moduleID: String) throws {
         defer { forgetOpenDatabases() }
-        let storageKey = storageKey(for: moduleID)
-        let databaseURL = databasesURL
-            .appendingPathComponent(storageKey)
-            .appendingPathExtension("sqlite")
-        let moduleURL = modulesURL
-            .appendingPathComponent(storageKey)
-            .appendingPathExtension("lamp")
+        let (databaseURL, moduleURL) = installedFileURLs(for: moduleID)
 
         guard fileManager.fileExists(atPath: databaseURL.path)
                 || fileManager.fileExists(atPath: moduleURL.path) else {
@@ -4257,14 +4268,10 @@ public actor LampLibrary {
         }
     }
 
-    /// Compare for changes. An empty module can arrive without a rename
-    /// time or disappear, so the latest time alone misses membership changes.
-    ///
-    /// Read from the ledgers because every personal change already has to
-    /// record itself there for sync to be correct. A separate list of writers
-    /// can miss a call site and leave a change stranded on this device.
-    ///
-    /// Cheap enough to ask often, with two aggregates and one small blob.
+    /// Compare the personal and plan ledgers plus the editable module revision.
+    /// A same-second replacement can leave every module timestamp unchanged.
+    /// The per-kind export counters also count incoming note and writing rows,
+    /// which would make a sync pass look like new local work.
     public func personalChangeStamp() throws -> Int64 {
         let queue = try openUserDatabase()
         return try queue.read { db in
@@ -4272,21 +4279,14 @@ public actor LampLibrary {
                 SELECT COALESCE(MAX(MAX(COALESCE(present_since, 0), COALESCE(deleted_at, 0))), 0)
                 FROM personal_sync_ledger
                 """) ?? 0
-            let modules = try Row.fetchOne(db, sql: """
-                SELECT MAX(renamed_at) AS renamed, COUNT(*) AS total,
-                       CAST(TOTAL(created) AS INTEGER) AS creationSum,
-                       CAST(TOTAL(renamed_at) AS INTEGER) AS renameSum
-                FROM editable_modules
-                """)
-            stamp = max(stamp, modules?["renamed"] ?? 0)
             let plans = try Self.readPlanProgressLedger(db)
             for mark in Array(plans.selections.values) + Array(plans.readings.values) {
                 stamp = max(stamp, max(mark.presentSince ?? 0, mark.deletedAt ?? 0))
             }
-            // A replacement can keep the count, and another clock can hold the maximum.
-            stamp &+= modules?["creationSum"] ?? 0
-            stamp &+= modules?["renameSum"] ?? 0
-            return stamp &+ (modules?["total"] ?? 0)
+            let revision = try Int64.fetchOne(
+                db, sql: "SELECT revision FROM personal_revisions WHERE kind = 'editable_module'"
+            )
+            return stamp &+ (revision ?? 0)
         }
     }
 
@@ -4538,6 +4538,8 @@ public actor LampLibrary {
         }
     }
 
+    /// Omit the ID to mint one and clear any stray notes pictures for that ID.
+    /// An explicit ID keeps pictures already in place for conversion or adoption.
     /// A new name is dated here. Conversion can pass nil for a name whose time is unknown.
     @discardableResult
     public func createEditableModule(
@@ -4568,17 +4570,17 @@ public actor LampLibrary {
                 while true {
                     do {
                         try Self.checkModuleID(candidate, heldKeys: heldKeys, creating: kind)
-                        break
+                        if try !hasInstalledFile(for: candidate) { break }
                     } catch LampLibraryError.reservedModuleIdentifier {
-                        suffix += 1
-                        candidate = "\(base)-\(suffix)"
+                        // Try the next suffix for both reserved and installed IDs.
                     }
+                    suffix += 1
+                    candidate = "\(base)-\(suffix)"
                 }
                 identifier = candidate
             }
-            // A delete can commit and crash before removing its pictures. Only an
-            // unclaimed ID can reach here, and the ID lock still excludes installs.
-            if kind == .notes, let folder = LampPortableDevotionalMedia.folderURL(
+            // A delete can commit and crash before removing its pictures.
+            if id == nil, kind == .notes, let folder = LampPortableDevotionalMedia.folderURL(
                 rootURL: rootURL, scope: .note, ownerID: Self.noteModuleMediaOwnerID(identifier)
             ), fileManager.fileExists(atPath: folder.path) {
                 try fileManager.removeItem(at: folder)
@@ -7381,6 +7383,19 @@ public actor LampLibrary {
         );
         INSERT OR IGNORE INTO personal_revisions (kind, revision) VALUES ('devotional', 0);
         INSERT OR IGNORE INTO personal_revisions (kind, revision) VALUES ('note', 0);
+        INSERT OR IGNORE INTO personal_revisions (kind, revision) VALUES ('editable_module', 0);
+        CREATE TRIGGER IF NOT EXISTS editable_modules_stamp_insert
+        AFTER INSERT ON editable_modules BEGIN
+            UPDATE personal_revisions SET revision = revision + 1 WHERE kind = 'editable_module';
+        END;
+        CREATE TRIGGER IF NOT EXISTS editable_modules_stamp_update
+        AFTER UPDATE ON editable_modules BEGIN
+            UPDATE personal_revisions SET revision = revision + 1 WHERE kind = 'editable_module';
+        END;
+        CREATE TRIGGER IF NOT EXISTS editable_modules_stamp_delete
+        AFTER DELETE ON editable_modules BEGIN
+            UPDATE personal_revisions SET revision = revision + 1 WHERE kind = 'editable_module';
+        END;
         CREATE TRIGGER IF NOT EXISTS personal_devotionals_inserted
         AFTER INSERT ON personal_devotionals BEGIN
             UPDATE personal_revisions SET revision = revision + 1 WHERE kind = 'devotional';

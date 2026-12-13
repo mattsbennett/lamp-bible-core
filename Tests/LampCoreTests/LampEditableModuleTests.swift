@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import GRDB
 @testable import LampCore
@@ -59,6 +60,16 @@ struct LampEditableModuleTests {
         #expect(try await library.createEditableModule(kind: .devotional, name: "書").id == "writing-module")
         #expect(try await library.editableModule(id: first.id) == first)
         #expect(try await library.editableModules(kind: .devotional).map(\.id) == ["my-study-2", "writing-module"])
+    }
+
+    @Test func creationReservesNamesAcrossCase() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        for id in ["Notes", "Writing", "Devotionals", "Bible-Notes"] + LampPersonalModule.allCases.map({ $0.id.uppercased() }) {
+            await #expect(throws: LampLibraryError.reservedModuleIdentifier(id)) {
+                try await library.createEditableModule(kind: .notes, name: "Rejected", id: id)
+            }
+        }
     }
 
     @Test func reservedUnsafeAndTakenIDsThrow() async throws {
@@ -142,8 +153,36 @@ struct LampEditableModuleTests {
         let folder = root.appendingPathComponent("Media/Notes/module-study")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data([1]).write(to: folder.appendingPathComponent("old.png"))
-        try await library.createEditableModule(kind: .notes, name: "Study", id: "study")
+        #expect(try await library.createEditableModule(kind: .notes, name: "Study").id == "study")
         #expect(!FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    @Test func explicitIDKeepsPicturesPlacedBeforeConversion() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("Media/Notes/module-study")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let picture = folder.appendingPathComponent("held.png")
+        try Data([1]).write(to: picture)
+        try await library.createEditableModule(kind: .notes, name: "Study", id: "study")
+        #expect(try Data(contentsOf: picture) == Data([1]))
+    }
+
+    @Test(arguments: ["Databases", "Modules"])
+    func mintingSkipsAnInstallMissingFromTheCatalog(directory: String) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        let key = SHA256.hash(data: Data("study".utf8)).map { String(format: "%02x", $0) }.joined()
+        let location = root.appendingPathComponent(directory)
+        try FileManager.default.createDirectory(at: location, withIntermediateDirectories: true)
+        let file = location.appendingPathComponent(key).appendingPathExtension(directory == "Databases" ? "sqlite" : "lamp")
+        try Data("damaged".utf8).write(to: file)
+        #expect(try await library.installedModules().isEmpty)
+        let folder = root.appendingPathComponent("Media/Notes/module-study")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let picture = folder.appendingPathComponent("held.png")
+        try Data([1]).write(to: picture)
+        #expect(try await library.createEditableModule(kind: .notes, name: "Study").id == "study-2")
+        #expect(try Data(contentsOf: picture) == Data([1]))
     }
 
     @Test func explicitIDsFitThePictureFolderExactly() async throws {
@@ -168,6 +207,33 @@ struct LampEditableModuleTests {
         try await library.deleteEditableModule(id: "old")
         try await library.createEditableModule(kind: .notes, name: "New", renamedAt: nil)
         #expect(try await library.personalChangeStamp() != before)
+    }
+
+    @Test func sameSecondUndatedReplacementAdvancesTheStamp() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        let old = try await library.createEditableModule(kind: .notes, name: "Old", renamedAt: nil)
+        let before = try await library.personalChangeStamp()
+        try await library.deleteEditableModule(id: old.id)
+        let new = try await library.createEditableModule(kind: .notes, name: "New", renamedAt: nil)
+        // Keep the two creation seconds equal even across a clock tick.
+        if new.created != old.created {
+            try await database().write { db in
+                try db.execute(sql: "UPDATE editable_modules SET created = ?", arguments: [old.created])
+            }
+        }
+        #expect(try await library.personalChangeStamp() > before)
+    }
+
+    @Test func rewritingAnUnchangedNoteDoesNotAdvanceTheStamp() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        try await library.setPersonalVerseNote(reference: verse, content: "Mine")
+        let before = try await library.personalChangeStamp()
+        try await database().write { db in
+            try db.execute(sql: "UPDATE personal_notes SET content = content")
+        }
+        #expect(try await library.personalChangeStamp() == before)
     }
 
     @Test func renameBelowAnotherModulesMaximumChangesTheStamp() async throws {
@@ -213,7 +279,7 @@ struct LampEditableModuleTests {
         let created = try await library.personalChangeStamp()
         #expect(created > before)
         try await library.deleteEditableModule(id: "study")
-        #expect(try await library.personalChangeStamp() != created)
+        #expect(try await library.personalChangeStamp() > created)
     }
 
     @Test func recreatedModuleDoesNotInheritPictures() async throws {
