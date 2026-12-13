@@ -567,7 +567,14 @@ struct LampEditableModuleTests {
             try FileManager.default.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data([1]).write(to: URL(fileURLWithPath: folder.path, isDirectory: false))
         }
-        try await confirmation(expectedCount: 2) { logged in
+        // Corelibs Foundation lists one of these regular files as an empty
+        // folder rather than throwing, so Linux sees at least one failure.
+        #if canImport(Darwin)
+        let failures = 2...2
+        #else
+        let failures = 1...2
+        #endif
+        try await confirmation(expectedCount: failures) { logged in
             try await LampLibrary.$logWritingCleanupFailure.withValue({ _ in logged() }) {
                 try await library.deleteEditableModule(id: "study")
             }
