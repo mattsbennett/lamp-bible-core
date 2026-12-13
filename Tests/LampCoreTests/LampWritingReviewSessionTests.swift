@@ -258,12 +258,13 @@ struct LampWritingReviewSessionTests {
 
         let first = "One alpha three.\n\nFour beta six. More."
         let written = session.clear(markedMarkdown: marking("beta", in: first), pageText: first)
-        await firstResult.entered()
+        try await firstResult.waitForResult(of: written)
         let second = "One alpha three.\n\nFour beta six. More.\n\nSeven gamma nine. And"
-        session.clear(markedMarkdown: marking("alpha", in: second), pageText: second)
+        let next = session.clear(markedMarkdown: marking("alpha", in: second), pageText: second)
         let reported = "One alpha three.\n\nFour beta six. More.\n\nSeven gamma nine. And more."
         session.textChanged(reported)
-        await secondResult.entered()
+        try await secondResult.waitForResult(of: next)
+        #expect(results.values.count == 2)
         firstResult.release()
         _ = await written?.value
         secondResult.release()
@@ -349,13 +350,13 @@ struct LampWritingReviewSessionTests {
         #expect(fixture.last.count == 1 && fixture.last.delivery?.markedMarkdown?.contains("alpha") == true)
         let before = fixture.events.shown.count
         session.clear(markedMarkdown: "Elsewhere")
-        await old.entered()
-        let drawing = session.drawing
-        session.clear(markedMarkdown: marking("alpha", in: body), pageText: body)
-        await write.entered()
+        let drawing = try await old.runUntilPausedOrFinished { await session.drawn() }
+        #expect(draws.values.count == 2)
+        let clear = session.clear(markedMarkdown: marking("alpha", in: body), pageText: body)
+        try await write.waitForResult(of: clear)
         session.clear(markedMarkdown: "Elsewhere")
         old.release()
-        await drawing?.value
+        await drawing.value
         await session.drawn()
         #expect(fixture.events.shown.count == before)
         write.release()
@@ -554,25 +555,33 @@ struct LampWritingReviewSessionTests {
     private final class Gate: Sendable {
         private let arrived = AsyncStream<Void>.makeStream()
         private let resume = AsyncStream<Void>.makeStream()
+        private let pauses = Log<Bool>()
 
         func pause() async {
+            pauses.append(true)
             arrived.continuation.finish()
             for await _ in resume.stream {}
         }
 
-        func entered() async {
+        /// A skipped operation must also wake the test. Check before moving
+        /// on so the next operation cannot accidentally stop at this gate.
+        @MainActor
+        func runUntilPausedOrFinished<Value: Sendable>(
+            sourceLocation: SourceLocation = #_sourceLocation,
+            _ operation: @escaping @MainActor () async -> Value
+        ) async throws -> Task<Value, Never> {
+            let task = Task {
+                defer { arrived.continuation.finish() }
+                return await operation()
+            }
             for await _ in arrived.stream {}
+            try #require(pauses.values.count == 1, sourceLocation: sourceLocation)
+            return task
         }
 
-        /// A skipped read must also wake the test so it can check the read count.
         @MainActor
-        func runUntilPausedOrFinished(_ operation: @escaping @MainActor () async -> Void) async -> Task<Void, Never> {
-            let task = Task {
-                await operation()
-                arrived.continuation.finish()
-            }
-            await entered()
-            return task
+        func waitForResult(of write: Session.Write?, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+            _ = try await runUntilPausedOrFinished(sourceLocation: sourceLocation) { await write?.value }
         }
 
         func release() { resume.continuation.finish() }
@@ -677,8 +686,7 @@ struct LampWritingReviewSessionTests {
         await fixture.session.reload()
         await fixture.session.drawn()
         #expect(fixture.last.count == 1)
-        fixture.session.clearAll()
-        await gate.entered()
+        try await gate.waitForResult(of: fixture.session.clearAll())
         await fixture.session.reload()
         #expect(reads.values.count == 2)
         #expect(fixture.last.count == 1)
@@ -687,52 +695,10 @@ struct LampWritingReviewSessionTests {
         #expect(fixture.last.count == 0)
     }
 
-    @Test(arguments: [false, true])
-    func aReloadFromAnEarlierFollowOfTheSamePlaceIsDropped(hasMarks: Bool) async throws {
+    @Test(arguments: [false, true], [false, true])
+    func aReloadFromAnEarlierFollowOfTheSamePlaceIsDropped(hasMarks: Bool, cancelled: Bool) async throws {
         let root = try library()
         defer { try? FileManager.default.removeItem(at: root) }
-        let old = Gate(), replacement = Gate()
-        defer { old.release(); replacement.release() }
-        let reads = Log<Place>()
-        var ops = Session.Operations()
-        let snapshot = ops.snapshot
-        ops.snapshot = { store, place in
-            let read = await snapshot(store, place)
-            switch reads.append(place) {
-            case 2: await old.pause()
-            case 3: await replacement.pause()
-            default: break
-            }
-            return read
-        }
-        let fixture = Fixture(operations: ops)
-        let session = fixture.session
-        await fixture.start(root, body)
-        _ = try markedStore(root)
-        let reload = await old.runUntilPausedOrFinished { await session.reload() }
-        try #require(reads.values.count == 2)
-        let following = await replacement.runUntilPausedOrFinished {
-            await session.follow(writingID: "w", text: body, libraryRootURL: root, isShown: true, hasMarks: hasMarks)
-        }
-        // Even before the replacement's first read lands, the old read is invalid.
-        #expect(reads.values.count == (hasMarks ? 3 : 2))
-        let before = fixture.events.shown.count
-        old.release()
-        await reload.value
-        await session.drawn()
-        #expect(fixture.events.shown.count == before)
-        #expect(fixture.last.count == 0)
-        #expect(fixture.last.status == (hasMarks ? .unread : .off))
-        replacement.release()
-        await following.value
-        await session.drawn()
-        if hasMarks { #expect(fixture.last.count == 1) }
-    }
-
-    @Test func anOlderPollCannotOverwriteANewerReload() async throws {
-        let root = try library()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = try markedStore(root)
         let old = Gate()
         defer { old.release() }
         let reads = Log<Place>()
@@ -740,22 +706,97 @@ struct LampWritingReviewSessionTests {
         let snapshot = ops.snapshot
         ops.snapshot = { store, place in
             let read = await snapshot(store, place)
-            if reads.append(place) == 1 { await old.pause() }
+            if reads.append(place) == 2 { await old.pause() }
             return read
         }
         let fixture = Fixture(operations: ops)
-        let following = await old.runUntilPausedOrFinished { await fixture.start(root, body) }
-        try #require(reads.values.count == 1)
-        try store.remove(writingID: "w")
-        await fixture.session.reload()
-        await fixture.session.drawn()
+        let session = fixture.session
+        await fixture.start(root, body)
+        let reload = try await old.runUntilPausedOrFinished { await session.reload() }
+        try #require(reads.values.count == 2)
+        if cancelled { reload.cancel() }
+        _ = try markedStore(root)
+        await session.follow(writingID: "w", text: body, libraryRootURL: root, isShown: true, hasMarks: hasMarks)
         #expect(reads.values.count == 2)
-        #expect(fixture.last.status == .read && fixture.last.count == 0)
+        #expect(fixture.last.status == (hasMarks ? .unread : .off))
         let before = fixture.events.shown.count
         old.release()
+        await reload.value
+        await session.drawn()
+        // The old empty record would publish synchronously, even before
+        // the replacement's first draw could supersede it.
+        #expect(reads.values.count == (hasMarks ? 3 : 2))
+        #expect(fixture.events.shown.count == before + (hasMarks ? 1 : 0))
+        #expect(fixture.last.count == (hasMarks ? 1 : 0))
+        #expect(fixture.last.status == (hasMarks ? .read : .off))
+    }
+
+    @Test func reloadsDuringAPollShareOneFollowUp() async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let poll = Gate()
+        defer { poll.release() }
+        let reads = Log<String>()
+        var ops = Session.Operations()
+        let snapshot = ops.snapshot
+        ops.snapshot = { store, place in
+            if reads.append("start") == 1 { await poll.pause() }
+            let read = await snapshot(store, place)
+            reads.append("finish")
+            return read
+        }
+        let fixture = Fixture(operations: ops)
+        let following = try await poll.runUntilPausedOrFinished { await fixture.start(root, body) }
+        for _ in 0..<3 { await fixture.session.reload() }
+        #expect(reads.values == ["start"])
+        poll.release()
         await following.value
-        #expect(fixture.events.shown.count == before)
-        #expect(fixture.last.count == 0)
+        #expect(reads.values == ["start", "finish", "start", "finish"])
+    }
+
+    @Test(arguments: [false, true])
+    func aSyncClearBetweenSnapshotsCannotBringBackTheOldMarks(pauseBeforeSnapshot: Bool) async throws {
+        let root = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try markedStore(root)
+        let poll = Gate()
+        defer { poll.release() }
+        let starts = Log<Place>()
+        let reads = Log<Bool>()
+        var ops = Session.Operations()
+        let snapshot = ops.snapshot
+        ops.snapshot = { store, place in
+            let nextPoll = starts.append(place) == 2
+            if nextPoll && pauseBeforeSnapshot { await poll.pause() }
+            let read = await snapshot(store, place)
+            // Sync clears the marks after whichever request reaches the
+            // store first. Starting a read first needn't win that lock.
+            if reads.append(read?.modified != nil) == 2 {
+                do { try store.remove(writingID: place.writingID) }
+                catch { Issue.record(error) }
+            }
+            if nextPoll && !pauseBeforeSnapshot { await poll.pause() }
+            return read
+        }
+        let fixture = Fixture(operations: ops)
+        // Let the first poll draw the marks, then overlap the next with a reload.
+        fixture.clock.onSleep = { [clock = fixture.clock] _ in
+            if clock.registered.count > 1 { throw CancellationError() }
+            await fixture.session.drawn()
+        }
+        defer { fixture.clock.onSleep = nil }
+        let following = try await poll.runUntilPausedOrFinished {
+            await fixture.session.follow(writingID: "w", text: body, libraryRootURL: root, isShown: true)
+        }
+        try #require(fixture.last.count == 1)
+        let before = fixture.events.shown.count
+        await fixture.session.reload()
+        poll.release()
+        await following.value
+        await fixture.session.drawn()
+        #expect(reads.values == [true, true, false])
+        #expect(fixture.events.shown.dropFirst(before).map(\.count) == [0])
+        #expect(fixture.last.status == .read && fixture.last.restorable.isEmpty)
     }
 
     @Test func aReadAcrossACompletedWriteIsDropped() async throws {
@@ -778,8 +819,8 @@ struct LampWritingReviewSessionTests {
         let fixture = Fixture(operations: ops)
         await fixture.start(root, body)
         #expect(fixture.last.restorable.count == 1)
-        let reload = Task { await fixture.session.reload() }
-        await gate.entered()
+        let reload = try await gate.runUntilPausedOrFinished { await fixture.session.reload() }
+        #expect(reads.values.count == 2)
         fixture.session.clearAll()
         await fixture.finish()
         let cleared = fixture.events.shown.count
@@ -811,9 +852,9 @@ struct LampWritingReviewSessionTests {
         await fixture.start(root, body)
         let before = fixture.events.shown.count
         let one = session.clear(range: (body as NSString).range(of: "five"))
-        await first.entered()
-        session.clearAll()
-        await second.entered()
+        try await first.waitForResult(of: one)
+        try await second.waitForResult(of: session.clearAll())
+        #expect(writes.values.count == 2)
         first.release()
         _ = await one?.value
         session.clear(markedMarkdown: "Elsewhere")
@@ -989,16 +1030,17 @@ struct LampWritingReviewSessionTests {
         events.owed = [a]
         let page = body + " More."
         let request = Session.Clear.passages((page as NSString).range(of: "alpha"), page)
-        fixture.session.clear(markedMarkdown: marking("alpha", in: page), pageText: page)
-        await first.entered()
+        let passages = fixture.session.clear(markedMarkdown: marking("alpha", in: page), pageText: page)
+        try await first.waitForResult(of: passages)
         events.owed.insert(b)
         let all = fixture.session.clearAll()
-        await second.entered()
+        try await second.waitForResult(of: all)
         let failed = fixture.session.clear(range: (body as NSString).range(of: "five"))
         #expect(events.registrations == [[a], [a, b], [a, b]])
         #expect(events.places == Array(repeating: Place(writingID: "w"), count: 3))
         #expect(events.pressed == [request, .all, .passages((body as NSString).range(of: "five"), body)])
         #expect(await failed?.value == false)
+        #expect(results.values.count == 3)
         second.release()
         #expect(await all?.value == true)
         #expect(events.readings.isEmpty)
@@ -1036,8 +1078,9 @@ struct LampWritingReviewSessionTests {
         #expect(chosen?.plan.marks == [id])
         #expect(chosen?.restored == "[The grey fox ran to the tall tree](https://example.org)")
         #expect(await session.pageRestore(ids: "bad,,ids", pageText: text) == nil)
-        let pending = Task { await session.restoring((text as NSString).range(of: "red")) }
-        await gate.entered()
+        let pending = try await gate.runUntilPausedOrFinished {
+            await session.restoring((text as NSString).range(of: "red"))
+        }
         session.clearAll()
         await fixture.finish()
         gate.release()
@@ -1061,6 +1104,21 @@ struct LampWritingReviewSessionTests {
         await fixture.start(root, new)
         let edited = "One alpha mine beta three.\n\nFour cinq six."
         #expect(await session.restoring(NSRange(location: 0, length: edited.utf16.count), in: edited) == .notExact)
+    }
+
+    /// Recording returns no task. Collect every reply until the operation
+    /// lets go of its callback, including the case where it never called it.
+    private func restoreReplies(_ record: (@escaping @MainActor (Bool) -> Void) -> Void) async -> [Bool] {
+        final class Replies {
+            let continuation: AsyncStream<Bool>.Continuation
+            init(_ continuation: AsyncStream<Bool>.Continuation) { self.continuation = continuation }
+            deinit { continuation.finish() }
+        }
+        let (stream, continuation) = AsyncStream<Bool>.makeStream()
+        record { [replies = Replies(continuation)] in replies.continuation.yield($0) }
+        var results: [Bool] = []
+        for await result in stream { results.append(result) }
+        return results
     }
 
     @Test func aRestoreAfterSwitchingRecordsOnlyThePromisedMarksInTheOriginalDocument() async throws {
@@ -1092,13 +1150,9 @@ struct LampWritingReviewSessionTests {
             }
             let shown = fixture.events.shown.count
             let held = restore.restored + " More."
-            let done = AsyncStream<Void>.makeStream()
-            var completions: [Bool] = []
-            session.recordRestore(restore, held: held, for: a, only: [dog.markID], remarkingUnread: false) {
-                completions.append($0)
-                done.continuation.finish()
+            let completions = await restoreReplies { reply in
+                session.recordRestore(restore, held: held, for: a, only: [dog.markID], remarkingUnread: false, then: reply)
             }
-            for await _ in done.stream {}
             await session.drawn()
             #expect(completions == [true])
             #expect(fixture.events.writes == [a] && fixture.events.holds == 0)
@@ -1137,13 +1191,11 @@ struct LampWritingReviewSessionTests {
         let later = accepted.restored + " More."
         session.textChanged(later)
         await fixture.settle()
-        let recorded = await withCheckedContinuation { continuation in
-            session.recordRestore(accepted, held: accepted.restored, for: Place(writingID: "w")) {
-                continuation.resume(returning: $0)
-            }
+        let recorded = await restoreReplies { reply in
+            session.recordRestore(accepted, held: accepted.restored, for: Place(writingID: "w"), then: reply)
         }
         await session.drawn()
-        #expect(recorded && session.text == later && fixture.last.text == later)
+        #expect(recorded == [true] && session.text == later && fixture.last.text == later)
         #expect(fixture.last.restorations.map(\.markID) == [next])
     }
 

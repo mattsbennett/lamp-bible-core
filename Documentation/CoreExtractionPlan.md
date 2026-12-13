@@ -273,7 +273,10 @@ until the owner says otherwise.
    - A fill can be accepted just as the place times out, and then report
      true for work that's dropped.
    - A carry checks the marks file exists before its stored check awaits,
-     so a sync deleting the file meanwhile has it written back empty.
+     so a sync deleting the file meanwhile has it written back empty. The
+     same early check means a first marks file that sync downloads during
+     the stored check isn't carried by that save; the next save takes it
+     (found by the phone at P7). Fix the two together.
    - A carry's generations are held weakly, so a library released with
      carries queued lets an overtaken one run.
    - A prose write with no document isn't in the line, so `drained()`
