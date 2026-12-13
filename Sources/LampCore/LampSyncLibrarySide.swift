@@ -133,6 +133,18 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// calls on one value.
     final class Gathered: @unchecked Sendable {
         private let lock = NSLock()
+        // A delete can land during the download, before install asks the
+        // library what it holds. Such a file must never become an install.
+        private var editableIDs: Set<LampExactID> = []
+
+        func gathered(modules: [LampEditableModule]) {
+            lock.withLock { editableIDs = Set(modules.map { LampExactID($0.id) }) }
+        }
+
+        func heldEditable(_ id: String) -> Bool {
+            lock.withLock { editableIDs.contains(LampExactID(id)) }
+        }
+
         private var revisions: [LampPersonalItemKind: LampLibrary.PersonalRevision] = [:]
         /// Each highlight set's state (`highlightState`), by set ID, whatever
         /// module it is published as; nil until a gather read highlights.
@@ -221,12 +233,27 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         /// it. Without this a set stays unpublished for ever: a set with no
         /// recorded module ID is skipped rather than given a fresh one, and
         /// the ID only exists in the module already on the server.
-        public private(set) var highlightModuleIDsBySet: [String: String] = [:]
+        public var highlightModuleIDsBySet: [String: String] { lock.withLock { highlights } }
+
+        public struct SkippedItem: Equatable, Sendable {
+            public let path: String
+            public let kind: LampPersonalItemKind
+            public let title: String
+        }
+
+        private let lock = NSLock()
+        private var highlights: [String: String] = [:]
+        private var skipped: [SkippedItem] = []
+        public var skippedItems: [SkippedItem] { lock.withLock { skipped } }
+
+        public func note(skipped item: SkippedItem) {
+            lock.withLock { skipped.append(item) }
+        }
 
         public init() {}
 
         public func note(setID: String, moduleID: String) {
-            highlightModuleIDsBySet[setID] = moduleID
+            lock.withLock { highlights[setID] = moduleID }
         }
     }
 
@@ -300,22 +327,14 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// what stops the two devices trading encodings for ever. Unless the
     /// reader changed the collection while the pass ran (`Gathered`): then
     /// nil, so the change isn't recorded as sent and the next pass publishes
-    /// it. Everything else is stored as it arrived, so the bytes received
-    /// are the truth about it and nil says so.
+    /// it. An editable module also withholds agreement when the file
+    /// lacks the winning record. Installed files keep the bytes received.
     @discardableResult
     public func install(_ path: String, from url: URL) async throws -> String? {
         guard let kind = LampSyncFolderLayout.kind(of: path) else {
             throw PassError.unsupported(path)
         }
         switch kind {
-        case .module(.notes) where Self.mergedIntoTheLibrary(path):
-            let span = try await library.importNotesForSync(from: try named(url, as: path))
-            try await downloadNoteMedia()
-            let exported = try await digestOfOwnExport(
-                .notes,
-                remoteModuleID: Self.remoteNotesModuleID, filename: "notes.lamp"
-            )
-            return try await agrees(.note, span) ? exported : nil
         case .module(.highlights):
             let file = try named(url, as: path)
             // Read before importing: the set ID is in the module, and this is
@@ -336,14 +355,36 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                   )
             else { return nil }
             return try? LampSyncContentRevision.digest(forFileAt: exported)
-        case .module(.devotionals) where Self.mergedIntoTheLibrary(path):
-            let span = try await installWritings(from: try named(url, as: path))
-            let exported = try await digestOfOwnExport(
-                .writing,
-                remoteModuleID: Self.remoteWritingModuleID, filename: "\(Self.remoteWritingModuleID).lamp"
-            )
-            return try await agrees(.devotional, span) ? exported : nil
         case .module(let folder):
+            guard let id = LampSyncFolderLayout.remoteModuleID(of: path),
+                  let expected = LampModuleKind.allCases.first(where: { LampSyncContentKind($0) == folder })
+            else { throw PassError.unsupported(path) }
+            if expected == .notes || expected == .devotional {
+                let collection = Self.mergedIntoTheLibrary(path)
+                let held = collection ? false : try await library.editableModule(id: id) != nil
+                switch LampSyncEditableModules.arrivalRoute(
+                    collection: collection, heldEditable: held || gathered.heldEditable(id)
+                ) {
+                case .mergeCollection where expected == .notes:
+                    let span = try await library.importNotesForSync(from: try named(url, as: path))
+                    try await downloadNoteMedia()
+                    let exported = try await digestOfOwnExport(
+                        .notes,
+                        remoteModuleID: Self.remoteNotesModuleID, filename: "notes.lamp"
+                    )
+                    return try await agrees(.note, span) ? exported : nil
+                case .mergeCollection:
+                    let span = try await installWritings(path: path, from: try named(url, as: path))
+                    let exported = try await digestOfOwnExport(
+                        .writing,
+                        remoteModuleID: Self.remoteWritingModuleID, filename: "\(Self.remoteWritingModuleID).lamp"
+                    )
+                    return try await agrees(.devotional, span) ? exported : nil
+                case .mergeModule:
+                    return try await mergeEditableModule(id: id, kind: expected, path: path, from: url)
+                case .install: break
+                }
+            }
             // Commentary and lexicon pictures arrive as manifest members.
             // A module carrying its own pictures in a `module_media`
             // table, put on the server by hand, has them placed by core,
@@ -351,9 +392,6 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             // recorded is the one downloaded, so the next pass sees the
             // stored module differ and publishes it stripped, and the
             // pictures beside it as members of their own (plan D7).
-            guard let id = LampSyncFolderLayout.remoteModuleID(of: path),
-                  let expected = LampModuleKind.allCases.first(where: { LampSyncContentKind($0) == folder })
-            else { throw PassError.unsupported(path) }
             let installation = try await library.installReporting(
                 from: try named(url, as: path), expectedID: id, expectedKind: expected
             )
@@ -454,7 +492,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// Returns the writings' revision either side of the import.
     @discardableResult
     private func installWritings(
-        from url: URL
+        path: String, from url: URL
     ) async throws -> (before: LampLibrary.PersonalRevision, after: LampLibrary.PersonalRevision) {
         let incoming = try await library.personalDevotionalCandidates(from: url)
         let span = try await library.importWritingsForSync(from: url)
@@ -466,10 +504,50 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         ) { path in
             try await readRemote(path)
         }
-        for id in span.skippedIDs {
-            log(.warning, "Skipped a writing held by another module", id)
-        }
+        reportSkipped(span.skipped, kind: .devotional, path: path)
         return (span.before, span.after)
+    }
+
+    private func reportSkipped(_ items: [(id: String, title: String)], kind: LampPersonalItemKind, path: String) {
+        for item in items {
+            let noun = kind == .note ? "note" : "writing"
+            log(.warning, "Skipped a \(noun) held by another module", item.id)
+            learned.note(skipped: .init(path: path, kind: kind, title: item.title))
+        }
+    }
+
+    private func mergeEditableModule(
+        id: String, kind: LampModuleKind, path: String, from url: URL
+    ) async throws -> String? {
+        let span: LampLibrary.EditableModuleSyncSpan
+        do {
+            span = try await library.mergeEditableModuleForSync(from: url, expectedID: id, expectedKind: kind)
+        } catch LampLibraryError.moduleNotFound {
+            throw PassError.deletedHereDuringThePass(path, here: here)
+        }
+        let result = span.result
+        if kind == .devotional {
+            // A writing cannot be exported until its pictures are here.
+            let retained = try await library.storedWritings(moduleID: id)
+                .filter { result.incomingWritingIDs.contains(LampExactID($0.id)) }
+            try await LampSyncDevotionalMedia.downloadToLibrary(
+                for: retained, from: id, into: library.rootURL, readRemote: readRemote
+            )
+        }
+        let itemKind: LampPersonalItemKind = kind == .notes ? .note : .devotional
+        reportSkipped(result.skipped, kind: itemKind, path: path)
+        let digest: String
+        do {
+            let file = try await exportEditableModule(id: id, path: path)
+            digest = try LampSyncContentRevision.digest(forFileAt: file)
+        } catch {
+            try Task.checkCancellation()
+            return nil
+        }
+        let unchanged = try await agrees(itemKind, (span.before, span.after))
+        return LampSyncEditableModules.answersOwnExport(
+            unchanged: unchanged, held: result.heldRecord ?? result.arrivedRecord, arrived: result.arrivedRecord
+        ) ? digest : nil
     }
 
     /// `Gathered.agrees`, with the revision read after the export.
@@ -520,8 +598,12 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                   ownerID: LampLibrary.noteModuleMediaOwnerID(components[1])
               )?.appendingPathComponent(components[2])
         else { throw PassError.unsupported(remotePath) }
-        try await library.withInstalledNoteMediaFolder(moduleID: components[1]) {
-            try place(url, at: destination)
+        try await library.withNoteModuleMediaFolder(moduleID: components[1]) { heldEditable in
+            if heldEditable {
+                try placeIfAbsent(url, at: destination, remotePath: remotePath)
+            } else {
+                try place(url, at: destination)
+            }
         }
     }
 
@@ -692,8 +774,8 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         return !Self.mergedIntoTheLibrary(path)
     }
 
-    /// Takes in files both sides changed. Only merged collections and
-    /// review marks can go back up. Installed modules keep the server's copy.
+    /// Takes in files both sides changed. Merged collections, editable modules
+    /// and review marks can go back up. Installed modules keep the server's copy.
     ///
     /// One call for the group, and the import is by value — `forSync: true` —
     /// so a copy that only differs in how this client spells it is not a
@@ -768,6 +850,11 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                     try held.write(to: copy, options: .atomic)
                     republish[path] = copy
                 }
+            case .module(.notes), .module(.devotionals):
+                guard let id = LampSyncFolderLayout.remoteModuleID(of: path),
+                      let module = try await library.editableModule(id: id),
+                      kind == .module(LampSyncContentKind(module.kind)) else { continue }
+                republish[path] = try await exportEditableModule(id: id, path: path)
             default:
                 // Nothing else is merged: a read-only module is replaced
                 // wholesale, and media, a commentary's pictures among them,
@@ -778,7 +865,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         return republish
     }
 
-    /// The three editable collections, exported ready to publish.
+    /// The three collections and the editable modules, exported ready to publish.
     ///
     /// The same export a merge re-runs afterwards, so there is one place that
     /// knows notes and writings go out through the adapter under the phone's
@@ -793,8 +880,31 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// module anywhere be given a fresh one.
     public func editableCollections(
         highlightModuleID: (String) -> String?
-    ) async throws -> (candidates: [LampSyncLocalFiles.Candidate], skipped: [String]) {
+    ) async throws -> (candidates: [LampSyncLocalFiles.Candidate], skipped: [String], refused: [String: String]) {
+        try await editableCollections(modules: library.editableModules(), highlightModuleID: highlightModuleID)
+    }
+
+    func editableCollections(
+        modules: [LampEditableModule], highlightModuleID: (String) -> String?
+    ) async throws -> (candidates: [LampSyncLocalFiles.Candidate], skipped: [String], refused: [String: String]) {
+        gathered.gathered(modules: modules)
         var candidates: [LampSyncLocalFiles.Candidate] = []
+        var refused: [String: String] = [:]
+        func gatherModules(_ kind: LampModuleKind) async throws {
+            for module in modules where module.kind == kind {
+                try Task.checkCancellation()
+                let content = LampSyncContentKind(kind)
+                let path = try LampSyncFolderLayout.modulePath(kind: content, moduleID: module.id)
+                do {
+                    let file = try await exportEditableModule(id: module.id, path: path)
+                    candidates.append(.init(path: path, kind: .module(content), url: file))
+                } catch {
+                    try Task.checkCancellation()
+                    refused[path] = error.localizedDescription
+                }
+            }
+        }
+
         // Each revision read before its export, so a change between the two
         // reads as one made since: one needless publish, never a lost one.
         gathered.gathered(.note, at: try await library.personalRevision(of: .note))
@@ -806,6 +916,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                 remoteModuleID: Self.remoteNotesModuleID, filename: "notes.lamp"
             )
         ))
+        try await gatherModules(.notes)
         gathered.gathered(.devotional, at: try await library.personalRevision(of: .devotional))
         candidates.append(try LampSyncLocalFiles.personalModuleCandidate(
             remoteModuleID: Self.remoteWritingModuleID,
@@ -816,6 +927,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             )
         ))
 
+        try await gatherModules(.devotional)
         var skipped: [String] = []
         gathered.gatheringHighlights()
         for set in try await library.highlightSets() {
@@ -833,7 +945,14 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                 remoteModuleID: moduleID, kind: .highlights, at: url
             ))
         }
-        return (candidates, skipped)
+        return (candidates, skipped, refused)
+    }
+
+    private func exportEditableModule(id: String, path: String) async throws -> URL {
+        let file = workspace.appendingPathComponent("Editable").appendingPathComponent(path)
+        try fileManager.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try await library.editableModuleArchive(id: id).write(to: file, options: .atomic)
+        return file
     }
 
     /// One editable collection, as the file it is published as.

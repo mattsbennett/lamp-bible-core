@@ -479,7 +479,7 @@ struct LampEditableModuleTests {
         let (library, file) = try await incomingWritings()
         if sync {
             let result = try await library.importWritingsForSync(from: file)
-            #expect(result.skippedIDs == ["a", "b"])
+            #expect(result.skipped.map(\.id) == ["a", "b"])
         } else {
             let result = try await library.importPersonalDevotional(from: file)
             #expect(result.skippedIDs == ["a", "b"])

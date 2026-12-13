@@ -20,6 +20,7 @@ public struct LampSyncLibraryPass {
         public let outcome: LampSyncBundlePass.Outcome
         public let gaps: [LampSyncLocalFiles.Unreadable]
         public let skippedHighlightSets: [String]
+        public let skippedItems: [LampSyncLibrarySide.Learned.SkippedItem]
         public let manifest: LampSyncLibraryManifest
         /// The Mac defaults' merge, so the disputed preferences can be shown.
         /// A client part handles its own preferences and leaves this nil.
@@ -312,6 +313,9 @@ public struct LampSyncLibraryPass {
             highlightModuleIDs,
             existingSetIDs: try await library.highlightSets().map(\.id)
         )
+        // Writing sorts before WritingMedia. Keep the revision and digest
+        // from a module's early fetch, never the picture's bytes.
+        var fetched: [LampExactID: (url: URL, revision: String?, digest: String)] = [:]
         let passLibrary = LampSyncLibrarySide(
             library: library, workspace: staging, fileManager: fileManager, defaults: defaults, learned: learned,
             highlightSetIDsByModule: setIDsByModule,
@@ -320,6 +324,17 @@ public struct LampSyncLibraryPass {
         ) { path in
             guard let file = try await store.read(path: path) else {
                 throw PassError.incompleteRemoteImport([path])
+            }
+            if LampSyncFolderLayout.kind(of: path) == .devotionalMedia {
+                let parts = LampPath.components(path)
+                if parts.count == 4, parts[1] != LampSyncLibrarySide.remoteWritingModuleID,
+                   let folder = LampPortableDevotionalMedia.folderURL(
+                       rootURL: library.rootURL, scope: .devotional, ownerID: parts[2]
+                   ) {
+                    fetched[LampExactID(path)] = (
+                        folder.appendingPathComponent(parts[3]), file.revision, LampSyncContentRevision.digest(for: file.data)
+                    )
+                }
             }
             return file.data
         }
@@ -388,7 +403,9 @@ public struct LampSyncLibraryPass {
                 skippedHighlightSets = gathered.skippedHighlightSets
                 observation = gathered.observation
                 carriedDeletions = gathered.gathered.deletedLocally
-                return gathered.gathered
+                var files = gathered.gathered
+                files.fetchedMedia = { fetched[LampExactID($0)] }
+                return files
             },
             records: &records,
             mergingVersion: { bundle, version in
@@ -505,7 +522,7 @@ public struct LampSyncLibraryPass {
         try clientCommit.get()
         return Result(
             outcome: outcome, gaps: gaps, skippedHighlightSets: skippedHighlightSets,
-            manifest: manifest, preferences: plannedSettings?.merge
+            skippedItems: learned.skippedItems, manifest: manifest, preferences: plannedSettings?.merge
         )
     }
 
@@ -540,7 +557,23 @@ public struct LampSyncLibraryPass {
 
         let modules = try await library.installedModuleFiles()
         let placed = LampSyncLocalFiles.installedModules(modules, here: here)
-        candidates += placed.candidates
+        let editable = try await library.editableModules()
+        let byKey = Dictionary(editable.map { (LampBookMediaFiles.fileSystemKey($0.id), $0) },
+                               uniquingKeysWith: { first, _ in first })
+        for candidate in placed.candidates {
+            guard candidate.kind == .module(.notes) || candidate.kind == .module(.devotionals),
+                  let id = LampSyncFolderLayout.remoteModuleID(of: candidate.path),
+                  let owner = byKey[LampBookMediaFiles.fileSystemKey(id)] else {
+                candidates.append(candidate)
+                continue
+            }
+            // An interrupted conversion can leave both copies. Only the
+            // editable module may publish at its path or use its folder.
+            let path = try LampSyncFolderLayout.modulePath(kind: LampSyncContentKind(owner.kind), moduleID: owner.id)
+            if !LampExactID.same(path, candidate.path) {
+                result.gathered.refused[candidate.path] = "Its ID is in use by the editable module “\(owner.id)”."
+            }
+        }
         result.gaps += placed.unplaceable
 
         // A set's module ID exists only inside the module it was published
@@ -573,11 +606,12 @@ public struct LampSyncLibraryPass {
             }
         }
 
-        let collections = try await passLibrary.editableCollections { setID in
+        let collections = try await passLibrary.editableCollections(modules: editable) { setID in
             moduleIDs[setID]
         }
         candidates += collections.candidates
         result.skippedHighlightSets = collections.skipped
+        for (path, reason) in collections.refused { result.gathered.refused[path] = reason }
 
         // A merged collection can leave no file, as an empty highlight
         // set does. The pass honours that claim only with a recorded install.
@@ -626,7 +660,9 @@ public struct LampSyncLibraryPass {
 
         // A notes module's pictures, which are not inside its .lamp either.
         let notesModulePictures = LampSyncLocalFiles.noteModuleMedia(
-            for: try await library.noteModuleMediaFilenames(),
+            for: try await library.noteModuleMediaFilenames().filter {
+                byKey[LampBookMediaFiles.fileSystemKey($0.moduleID)] == nil
+            },
             inLibraryAt: library.rootURL,
             fileManager: fileManager
         )
@@ -639,6 +675,21 @@ public struct LampSyncLibraryPass {
             notesModulePictures.missing,
             candidates: notesModulePictures.candidates, manifest: manifest
         )
+
+        for module in editable {
+            try Task.checkCancellation()
+            let path = try LampSyncFolderLayout.modulePath(kind: LampSyncContentKind(module.kind), moduleID: module.id)
+            do {
+                let files = try await library.editableModuleMedia(id: module.id, members: mediaMembers)
+                candidates += files.candidates
+                result.gaps += LampSyncLocalFiles.unresolved(
+                    files.missing, candidates: files.candidates, manifest: manifest
+                )
+            } catch {
+                try Task.checkCancellation()
+                result.gathered.refused[path] = error.localizedDescription
+            }
+        }
 
         // A book's pictures, for the books in the library and any the
         // manifest already names — the gate that keeps a picture belonging to

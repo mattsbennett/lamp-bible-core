@@ -26,8 +26,8 @@ public protocol LampSyncPassLibrary {
     /// ignore it.
     func install(_ path: String, from url: URL, agreedDigest: String?) async throws -> String?
 
-    /// Whether a change on both sides replaces one file independently of
-    /// the group this client merges together.
+    /// Whether a path changed on both sides is settled on its own, apart from
+    /// the group, replaced whole or merged and published as `reconcile` answers.
     func reconcilesIndependently(_ path: String) -> Bool
 
     /// Reconciles the files both sides changed, having downloaded each.
@@ -215,6 +215,9 @@ public struct LampSyncBundlePass {
     public struct Gathered {
         /// Every local file: its remote path, its kind and its digest.
         public var local: [LampSyncLocalFile] = []
+        /// A module can need an attachment to re-export before its planned
+        /// download. Accept the same response once the library has placed it.
+        package var fetchedMedia: ((String) -> (url: URL, revision: String?, digest: String)?)?
         package var sourceAttachments: [String: LampSyncSourceAttachment]?
         /// What this client has deleted since its last pass, by remote path.
         public var deletedLocally: [String: Int64] = [:]
@@ -558,6 +561,12 @@ public struct LampSyncBundlePass {
         //    (`Verification/SyncMerge.lean`: `aPartialTreeImportIsCompletedByTheNextPass`.)
         var staged: [(path: String, revision: String?, digest: String?)] = []
         for path in plan.downloads.sorted() {
+            if let media = gathered.fetchedMedia?(path),
+               (try? LampSyncOpenFile.with(media.url) { try $0.digest() }) == media.digest {
+                records.recordInstall(path, in: source, revision: media.revision, digest: media.digest)
+                outcome.installed.append(path)
+                continue
+            }
             do {
                 try await LampSyncScratchFile.with { scratch in
                     guard let downloaded = try await store.read(path: path, into: scratch) else {

@@ -3203,6 +3203,57 @@ theorem aRenameHoldsWhereItWasMade (now : Nat) (held : ModuleRecord) (bytes : Na
   apply aLaterRenameWins
   cases h : held.renamedAt <;> simp [edit, stampRecord, h, optKey] <;> omega
 
+def moduleFileReadOnly : Option Nat → Bool
+  | none => false
+  | some flag => flag != 1
+
+inductive ArrivalRoute where
+  | mergeCollection | mergeModule | install
+  deriving DecidableEq, Repr
+
+def arrivalRoute (collection heldEditable : Bool) : ArrivalRoute :=
+  if collection then .mergeCollection else if heldEditable then .mergeModule else .install
+
+inductive Holding where
+  | absent | installed | editable
+  deriving DecidableEq, Repr
+
+def holdingAfterArrival (held : Holding) : Holding :=
+  match arrivalRoute false (held == .editable) with
+  | .mergeModule => .editable
+  | .install => .installed
+  | .mergeCollection => held
+
+def answersOwnExport (unchanged : Bool) (held arrived : ModuleRecord) : Bool :=
+  unchanged && Decidable.decide (joinRecord held arrived = arrived)
+
+theorem aFileThatSaysNothingIsEditable : moduleFileReadOnly none = false := rfl
+
+-- Only the holding chooses the route. The file cannot change it.
+theorem anEditableModuleIsNeverMadeReadOnly :
+    holdingAfterArrival .editable = .editable := rfl
+
+theorem anArrivalNeverMakesAModuleEditable (held : Holding) (h : held ≠ .editable) :
+    holdingAfterArrival held = .installed := by
+  cases held <;> first | rfl | contradiction
+
+theorem aRecordTheFileLacksGoesBackUp (held arrived : ModuleRecord) (h : recordAfter held arrived) :
+    answersOwnExport true held arrived = false := by
+  have ne : held ≠ arrived := by
+    intro eq
+    subst arrived
+    simp [recordAfter] at h
+  simp [answersOwnExport, joinRecord, h, ne]
+
+theorem aDroppedRenameTimeGoesBackUp (t a b : Nat) :
+    answersOwnExport true ⟨some t, a⟩ ⟨none, b⟩ = false := by
+  apply aRecordTheFileLacksGoesBackUp
+  simp [recordAfter, optKey]
+
+theorem theJoinedRecordIsAgreed (held arrived : ModuleRecord) (h : ¬ recordAfter held arrived) :
+    answersOwnExport true held arrived = true := by
+  simp [answersOwnExport, joinRecord, h]
+
 /-! ### What a pass does with each file
 
 `LampSyncFilePlan.plan` decides, per path, from the manifest entry, this
@@ -6067,6 +6118,17 @@ def fieldName (fresh : Nat) : Option PrefField → String
   | some f => optNat f.value ++ "@" ++ (if f.revision == fresh then "fresh" else toString f.revision)
 
 #eval show IO Unit from do
+  for flag in [none, some 0, some 1, some 2] do
+    IO.println <| conformanceLine "moduleFileReadOnly" [optNat flag, toString (moduleFileReadOnly flag)]
+  for collection in [true, false] do
+    for held in [true, false] do
+      let route := match arrivalRoute collection held with
+        | .mergeCollection => "mergeCollection"
+        | .mergeModule => "mergeModule"
+        | .install => "install"
+      IO.println <| conformanceLine "arrivalRoute" [toString collection, toString held, route]
+
+#eval show IO Unit from do
   for t in [none, some 0, some 2] do
     for now in [0, 2, 5] do
       IO.println <| conformanceLine "moduleRecordStamp"
@@ -6077,6 +6139,10 @@ def fieldName (fresh : Nat) : Option PrefField → String
           let joined := joinRecord ⟨t, a⟩ ⟨u, b⟩
           IO.println <| conformanceLine "moduleRecord"
             [optNat t, toString a, optNat u, toString b, optNat joined.renamedAt, toString joined.bytes]
+          for unchanged in [true, false] do
+            IO.println <| conformanceLine "moduleExportAgreed"
+              [toString unchanged, optNat t, toString a, optNat u, toString b,
+               toString (answersOwnExport unchanged ⟨t, a⟩ ⟨u, b⟩)]
 
 #eval show IO Unit from do
   for c in [0, 1, 2] do

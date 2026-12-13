@@ -31,7 +31,7 @@ the code it describes:
   any error or warning.
 - **The model and Swift answer alike.** The model's last section prints a table
   for each decision that has a Swift counterpart: its inputs and the model's
-  answer, 12,028 cases across 93 decisions. `SyncModelConformanceTests` asks the
+  answer, 12,684 cases across 96 decisions. `SyncModelConformanceTests` asks the
   shipped Swift decision every one of those questions. A decision changed on one
   side and not the other fails the suite and names the case that differs. So
   does a table with no Swift check, or a check with no table.
@@ -348,6 +348,20 @@ The join is independent of arrival order and repetition (`joinRecord_comm`,
 time even with a slow clock (`aRenameHoldsWhereItWasMade`). The tables
 `moduleRecord` and `moduleRecordStamp` check both decisions. The items
 themselves follow the personal import and deletion rules below.
+
+An arriving notes or writing file goes by the ID the library holds, never
+by the file's flag (`anEditableModuleIsNeverMadeReadOnly`). A held editable
+module merges its items independently of the collections. Other modules
+install whole. The `moduleFileReadOnly` and `arrivalRoute` tables check the
+flag and the route separately.
+
+A device holding a later record answers an older writer's undated file
+with its own export on the next pass (`aRecordTheFileLacksGoesBackUp`).
+Two libraries holding different timed records therefore meet at the join
+(`joinRecord_comm`). The `moduleExportAgreed` table checks when the pass
+may record its own export as agreed. As with the collections, an item
+missing from the arriving file alone waits for the next local change to
+the module before it goes back up.
 
 ### Records, conflicts and deletions
 

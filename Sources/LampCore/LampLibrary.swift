@@ -2864,7 +2864,7 @@ public actor LampLibrary {
                                    arguments: [id])
     }
 
-    private func storedWritings(moduleID: String, query: String?) throws -> [LampDevotional] {
+    func storedWritings(moduleID: String, query: String? = nil) throws -> [LampDevotional] {
         try openUserDatabase().read { try storedWritings($0, moduleID: moduleID, query: query) }
     }
 
@@ -4642,14 +4642,20 @@ public actor LampLibrary {
     /// An installed module's picture can arrive before its archive. Keep the
     /// check and copy under the ID lock so it cannot overwrite the pictures
     /// of an editable module under another spelling on this disk.
-    func withInstalledNoteMediaFolder(moduleID: String, place: @Sendable () throws -> Void) throws {
+    func withNoteModuleMediaFolder(
+        moduleID: String, place: @Sendable (_ heldEditable: Bool) throws -> Void
+    ) throws {
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
         let key = LampBookMediaFiles.fileSystemKey(moduleID)
-        if try editableModuleIDs().contains(where: { LampBookMediaFiles.fileSystemKey($0) == key }) {
+        let ids = try editableModuleIDs()
+        if ids.contains(where: { LampExactID.same($0, moduleID) }) {
+            try place(true)
+        } else if ids.contains(where: { LampBookMediaFiles.fileSystemKey($0) == key }) {
             throw LampLibraryError.reservedModuleIdentifier(moduleID)
+        } else {
+            try place(false)
         }
-        try place()
     }
 
     private static func editableModule(_ row: Row) throws -> LampEditableModule {
@@ -4694,7 +4700,8 @@ public actor LampLibrary {
         let installed = try installedModules().map(\.id)
         return try openUserDatabase().write { db in
             try insertEditableModule(db, kind: kind, id: id, installed: installed, record: .init(
-                name: name, description: description, author: author, version: version, renamedAt: renamedAt
+                name: name, description: description, author: author, version: version,
+                renamedAt: LampSyncEditableModules.renameTime(renamedAt)
             ))
         }
     }
@@ -4775,9 +4782,20 @@ public actor LampLibrary {
 
     /// The compressed database. Its pictures and recordings travel beside it.
     public func editableModuleArchive(id: String) async throws -> Data {
+        guard let kind = try editableModule(id: id)?.kind else { throw LampLibraryError.moduleNotFound(id) }
+        // As for the collections, take the stamp before reading the entries.
+        let key = "editable:\(id)"
+        let stamp = try personalTableRevision(kind == .notes ? .note : .devotional)
+        let media = kind == .devotional ? devotionalMediaFingerprint() : nil
+        if let held = personalArchives[key], held.stamp == stamp, held.media == media {
+            return held.bytes
+        }
+        let generation = personalArchiveGeneration
         let (module, items) = try editableContents(id: id)
+        guard module.kind == kind else { throw LampLibraryError.reservedModuleIdentifier(id) }
         let root = rootURL
-        return try await Task.detached(priority: .utility) {
+        personalArchiveCompiles += 1
+        let bytes = try await Task.detached(priority: .utility) {
             switch items {
             case .notes(let notes, _):
                 return try LampPersonalFile.archive(module, entrySchema: LampPersonalNotesFile.schema) { db in
@@ -4791,28 +4809,48 @@ public actor LampLibrary {
                 }
             }
         }.value
+        if generation == personalArchiveGeneration {
+            personalArchives[key] = PersonalArchive(stamp: stamp, media: media, bytes: bytes)
+        }
+        return bytes
     }
 
-    /// Only files the module references. An explicit ID can inherit a folder
-    /// containing pictures from before conversion that no note names.
-    public func editableModuleMedia(id: String) throws -> (
+    /// Publish referenced pictures. A stray picture inherited with the
+    /// folder can only answer for a file the manifest already names.
+    public func editableModuleMedia(id: String, members: Set<String> = []) throws -> (
         candidates: [LampSyncLocalFiles.Candidate], missing: [LampSyncLocalFiles.Unreadable]
     ) {
         switch try editableContents(id: id).1 {
         case .notes(let notes, _):
             var seen = Set<LampExactID>()
-            let names = try notes.flatMap { try LampPortableDevotionalMedia.filenames(in: $0.mediaJSON) }
+            var names = try notes.flatMap { try LampPortableDevotionalMedia.filenames(in: $0.mediaJSON) }
                 .filter { seen.insert(LampExactID($0)).inserted }
+            if !members.isEmpty, let folder = LampPortableDevotionalMedia.folderURL(
+                rootURL: rootURL, scope: .note, ownerID: Self.noteModuleMediaOwnerID(id)
+            ), let files = try? fileManager.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isRegularFileKey]) {
+                for file in files {
+                    let name = file.lastPathComponent
+                    guard let path = try? LampSyncFolderLayout.noteModuleMediaPath(moduleID: id, filename: name),
+                          members.contains(path), seen.insert(LampExactID(name)).inserted,
+                          (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+                    else { continue }
+                    names.append(name)
+                }
+            }
             return LampSyncLocalFiles.noteModuleMedia(for: [(id, names)], inLibraryAt: rootURL, fileManager: fileManager)
         case .writings(let writings):
             return LampSyncLocalFiles.devotionalMedia(
-                for: writings, remoteModuleID: id, inLibraryAt: rootURL, fileManager: fileManager
+                for: writings, remoteModuleID: id, inLibraryAt: rootURL, members: members, fileManager: fileManager
             )
         }
     }
 
     public struct EditableModuleImportResult: Sendable {
         public let module: LampEditableModule
+        public let heldRecord: LampSyncEditableModules.ModuleRecord?
+        public let arrivedRecord: LampSyncEditableModules.ModuleRecord
+        /// Keep the file's IDs so sync can fetch pictures without unpacking it again.
+        let incomingWritingIDs: Set<LampExactID>
         public let importedCount: Int
         public let skippedCount: Int
         /// Items another module owns, using the verse when a note has no title.
@@ -4832,34 +4870,74 @@ public actor LampLibrary {
         return kind
     }
 
-    /// Take the file into the module it names. For sync, merge the deletion
+    /// Phone conversion and hand import can create the named module.
+    /// The pass never calls this. For conversion, merge the deletion
     /// ledger first. A hand import restores deleted items and stops on a tie
     /// with different content, just as an import into the collections does.
     @discardableResult
     public func importEditableModule(from url: URL, forSync: Bool = false) throws -> EditableModuleImportResult {
+        try takeInEditableModule(from: url, forSync: forSync, creates: true, honoursReadOnly: true,
+                                 expectedID: nil, expectedKind: nil)
+    }
+
+    public struct EditableModuleSyncSpan: Sendable {
+        public let before: PersonalRevision, after: PersonalRevision
+        public let result: EditableModuleImportResult
+    }
+
+    /// Read both revisions in this turn. Only a module still held when
+    /// the write runs may take in an arrival, whatever its file's flag.
+    func mergeEditableModuleForSync(
+        from url: URL, expectedID: String, expectedKind: LampModuleKind
+    ) throws -> EditableModuleSyncSpan {
+        let kind: LampPersonalItemKind = expectedKind == .notes ? .note : .devotional
+        let before = try personalRevision(of: kind)
+        let result = try takeInEditableModule(
+            from: url, forSync: true, creates: false, honoursReadOnly: false,
+            expectedID: expectedID, expectedKind: expectedKind
+        )
+        return EditableModuleSyncSpan(before: before, after: try personalRevision(of: kind), result: result)
+    }
+
+    private func takeInEditableModule(
+        from url: URL, forSync: Bool, creates: Bool, honoursReadOnly: Bool,
+        expectedID: String?, expectedKind: LampModuleKind?
+    ) throws -> EditableModuleImportResult {
         let scope = LampSecurityScope(url)
         defer { scope.end() }
         return try readStudyArchive(at: url, fallbackModuleID: "") { db, databaseURL, tables, declared, id in
             guard tables.contains("module_meta"),
                   let meta = try Row.fetchOne(db, sql: "SELECT * FROM module_meta"),
-                  let embedded: String = meta["id"], LampExactID.same(embedded, id)
+                  let embedded: String = meta["id"]
             else { throw LampLibraryError.unsupportedModuleSchema }
-            if let editable: Int = meta["is_editable"], editable != 1 {
-                throw LampLibraryError.invalidPersonalContent("This module is read-only.")
+            if let expectedID, !LampExactID.same(embedded, expectedID) {
+                throw LampLibraryError.moduleIdentifierMismatch(expected: expectedID, actual: embedded)
             }
-            // Rename times are nonnegative and a local rename must be able to advance past them.
+            guard LampExactID.same(embedded, id) else { throw LampLibraryError.unsupportedModuleSchema }
+            let kind = try Self.editableFileKind(tables, declared: declared)
+            if let expectedKind, kind != expectedKind {
+                throw LampPortableModuleInspector.InspectionError.wrongKind(expected: expectedKind, actual: kind)
+            }
+            if honoursReadOnly {
+                let flag: DatabaseValue? = meta["is_editable"]
+                let editable: Int64? = switch flag?.storage {
+                case nil, .null: nil
+                case .int64(let value): value
+                default: 0
+                }
+                if LampSyncEditableModules.moduleFileReadOnly(isEditable: editable) {
+                    throw LampLibraryError.invalidPersonalContent("This module is read-only.")
+                }
+            }
             let stored: DatabaseValue? = meta["renamed_at"]
-            let renamedAt: Int64?
-            if case .int64(let time)? = stored?.storage, (0..<Int64.max).contains(time) {
-                renamedAt = time
-            } else {
-                renamedAt = nil
+            let renamedAt: Int64? = switch stored?.storage {
+            case .int64(let time): LampSyncEditableModules.renameTime(time)
+            default: nil
             }
             let record = ModuleRecord(
                 name: meta["name"] ?? id, description: meta["description"], author: meta["author"],
                 version: meta["version"], renamedAt: renamedAt
             )
-            let kind = try Self.editableFileKind(tables, declared: declared)
             let items: EditableItems
             if kind == .notes {
                 let (notes, media) = try archivedNotes(db, databaseURL: databaseURL, moduleID: id)
@@ -4875,22 +4953,27 @@ public actor LampLibrary {
             }
             let lock = try lockModuleIDs()
             defer { lock.unlock() }
-            let installed = try installedModules().map(\.id)
+            let installed = creates ? try installedModules().map(\.id) : []
             return try openUserDatabase().write { db in
-                let module = try mergeModuleRecord(db, id: id, kind: kind, record: record, installed: installed)
+                let (module, held) = try mergeModuleRecord(
+                    db, id: id, kind: kind, record: record, installed: installed, creates: creates
+                )
                 switch items {
                 case .notes(let notes, let media):
                     let result = try mergeImportedNotes(
                         notes, destination: id, forSync: forSync, carriesMedia: media, in: db
                     )
                     return EditableModuleImportResult(
-                        module: module, importedCount: result.importedCount, skippedCount: result.skippedCount,
+                        module: module, heldRecord: held, arrivedRecord: record, incomingWritingIDs: [],
+                        importedCount: result.importedCount, skippedCount: result.skippedCount,
                         skipped: result.skipped
                     )
                 case .writings(let writings):
                     let result = try mergeImportedWritings(writings, forSync: forSync, in: db)
                     return EditableModuleImportResult(
-                        module: module, importedCount: result.count, skippedCount: writings.count - result.count,
+                        module: module, heldRecord: held, arrivedRecord: record,
+                        incomingWritingIDs: Set(writings.map { LampExactID($0.id) }),
+                        importedCount: result.count, skippedCount: writings.count - result.count,
                         skipped: result.skipped
                     )
                 }
@@ -4899,24 +4982,25 @@ public actor LampLibrary {
     }
 
     private func mergeModuleRecord(
-        _ db: Database, id: String, kind: LampModuleKind, record: ModuleRecord, installed: [String]
-    ) throws -> LampEditableModule {
+        _ db: Database, id: String, kind: LampModuleKind, record: ModuleRecord, installed: [String], creates: Bool
+    ) throws -> (LampEditableModule, ModuleRecord?) {
         guard let row = try Row.fetchOne(db, sql: "SELECT * FROM editable_modules WHERE id = ?", arguments: [id]) else {
-            return try insertEditableModule(db, kind: kind, id: id, installed: installed, record: record)
+            guard creates else { throw LampLibraryError.moduleNotFound(id) }
+            return (try insertEditableModule(db, kind: kind, id: id, installed: installed, record: record), nil)
         }
         let module = try Self.editableModule(row)
         guard module.kind == kind else { throw LampLibraryError.reservedModuleIdentifier(id) }
         let held = ModuleRecord(name: module.name, description: module.description, author: module.author,
                                 version: module.version, renamedAt: module.renamedAt)
         let joined = LampSyncEditableModules.joinRecord(held, record)
-        guard joined != held else { return module }
+        guard joined != held else { return (module, held) }
         try db.execute(sql: """
             UPDATE editable_modules SET name = ?, description = ?, author = ?, version = ?, renamed_at = ? WHERE id = ?
             """, arguments: [joined.name, joined.description, joined.author, joined.version, joined.renamedAt, id])
-        return LampEditableModule(
+        return (LampEditableModule(
             id: id, kind: kind, name: joined.name, description: joined.description, author: joined.author,
             version: joined.version, created: module.created, renamedAt: joined.renamedAt
-        )
+        ), held)
     }
 
     @discardableResult
@@ -4966,6 +5050,7 @@ public actor LampLibrary {
             try db.execute(sql: "DELETE FROM editable_modules WHERE id = ?", arguments: [id])
             return deleted
         }
+        personalArchives["editable:\(id)"] = nil
         if let writings {
             removeDeletedWritingFiles(writings)
         } else if let folder = LampPortableDevotionalMedia.folderURL(
@@ -6021,10 +6106,10 @@ public actor LampLibrary {
     /// `importNotesForSync(from:)` for a synced writing file.
     public func importWritingsForSync(
         from url: URL
-    ) throws -> (before: PersonalRevision, after: PersonalRevision, skippedIDs: [String]) {
+    ) throws -> (before: PersonalRevision, after: PersonalRevision, skipped: [(id: String, title: String)]) {
         let before = try personalRevision(of: .devotional)
         let result = try importPersonalDevotional(from: url, forSync: true)
-        return (before, try personalRevision(of: .devotional), result.skippedIDs)
+        return (before, try personalRevision(of: .devotional), result.skipped)
     }
 
     /// A highlight set as a sync pass compares it before and after taking

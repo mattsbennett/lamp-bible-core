@@ -95,7 +95,7 @@ enum SyncModel {
 struct SyncModelConformanceTests {
     /// Every rule the model prints, with the Swift decision it describes.
     static let checkedRules: Set<String> = [
-        "moduleRecord", "moduleRecordStamp",
+        "moduleRecord", "moduleRecordStamp", "moduleFileReadOnly", "arrivalRoute", "moduleExportAgreed",
         "decide", "importOutcome", "landing", "tombstone", "tombstoneSecondsCopy", "tombstoneMerge", "baselessReading",
         "namesSameRevision", "needsImport", "preferenceMerge", "replaceFile", "deckPull",
         "mergeMembership", "chooseWholeValue", "chooseReading", "folderSealAccepts",
@@ -174,19 +174,36 @@ struct SyncModelConformanceTests {
 
     // MARK: - Record decisions
 
+    private func record(_ time: String, _ rank: String) -> LampSyncEditableModules.ModuleRecord {
+        // Each higher field wins even when the next field sorts lower.
+        let name = rank == "5" ? "Café" : "Cafe\u{301}"
+        let version: String? = switch rank {
+        case "1": ""
+        case "2": "v"
+        default: nil
+        }
+        return .init(name: name, description: rank == "4" ? "D" : nil,
+                     author: rank == "3" ? "A" : nil, version: version, renamedAt: Int64(time))
+    }
+
+    @Test func editableModuleRoutes() throws {
+        typealias Rules = LampSyncEditableModules
+        try conform("moduleFileReadOnly") { f in
+            Rules.moduleFileReadOnly(isEditable: Int64(f[0])) == (f[1] == "true")
+        }
+        try conform("arrivalRoute") { f in
+            let route = Rules.arrivalRoute(collection: f[0] == "true", heldEditable: f[1] == "true")
+            return "\(route)" == f[2]
+        }
+        try conform("moduleExportAgreed") { f in
+            Rules.answersOwnExport(
+                unchanged: f[0] == "true", held: record(f[1], f[2]), arrived: record(f[3], f[4])
+            ) == (f[5] == "true")
+        }
+    }
+
     @Test func editableModuleRecords() throws {
         typealias Rules = LampSyncEditableModules
-        func record(_ time: String, _ rank: String) -> Rules.ModuleRecord {
-            // Each higher field wins even when the next field sorts lower.
-            let name = rank == "5" ? "Café" : "Cafe\u{301}"
-            let version: String? = switch rank {
-            case "1": ""
-            case "2": "v"
-            default: nil
-            }
-            return .init(name: name, description: rank == "4" ? "D" : nil,
-                         author: rank == "3" ? "A" : nil, version: version, renamedAt: Int64(time))
-        }
         try conform("moduleRecord") { f in
             Rules.joinRecord(record(f[0], f[1]), record(f[2], f[3])) == record(f[4], f[5])
         }

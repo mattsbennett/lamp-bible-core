@@ -1,0 +1,350 @@
+import Foundation
+import GRDB
+@testable import LampCore
+@testable import LampModuleKit
+import Testing
+
+@MainActor
+struct LampSyncEditableModulePassTests {
+    private typealias Client = LampSyncLibraryPassInstallChecksTests.Client
+    private let notes = "Notes/study.lamp"
+    private let writing = "Writing/study.lamp"
+    private let first = 1_001_001
+    private let modified = Date(timeIntervalSince1970: 1_700_000_000)
+    private let media = #"[{"id":"pic","type":"image","filename":"sun.png","mimeType":"image/png"}]"#
+
+    private func create(_ kind: LampModuleKind, in client: Client) async throws {
+        try await client.library.createEditableModule(
+            kind: kind, name: "Old", version: "1", id: "study", renamedAt: 1_000
+        )
+    }
+
+    private func add(_ key: String, kind: LampModuleKind, in client: Client, picture: Bool = false) async throws {
+        if kind == .notes {
+            let verse = key == "a" ? first : first + 1
+            try await client.library.saveVerseNote(LampVerseNote(
+                id: "study:\(verse)", moduleID: "study", reference: verse, content: key,
+                mediaJSON: picture ? media : nil, lastModified: modified
+            ), preserveLastModified: true)
+        } else {
+            try await client.library.savePersonalDevotional(LampDevotional(
+                id: key, moduleID: "study", moduleName: "Old", title: key, content: key,
+                mediaJSON: picture ? media : "[]", created: modified, lastModified: modified
+            ), preserveLastModified: true)
+        }
+    }
+
+    private func items(_ kind: LampModuleKind, in library: LampLibrary) async throws -> [String] {
+        if kind == .notes {
+            return try await library.verseNotes(bookNumber: 1, chapterNumber: 1, moduleID: "study").map(\.content).sorted()
+        }
+        return try await library.devotionals(moduleID: "study").map(\.content).sorted()
+    }
+
+    /// Establish agreement before an arrival so a download, rather than
+    /// the first meeting's reconciliation, tests the install's digest.
+    private func agree(_ kind: LampModuleKind, _ a: Client, _ b: Client) async throws {
+        try await create(kind, in: a)
+        try await create(kind, in: b)
+        _ = try await a.pass()
+        _ = try await b.pass()
+        try #require(a.lastOutcome?.failures == [])
+        try #require(b.lastOutcome?.failures == [])
+    }
+
+    private func olderFile(flag: DatabaseValue = 1.databaseValue) throws -> Data {
+        let note = LampVerseNote(id: "old", reference: first, content: "a", lastModified: modified)
+        return try LampPersonalFile.archive(
+            kind: .notes, moduleID: "study", schema: LampPersonalFile.metaSchema + LampPersonalNotesFile.schema
+        ) { db in
+            try db.execute(sql: "INSERT INTO module_meta(id, name, is_editable) VALUES ('study', 'Old', ?)",
+                           arguments: [flag])
+            try LampPersonalNotesFile.write(note, moduleID: "study", into: db)
+        }
+    }
+
+    private func picture(_ kind: LampModuleKind, in client: Client) -> URL {
+        let folder = kind == .notes ? "Notes/module-study" : "Devotionals/a"
+        return client.library.rootURL.appendingPathComponent("Media/\(folder)/sun.png")
+    }
+
+    private func placePicture(_ kind: LampModuleKind, in client: Client) throws {
+        let url = picture(kind, in: client)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([42]).write(to: url)
+    }
+
+    @Test(arguments: [LampModuleKind.notes, .devotional])
+    func anEditableModuleIsPublishedAtItsPath(kind: LampModuleKind) async throws {
+        let a = try Client()
+        defer { a.remove() }
+        try await create(kind, in: a)
+        try await add("a", kind: kind, in: a)
+        _ = try await a.pass()
+        let path = kind == .notes ? notes : writing
+        let bytes = try await a.library.editableModuleArchive(id: "study")
+        #expect(a.store.body(at: path) == bytes)
+        if kind == .notes {
+            let mine = try await a.reading("Notes/notes.lamp")
+            #expect(try await mine.verseNotes(reference: first).isEmpty)
+        } else {
+            let mine = try await a.library.personalArchive(.writing, moduleID: "writing")
+            #expect(a.store.body(at: "Writing/writing.lamp") == mine)
+        }
+        try await a.expectQuietPass()
+    }
+
+    @Test(arguments: [LampModuleKind.notes, .devotional])
+    func anArrivingFileMergesIntoTheModuleThatHoldsItsID(kind: LampModuleKind) async throws {
+        let a = try Client()
+        let b = try Client(sharing: a.store)
+        defer { a.remove(); b.remove() }
+        try await agree(kind, a, b)
+        try await add("a", kind: kind, in: a)
+        _ = try await a.pass()
+        #expect(try await b.pass().contains(kind == .notes ? notes : writing))
+        #expect(b.lastOutcome?.failures == [])
+        #expect(try await items(kind, in: b.library) == ["a"])
+        #expect(try await b.library.installedModuleFiles().isEmpty)
+        try await b.expectQuietPass()
+        try await a.expectQuietPass()
+    }
+
+    @Test func aFileSayingReadOnlyStillMergesIntoAHeldModule() async throws {
+        let b = try Client()
+        defer { b.remove() }
+        try await create(.notes, in: b)
+        _ = try await b.pass()
+        _ = try await b.store.write(olderFile(flag: 0.databaseValue), to: notes, condition: .unconditional)
+        #expect(try await b.pass().contains(notes))
+        #expect(try await items(.notes, in: b.library) == ["a"])
+        _ = try await b.pass()
+        #expect(b.lastOutcome?.uploaded.contains(notes) == true)
+        let database = b.root.appendingPathComponent("sent.sqlite")
+        try LampZlib.decompress(#require(b.store.body(at: notes)), to: database)
+        let queue = try DatabaseQueue(path: database.path)
+        let flag = try await queue.read { try Int.fetchOne($0, sql: "SELECT is_editable FROM module_meta") }
+        #expect(flag == 1)
+    }
+
+    @Test(arguments: [false, true])
+    func aDroppedRenameTimeGoesBackUp(bFirst: Bool) async throws {
+        let a = try Client()
+        let b = try Client(sharing: a.store)
+        defer { a.remove(); b.remove() }
+        try await agree(.notes, a, b)
+        let renamed = try await a.library.renameEditableModule(id: "study", name: "New")
+        _ = try await a.pass()
+        try #require(a.lastOutcome?.uploaded.contains(notes) == true)
+        _ = try await a.store.write(olderFile(), to: notes, condition: .unconditional)
+        let order = bFirst ? [b, a] : [a, b]
+        for _ in 0..<4 {
+            for client in order {
+                _ = try await client.pass()
+                #expect(client.lastOutcome?.failures == [])
+            }
+        }
+        for client in order {
+            let module = try #require(try await client.library.editableModule(id: "study"))
+            #expect(module.name == "New")
+            #expect(module.renamedAt == renamed.renamedAt)
+            #expect(try await items(.notes, in: client.library) == ["a"])
+            try await client.expectQuietPass()
+        }
+    }
+
+    @Test func aModuleDeletedDuringThePassIsNotBroughtBack() async throws {
+        let a = try Client()
+        let b = try Client(sharing: a.store)
+        defer { a.remove(); b.remove() }
+        try await agree(.notes, a, b)
+        let previous = try #require(b.record(notes))
+        try await add("a", kind: .notes, in: a)
+        _ = try await a.pass()
+        let library = b.library
+        b.store.beforeDownload(notes) { try await library.deleteEditableModule(id: "study") }
+        _ = try await b.pass()
+        let error = LampSyncLibrarySide.PassError.deletedHereDuringThePass(notes)
+        #expect(b.lastOutcome?.failures == ["\(notes): \(error.localizedDescription)"])
+        #expect(try await library.editableModule(id: "study") == nil)
+        #expect(try await library.installedModuleFiles().isEmpty)
+        #expect(b.record(notes) == previous)
+    }
+
+    @Test func aRefusedModuleFileDoesNotBlockMyNotes() async throws {
+        let a = try Client()
+        let b = try Client(sharing: a.store)
+        defer { a.remove(); b.remove() }
+        try await agree(.notes, a, b)
+        try await add("a", kind: .notes, in: b)
+        try await b.library.setPersonalVerseNote(reference: first, content: "Mine")
+        try await a.library.setPersonalVerseNote(reference: first + 1, content: "Theirs")
+        _ = try await a.pass()
+        let twins = ["one", "two"].map { LampVerseNote(id: $0, reference: first, content: $0, lastModified: modified) }
+        let file = try LampPersonalNotesFile.archive(twins, moduleID: "study")
+        _ = try await a.store.write(file, to: notes, condition: .unconditional)
+        _ = try await b.pass()
+        let outcome = try #require(b.lastOutcome)
+        #expect(outcome.reconciled == ["Notes/notes.lamp"])
+        #expect(outcome.failures == ["\(notes): A module with two notes on one verse is read-only."])
+        #expect(try await b.library.verseNotes(reference: first + 1).first?.content == "Theirs")
+    }
+
+    @Test(arguments: [LampModuleKind.notes, .devotional])
+    func bothSidesChangedMergesAndRepublishes(kind: LampModuleKind) async throws {
+        let a = try Client()
+        let b = try Client(sharing: a.store)
+        defer { a.remove(); b.remove() }
+        try await agree(kind, a, b)
+        try await add("a", kind: kind, in: a)
+        try await add("b", kind: kind, in: b)
+        _ = try await a.pass()
+        let path = kind == .notes ? notes : writing
+        _ = try await b.pass()
+        #expect(b.lastOutcome?.reconciled == [path])
+        #expect(b.lastOutcome?.uploaded.contains(path) == true)
+        #expect(try await items(kind, in: b.reading(path)) == ["a", "b"])
+        _ = try await a.pass()
+        #expect(try await items(kind, in: a.library) == ["a", "b"])
+    }
+
+    @Test func skippedItemsReachThePassResult() async throws {
+        let a = try Client()
+        let b = try Client(sharing: a.store)
+        defer { a.remove(); b.remove() }
+        try await agree(.notes, a, b)
+        try await b.library.createEditableModule(kind: .devotional, name: "Daily", id: "daily", renamedAt: 1_000)
+        try await b.library.savePersonalDevotional(LampDevotional(
+            id: "w", moduleID: "daily", moduleName: "Daily", title: "Held", content: "Here",
+            created: modified, lastModified: modified
+        ), preserveLastModified: true)
+        try await b.library.saveVerseNote(LampVerseNote(
+            id: "study:1001001", reference: first, content: "Legacy", lastModified: modified
+        ), preserveLastModified: true)
+        try await add("a", kind: .notes, in: a)
+        try await a.library.savePersonalDevotional(LampDevotional(
+            id: "w", moduleID: LampPersonalModule.writing.id, moduleName: "My Writing",
+            title: "Sunrise", content: "Away", created: modified, lastModified: modified
+        ), preserveLastModified: true)
+        _ = try await a.pass()
+        _ = try await b.pass()
+        let result = try #require(b.lastResult)
+        #expect(result.outcome.failures == [])
+        #expect(result.skippedItems == [
+            .init(path: notes, kind: .note, title: "Genesis 1:1"),
+            .init(path: "Writing/writing.lamp", kind: .devotional, title: "Sunrise")
+        ])
+        #expect(try await b.library.personalDevotionals().isEmpty)
+        #expect(try await items(.notes, in: b.library).isEmpty)
+    }
+
+    @Test(arguments: [LampModuleKind.notes, .devotional])
+    func aModulesPicturesTravelWithIt(kind: LampModuleKind) async throws {
+        let a = try Client()
+        let b = try Client(sharing: a.store)
+        defer { a.remove(); b.remove() }
+        try await agree(kind, a, b)
+        try placePicture(kind, in: a)
+        try await add("a", kind: kind, in: a, picture: true)
+        _ = try await a.pass()
+        let path = kind == .notes ? "NoteMedia/study/sun.png" : "WritingMedia/study/a/sun.png"
+        #expect(a.store.body(at: path) == Data([42]))
+        let destination = picture(kind, in: b)
+        let before = a.store.reads(of: path)
+        if kind == .devotional {
+            // A writer with a different SQLite header. Without the picture
+            // the install cannot answer the digest of B's own spelling.
+            let file = try #require(a.store.body(at: writing))
+            let respelled = try LampSyncEditableInstallChecks.respelled(file, at: writing)
+            _ = try await a.store.write(respelled, to: writing, condition: .unconditional)
+        }
+        _ = try await b.pass()
+        #expect(b.lastOutcome?.failures == [])
+        #expect(try await items(kind, in: b.library) == ["a"])
+        #expect(try Data(contentsOf: destination) == Data([42]))
+        try await b.expectQuietPass()
+        #expect(a.store.reads(of: path) - before == 1)
+    }
+
+    @Test func aWritingModuleMissingAPictureIsRefusedNotAbsent() async throws {
+        let a = try Client()
+        let b = try Client(sharing: a.store)
+        defer { a.remove(); b.remove() }
+        try await create(.devotional, in: a)
+        _ = try await a.pass()
+        let server = try #require(a.store.body(at: writing))
+        try await create(.devotional, in: b)
+        try await add("a", kind: .devotional, in: b, picture: true)
+        try await b.library.setPersonalVerseNote(reference: first, content: "Mine")
+        _ = try await b.pass()
+        let failures = try #require(b.lastOutcome?.failures)
+        #expect(failures.count == 1)
+        #expect(failures.first?.hasPrefix("\(writing):") == true)
+        #expect(a.store.downloads(of: writing) == 0)
+        #expect(a.store.body(at: writing) == server)
+        let mine = try await a.reading("Notes/notes.lamp")
+        #expect(try await mine.verseNotes(reference: first).first?.content == "Mine")
+    }
+
+    @Test(arguments: [LampModuleKind.notes, .devotional])
+    func anUnreferencedPictureOnDiskIsClaimedNotSent(kind: LampModuleKind) async throws {
+        let a = try Client()
+        defer { a.remove() }
+        try await create(kind, in: a)
+        try placePicture(kind, in: a)
+        let path = kind == .notes ? "NoteMedia/study/sun.png" : "WritingMedia/study/a/sun.png"
+        _ = try await a.pass()
+        #expect(a.store.body(at: path) == nil)
+        // Give this device a record for the member. With no record the
+        // plan must read the server's bytes once to settle an if-absent write.
+        try await add("a", kind: kind, in: a, picture: true)
+        _ = try await a.pass()
+        let revision = try #require(try await a.store.revision(path: path))
+        try await add("a", kind: kind, in: a)
+        #expect(try await a.library.editableModuleMedia(id: "study").candidates.isEmpty)
+        _ = try await a.pass()
+        #expect(a.lastOutcome?.failures == [])
+        #expect(a.store.downloads(of: path) == 0)
+        #expect(try await a.store.revision(path: path) == revision)
+    }
+
+    @Test(arguments: [Int64(-1), 0, Int64.max - 1, Int64.max])
+    func createStoresNoTimeOtherDevicesWouldReadAsNone(time: Int64) async throws {
+        let a = try Client()
+        defer { a.remove() }
+        try await a.library.createEditableModule(kind: .notes, name: "Study", id: "study", renamedAt: time)
+        let module = try #require(try await a.library.editableModule(id: "study"))
+        #expect(module.renamedAt == (time == -1 || time == .max ? nil : time))
+    }
+
+    @Test func aQuietPassCompilesNoModule() async throws {
+        let a = try Client()
+        defer { a.remove() }
+        try await create(.notes, in: a)
+        try await a.library.createEditableModule(kind: .devotional, name: "Daily", id: "daily", renamedAt: 1_000)
+        _ = try await a.pass()
+        let warm = await a.library.personalArchiveCompiles
+        #expect(warm == 4)
+        try await a.expectQuietPass()
+        #expect(await a.library.personalArchiveCompiles == warm)
+        try await a.library.savePersonalDevotional(LampDevotional(
+            id: "mine", moduleID: LampPersonalModule.writing.id, moduleName: "My Writing",
+            title: "Mine", content: "Draft", created: modified, lastModified: modified
+        ), preserveLastModified: true)
+        _ = try await a.pass()
+        // My Writing and Daily recompiled. Both notes archives stayed warm.
+        #expect(await a.library.personalArchiveCompiles == warm + 2)
+        #expect(a.lastOutcome?.uploaded == ["Writing/writing.lamp"])
+    }
+
+    @Test func aTextFlagReadsAsReadOnly() async throws {
+        let a = try Client()
+        defer { a.remove() }
+        let file = a.root.appendingPathComponent("study.lamp")
+        try olderFile(flag: "yes".databaseValue).write(to: file)
+        await #expect(throws: LampLibraryError.invalidPersonalContent("This module is read-only.")) {
+            try await a.library.importEditableModule(from: file)
+        }
+        #expect(try await a.library.editableModule(id: "study") == nil)
+    }
+}

@@ -255,14 +255,14 @@ struct LampSyncLibraryPassInstallChecksTests {
     }
 
     enum Collection: String, CaseIterable, Sendable {
-        case notes, highlights, writing
+        case notes, highlights, writing, notesModule, writingModule
 
         /// The kind its file is published as.
         var kind: LampSyncFileKind {
             switch self {
-            case .notes: .module(.notes)
+            case .notes, .notesModule: .module(.notes)
             case .highlights: .module(.highlights)
-            case .writing: .module(.devotionals)
+            case .writing, .writingModule: .module(.devotionals)
             }
         }
     }
@@ -558,15 +558,19 @@ struct LampSyncLibraryPassInstallChecksTests {
     /// the other device's copy in is a merge with no conflict.
     private static func addSomething(to collection: Collection, in library: LampLibrary) async throws {
         switch collection {
-        case .notes:
-            try await library.setPersonalVerseNote(reference: 1_001_002, content: "Added while the pass downloaded.")
+        case .notes, .notesModule:
+            let module = collection == .notes ? LampPersonalModule.notes.id : "study"
+            try await library.setPersonalVerseNote(
+                reference: 1_001_002, moduleID: module, content: "Added while the pass downloaded."
+            )
         case .highlights:
             try await library.saveVerseHighlight(
                 translationID: "KJVs", reference: 19_001_002, startOffset: 0, endOffset: 5, setID: "set-1"
             )
-        case .writing:
+        case .writing, .writingModule:
+            let module = collection == .writing ? LampPersonalModule.writing.id : "study"
             _ = try await library.savePersonalDevotional(LampDevotional(
-                id: "epiphany", moduleID: "personal-devotionals", moduleName: "My Writing",
+                id: "epiphany", moduleID: module, moduleName: "My Writing",
                 title: "Epiphany", content: "Added while the pass downloaded.", isEditable: true
             ))
         }
@@ -575,6 +579,8 @@ struct LampSyncLibraryPassInstallChecksTests {
     private static func holdsTheAddition(_ collection: Collection, in library: LampLibrary) async throws -> Bool {
         switch collection {
         case .notes: try await !library.verseNotes(reference: 1_001_002).isEmpty
+        case .notesModule: try await !library.verseNotes(reference: 1_001_002, moduleID: "study").isEmpty
+        case .writingModule: try await library.devotional(moduleID: "study", id: "epiphany") != nil
         case .highlights: try await !library.verseHighlights(translationID: "KJVs", reference: 19_001_002).isEmpty
         case .writing: try await library.personalDevotionals().contains { $0.id == "epiphany" }
         }
@@ -1078,7 +1084,8 @@ struct LampSyncLibraryPassInstallChecksTests {
         let suiteName = "LampSyncLibraryPassInstallChecksTests.\(UUID().uuidString)"
         let defaults: UserDefaults
         /// What the last pass did.
-        private(set) var lastOutcome: LampSyncBundlePass.Outcome?
+        private(set) var lastResult: LampSyncLibraryPass.Result?
+        var lastOutcome: LampSyncBundlePass.Outcome? { lastResult?.outcome }
         let source = LampSyncFileRecords.webDAVSource(URL(string: "https://dav.example.com/sync/")!)
 
         init(sharing store: MemoryStore = MemoryStore()) throws {
@@ -1108,15 +1115,16 @@ struct LampSyncLibraryPassInstallChecksTests {
         ) async throws -> Set<String> {
             let workspace = root.appendingPathComponent("pass-\(UUID().uuidString)", isDirectory: true)
             defer { try? FileManager.default.removeItem(at: workspace) }
-            let outcome = try await LampSyncLibraryPass.$beforeWorkspaceGather.withValue(whileGathering) {
+            let result = try await LampSyncLibraryPass.$beforeWorkspaceGather.withValue(whileGathering) {
                 try await LampSyncLibraryPass(
                     library: link.map { LampLibrary(rootURL: $0) } ?? library, store: store, source: source, preferenceSource: source,
                     workspace: workspace, defaults: defaults, defaultsDomain: defaultsDomain ?? suiteName,
                     deviceName: "Test device", syncsWorkspaceFiles: syncsWorkspaceFiles,
                     syncsDecks: syncsDecks, here: here, settings: settings, receiver: receiver
-                ).run().outcome
+                ).run()
             }
-            lastOutcome = outcome
+            lastResult = result
+            let outcome = result.outcome
             return Set(outcome.installed + outcome.reconciled)
         }
 
@@ -1134,9 +1142,17 @@ struct LampSyncLibraryPassInstallChecksTests {
         /// The client holding one collection of `collection`'s kind,
         /// published by one pass, and the device core's checks drive.
         func holding(_ collection: Collection) async throws -> LampSyncEditableInstallChecks.Device {
+            let module = collection == .notesModule || collection == .writingModule
+            if module {
+                try await library.createEditableModule(
+                    kind: collection == .notesModule ? .notes : .devotional, name: "Study", id: "study", renamedAt: 1_000
+                )
+            }
             switch collection {
-            case .notes:
-                try await library.setPersonalVerseNote(reference: 1_001_001, content: "In the beginning.")
+            case .notes, .notesModule:
+                try await library.setPersonalVerseNote(
+                    reference: 1_001_001, moduleID: module ? "study" : LampPersonalModule.notes.id, content: "In the beginning."
+                )
             case .highlights:
                 _ = try await library.saveHighlightSet(LampHighlightSet(id: "set-1", name: "Psalms", translationID: "KJVs"))
                 try await library.saveVerseHighlight(
@@ -1146,14 +1162,17 @@ struct LampSyncLibraryPassInstallChecksTests {
                 try await library.saveHighlightTheme(LampHighlightTheme(
                     setID: "set-1", color: "FFCC00", style: .highlight, name: "Promises"
                 ))
-            case .writing:
+            case .writing, .writingModule:
                 _ = try await library.savePersonalDevotional(LampDevotional(
-                    id: "advent", moduleID: "personal-devotionals", moduleName: "My Writing",
+                    id: "advent", moduleID: module ? "study" : LampPersonalModule.writing.id, moduleName: "My Writing",
                     title: "Advent", content: "A new writing.", isEditable: true
                 ))
             }
             _ = try await pass()
-            let paths = store.paths.filter { LampSyncFolderLayout.kind(of: $0) == collection.kind }
+            let paths = store.paths.filter {
+                LampSyncFolderLayout.kind(of: $0) == collection.kind
+                    && (!module || LampSyncFolderLayout.remoteModuleID(of: $0) == "study")
+            }
             let path = try #require(paths.count == 1 ? paths.first : nil, "one \(collection) file: \(paths)")
             return LampSyncEditableInstallChecks.Device(path: path, store: store) { [self] in
                 try await pass()
@@ -1167,6 +1186,10 @@ struct LampSyncLibraryPassInstallChecksTests {
             let file = folder.appendingPathComponent("sent.lamp")
             try #require(store.body(at: path)).write(to: file)
             let library = LampLibrary(rootURL: folder.appendingPathComponent("Library", isDirectory: true))
+            if !LampSyncLibrarySide.mergedIntoTheLibrary(path) {
+                try await library.importEditableModule(from: file)
+                return library
+            }
             do {
                 _ = try await library.importPersonalStudyData(from: file)
             } catch {
@@ -1195,6 +1218,8 @@ struct LampSyncLibraryPassInstallChecksTests {
         private var counter = 0
         private var hooks: [String: @Sendable () async throws -> Void] = [:]
         private var downloadCounts: [String: Int] = [:]
+        private var bodyReads: [String: Int] = [:]
+        func reads(of path: String) -> Int { lock.withLock { bodyReads[path, default: 0] } }
         func downloads(of path: String) -> Int { lock.withLock { downloadCounts[path, default: 0] } }
         private var _asked: [String] = []
 
@@ -1245,6 +1270,7 @@ struct LampSyncLibraryPassInstallChecksTests {
         func read(path: String) async throws -> LampSyncRemoteFile? {
             lock.withLock {
                 _asked.append(path)
+                bodyReads[path, default: 0] += 1
                 return bodies[path].map { LampSyncRemoteFile(data: $0, revision: revisions[path]) }
             }
         }

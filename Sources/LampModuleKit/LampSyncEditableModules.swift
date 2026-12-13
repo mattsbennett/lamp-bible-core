@@ -53,4 +53,31 @@ public enum LampSyncEditableModules {
         guard held < Int64.max else { return nil }
         return max(now, held + 1)
     }
+
+    /// An imported rename must leave room for a later one here.
+    public static func renameTime(_ stored: Int64?) -> Int64? {
+        guard let stored, (0..<Int64.max).contains(stored) else { return nil }
+        return stored
+    }
+
+    public static func moduleFileReadOnly(isEditable: Int64?) -> Bool {
+        isEditable.map { $0 != 1 } ?? false
+    }
+
+    public enum ArrivalRoute: Equatable, Sendable {
+        case mergeCollection, mergeModule, install
+    }
+
+    /// The library decides by what it holds. The file's flag has no say
+    /// (`anEditableModuleIsNeverMadeReadOnly`).
+    public static func arrivalRoute(collection: Bool, heldEditable: Bool) -> ArrivalRoute {
+        if collection { return .mergeCollection }
+        return heldEditable ? .mergeModule : .install
+    }
+
+    /// Recording a rename the file lacks as agreed would leave other
+    /// devices with the older name (`aRecordTheFileLacksGoesBackUp`).
+    public static func answersOwnExport(unchanged: Bool, held: ModuleRecord, arrived: ModuleRecord) -> Bool {
+        unchanged && joinRecord(held, arrived) == arrived
+    }
 }

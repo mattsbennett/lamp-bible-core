@@ -536,7 +536,7 @@ struct LampSyncLibrarySideTests {
         )
     }
 
-    @Test func installedPictureCannotOverwriteAnEditableModulesFolder() async throws {
+    @Test func aPictureNeverGoesOverOneTheModuleHolds() async throws {
         let (library, root, workspace) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }
         let module = try await library.createEditableModule(kind: .notes, name: "Study")
@@ -546,10 +546,16 @@ struct LampSyncLibrarySideTests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let picture = folder.appendingPathComponent("map.png")
         try Data([1]).write(to: picture)
-        for id in [module.id, module.id.uppercased()] {
-            await #expect(throws: LampLibraryError.reservedModuleIdentifier(id)) {
-                try await passLibrary(library, workspace: workspace).install("NoteMedia/\(id)/map.png", from: incoming)
-            }
+        let side = passLibrary(library, workspace: workspace)
+        let path = "NoteMedia/\(module.id)/map.png"
+        await #expect(throws: LampSyncLibrarySide.PassError.anotherPictureIsHere(path)) {
+            try await side.install(path, from: incoming)
+        }
+        try Data([1]).write(to: incoming)
+        try await side.install(path, from: incoming)
+        let twin = module.id.uppercased()
+        await #expect(throws: LampLibraryError.reservedModuleIdentifier(twin)) {
+            try await side.install("NoteMedia/\(twin)/map.png", from: incoming)
         }
         #expect(try Data(contentsOf: picture) == Data([1]))
     }
