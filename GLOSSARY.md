@@ -110,6 +110,12 @@ One installable piece of content — a **Translation**, a **Commentary**, a book
 a lexicon — kept as one `.lamp` file.
 _Avoid_: package, resource
 
+**Editable module**:
+A **Module** of **Personal notes** or of **Writings** that the reader writes in,
+kept beside My Notes and My Writing and synced as its own file.
+_Avoid_: personal module, extra module, collection, notebook
+_In code_: `LampEditableModule`, `editable_modules`
+
 **Bundled modules**:
 The **Modules** that ship inside the app, installed with no download.
 _Avoid_: built-ins, defaults

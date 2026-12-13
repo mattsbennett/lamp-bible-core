@@ -111,6 +111,19 @@ public enum LampPersonalModule: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+public struct LampEditableModule: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let kind: LampModuleKind
+    public internal(set) var name: String
+    public let description: String?
+    public let author: String?
+    public let version: String?
+    /// Seconds since 1970.
+    public let created: Int64
+    /// Milliseconds since 1970, absent when the original device kept no time.
+    public internal(set) var renamedAt: Int64?
+}
+
 public struct LampTranslationBook: Identifiable, Equatable, Sendable {
     public let id: Int
     public let osisID: String
@@ -1966,7 +1979,7 @@ public enum LampLibraryError: Error, LocalizedError, Equatable, Sendable {
         case .unsafeModuleIdentifier(let identifier):
             return "The module identifier ‘\(identifier)’ is not safe to install."
         case .reservedModuleIdentifier(let identifier):
-            return "The module identifier ‘\(identifier)’ is reserved for a personal collection."
+            return "The module identifier ‘\(identifier)’ is reserved or already in use."
         case .moduleIdentifierMismatch(let expected, let actual):
             return "The filename identifies module ‘\(expected)’ but the file contains ‘\(actual)’."
         case .moduleKindConflict(let id, let installed, let incoming):

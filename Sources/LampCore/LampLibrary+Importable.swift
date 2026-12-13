@@ -10,6 +10,15 @@ extension LampLibrary {
         let media: LampModuleMedia.Carried
     }
 
+    /// Creation excludes installed IDs too. An install may replace an installed copy.
+    nonisolated static func checkModuleID(_ id: String, kind: LampModuleKind, held: Set<String>) throws {
+        guard LampModuleIdentifier.isValid(id) else { throw LampLibraryError.unsafeModuleIdentifier(id) }
+        guard LampPersonalModule(rawValue: id) == nil,
+              !["notes", "writing", "devotionals", "bible-notes"].contains(id), !held.contains(id)
+        else { throw LampLibraryError.reservedModuleIdentifier(id) }
+        _ = try LampSyncFolderLayout.modulePath(kind: LampSyncContentKind(kind), moduleID: id)
+    }
+
     /// The import's checks of an unpacked module, short of staging and
     /// placing, in its order: what it reads as (`inspectDatabase`, with its
     /// `quick_check` unless `verifyIntegrity` is false), an ID the library
@@ -21,6 +30,7 @@ extension LampLibrary {
     nonisolated static func importable(
         databaseAt url: URL,
         fallbackID: String?,
+        editableIDs: Set<String> = [],
         compressedByteCount: Int = 0,
         verifyIntegrity: Bool = true
     ) throws -> Importable {
@@ -28,12 +38,7 @@ extension LampLibrary {
             at: url, fallbackID: fallbackID, compressedByteCount: compressedByteCount,
             verifyIntegrity: verifyIntegrity
         )
-        guard LampModuleIdentifier.isValid(module.id) else {
-            throw LampLibraryError.unsafeModuleIdentifier(module.id)
-        }
-        guard LampPersonalModule(rawValue: module.id) == nil else {
-            throw LampLibraryError.reservedModuleIdentifier(module.id)
-        }
+        try checkModuleID(module.id, kind: module.kind, held: editableIDs)
         try validateInstalledEntries(of: module, at: url)
         try LampPortableModuleInspector.validateOwnership(
             databaseURL: url,
