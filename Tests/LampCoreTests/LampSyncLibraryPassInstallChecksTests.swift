@@ -1159,6 +1159,7 @@ struct LampSyncLibraryPassInstallChecksTests {
         private var bodies: [String: Data] = [:]
         private var revisions: [String: String] = [:]
         private var counter = 0
+        var writeCount: Int { lock.withLock { counter } }
         private var hooks: [String: @Sendable () async throws -> Void] = [:]
         private var downloadCounts: [String: Int] = [:]
         func downloads(of path: String) -> Int { lock.withLock { downloadCounts[path, default: 0] } }

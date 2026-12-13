@@ -31,7 +31,7 @@ the code it describes:
   any error or warning.
 - **The model and Swift answer alike.** The model's last section prints a table
   for each decision that has a Swift counterpart: its inputs and the model's
-  answer, 11,703 cases across 92 decisions. `SyncModelConformanceTests` asks the
+  answer, 11,711 cases across 91 decisions. `SyncModelConformanceTests` asks the
   shipped Swift decision every one of those questions. A decision changed on one
   side and not the other fails the suite and names the case that differs. So
   does a table with no Swift check, or a check with no table.
@@ -173,20 +173,6 @@ of work in which merges publish their results. When both sides change a
 read-only installed module, the library takes the whole remote copy as it
 would for a download, without publishing it.
 
-A planned reap of a listed file needs a tombstone in the committed
-manifest. Unlisted files can lose their tombstones to age alone. For
-either kind a live member under the same folded spelling stops the reap,
-even at the very revision the pass planned to delete
-(`aRestorationStopsAPlannedReap`). Swift compares filesystem keys with
-`LampBookMediaFiles.fileSystemKey`. Lean takes a flag for a live alias.
-Only a newer write at the exact path settles the queued deletion on
-restoration. Otherwise the next pass could date the deletion past that
-write and reap the restored document.
-
-The `reapedAfterUpdate` table checks both the file and the deletion queue
-when a tombstone disappears or a write arrives before, at or after a
-queued deletion. Each case runs with and without a live alias.
-
 ### When nothing has changed
 
 A pass over a file nobody has touched since the last does nothing: a member
@@ -319,13 +305,16 @@ ahead exactly when the coordinated check allowed it
 (`directoryWriteIsTheCoordinatedCheck`). Unresolved iCloud versions stop a
 file (`unresolvedVersionsStopTheFile`), and a reap never removes a copy other
 than the one named (`aDeleteNeverRemovesAnotherCopy`). The settings bundle is
-the one file whose versions are merged. Only a format-3 bundle is merged
-(`anArchiveVersionIsNeverMerged`). With versions present, the update needs
-a merge and uses a resolving write even when nothing changed
-(`aVersionIsMergedOrStops`, `mergedVersionsAreAlwaysResolved`). Swift names
-only the versions fully merged. A pass with decks off leaves a version
-with an unmerged deck deletion for another client. Core's merge joins what it
-can and keeps the apps' own settings for them to merge. The joined parts come
+the one file whose versions are merged. The store accepts format 4 and
+moves format 3 before merging (`anArchiveVersionIsNeverMerged`). Versions
+require a merge (`aVersionIsMergedOrStops`). A fully merged version needs
+a resolving write even when the bundle is unchanged
+(`mergedVersionsAreAlwaysResolved`). With decks off, the pass defers any
+version carrying a deck deletion the current ledger does not cover. If it
+defers every version and the current copy needs no update, it returns the
+snapshot without writing (`deferredVersionsAloneNeedNoWrite`).
+
+Core leaves each app to merge its own settings. The parts core joins come
 out the same whichever copy iCloud kept as current, and fold in any order
 (`versionMergeIgnoresWhichCopyIsCurrent`, `versionsFoldInAnyOrder`). That
 needs no base, which matters: a device that lost a write has recorded its own
@@ -604,14 +593,12 @@ merge with no baseline, which may bring back an unseen deletion once.
 ### The per-file pass
 
 The section "Devices running the per-file pass" runs the plan and the bundle
-update across two devices over one listed path. A pass reads, then acts.
-It downloads and merges, uploads conditioned on the revision it planned
-against, deletes locally and makes one bundle update stamping each write
-and adoption at the pass's time and each tombstone at its deletion's.
-It reaps only when the committed entry is a tombstone, no spelling of
-the path is live and the listed revision still matches. The system runs
-use one spelling. The conformance table supplies the live alias flag.
-Reading and acting are separate steps, so the other device
+update across two devices over one path — the plan and the manifest both
+decide path by path, so paths do not interact. A pass reads, then acts:
+downloads and merges, uploads conditioned on the revision it planned against,
+deletes locally, makes one bundle update stamping each write and adoption at
+the pass's time and each tombstone at its deletion's, and reaps conditioned on
+the revision listed. Reading and acting are separate steps, so the other device
 can act in between and a write it beats is refused. Each device encodes
 content its own way.
 
@@ -721,7 +708,7 @@ digests can differ between devices.
 | Path | Shared implementation | Lean rules | Remaining verification boundary |
 | --- | --- | --- | --- |
 | Per-file library and settings bundle | `LampSyncFolderLayout`, `LampSyncLibraryManifest`, `LampSyncFilePlan`, `LampSyncSettingsBundle`, `LampSyncSettingsStore`, conditional `delete(path:condition:)` | `mergeManifestEntry`, `recordWrite`, `adoptFile`, `pruneTombstone`, `filePlanAction`, `listedRevision`, `settingsUpdate` and `bundlePathHolds` (conformance), `bundleRead`, `mayClaim` and `settingsWrite` (conformance), `deletingNeedsATombstone`, `anUnknownFileIsAdopted`, `noRecordNeverOverwrites`, `aRecordedMemberIsNeverRead`, `tombstoneLifetimeCost` | Revisions are compared within one provider; a value-equal import must not mark content changed, which each app's importer keeps |
-| Pass engine | `LampSyncBundlePass`, `LampSyncFileRecords`, `LampSyncLocalFile`, `LampSyncLibraryLayout`, `LampSyncBundleLedgers` | `passTrace` and `reapedAfterUpdate` (conformance), `aPassKeepsTheOrder`, `aPassStartsByClaimingTheBundle`, `oneBundleWriteAtMost`, `aReapComesWithItsBundleWrite`, `aRestorationStopsAPlannedReap` | What each app gathers, imports and applies is the app's |
+| Pass engine | `LampSyncBundlePass`, `LampSyncFileRecords`, `LampSyncLocalFile`, `LampSyncLibraryLayout`, `LampSyncBundleLedgers` | `passTrace` (conformance), `aPassKeepsTheOrder`, `aPassStartsByClaimingTheBundle`, `oneBundleWriteAtMost`, `aReapComesWithItsBundleWrite` | What each app gathers, imports and applies is the app's |
 | Deleting a copy here | `LampSyncLocalDeletion`, the plan's `deletable` | `deleteTarget` (conformance), `mayRecordRemoval`, `everyRecordedRemovalIsCarriedOut`, `aCollectionIsNeverDeletedWhole`, `aModuleRemovalNamesItsPathsID`, `thePlanNeverAsksForARefusedDeletion`, `aRefusedDeletionGoesBackUp`, `aRefusedTombstoneHidesNothing`, `aWriteSupersedesATombstoneFromAFastClock` | Each app must call it on both sides; its library carries the deletion out |
 | Save times and quiet passes | `LampSyncFilePlan`, `LampSyncFileRecords`, each app's gather | `aSaveAfterTheDeletionSurvives`, `anUnreportedSaveLosesToADeletion`, `aSettledFileNeedsNothing`, `aSettledDeletionNeedsNothing` | Which kinds report a save time is each app's, held by its own tests |
 | Moving an earlier library | `LampSyncSettingsStore.earlierLibrary`, `migratePhoneLibrary`, `LampSyncLibraryMigration`, `LampSyncArchiveRemote.read`, `LampSyncFolderPublisher.capture` | `earlierLibrary`, `archiveKeeper`, `entryFate` and `macMigrationStep` (conformance), `onlyAnEmptyLibraryIsNew`, `anEntryThePhoneNeverWritesSettlesIt`, `everySettingAndLedgerIsCarried`, `onlyBookkeepingIsDropped`, `theMigrationWritesOnlyOverTheArchiveItImported`, `aMigratedLibraryIsLeftAlone` | Reading the old files is format conversion, tested against captured fixtures |

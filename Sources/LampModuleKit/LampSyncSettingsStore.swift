@@ -99,16 +99,19 @@ public enum LampSyncSettingsStore {
     enum Write: Equatable {
         /// Stop: versions are there and nothing can merge them.
         case needsMerge
-        /// Write over the current copy and resolve the versions merged, even
-        /// if the merge changed nothing, or they would stay forever.
+        /// Write with conflicts present, resolving only fully merged versions.
+        /// A plain replacement would refuse any outstanding conflict.
         case resolve
         case create
         case replace
         case nothing
     }
 
-    static func write(current: Bool, versions: Bool, merges: Bool, changed: Bool) -> Write {
-        if versions { return merges ? .resolve : .needsMerge }
+    static func write(current: Bool, versions: Bool, merges: Bool, resolving: Bool, changed: Bool) -> Write {
+        if versions {
+            guard merges else { return .needsMerge }
+            return current && !resolving && !changed ? .nothing : .resolve
+        }
         if !current { return .create }
         return changed ? .replace : .nothing
     }
@@ -635,7 +638,8 @@ public enum LampSyncSettingsStore {
     /// `change` may run more than once, each time against a newer bundle, so
     /// it must be a merge that only computes. Apply the result to local
     /// state after `update` returns the written snapshot, or a retry applies
-    /// it twice. A change that leaves the bundle as it was writes nothing.
+    /// it twice. An unchanged current copy needs a write only to land a
+    /// migration or resolve at least one version.
     ///
     /// Where the store kept versions, each is folded in by `mergingVersion`
     /// before `change` runs. The write resolves all of them by default.
@@ -677,15 +681,25 @@ public enum LampSyncSettingsStore {
                 for version in versions { try mergingVersion(&bundle, version) }
             }
             try change(&bundle)
+            var resolving: Set<String> = []
+            var unresolved: [Version] = []
+            if let current, mergingVersion != nil {
+                for version in versions {
+                    if shouldResolve(current.bundle, version) {
+                        resolving.insert(version.revision)
+                    } else {
+                        unresolved.append(version)
+                    }
+                }
+            }
             let decision = write(
                 current: current != nil, versions: !versions.isEmpty,
-                merges: mergingVersion != nil,
+                merges: mergingVersion != nil, resolving: !resolving.isEmpty,
                 // A copy not as read is written whatever the change did, so
                 // a moved bundle lands (`aFormatThreeCopyIsAlwaysWritten`).
                 changed: bundle != current?.bundle || current?.mustBeWritten == true
             )
             let revision: String
-            var unresolved: [Version] = []
             do {
                 switch decision {
                 case .needsMerge:
@@ -697,16 +711,6 @@ public enum LampSyncSettingsStore {
                 case .resolve:
                     guard let current, let versioned = store as? any LampSyncVersionedStore else {
                         throw StoreError.versionsNeedAMerge
-                    }
-                    // Even an empty set needs a coordinated resolving write.
-                    // A plain replacement refuses any outstanding conflict.
-                    var resolving: Set<String> = []
-                    for version in versions {
-                        if shouldResolve(current.bundle, version) {
-                            resolving.insert(version.revision)
-                        } else {
-                            unresolved.append(version)
-                        }
                     }
                     revision = try await versioned.resolveVersions(
                         of: path, writing: bundle.encoded(), ifRevision: current.revision,

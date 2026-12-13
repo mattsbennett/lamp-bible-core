@@ -4915,8 +4915,8 @@ theorem aDeleteNeverRemovesAnotherCopy (r v : Nat) (placeholder unresolved : Boo
 
 iCloud keeps a losing write as a conflict version instead of refusing it, so
 the settings bundle can come back as a current copy with others beside it.
-`LampSyncSettingsStore.update` folds each version in, then writes over the
-current copy and resolves exactly the versions it fully merged. -/
+`LampSyncSettingsStore.update` folds each version in. It writes if the current
+copy needs updating or any fully merged version needs resolving. -/
 
 -- Nothing at the bundle path: a marker an earlier sync left, or any file in a
 -- kind folder, means nobody has migrated this library yet. A folder the Mac
@@ -5031,28 +5031,33 @@ inductive SettingsWrite where
   | needsMerge | resolve | create | replace | nothing
   deriving DecidableEq, Repr
 
--- What `update` writes once `change` has run.
-def settingsWrite (current versions merges changed : Bool) : SettingsWrite :=
-  if versions then (if merges then .resolve else .needsMerge)
+-- Swift selects the fully merged revisions. `resolving` says whether
+-- there is at least one such revision to acknowledge.
+def settingsWrite (current versions merges resolving changed : Bool) : SettingsWrite :=
+  if versions then
+    if !merges then .needsMerge
+    else if current && !resolving && !changed then .nothing else .resolve
   else if !current then .create
   else if changed then .replace else .nothing
 
--- Versions require a resolving write or stop the update. Swift selects
--- the fully merged revisions to name in that write.
-theorem aVersionIsMergedOrStops (current merges changed : Bool) :
-    settingsWrite current true merges changed = (if merges then .resolve else .needsMerge) := by
-  simp [settingsWrite]
+theorem aVersionIsMergedOrStops (current resolving changed : Bool) :
+    settingsWrite current true false resolving changed = .needsMerge := by
+  rfl
 
--- Merged versions are written even when the merge changed nothing, or they
+-- Fully merged versions are written even when the merge changed nothing, or they
 -- would stay, and every check after would find them again.
 theorem mergedVersionsAreAlwaysResolved (current changed : Bool) :
-    settingsWrite current true true changed = .resolve := by
+    settingsWrite current true true true changed = .resolve := by
   simp [settingsWrite]
 
-theorem nothingIsWrittenOnlyOverAnUnchangedCopy (current versions merges changed : Bool)
-    (h : settingsWrite current versions merges changed = .nothing) :
-    current = true ∧ versions = false ∧ changed = false := by
-  cases current <;> cases versions <;> cases merges <;> cases changed <;> simp_all [settingsWrite]
+theorem deferredVersionsAloneNeedNoWrite :
+    settingsWrite true true true false false = .nothing := by rfl
+
+theorem nothingIsWrittenOnlyOverAnUnchangedCopy (current versions merges resolving changed : Bool)
+    (h : settingsWrite current versions merges resolving changed = .nothing) :
+    current = true ∧ changed = false ∧ (versions = false ∨ (merges = true ∧ resolving = false)) := by
+  cases current <;> cases versions <;> cases merges <;> cases resolving <;> cases changed <;>
+    simp_all [settingsWrite]
 
 /-! The shared preferences join field by field. Each field carries when it was
 set, always later than the field it replaced, and its revision, and the
@@ -5378,8 +5383,8 @@ theorem aMoveBesideVersionsIsLeftForTheUpdate (o : WriteOutcome) :
 -- was, so the moved bundle lands.
 def updateChanged (differs formatThree : Bool) : Bool := differs || formatThree
 
-theorem aFormatThreeCopyIsAlwaysWritten (versions merges differs : Bool) :
-    settingsWrite true versions merges (updateChanged differs true) ≠ .nothing := by
+theorem aFormatThreeCopyIsAlwaysWritten (versions merges resolving differs : Bool) :
+    settingsWrite true versions merges resolving (updateChanged differs true) ≠ .nothing := by
   cases versions <;> cases merges <;> simp [settingsWrite, updateChanged]
 
 /-! ### The Mac's migration
@@ -5557,16 +5562,13 @@ theorem oneBundleWriteAtMost (w : PassWork) : (passTrace w).count .writeBundle �
 
 /-! ## Devices running the per-file pass
 
-Two devices and the server, one listed path. A pass reads the bundle's entry and
+Two devices and the server, one path: the plan and the manifest both decide
+path by path, so paths do not interact. A pass reads the bundle's entry and
 the listing and plans with `filePlanAction`; it then acts — takes what came
 down, merges, uploads conditioned on the revision it planned against,
 deletes locally, makes one bundle update recording each write and adoption at
-the pass's time and each tombstone at its deletion's time, and reaps only
-if the committed entry is a tombstone, no spelling of the path is live and
-the listed revision still matches. Swift folds the paths for the filesystem.
-The conformance table supplies whether another spelling is live. The system
-runs use a single spelling.
-Reading and acting are separate steps,
+the pass's time and each tombstone at its deletion's time, and reaps
+conditioned on the revision listed. Reading and acting are separate steps,
 so the other device can act in between, and a write it beats is refused.
 
 Content is a version: a later edit is a larger one, its save time, and a
@@ -5706,7 +5708,7 @@ def send (w : World) (who : Who) (content : Nat) (seen : List Nat) (c : WriteCon
     ({ w' with server := some ⟨w.clock, content, who, seen⟩, clock := w.clock + 1 }, some (w.clock, previous))
   else (w, none)
 
-def act (p : Policy) (w : World) (who : Who) (liveAlias : Bool := false) : World :=
+def act (p : Policy) (w : World) (who : Who) : World :=
   match (w.device who).plan with
   | none => w
   | some (action, listed, planned, readEntry, readDeletion) =>
@@ -5759,17 +5761,15 @@ def act (p : Policy) (w : World) (who : Who) (liveAlias : Bool := false) : World
     -- one with nothing left to do (`settled`); and only the one the pass
     -- read, never one made again while it ran.
     let taken := action.tombstone.isSome && recordsAdeletion (some readEntry) (some entry)
-    -- A live write at this path beat the planned deletion. A live alias
-    -- alone protects the bytes without settling this path's queue.
-    let restored := action.reap.isSome && entryIsMember entry
-    let kept := if (taken || action.settled || restored) && d.deletedHere == readDeletion then none else d.deletedHere
+    let kept := if (taken || action.settled) && d.deletedHere == readDeletion then none else d.deletedHere
     let w' := w.setDevice who { d with plan := none, deletedHere := kept }
     let w := { w' with entry := entry, clock := w.clock + 1 }
-    -- A completed reap settles any deletion still waiting for it.
+    -- Reap. A queued deletion whose file is gone has nothing left to do, so a
+    -- reap done drops the deletion the pass read, as the pass reports it
+    -- settled.
     match action.reap with
     | some r =>
-      if entry.deletedAt.isSome && !entryIsMember entry && !liveAlias &&
-          conditionHolds w.server (.ifRevision r) then
+      if conditionHolds w.server (.ifRevision r) then
         let d := w.device who
         let w := if d.deletedHere == readDeletion then w.setDevice who { d with deletedHere := none } else w
         { w with server := none }
@@ -5860,27 +5860,6 @@ def startHeld (deletable : Bool) : World :=
 -- tombstoned it at 100; the others' clocks start at 1.
 def startAhead (deletable : Bool) : World :=
   { startHeld deletable with entry := ⟨some 0, some 0, some 100, some 0⟩ }
-
--- A plans to reap revision 0. Either its queued deletion at 1 meets a
--- write of that revision, or the tombstone it read disappears by the update.
--- Report whether the file was reaped and whether A still queues a deletion.
-def reapedAfterUpdate (time : Option Nat) (liveAlias : Bool) : Bool × Bool :=
-  let (w, entry) := match time with
-    | some t =>
-      let w := read shipped (delete (startHeld true) .a) .a
-      (w, recordWrite w.entry (some 0) none t)
-    | none =>
-      let w := { startEmpty true with
-        server := (startHeld true).server
-        entry := removeFile emptyEntry 1 (some 0) }
-      (read shipped w .a, emptyEntry)
-  let after := act shipped { w with entry := entry } .a liveAlias
-  (after.server.isNone, after.a.deletedHere.isSome)
-
-theorem aRestorationStopsAPlannedReap :
-    reapedAfterUpdate (some 2) false = (false, false) ∧
-    reapedAfterUpdate (some 1) true = (false, false) ∧
-    reapedAfterUpdate none false = (false, false) := by decide +kernel
 
 -- What a start already holds: a tombstone in it is a deletion made by nobody
 -- who held every edit — and, on a path no library deletes, no deletion at all.
@@ -6843,11 +6822,6 @@ def bundleCopies : List BundleCopy :=
         IO.println <| conformanceLine "earlierLibrary"
           [toString mac, toString phone, toString content,
            earlierLibraryName (earlierLibrary mac phone content)]
-  for time in [none, some 0, some 1, some 2] do
-    for liveAlias in [false, true] do
-      let (reaped, queued) := FilePasses.reapedAfterUpdate time liveAlias
-      IO.println <| conformanceLine "reapedAfterUpdate"
-        [optNat time, toString liveAlias, toString reaped, toString queued]
   for mask in List.range 64 do
     let bit := fun (i : Nat) => (mask >>> i) % 2 == 1
     let w : PassWork := ⟨bit 0, bit 1, bit 2, bit 3, bit 4, bit 5⟩
@@ -6926,10 +6900,11 @@ def bundleCopies : List BundleCopy :=
   for current in [true, false] do
     for versions in [true, false] do
       for merges in [true, false] do
-        for changed in [true, false] do
-          IO.println <| conformanceLine "settingsWrite"
-            [toString current, toString versions, toString merges, toString changed,
-             settingsWriteName (settingsWrite current versions merges changed)]
+        for resolving in [true, false] do
+          for changed in [true, false] do
+            IO.println <| conformanceLine "settingsWrite"
+              [toString current, toString versions, toString merges, toString resolving, toString changed,
+               settingsWriteName (settingsWrite current versions merges resolving changed)]
   for now in [3, 9] do
     for replaced in [none, some 2, some 9] do
       IO.println <| conformanceLine "preferenceStamp"

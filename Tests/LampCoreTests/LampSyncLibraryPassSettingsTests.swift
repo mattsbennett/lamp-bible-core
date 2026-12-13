@@ -107,6 +107,10 @@ struct LampSyncLibraryPassSettingsTests {
         let path = SyncModuleFixture.study.path
         let file = try SyncModuleFixture.study.file(in: client.root, content: "Adopted")
         _ = try await client.store.write(fileAt: file, to: path, condition: .ifAbsent)
+        let removed = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "outline.md")
+        try LampSyncRemovedModules.update(inLibraryAt: client.library.rootURL) {
+            $0.record(removed, at: 4_000_000_000_000)
+        }
         let part = Part()
         part.failCommit = true
         var observations: [LampSyncLibraryPass.Observation] = []
@@ -123,6 +127,8 @@ struct LampSyncLibraryPassSettingsTests {
         #expect(!opened.members.contains(path))
         let members = Set(written.bundle.manifest.members.map(\.path))
         let deleted = Set(written.bundle.manifest.tombstones.map(\.path))
+        #expect(deleted.contains(removed))
+        #expect(LampSyncRemovedModules.load(fromLibraryAt: client.library.rootURL).removedAt[removed] == nil)
         #expect(observations == [opened, opened.with(members: members, deleted: deleted)])
     }
 
@@ -168,131 +174,21 @@ struct LampSyncLibraryPassSettingsTests {
         #expect(part.commits == [written])
     }
 
-    /// Only one of the two copies tombstones the listed file. The other
-    /// wins during the gather. When the tombstone was current the pass has
-    /// planned a reap. Otherwise it should adopt the file from the listing.
-    @Test(arguments: [false, true], [false, true])
-    func aDisappearingTombstoneKeepsTheListedFile(macDefaults: Bool, tombstoneCurrent: Bool) async throws {
+    @Test func aRemovedVersionPreparesThePartAgain() async throws {
         let store = VersionedStore()
         let client = try Client(sharing: store)
         defer { client.remove() }
-        let path = SyncModuleFixture.study.path
-        let file = try SyncModuleFixture.study.file(in: client.root, content: "Kept")
-        let revision = try #require(try await store.write(fileAt: file, to: path, condition: .ifAbsent))
-        let deleted = try LampSyncLibraryManifest().removing(path, at: 10, revision: revision)
-        let tombstone = LampSyncSettingsBundle(manifest: deleted)
-        let empty = LampSyncSettingsBundle()
-        try await store.seed(tombstoneCurrent ? tombstone : empty)
-        store.arrive(try (tombstoneCurrent ? empty : tombstone).encoded())
+        try await store.seed(.init())
+        let version = LampSyncSettingsBundle(userSettings: Data("gone".utf8))
+        store.arrive(try version.encoded())
         let part = Part()
 
-        let installed = try await client.pass(settings: macDefaults ? .macDefaults : .client(part), whileGathering: {
-            if tombstoneCurrent {
-                do {
-                    let bundle = LampSyncFolderLayout.bundlePath
-                    let current = try #require(try await store.revision(path: bundle))
-                    _ = try await store.resolveVersions(
-                        of: bundle, writing: empty.encoded(), ifRevision: current, resolving: ["late"]
-                    )
-                } catch { Issue.record(error) }
-            } else {
-                store.disappear()
-            }
-        })
+        _ = try await client.pass(settings: .client(part), whileGathering: { store.disappear() })
 
-        let outcome = try #require(client.lastOutcome)
-        let written = try #require(outcome.written)
-        #expect(written.bundle.manifest.entry(at: path)?.isMember == (tombstoneCurrent ? nil : true))
-        #expect(installed.contains(path) == !tombstoneCurrent)
-        #expect(outcome.reaped.isEmpty)
-        #expect(try store.body(at: path) == Data(contentsOf: file))
-        if !macDefaults { #expect(part.received.map { $0.versions.map(\.revision) } == [["late"], []]) }
-    }
-
-    /// The retry takes the restoration into the bundle after the pass has
-    /// planned a reap. The file still matches the revision it would delete.
-    @Test(arguments: [false, true])
-    func aRestorationDuringGatherKeepsTheFileAndRecord(macDefaults: Bool) async throws {
-        let store = VersionedStore()
-        let client = try Client(sharing: store)
-        defer { client.remove() }
-        let path = SyncModuleFixture.study.path
-        let file = try SyncModuleFixture.study.file(in: client.root, content: "Restored")
-        let revision = try #require(try await store.write(fileAt: file, to: path, condition: .ifAbsent))
-        let deleted = try LampSyncLibraryManifest().removing(path, at: 10, revision: revision)
-        let restored = try deleted.recordingWrite(path, revision: revision, replacing: nil, at: 11)
-        try await store.seed(.init(manifest: deleted))
-        let bytes = try LampSyncSettingsBundle(manifest: restored).encoded()
-        var records = LampSyncFileRecords()
-        records.recordInstall(path, in: client.source, revision: revision)
-        try records.save(toLibraryAt: client.library.rootURL)
-
-        _ = try await client.pass(settings: macDefaults ? .macDefaults : .client(Part()), whileGathering: {
-            // Another device resolves the conflict before the pass prepares again.
-            store.arrive(bytes, resolveAfterRead: true)
-        })
-
-        let outcome = try #require(client.lastOutcome)
-        #expect(outcome.written?.bundle.manifest.entry(at: path)?.isMember == true)
-        #expect(outcome.reaped.isEmpty)
-        #expect(try store.body(at: path) == Data(contentsOf: file))
-        #expect(client.record(path) == records.record(path, in: client.source))
-    }
-
-    enum RestorationCase: CaseIterable { case macDefaults, client, failedCommit }
-
-    /// The restored revision is also the one this client deleted. A deletion
-    /// left queued would be dated past the restoration on the next pass.
-    @Test(arguments: RestorationCase.allCases)
-    func aDocumentRestoredDuringGatherSurvivesTheNextPass(_ scenario: RestorationCase) async throws {
-        let store = VersionedStore()
-        let client = try Client(sharing: store)
-        defer { client.remove() }
-        let path = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "outline.md")
-        let body = Data("Restored outline".utf8)
-        let revision = try #require(try await store.write(body, to: path, condition: .ifAbsent))
-        let deletion: Int64 = 4_000_000_000_000
-        let original = try LampSyncLibraryManifest().recordingWrite(
-            path, revision: revision, replacing: nil, at: deletion - 1
-        )
-        try await store.seed(.init(manifest: original))
-        var records = LampSyncFileRecords()
-        records.recordInstall(path, in: client.source, revision: revision)
-        try records.save(toLibraryAt: client.library.rootURL)
-        try LampSyncRemovedModules.update(inLibraryAt: client.library.rootURL) { $0.record(path, at: deletion) }
-        let restored = try original.recordingWrite(path, revision: revision, replacing: nil, at: deletion + 1)
-        let bytes = try LampSyncSettingsBundle(manifest: restored).encoded()
-        let part = Part()
-        let settings: LampSyncLibraryPass.Settings = scenario == .macDefaults ? .macDefaults : .client(part)
-
-        func firstPass() async throws {
-            _ = try await client.pass(settings: settings, whileGathering: {
-                store.arrive(bytes, resolveAfterRead: true)
-            })
-        }
-        if scenario == .failedCommit {
-            part.failCommit = true
-            await #expect(throws: CommitFailed.self) { try await firstPass() }
-            part.failCommit = false
-            let written = try #require(try await LampSyncSettingsStore.read(from: store))
-            #expect(written.bundle.manifest.entry(at: path)?.isMember == true)
-        } else {
-            try await firstPass()
-            let first = try #require(client.lastOutcome)
-            #expect(first.written?.bundle.manifest.entry(at: path)?.isMember == true)
-            #expect(first.reaped.isEmpty)
-            #expect(first.tombstoned.isEmpty)
-            #expect(first.settled.contains(path))
-        }
-        #expect(LampSyncRemovedModules.load(fromLibraryAt: client.library.rootURL).removedAt[path] == nil)
-
-        let installed = try await client.pass(settings: settings)
-        let second = try #require(client.lastOutcome)
-        #expect(second.tombstoned.isEmpty)
-        #expect(second.reaped.isEmpty)
-        #expect(second.written?.bundle.manifest.entry(at: path)?.isMember == true)
-        #expect(store.body(at: path) == body)
-        #expect(installed.contains(path))
+        #expect(part.received.map(\.versions) == [[.init(bundle: version, revision: "late")], []])
+        let written = try #require(try await LampSyncSettingsStore.read(from: store))
+        #expect(written.bundle.userSettings == Data("phone".utf8))
+        #expect(part.commits == [written])
     }
 
     @Test(arguments: [false, true], [false, true])
@@ -318,6 +214,28 @@ struct LampSyncLibraryPassSettingsTests {
         if !macDefaults { #expect(part.commits == [written]) }
     }
 
+    @Test func decksOffDoesNotRewriteAnUnchangedBundleForADeferredVersion() async throws {
+        let store = VersionedStore()
+        let client = try Client(sharing: store)
+        defer { client.remove() }
+        // Publish this client's contribution before the conflict arrives.
+        _ = try await client.pass(syncsDecks: false, settings: .client(Part()))
+        var decks = LampPresentationDeckDeletionLedger()
+        decks.record("sunday", at: Date(timeIntervalSince1970: 1_000))
+        let version = try LampSyncSettingsBundle(deckDeletions: decks.encoded())
+        store.arrive(try version.encoded())
+        let current = try #require(try await LampSyncSettingsStore.read(from: store))
+        #expect(current.versions == [.init(bundle: version, revision: "late")])
+        let before = store.writeCount
+
+        for _ in 0..<2 {
+            let part = Part()
+            _ = try await client.pass(syncsDecks: false, settings: .client(part))
+            #expect(part.commits == [current])
+        }
+        #expect(store.writeCount - before == 0)
+    }
+
     @Test(arguments: [900, 1_000, 1_100])
     func decksOffOnlyResolvesDeletionsTheCurrentLedgerCovers(_ seconds: Int) async throws {
         let store = VersionedStore()
@@ -341,11 +259,9 @@ struct LampSyncLibraryPassSettingsTests {
 
     private final class VersionedStore: MemoryStore, LampSyncVersionedStore, @unchecked Sendable {
         private let versionLock = NSLock()
-        private var late: (bytes: Data, resolveAfterRead: Bool)?
+        private var late: Data?
 
-        func arrive(_ data: Data, resolveAfterRead: Bool = false) {
-            versionLock.withLock { late = (data, resolveAfterRead) }
-        }
+        func arrive(_ data: Data) { versionLock.withLock { late = data } }
         func disappear() { versionLock.withLock { late = nil } }
 
         func hasVersions(path: String) async throws -> Bool {
@@ -356,13 +272,9 @@ struct LampSyncLibraryPassSettingsTests {
             path: String, into destination: URL
         ) async throws -> (current: LampSyncDownloadedFile?, versions: [LampSyncDownloadedFile]) {
             let current = try await read(path: path, into: destination)
-            guard let (bytes, resolveAfterRead) = versionLock.withLock({ late }) else { return (current, []) }
+            guard let bytes = versionLock.withLock({ late }) else { return (current, []) }
             let copy = destination.appendingPathExtension("late")
             try bytes.write(to: copy)
-            if resolveAfterRead {
-                let revision = try #require(current?.revision)
-                _ = try await resolveVersions(of: path, writing: bytes, ifRevision: revision, resolving: ["late"])
-            }
             return (current, [.init(url: copy, revision: "late")])
         }
 

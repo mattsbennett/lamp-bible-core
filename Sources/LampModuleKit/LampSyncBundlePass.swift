@@ -909,35 +909,16 @@ public struct LampSyncBundlePass {
         // pass only shares the credit for, which is the safe way to be wrong:
         // a caller may act once too often, never once too few.
         outcome.tombstoned = tombstone.keys.filter {
-            snapshot.bundle.manifest.recordsAdeletion(of: $0, notIn: manifest)
+            snapshot.bundle.manifest.recordsAdeletion(of: $0, notIn: opened.bundle.manifest)
         }.sorted()
-        var settled = Set(plan.settled)
+        outcome.settled = plan.settled.sorted()
         records.confirmRecorded(
             written.compactMapValues(\.revision), in: source
         )
 
         // 7. Only now may the bytes go. Before the bundle named the deletion,
         //    a missing file reads as one nobody has uploaded yet.
-        // A restoration can keep the very revision we planned to reap,
-        // even under another spelling on a store that folds case.
-        let committed = snapshot.bundle.manifest
-        let liveSpellings = plan.reap.isEmpty ? [] : Set(
-            committed.entries.values.lazy.filter(\.isMember).map { LampBookMediaFiles.fileSystemKey($0.path) }
-        )
         for (path, revision) in plan.reap.sorted(by: { $0.key < $1.key }) {
-            if liveSpellings.contains(LampBookMediaFiles.fileSystemKey(path)) {
-                // Only a write at this exact path beat the queued deletion.
-                // Left queued, it could be dated past the restoration next pass.
-                if deletedLocally[path] != nil, committed.entry(at: path)?.isMember == true {
-                    settled.insert(path)
-                }
-                continue
-            }
-            // A listed file keeps its tombstone through pruning. If it
-            // vanished, the update no longer authorizes this deletion.
-            // Unlisted files can lose their tombstones to age alone.
-            if LampSyncFolderLayout.kind(of: path)?.isListed == true,
-               committed.entry(at: path)?.deletedAt == nil { continue }
             do {
                 try await store.delete(path: path, condition: .ifRevision(revision))
                 // Reaping the server copy says nothing about a local
@@ -946,13 +927,13 @@ public struct LampSyncBundlePass {
                 outcome.reaped.append(path)
                 // A deletion queued here whose file is now gone has nothing
                 // left to do; the model's pass drops it the same way.
-                if deletedLocally[path] != nil { settled.insert(path) }
+                if deletedLocally[path] != nil, !outcome.settled.contains(path) {
+                    outcome.settled.append(path)
+                }
             } catch {
                 outcome.failures.append("\(path): \(error.localizedDescription)")
             }
         }
-
-        outcome.settled = settled.sorted()
 
         // Reported once, not on every pass for ever: the record behind a
         // deletion this pass will not carry out is forgotten, now that the

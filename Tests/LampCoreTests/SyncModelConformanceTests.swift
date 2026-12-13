@@ -108,7 +108,7 @@ struct SyncModelConformanceTests {
         "deletionNotCarriedOut", "settingsUpdate", "bundlePathHolds", "directoryWrite",
         "directoryDelete", "emptyBundlePath", "versionMerges", "settingsWrite", "versionMerge",
         "preferenceStamp", "bundleRead", "earlierLibrary", "mayClaim", "archiveKeeper", "entryFate",
-        "macMigrationStep", "writeOutcome", "passTrace", "reapedAfterUpdate",
+        "macMigrationStep", "writeOutcome", "passTrace",
         "formatFourPath", "formatFourEntry", "formatFourMoveStep", "formatFourCopy", "fetchedForMerge",
         "saveStamp", "deletionStamp", "sourceAttachment", "sourceRemoval",
         "planMark", "planStamp", "planApply", "planVersionMerge", "planContribution",
@@ -1646,54 +1646,6 @@ struct SyncModelConformanceTests {
         }
     }
 
-    /// The closing update sees a write against a queued deletion or loses
-    /// the opening tombstone. A live spelling can also arrive at that point.
-    @Test func reapedAfterUpdate() async throws {
-        let cases = SyncModel.cases("reapedAfterUpdate")
-        #expect(!cases.isEmpty)
-        let path = "Plans/p1.lamp"
-        let revision = quoted("0")
-        let source = LampSyncFileRecords.webDAVSource(URL(string: "https://dav.example.com/sync/")!)
-        for f in cases {
-            let time = Int64(f[0])
-            let liveAlias = f[1] == "true"
-            let log = PassLog()
-            let store = PassOrderStore(log: log)
-            let manifest = try time == nil
-                ? LampSyncLibraryManifest().removing(path, at: 1, revision: revision)
-                : LampSyncLibraryManifest().recordingWrite(path, revision: revision, replacing: nil, at: 0)
-            let bundle = LampSyncSettingsStore.path
-            store.bodies[bundle] = try LampSyncSettingsBundle(manifest: manifest).encoded()
-            store.revisions[bundle] = quoted("b1")
-            store.bodies[path] = Data("plan".utf8)
-            store.revisions[path] = revision
-            var records = LampSyncFileRecords()
-            if time != nil { records.recordInstall(path, in: source, revision: revision) }
-            let library = PassOrderLibrary(log: log, merged: LampSyncScratchFile.url())
-            let outcome = try await LampSyncBundlePass(store: store, library: library, source: source, now: { 2 }).run(
-                gathering: {
-                    var gathered = LampSyncBundlePass.Gathered()
-                    if time != nil { gathered.deletedLocally[path] = 1 }
-                    return gathered
-                },
-                records: &records, patience: .immediate,
-                contributing: { bundle in
-                    if let time {
-                        bundle.manifest = try bundle.manifest.recordingWrite(path, revision: revision, replacing: nil, at: time)
-                    } else {
-                        bundle.manifest = .init()
-                    }
-                    if liveAlias {
-                        bundle.manifest = try bundle.manifest.recordingWrite("Plans/P1.lamp", revision: revision, replacing: nil, at: 2)
-                    }
-                }
-            )
-            #expect((store.bodies[path] == nil) == (f[2] == "true"), "reapedAfterUpdate \(f)")
-            let queued = time != nil && !outcome.tombstoned.contains(path) && !outcome.settled.contains(path)
-            #expect(queued == (f[3] == "true"), "reapedAfterUpdate \(f)")
-        }
-    }
-
     /// Check the engine's step order for each combination of work.
     /// In this table a merge always publishes its result.
     @Test func passTrace() async throws {
@@ -2140,9 +2092,10 @@ struct SyncModelConformanceTests {
     @Test func settingsWrite() throws {
         try conform("settingsWrite") { f in
             let write = LampSyncSettingsStore.write(
-                current: f[0] == "true", versions: f[1] == "true", merges: f[2] == "true", changed: f[3] == "true"
+                current: f[0] == "true", versions: f[1] == "true", merges: f[2] == "true",
+                resolving: f[3] == "true", changed: f[4] == "true"
             )
-            return "\(write)" == f[4]
+            return "\(write)" == f[5]
         }
     }
 
