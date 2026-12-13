@@ -81,21 +81,28 @@ public enum LampStrongsSearch {
         } else {
             return text
         }
-        // Code points, which is what a tag's offsets count. Measured by
-        // Characters this dropped every Hebrew range as out of bounds — a
-        // pointed word is far more code points than Characters — and shifted
-        // the marks in decomposed Greek.
+        // The whole verse tells the reader which units an old import used.
+        // A matching tag alone can name the same word at both offsets.
         let offsets = LampVerseOffsets(text)
-        let length = offsets.scalarCount
-        let ranges = annotations.compactMap { annotation -> (start: Int, end: Int)? in
+        let tags = annotations.compactMap { annotation -> LampVerseAnnotation? in
+            guard let start = annotation["start"] as? Int,
+                  let end = annotation["end"] as? Int else { return nil }
             let value = (annotation["data"] as? [String: Any])?["strongs"]
                 ?? annotation["strongs"]
-            guard let strongs = value as? String,
+            return LampVerseAnnotation(
+                kind: (annotation["type"] ?? annotation["kind"]) as? String ?? "",
+                startOffset: start, endOffset: end,
+                text: annotation["text"] as? String, strongs: value as? String
+            )
+        }
+        let converted = LampVerseOffsetUnits.inCodePoints(tags, in: offsets)
+        let ranges = converted.compactMap { annotation -> (start: Int, end: Int)? in
+            let start = annotation.startOffset
+            let end = annotation.endOffset
+            guard let strongs = annotation.strongs,
                   strongs.split(whereSeparator: { $0 == "," || $0 == ";" || $0 == "|" || $0.isWhitespace })
                     .contains(where: { LampStrongsKey.matches(String($0), key) }),
-                  let start = annotation["start"] as? Int,
-                  let end = annotation["end"] as? Int,
-                  start >= 0, end > start, end <= length else { return nil }
+                  start >= 0, end > start, end <= offsets.scalarCount else { return nil }
             // Whole Characters (record 0090's grapheme rule): a start inside
             // one moves back, an end inside one forward. Inserted as given,
             // the closing tag fell between a pointed letter and its points,

@@ -400,18 +400,7 @@ public enum LampVerseOffsetUnits {
                   let start = offsets.scalarOffset(ofCharacter: annotation.startOffset),
                   let end = offsets.scalarOffset(ofCharacter: annotation.endOffset)
             else { return nil }
-            return LampVerseAnnotation(
-                kind: annotation.kind,
-                startOffset: start,
-                endOffset: end,
-                text: annotation.text,
-                strongs: annotation.strongs,
-                morphology: annotation.morphology,
-                lemma: annotation.lemma,
-                startReference: annotation.startReference,
-                endReference: annotation.endReference,
-                textIsStored: annotation.textIsStored
-            )
+            return annotation.withOffsets(start: start, end: end)
         }
     }
 }
@@ -659,10 +648,12 @@ public struct LampReaderVerseLayout: Equatable, Sendable {
         self.lines = drawnLines
         // A guessed verse ends as a poetry verse did: its own paragraph.
         endsInPoetryLine = guessed || ((drawnLines.last?.indent ?? (beginsLine ? self.indent : 0)) > 0)
-        markers = runs.flatMap(\.marks).compactMap { mark in
+        // A whitespace-only run can place its marks at the preceding run's
+        // end. Order them together before assigning footnote numbers.
+        markers = runs.flatMap(\.marks).compactMap { mark -> Marker? in
             guard let location = offsets.utf16Offset(ofScalar: mark.offset) else { return nil }
             return Marker(kind: mark.kind, location: location, index: mark.index)
-        }
+        }.sorted { ($0.location, $0.kind, $0.index) < ($1.location, $1.kind, $1.index) }
         self.crossReferenceLabels = crossReferenceLabels
     }
 

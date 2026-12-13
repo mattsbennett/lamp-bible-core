@@ -320,6 +320,24 @@ struct LampReaderVerseLayoutTests {
         #expect(scalars(marked(verse.text, found)) == scalars(verse.before + "·" + verse.after))
     }
 
+    @Test func anOldImportKeepsGlossesAndSubKeysWhenMovingTags() {
+        func tags(_ first: Range<Int>, _ second: Range<Int>) -> [LampVerseAnnotation] {
+            [
+                LampVerseAnnotation(
+                    kind: "strongs", startOffset: first.lowerBound, endOffset: first.upperBound,
+                    text: "בְּרֵאשִׁית", strongs: "H9003,H7225", gloss: "in beginning", subKey: ",H7225G"
+                ),
+                LampVerseAnnotation(
+                    kind: "strongs", startOffset: second.lowerBound, endOffset: second.upperBound,
+                    text: "בָּרָא", strongs: "H1254", gloss: "he created", subKey: "H1254A"
+                ),
+            ]
+        }
+        let offsets = LampVerseOffsets("בְּרֵאשִׁית בָּרָא")
+        let moved = LampVerseOffsetUnits.inCodePoints(tags(0..<6, 7..<10), in: offsets)
+        #expect(moved == tags(0..<11, 12..<18))
+    }
+
     @Test func aNewImportsVerseIsReadByCodePoints() throws {
         let verse = hebrewVerse(countingCharacters: false)
         let offsets = LampVerseOffsets(verse.text)
@@ -403,6 +421,55 @@ struct LampReaderVerseLayoutTests {
         let cafe = "The cafe\u{301} was"
         let snapped = placed(cafe, markedAt: [8, 9])
         #expect(scalars(numbered(cafe, snapped)) == scalars("The cafe\u{301}12 was"))
+    }
+
+    @Test func crossReferencesMeetingAcrossLinesKeepStoredOrder() {
+        let layout = LampReaderVerseLayout(
+            offsets: LampVerseOffsets("  e\u{301}\u{3000}  \u{301}  בְ  "),
+            poetry: LampVersePoetry(indent: 1, lines: [
+                LampVerseLine(offset: 5, indent: 1), LampVerseLine(offset: 12, indent: 0),
+            ]),
+            footnoteOffsets: [7, 9], crossReferenceOffsets: [10, 2, 13, 11]
+        )
+        #expect(layout.insertions() == [
+            .init(location: 12, kind: .crossReference, index: 3, order: 5, label: "†"),
+            .init(location: 12, kind: .crossReference, index: 2, order: 4, label: "†"),
+            .init(location: 10, kind: .crossReference, index: 0, order: 3, label: "†"),
+            .init(location: 9, index: 1, order: 2, label: "2"),
+            .init(location: 8, index: 0, order: 1, label: "1"),
+            .init(location: 2, kind: .crossReference, index: 1, order: 0, label: "†"),
+        ])
+    }
+
+    @Test func footnotesMeetingAcrossLinesAreNumberedInStoredOrder() {
+        let layout = laidOut(
+            "\u{600}b  \u{3000} a👨‍👩\u{3000}    \u{3000}",
+            lines: [
+                LampVerseLine(offset: 4, indent: 1), LampVerseLine(offset: 5, indent: 2),
+                LampVerseLine(offset: 7, indent: 0), LampVerseLine(offset: 10, indent: 2),
+                LampVerseLine(offset: 13, indent: 1), LampVerseLine(offset: 15, indent: 2),
+            ],
+            markedAt: [18, 11, 8, 14]
+        )
+        #expect(layout.insertions() == [
+            .init(location: 15, index: 3, order: 2, label: "3"),
+            .init(location: 12, index: 2, order: 1, label: "2"),
+            .init(location: 12, index: 1, order: 0, label: "1"),
+        ])
+        #expect(layout.number(ofFootnote: 1) == 1)
+        #expect(layout.number(ofFootnote: 2) == 2)
+    }
+
+    @Test func aFootnoteOnABlankLinePrecedesACrossReferenceAtTheSamePlace() {
+        let layout = LampReaderVerseLayout(
+            offsets: LampVerseOffsets("ab  "),
+            poetry: LampVersePoetry(indent: 1, lines: [LampVerseLine(offset: 2, indent: 1)]),
+            footnoteOffsets: [3], crossReferenceOffsets: [2]
+        )
+        #expect(layout.markers == [
+            .init(kind: .footnote, location: 2, index: 0),
+            .init(kind: .crossReference, location: 2, index: 0),
+        ])
     }
 
     /// Two Strong's tags that widen onto one word are one lookup with both

@@ -452,8 +452,8 @@ public struct LampVerseAnnotation: Identifiable, Equatable, Sendable {
     }
 
     public let kind: String
-    public let startOffset: Int
-    public let endOffset: Int
+    public private(set) var startOffset: Int
+    public private(set) var endOffset: Int
     public let text: String?
     public let strongs: String?
     public let morphology: String?
@@ -501,6 +501,13 @@ public struct LampVerseAnnotation: Identifiable, Equatable, Sendable {
         self.startReference = startReference
         self.endReference = endReference
         self.textIsStored = textIsStored ?? (text != nil)
+    }
+
+    func withOffsets(start: Int, end: Int) -> Self {
+        var copy = self
+        copy.startOffset = start
+        copy.endOffset = end
+        return copy
     }
 
     public var scriptureDescription: String? {
