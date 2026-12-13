@@ -3,8 +3,11 @@ import LampCore
 import LampModuleKit
 import Testing
 
-/// A client missing a source's mapping has to look on the server before
-/// choosing a module ID, or the same set could be published twice.
+/// Which module a highlight set is published under is chosen once and then
+/// lives only inside that module. A client that has lost the mapping must read
+/// it back rather than choose again: choosing again publishes a second module
+/// for a set that already has one, and the person then has the same
+/// highlights twice.
 struct LampSyncHighlightModulesTests {
     /// A set the ledger records as deleted queues its file's deletion, but
     /// not while this client still publishes that file: it outlived the

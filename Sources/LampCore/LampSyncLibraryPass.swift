@@ -221,12 +221,33 @@ public struct LampSyncLibraryPass {
             defaults: defaults, libraryRoot: library.rootURL,
             source: preferenceSource, domainName: defaultsDomain, fileManager: fileManager
         )
-        // The pass holds the records exclusively. Gather from a snapshot and
-        // save any module IDs learned during discovery or install afterwards.
+        // What the pass learns while installing, which it cannot write to the
+        // records itself: the pass holds those exclusively while it runs.
         let learned = LampSyncLibrarySide.Learned()
+        // Copied out before the pass, which holds `records` exclusively while
+        // it runs. Inverted for the pass: a tombstone names a module path and
+        // deleting the set behind it needs the set's own ID.
+        let highlightModuleIDs = records.highlightModuleIDs(in: source)
+        // And what each file was last agreed as, for the same reason: a
+        // skill file's save time is judged against it.
         let agreedAtStart = records
+        // Built from the sets that *exist*, not from the whole mapping.
+        //
+        // `forget(path:)` clears a file's record and leaves the set mapping
+        // alone, so a set deleted here leaves its entry behind — and the
+        // phone names a new set on the same translation `<translation>-
+        // highlights` again, so the same module ID comes back pointing at a
+        // different set. Inverting the whole mapping then resolves that module
+        // ID to whichever entry Dictionary happened to yield first, which is
+        // unordered and seeded per process: the same library would delete the
+        // right set on one run and silently delete nothing on the next.
+        let setIDsByModule = LampSyncHighlightModules.setIDsByModule(
+            highlightModuleIDs,
+            existingSetIDs: try await library.highlightSets().map(\.id)
+        )
         let passLibrary = LampSyncLibrarySide(
             library: library, workspace: staging, fileManager: fileManager, defaults: defaults, learned: learned,
+            highlightSetIDsByModule: setIDsByModule,
             deviceName: deviceName, syncsWorkspaceFiles: syncsWorkspaceFiles, receiver: receiver,
             log: log
         ) { path in
@@ -247,7 +268,6 @@ public struct LampSyncLibraryPass {
         var manifest = LampSyncLibraryManifest()
         var gaps: [LampSyncLocalFiles.Unreadable] = []
         var skippedHighlightSets: [String] = []
-        var proposedHighlightSetsByModule: [String: String] = [:]
         // What the gather saw of the server, handed to `observe` as soon as
         // it is known, and again as the pass leaves the server.
         var observation: Observation?
@@ -289,12 +309,12 @@ public struct LampSyncLibraryPass {
                 let gathered = try await self.gather(
                     library: library, store: store, source: source,
                     exports: exports, staging: staging,
-                    manifest: manifest, agreed: agreedAtStart,
+                    highlightModuleIDs: highlightModuleIDs, manifest: manifest,
+                    agreed: agreedAtStart,
                     passLibrary: passLibrary, learned: learned
                 )
                 gaps = gathered.gaps
                 skippedHighlightSets = gathered.skippedHighlightSets
-                proposedHighlightSetsByModule = gathered.proposedHighlightSetsByModule
                 observation = gathered.observation
                 carriedDeletions = gathered.gathered.deletedLocally
                 return gathered.gathered
@@ -346,14 +366,8 @@ public struct LampSyncLibraryPass {
             throw error
         }
 
-        // A proposed name becomes this source's mapping only on publication.
-        // Otherwise an ignored tombstone could delete the set next pass.
-        for path in outcome.uploaded where LampSyncFolderLayout.kind(of: path) == .module(.highlights) {
-            if let moduleID = LampSyncFolderLayout.remoteModuleID(of: path),
-               let setID = proposedHighlightSetsByModule[moduleID] {
-                records.setHighlightModuleID(moduleID, forSet: setID, in: source)
-            }
-        }
+        // A highlight set's module ID lives only in the module on the server,
+        // so a set stays unpublished until a pass has read one.
         for (setID, moduleID) in learned.highlightModuleIDsBySet {
             records.setHighlightModuleID(moduleID, forSet: setID, in: source)
         }
@@ -398,7 +412,6 @@ public struct LampSyncLibraryPass {
         var gathered = LampSyncBundlePass.Gathered()
         var gaps: [LampSyncLocalFiles.Unreadable] = []
         var skippedHighlightSets: [String] = []
-        var proposedHighlightSetsByModule: [String: String] = [:]
         var observation: Observation?
     }
 
@@ -415,6 +428,7 @@ public struct LampSyncLibraryPass {
         source: String,
         exports: URL,
         staging: URL,
+        highlightModuleIDs: [String: String],
         manifest: LampSyncLibraryManifest,
         agreed: LampSyncFileRecords,
         passLibrary: LampSyncLibrarySide,
@@ -428,51 +442,34 @@ public struct LampSyncLibraryPass {
         candidates += placed.candidates
         result.gaps += placed.unplaceable
 
-        // A converted set may already have a different module on this
-        // server. Discover it even if the set has a module ID of its own.
+        // A set's module ID exists only inside the module it was published
+        // under, so a device that has not recorded one asks the server before
+        // concluding anything. Learning it only when a module was *installed*
+        // left a set whose bytes this device already had waiting for ever.
+        var moduleIDs = highlightModuleIDs
         let sets = try await library.highlightSets()
-        var sourceModuleIDs = agreed.highlightModuleIDs(in: source)
-        var listed = Set<String>()
-        if sets.contains(where: { sourceModuleIDs[$0.id] == nil }) {
-            let onServer = try await LampSyncHighlightModules.discovery(in: store)
-            listed = onServer.listed
-            for (setID, moduleID) in onServer.moduleIDsBySet where sourceModuleIDs[setID] == nil {
-                sourceModuleIDs[setID] = moduleID
-                learned.note(setID: setID, moduleID: moduleID)
+        if sets.contains(where: { moduleIDs[$0.id] == nil }) {
+            let onServer = try await LampSyncHighlightModules.discover(in: store)
+            // What is recorded wins: it is this device's own history with this
+            // source, and discovery is only filling gaps.
+            moduleIDs.merge(onServer) { recorded, _ in recorded }
+            for (setID, moduleID) in onServer { learned.note(setID: setID, moduleID: moduleID) }
+
+            // Anything still unknown is a set no module on the server claims,
+            // which is the one case where minting an ID is right rather than
+            // the way a library ends up holding the same highlights twice.
+            // Avoiding every module ID already spoken for — discovered on the
+            // server or recorded here for another set — and each one minted
+            // just now, so two unclaimed sets cannot land on one file either.
+            var taken = Set(moduleIDs.values)
+            for set in sets where moduleIDs[set.id] == nil {
+                let minted = LampSyncHighlightModules.mintedModuleID(
+                    forSet: set.id, avoiding: taken
+                )
+                taken.insert(minted)
+                moduleIDs[set.id] = minted
+                learned.note(setID: set.id, moduleID: minted)
             }
-        }
-
-        // Only this source's records and discovery can identify a deletion.
-        // A deleted set keeps its record, so resolve through live sets only.
-        passLibrary.gathered.highlightSetIDsByModule = LampSyncHighlightModules.setIDsByModule(
-            sourceModuleIDs, existingSetIDs: sets.map(\.id)
-        )
-
-        // Notes, writing and highlights share a staging directory. Even
-        // "Notes" overwrites "notes" on a case-insensitive volume. Fold
-        // only for availability and keep the original spelling on the wire.
-        let key = LampPlainMediaPlacement.volumeKey
-        var taken = Set(sourceModuleIDs.values.map(key))
-        taken.formUnion(listed.map(key))
-        taken.formUnion([LampSyncLibrarySide.remoteNotesModuleID, LampSyncLibrarySide.remoteWritingModuleID].map(key))
-        taken.formUnion(LampPersonalModule.allCases.map { key($0.id) })
-        taken.formUnion(modules.lazy.filter { $0.module.kind == .highlights }.map { key($0.module.id) })
-
-        // Reserve preferences before minting so an earlier set cannot
-        // take a later one's name.
-        var moduleIDs = sourceModuleIDs
-        for set in sets where moduleIDs[set.id] == nil {
-            guard let moduleID = set.moduleID, LampModuleIdentifier.isValid(moduleID),
-                  (try? LampSyncFolderLayout.modulePath(kind: .highlights, moduleID: moduleID)) != nil,
-                  taken.insert(key(moduleID)).inserted else { continue }
-            moduleIDs[set.id] = moduleID
-            result.proposedHighlightSetsByModule[moduleID] = set.id
-        }
-        for set in sets where moduleIDs[set.id] == nil {
-            let minted = LampSyncHighlightModules.mintedModuleID(forSet: set.id) { taken.contains(key($0)) }
-            taken.insert(key(minted))
-            moduleIDs[set.id] = minted
-            result.proposedHighlightSetsByModule[minted] = set.id
         }
 
         let collections = try await passLibrary.editableCollections { setID in
@@ -913,7 +910,7 @@ public struct LampSyncLibraryPass {
         result.gathered.deletedLocally.merge(reviewDeletions) { max($0, $1) }
         result.gathered.deletedLocally.merge(documentDeletions) { max($0, $1) }
         let setDeletions = LampSyncHighlightModules.queuedDeletions(
-            in: personal, moduleIDs: sourceModuleIDs, held: Set(result.gathered.local.map(\.path)),
+            in: personal, moduleIDs: moduleIDs, held: Set(result.gathered.local.map(\.path)),
             lastModified: Dictionary(
                 sets.map { ($0.id, Int($0.lastModified.timeIntervalSince1970)) }
             ) { a, _ in a }

@@ -138,13 +138,6 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         /// module it is published as; nil until a gather read highlights.
         private var highlights: [String: String]?
 
-        /// The gather resolves module paths for deletions before any install runs.
-        private var setIDsByModule: [String: String] = [:]
-        var highlightSetIDsByModule: [String: String] {
-            get { lock.withLock { setIDsByModule } }
-            set { lock.withLock { setIDsByModule = newValue } }
-        }
-
         func gathered(_ kind: LampPersonalItemKind, at revision: LampLibrary.PersonalRevision) {
             lock.withLock { revisions[kind] = revision }
         }
@@ -219,12 +212,15 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// fail as a volume without them does.
     public typealias ExclusiveMoves = LampExclusivePlacement.Moves
 
-    /// What a pass learns while gathering and installing, for the caller to keep.
+    /// What a pass learns from the files it installs, for the caller to keep.
     ///
     /// A reference because installing happens inside the pass, which holds
     /// the records exclusively while it runs.
     public final class Learned: @unchecked Sendable {
-        /// The module IDs this source uses, kept separately from the sets themselves.
+        /// Each highlight set's module ID, read from the module that carries
+        /// it. Without this a set stays unpublished for ever: a set with no
+        /// recorded module ID is skipped rather than given a fresh one, and
+        /// the ID only exists in the module already on the server.
         public private(set) var highlightModuleIDsBySet: [String: String] = [:]
 
         public init() {}
@@ -239,6 +235,10 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     private let fileManager: FileManager
     private let defaults: UserDefaults
     private let learned: Learned
+    /// Module ID to highlight set ID, the inverse of what the records keep.
+    /// A tombstone names a module path; deleting the set it stands for needs
+    /// the set's own ID, and this is the only place that direction is known.
+    private let highlightSetIDsByModule: [String: String]
     private let readRemote: (String) async throws -> Data
     /// Set by the gather; see `Placement`.
     public let placement: Placement
@@ -277,13 +277,13 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         self.exclusiveMoves = exclusiveMoves
         self.placement = placement
         self.beforePlacingAPicture = beforePlacingAPicture
+        self.highlightSetIDsByModule = highlightSetIDsByModule
         self.library = library
         self.workspace = workspace
         self.fileManager = fileManager
         self.defaults = defaults
         self.learned = learned
         self.readRemote = readRemote
-        gathered.highlightSetIDsByModule = highlightSetIDsByModule
     }
 
     // MARK: - Installing
@@ -315,7 +315,8 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             return try await agrees(.note, span) ? exported : nil
         case .module(.highlights):
             let file = try named(url, as: path)
-            // The module carries the set ID. Its path gives the ID this source uses.
+            // Read before importing: the set ID is in the module, and this is
+            // the only place the mapping to its module ID can be learned.
             let setID = (try? LampWebDAVPersonalArchiveAdapter.highlightSetID(
                 in: try Data(contentsOf: file, options: .mappedIfSafe)
             )) ?? nil
@@ -893,18 +894,6 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// somewhere else rather than an instruction. Items are deleted through
     /// their own ledger, which is a different thing from the file.
     public func deleteLocally(_ path: String) async throws {
-        try await deleteLocally(path, agreedDigest: nil)
-    }
-
-    /// A document edited since the last agreement is kept as a copy
-    /// (`LampWritingDocumentStore.remove`).
-    public func deleteLocally(_ path: String, agreedDigest: String?) async throws {
-        _ = try await deleteLocally(path, agreedDigest: agreedDigest, gatheredDigest: nil, attachment: nil)
-    }
-
-    package func deleteLocally(
-        _ path: String, agreedDigest: String?, gatheredDigest: String?, attachment: LampSyncSourceAttachment?
-    ) async throws -> Bool {
         // What a path means for deletion is core's rule, so the send side and
         // the receive side cannot drift: a removal this device records is one
         // every client will carry out, and vice versa.
@@ -923,34 +912,29 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             // digest for a name, and no name to look it up by.
             try reviewStore.remove(writingID: writingID, documentKey: documentKey)
         case .writingDocument:
-            try await removeDocument(path, agreedDigest: agreedDigest)
-        case .contextFile(let folder, let relativePath):
-            guard syncsWorkspaceFiles else { throw PassError.unsupported(path) }
-            try await removeContextFile(
-                folder: folder, relativePath: relativePath, expecting: gatheredDigest,
-                attachment: attachment
-            )
-        case .skillFile(let name, let relativePath):
-            // Against the live file so an edit since the last agreement is kept.
-            guard syncsWorkspaceFiles else { throw PassError.unsupported(path) }
-            try await LampWorkspaceSkillStore.removeDeletedSkillFile(
-                name: name, relativePath: relativePath, in: library.rootURL,
-                agreedDigest: agreedDigest, defaults: defaults, fileManager: fileManager
-            )
+            // Asked without knowing what was last agreed: kept as a copy if
+            // it is there at all, which loses nothing.
+            try await deleteLocally(path, agreedDigest: nil)
+        case .contextFile, .skillFile:
+            // Asked without knowing what was last agreed: kept if it is there
+            // at all, which loses nothing.
+            try await deleteLocally(path, agreedDigest: nil)
         case .module(let moduleID):
             // A highlight module is an installed module on the phone and a
             // *set* here, so the one allowed deletion that needs translating
             // is this one. Without the mapping the library cannot tell which set
             // the module stands for and must not guess.
             if LampSyncFolderLayout.kind(of: path) == .module(.highlights) {
-                guard let setID = gathered.highlightSetIDsByModule[moduleID] else { return false }
+                guard let setID = highlightSetIDsByModule[moduleID] else {
+                    throw PassError.unsupported(path)
+                }
                 try await library.deleteHighlightSet(id: setID)
             } else {
                 try await library.remove(moduleID: moduleID)
             }
         }
-        return true
     }
+
 
     /// The writing a workspace folder belongs to.
     ///
@@ -962,6 +946,39 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             ofFolder: folder,
             among: (try? await library.personalDevotionals().map(\.id)) ?? []
         )
+    }
+
+    /// A deletion made on another device, told what this device last agreed
+    /// with the server on: a document edited here since is kept as a copy
+    /// rather than removed (`LampWritingDocumentStore.remove`).
+    public func deleteLocally(_ path: String, agreedDigest: String?) async throws {
+        try await deleteLocally(path, agreedDigest: agreedDigest, gatheredDigest: nil, attachment: nil)
+    }
+
+    package func deleteLocally(
+        _ path: String, agreedDigest: String?, gatheredDigest: String?, attachment: LampSyncSourceAttachment?
+    ) async throws {
+        if case .contextFile(let folder, let relativePath) = LampSyncLocalDeletion.target(of: path) {
+            guard syncsWorkspaceFiles else { throw PassError.unsupported(path) }
+            return try await removeContextFile(
+                folder: folder, relativePath: relativePath, expecting: gatheredDigest,
+                attachment: attachment
+            )
+        }
+        if case .skillFile(let name, let relativePath) = LampSyncLocalDeletion.target(of: path) {
+            // Against the live file: one edited here
+            // since it was last agreed is kept.
+            guard syncsWorkspaceFiles else { throw PassError.unsupported(path) }
+            try await LampWorkspaceSkillStore.removeDeletedSkillFile(
+                name: name, relativePath: relativePath, in: library.rootURL,
+                agreedDigest: agreedDigest, defaults: defaults, fileManager: fileManager
+            )
+            return
+        }
+        guard case .writingDocument = LampSyncLocalDeletion.target(of: path) else {
+            return try await deleteLocally(path)
+        }
+        try await removeDocument(path, agreedDigest: agreedDigest)
     }
 
     /// Resolve the workspace root on the owner before checking the file.

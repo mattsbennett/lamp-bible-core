@@ -86,11 +86,9 @@ public struct LampSyncSourceAttachment: Equatable, Sendable {
 
 /// Workspace owners need the gathered copy as well as the last agreement.
 package protocol LampSyncSourceLibrary: LampSyncPassLibrary {
-    /// False when the tombstone has no local target. Its file record can
-    /// still be forgotten, but there is no deletion to report.
     func deleteLocally(
         _ path: String, agreedDigest: String?, gatheredDigest: String?, attachment: LampSyncSourceAttachment?
-    ) async throws -> Bool
+    ) async throws
 }
 
 /// One Design B pass: read the bundle, work out what moved, move it, and
@@ -835,23 +833,21 @@ public struct LampSyncBundlePass {
             do {
                 guard unchangedSincePlanned(filesByPath[path]) else { throw ChangedDuringPass() }
                 let agreed = records.record(path, in: source)?.uploadedDigest
-                let deleted: Bool
                 if let sourceLibrary = library as? any LampSyncSourceLibrary {
                     // A later inventory could date a new attachment of the
                     // same bytes. Defer if the caller gathered no inventory.
                     if gathered.sourceAttachments == nil, case .contextFile = LampSyncLocalDeletion.target(of: path) {
                         throw ChangedDuringPass()
                     }
-                    deleted = try await sourceLibrary.deleteLocally(
+                    try await sourceLibrary.deleteLocally(
                         path, agreedDigest: agreed, gatheredDigest: filesByPath[path]?.digest,
                         attachment: gathered.sourceAttachments?[path]
                     )
                 } else {
                     try await library.deleteLocally(path, agreedDigest: agreed)
-                    deleted = true
                 }
                 records.forget(path, in: source)
-                if deleted { outcome.deletedLocally.append(path) }
+                outcome.deletedLocally.append(path)
             } catch is ChangedDuringPass {
                 unresolved.insert(path)
                 outcome.changedDuringPass.append(path)

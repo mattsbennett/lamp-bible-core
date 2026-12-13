@@ -196,22 +196,13 @@ device's (`recordingAStagedInstallSendsTheOldCopyBack`).
 
 ### Which highlight set a module ID names
 
-For publication the pass uses the module ID recorded for this source, then
-one discovered on the server, then a valid, available `highlight_sets.module_id`
-from the phone conversion. Collection and personal IDs, installed highlight
-modules and all listed highlight files reserve their names, even when a file
-cannot be read. The pass checks availability using the case-insensitive
-volume key and reserves usable preferences before minting any other names.
-It records a proposed name on upload and leaves the column alone.
-
-A tombstone names a path. Incoming and queued deletions use only source
-records and discovered mappings. An incoming tombstone without a live match
-clears the file record and leaves the sets alone. The model takes the mapping
-as input and resolves a module ID to the first matching live set in the
-order supplied to `setIDsByModule` (`setForModule`,
-`aModuleIDResolvesToASetThatExists`). A deleted set keeps its record and the
-phone can reuse its module ID, so inverting all records could name a deleted
-set (`invertingTheWholeMappingCanNameADeletedSet`).
+The Mac publishes each highlight set under a module ID, and a pass acting on a
+path resolves that ID back to a set. The recorded mapping outlives the sets in
+it — a set deleted here keeps its entry, and the phone gives a new set on the
+same translation the same ID — so the Mac resolves an ID only through the sets
+that exist (`setForModule`, `aModuleIDResolvesToASetThatExists`). Inverting the
+whole mapping instead let a deleted set's entry win, by whichever entry came
+first (`invertingTheWholeMappingCanNameADeletedSet`).
 
 ### Save times
 

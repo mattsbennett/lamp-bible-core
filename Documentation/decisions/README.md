@@ -378,5 +378,5 @@ covers lexicon 3.1 pictures and recordings.
 0172 (sync keeps notes and writing modules outside the personal collections
 read-only) records the owner's decision of 2026-12-12.
 
-0174 (a converted highlight set keeps its module ID) is C2 of the phone
-track's stage 3 (`lamp-phone-stage3-plan.md` beside the repositories).
+0174 (a converted highlight set keeps its module ID) covers storage at phone
+conversion and why sync ignores the column (stage 3, C2).

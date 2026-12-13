@@ -1,21 +1,18 @@
 # 0174. A converted highlight set keeps its module ID
 
-On 2026-12-12 the owner chose a nullable `highlight_sets.module_id` in UserData
-so the phone can copy each set's module ID during conversion and keep its
-published name even without a sync record. A source's record and then the
-server's copy take precedence, since publishing under a second name would
-duplicate the set. Pending the owner's answer to question 12, the default is
-for sync to leave the column untouched, so a set arriving on the Mac has
-`NULL` there and a second server can use its own name.
+The nullable `highlight_sets.module_id` column in UserData stores the module
+ID under which a highlight set was published. The phone writes it during
+conversion so the set keeps that ID even with sync off. Saving a set without
+supplying a module ID preserves the stored value.
 
-## Consequences
+Sync neither reads nor writes the column. When the current source has no
+record for a set, discovery finds its module if the server holds it. If the
+server has no copy, minting a fresh name duplicates nothing. The owner's
+question 12, whether sync should write the column, remains open.
 
-The column is only a naming preference. Another server may have used the
-same name for an unrelated set, so the column never authorizes deletion.
-Only a record for that source or a mapping read from its files identifies
-the set behind a tombstone. A proposed name becomes a record on upload.
+## Considered options
 
-Two set IDs with byte-distinct but canonically equal spellings share one
-mapping because Swift treats them as one dictionary key. The planned
-byte-exact identity change covers this limit (`lamp-identity-followup.md`
-beside the repositories).
+We first tried using the stored ID to resolve tombstones. Review rejected
+that because the same name can belong to an unrelated set on another server.
+We then tried it as a preferred publication name. Review rejected that too
+because it introduced name collisions without preventing duplicates.

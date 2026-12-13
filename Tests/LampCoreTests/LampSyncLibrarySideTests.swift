@@ -67,16 +67,18 @@ struct LampSyncLibrarySideTests {
         )
     }
 
+    /// And without the mapping it is unsupported rather than refused: the Mac
+    /// cannot tell which set the module stands for, so it must not guess.
     @Test func ahighlightModuleWithNoKnownSetIsNotGuessedAt() async throws {
         let (library, root, workspace) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let set = try await library.saveHighlightSet(LampHighlightSet(
-            name: "Study", translationID: "ESVs", moduleID: "esvs-highlights"
-        ))
-        try await passLibrary(library, workspace: workspace)
-            .deleteLocally("Highlights/esvs-highlights.lamp")
-        #expect(try await library.highlightSets() == [set])
+        await #expect(
+            throws: LampSyncLibrarySide.PassError.unsupported("Highlights/esvs-highlights.lamp")
+        ) {
+            try await passLibrary(library, workspace: workspace)
+                .deleteLocally("Highlights/esvs-highlights.lamp")
+        }
     }
 
     /// A tombstone arriving from another device for a module this Mac holds

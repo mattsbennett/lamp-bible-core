@@ -159,7 +159,7 @@
         "aQuietRoundConverges",
         "publishedContentIsNeverLost"
       ],
-      "boundary": "On every run a Design B pass over a LampLibrary gathers and plans writing documents, claims extra notes and writing modules by their installed files, and allows only merged collections, including empty highlight sets, to claim a module path without a file. A highlight set uses this source's recorded module ID, then one discovered on the server, then its valid and available `highlight_sets.module_id`, then a newly minted name. Collection and personal IDs, installed highlight modules and every listed highlight file reserve their names. The pass records a proposed name only on upload and leaves the column alone. The model leaves the choice of names to the pass. The client supplies its device name for kept copies and a flag for the other workspace files. The deleted-writing sweep still uses each document lock outside the workspace owner. The exporter runs on that owner before the gather hashes the files. The pass runs LampSyncBundlePass with settings, ledgers and records around it. LampSyncLibraryPassInstallChecksTests exercise a real library."
+      "boundary": "On every run a Design B pass over a LampLibrary gathers and plans writing documents, claims extra notes and writing modules by their installed files, and allows only merged collections, including empty highlight sets, to claim a module path without a file. The client supplies its device name for kept copies and a flag for the other workspace files. The deleted-writing sweep still uses each document lock outside the workspace owner. The exporter runs on that owner before the gather hashes the files. The pass runs LampSyncBundlePass with settings, ledgers and records around it. LampSyncLibraryPassInstallChecksTests exercise a real library."
     },
     "Sources/LampCore/LampSyncLibrarySide.swift": {
       "rules": [
@@ -259,7 +259,7 @@
       "conformance": [
         "setForModule"
       ],
-      "boundary": "Incoming tombstones and queued deletions use this source's records supplemented by server discovery, before preferred or minted names are assigned. The model takes this mapping as input. `setForModule` picks the first matching live set in the supplied order. Incoming deletions use library order and queued deletions check ownership in the order of the lastModified dictionary's keys. An unmapped incoming tombstone clears the file record without deleting a set. The file-level decisions are the plan's. A set's deletion is queued at its ledger time, which stays on the clock for that reason: dated after a set's second ahead, it tombstoned another set published at the path meanwhile."
+      "boundary": "Which module each highlight set is published under, read back from the server's highlight modules' `highlight_meta.id` rather than minted, so a set never gets a second module; and which set a module ID stands for, through the sets that exist only, the first in the library's order (`setForModule`). For a client whose library keeps its sets apart from their modules, as `LampLibrary` does. The file-level decisions are the plan's. A set's deletion is queued at its ledger time, which stays on the clock for that reason: dated after a set's second ahead, it tombstoned another set published at the path meanwhile."
     },
     "Sources/LampCore/LampSyncLibraryMigration.swift": {
       "rules": [

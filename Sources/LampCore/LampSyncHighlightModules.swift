@@ -3,15 +3,18 @@ import LampModuleKit
 
 /// Which module each highlight set is published under.
 ///
-/// A set's ID need not match its module ID. A client without a record for
-/// this source reads the set ID from each module and the module ID from its
-/// path. Even a set that kept a module ID during conversion can have a
-/// different name on this server. Publishing under both duplicates the set.
+/// The mapping is not derivable: a set's module ID is chosen once, written
+/// inside the module as `highlight_meta.id`, and thereafter exists only
+/// there. A client whose library keeps its sets apart from their modules, as
+/// `LampLibrary` does, and has lost it — a fresh install, a library moved, a
+/// sync source it has not used before — must read it back off the server, because
+/// choosing a new one publishes a second module for a set that already has
+/// one, and the person then has the same highlights twice. Learned only from
+/// an install, it would never be learned for a module whose bytes the client
+/// already had, and that set would be skipped every pass, for ever.
 public enum LampSyncHighlightModules {
     /// The file deletions a pass queues for highlight sets the ledger
     /// records as deleted, by path, each at its deletion's time.
-    /// Only source records and discovery identify those paths. A proposed
-    /// publication name says nothing about a previous file.
     ///
     /// Not for a set this client still publishes (`held`, the paths gathered)
     /// that outlived its deletion by the ledger's own rule, as the sweep
@@ -59,32 +62,20 @@ public enum LampSyncHighlightModules {
     public static func discover(
         in store: any LampSyncRemoteStore
     ) async throws -> [String: String] {
-        try await discovery(in: store).moduleIDsBySet
-    }
-
-    /// A listed file occupies its name even if it cannot tell us its set.
-    struct Discovery {
-        var listed = Set<String>()
-        var moduleIDsBySet: [String: String] = [:]
-    }
-
-    static func discovery(in store: any LampSyncRemoteStore) async throws -> Discovery {
-        var found = Discovery()
         guard let entries = try await store.list(
             directory: LampSyncContentKind.highlights.rawValue
-        ) else { return found }
+        ) else { return [:] }
 
+        var found: [String: String] = [:]
         for entry in entries where !entry.isDirectory {
-            guard let moduleID = LampSyncFolderLayout.remoteModuleID(of: entry.path) else { continue }
-            found.listed.insert(moduleID)
-            guard let file = try? await store.read(path: entry.path),
+            guard let moduleID = LampSyncFolderLayout.remoteModuleID(of: entry.path),
+                  let file = try? await store.read(path: entry.path),
                   let setID = (try? LampWebDAVPersonalArchiveAdapter.highlightSetID(
                       in: file.data
                   )) ?? nil
             else { continue }
-            found.moduleIDsBySet[setID] = moduleID
+            found[setID] = moduleID
         }
-        try Task.checkCancellation()
         return found
     }
 
@@ -95,8 +86,8 @@ public enum LampSyncHighlightModules {
     /// two modules. Derived from the set's own ID so it is recognisable, and
     /// made safe for a path.
     ///
-    /// `taken` includes reserved names, installed and listed modules,
-    /// records and other sets' preferred names. Without
+    /// `taken` is every module ID already spoken for: the ones discovered on
+    /// the server and the ones this client has recorded for other sets. Without
     /// it the name is a pure function of the set ID, and two different sets
     /// can land on one module — a set here called "ESVs" mints
     /// `esvs-highlights`, which is exactly what the phone names an ESVs set
@@ -106,10 +97,6 @@ public enum LampSyncHighlightModules {
         forSet setID: String,
         avoiding taken: Set<String> = []
     ) -> String {
-        mintedModuleID(forSet: setID, isTaken: taken.contains)
-    }
-
-    static func mintedModuleID(forSet setID: String, isTaken: (String) -> Bool) -> String {
         let safe = String(setID.map { character in
             character.isLetter || character.isNumber || character == "-" || character == "_"
                 ? Character(character.lowercased())
@@ -117,8 +104,8 @@ public enum LampSyncHighlightModules {
         })
         let trimmed = safe.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
         let base = "\(trimmed.isEmpty ? "set" : trimmed)-highlights"
-        guard isTaken(base) else { return base }
-        for suffix in 2...99 where !isTaken("\(base)-\(suffix)") {
+        guard taken.contains(base) else { return base }
+        for suffix in 2...99 where !taken.contains("\(base)-\(suffix)") {
             return "\(base)-\(suffix)"
         }
         return "\(base)-\(UUID().uuidString.prefix(8).lowercased())"
