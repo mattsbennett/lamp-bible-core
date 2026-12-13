@@ -930,6 +930,16 @@ public actor LampLibrary {
                 || fileManager.fileExists(atPath: moduleURL.path) else {
             throw LampLibraryError.moduleNotFound(moduleID)
         }
+        // Read before the files go: a notes or writing module can share its
+        // ID with a plan (they're installed files too), and removing one is
+        // no reason to untick the plan's readings on every device. An
+        // unreadable module leaves the progress alone: stray rows are
+        // harmless, a recorded deselection travels.
+        let removedKind = fileManager.fileExists(atPath: databaseURL.path)
+            ? (try? Self.inspectDatabase(
+                at: databaseURL, fallbackID: nil, compressedByteCount: 0, verifyIntegrity: false
+            ))?.kind
+            : nil
         if fileManager.fileExists(atPath: databaseURL.path) {
             try fileManager.removeItem(at: databaseURL)
         }
@@ -948,6 +958,7 @@ public actor LampLibrary {
         if try bundledModules().contains(where: { $0.kind == .plan && $0.id == moduleID }) {
             return
         }
+        guard removedKind == .plan else { return }
 
         let userQueue = try openUserDatabase()
         try userQueue.write { db in

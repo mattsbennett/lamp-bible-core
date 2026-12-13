@@ -1267,6 +1267,37 @@ struct LampLibraryTests {
         #expect(try await library.selectedPlanIDs().isEmpty)
     }
 
+    /// A module that isn't a plan can share a plan's ID (notes and writing
+    /// modules are installed files now too). Removing it leaves the plan's
+    /// progress, which would otherwise be unticked on every device.
+    @Test func removingAModuleThatIsNotAPlanKeepsThatIDsPlanProgress() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lamp-not-a-plan-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root.appendingPathComponent("Library", isDirectory: true))
+
+        try await library.setPlanSelected(moduleID: "daily", selected: true)
+        try await library.setReadingCompleted(
+            planID: "daily", day: 1, readingIndex: 0, year: 2026, completed: true
+        )
+
+        let book = root.appendingPathComponent("daily.lamp")
+        _ = try LampModuleCompiler().compile(
+            data: Data(#"""
+            {"meta":{"schemaVersion":"1.0","id":"daily","type":"book","title":"Daily","language":"en"},
+             "sections":[{"id":"one","type":"chapter","title":"One",
+               "content":[{"type":"paragraph","content":{"text":"A lamp to the feet."}}]}]}
+            """#.utf8),
+            sourceFilename: "daily.json", destinationURL: book
+        )
+        _ = try await library.install(from: book)
+        try await library.remove(moduleID: "daily")
+
+        #expect(try await library.selectedPlanIDs() == ["daily"])
+        #expect(try await library.completedReadings(planID: "daily", year: 2026).count == 1)
+    }
+
     /// A library written by an older Mac holds reading IDs with an "r" before
     /// the index. Opening it rewrites them, so the two apps agree about what a
     /// reading is called and a finished day is not completed twice over.

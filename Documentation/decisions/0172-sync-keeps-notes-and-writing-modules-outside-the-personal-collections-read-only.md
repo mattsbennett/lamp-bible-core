@@ -34,3 +34,13 @@ can no longer reliably tell which entries came from a module.
   can trap in the inspection code's non-throwing decode, which predates this change.
 - Conformance checks tables, columns and identity but not every row's values,
   so a hand-made archive with NULL entry IDs can install and then trap a reader.
+- Removing a module clears plan progress for its ID only when it's a plan, so
+  a notes or writing module that shares an ID with a plan leaves the plan alone.
+- A local module whose ID matches a bundled module of another kind is allowed,
+  as before; lookups by ID open the local one first, so a synced
+  `Notes/KJV.lamp` hides the bundled translation `KJV` from its readers.
+- The live-digest check before an independent replacement runs before the
+  library's install turn, so a same-ID local reinstall finishing in between can
+  be replaced and recorded as agreed.
+- Twin-spelled module paths (one key to the gather, two storage keys) belong to
+  the planned byte-exact identity change (`lamp-identity-followup.md`).
