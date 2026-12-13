@@ -26,6 +26,10 @@ public protocol LampSyncPassLibrary {
     /// ignore it.
     func install(_ path: String, from url: URL, agreedDigest: String?) async throws -> String?
 
+    /// Whether a change on both sides replaces one file independently of
+    /// the group this client merges together.
+    func reconcilesIndependently(_ path: String) -> Bool
+
     /// Reconciles the files both sides changed, having downloaded each.
     ///
     /// One call for the whole group, because the Mac merges personal content
@@ -56,6 +60,8 @@ public protocol LampSyncPassLibrary {
 }
 
 public extension LampSyncPassLibrary {
+    func reconcilesIndependently(_ path: String) -> Bool { false }
+
     func finishInstalling() async throws {}
 
     func deleteLocally(_ path: String, agreedDigest: String?) async throws {
@@ -594,19 +600,31 @@ public struct LampSyncBundlePass {
             }
         }
 
-        // 2. Reconcile what both sides changed, as one transaction, and
-        //    publish the result under the revision the plan named.
+        // 2. A refused replacement must leave the editable collections
+        //    free to merge, publish and record their own agreement.
         var republish: [String: URL] = [:]
         var fetchedRevisions: [String: String] = [:]
-        if !plan.merge.isEmpty {
+        func reconcileGroup(_ paths: [String], label: String) async {
             do {
-                (republish, fetchedRevisions) = try await reconcile(
-                    plan.merge, local: filesByPath, records: &records, staged: &staged, outcome: &outcome
+                let result = try await reconcile(
+                    paths, local: filesByPath, records: &records, staged: &staged, outcome: &outcome
                 )
+                republish.merge(result.republish) { _, merged in merged }
+                fetchedRevisions.merge(result.fetchedRevisions) { _, fetched in fetched }
             } catch {
-                outcome.failures.append("merging: \(error.localizedDescription)")
+                outcome.failures.append("\(label): \(error.localizedDescription)")
             }
         }
+        var together: [String] = []
+        for path in plan.merge.keys.sorted() {
+            if library.reconcilesIndependently(path) {
+                await reconcileGroup([path], label: path)
+            } else {
+                together.append(path)
+            }
+        }
+        if !together.isEmpty { await reconcileGroup(together, label: "merging") }
+        outcome.reconciled.sort()
 
         // 3. Let whatever arrived as part of a tree be taken in together,
         //    and only then record it.
@@ -1146,7 +1164,7 @@ public struct LampSyncBundlePass {
     static func folded(_ path: String) -> String { path.precomposedStringWithCanonicalMapping.lowercased() }
 
     private func reconcile(
-        _ merge: [String: String],
+        _ paths: [String],
         local: [String: LampSyncLocalFile],
         records: inout LampSyncFileRecords,
         staged: inout [(path: String, revision: String?, digest: String?)],
@@ -1165,7 +1183,7 @@ public struct LampSyncBundlePass {
         defer { try? FileManager.default.removeItem(at: scratch) }
         var unchanged: [String] = []
         var ahead: [String: URL] = [:]
-        for (index, path) in merge.keys.sorted().enumerated() {
+        for (index, path) in paths.enumerated() {
             let url = scratch.appendingPathComponent("\(index)")
             guard let file = try await store.read(path: path, into: url) else { continue }
             if let revision = file.revision { fetchedRevisions[path] = revision }
@@ -1213,7 +1231,7 @@ public struct LampSyncBundlePass {
                 staged.append((path, fetchedRevisions[path], digests[path] ?? nil))
             }
         }
-        outcome.reconciled = downloaded.keys.sorted()
+        outcome.reconciled.append(contentsOf: downloaded.keys)
         return (republish.merging(ahead) { merged, _ in merged }, fetchedRevisions)
     }
 

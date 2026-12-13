@@ -31,7 +31,7 @@ extension LampLibrary {
         guard LampModuleIdentifier.isValid(module.id) else {
             throw LampLibraryError.unsafeModuleIdentifier(module.id)
         }
-        guard module.id != LampPersonalModule.notes.id, module.id != LampPersonalModule.writing.id else {
+        guard LampPersonalModule(rawValue: module.id) == nil else {
             throw LampLibraryError.reservedModuleIdentifier(module.id)
         }
         try validateInstalledEntries(of: module, at: url)

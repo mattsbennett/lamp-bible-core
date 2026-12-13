@@ -450,6 +450,36 @@ struct LampSyncLibraryPassInstallChecksTests {
         #expect(try client.store.body(at: path) == Data(contentsOf: other))
     }
 
+    @Test func aDifferentRemoteIDCannotReplaceUnpublishedNotesOrTheirUpload() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let study = SyncModuleFixture.study
+        try await client.library.install(from: study.file(in: client.root, content: "Unpublished"))
+        let installed = try #require(try await client.library.installedModuleFiles().first)
+        let database = try #require(FileManager.default.contentsOfDirectory(
+            at: client.library.rootURL.appendingPathComponent("Databases"), includingPropertiesForKeys: nil
+        ).first { $0.pathExtension == "sqlite" })
+        let archiveBytes = try Data(contentsOf: installed.fileURL)
+        let databaseBytes = try Data(contentsOf: database)
+        let path = "Notes/other.lamp"
+        let incoming = try study.file(in: client.root, content: "Replacement")
+        _ = try await LampSyncSettingsStore.readOrClaim(from: client.store)
+        _ = try await client.store.write(fileAt: incoming, to: path, condition: .ifAbsent)
+
+        _ = try await client.pass()
+
+        let outcome = try #require(client.lastOutcome)
+        let error = LampLibraryError.moduleIdentifierMismatch(expected: "other", actual: "study")
+        #expect(outcome.failures == ["\(path): \(error.localizedDescription)"])
+        #expect(!outcome.installed.contains(path))
+        #expect(client.record(path) == nil)
+        #expect(try Data(contentsOf: installed.fileURL) == archiveBytes)
+        #expect(try Data(contentsOf: database) == databaseBytes)
+        #expect(outcome.uploaded.contains(study.path))
+        #expect(client.store.body(at: study.path) == archiveBytes)
+        #expect(try client.store.body(at: path) == Data(contentsOf: incoming))
+    }
+
     @Test func incomingNotesCannotChangeAnUnpublishedBookOrItsUpload() async throws {
         let client = try Client()
         defer { client.remove() }
@@ -605,6 +635,52 @@ struct LampSyncLibraryPassInstallChecksTests {
         let side = LampSyncLibrarySide(library: client.library, workspace: client.root) { _ in Data() }
         let republish = try await side.reconcile([extra.path: remote])
         #expect(republish.isEmpty)
+    }
+
+    @Test func aRefusedStudyModuleDoesNotBlockMyNotesReconciliation() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let other = try Client(sharing: client.store)
+        defer { other.remove() }
+        let study = SyncModuleFixture.study
+        let notes = "Notes/notes.lamp"
+        try await client.library.install(from: study.file(in: client.root, content: "Original"))
+        try await client.library.setPersonalVerseNote(reference: 1_001_001, content: "Shared")
+        _ = try await client.pass()
+        _ = try await other.pass()
+        let previous = try #require(client.record(study.path))
+
+        // Both paths changed on both devices since the same agreement.
+        try await client.library.install(from: study.file(in: client.root, content: "Local"))
+        try await client.library.setPersonalVerseNote(reference: 1_001_002, content: "Mine")
+        try await other.library.setPersonalVerseNote(reference: 1_001_003, content: "Theirs")
+        _ = try await other.pass()
+        let older = try archive(study, in: other.root, changing: "ALTER TABLE note_entries DROP COLUMN search_text")
+        _ = try await client.store.write(fileAt: older, to: study.path, condition: .unconditional)
+
+        _ = try await client.pass()
+
+        let outcome = try #require(client.lastOutcome)
+        let error = LampPortableModuleInspector.InspectionError.missingImportSchema("note_entries.search_text")
+        #expect(outcome.failures == ["\(study.path): \(error.localizedDescription)"])
+        #expect(outcome.reconciled == [notes])
+        #expect(outcome.uploaded.contains(notes))
+        #expect(client.record(study.path) == previous)
+        let merged = try await client.reading(notes)
+        #expect(try await merged.verseNotes(reference: 1_001_002).first?.content == "Mine")
+        #expect(try await merged.verseNotes(reference: 1_001_003).first?.content == "Theirs")
+        #expect(try await client.library.verseNotes(reference: 1_001_003).first?.content == "Theirs")
+        let revision = try #require(try await client.store.revision(path: notes))
+        #expect(client.record(notes)?.installedRevision == revision)
+        let downloads = client.store.downloads(of: notes)
+
+        _ = try await client.pass()
+
+        let next = try #require(client.lastOutcome)
+        #expect(next.failures == ["\(study.path): \(error.localizedDescription)"])
+        #expect(!next.reconciled.contains(notes) && !next.uploaded.contains(notes))
+        #expect(client.store.downloads(of: notes) == downloads)
+        #expect(try await client.store.revision(path: notes) == revision)
     }
 
     @Test func aMacEditDoesNotSendThePhoneASecondCopyOfAStudyNote() async throws {

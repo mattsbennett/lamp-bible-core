@@ -280,12 +280,14 @@ public actor LampLibrary {
     /// module goes in, and the module is stored without them.
     @discardableResult
     public func installReporting(from sourceURL: URL) throws -> LampModuleInstallation {
-        try installReporting(from: sourceURL, expectedKind: nil)
+        try installReporting(from: sourceURL, expectedID: nil, expectedKind: nil)
     }
 
-    /// Sync can constrain the kind by folder. Check the staged copy, so
-    /// the file inspected is the one that would replace the installed files.
-    func installReporting(from sourceURL: URL, expectedKind: LampModuleKind?) throws -> LampModuleInstallation {
+    /// Sync supplies the ID from the filename and can constrain the kind by
+    /// folder. Inspect the staged copy that would replace the installed files.
+    func installReporting(
+        from sourceURL: URL, expectedID: String?, expectedKind: LampModuleKind?
+    ) throws -> LampModuleInstallation {
         // Installing replaces a database file that a cached connection may be
         // holding open, so no connection outlives this call.
         defer { forgetOpenDatabases() }
@@ -321,6 +323,11 @@ public actor LampLibrary {
         let verified = try Self.importable(databaseAt: stagedDatabaseURL, fallbackID: fallbackID)
         if let expectedKind, verified.module.kind != expectedKind {
             throw LampPortableModuleInspector.InspectionError.wrongKind(expected: expectedKind, actual: verified.module.kind)
+        }
+        if let expectedID, !LampSyncModuleFiles.matchesContentIdentity(
+            listedID: expectedID, contentID: verified.module.id, isNotes: verified.module.kind == .notes
+        ) {
+            throw LampLibraryError.moduleIdentifierMismatch(expected: expectedID, actual: verified.module.id)
         }
         return try installStaged(
             moduleURL: stagedModuleURL, databaseURL: stagedDatabaseURL, fallbackID: fallbackID,
@@ -470,19 +477,27 @@ public actor LampLibrary {
         // the archive at this URL for upload under the existing kind.
         // The database is derived. If it is lost, the portable file can
         // still tell us the kind. Losing both must not prevent recovery.
-        func inspectExisting(_ database: URL) -> LampInstalledModule? {
-            guard (try? LampFileIdentity(regularFileAt: database)) != nil else { return nil }
-            return try? Self.inspectDatabase(
-                at: database, fallbackID: module.id, compressedByteCount: 0, verifyIntegrity: false
-            )
-        }
-        var existing = inspectExisting(installedDatabaseURL)
-        if existing == nil, (try? LampFileIdentity(regularFileAt: installedModuleURL)) != nil {
-            let unpacked = staging.appendingPathComponent("existing.sqlite")
-            if (try? Self.unpack(installedModuleURL, to: unpacked)) != nil {
-                existing = inspectExisting(unpacked)
+        // A failed read or staging write says nothing about the stored
+        // bytes. Only absence or damaged content allows recovery here.
+        func inspectExisting(_ file: URL, unpackTo unpacked: URL? = nil) throws -> LampInstalledModule? {
+            do {
+                _ = try LampFileIdentity(regularFileAt: file)
+            } catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT) {
+                return nil
+            }
+            do {
+                if let unpacked { try Self.unpack(file, to: unpacked) }
+                return try Self.inspectDatabase(
+                    at: unpacked ?? file, fallbackID: module.id, compressedByteCount: 0, verifyIntegrity: false
+                )
+            } catch LampLibraryError.decompressionFailed, LampLibraryError.unsupportedModuleSchema,
+                    LampLibraryError.missingModuleMetadata, ResultCode.SQLITE_CORRUPT,
+                    ResultCode.SQLITE_NOTADB, ResultCode.SQLITE_FORMAT {
+                return nil
             }
         }
+        var existing = try inspectExisting(installedDatabaseURL)
+            ?? inspectExisting(installedModuleURL, unpackTo: staging.appendingPathComponent("existing.sqlite"))
         if existing == nil {
             existing = try bundledModules().first { LampExactID.same($0.id, module.id) && $0.kind != module.kind }
         }

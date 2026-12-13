@@ -131,6 +131,34 @@ struct LampStreamedInstallTests {
         #expect(fixture.nothingStaged)
     }
 
+    @Test(.enabled(if: geteuid() != 0, "root is not refused by permission bits"))
+    func aDeniedArchiveReadStopsReplacementWhenTheDatabaseIsMissing() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try await fixture.library.install(from: SyncModuleFixture.studyBook(in: fixture.root))
+        let archive = try fixture.installed("Modules", "lamp")
+        let database = try fixture.installed("Databases", "sqlite")
+        let bookBytes = try Data(contentsOf: archive)
+        try FileManager.default.removeItem(at: database)
+        let notes = try SyncModuleFixture.study.file(in: fixture.root, content: "Study notes")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: archive.path)
+
+        do {
+            try await fixture.library.install(from: notes)
+            Issue.record("Replaced a module whose archive could not be read")
+        } catch {
+            #expect((error as NSError).domain == NSPOSIXErrorDomain)
+            #expect((error as NSError).code == Int(EACCES))
+            let path = try #require((error as NSError).userInfo[NSFilePathErrorKey] as? String)
+            #expect(URL(fileURLWithPath: path).resolvingSymlinksInPath() == archive.resolvingSymlinksInPath())
+        }
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: archive.path)
+        #expect(try Data(contentsOf: archive) == bookBytes)
+        #expect(!FileManager.default.fileExists(atPath: database.path))
+        #expect(fixture.nothingStaged)
+    }
+
     @Test(arguments: [false, true])
     func aBookReinstallRepairsACorruptDatabase(evenIfArchiveIsCorrupt: Bool) async throws {
         let fixture = try Fixture()
@@ -166,16 +194,17 @@ struct LampStreamedInstallTests {
         #expect(try await fixture.library.installedModules() == [book])
     }
 
-    @Test func theLocalNotesIDIsReservedEvenForACompiledInstall() async throws {
+    @Test(arguments: LampPersonalModule.allCases)
+    func personalIDsAreReservedEvenForACompiledInstall(_ personal: LampPersonalModule) async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
         let database = fixture.root.appendingPathComponent("notes.sqlite")
         let notes = try LampPersonalNotesFile.archive([
-            LampVerseNote(id: "personal-notes:1001001", reference: 1_001_001, content: "Outside")
-        ])
+            LampVerseNote(id: "\(personal.id):1001001", reference: 1_001_001, content: "Outside")
+        ], moduleID: personal.id)
         try LampZlib.decompress(notes).write(to: database)
 
-        await #expect(throws: LampLibraryError.reservedModuleIdentifier(LampPersonalModule.notes.id)) {
+        await #expect(throws: LampLibraryError.reservedModuleIdentifier(personal.id)) {
             try await fixture.library.install(compiledDatabaseAt: database)
         }
         #expect(try await fixture.library.installedModules().isEmpty)

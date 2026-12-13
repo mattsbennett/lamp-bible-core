@@ -359,7 +359,10 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             case .devotionals: .devotional
             default: nil
             }
-            let installation = try await library.installReporting(from: try named(url, as: path), expectedKind: expected)
+            guard let id = LampSyncFolderLayout.remoteModuleID(of: path) else { throw PassError.unsupported(path) }
+            let installation = try await library.installReporting(
+                from: try named(url, as: path), expectedID: id, expectedKind: expected
+            )
             let installed = installation.module
             logMedia(installation.media, of: path)
             // And counts for the folders its pictures, and others', go in,
@@ -690,6 +693,11 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     }
 
     // MARK: - Merging
+
+    public func reconcilesIndependently(_ path: String) -> Bool {
+        guard case .module = LampSyncFolderLayout.kind(of: path) else { return false }
+        return !Self.mergedIntoTheLibrary(path)
+    }
 
     /// Takes in files both sides changed. Only merged collections and
     /// review marks can go back up. Installed modules keep the server's copy.

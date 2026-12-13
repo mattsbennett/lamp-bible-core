@@ -14,14 +14,18 @@ can no longer reliably tell which entries came from a module.
 - Outside the two collection paths, sync refuses older notes or writing
   modules that lack an embedded ID or columns needed for reading and
   search, leaving both personal collections untouched.
-- The installer refuses an ID outside the identifier rule without folding
-  the module. If the filename and embedded ID disagree, sync can fetch the
-  file repeatedly or publish it under the embedded ID.
+- Sync refuses a standalone module whose embedded ID disagrees with its
+  filename. The installer also refuses invalid IDs and IDs reserved for
+  personal collections. A refusal leaves the collections free to reconcile.
 - As with other modules, sync claims the installed file under a lowercase
   `.lamp` extension. It claims `Notes/study.LAMP` as `Notes/study.lamp`
   and fetches the remote file again on each pass.
 - Four-part note media paths lose the module ID. Extra writing media can
   collide by writing ID or download repeatedly.
+- Installing a standalone writing module does not fetch its attachments.
+  Sync gathers writing media only for My Writing, so it does not republish
+  those attachments either. Support is planned with media for installed
+  modules.
 - Installed modules share one ID space. A writing ID shared with a folded
   copy can make selection ambiguous. Older clients can still fold and
   republish entries.

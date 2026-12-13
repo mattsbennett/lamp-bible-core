@@ -1924,6 +1924,7 @@ public enum LampLibraryError: Error, LocalizedError, Equatable, Sendable {
     case missingModuleMetadata
     case unsafeModuleIdentifier(String)
     case reservedModuleIdentifier(String)
+    case moduleIdentifierMismatch(expected: String, actual: String)
     case moduleKindConflict(id: String, installed: LampModuleKind, incoming: LampModuleKind)
     case moduleNotFound(String)
     case notATranslation(String)
@@ -1962,6 +1963,8 @@ public enum LampLibraryError: Error, LocalizedError, Equatable, Sendable {
             return "The module identifier ‘\(identifier)’ is not safe to install."
         case .reservedModuleIdentifier(let identifier):
             return "The module identifier ‘\(identifier)’ is reserved for a personal collection."
+        case .moduleIdentifierMismatch(let expected, let actual):
+            return "The filename identifies module ‘\(expected)’ but the file contains ‘\(actual)’."
         case .moduleKindConflict(let id, let installed, let incoming):
             return "Cannot install the \(incoming.rawValue) module ‘\(id)’. An installed \(installed.rawValue) module already uses that identifier."
         case .moduleNotFound(let identifier):
