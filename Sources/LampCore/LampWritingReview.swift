@@ -2792,8 +2792,9 @@ extension LampWritingReview.RestorePlan {
     public func carried(from: String, to: String) -> LampWritingReview.RestorePlan? {
         // Canonically equal spellings can put the same edit at different UTF-16 offsets.
         guard !from.utf16.elementsEqual(to.utf16) else { return self }
+        let normalizationOnly = from == to
         let place: (Int) -> Int?
-        if from == to {
+        if normalizationOnly {
             // A word diff can pair a repeated word with a different occurrence
             // when the two trade spellings. Here the characters already pair in
             // order. Map only edit edges and refuse any inside a character.
@@ -2831,11 +2832,15 @@ extension LampWritingReview.RestorePlan {
                   let end = place(NSMaxRange(edit.range)),
                   end >= start, end <= target.length
             else { return nil }
+            let range = NSRange(location: start, length: end - start)
+            // An undo brings back the page's spelling, whose UTF-16 length
+            // determines where to look for the discarded words.
             moved.append(LampWritingReview.Edit(
                 markID: edit.markID,
-                range: NSRange(location: start, length: end - start),
+                range: range,
                 replacement: edit.replacement,
-                discarded: edit.discarded, unread: edit.unread
+                discarded: normalizationOnly ? target.substring(with: range) : edit.discarded,
+                unread: edit.unread
             ))
         }
         // In order and apart, as a plan's edits must be to apply.

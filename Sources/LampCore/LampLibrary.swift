@@ -127,14 +127,14 @@ public actor LampLibrary {
 
     public func installedModules() throws -> [LampInstalledModule] {
         let localModules = try installedDatabases().map(\.module)
-        func key(_ module: LampInstalledModule) -> LampExactID {
-            LampExactID("\(module.kind.rawValue):\(module.id)")
-        }
+        // Lookups use String equality. Keep the first bundled module for
+        // each kind and ID, then let a local copy shadow it.
         var modulesByKey = Dictionary(
-            try bundledModules().map { (key($0), $0) }, uniquingKeysWith: { first, _ in first }
+            try bundledModules().map { ("\($0.kind.rawValue):\($0.id)", $0) },
+            uniquingKeysWith: { first, _ in first }
         )
         for module in localModules {
-            modulesByKey[key(module)] = module
+            modulesByKey["\(module.kind.rawValue):\(module.id)"] = module
         }
         return modulesByKey.values.sorted {
                 if $0.kind != $1.kind { return $0.kind.rawValue < $1.kind.rawValue }
@@ -5348,14 +5348,16 @@ public actor LampLibrary {
                 let description: String? = metadata?["description"]
                 let created: Int? = metadata?["created"]
                 let lastModified: Int? = metadata?["last_modified"]
-                let setMetadata: [LampExactID: ImportedHighlightSetMetadata]
+                let setMetadata: [String: ImportedHighlightSetMetadata]
                 if tables.contains("highlight_sets") {
+                    // Sync assigns one module per String set ID. Keep the
+                    // first metadata row when two spellings name that set.
                     setMetadata = Dictionary(try Row.fetchAll(db, sql: """
                         SELECT id, name, description, created, last_modified
                         FROM highlight_sets
                         """).map { row in
                             let id: String = row["id"]
-                            return (LampExactID(id), ImportedHighlightSetMetadata(
+                            return (id, ImportedHighlightSetMetadata(
                                 name: row["name"],
                                 description: row["description"],
                                 created: row["created"],
@@ -5583,7 +5585,7 @@ public actor LampLibrary {
         created: Int? = nil,
         lastModified: Int? = nil,
         themes: [LampHighlightTheme] = [],
-        setMetadata: [LampExactID: ImportedHighlightSetMetadata] = [:],
+        setMetadata: [String: ImportedHighlightSetMetadata] = [:],
         forSync: Bool
     ) throws -> LampStudyImportResult {
         // A translation's default set used to be exported under its module
@@ -5596,14 +5598,12 @@ public actor LampLibrary {
         // those would take a set the reader deliberately named
         // `personal-highlights-<translation>` and merge it into the default
         // one.
-        // Only the set named exactly like the module can be a flattened default.
-        let moduleKey = LampExactID(moduleID)
-        let renamed = highlights.first { LampExactID($0.setID) == moduleKey }.flatMap { highlight -> String? in
+        let renamed = highlights.first { $0.setID == moduleID }.flatMap { highlight -> String? in
             let id = Self.canonicalHighlightSetID(moduleID, translationID: highlight.translationID)
-            return LampExactID(id) == moduleKey ? nil : id
+            return id == moduleID ? nil : id
         }
         let highlights = highlights.map { highlight in
-            guard let setID = renamed, LampExactID(highlight.setID) == moduleKey else { return highlight }
+            guard let setID = renamed, highlight.setID == moduleID else { return highlight }
             return LampVerseHighlight(
                 id: highlight.id, setID: setID, translationID: highlight.translationID,
                 reference: highlight.reference, startOffset: highlight.startOffset,
@@ -5611,7 +5611,7 @@ public actor LampLibrary {
             )
         }
         let themes = themes.map { theme in
-            guard let setID = renamed, LampExactID(theme.setID) == moduleKey else { return theme }
+            guard let setID = renamed, theme.setID == moduleID else { return theme }
             return LampHighlightTheme(
                 setID: setID, color: theme.color, style: theme.style,
                 name: theme.name, description: theme.description
@@ -5619,19 +5619,18 @@ public actor LampLibrary {
         }
         // Prefer metadata declared under the set's own ID to a flattened alias.
         var metadataByID = setMetadata
-        if let renamed, let metadata = setMetadata[moduleKey] {
-            let key = LampExactID(renamed)
-            if metadataByID[key] == nil { metadataByID[key] = metadata }
+        if let renamed, metadataByID[renamed] == nil {
+            metadataByID[renamed] = setMetadata[moduleID]
         }
         let queue = try openUserDatabase()
         let now = Int(Date().timeIntervalSince1970)
         var importedCount = 0
         var skippedCount = 0
         try queue.write { db in
-            for setGroup in Dictionary(grouping: highlights, by: { LampExactID($0.setID) }) {
-                let setID = setGroup.key.string
+            for setGroup in Dictionary(grouping: highlights, by: \.setID) {
+                let setID = setGroup.key
                 guard let translationID = setGroup.value.first?.translationID else { continue }
-                let metadata = metadataByID[setGroup.key]
+                let metadata = metadataByID[setID]
                 if forSync, try Self.isDeleted(
                     db, .highlightSet, setID,
                     itemModified: metadata?.lastModified ?? lastModified
@@ -5723,7 +5722,7 @@ public actor LampLibrary {
                     importedCount += 1
                 }
                 if !forSync { try Self.recordPresence(db, .highlightSet, setID) }
-                for theme in themes where LampExactID(theme.setID) == setGroup.key {
+                for theme in themes where theme.setID == setID {
                     let themeKey = Self.highlightThemeKey(
                         setID: setID, color: theme.color, style: theme.style.rawValue
                     )
@@ -6108,9 +6107,7 @@ public actor LampLibrary {
             if tables.contains("translations") {
                 let features = try LampModuleText.columnNames(in: db, table: "translations")
                     .contains("features_json") ? ", features_json" : ""
-                let books = try LampTranslationCoverage.chapterCountsByTranslation(
-                    in: db, tables: tables, key: LampExactID.init
-                )
+                let books = try LampTranslationCoverage.chapterCountsByTranslation(in: db, tables: tables)
                 modules += try Row.fetchAll(db, sql: """
                     SELECT id, name, abbreviation, language\(features) FROM translations
                     ORDER BY name
@@ -6123,7 +6120,7 @@ public actor LampLibrary {
                             tagsStrongs: LampInstalledModule.declaresStrongs(
                                 row.hasColumn("features_json") ? row["features_json"] : nil
                             ),
-                            coveredBooks: books[LampExactID(id)] ?? [:]
+                            coveredBooks: books[id] ?? [:]
                         )
                     }
             }

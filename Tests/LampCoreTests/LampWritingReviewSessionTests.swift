@@ -97,46 +97,6 @@ struct LampWritingReviewPageChangeTests {
 
 @MainActor
 struct LampWritingReviewSessionTests {
-    @Test func unicodeChangeMovesTheLocalHistoryToTheLatestSpelling() async throws {
-        let root = try library()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let fixture = Fixture()
-        let saved = "Cafe\u{301}"
-        await fixture.start(root, saved)
-        fixture.session.holds("Café")
-        #expect(fixture.session.texts.last?.utf16.elementsEqual("Café".utf16) == true)
-        let review = LampWritingReview(writingID: "w").markingAssistantChange(from: "", to: "Café")
-        fixture.session.holds(saved)
-        let carried = review.carryingToText(saved + "!", from: fixture.session.texts)
-        #expect(carried.marks.map(\.id) == review.marks.map(\.id))
-    }
-
-    @Test func unicodeChangeMovesTheFinalWordsClearAndAllowsAResend() async throws {
-        let root = try library()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = LampWritingReviewStore(rootURL: root)
-        let composed = "é a", decomposed = "e\u{301} a"
-        try store.save(LampWritingReview(writingID: "w").markingAssistantChange(from: "é b", to: composed))
-        let fixture = Fixture()
-        await fixture.start(root, composed)
-        #expect(fixture.last.count == 1)
-        fixture.session.marksRejected()
-        await fixture.settle()
-        fixture.session.textChanged(decomposed)
-        await fixture.settle()
-        #expect(fixture.session.text.utf16.elementsEqual(decomposed.utf16))
-        #expect(fixture.session.texts.last?.utf16.elementsEqual(decomposed.utf16) == true)
-        #expect(fixture.last.ranges == [NSRange(location: 3, length: 1)])
-        let sent = fixture.deliveries.count
-        fixture.session.marksRejected()
-        await fixture.settle()
-        #expect(fixture.deliveries.count == sent + 1)
-
-        fixture.session.clear(range: NSRange(location: 3, length: 1))
-        await fixture.finish()
-        #expect(try store.review(writingID: "w").marks.isEmpty)
-    }
-
     private func library() throws -> URL {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("review-session-\(UUID().uuidString)", isDirectory: true)

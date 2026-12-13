@@ -956,6 +956,18 @@ struct WritingRestoreSpellingTests {
         }
     }
 
+    @Test func unicodeRestoreRecognizesAnUndoInThePagesSpelling() throws {
+        let editor = "Café Tail."
+        let page = "Cafe\u{301} Tail."
+        let plan = LampWritingReview.RestorePlan(edits: [
+            .init(markID: UUID(), range: whole("Café "), replacement: "", discarded: "Café ", unread: true)
+        ])
+        let moved = try #require(plan.carried(from: editor, to: page))
+        let held = moved.applied(to: page)
+        #expect(held == "Tail.")
+        #expect(moved.standing(from: held, in: page) == .gone)
+    }
+
     @Test func unicodeRestoreKeepsTheSameOccurrenceWhenSpellingsTradePlaces() throws {
         let editor = "Café Cafe\u{301} Café Cafe\u{301}"
         let page = "Cafe\u{301} Café Cafe\u{301} Café"

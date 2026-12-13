@@ -74,16 +74,9 @@ public enum LampTranslationID {
     /// otherwise the first of its equivalents held, its current ID first;
     /// nil when none is.
     public static func held(_ id: String, among held: some Collection<String>) -> String? {
-        resolve(id, among: Set(held.map(LampExactID.init)))
-    }
-
-    private static let renamedIDs = Set((Array(renamed.keys) + renamed.values).map(LampExactID.init))
-
-    private static func resolve(_ id: String, among held: Set<LampExactID>) -> String? {
-        if held.contains(LampExactID(id)) { return id }
-        // A key such as KJVs compares equal to KJVs in the String-keyed rename table.
-        guard renamedIDs.contains(LampExactID(id)) else { return nil }
-        return equivalents(of: id).first { held.contains(LampExactID($0)) }
+        let held = Set(held)
+        if held.contains(id) { return id }
+        return equivalents(of: id).first(where: held.contains)
     }
 
     /// A list of references, each read as `held(_:among:)` reads one, in its
@@ -93,10 +86,10 @@ public enum LampTranslationID {
     /// both resolve to the new one, which a reader would otherwise draw
     /// twice. The first place a translation was named is the one it keeps.
     public static func held(_ ids: [String], among held: some Collection<String>) -> [String] {
-        let held = Set(held.map(LampExactID.init))
-        var seen: Set<LampExactID> = []
+        let held = Set(held)
+        var seen: Set<String> = []
         return ids.compactMap { id in
-            guard let found = resolve(id, among: held), seen.insert(LampExactID(found)).inserted else { return nil }
+            guard let found = Self.held(id, among: held), seen.insert(found).inserted else { return nil }
             return found
         }
     }
