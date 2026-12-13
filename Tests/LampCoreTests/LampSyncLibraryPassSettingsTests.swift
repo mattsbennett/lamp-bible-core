@@ -1,0 +1,179 @@
+import Foundation
+import LampModuleKit
+import Testing
+@testable import LampCore
+
+@MainActor
+struct LampSyncLibraryPassSettingsTests {
+    private typealias Client = LampSyncLibraryPassInstallChecksTests.Client
+    private typealias MemoryStore = LampSyncLibraryPassInstallChecksTests.MemoryStore
+
+    @Test func theDefaultPublishesAndRemembersMacSettings() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        client.defaults.set("Charter", forKey: "reader.typeface")
+        let result = try await LampSyncLibraryPass(
+            library: client.library, store: client.store, source: client.source, preferenceSource: client.source,
+            workspace: client.root, defaults: client.defaults, defaultsDomain: client.suiteName,
+            deviceName: "Test Mac", syncsWorkspaceFiles: false
+        ).run()
+        let data = try #require(result.outcome.written?.bundle.macSettings)
+        #expect(try LampPortableSettingsCodec.decode(data)["reader.typeface"] as? String == "Charter")
+        #expect(client.defaults.dictionary(forKey: "sync.macSettings.bases")?[client.source] != nil)
+        #expect(result.preferences != nil)
+    }
+
+    private final class Part: LampSyncLibraryPass.SettingsPart {
+        var received: [LampSyncSettingsStore.Snapshot] = []
+        var commits: [LampSyncSettingsStore.Snapshot] = []
+
+        func receive(_ snapshot: LampSyncSettingsStore.Snapshot) {
+            received.append(snapshot)
+        }
+
+        func contribute(_ bundle: inout LampSyncSettingsBundle) {
+            bundle.userSettings = received.last?.versions.first?.bundle.userSettings ?? Data("phone".utf8)
+        }
+
+        func committed(_ written: LampSyncSettingsStore.Snapshot) {
+            commits.append(written)
+        }
+    }
+
+    @Test func theClientPublishesOnlyItsOwnSettings() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let original = LampSyncSettingsBundle(
+            macSettings: Data("opaque to the phone".utf8),
+            preferences: .init(fields: ["reader.fontSize": .init(value: .number(18), modifiedAt: 10)])
+        )
+        try await client.store.seed(original)
+        let part = Part()
+        _ = try await client.pass(settings: .client(part))
+        let data = try #require(client.store.body(at: LampSyncFolderLayout.bundlePath))
+        let written = try LampSyncSettingsBundle.decode(data)
+        #expect(written.userSettings == Data("phone".utf8))
+        #expect(written.macSettings == original.macSettings)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        #expect(try encoder.encode(written.preferences) == encoder.encode(original.preferences))
+        #expect(client.defaults.persistentDomain(forName: client.suiteName)?["reader.fontSize"] == nil)
+    }
+
+    @Test func receivePrecedesTheGatherAndOnlyTheWrittenRevisionIsCommitted() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        try await client.store.seed(.init())
+        let part = Part()
+        let opened = try #require(try await LampSyncSettingsStore.read(from: client.store))
+        _ = try await client.pass(settings: .client(part), whileGathering: {
+            #expect(part.received == [opened])
+            #expect(part.commits.isEmpty)
+        })
+        let written = try #require(try await LampSyncSettingsStore.read(from: client.store))
+        #expect(written.revision != opened.revision)
+        #expect(part.received == [opened])
+        #expect(part.commits == [written])
+    }
+
+    private struct WriteFailed: Error {}
+    private final class FailingStore: MemoryStore, @unchecked Sendable {
+        override func write(_ data: Data, to path: String, condition: LampSyncWriteCondition) async throws -> String? {
+            if path == LampSyncFolderLayout.bundlePath, case .ifRevision = condition { throw WriteFailed() }
+            return try await super.write(data, to: path, condition: condition)
+        }
+    }
+
+    @Test func aFailedBundleWriteDoesNotCommitThePart() async throws {
+        let client = try Client(sharing: FailingStore())
+        defer { client.remove() }
+        try await client.store.seed(.init())
+        let part = Part()
+        await #expect(throws: WriteFailed.self) {
+            _ = try await client.pass(settings: .client(part))
+        }
+        #expect(part.received.count == 1)
+        #expect(part.commits.isEmpty)
+    }
+
+    /// With only opaque settings, joining the version leaves the current
+    /// bundle equal. With a deletion, joining it must also survive the retry.
+    @Test(arguments: [false, true])
+    func aLateVersionReachesThePartBeforeResolution(withDeletion: Bool) async throws {
+        let store = VersionedStore()
+        let client = try Client(sharing: store)
+        defer { client.remove() }
+        try await store.seed(.init())
+        var ledger = LampPersonalDeletionLedger()
+        ledger.recordDeletion(.note, "a", at: 5)
+        let version = LampSyncSettingsBundle(
+            userSettings: Data("late".utf8), macSettings: Data("other Mac".utf8),
+            preferences: .init(fields: ["reader.fontSize": .init(value: .number(24))]),
+            personalDeletions: withDeletion ? try ledger.encoded() : nil
+        )
+        let part = Part()
+        let bytes = try version.encoded()
+        _ = try await client.pass(settings: .client(part), whileGathering: { store.arrive(bytes) })
+        #expect(part.received.map(\.versions) == [[], [.init(bundle: version, revision: "late")]])
+        let written = try #require(try await LampSyncSettingsStore.read(from: store))
+        #expect(part.commits == [written])
+        #expect(written.versions.isEmpty)
+        #expect(written.bundle.userSettings == version.userSettings)
+        #expect(written.bundle.macSettings == nil)
+        #expect(written.bundle.preferences.fields.isEmpty)
+        #expect(written.bundle.personalDeletions == version.personalDeletions)
+    }
+
+    private final class VersionedStore: MemoryStore, LampSyncVersionedStore, @unchecked Sendable {
+        private let versionLock = NSLock()
+        private var late: Data?
+
+        func arrive(_ data: Data) { versionLock.withLock { late = data } }
+
+        func hasVersions(path: String) async throws -> Bool {
+            versionLock.withLock { late != nil }
+        }
+
+        func readWithVersions(
+            path: String, into destination: URL
+        ) async throws -> (current: LampSyncDownloadedFile?, versions: [LampSyncDownloadedFile]) {
+            let current = try await read(path: path, into: destination)
+            guard let bytes = versionLock.withLock({ late }) else { return (current, []) }
+            let copy = destination.appendingPathExtension("late")
+            try bytes.write(to: copy)
+            return (current, [.init(url: copy, revision: "late")])
+        }
+
+        func resolveVersions(
+            of path: String, writing data: Data, ifRevision revision: String, resolving versions: Set<String>
+        ) async throws -> String {
+            let written = try await write(data, to: path, condition: .ifRevision(revision))
+            if versions.contains("late") { versionLock.withLock { late = nil } }
+            return try #require(written)
+        }
+    }
+
+    @Test func aClientLeavesTheMacJournalForTheMac() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let root = client.library.rootURL
+        try LampSyncSettingsCommit.stage(
+            baseline: [:], planned: ["reader.typeface": "Charter"],
+            highlightMappingBaseline: nil, plannedHighlightMapping: nil, in: root
+        )
+        let journal = root.appendingPathComponent(LampSyncSettingsCommit.pendingFilename)
+        let before = try Data(contentsOf: journal)
+        _ = try await client.pass(settings: .client(Part()))
+        #expect(try Data(contentsOf: journal) == before)
+        #expect(client.defaults.persistentDomain(forName: client.suiteName)?["reader.typeface"] == nil)
+    }
+
+    @Test func aClientNeedsNoDomainAndRecordsNoMacBase() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        _ = try await client.pass(defaultsDomain: .some(nil), settings: .client(Part()))
+        let stored = client.defaults.persistentDomain(forName: client.suiteName)
+        #expect(stored?["sync.macSettings.bases"] == nil)
+        #expect(stored?["sync.sharedPreferences.bases"] == nil)
+    }
+}

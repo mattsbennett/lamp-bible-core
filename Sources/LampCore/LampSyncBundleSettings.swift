@@ -22,7 +22,7 @@ import LampModuleKit
 /// journalled into the library root first and then replayed, so a crash
 /// part-way through leaves the journal to finish the job rather than half a
 /// person's preferences. `LampSyncSettingsCommit.recover` runs at the start of
-/// every pass, which is what completes an interrupted one.
+/// every Mac defaults pass, which is what completes an interrupted one.
 ///
 /// This duplicates a little of the archive pass's own settings handling, on
 /// purpose: that path still runs until a library is migrated, and it was not

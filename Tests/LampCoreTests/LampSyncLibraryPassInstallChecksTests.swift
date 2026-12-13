@@ -1041,8 +1041,8 @@ struct LampSyncLibraryPassInstallChecksTests {
         let root: URL
         let library: LampLibrary
         let store: MemoryStore
-        private let suiteName = "LampSyncLibraryPassInstallChecksTests.\(UUID().uuidString)"
-        private let defaults: UserDefaults
+        let suiteName = "LampSyncLibraryPassInstallChecksTests.\(UUID().uuidString)"
+        let defaults: UserDefaults
         /// What the last pass did.
         private(set) var lastOutcome: LampSyncBundlePass.Outcome?
         let source = LampSyncFileRecords.webDAVSource(URL(string: "https://dav.example.com/sync/")!)
@@ -1068,6 +1068,7 @@ struct LampSyncLibraryPassInstallChecksTests {
             syncsWorkspaceFiles: Bool = false, defaultsDomain: String?? = .none,
             syncsDecks: Bool = true,
             here: String = LampSyncLibraryPass.defaultHere,
+            settings: LampSyncLibraryPass.Settings = .macDefaults,
             through link: URL? = nil, receiver: PublicationRecorder? = nil,
             whileGathering: (@MainActor @Sendable () async -> Void)? = nil
         ) async throws -> Set<String> {
@@ -1078,7 +1079,7 @@ struct LampSyncLibraryPassInstallChecksTests {
                     library: link.map { LampLibrary(rootURL: $0) } ?? library, store: store, source: source, preferenceSource: source,
                     workspace: workspace, defaults: defaults, defaultsDomain: defaultsDomain ?? suiteName,
                     deviceName: "Test device", syncsWorkspaceFiles: syncsWorkspaceFiles,
-                    syncsDecks: syncsDecks, here: here, receiver: receiver
+                    syncsDecks: syncsDecks, here: here, settings: settings, receiver: receiver
                 ).run().outcome
             }
             lastOutcome = outcome
@@ -1143,7 +1144,7 @@ struct LampSyncLibraryPassInstallChecksTests {
 
     /// A WebDAV server with strong revisions, conditional writes and folder
     /// listings of what is directly in a folder.
-    final class MemoryStore: LampSyncRemoteStore, @unchecked Sendable {
+    class MemoryStore: LampSyncRemoteStore, @unchecked Sendable {
         private let lock = NSLock()
         private let listsRevisions: Bool
 

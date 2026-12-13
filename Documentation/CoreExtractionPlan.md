@@ -56,8 +56,13 @@ reached the items that wait for a real app.
   leaves the server's deck ledger untouched and keeps listed paths for
   tombstone pruning.
   The client supplies `here` for reasons a file was left alone, separately
-  from the device name on kept copies. The pass still reads and publishes
-  `macSettings` from the supplied defaults beside the shared preferences.
+  from the device name on kept copies. The `settings` input defaults to
+  `.macDefaults`, which recovers the Mac's journal and syncs `macSettings`
+  and shared preferences through the supplied defaults. With `.client(part)`
+  the client handles its own settings and shared preferences. It receives
+  the snapshot and its versions before the gather, computes its contribution
+  on each write attempt and records the result once the update succeeds.
+  A new conflict version makes the part prepare again.
   The pass stays `@MainActor` and logs through a closure. The Mac hands in
   its workspace setting, its log, the hold that keeps it from quitting
   while the records are written, and its deck prune. Its controller keeps
@@ -68,9 +73,9 @@ reached the items that wait for a real app.
     workspace marks and the gathers' own lists still key by Swift string,
     which takes the two for one; APFS holds them as one name, and item 7
     moves the workspaces.
-  - A pass is run as the Mac's controller runs it: a fresh value each
-    time, one at a time a library, each library with defaults of its own,
-    and a settings journal recovered into the suite that left it. A second
+  - The Mac's controller runs a fresh pass each time, one at a time per
+    library. Each library has its own defaults, and `.macDefaults`
+    recovers a settings journal into the suite that left it. A second
     pass over a library stops before it begins, and each run stages in a
     folder of its own; beyond that, a caller that overlaps passes over two
     libraries sharing one defaults domain, opens a library through a link

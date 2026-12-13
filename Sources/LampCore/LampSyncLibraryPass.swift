@@ -21,8 +21,8 @@ public struct LampSyncLibraryPass {
         public let gaps: [LampSyncLocalFiles.Unreadable]
         public let skippedHighlightSets: [String]
         public let manifest: LampSyncLibraryManifest
-        /// The shared preferences' merge, when the pass planned settings, so
-        /// the disputed ones can be shown.
+        /// The Mac defaults' merge, so the disputed preferences can be shown.
+        /// A client part handles its own preferences and leaves this nil.
         public let preferences: LampSharedPreferenceLedger.Merge?
     }
 
@@ -96,6 +96,26 @@ public struct LampSyncLibraryPass {
         public static let none = Hold(begin: {}, end: {})
     }
 
+    /// Who handles the settings in the bundle, including shared preferences.
+    public enum Settings {
+        case macDefaults
+        case client(any SettingsPart)
+    }
+
+    /// A client's part of the bundle for one pass.
+    public protocol SettingsPart {
+        /// Prepare from the current copy and all its versions before the
+        /// gather. Replace that preparation if the bundle moves during sync.
+        @MainActor func receive(_ snapshot: LampSyncSettingsStore.Snapshot) async throws
+
+        /// Only compute, using the last preparation. The store can repeat
+        /// this call on a write retry. Leave the other app's settings alone.
+        func contribute(_ bundle: inout LampSyncSettingsBundle) throws
+
+        /// Record local changes once the update succeeds, using its revision.
+        @MainActor func committed(_ written: LampSyncSettingsStore.Snapshot) throws
+    }
+
     let library: LampLibrary
     let store: any LampSyncRemoteStore
     let source: String
@@ -107,6 +127,7 @@ public struct LampSyncLibraryPass {
     /// bundle identifier. Named by the caller, never assumed, so a suite is
     /// never read as the app's own.
     let defaultsDomain: String?
+    private let settings: Settings
     /// Where the book positions and bookmarks a pass publishes are kept.
     let readingState: LampBookReadingStateStore
     let fileManager: FileManager
@@ -144,6 +165,7 @@ public struct LampSyncLibraryPass {
         syncsWorkspaceFiles: Bool,
         syncsDecks: Bool = true,
         here: String = LampSyncLibraryPass.defaultHere,
+        settings: Settings = .macDefaults,
         receiver: (any LampDocumentPublicationReceiver)? = nil,
         digests: LampSyncDigestCache? = nil,
         seedHighlightModuleIDs: [String: String] = [:],
@@ -159,6 +181,7 @@ public struct LampSyncLibraryPass {
         self.workspace = workspace
         self.defaults = defaults
         self.defaultsDomain = defaultsDomain
+        self.settings = settings
         self.readingState = readingState ?? LampBookReadingStateStore(defaults: defaults)
         self.fileManager = fileManager
         self.deviceName = deviceName
@@ -201,16 +224,26 @@ public struct LampSyncLibraryPass {
         let key = Data(library.rootURL.resolvingSymlinksInPath().standardizedFileURL.path.utf8)
         guard Self.running.insert(key).inserted else { throw PassError.alreadyRunning }
         defer { Self.running.remove(key) }
-        #if !canImport(Darwin)
-        // Apple reads the whole of the defaults without one; elsewhere there
-        // is nothing to read without a name, and a settings read stops.
-        guard defaultsDomain != nil else { throw PassError.noSettingsDomain }
-        #endif
-        // A settings commit a pass was stopped in the middle of is finished
-        // before anything is read, against the same defaults it began on.
-        try LampSyncSettingsCommit.recover(
-            from: library.rootURL, to: defaults, storedIn: defaultsDomain, fileManager: fileManager
-        )
+        let macSettings: LampSyncBundleSettings?
+        switch settings {
+        case .macDefaults:
+            #if !canImport(Darwin)
+            // Apple reads the whole of the defaults without one; elsewhere there
+            // is nothing to read without a name, and a settings read stops.
+            guard defaultsDomain != nil else { throw PassError.noSettingsDomain }
+            #endif
+            // Finish an interrupted settings commit against the same defaults
+            // it began on, before anything is read.
+            try LampSyncSettingsCommit.recover(
+                from: library.rootURL, to: defaults, storedIn: defaultsDomain, fileManager: fileManager
+            )
+            macSettings = LampSyncBundleSettings(
+                defaults: defaults, libraryRoot: library.rootURL,
+                source: preferenceSource, domainName: defaultsDomain, fileManager: fileManager
+            )
+        case .client:
+            macSettings = nil
+        }
         // The records are read and written away from the main thread. A
         // library's records name every file it has synced, and decoding them
         // (each path brought to the current layout as it is read) held the
@@ -237,10 +270,6 @@ public struct LampSyncLibraryPass {
         defer { try? fileManager.removeItem(at: thisRun) }
         let exports = thisRun.appendingPathComponent("Exports", isDirectory: true)
         let staging = thisRun.appendingPathComponent("Staging", isDirectory: true)
-        let settings = LampSyncBundleSettings(
-            defaults: defaults, libraryRoot: library.rootURL,
-            source: preferenceSource, domainName: defaultsDomain, fileManager: fileManager
-        )
         // What the pass learns while installing, which it cannot write to the
         // records itself: the pass holds those exclusively while it runs.
         let learned = LampSyncLibrarySide.Learned()
@@ -282,6 +311,15 @@ public struct LampSyncLibraryPass {
         // applying it to a newer one would publish a decision made about
         // something else, and quietly drop whatever the other device wrote.
         var preparedFrom: LampSyncSettingsBundle?
+        var preparedVersions: Set<Data> = []
+
+        // The client sees the original preferences in every copy and decides
+        // what to publish. Core still joins membership and the other ledgers.
+        func mergeForClient(_ version: LampSyncSettingsStore.Version, into bundle: inout LampSyncSettingsBundle) throws {
+            var other = version.bundle
+            other.preferences = .init()
+            try bundle.merge(version: other)
+        }
 
         var plannedSettings: LampSyncBundleSettings.Planned?
         var ledgers: LampSyncBundleLedgers.Contribution?
@@ -340,13 +378,33 @@ public struct LampSyncLibraryPass {
                 return gathered.gathered
             },
             records: &records,
-            mergingVersion: { bundle, version in try bundle.merge(version: version.bundle) },
+            mergingVersion: { bundle, version in
+                switch settings {
+                case .macDefaults:
+                    try bundle.merge(version: version.bundle)
+                case .client:
+                    guard preparedVersions.contains(Data(version.revision.utf8)) else {
+                        throw LampSyncBundlePass.PrepareAgain()
+                    }
+                    try mergeForClient(version, into: &bundle)
+                }
+            },
             plannedKinds: syncs,
             receiving: { snapshot in
                 let bundle = snapshot.bundle
                 manifest = bundle.manifest
-                preparedFrom = bundle
-                plannedSettings = try settings.receive(bundle)
+                var expected = bundle
+                if case .client(let part) = settings {
+                    try await part.receive(snapshot)
+                    preparedVersions = Set(snapshot.versions.map { Data($0.revision.utf8) })
+                    // The store folds versions in before contributing. Compare
+                    // like with like or a known ledger change retries forever.
+                    for version in snapshot.versions {
+                        try mergeForClient(version, into: &expected)
+                    }
+                }
+                preparedFrom = expected
+                plannedSettings = try macSettings?.receive(bundle)
                 try await LampSyncBundleLedgers.apply(
                     bundle, to: library, fileManager: self.fileManager, syncsDecks: syncsDecks,
                     afterRemovingDecks: afterRemovingDecks
@@ -365,13 +423,23 @@ public struct LampSyncLibraryPass {
                     // merge decided against a bundle that has moved on.
                     throw LampSyncBundlePass.PrepareAgain()
                 }
-                if let plannedSettings {
-                    try settings.contribute(plannedSettings, to: &bundle)
+                if case .client(let part) = settings {
+                    try part.contribute(&bundle)
+                } else if let macSettings, let plannedSettings {
+                    try macSettings.contribute(plannedSettings, to: &bundle)
                 }
                 try ledgers?.apply(to: &bundle)
             }
         )
         }
+            // A highlight set's module ID lives only in the module on the
+            // server. Keep it even if the client fails to record the commit.
+            for (setID, moduleID) in learned.highlightModuleIDsBySet {
+                records.setHighlightModuleID(moduleID, forSet: setID, in: source)
+            }
+            if case .client(let part) = settings, let written = outcome.written {
+                try part.committed(written)
+            }
         } catch {
             // Kept even so: a pass that stopped after writing files leaves
             // their revisions in `records`, unrecorded in the manifest, and
@@ -381,11 +449,6 @@ public struct LampSyncLibraryPass {
             throw error
         }
 
-        // A highlight set's module ID lives only in the module on the server,
-        // so a set stays unpublished until a pass has read one.
-        for (setID, moduleID) in learned.highlightModuleIDsBySet {
-            records.setHighlightModuleID(moduleID, forSet: setID, in: source)
-        }
         try await Self.saveRecords(records, inLibraryAt: recordsRoot, fileManager: recordsFiles, holding: holdWhileSavingRecords)
         // The manifest carries these now, so this device need not. `tombstoned`
         // is what the manifest took, not what the plan asked for, which
@@ -403,8 +466,8 @@ public struct LampSyncLibraryPass {
             outcome.tombstoned + outcome.settled, carried: carriedDeletions,
             inLibraryAt: library.rootURL, fileManager: fileManager
         )
-        if let plannedSettings {
-            try settings.remember(plannedSettings)
+        if let macSettings, let plannedSettings {
+            try macSettings.remember(plannedSettings)
         }
         // Membership as the pass leaves the server, not as it found it. An
         // update that retried against another device's deletion finishes
