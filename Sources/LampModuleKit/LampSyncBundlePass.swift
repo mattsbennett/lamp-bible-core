@@ -363,7 +363,9 @@ public struct LampSyncBundlePass {
         let refusedSpellings = Set(gathered.refused.keys.map(folded))
         let listed = try await LampSyncFilePlan.listingAndFolders(
             in: store, manifest: opened.bundle.manifest,
-            skippingRevisionFor: { refusedSpellings.contains(folded($0)) }
+            skippingRevisionFor: { path, kind in
+                !plannedKinds(kind) || refusedSpellings.contains(folded(path))
+            }
         )
         var listing = listed.listing
         listing.merge(gathered.extraListing) { _, extra in extra }
@@ -860,6 +862,9 @@ public struct LampSyncBundlePass {
         let time = now()
         let adopt = plan.adopt
         let tombstone = plan.tombstone
+        // A listed file with no revision still keeps its tombstone, even
+        // when this client skips the fallback read.
+        let present = listed.found.union(listing.keys)
         var snapshot: LampSyncSettingsStore.Snapshot?
         for attempt in 0..<max(attempts, 1) {
             if attempt > 0 {
@@ -873,7 +878,7 @@ public struct LampSyncBundlePass {
             do {
                 snapshot = try await update(
                     adopt: adopt, tombstone: tombstone, written: written, recovered: recovered, listing: listing,
-                    supersede: plan.supersede,
+                    present: present, supersede: plan.supersede,
                     time: time, mergingVersion: mergingVersion, patience: patience,
                     attempts: attempts, contributing: contributing
                 )
@@ -992,6 +997,7 @@ public struct LampSyncBundlePass {
         written: [String: (revision: String?, previous: String?)],
         recovered: [String: String?],
         listing: [String: String],
+        present: Set<String>,
         supersede: [String: Int64],
         time: Int64,
         mergingVersion: ((inout LampSyncSettingsBundle, LampSyncSettingsStore.Version) throws -> Void)?,
@@ -1043,7 +1049,7 @@ public struct LampSyncBundlePass {
             // back into the library. ios-92 hit exactly that on the phone by
             // pruning against a listing it had filtered for planning.
             bundle.manifest = bundle.manifest.pruned(
-                now: time, present: Set(listing.keys)
+                now: time, present: present
             )
         }
     }

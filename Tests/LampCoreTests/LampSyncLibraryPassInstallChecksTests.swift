@@ -13,8 +13,8 @@ import Testing
 /// controller; these run anywhere core does, Linux included.
 @MainActor
 struct LampSyncLibraryPassInstallChecksTests {
-    @Test func unplannedDecksAndAssetsStayOnTheirOwnSide() async throws {
-        let client = try Client()
+    @Test func decksOffLeavesDecksAndAssetsOnTheirOwnSide() async throws {
+        let client = try Client(sharing: MemoryStore(listsRevisions: false))
         let other = try Client(sharing: client.store)
         defer { client.remove(); other.remove() }
         for (device, id) in [(client, "local"), (other, "remote")] {
@@ -34,50 +34,129 @@ struct LampSyncLibraryPassInstallChecksTests {
         for path in [remote, asset] { try #require(before.entry(at: path)?.isMember == true) }
 
         client.store.forgetAsked()
-        let installed = try await client.pass(plans: { $0 != .deck && $0 != .deckAsset })
+        let installed = try await client.pass(syncsDecks: false)
         let outcome = try #require(client.lastOutcome)
         #expect(installed.isEmpty)
         #expect(outcome.uploaded.isEmpty)
         #expect(outcome.failures.isEmpty)
         let after = try #require(outcome.written?.bundle.manifest)
         for path in [remote, asset] {
-            #expect(!client.store.asked.contains(path))
+            #expect(client.store.downloads(of: path) == 0)
             #expect(after.entry(at: path) == before.entry(at: path))
         }
-        // A folder listing itself would give the gather the asset's revision.
-        #expect(!client.store.asked.contains { $0.hasPrefix("Workspaces/Presentations/Assets") })
+        // This store omits revisions. Listing the asset folder would
+        // trigger a separate revision request for each member.
+        #expect(!client.store.asked.contains { $0.hasPrefix(LampSyncFolderLayout.deckAssetsDirectory) })
         for path in [local, localAsset] {
             #expect(client.store.body(at: path) == nil)
             #expect(after.entry(at: path) == nil)
         }
-        for path in [remote, asset, local, localAsset] { #expect(client.record(path) == nil) }
+        for path in [remote, asset, local, localAsset] {
+            #expect(!client.store.asked.contains(path))
+            #expect(client.record(path) == nil)
+        }
     }
 
-    @Test(arguments: [false, true])
-    func workspaceFilesNeedBothTheSettingAndTheFilter(_ enabled: Bool) async throws {
-        let client = try Client()
-        let other = try Client(sharing: client.store)
-        defer { client.remove(); other.remove() }
-        let path = "Workspaces/Writing/W1/Context/map.pdf"
-        let file = other.documentsRoot.appendingPathComponent("W1/context/map.pdf")
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("map".utf8).write(to: file)
-        _ = try await other.pass(syncsWorkspaceFiles: true)
-        try #require(other.lastOutcome?.written?.bundle.manifest.entry(at: path)?.isMember == true)
+    @Test func decksOffKeepsAListedTombstoneWithoutAskingForItsRevision() async throws {
+        let client = try Client(sharing: MemoryStore(listsRevisions: false))
+        defer { client.remove() }
+        let path = try LampSyncFolderLayout.deckPath(deckID: "deleted")
+        // No revision in the listing or on a live member. The file still
+        // awaits reaping, long past the tombstone's lifetime.
+        let manifest = try LampSyncLibraryManifest().removing(path, at: 1_000, revision: nil)
+        try await client.store.seed(LampSyncSettingsBundle(manifest: manifest))
+        _ = try await client.store.write(Data("unreaped".utf8), to: path, condition: .ifAbsent)
 
-        // The engine sees a queued deletion even without a listing or a local file.
-        let removed = "Workspaces/Writing/W1/Context/old.pdf"
-        try LampSyncRemovedModules.update(inLibraryAt: client.library.rootURL) {
-            $0.record(removed, at: 4_000_000_000_000)
-        }
-        client.store.forgetAsked()
-        _ = try await client.pass(syncsWorkspaceFiles: enabled, plans: { $0 != .workspaceFile || !enabled })
-        #expect(!client.store.asked.contains { $0.contains("/Context") })
-        #expect(client.record(path) == nil)
-        let manifest = try #require(client.lastOutcome?.written?.bundle.manifest)
-        #expect(manifest.entry(at: path)?.isMember == true)
-        #expect(manifest.entry(at: removed) == nil)
-        #expect(LampSyncRemovedModules.load(fromLibraryAt: client.library.rootURL).removedAt[removed] != nil)
+        _ = try await client.pass(syncsDecks: false)
+        #expect(!client.store.asked.contains(path))
+        #expect(client.store.body(at: path) != nil)
+        let after = try #require(client.lastOutcome?.written?.bundle.manifest)
+        #expect(after.entry(at: path) == manifest.entry(at: path))
+    }
+
+    private func saveOlderDeck(in client: Client, source: LampPresentationSource? = nil) throws -> URL {
+        let decks = LampPresentationDeckStore(rootURL: client.library.rootURL)
+        let url = try decks.save(LampPresentationDeck(
+            id: "sunday", title: "Sunday", source: source,
+            slides: [.init(layout: .title, blocks: [.init(kind: .title, text: "Sunday")])]
+        ))
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 1_000)], ofItemAtPath: url.path
+        )
+        return url
+    }
+
+    @Test func decksOffIgnoresANewerDeckDeletion() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let deck = try saveOlderDeck(in: client)
+        var incoming = LampPresentationDeckDeletionLedger()
+        incoming.record("sunday", at: Date(timeIntervalSince1970: 2_000))
+        try await client.store.seed(LampSyncSettingsBundle(deckDeletions: try incoming.encoded()))
+
+        _ = try await client.pass(syncsDecks: false)
+        #expect(FileManager.default.fileExists(atPath: deck.path))
+        #expect(try LampPresentationDeckSync.deletions(in: client.library.rootURL).isEmpty)
+    }
+
+    @Test func decksOffKeepsADeletedWritingsDeck() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let deck = try saveOlderDeck(in: client, source: .init(kind: .writing, id: "advent"))
+        var incoming = LampPersonalDeletionLedger()
+        incoming.recordDeletion(.devotional, "advent", at: 2_000_000)
+        try await client.store.seed(LampSyncSettingsBundle(personalDeletions: try incoming.encoded()))
+
+        _ = try await client.pass(syncsDecks: false)
+        let personal = try await client.library.personalDeletionLedger()
+        #expect(personal.entry(.devotional, "advent")?.deletedAt == 2_000_000)
+        #expect(FileManager.default.fileExists(atPath: deck.path))
+        #expect(try LampPresentationDeckSync.deletions(in: client.library.rootURL).isEmpty)
+    }
+
+    @Test func decksOffLeavesTheServersDeckLedgerByteForByte() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        try LampPresentationDeckSync.recordDeletion(
+            of: "local", in: client.library.rootURL, at: Date(timeIntervalSince1970: 4_000_000_000)
+        )
+        var incoming = LampPresentationDeckDeletionLedger()
+        incoming.record("easter", at: Date(timeIntervalSince1970: 1_000))
+        incoming.record("advent", at: Date(timeIntervalSince1970: 2_000))
+        // Valid JSON with extra whitespace detects even a lossless re-encoding.
+        let original = try incoming.encoded() + Data("  ".utf8)
+        try await client.store.seed(LampSyncSettingsBundle(deckDeletions: original))
+        try await client.library.setPersonalVerseNote(reference: 1_001_001, content: "Publish this")
+
+        _ = try await client.pass(syncsDecks: false)
+        let written = try #require(client.lastOutcome?.written?.bundle)
+        #expect(written.manifest.entry(at: "Notes/notes.lamp")?.isMember == true)
+        let local = try LampSyncFolderLayout.deckPath(deckID: "local")
+        #expect(written.manifest.entry(at: local) == nil)
+        let bytes = try #require(written.deckDeletions)
+        #expect(LampPresentationDeckDeletionLedger.decoded(from: bytes) == incoming)
+        #expect(bytes == original)
+    }
+
+    @Test func decksOffReportsNoRefusalForABlockedDeckOrAsset() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let deck = try saveOlderDeck(in: client)
+        let assets = LampPresentationDeckStore(rootURL: client.library.rootURL).assetsDirectoryURL
+        try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
+        let asset = assets.appendingPathComponent("blocked.jpg")
+        try Data("image".utf8).write(to: asset)
+        // Block both files after enumeration, just before hashing. This
+        // works even where the test runner can read a mode-000 file.
+        _ = try await client.pass(syncsDecks: false, whileGathering: {
+            for url in [deck, asset] {
+                do {
+                    try FileManager.default.removeItem(at: url)
+                    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+                } catch { Issue.record(error) }
+            }
+        })
+        #expect(client.lastOutcome?.failures == [])
     }
 
     @Test func theGatherAndTheInstallUseTheClientsWording() async throws {
@@ -987,7 +1066,7 @@ struct LampSyncLibraryPassInstallChecksTests {
         /// One whole pass, answering the paths it took in.
         func pass(
             syncsWorkspaceFiles: Bool = false, defaultsDomain: String?? = .none,
-            plans: @escaping @Sendable (LampSyncFileKind) -> Bool = { _ in true },
+            syncsDecks: Bool = true,
             here: String = LampSyncLibraryPass.defaultHere,
             through link: URL? = nil, receiver: PublicationRecorder? = nil,
             whileGathering: (@MainActor @Sendable () async -> Void)? = nil
@@ -999,7 +1078,7 @@ struct LampSyncLibraryPassInstallChecksTests {
                     library: link.map { LampLibrary(rootURL: $0) } ?? library, store: store, source: source, preferenceSource: source,
                     workspace: workspace, defaults: defaults, defaultsDomain: defaultsDomain ?? suiteName,
                     deviceName: "Test device", syncsWorkspaceFiles: syncsWorkspaceFiles,
-                    plans: plans, here: here, receiver: receiver
+                    syncsDecks: syncsDecks, here: here, receiver: receiver
                 ).run().outcome
             }
             lastOutcome = outcome
@@ -1066,6 +1145,16 @@ struct LampSyncLibraryPassInstallChecksTests {
     /// listings of what is directly in a folder.
     final class MemoryStore: LampSyncRemoteStore, @unchecked Sendable {
         private let lock = NSLock()
+        private let listsRevisions: Bool
+
+        init(listsRevisions: Bool = true) {
+            self.listsRevisions = listsRevisions
+        }
+
+        func seed(_ bundle: LampSyncSettingsBundle) async throws {
+            _ = try await write(bundle.encoded(), to: LampSyncFolderLayout.bundlePath, condition: .ifAbsent)
+        }
+
         private var bodies: [String: Data] = [:]
         private var revisions: [String: String] = [:]
         private var counter = 0
@@ -1104,7 +1193,8 @@ struct LampSyncLibraryPassInstallChecksTests {
                     } else {
                         files.append(LampSyncRemoteEntry(
                             path: path, name: String(rest), isDirectory: false,
-                            revision: revisions[path], modifiedAt: nil, size: Int64(bodies[path]?.count ?? 0)
+                            revision: listsRevisions ? revisions[path] : nil,
+                            modifiedAt: nil, size: Int64(bodies[path]?.count ?? 0)
                         ))
                     }
                 }

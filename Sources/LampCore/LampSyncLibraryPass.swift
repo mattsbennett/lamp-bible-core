@@ -6,10 +6,9 @@ import LampModuleKit
 /// engine's run, and the settings, ledgers and records around it.
 ///
 /// A client supplies what it holds as inputs — its defaults, its digests,
-/// the device name for kept copies, whether it syncs the other workspace
-/// files, where its log goes and what holds its quitting while the records
-/// are written. The client can narrow the kinds the pass plans, including
-/// a writing's documents, which are gathered even with workspace sync off.
+/// the device name for kept copies, whether it syncs decks and the other
+/// workspace files, where its log goes and what holds its quitting while
+/// the records are written. Every pass gathers and plans a writing's documents.
 @MainActor
 public struct LampSyncLibraryPass {
     /// How reasons for leaving a file alone refer to the local device.
@@ -114,7 +113,7 @@ public struct LampSyncLibraryPass {
     let deviceName: String
     private let here: String
     let syncsWorkspaceFiles: Bool
-    private let plannedKinds: @Sendable (LampSyncFileKind) -> Bool
+    private let syncsDecks: Bool
     let receiver: (any LampDocumentPublicationReceiver)?
     /// Nil where the library's filesystem keeps no identity worth trusting.
     let digests: LampSyncDigestCache?
@@ -143,7 +142,7 @@ public struct LampSyncLibraryPass {
         fileManager: FileManager = .default,
         deviceName: String,
         syncsWorkspaceFiles: Bool,
-        plans: @escaping @Sendable (LampSyncFileKind) -> Bool = { _ in true },
+        syncsDecks: Bool = true,
         here: String = LampSyncLibraryPass.defaultHere,
         receiver: (any LampDocumentPublicationReceiver)? = nil,
         digests: LampSyncDigestCache? = nil,
@@ -165,11 +164,7 @@ public struct LampSyncLibraryPass {
         self.deviceName = deviceName
         self.here = here
         self.syncsWorkspaceFiles = syncsWorkspaceFiles
-        // Asking for an unlisted revision can download the file on iCloud.
-        // Use the same rule there as in the engine.
-        self.plannedKinds = { kind in
-            (kind != .workspaceFile || syncsWorkspaceFiles) && plans(kind)
-        }
+        self.syncsDecks = syncsDecks
         self.receiver = receiver
         self.digests = digests
         self.seedHighlightModuleIDs = seedHighlightModuleIDs
@@ -177,6 +172,16 @@ public struct LampSyncLibraryPass {
         self.holdWhileSavingRecords = holdWhileSavingRecords
         self.afterRemovingDecks = afterRemovingDecks
         self.observe = observe
+    }
+
+    /// Asking for a revision can download the file on iCloud, so the
+    /// gather and the file plan must agree about which kinds to sync.
+    private nonisolated func syncs(_ kind: LampSyncFileKind) -> Bool {
+        switch kind {
+        case .deck, .deckAsset: syncsDecks
+        case .workspaceFile: syncsWorkspaceFiles
+        default: true
+        }
     }
 
     /// A test can queue another removal after the pass has read the queue.
@@ -336,21 +341,21 @@ public struct LampSyncLibraryPass {
             },
             records: &records,
             mergingVersion: { bundle, version in try bundle.merge(version: version.bundle) },
-            plannedKinds: plannedKinds,
+            plannedKinds: syncs,
             receiving: { snapshot in
                 let bundle = snapshot.bundle
                 manifest = bundle.manifest
                 preparedFrom = bundle
                 plannedSettings = try settings.receive(bundle)
                 try await LampSyncBundleLedgers.apply(
-                    bundle, to: library, fileManager: self.fileManager,
+                    bundle, to: library, fileManager: self.fileManager, syncsDecks: syncsDecks,
                     afterRemovingDecks: afterRemovingDecks
                 )
                 // Read after applying, so what goes back up includes what was
                 // just taken in, and read here because the update's change
                 // cannot await.
                 ledgers = try await LampSyncBundleLedgers.prepareContribution(
-                    from: library, fileManager: self.fileManager, readingState: readingState
+                    from: library, fileManager: self.fileManager, readingState: readingState, syncsDecks: syncsDecks
                 )
             },
             contributing: { bundle in
@@ -625,9 +630,9 @@ public struct LampSyncLibraryPass {
             for refusal in found.refused { result.gathered.refused[refusal.path] = refusal.reason }
         }
 
-        let decks = LampSyncLocalFiles.decks(
-            inLibraryAt: library.rootURL, fileManager: fileManager
-        )
+        let decks = syncsDecks
+            ? LampSyncLocalFiles.decks(inLibraryAt: library.rootURL, fileManager: fileManager)
+            : (candidates: [], unplaceable: [])
         candidates += decks.candidates
         result.gaps += decks.unplaceable
 
@@ -750,12 +755,14 @@ public struct LampSyncLibraryPass {
         // member, this device stops producing it, and the next pass downloads it
         // back — a deck deleted here would be removed by its own ledger and
         // fetched again on every pass, for ever.
-        let deckLedger = try LampPresentationDeckSync.deletions(
-            in: library.rootURL, fileManager: fileManager
-        )
-        for (deckID, deletedAt) in deckLedger.deletedAt {
-            guard let path = try? LampSyncFolderLayout.deckPath(deckID: deckID) else { continue }
-            result.gathered.deletedLocally[path] = Int64(deletedAt.timeIntervalSince1970 * 1_000)
+        if syncsDecks {
+            let deckLedger = try LampPresentationDeckSync.deletions(
+                in: library.rootURL, fileManager: fileManager
+            )
+            for (deckID, deletedAt) in deckLedger.deletedAt {
+                guard let path = try? LampSyncFolderLayout.deckPath(deckID: deckID) else { continue }
+                result.gathered.deletedLocally[path] = Int64(deletedAt.timeIntervalSince1970 * 1_000)
+            }
         }
         // Modules removed here. Nothing else records them: a note, a writing
         // and a highlight set each leave a trace in the personal ledger as
@@ -983,7 +990,7 @@ public struct LampSyncLibraryPass {
             manifest.members
                 .filter { member in
                     guard let kind = member.kind, !kind.isListed, !withheld.contains(member.path) else { return false }
-                    return plannedKinds(kind)
+                    return syncs(kind)
                 }
                 // Skip commentary and lexicon pictures. The plan decides one by
                 // whether this device holds it, never by its revision

@@ -50,9 +50,11 @@ reached the items that wait for a real app.
   `LampPresentationDeckSync`) and records around it. `LampSyncLocalWork`
   says when there is work to start one. Core runs
   `LampSyncEditableInstallChecks` over it on a real library, on Linux too.
-  The pass gathers a writing's documents even when the other workspace
-  files are off. A client can narrow the kinds it plans with `plans`.
-  The gather skips revision requests for unplanned kinds.
+  The pass gathers and plans a writing's documents even when
+  `syncsWorkspaceFiles` is off. Decks and their assets sync by default.
+  With `syncsDecks` off, the pass skips their files and revision requests,
+  leaves the server's deck ledger untouched and keeps listed paths for
+  tombstone pruning.
   The client supplies `here` for reasons a file was left alone, separately
   from the device name on kept copies. The pass still reads and publishes
   `macSettings` from the supplied defaults beside the shared preferences.
