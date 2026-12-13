@@ -97,6 +97,21 @@ struct LampHighlightSetStampTests {
         #expect(stored.first?.moduleID == "phone-study")
     }
 
+    /// A translation's default set, named as `saveVerseHighlight` names it,
+    /// keeps the module it was published under, as the phone's conversion
+    /// saves it.
+    @Test func aDefaultSetStoresItsModuleID() async throws {
+        let (library, root) = library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let saved = try await library.saveHighlightSet(LampHighlightSet(
+            id: "personal-highlights:HEB1", name: "My Highlights", translationID: "HEB1",
+            moduleID: "personal-highlights-HEB1"
+        ))
+        #expect(saved.moduleID == "personal-highlights-HEB1")
+        let stored = try await library.highlightSets(translationID: "HEB1")
+        #expect(stored.first { $0.id == "personal-highlights:HEB1" }?.moduleID == "personal-highlights-HEB1")
+    }
+
     /// Dated by the clock alone, a rename of a set dated ahead went in older
     /// than it, and that set's name won at the merge.
     @Test func aRenameOfASetDatedAheadIsStoredAfterIt() async throws {

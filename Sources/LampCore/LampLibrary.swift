@@ -4840,7 +4840,15 @@ public actor LampLibrary {
         guard !name.isEmpty else {
             throw LampLibraryError.invalidPersonalContent("A highlight set needs a name.")
         }
-        try validateIdentifier(set.id)
+        // A translation's default set is `personal-highlights:<translation>`,
+        // as `saveVerseHighlight` names it and the deletion ledger keys it;
+        // the phone's conversion saves those too, with their module.
+        let defaultPrefix = "personal-highlights:"
+        if set.id.hasPrefix(defaultPrefix) {
+            try validateIdentifier(String(set.id.dropFirst(defaultPrefix.count)))
+        } else {
+            try validateIdentifier(set.id)
+        }
         if let moduleID = set.moduleID { try validateIdentifier(moduleID) }
         let queue = try openUserDatabase()
         // Its own edit is stored in a later second than the stored copy and
