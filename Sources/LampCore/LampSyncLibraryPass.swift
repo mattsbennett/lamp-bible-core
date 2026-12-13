@@ -8,7 +8,8 @@ import LampModuleKit
 /// A client supplies what it holds as inputs — its defaults, its digests,
 /// the device name for kept copies, whether it syncs the other workspace
 /// files, where its log goes and what holds its quitting while the records
-/// are written. Every pass gathers and plans a writing's documents.
+/// are written. The client can narrow the kinds the pass plans, including
+/// a writing's documents, which are gathered even with workspace sync off.
 @MainActor
 public struct LampSyncLibraryPass {
     /// What the pass did, for the controller to show and keep.
@@ -108,6 +109,7 @@ public struct LampSyncLibraryPass {
     let fileManager: FileManager
     let deviceName: String
     let syncsWorkspaceFiles: Bool
+    private let plannedKinds: @Sendable (LampSyncFileKind) -> Bool
     let receiver: (any LampDocumentPublicationReceiver)?
     /// Nil where the library's filesystem keeps no identity worth trusting.
     let digests: LampSyncDigestCache?
@@ -136,6 +138,7 @@ public struct LampSyncLibraryPass {
         fileManager: FileManager = .default,
         deviceName: String,
         syncsWorkspaceFiles: Bool,
+        plans: @escaping @Sendable (LampSyncFileKind) -> Bool = { _ in true },
         receiver: (any LampDocumentPublicationReceiver)? = nil,
         digests: LampSyncDigestCache? = nil,
         seedHighlightModuleIDs: [String: String] = [:],
@@ -155,6 +158,11 @@ public struct LampSyncLibraryPass {
         self.fileManager = fileManager
         self.deviceName = deviceName
         self.syncsWorkspaceFiles = syncsWorkspaceFiles
+        // Asking for an unlisted revision can download the file on iCloud.
+        // Use the same rule there as in the engine.
+        self.plannedKinds = { kind in
+            (kind != .workspaceFile || syncsWorkspaceFiles) && plans(kind)
+        }
         self.receiver = receiver
         self.digests = digests
         self.seedHighlightModuleIDs = seedHighlightModuleIDs
@@ -321,12 +329,7 @@ public struct LampSyncLibraryPass {
             },
             records: &records,
             mergingVersion: { bundle, version in try bundle.merge(version: version.bundle) },
-            // Off, the Mac-only part of the workspaces is what the phone has
-            // always treated it as: nothing uploaded, fetched, tombstoned or
-            // reaped, and what is on the server left as it is (`decisions/0024`).
-            plannedKinds: { [syncsWorkspaceFiles] kind in
-                kind != .workspaceFile || syncsWorkspaceFiles
-            },
+            plannedKinds: plannedKinds,
             receiving: { snapshot in
                 let bundle = snapshot.bundle
                 manifest = bundle.manifest
@@ -971,10 +974,11 @@ public struct LampSyncLibraryPass {
         let withheld = result.gathered.withheld
         let unlisted = await LampSyncLocalFiles.revisionsOfUnlistedMembers(
             manifest.members
-                .filter { !($0.kind?.isListed ?? true) && !withheld.contains($0.path) }
-                // A kind this device does not sync costs no listing either.
-                .filter { $0.kind != .workspaceFile || syncsWorkspaceFiles }
-                // Nor do commentary and lexicon pictures: the plan decides one by
+                .filter { member in
+                    guard let kind = member.kind, !kind.isListed, !withheld.contains(member.path) else { return false }
+                    return plannedKinds(kind)
+                }
+                // Skip commentary and lexicon pictures. The plan decides one by
                 // whether this device holds it, never by its revision
                 // (`LampSyncFilePlan.change` for media), and on a folder
                 // provider asking would read, and on iCloud download, every

@@ -50,15 +50,16 @@ reached the items that wait for a real app.
   `LampPresentationDeckSync`) and records around it. `LampSyncLocalWork`
   says when there is work to start one. Core runs
   `LampSyncEditableInstallChecks` over it on a real library, on Linux too.
-  A client's workspaces go through `LampSyncPassParticipant`, which item 7
-  removes. Without one, a pass plans no workspace file and no writing's
-  document, so a client without one syncs a writing's documents only from
-  item 7 (owner, 2026-12-10). The pass stays `@MainActor`, as the Mac's
-  was, and logs through a closure. The Mac hands in
-  `LampSyncWorkspaceParticipant`, its log, the hold that keeps it from
-  quitting while the records are written, and its deck prune; its
-  controller keeps scheduling, credentials, status, probes, offloads and
-  the Move. Left as they are:
+  The pass gathers a writing's documents even when the other workspace
+  files are off. A client can narrow the kinds it plans with `plans`.
+  The gather skips revision requests for unplanned kinds.
+  It still reads and publishes
+  `macSettings` from the supplied defaults beside the shared preferences.
+  The pass stays `@MainActor` and logs through a closure. The Mac hands in
+  its workspace setting, its log, the hold that keeps it from quitting
+  while the records are written, and its deck prune. Its controller keeps
+  scheduling, credentials, status, probes, offloads and the Move. Left as
+  they are:
   - The reasons the gather and the library side give for a picture or a
     document left alone still say "this Mac"; a client off the Mac rewords
     them.
@@ -67,13 +68,6 @@ reached the items that wait for a real app.
     workspace marks and the gathers' own lists still key by Swift string,
     which takes the two for one; APFS holds them as one name, and item 7
     moves the workspaces.
-  - The pass takes in and publishes the Mac's own settings plist
-    (`macSettings`) from the defaults it is given, beside the shared
-    preferences: `LampSyncBundleSettings` is the Mac's settings shape. A
-    client off the Mac running it would write its defaults over the Mac's
-    there; how that platform keeps its preferences, and whether it carries
-    the plist at all, is decided in its plan before it runs this pass (as
-    item 3 says).
   - A pass is run as the Mac's controller runs it: a fresh value each
     time, one at a time a library, each library with defaults of its own,
     and a settings journal recovered into the suite that left it. A second

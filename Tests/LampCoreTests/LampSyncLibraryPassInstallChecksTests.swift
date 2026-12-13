@@ -13,6 +13,73 @@ import Testing
 /// controller; these run anywhere core does, Linux included.
 @MainActor
 struct LampSyncLibraryPassInstallChecksTests {
+    @Test func unplannedDecksAndAssetsStayOnTheirOwnSide() async throws {
+        let client = try Client()
+        let other = try Client(sharing: client.store)
+        defer { client.remove(); other.remove() }
+        for (device, id) in [(client, "local"), (other, "remote")] {
+            let decks = LampPresentationDeckStore(rootURL: device.library.rootURL)
+            try FileManager.default.createDirectory(at: decks.assetsDirectoryURL, withIntermediateDirectories: true)
+            try Data(id.utf8).write(to: decks.assetsDirectoryURL.appendingPathComponent("\(id).jpg"))
+            _ = try decks.save(LampPresentationDeck(id: id, title: id, slides: [
+                .init(layout: .image, blocks: [.init(kind: .image, assetPath: "Assets/\(id).jpg", altText: id)])
+            ]))
+        }
+        _ = try await other.pass()
+        let remote = try LampSyncFolderLayout.deckPath(deckID: "remote")
+        let asset = try LampSyncFolderLayout.deckAssetPath(filename: "remote.jpg")
+        let local = try LampSyncFolderLayout.deckPath(deckID: "local")
+        let localAsset = try LampSyncFolderLayout.deckAssetPath(filename: "local.jpg")
+        let before = try #require(other.lastOutcome?.written?.bundle.manifest)
+        for path in [remote, asset] { try #require(before.entry(at: path)?.isMember == true) }
+
+        client.store.forgetAsked()
+        let installed = try await client.pass(plans: { $0 != .deck && $0 != .deckAsset })
+        let outcome = try #require(client.lastOutcome)
+        #expect(installed.isEmpty)
+        #expect(outcome.uploaded.isEmpty)
+        #expect(outcome.failures.isEmpty)
+        let after = try #require(outcome.written?.bundle.manifest)
+        for path in [remote, asset] {
+            #expect(!client.store.asked.contains(path))
+            #expect(after.entry(at: path) == before.entry(at: path))
+        }
+        // A folder listing itself would give the gather the asset's revision.
+        #expect(!client.store.asked.contains { $0.hasPrefix("Workspaces/Presentations/Assets") })
+        for path in [local, localAsset] {
+            #expect(client.store.body(at: path) == nil)
+            #expect(after.entry(at: path) == nil)
+        }
+        for path in [remote, asset, local, localAsset] { #expect(client.record(path) == nil) }
+    }
+
+    @Test(arguments: [false, true])
+    func workspaceFilesNeedBothTheSettingAndTheFilter(_ enabled: Bool) async throws {
+        let client = try Client()
+        let other = try Client(sharing: client.store)
+        defer { client.remove(); other.remove() }
+        let path = "Workspaces/Writing/W1/Context/map.pdf"
+        let file = other.documentsRoot.appendingPathComponent("W1/context/map.pdf")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("map".utf8).write(to: file)
+        _ = try await other.pass(syncsWorkspaceFiles: true)
+        try #require(other.lastOutcome?.written?.bundle.manifest.entry(at: path)?.isMember == true)
+
+        // The engine sees a queued deletion even without a listing or a local file.
+        let removed = "Workspaces/Writing/W1/Context/old.pdf"
+        try LampSyncRemovedModules.update(inLibraryAt: client.library.rootURL) {
+            $0.record(removed, at: 4_000_000_000_000)
+        }
+        client.store.forgetAsked()
+        _ = try await client.pass(syncsWorkspaceFiles: enabled, plans: { $0 != .workspaceFile || !enabled })
+        #expect(!client.store.asked.contains { $0.contains("/Context") })
+        #expect(client.record(path) == nil)
+        let manifest = try #require(client.lastOutcome?.written?.bundle.manifest)
+        #expect(manifest.entry(at: path)?.isMember == true)
+        #expect(manifest.entry(at: removed) == nil)
+        #expect(LampSyncRemovedModules.load(fromLibraryAt: client.library.rootURL).removedAt[removed] != nil)
+    }
+
     @Test func aNewDictionaryHoldsBackOnlyItsKindsFirstCopies() async throws {
         let publisher = try Client()
         let other = try Client(sharing: publisher.store)
@@ -211,11 +278,11 @@ struct LampSyncLibraryPassInstallChecksTests {
         try LampSyncRemovedModules.update(inLibraryAt: library) { queue in
             for path in paths { queue.record(path, at: 100) }
         }
-        _ = try await client.pass(syncsWorkspaceFiles: true) {
+        _ = try await client.pass(syncsWorkspaceFiles: true, whileGathering: {
             do {
                 try LampSyncRemovedModules.update(inLibraryAt: library) { $0.record(paths[0], at: 200) }
             } catch { Issue.record(error) }
-        }
+        })
         #expect(client.lastOutcome?.tombstoned.isEmpty == true)
         #expect(LampSyncRemovedModules.load(fromLibraryAt: library).removedAt == [paths[0]: 200])
     }
@@ -286,37 +353,37 @@ struct LampSyncLibraryPassInstallChecksTests {
         let client = try Client()
         defer { client.remove() }
         let second = Outcome()
-        _ = try await client.pass { @MainActor in
+        _ = try await client.pass(whileGathering: { @MainActor in
             do {
                 _ = try await client.pass()
                 second.set("ran")
             } catch {
                 second.set(String(describing: error))
             }
-        }
+        })
         #expect(second.value == String(describing: LampSyncLibraryPass.PassError.alreadyRunning))
         // Through a link to the library too.
         let link = client.root.appendingPathComponent("link", isDirectory: true)
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: client.library.rootURL)
-        _ = try await client.pass { @MainActor in
+        _ = try await client.pass(whileGathering: { @MainActor in
             do {
                 _ = try await client.pass(through: link)
                 second.set("ran")
             } catch {
                 second.set(String(describing: error))
             }
-        }
+        })
         #expect(second.value == String(describing: LampSyncLibraryPass.PassError.alreadyRunning), "through a link")
         let another = try Client()
         defer { another.remove() }
-        _ = try await client.pass { @MainActor in
+        _ = try await client.pass(whileGathering: { @MainActor in
             do {
                 _ = try await another.pass()
                 second.set("ran")
             } catch {
                 second.set(String(describing: error))
             }
-        }
+        })
         #expect(second.value == "ran", "another library")
         _ = try await client.pass()
     }
@@ -890,6 +957,7 @@ struct LampSyncLibraryPassInstallChecksTests {
         /// One whole pass, answering the paths it took in.
         func pass(
             syncsWorkspaceFiles: Bool = false, defaultsDomain: String?? = .none,
+            plans: @escaping @Sendable (LampSyncFileKind) -> Bool = { _ in true },
             through link: URL? = nil, receiver: PublicationRecorder? = nil,
             whileGathering: (@MainActor @Sendable () async -> Void)? = nil
         ) async throws -> Set<String> {
@@ -899,7 +967,7 @@ struct LampSyncLibraryPassInstallChecksTests {
                 try await LampSyncLibraryPass(
                     library: link.map { LampLibrary(rootURL: $0) } ?? library, store: store, source: source, preferenceSource: source,
                     workspace: workspace, defaults: defaults, defaultsDomain: defaultsDomain ?? suiteName,
-                    deviceName: "Test device", syncsWorkspaceFiles: syncsWorkspaceFiles, receiver: receiver
+                    deviceName: "Test device", syncsWorkspaceFiles: syncsWorkspaceFiles, plans: plans, receiver: receiver
                 ).run().outcome
             }
             lastOutcome = outcome
