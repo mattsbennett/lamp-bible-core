@@ -3219,6 +3219,34 @@ public actor LampLibrary {
         try openUserDatabase().read { try Self.heldOutsideMyWriting($0, id: id) }
     }
 
+    /// Delete just this module's writing. The ledger key is the writing
+    /// ID across all modules, so a stale request must not reach a new owner.
+    public func deleteEditableModuleWriting(moduleID: String, id: String) throws {
+        let lock = try lockModuleIDs()
+        defer { lock.unlock() }
+        let shared = try openUserDatabase().write { db in
+            guard !moduleID.utf8.contains(0), moduleID != LampPersonalModule.writing.id,
+                  try Self.writingModuleName(db, id: moduleID) != nil else {
+                throw LampLibraryError.moduleNotFound(moduleID)
+            }
+            guard !id.utf8.contains(0), try LampExactID.same(Self.writingOwner(db, id: id), moduleID) else {
+                throw LampLibraryError.invalidPersonalContent("This writing is not in that module.")
+            }
+            try Self.recordWritingDeletion(db, id)
+            try db.execute(sql: "DELETE FROM personal_devotionals WHERE module_id = ? AND id = ?", arguments: [moduleID, id])
+            // Two IDs in this module can share review marks and a media
+            // folder on disk. Their document folders include a byte digest.
+            let key = LampBookMediaFiles.fileSystemKey(id)
+            let siblings = try String.fetchCursor(db, sql: "SELECT id FROM personal_devotionals WHERE module_id = ?",
+                                                  arguments: [moduleID])
+            while let sibling = try siblings.next() {
+                if LampBookMediaFiles.fileSystemKey(sibling) == key { return true }
+            }
+            return false
+        }
+        removeDeletedWritingFiles([id], keepingSharedFiles: shared)
+    }
+
     public func deletePersonalDevotional(id: String) throws {
         let queue = try openUserDatabase()
         try queue.write { db in
@@ -5172,7 +5200,7 @@ public actor LampLibrary {
 
     /// Run the same local sweeps as the next sync pass, after commit and
     /// before another writer can claim these IDs. Leave sources and chats alone.
-    private func removeDeletedWritingFiles(_ ids: [String]) {
+    private func removeDeletedWritingFiles(_ ids: [String], keepingSharedFiles: Bool = false) {
         guard !ids.isEmpty else { return }
         let now = Self.nowMilliseconds()
         let reviews = LampWritingReviewStore(rootURL: rootURL)
@@ -5186,7 +5214,7 @@ public actor LampLibrary {
                 Self.logWritingCleanupFailure("Could not remove writing \(kind) (\(failure.domain) \(failure.code))")
             }
         }
-        if local(reviews.directoryURL) {
+        if !keepingSharedFiles, local(reviews.directoryURL) {
             sweep("review marks") {
                 _ = try reviews.deletions(deleted: Set(ids), held: [], members: [:], now: now)
             }
@@ -5199,7 +5227,8 @@ public actor LampLibrary {
                     _ = try documents.deletions(deleted: [id], held: [], members: [:], now: now)
                 }
             }
-            if let folder = LampPortableDevotionalMedia.folderURL(rootURL: rootURL, scope: .devotional, ownerID: id),
+            if !keepingSharedFiles,
+               let folder = LampPortableDevotionalMedia.folderURL(rootURL: rootURL, scope: .devotional, ownerID: id),
                local(folder), fileManager.fileExists(atPath: folder.path) {
                 sweep("media") { try fileManager.removeItem(at: folder) }
             }

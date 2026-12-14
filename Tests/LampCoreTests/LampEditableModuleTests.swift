@@ -540,6 +540,91 @@ struct LampEditableModuleTests {
         #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path) == target.path)
     }
 
+    @Test func deletingOneModuleWritingSweepsOnlyAfterCommit() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        let module = try await library.createEditableModule(kind: .devotional, name: "Study", renamedAt: 1)
+        let documents = LampWritingDocumentStore(rootURL: LampWritingWorkspace.root(libraryRootURL: root))
+        let reviews = LampWritingReviewStore(rootURL: root)
+        func files(_ id: String) throws -> [URL] {
+            [try documents.url(writingID: id, name: "Outline.md"), try reviews.url(writingID: id),
+             try reviews.url(writingID: id, document: "Outline.md"),
+             root.appendingPathComponent("Media/Devotionals/\(id)/sun.png")]
+        }
+        for id in ["one", "two"] {
+            try await library.savePersonalDevotional(writing(id, in: "study"), preserveLastModified: true)
+            #expect(try documents.write(Data([1]), writingID: id, name: "Outline.md", replacing: nil))
+            try reviews.save(LampWritingReview(writingID: id))
+            try reviews.save(LampWritingReview(writingID: id, document: "Outline.md"))
+            let image = try files(id)[3]
+            try FileManager.default.createDirectory(at: image.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data([2]).write(to: image)
+        }
+        let queue = try database()
+        try await queue.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER stop_delete BEFORE DELETE ON personal_devotionals
+                BEGIN SELECT RAISE(ABORT, 'rollback'); END
+                """)
+        }
+        let before = try await library.personalDeletionLedger()
+        await #expect(throws: DatabaseError.self) {
+            try await library.deleteEditableModuleWriting(moduleID: "study", id: "one")
+        }
+        #expect(try await library.personalDeletionLedger() == before)
+        for file in try files("one") { #expect(FileManager.default.fileExists(atPath: file.path)) }
+        try await queue.write { try $0.execute(sql: "DROP TRIGGER stop_delete") }
+
+        try await library.deleteEditableModuleWriting(moduleID: "study", id: "one")
+        #expect(try await library.editableModule(id: "study") == module)
+        #expect(try await library.devotionals(moduleID: "study").map(\.id) == ["two"])
+        let after = try await library.personalDeletionLedger()
+        #expect(after.isDeleted(.devotional, "one", itemModified: nil))
+        #expect(after.entry(.devotional, "two") == before.entry(.devotional, "two"))
+        #expect(LampSyncRemovedModules.load(fromLibraryAt: root).removedAt.isEmpty)
+        for id in ["one", "two"] {
+            for file in try files(id) { #expect(FileManager.default.fileExists(atPath: file.path) == (id == "two")) }
+        }
+    }
+
+    @Test func deletingOneModuleWritingKeepsACaseTwinsFiles() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        try await library.createEditableModule(kind: .devotional, name: "Study", renamedAt: 1)
+        for id in ["one", "ONE"] {
+            try await library.savePersonalDevotional(writing(id, in: "study"), preserveLastModified: true)
+        }
+        let reviews = LampWritingReviewStore(rootURL: root)
+        try reviews.save(LampWritingReview(writingID: "ONE"))
+        let marks = try reviews.url(writingID: "ONE")
+        let picture = root.appendingPathComponent("Media/Devotionals/one/sun.png")
+        try FileManager.default.createDirectory(at: picture.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([1]).write(to: picture)
+        try await library.deleteEditableModuleWriting(moduleID: "study", id: "one")
+        #expect(try await library.devotionals(moduleID: "study").map(\.id) == ["ONE"])
+        #expect(FileManager.default.fileExists(atPath: marks.path))
+        #expect(FileManager.default.fileExists(atPath: picture.path))
+    }
+
+    @Test func deletingAModuleWritingRequiresItsOwner() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        for id in ["study", "other"] {
+            try await library.createEditableModule(kind: .devotional, name: id, id: id, renamedAt: 1)
+        }
+        try await library.savePersonalDevotional(writing("one", in: "other"), preserveLastModified: true)
+        try await library.savePersonalDevotional(writing("mine"), preserveLastModified: true)
+        let before = try await library.personalDeletionLedger()
+        for (module, id) in [("study", "one"), ("study", "mine"), ("study", "missing"), ("personal-devotionals", "mine")] {
+            await #expect(throws: LampLibraryError.self) {
+                try await library.deleteEditableModuleWriting(moduleID: module, id: id)
+            }
+        }
+        #expect(try await library.personalDeletionLedger() == before)
+        #expect(try await library.devotionals(moduleID: "other").map(\.id) == ["one"])
+        #expect(try await library.personalDevotionalIDs() == ["mine"])
+    }
+
     @Test func writingDeletionKeepsSourcesAndChats() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = self.library
