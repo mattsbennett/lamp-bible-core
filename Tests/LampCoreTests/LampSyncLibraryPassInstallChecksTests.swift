@@ -177,6 +177,35 @@ struct LampSyncLibraryPassInstallChecksTests {
         #expect(second.paths.filter { LampSyncFolderLayout.kind(of: $0) == .module(.highlights) } == [path])
     }
 
+    @Test func aMissingPictureRefusesOnlyMyWriting() async throws {
+        let a = try Client()
+        let b = try Client(sharing: a.store)
+        defer { a.remove(); b.remove() }
+        let path = "Writing/writing.lamp"
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        _ = try await a.pass()
+        let server = try #require(a.store.body(at: path))
+        try await b.library.savePersonalDevotional(LampDevotional(
+            id: "mine", moduleID: LampPersonalModule.writing.id, moduleName: "My Writing",
+            title: "Mine", content: "Draft", mediaJSON: #"[{"id":"pic","type":"image","filename":"sun.png"}]"#,
+            created: date, lastModified: date
+        ), preserveLastModified: true)
+        try await b.library.setPersonalVerseNote(reference: 1_001_001, content: "Still published")
+        try await b.library.createEditableModule(kind: .notes, name: "Study", renamedAt: 1)
+        try await b.library.createEditableModule(kind: .devotional, name: "Daily", renamedAt: 1)
+        _ = try await b.pass()
+        let result = try #require(b.lastResult)
+        let reason = LampWebDAVCompatibilityError.missingDevotionalMedia("Media/Devotionals/mine/sun.png")
+        #expect(result.outcome.failures == ["\(path): \(reason.localizedDescription)"])
+        #expect(result.gaps.isEmpty)
+        #expect(a.store.downloads(of: path) == 0)
+        #expect(a.store.body(at: path) == server)
+        #expect(a.store.body(at: "Notes/study.lamp") != nil)
+        #expect(a.store.body(at: "Writing/daily.lamp") != nil)
+        let notes = try await a.reading("Notes/notes.lamp")
+        #expect(try await notes.verseNotes(reference: 1_001_001).first?.content == "Still published")
+    }
+
     @Test func olderDeletionLeavesModuleWritingFilesAlone() async throws {
         let client = try Client()
         defer { client.remove() }

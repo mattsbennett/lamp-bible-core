@@ -916,9 +916,15 @@ public struct LampSyncLibraryPass {
         // status line twice, and two of them crowded out whatever else had
         // gone wrong in the pass.
         for gap in described.unreadable { result.gathered.refused[gap.path] = gap.reason }
-        result.gaps += LampSyncLocalFiles.unresolved(
-            media.missing, candidates: media.candidates, manifest: manifest
+        // My Writing's refusal already names its missing picture.
+        let writingPath = try LampSyncFolderLayout.modulePath(
+            kind: .devotionals, moduleID: LampSyncLibrarySide.remoteWritingModuleID
         )
+        if collections.refused[writingPath] == nil {
+            result.gaps += LampSyncLocalFiles.unresolved(
+                media.missing, candidates: media.candidates, manifest: manifest
+            )
+        }
 
         // What this device has deleted, so the manifest can carry it. Without
         // this nothing deleted here is ever tombstoned: the file stays a

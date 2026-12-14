@@ -944,14 +944,20 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         ))
         try await gatherModules(.notes)
         gathered.gathered(.devotional, at: try await library.personalRevision(of: .devotional))
-        candidates.append(try LampSyncLocalFiles.personalModuleCandidate(
-            remoteModuleID: Self.remoteWritingModuleID,
-            kind: .devotionals,
-            at: try await exportPersonal(
-                .writing,
-                remoteModuleID: Self.remoteWritingModuleID, filename: "\(Self.remoteWritingModuleID).lamp"
-            )
-        ))
+        do {
+            candidates.append(try LampSyncLocalFiles.personalModuleCandidate(
+                remoteModuleID: Self.remoteWritingModuleID,
+                kind: .devotionals,
+                at: try await exportPersonal(
+                    .writing,
+                    remoteModuleID: Self.remoteWritingModuleID, filename: "\(Self.remoteWritingModuleID).lamp"
+                )
+            ))
+        } catch LampWebDAVCompatibilityError.missingDevotionalMedia(let file) {
+            try Task.checkCancellation()
+            let path = try LampSyncFolderLayout.modulePath(kind: .devotionals, moduleID: Self.remoteWritingModuleID)
+            refused[path] = LampWebDAVCompatibilityError.missingDevotionalMedia(file).localizedDescription
+        }
 
         try await gatherModules(.devotional)
         var skipped: [String] = []
