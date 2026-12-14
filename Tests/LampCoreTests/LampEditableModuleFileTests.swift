@@ -131,12 +131,12 @@ struct LampEditableModuleFileTests {
         try await source.savePersonalDevotional(LampDevotional(
             id: "essay", moduleID: "daily", moduleName: "Daily", title: "Today", content: "Hope", mediaJSON: media
         ))
-        let records = try await source.editableModules()
+        let records = try await source.editableModules().filter { $0.id != "empty" }
         let summary = try await source.exportPortableBackup(to: backup)
         #expect(summary.moduleCount == 3)
         #expect(summary.noteDocumentCount == 1)
         #expect(summary.devotionalDocumentCount == 0)
-        #expect(try await target.restorePortableBackup(from: backup).editableModules == 3)
+        #expect(try await target.restorePortableBackup(from: backup).editableModules == 2)
         #expect(try await target.editableModules() == records)
         #expect(try await target.installedModules().isEmpty)
         #expect(try await target.verseNotes(reference: verse).map(\.content) == ["Mine"])
@@ -152,14 +152,89 @@ struct LampEditableModuleFileTests {
             #expect(try await target.editableModuleArchive(id: id) == expected)
         }
 
-        // A restore merges like sync. Later edits and extra local rows survive.
+        // Held modules still merge, even when the archive has no new rows.
+        try await target.createEditableModule(kind: .notes, name: "Earlier", id: "empty", renamedAt: nil)
         try await target.renameEditableModule(id: "study", name: "Later")
         try await target.setPersonalVerseNote(reference: verse, moduleID: "study", content: "Newer")
         try await target.setPersonalVerseNote(reference: verse + 1, moduleID: "study", content: "Also here")
-        try await target.restorePortableBackup(from: backup)
+        #expect(try await target.restorePortableBackup(from: backup).editableModules == 3)
+        #expect(try await target.editableModule(id: "empty")?.name == "Empty")
         #expect(try await target.editableModule(id: "study")?.name == "Later")
         #expect(try await target.verseNotes(bookNumber: 1, chapterNumber: 1, moduleID: "study")
             .map(\.content) == ["Newer", "Also here"])
+    }
+
+    @Test(arguments: [true, false])
+    func restoreKeepsDeletedModulesOut(queued: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root.appendingPathComponent("library"))
+        let backup = root.appendingPathComponent("backup")
+        try await library.createEditableModule(kind: .notes, name: "Study")
+        try await library.setPersonalVerseNote(reference: verse, moduleID: "study", content: "Old")
+        try await library.createEditableModule(kind: .devotional, name: "Daily")
+        try await library.savePersonalDevotional(LampDevotional(
+            id: "essay", moduleID: "daily", moduleName: "Daily", title: "Today", content: "Old"
+        ))
+        try await library.exportPortableBackup(to: backup)
+        try await library.deleteEditableModule(id: "study")
+        try await library.deleteEditableModule(id: "daily")
+        let paths = ["Notes/study.lamp", "Writing/daily.lamp"]
+        if !queued { try LampSyncRemovedModules.forget(paths, inLibraryAt: library.rootURL) }
+        let before = LampSyncRemovedModules.load(fromLibraryAt: library.rootURL)
+        #expect(before.removedAt.keys.sorted() == (queued ? paths : []))
+        let stamp = try await library.personalChangeStamp()
+        let result = try await library.restorePortableBackup(from: backup)
+        #expect(result.editableModules == 0)
+        #expect(try await library.editableModules().isEmpty)
+        #expect(LampSyncRemovedModules.load(fromLibraryAt: library.rootURL) == before)
+        #expect(try await library.personalChangeStamp() == stamp)
+    }
+
+    @Test func restoreRecreatesOnlyModulesWithSurvivingItems() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = LampLibrary(rootURL: root.appendingPathComponent("source"))
+        let target = LampLibrary(rootURL: root.appendingPathComponent("target"))
+        for id in ["study", "other"] {
+            try await source.createEditableModule(kind: .notes, name: id)
+            for v in [verse, verse + 1] {
+                try await source.setPersonalVerseNote(reference: v, moduleID: id, content: "Before")
+            }
+            try await target.importEditableModule(from: file(source.editableModuleArchive(id: id)), forSync: true)
+            try await target.deleteEditableModule(id: id)
+        }
+        let key = LampLibrary.noteID(moduleID: "study", reference: verse)
+        let deletion = try #require(try await target.personalDeletionLedger().entry(.note, key)?.deletedAt)
+        try await source.saveVerseNote(LampVerseNote(
+            id: key, moduleID: "study", reference: verse, content: "After",
+            lastModified: Date(timeIntervalSince1970: Double(deletion / 1_000 + 2))
+        ), preserveLastModified: true)
+        let backup = root.appendingPathComponent("backup")
+        try await source.exportPortableBackup(to: backup)
+        #expect(try await target.restorePortableBackup(from: backup).editableModules == 1)
+        #expect(try await target.editableModules().map(\.id) == ["study"])
+        #expect(try await target.verseNotes(bookNumber: 1, chapterNumber: 1, moduleID: "study")
+            .map(\.content) == ["After"])
+        #expect(LampSyncRemovedModules.load(fromLibraryAt: target.rootURL).removedAt.keys.sorted() == ["Notes/other.lamp"])
+    }
+
+    @Test func restoreAppliesDeletionsBeforeAPictureConflict() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = LampLibrary(rootURL: root.appendingPathComponent("source"))
+        let target = LampLibrary(rootURL: root.appendingPathComponent("target"))
+        let note = try await target.setPersonalVerseNote(reference: verse, content: "Old")
+        let key = try #require(note?.id)
+        var ledger = try await target.personalDeletionLedger()
+        let saved = try #require(ledger.entry(.note, key)?.presentSince)
+        ledger.set(.init(presentSince: saved, deletedAt: saved + 1), kind: .note, key: key)
+        try await source.mergePersonalDeletionLedger(ledger)
+        for library in [source, target] { try picture("Notes", in: library) }
+        let picture = target.rootURL.appendingPathComponent("Media/Notes/sun.png")
+        try Data([99]).write(to: picture)
+        let backup = root.appendingPathComponent("backup")
+        try await source.exportPortableBackup(to: backup)
+        await #expect(throws: CocoaError.self) { try await target.restorePortableBackup(from: backup) }
+        #expect(try await target.verseNotes(reference: verse).isEmpty)
+        #expect(try Data(contentsOf: picture) == Data([99]))
     }
 
     @Test func versionOneBackupWithoutEditableModulesStillRestores() async throws {

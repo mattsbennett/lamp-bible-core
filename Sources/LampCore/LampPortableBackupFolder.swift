@@ -4,6 +4,22 @@ import LampModuleKit
 /// The portable folder can hold a whole library. Enumerate paths once
 /// and let each importer read its own file, leaving media on disk.
 struct LampPortableBackupFolder {
+    private typealias Layout = LampPortableBackupLayout
+
+    // Version 1 counts files without identifying them. A previous backup
+    // and a reader's own files must both survive a destination collision.
+    static func checkDestination(_ directory: URL, fileManager: FileManager) throws {
+        let reserved = Set([
+            Layout.manifestPath, Layout.modulesDirectory, Layout.editableModulesDirectory,
+            Layout.studyDirectory, Layout.devotionalsDirectory, Layout.mediaDirectory,
+            LampPath.components(Layout.deletionLedgerPath)[0]
+        ].map(LampBookMediaFiles.fileSystemKey))
+        for name in try fileManager.contentsOfDirectory(atPath: directory.path)
+            where reserved.contains(LampBookMediaFiles.fileSystemKey(name)) {
+            throw LampLibraryError.backupDestinationInUse
+        }
+    }
+
     private(set) var installed: [URL] = []
     private(set) var editable: [URL] = []
     private(set) var study: [URL] = []
@@ -12,7 +28,6 @@ struct LampPortableBackupFolder {
     private var media: [(source: URL, path: String)] = []
 
     init(directory: URL, fileManager: FileManager) throws {
-        typealias Layout = LampPortableBackupLayout
         var failure: Error?
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey]
         guard let files = fileManager.enumerator(

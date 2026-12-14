@@ -78,7 +78,7 @@ public actor LampLibrary {
     private var installedTranslationIDs: (files: Set<String>, ids: Set<String>)?
     private var strongsIndexQueue: DatabaseQueue?
     /// The personal indexes opened, by path.
-    private var personalIndexQueues: [String: DatabaseQueue] = [:]
+    private(set) var personalIndexQueues: [String: DatabaseQueue] = [:]
     /// The module databases whose words are being listed, by path, and the
     /// revision each was last looked at in, so it is looked at again only
     /// once it changes.
@@ -1796,6 +1796,13 @@ public actor LampLibrary {
         }
     }
 
+    private struct PersonalIndexChanges {
+        var changed: [(id: String, modified: Int64)]
+        var gone: [String]
+        var drop: [String]
+        var refresh: [(id: String, stamp: String)]
+    }
+
     private func updatedPersonalIndex<Item>(
         _ index: PersonalIndex,
         reading read: (Database, String, [String]) throws -> [(id: String, item: Item)],
@@ -1811,46 +1818,76 @@ public actor LampLibrary {
         } else {
             try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             queue = try DatabaseQueue(path: url.path, configuration: Self.sharedFileConfiguration)
-            try queue.inTransaction(.immediate) { db in
-                let version = try Int.fetchOne(db, sql: "PRAGMA user_version") ?? 0
-                guard version != index.version else { return .commit }
-                try db.execute(sql: """
-                    DROP TABLE IF EXISTS \(index.entries);
-                    DROP TABLE IF EXISTS \(index.fts);
-                    DROP TABLE IF EXISTS indexed_modules;
-                    \(index.schema)
-                    CREATE INDEX by_module ON \(index.entries)(module_id);
-                    CREATE TABLE indexed_modules (id TEXT PRIMARY KEY, stamp TEXT NOT NULL);
-                    PRAGMA user_version = \(index.version);
-                    """)
-                return .commit
+            func needsSchema(_ db: Database) throws -> Bool {
+                try Int.fetchOne(db, sql: "PRAGMA user_version") != index.version
+            }
+            if try queue.read(needsSchema) {
+                try queue.inTransaction(.immediate) { db in
+                    guard try needsSchema(db) else { return .commit }
+                    try db.execute(sql: """
+                        DROP TABLE IF EXISTS \(index.entries);
+                        DROP TABLE IF EXISTS \(index.fts);
+                        DROP TABLE IF EXISTS indexed_modules;
+                        \(index.schema)
+                        CREATE INDEX by_module ON \(index.entries)(module_id);
+                        CREATE TABLE indexed_modules (id TEXT PRIMARY KEY, stamp TEXT NOT NULL);
+                        PRAGMA user_version = \(index.version);
+                        """)
+                    return .commit
+                }
             }
             personalIndexQueues[url.path] = queue
         }
 
-        // Read one UserData snapshot after taking the index write lock. A
-        // second process cannot publish an older snapshot over a newer one.
         let source = try openUserDatabase()
         let file = try LampDatabaseFileRevision.identity(of: userDatabaseURL)
+        let collection = index.collection.id
+        func dates(_ user: Database, in moduleID: String) throws -> [(id: String, modified: Int64)] {
+            try Row.fetchAll(user, sql: index.changeQuery, arguments: [moduleID]).map {
+                ($0["id"] as String, $0["last_modified"] as Int64)
+            }
+        }
+        func changes(_ db: Database, _ user: Database) throws -> PersonalIndexChanges? {
+            var indexed = Dictionary(uniqueKeysWithValues: try Row.fetchAll(db, sql: """
+                SELECT id, last_modified, indexed_at FROM \(index.entries) WHERE module_id = ?
+                """, arguments: [collection]).map {
+                    (LampExactID($0["id"]), (modified: $0["last_modified"] as Int64, indexed: $0["indexed_at"] as Int64))
+                })
+            let changed = try dates(user, in: collection).filter { id, modified in
+                guard let old = indexed.removeValue(forKey: LampExactID(id)) else { return true }
+                // A collection row can change twice in its saved second.
+                return old.modified != modified || old.indexed <= modified
+            }
+            var stamps = Dictionary(uniqueKeysWithValues: try Row.fetchAll(db, sql: "SELECT id, stamp FROM indexed_modules")
+                .map { (LampExactID($0["id"]), $0["stamp"] as String) })
+            var refresh: [(id: String, stamp: String)] = []
+            for id in try String.fetchAll(user, sql: "SELECT id FROM editable_modules WHERE kind = ? ORDER BY id",
+                                          arguments: [index.collection.kind.rawValue]) {
+                let revision = try editableRevision(user, id: id, kind: index.collection.kind)
+                // A replacement database or a recreated module can have
+                // the same count. Include both identities in the stamp.
+                let stamp = "\(file.device):\(file.inode):\(revision.moduleRowID ?? 0):\(revision.changes)"
+                if stamps[LampExactID(id)] == stamp {
+                    stamps.removeValue(forKey: LampExactID(id))
+                } else {
+                    refresh.append((id, stamp))
+                }
+            }
+            if changed.isEmpty, indexed.isEmpty, stamps.isEmpty, refresh.isEmpty,
+               try LampSearchWords.isCurrent(index: index.fts, in: db) { return nil }
+            return PersonalIndexChanges(changed: changed, gone: indexed.keys.map(\.string),
+                                        drop: stamps.keys.map(\.string), refresh: refresh)
+        }
+
+        // An unchanged search can read alongside another process's writer.
+        // Recheck after taking the write lock so an older snapshot cannot
+        // replace a newer one published between the two transactions.
+        let stale = try queue.read { db in try source.read { try changes(db, $0) != nil } }
+        guard stale else { return queue }
         try queue.inTransaction(.immediate) { db in
             try source.read { user in
-                let collection = index.collection.id
-                var indexed = Dictionary(uniqueKeysWithValues: try Row.fetchAll(db, sql: """
-                    SELECT id, last_modified, indexed_at FROM \(index.entries) WHERE module_id = ?
-                    """, arguments: [collection]).map {
-                        (LampExactID($0["id"]), (modified: $0["last_modified"] as Int64, indexed: $0["indexed_at"] as Int64))
-                    })
+                guard let pending = try changes(db, user) else { return }
                 let now = Int64(Date().timeIntervalSince1970)
-                func changes(in moduleID: String) throws -> [(id: String, modified: Int64)] {
-                    try Row.fetchAll(user, sql: index.changeQuery, arguments: [moduleID]).compactMap { row in
-                        let id: String = row["id"]
-                        let modified: Int64 = row["last_modified"]
-                        // A collection row can change twice in its saved second.
-                        if moduleID == collection, let old = indexed.removeValue(forKey: LampExactID(id)),
-                           old.modified == modified, old.indexed > modified { return nil }
-                        return (id, modified)
-                    }
-                }
                 func add(_ rows: [(id: String, modified: Int64)], to moduleID: String) throws {
                     for start in stride(from: 0, to: rows.count, by: 500) {
                         try Task.checkCancellation()
@@ -1863,37 +1900,18 @@ public actor LampLibrary {
                     }
                 }
 
-                let changed = try changes(in: collection)
-                var stamps = Dictionary(uniqueKeysWithValues: try Row.fetchAll(db, sql: "SELECT id, stamp FROM indexed_modules")
-                    .map { (LampExactID($0["id"]), $0["stamp"] as String) })
-                var refresh: [(id: String, stamp: String)] = []
-                for id in try String.fetchAll(user, sql: "SELECT id FROM editable_modules WHERE kind = ? ORDER BY id",
-                                              arguments: [index.collection.kind.rawValue]) {
-                    let revision = try editableRevision(user, id: id, kind: index.collection.kind)
-                    // A replacement database or a recreated module can have
-                    // the same count. Include both identities in the stamp.
-                    let stamp = "\(file.device):\(file.inode):\(revision.moduleRowID ?? 0):\(revision.changes)"
-                    if stamps[LampExactID(id)] == stamp {
-                        stamps.removeValue(forKey: LampExactID(id))
-                    } else {
-                        refresh.append((id, stamp))
-                    }
-                }
-                if changed.isEmpty, indexed.isEmpty, stamps.isEmpty, refresh.isEmpty,
-                   try LampSearchWords.isCurrent(index: index.fts, in: db) { return }
-
                 // Remove old owners first. A writing ID may have been reused
                 // in another module since the previous search.
-                for id in stamps.keys { try Self.dropIndexedModule(id.string, from: index, in: db) }
-                for id in indexed.keys.map(\.string) + changed.map(\.id) {
+                for id in pending.drop { try Self.dropIndexedModule(id, from: index, in: db) }
+                for id in pending.gone + pending.changed.map(\.id) {
                     try db.execute(sql: """
                         DELETE FROM \(index.fts) WHERE rowid = (SELECT rowid FROM \(index.entries) WHERE id = ?)
                         """, arguments: [id])
                     try db.execute(sql: "DELETE FROM \(index.entries) WHERE id = ?", arguments: [id])
                 }
-                try add(changed, to: collection)
-                for (id, stamp) in refresh {
-                    try add(changes(in: id), to: id)
+                try add(pending.changed, to: collection)
+                for (id, stamp) in pending.refresh {
+                    try add(dates(user, in: id), to: id)
                     try db.execute(sql: "INSERT INTO indexed_modules VALUES (?, ?)", arguments: [id, stamp])
                 }
                 try LampSearchWords.rebuild(index: index.fts, in: db)
@@ -2773,8 +2791,8 @@ public actor LampLibrary {
         try devotionals(moduleIDs: [moduleID], query: query)
     }
 
-    /// An unscoped text search includes editable modules. The Mac's
-    /// unfiltered list still requests My Writing and installed writings.
+    /// With or without a query, nil selects My Writing and installed
+    /// writings. Include an editable module by naming its ID.
     public func devotionals(
         moduleIDs: Set<String>? = nil,
         query: String? = nil
@@ -2791,11 +2809,6 @@ public actor LampLibrary {
             let installed = Set(modules.map(\.id))
             for id in moduleIDs.subtracting(installed) where id != LampPersonalModule.writing.id {
                 results += try storedWritings(moduleID: id, query: trimmedQuery)
-            }
-        } else if trimmedQuery?.isEmpty == false {
-            let installed = Set(modules.map(\.id))
-            for module in try editableModules(kind: .devotional) where !installed.contains(module.id) {
-                results += try storedWritings(moduleID: module.id, query: trimmedQuery)
             }
         }
 
@@ -5214,6 +5227,8 @@ public actor LampLibrary {
         return EditableModuleSyncSpan(before: before, after: try personalRevision(of: kind), result: result)
     }
 
+    private enum RestoreSkip: Error { case noSurvivingItems }
+
     private func takeInEditableModule(
         from url: URL, forSync: Bool, creates: Bool, honoursReadOnly: Bool,
         expectedID: String?, expectedKind: LampModuleKind?, restoring: Bool = false
@@ -5226,7 +5241,13 @@ public actor LampLibrary {
         defer { lock.unlock() }
         let installed = creates ? try installedModules().map(\.id) : []
         let imported = try openUserDatabase().write { db in
-            try mergeEditableArchive(archive, in: db, installed: installed, creates: creates, forSync: forSync)
+            let result = try mergeEditableArchive(archive, in: db, installed: installed, creates: creates, forSync: forSync)
+            // For a new module every surviving item is an insert. Roll back
+            // the record and its revisions together if none made it through.
+            if restoring, result.heldRecord == nil, result.importedCount == 0 {
+                throw RestoreSkip.noSurvivingItems
+            }
+            return result
         }
         if imported.heldRecord == nil { try cancelRemoval(id: imported.module.id, kind: imported.module.kind) }
         return imported
@@ -6876,11 +6897,13 @@ public actor LampLibrary {
     @discardableResult
     public func exportPortableBackup(to destinationURL: URL) throws -> LampPortableBackupSummary {
         try prepareDirectories()
+        try fileManager.createDirectory(at: destinationURL, withIntermediateDirectories: true)
+        try LampPortableBackupFolder.checkDestination(destinationURL, fileManager: fileManager)
         let modulesDestination = destinationURL.appendingPathComponent(LampPortableBackupLayout.modulesDirectory, isDirectory: true)
         let notesDestination = destinationURL.appendingPathComponent(LampPortableBackupLayout.notesDirectory, isDirectory: true)
         let highlightsDestination = destinationURL.appendingPathComponent(LampPortableBackupLayout.highlightsDirectory, isDirectory: true)
         let devotionalsDestination = destinationURL.appendingPathComponent(LampPortableBackupLayout.devotionalsDirectory, isDirectory: true)
-        for directory in [destinationURL, modulesDestination, notesDestination, highlightsDestination, devotionalsDestination] {
+        for directory in [modulesDestination, notesDestination, highlightsDestination, devotionalsDestination] {
             try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         }
 
@@ -6895,7 +6918,6 @@ public actor LampLibrary {
             // A conversion interrupted after commit still has its installed copy.
             guard !editableKeys.contains(sourceURL.deletingPathExtension().lastPathComponent) else { continue }
             let destination = modulesDestination.appendingPathComponent(sourceURL.lastPathComponent)
-            if fileManager.fileExists(atPath: destination.path) { try fileManager.removeItem(at: destination) }
             try fileManager.copyItem(at: sourceURL, to: destination)
             moduleCount += 1
         }
@@ -6903,7 +6925,6 @@ public actor LampLibrary {
         let editableDestination = destinationURL.appendingPathComponent(
             LampPortableBackupLayout.editableModulesDirectory, isDirectory: true
         )
-        if fileManager.fileExists(atPath: editableDestination.path) { try fileManager.removeItem(at: editableDestination) }
         if !editable.isEmpty {
             try fileManager.createDirectory(at: editableDestination, withIntermediateDirectories: true)
             for entry in editable {
@@ -6975,7 +6996,6 @@ public actor LampLibrary {
         let mediaSource = rootURL.appendingPathComponent("Media", isDirectory: true)
         let mediaDestination = destinationURL.appendingPathComponent(LampPortableBackupLayout.mediaDirectory, isDirectory: true)
         if fileManager.fileExists(atPath: mediaSource.path) {
-            if fileManager.fileExists(atPath: mediaDestination.path) { try fileManager.removeItem(at: mediaDestination) }
             try fileManager.createDirectory(at: mediaDestination, withIntermediateDirectories: true)
             let writingKeys = Set(try heldWritingIDs().map(LampBookMediaFiles.fileSystemKey))
             for source in try fileManager.contentsOfDirectory(at: mediaSource, includingPropertiesForKeys: nil) {
@@ -7023,14 +7043,20 @@ public actor LampLibrary {
     }
 
     public struct PortableBackupImport: Equatable, Sendable {
+        public enum SkippedInstall: Equatable, Sendable {
+            /// The incoming ID is held by an editable module, possibly under another case.
+            case heldByEditableModule(id: String)
+        }
+
+        public fileprivate(set) var skippedInstalls: [SkippedInstall] = []
         public fileprivate(set) var studyEntries = 0
         public fileprivate(set) var devotionals = 0
         public fileprivate(set) var editableModules = 0
     }
 
-    /// Merge a portable folder one file at a time, using the same ledger,
-    /// per-item conflict rules and record join as incoming sync files. A
-    /// retry keeps completed imports and pictures already held here.
+    /// Merge a portable folder one file at a time. A missing editable module
+    /// returns only if the merge saves an item. A retry keeps completed
+    /// imports and pictures already held here.
     @discardableResult
     public func restorePortableBackup(from directory: URL) throws -> PortableBackupImport {
         let scope = LampSecurityScope(directory)
@@ -7042,7 +7068,13 @@ public actor LampLibrary {
         var result = PortableBackupImport()
         for module in backup.installed {
             try Task.checkCancellation()
-            _ = try install(from: module)
+            do {
+                try install(from: module)
+            } catch LampLibraryError.reservedModuleIdentifier(let id) where LampPersonalModule(rawValue: id) == nil {
+                // The install checks two reservations under the ID lock.
+                // Personal collection IDs remain invalid in a backup.
+                result.skippedInstalls.append(.heldByEditableModule(id: id))
+            }
         }
         for study in backup.study {
             try Task.checkCancellation()
@@ -7054,14 +7086,18 @@ public actor LampLibrary {
         }
         for file in backup.editable {
             try Task.checkCancellation()
-            _ = try takeInEditableModule(
-                from: file, forSync: true, creates: true, honoursReadOnly: true,
-                expectedID: nil, expectedKind: nil, restoring: true
-            )
-            result.editableModules += 1
+            do {
+                _ = try takeInEditableModule(
+                    from: file, forSync: true, creates: true, honoursReadOnly: true,
+                    expectedID: nil, expectedKind: nil, restoring: true
+                )
+                result.editableModules += 1
+            } catch RestoreSkip.noSurvivingItems {
+                continue
+            }
         }
-        try backup.restoreMedia(to: rootURL, fileManager: fileManager)
         try applyPersonalDeletionLedger()
+        try backup.restoreMedia(to: rootURL, fileManager: fileManager)
         return result
     }
 

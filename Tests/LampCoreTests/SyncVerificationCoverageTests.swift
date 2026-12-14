@@ -208,6 +208,12 @@ struct SyncVerificationCoverageTests {
         }
     }
 
+    @Test func libraryBoundaryDistinguishesRestoreFromSync() throws {
+        let boundary = try #require(try manifest().sources["Sources/LampCore/LampLibrary.swift"]?.boundary)
+        #expect(boundary.contains("The pass merges into a held editable module without creating it"))
+        #expect(boundary.contains("A restore creates a missing editable module only if at least one item survives"))
+    }
+
     @Test func librarySideBoundaryExplainsSkippedWritings() throws {
         let boundary = try #require(try manifest().sources["Sources/LampCore/LampSyncLibrarySide.swift"]?.boundary)
         #expect(boundary.contains("Reconciliation skips and logs a writing whose ID another module holds, so the re-export leaves it out."))

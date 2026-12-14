@@ -1974,6 +1974,7 @@ public enum LampLibraryError: Error, LocalizedError, Equatable, Sendable {
     case noPersonalNotes(book: Int)
     case noPersonalHighlights(translationID: String)
     case invalidStudyDataExtension
+    case backupDestinationInUse
     case invalidPersonalContent(String)
     /// An import someone asked for met a copy of something changed at the
     /// same moment as theirs, and different; a sync run sets that aside.
@@ -1983,6 +1984,8 @@ public enum LampLibraryError: Error, LocalizedError, Equatable, Sendable {
         switch self {
         case .invalidFileExtension:
             return "Choose a file with the .lamp extension."
+        case .backupDestinationInUse:
+            return "This folder already contains backup files or folders. Choose a new folder to keep them intact."
         case .decompressionFailed:
             return "The file is not a valid compressed Lamp module."
         case .databaseNotFinished:

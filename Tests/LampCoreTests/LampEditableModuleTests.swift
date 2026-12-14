@@ -331,6 +331,60 @@ struct LampEditableModuleTests {
         #expect(try await library.verseNotes(reference: verse, moduleID: "text").first == note)
     }
 
+    @Test(arguments: ["text", "Text"])
+    func restoreReportsInstallsHeldEditable(id: String) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = LampLibrary(rootURL: root.appendingPathComponent("source"))
+        let target = LampLibrary(rootURL: root.appendingPathComponent("target"))
+        let backup = root.appendingPathComponent("backup")
+        try await source.install(from: translation(id: id))
+        try await source.install(from: translation(id: "other"))
+        try await source.setPersonalVerseNote(reference: verse, content: "From backup")
+        try await source.exportPortableBackup(to: backup)
+
+        let held = try await target.createEditableModule(kind: .notes, name: "Text")
+        try await target.setPersonalVerseNote(reference: verse, moduleID: held.id, content: "Local")
+        let result = try await target.restorePortableBackup(from: backup)
+        #expect(result.skippedInstalls == [.heldByEditableModule(id: id)])
+        #expect(try await target.editableModules() == [held])
+        #expect(try await target.verseNotes(reference: verse, moduleID: held.id).map(\.content) == ["Local"])
+        #expect(try await target.installedModules().map(\.id) == ["other"])
+        #expect(try await target.verseNotes(reference: verse).map(\.content) == ["From backup"])
+    }
+
+    @Test func reusingABackupFolderPreservesItsFiles() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = LampLibrary(rootURL: root.appendingPathComponent("source"))
+        let backup = root.appendingPathComponent("backup")
+        try await source.install(from: translation())
+        try await source.exportPortableBackup(to: backup)
+        try await source.remove(moduleID: "text")
+        try await source.createEditableModule(kind: .notes, name: "Text")
+        try await source.setPersonalVerseNote(reference: verse, moduleID: "text", content: "New")
+        await #expect(throws: LampLibraryError.backupDestinationInUse) {
+            try await source.exportPortableBackup(to: backup)
+        }
+        let target = LampLibrary(rootURL: root.appendingPathComponent("target"))
+        try await target.restorePortableBackup(from: backup)
+        #expect(try await target.installedModules().map(\.id) == ["text"])
+        #expect(try await target.editableModules().isEmpty)
+    }
+
+    @Test(arguments: ["Modules", "EditableModules", "Media"])
+    func backupProtectsUnrelatedFiles(folder: String) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let backup = root.appendingPathComponent("backup")
+        let directory = backup.appendingPathComponent(folder)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appendingPathComponent("unrelated.lamp")
+        try Data([42]).write(to: file)
+        await #expect(throws: LampLibraryError.backupDestinationInUse) {
+            try await library.exportPortableBackup(to: backup)
+        }
+        #expect(try Data(contentsOf: file) == Data([42]))
+        #expect(!FileManager.default.fileExists(atPath: backup.appendingPathComponent("manifest.json").path))
+    }
+
     private func studyAndMine(_ library: LampLibrary) async throws {
         try await library.createEditableModule(kind: .notes, name: "Study")
         try await library.setPersonalVerseNote(reference: verse, content: "Mine", mediaJSON: #"[{"id":"mine"}]"#)
@@ -1156,8 +1210,29 @@ struct LampEditableModuleTests {
         #expect(try await library.searchModules(query: "Mountain", moduleIDs: ["personal-devotionals"]).isEmpty)
         try await library.renameEditableModule(id: "daily", name: "Morning")
         #expect(try await library.searchModules(query: "Mountain").map(\.moduleName) == ["Morning"])
-        #expect(try await library.devotionals(query: "Mountain").map(\.moduleID) == ["daily"])
+        #expect(try await library.devotionals().isEmpty)
+        #expect(try await library.devotionals(query: "Mountain").isEmpty)
+        #expect(try await library.devotionals(moduleIDs: ["daily"], query: "Mountain").map(\.moduleName) == ["Morning"])
         #expect(try await library.devotionals(moduleIDs: ["personal-devotionals"], query: "Mountain").isEmpty)
+    }
+
+    @Test(arguments: [LampModuleKind.notes, .devotional])
+    func unchangedSearchReadsThroughAnIndexWriteLock(kind: LampModuleKind) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        try await library.createEditableModule(kind: kind, name: "Study")
+        try await saveItem(kind, in: library, moduleID: "study", body: "Beginning")
+        let hits = try await library.searchModules(query: "Beginning", kinds: [kind])
+        #expect(hits.map(\.moduleID) == ["study"])
+
+        let reader = try #require(await library.personalIndexQueues.values.first)
+        try await reader.writeWithoutTransaction { try $0.execute(sql: "PRAGMA busy_timeout = 0") }
+        var configuration = Configuration()
+        configuration.allowsUnsafeTransactions = true
+        let writer = try DatabaseQueue(path: reader.path, configuration: configuration)
+        try await writer.writeWithoutTransaction { try $0.beginTransaction(.immediate) }
+        defer { try? writer.inDatabase { try $0.rollback() } }
+        #expect(try await library.searchModules(query: "Beginning", kinds: [kind]) == hits)
     }
 
     @Test(arguments: [LampModuleKind.notes, .devotional])
