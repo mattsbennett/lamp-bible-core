@@ -531,7 +531,22 @@ public actor LampAgentLibrary {
     public func personalDevotionalRevision(_ devotionalID: String) async throws -> String? {
         guard let devotional = try await library.personalDevotional(id: devotionalID)
         else { return nil }
-        return SHA256.hash(data: Data(devotional.content.precomposedStringWithCanonicalMapping.utf8))
+        return Self.revision(of: devotional)
+    }
+
+    /// Check the whole stored body, including text beyond the read limit.
+    /// Refuse a denied writing so it cannot be mistaken for a draft only on disk.
+    public func heldWritingRevision(_ id: String) async throws -> String? {
+        try requireEnabled()
+        guard let writing = try await library.heldWriting(id: id) else { return nil }
+        guard allowsPersonalModule(writing.moduleID) else {
+            throw LampAgentError.moduleNotAllowed(writing.moduleID)
+        }
+        return Self.revision(of: writing)
+    }
+
+    private static func revision(of devotional: LampDevotional) -> String {
+        SHA256.hash(data: Data(devotional.content.precomposedStringWithCanonicalMapping.utf8))
             .map { String(format: "%02x", $0) }
             .joined()
     }

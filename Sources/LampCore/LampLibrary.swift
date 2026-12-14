@@ -2792,10 +2792,12 @@ public actor LampLibrary {
     }
 
     /// With or without a query, nil selects My Writing and installed
-    /// writings. Include an editable module by naming its ID.
+    /// writings. When requesting specific modules, prefer the held rows
+    /// for IDs whose installed files are still awaiting removal.
     public func devotionals(
         moduleIDs: Set<String>? = nil,
-        query: String? = nil
+        query: String? = nil,
+        preferringEditable: Set<LampExactID> = []
     ) throws -> [LampDevotional] {
         let trimmedQuery = query?.trimmingCharacters(in: .whitespacesAndNewlines)
         var results: [LampDevotional] = []
@@ -2804,6 +2806,7 @@ public actor LampLibrary {
         }
         let modules = try installedModules().filter {
             $0.kind == .devotional && (moduleIDs == nil || moduleIDs?.contains($0.id) == true)
+                && (moduleIDs == nil || !preferringEditable.contains(LampExactID($0.id)))
         }
         if let moduleIDs {
             let installed = Set(modules.map(\.id))
@@ -2874,6 +2877,16 @@ public actor LampLibrary {
                 SELECT * FROM devotional_entries WHERE \(conditions.joined(separator: " AND "))
                 """, arguments: arguments)
                 .map { makeModuleDevotional($0, module: module, columns: columns) }
+        }
+    }
+
+    /// One writing in My Writing or an editable module, even while an
+    /// installed file with the same module ID awaits removal.
+    public func heldWriting(id: String) throws -> LampDevotional? {
+        try openUserDatabase().read { db in
+            guard let row = try Row.fetchOne(db, sql: "SELECT * FROM personal_devotionals WHERE id = ?", arguments: [id]),
+                  let name = try Self.writingModuleName(db, id: row["module_id"]) else { return nil }
+            return makePersonalDevotional(row, moduleName: name)
         }
     }
 

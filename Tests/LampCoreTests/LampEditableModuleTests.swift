@@ -807,6 +807,26 @@ struct LampEditableModuleTests {
         #expect(try await library.editableModule(id: "study") == nil)
     }
 
+    @Test func interruptedRemovalKeepsTheEditableList() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        let module = try await library.createEditableModule(kind: .devotional, name: "Study")
+        let held = try await library.savePersonalDevotional(writing("one", in: module.id), preserveLastModified: true)
+        let file = root.appendingPathComponent("study.lamp")
+        try await library.editableModuleArchive(id: module.id).write(to: file)
+        let other = LampLibrary(rootURL: root.appendingPathComponent("other"))
+        _ = try await other.install(from: file)
+        let db = try #require(other.installedDatabaseURL(moduleID: module.id))
+        let folder = root.appendingPathComponent("Databases")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: db, to: folder.appendingPathComponent(db.lastPathComponent))
+        #expect(try await library.devotionals(moduleIDs: [module.id]).first?.isEditable == false)
+        let single = try await library.heldWriting(id: held.id)
+        let listed = try await library.devotionals(moduleIDs: [module.id], preferringEditable: [LampExactID(module.id)])
+        #expect(single == held)
+        #expect(listed == [held])
+    }
+
     @Test func installedWritingsDoNotNeedThePersonalDatabase() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

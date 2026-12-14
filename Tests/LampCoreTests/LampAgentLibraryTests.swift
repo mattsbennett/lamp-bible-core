@@ -205,6 +205,26 @@ struct LampAgentLibraryTests {
         #expect(try JSONDecoder().decode(LampAgentAccessPolicy.self, from: JSONEncoder().encode(everyModule)) == everyModule)
     }
 
+    @Test func heldWritingRevisionRequiresPersonalAndModuleAccess() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        let module = try await library.createEditableModule(kind: .devotional, name: "Studies")
+        _ = try await library.savePersonalDevotional(LampDevotional(
+            id: "w", moduleID: module.id, moduleName: module.name, title: "Light", content: "abc"))
+        let agent = LampAgentLibrary(library: library, policy: .init(
+            allowedModuleIDs: [module.id], includesPersonalContent: true))
+        #expect(try await agent.heldWritingRevision("w") ==
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        for policy in [LampAgentAccessPolicy(allowedModuleIDs: [], includesPersonalContent: true),
+                       LampAgentAccessPolicy(allowedModuleIDs: [module.id], includesPersonalContent: false)] {
+            await agent.updatePolicy(policy)
+            await #expect(throws: LampAgentError.moduleNotAllowed(module.id)) {
+                try await agent.heldWritingRevision("w")
+            }
+        }
+    }
+
     /// What a write checks against: the whole body, whatever the agent may
     /// read, and no text given out.
     @Test func aPersonalDevotionalsRevisionFollowsItsWholeBody() async throws {
