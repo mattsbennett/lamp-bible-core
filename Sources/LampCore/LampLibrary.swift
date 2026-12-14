@@ -95,11 +95,12 @@ public actor LampLibrary {
     /// Each published collection's compiled archive, against what it was
     /// built from. See `Documentation/decisions/0002`.
     private var personalArchives: [String: PersonalArchive] = [:]
-    /// Bumped whenever the archives are dropped because the user database is
-    /// not the file this library was reading. A compile runs off the actor, so
-    /// a replacement can land while one is in flight, and bytes built from the
-    /// file before it must not be stored as though they described this one.
-    /// Found by a Codex review.
+    /// Tests check eviction directly. A revision miss alone would also recompile.
+    var cachedPersonalArchiveKeys: Set<String> { Set(personalArchives.keys) }
+    /// Only replacing the database changes the identity in every kind's revision.
+    private var personalDatabaseGeneration = 0
+    /// Replacing the database or erasing a collection invalidates compiles
+    /// already running off the actor. They must not refill the cache.
     private var personalArchiveGeneration = 0
     /// How many archives this library has actually compiled, for a test that
     /// means to prove one was not compiled again.
@@ -5123,6 +5124,137 @@ public actor LampLibrary {
         }
     }
 
+    // MARK: - Local personal data erasure
+
+    /// Discard interrupted phone staging or reset local data. The sync pass
+    /// never calls this. No deletion, presence or module removal is recorded.
+    /// Keep the ledger for a staging retry. A provider switch can clear it
+    /// and keep the editable module records so arrivals merge into them.
+    ///
+    /// Media removal follows commit and is best effort. Writing workspaces
+    /// (documents, Context sources and chats under AgentWorkspaces) and
+    /// review marks in WritingReview stay. The caller decides their fate.
+    @discardableResult
+    public func erasePersonalData(
+        kinds: Set<LampPersonalDataKind>, includingLedger: Bool = false, keepingModules: Bool = false
+    ) throws -> LampPersonalErasure {
+        guard !kinds.isEmpty else { return LampPersonalErasure() }
+        // A create or install must not claim a folder still due for removal.
+        let lock = try lockModuleIDs()
+        defer { lock.unlock() }
+        let erased = try openUserDatabase().write { db in
+            try LampPersonalDataKind.allCases.filter(kinds.contains).map { kind in
+                try Self.erasePersonalRows(db, kind: kind, includingLedger: includingLedger, keepingModules: keepingModules)
+            }
+        }
+        var result = LampPersonalErasure()
+        for var change in erased {
+            if let item = change.collection {
+                // A detached compile started before the erase must not put
+                // the old bytes back. Other kinds keep their cached bytes.
+                personalArchiveGeneration += 1
+                let prefix = (item.rawValue + ":").utf8
+                personalArchives = personalArchives.filter { !$0.key.utf8.starts(with: prefix) }
+                for id in change.modules { personalArchives["editable:\(id)"] = nil }
+                let scope: LampMediaScope = item == .note ? .note : .devotional
+                for owner in change.owners {
+                    removeErasedMedia(scope: scope, owner: owner, counts: &change.counts)
+                }
+            }
+            result[change.kind] = change.counts
+        }
+        return result
+    }
+
+    private struct PersonalErasure {
+        let kind: LampPersonalDataKind
+        var counts = LampPersonalErasure.Counts()
+        var collection: LampPersonalItemKind?
+        var modules: [String] = []
+        var owners: [String] = []
+    }
+
+    private static func erasePersonalRows(
+        _ db: Database, kind: LampPersonalDataKind, includingLedger: Bool, keepingModules: Bool
+    ) throws -> PersonalErasure {
+        var change = PersonalErasure(kind: kind)
+        let ledgerKinds: [LampPersonalItemKind]
+        switch kind {
+        case .highlights:
+            // Count the children before the set's cascade can take them.
+            try db.execute(sql: "DELETE FROM highlights")
+            change.counts.rows += db.changesCount
+            try db.execute(sql: "DELETE FROM highlight_themes")
+            change.counts.rows += db.changesCount
+            try db.execute(sql: "DELETE FROM highlight_sets")
+            change.counts.rows += db.changesCount
+            ledgerKinds = [.highlightSet, .highlight, .highlightTheme]
+        case .notes, .writing:
+            let notes = kind == .notes
+            let module: LampModuleKind = notes ? .notes : .devotional
+            let item: LampPersonalItemKind = notes ? .note : .devotional
+            change.collection = item
+            ledgerKinds = [item]
+            change.modules = try String.fetchAll(db, sql: "SELECT id FROM editable_modules WHERE kind = ?",
+                                                 arguments: [module.rawValue])
+            // Delete items first. Their triggers advance the per-module
+            // revisions, which deleting the records then removes.
+            if notes {
+                // Old orphan rows cannot claim an installed module's folder.
+                let verses = try Int.fetchAll(db, sql: """
+                    SELECT DISTINCT verse_id FROM personal_notes WHERE module_id = 'personal-notes'
+                    """)
+                change.owners = verses.map(noteMediaOwnerID) + change.modules.map(noteModuleMediaOwnerID)
+                try db.execute(sql: "DELETE FROM personal_notes")
+            } else {
+                change.owners = try String.fetchAll(db, sql: "SELECT id FROM personal_devotionals")
+                try db.execute(sql: "DELETE FROM personal_devotionals")
+            }
+            change.counts.rows = db.changesCount
+            if !keepingModules {
+                try db.execute(sql: "DELETE FROM editable_modules WHERE kind = ?", arguments: [module.rawValue])
+                change.counts.modules = db.changesCount
+            }
+            // A legacy orphan's delete can itself have created a revision
+            // with no module record to take it away.
+            try db.execute(sql: """
+                DELETE FROM personal_revisions WHERE kind GLOB ?
+                AND kind NOT IN (SELECT ? || id FROM editable_modules WHERE kind = ?)
+                """, arguments: [item.rawValue + ":*", item.rawValue + ":", module.rawValue])
+            let conflict: LampSyncConflict.Kind = notes ? .note : .devotional
+            try db.execute(sql: "DELETE FROM sync_conflicts WHERE kind = ?", arguments: [conflict.rawValue])
+            change.counts.conflicts = db.changesCount
+        }
+        if includingLedger {
+            for item in ledgerKinds {
+                try db.execute(sql: "DELETE FROM personal_sync_ledger WHERE kind = ?", arguments: [item.rawValue])
+                change.counts.ledgerRows += db.changesCount
+            }
+        }
+        return change
+    }
+
+    @TaskLocal static var logErasureFailure: @Sendable (String) -> Void = { NSLog("%@", $0) }
+
+    private func removeErasedMedia(scope: LampMediaScope, owner: String, counts: inout LampPersonalErasure.Counts) {
+        guard let folder = LampPortableDevotionalMedia.folderURL(rootURL: rootURL, scope: scope, ownerID: owner)
+        else { return }
+        do {
+            let attributes = try fileManager.attributesOfItem(atPath: folder.path)
+            guard attributes[.type] as? FileAttributeType == .typeDirectory,
+                  LampSyncLocalWork.isReachedWithoutALink(folder, from: rootURL.standardizedFileURL, fileManager: fileManager)
+            else { throw CocoaError(.fileWriteNoPermission) }
+            try fileManager.removeItem(at: folder)
+            counts.foldersRemoved += 1
+        } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
+            // Most items have no pictures.
+        } catch {
+            counts.folderRemovalFailures += 1
+            let failure = error as NSError
+            Self.logErasureFailure("Could not remove \(scope.folder) media (\(failure.domain) \(failure.code))")
+        }
+    }
+
     public nonisolated static func noteID(moduleID: String, reference: Int) -> String {
         "\(moduleID):\(reference)"
     }
@@ -6138,7 +6270,7 @@ public actor LampLibrary {
     public func personalRevision(of kind: LampPersonalItemKind) throws -> PersonalRevision {
         // Counted first: opening the database is what notices it replaced.
         let changes = try personalTableRevision(kind)
-        return PersonalRevision(database: personalArchiveGeneration, changes: changes)
+        return PersonalRevision(database: personalDatabaseGeneration, changes: changes)
     }
 
     /// Takes in a synced notes file, with the notes' revision read before and
@@ -7741,6 +7873,7 @@ public actor LampLibrary {
         // altogether — a restore, or a copy put there from outside — and
         // nothing read from the one before it answers for this one.
         personalArchives.removeAll()
+        personalDatabaseGeneration += 1
         personalArchiveGeneration += 1
         try queue.writeWithoutTransaction { db in
             try db.execute(sql: """

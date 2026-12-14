@@ -111,6 +111,31 @@ public enum LampPersonalModule: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// A personal collection together with every editable module of the same kind.
+public enum LampPersonalDataKind: CaseIterable, Sendable {
+    case highlights, notes, writing
+}
+
+public struct LampPersonalErasure: Equatable, Sendable {
+    public struct Counts: Equatable, Sendable {
+        /// Item rows only. Highlights include sets, highlights and themes.
+        public internal(set) var rows = 0
+        public internal(set) var modules = 0
+        public internal(set) var conflicts = 0
+        public internal(set) var ledgerRows = 0
+        public internal(set) var foldersRemoved = 0
+        public internal(set) var folderRemovalFailures = 0
+    }
+
+    private var removed: [LampPersonalDataKind: Counts] = [:]
+
+    /// A kind left alone or already empty has zero counts.
+    public internal(set) subscript(kind: LampPersonalDataKind) -> Counts {
+        get { removed[kind] ?? Counts() }
+        set { removed[kind] = newValue == Counts() ? nil : newValue }
+    }
+}
+
 public struct LampEditableModule: Identifiable, Equatable, Sendable {
     public let id: String
     public let kind: LampModuleKind

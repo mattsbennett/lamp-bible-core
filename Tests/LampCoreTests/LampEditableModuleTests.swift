@@ -1055,9 +1055,18 @@ struct LampEditableModuleTests {
             .replacingOccurrences(
                 of: #"to: "personal_devotionals", existing: devotionalColumns, in: db)"#, with: ""
             )
+            // Only local erasure spans all modules. Keep the same deletes
+            // forbidden in every other function, including trigger bodies.
             let text = source as NSString
+            var erasure: NSRange?
+            if name == "LampLibrary", let start = source.range(of: "private static func erasePersonalRows("),
+               let end = source[start.upperBound...].range(of: "\n    }") {
+                erasure = NSRange(start.lowerBound..<end.lowerBound, in: source)
+            }
             for match in literals.matches(in: source, range: NSRange(location: 0, length: text.length)) {
                 let literal = text.substring(with: match.range).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+                if let erasure, erasure.contains(match.range.location),
+                   literal == "DELETE FROM personal_notes" || literal == "DELETE FROM personal_devotionals" { continue }
                 for part in literal.lowercased().split(separator: ";") {
                     let sql = part.split(whereSeparator: \.isWhitespace).joined(separator: " ")
                     let personal = sql.contains("personal_notes") || sql.contains("personal_devotionals")
@@ -1102,6 +1111,8 @@ struct LampEditableModuleTests {
         #expect(writings >= 15)
 
         for mutation in [
+            #""DELETE FROM personal_notes""#,
+            #""DELETE FROM personal_devotionals""#,
             #""CREATE TABLE snapshot AS SELECT * FROM personal_devotionals""#,
             #""CREATE TRIGGER clear AFTER DELETE ON other BEGIN DELETE FROM personal_devotionals; END""#,
             #""SELECT module_id FROM personal_devotionals""#,
