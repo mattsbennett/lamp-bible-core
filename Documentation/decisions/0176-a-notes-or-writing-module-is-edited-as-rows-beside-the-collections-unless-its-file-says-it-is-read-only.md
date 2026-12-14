@@ -39,7 +39,9 @@ needs translating and no new marker has to reach files already published.
   folded copy in My Writing was deleted. For each item the ledger would
   remove, the library records it present after the deletion in the same
   write. That presence syncs too, so the item can reappear on the device
-  that deleted it and the reader may have to delete it again. Once the
+  that deleted it and the reader may have to delete it again. A writing's
+  presence is keyed by its ID alone, so a folded copy in My Writing that
+  was deleted can also come back on other devices still holding it. Once the
   library holds the editable record, retries and later syncs apply the ledger.
 - Removing the install first would lose a hand-installed file on a crash.
   Instead the record and items commit together before the install goes.
