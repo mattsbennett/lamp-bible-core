@@ -24,14 +24,15 @@ public enum LampSyncSavedAt {
         Int64(date.timeIntervalSince1970 * 1_000)
     }
 
-    /// The editable collections and decks, by the path each is published at.
+    /// The collections, editable modules and decks, by the path each is published at.
     public static func paths(
         notesLastSaved: Int64?,
         writingsLastSaved: Date?,
         highlightSets: [(setID: String, lastModified: Date)],
         highlightModuleIDs: [String: String],
         highlightSetsPresentSince: (_ setID: String) -> Int64? = { _ in nil },
-        decks: [(path: String, modifiedAt: Date)]
+        decks: [(path: String, modifiedAt: Date)],
+        editableModules: [(id: String, kind: LampModuleKind, savedAt: Int64?)] = []
     ) -> [String: Int64] {
         var savedAt: [String: Int64] = [:]
         if let notesLastSaved,
@@ -59,6 +60,12 @@ public enum LampSyncSavedAt {
             // be another device's, or dated past the clock so it doesn't go
             // back, and read as a save it outlived a deletion made after it.
             savedAt[path] = highlightSetsPresentSince(set.setID) ?? milliseconds(set.lastModified)
+        }
+        for module in editableModules {
+            guard let time = module.savedAt, let path = try? LampSyncFolderLayout.modulePath(
+                kind: LampSyncContentKind(module.kind), moduleID: module.id
+            ) else { continue }
+            savedAt[path] = time
         }
         for deck in decks {
             savedAt[deck.path] = milliseconds(deck.modifiedAt)

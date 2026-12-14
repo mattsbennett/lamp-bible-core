@@ -135,14 +135,25 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         private let lock = NSLock()
         // A delete can land during the download, before install asks the
         // library what it holds. Such a file must never become an install.
-        private var editableIDs: Set<LampExactID> = []
+        private var modules: [LampExactID: LampLibrary.PersonalRevision] = [:]
+        private var removedWritings: [LampExactID: [String]] = [:]
 
-        func gathered(modules: [LampEditableModule]) {
-            lock.withLock { editableIDs = Set(modules.map { LampExactID($0.id) }) }
+        func appliedLedger(removing writings: [LampExactID: [String]]) {
+            lock.withLock { removedWritings = writings }
         }
 
-        func heldEditable(_ id: String) -> Bool {
-            lock.withLock { editableIDs.contains(LampExactID(id)) }
+        func writingsRemovedByLedger(in id: String) -> [String] {
+            lock.withLock { removedWritings[LampExactID(id)] ?? [] }
+        }
+
+        func gathered(modules states: [LampLibrary.EditableModuleState]) {
+            lock.withLock {
+                modules = Dictionary(uniqueKeysWithValues: states.map { (LampExactID($0.module.id), $0.revision) })
+            }
+        }
+
+        func revision(of id: String) -> LampLibrary.PersonalRevision? {
+            lock.withLock { modules[LampExactID(id)] }
         }
 
         private var revisions: [LampPersonalItemKind: LampLibrary.PersonalRevision] = [:]
@@ -374,7 +385,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                 let collection = Self.mergedIntoTheLibrary(path)
                 let held = collection ? false : try await library.editableModule(id: id) != nil
                 switch LampSyncEditableModules.arrivalRoute(
-                    collection: collection, heldEditable: held || gathered.heldEditable(id)
+                    collection: collection, heldEditable: held || gathered.revision(of: id) != nil
                 ) {
                 case .mergeCollection where expected == .notes:
                     let span = try await library.importNotesForSync(from: try named(url, as: path))
@@ -895,17 +906,18 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     public func editableCollections(
         highlightModuleID: (String) -> String?
     ) async throws -> (candidates: [LampSyncLocalFiles.Candidate], skipped: [String], refused: [String: String]) {
-        try await editableCollections(modules: library.editableModules(), highlightModuleID: highlightModuleID)
+        try await editableCollections(modules: library.editableModuleSaveTimes(), highlightModuleID: highlightModuleID)
     }
 
     func editableCollections(
-        modules: [LampEditableModule], highlightModuleID: (String) -> String?
+        modules: [LampLibrary.EditableModuleState], highlightModuleID: (String) -> String?
     ) async throws -> (candidates: [LampSyncLocalFiles.Candidate], skipped: [String], refused: [String: String]) {
         gathered.gathered(modules: modules)
         var candidates: [LampSyncLocalFiles.Candidate] = []
         var refused: [String: String] = [:]
         func gatherModules(_ kind: LampModuleKind) async throws {
-            for module in modules where module.kind == kind {
+            for state in modules where state.module.kind == kind {
+                let module = state.module
                 try Task.checkCancellation()
                 let content = LampSyncContentKind(kind)
                 let path = try LampSyncFolderLayout.modulePath(kind: content, moduleID: module.id)
@@ -1071,6 +1083,14 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                     throw PassError.unsupported(path)
                 }
                 try await library.deleteHighlightSet(id: setID)
+            } else if let folder = LampSyncFolderLayout.kind(of: path),
+                      folder == .module(.notes) || folder == .module(.devotionals),
+                      let module = try await library.editableModule(id: moduleID),
+                      folder == .module(LampSyncContentKind(module.kind)) {
+                guard try await library.removeEditableModuleDeletedElsewhere(
+                    id: moduleID, kind: module.kind, ifUnchangedSince: gathered.revision(of: moduleID),
+                    writingsRemovedByLedger: gathered.writingsRemovedByLedger(in: moduleID)
+                ) else { throw LampSyncBundlePass.ChangedDuringPass() }
             } else {
                 try await library.remove(moduleID: moduleID)
             }

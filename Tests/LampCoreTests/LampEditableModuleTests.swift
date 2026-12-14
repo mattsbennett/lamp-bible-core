@@ -752,6 +752,7 @@ struct LampEditableModuleTests {
         let before = try await library.personalDeletionLedger()
         let revision = try await library.personalTableRevision(.devotional)
         await #expect(throws: DatabaseError.self) { try await library.deleteEditableModule(id: "study") }
+        #expect(LampSyncRemovedModules.load(fromLibraryAt: root).removedAt.isEmpty)
         #expect(try await library.personalDeletionLedger() == before)
         #expect(try await library.devotionals(moduleID: "study").count == 2)
         for id in ids {
@@ -859,6 +860,64 @@ struct LampEditableModuleTests {
         await #expect(throws: LampWebDAVCompatibilityError.self) {
             try await library.editableModuleArchive(id: "study")
         }
+    }
+
+    @Test(arguments: [LampModuleKind.notes, .devotional])
+    func movingAnItemInvalidatesBothModules(kind: LampModuleKind) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        for id in ["study", "other"] {
+            try await library.createEditableModule(kind: kind, name: id, id: id, renamedAt: 1)
+        }
+        try await saveItem(kind, in: library, moduleID: "study", body: "Moved")
+        let before = try await library.editableModuleArchive(id: "study")
+        let empty = try await library.editableModuleArchive(id: "other")
+        try await database().write { db in
+            try db.execute(sql: kind == .notes
+                ? "UPDATE personal_notes SET module_id = 'other', id = 'other:' || verse_id WHERE module_id = 'study'"
+                : "UPDATE personal_devotionals SET module_id = 'other' WHERE module_id = 'study'")
+        }
+        #expect(try await library.editableModuleArchive(id: "study") != before)
+        #expect(try await library.editableModuleArchive(id: "other") != empty)
+    }
+
+    @Test func aReplacementAtTheSameRevisionIsKept() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        try await library.createEditableModule(kind: .notes, name: "Study", renamedAt: 1)
+        let before = try #require(try await library.editableModuleSaveTimes().first?.revision)
+        try await library.deleteEditableModule(id: "study")
+        try await library.createEditableModule(kind: .notes, name: "New", id: "study", renamedAt: 2)
+        #expect(try await library.editableModuleSaveTimes().first?.revision.changes == before.changes)
+        #expect(try await !library.removeEditableModuleDeletedElsewhere(id: "study", kind: .notes, ifUnchangedSince: before))
+        #expect(try await library.editableModule(id: "study")?.name == "New")
+    }
+
+    @Test func moduleSaveTimesUseOnlyCurrentItemsAndTheRecord() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        try await library.createEditableModule(kind: .notes, name: "Study", renamedAt: 10)
+        try await library.createEditableModule(kind: .notes, name: "Empty", renamedAt: nil)
+        try await library.createEditableModule(kind: .devotional, name: "Daily", renamedAt: 40)
+        try await library.createEditableModule(kind: .devotional, name: "Other", renamedAt: 50)
+        try await LampLibrary.$fixedMilliseconds.withValue(20) {
+            try await library.setPersonalVerseNote(reference: verse, moduleID: "study", content: "Study")
+            try await library.savePersonalDevotional(writing("one", in: "daily"))
+        }
+        try await LampLibrary.$fixedMilliseconds.withValue(60) {
+            try await library.savePersonalDevotional(writing("two", in: "other"))
+        }
+        try await database().write { db in
+            try LampPersonalLedgerStore.recordSave(db, .note, "study:1001002", at: 99)
+            try LampPersonalLedgerStore.recordSave(db, .devotional, "study:1001001", at: 100)
+            try LampPersonalLedgerStore.recordSave(db, .note, "personal-notes:1001001", at: 101)
+        }
+        let modules = try await library.editableModuleSaveTimes()
+        let times = LampSyncSavedAt.paths(
+            notesLastSaved: nil, writingsLastSaved: nil, highlightSets: [], highlightModuleIDs: [:], decks: [],
+            editableModules: modules.map { ($0.module.id, $0.module.kind, $0.savedAt) }
+        )
+        #expect(times == ["Notes/study.lamp": 20, "Writing/daily.lamp": 40, "Writing/other.lamp": 60])
     }
 
     private func moduleRevision(_ kind: LampModuleKind, in queue: DatabaseQueue) async throws -> Int64? {
@@ -985,7 +1044,7 @@ struct LampEditableModuleTests {
             "select content, content_json, media_json from personal_devotionals where id = ?",
             "select * from personal_devotionals where id = ?",
             "delete from personal_devotionals where id = ?",
-            "select id, last_modified from personal_devotionals where id in ( select item_key from personal_sync_ledger where kind = 'devotional' and deleted_at is not null )",
+            "select id, module_id, last_modified from personal_devotionals where id in ( select item_key from personal_sync_ledger where kind = 'devotional' and deleted_at is not null )",
             "select * from personal_notes where id = ?",
             "select last_modified from personal_notes where id = ?",
             "select module_id from personal_notes where id = ?",
@@ -1000,6 +1059,11 @@ struct LampEditableModuleTests {
             ("notes", "personal_notes", "personal-notes", "note"),
             ("writings", "personal_devotionals", "personal-devotionals", "devotional")
         ] {
+            moduleTriggers.insert(
+                "create trigger if not exists module_archive_\(suffix)_move after update of module_id on \(table) "
+                + "when old.module_id <> new.module_id and old.module_id <> '\(collection)' "
+                + "begin \\(bumpmodulerevision(\"'\(kind):' || old.module_id\")) end"
+            )
             for event in ["insert", "update", "delete"] {
                 let owner = event == "delete" ? "old.module_id" : "new.module_id"
                 moduleTriggers.insert(

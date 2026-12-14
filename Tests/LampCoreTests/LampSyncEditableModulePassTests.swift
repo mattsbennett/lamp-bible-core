@@ -401,3 +401,209 @@ struct LampSyncEditableModulePassTests {
         #expect(try await a.library.editableModule(id: "study") == nil)
     }
 }
+
+extension LampSyncEditableModulePassTests {
+    private var deletion: Int64 { 1_800_000_000_000 }
+
+    private func withClients(_ body: (Client, Client) async throws -> Void) async throws {
+        let a = try Client()
+        let b = try Client(sharing: a.store)
+        defer { a.remove(); b.remove() }
+        try await LampLibrary.$fixedMilliseconds.withValue(deletion - 10_000) {
+            try await body(a, b)
+        }
+    }
+
+    private func deleteAndPublish(_ a: Client) async throws {
+        try await LampLibrary.$fixedMilliseconds.withValue(deletion) {
+            try await a.library.deleteEditableModule(id: "study")
+        }
+        _ = try await a.pass()
+        try #require(a.lastOutcome?.failures == [])
+    }
+
+    private func lateEdit(in client: Client) async throws {
+        try await client.library.saveVerseNote(LampVerseNote(
+            id: "study:\(first)", moduleID: "study", reference: first, content: "Later",
+            lastModified: Date(timeIntervalSince1970: 4_102_444_800)
+        ), preserveLastModified: true)
+    }
+
+    @Test(arguments: [LampModuleKind.notes, .devotional])
+    func deletingHereDeletesItEverywhere(kind: LampModuleKind) async throws {
+        try await withClients { a, b in
+            try await agree(kind, a, b)
+            try placePicture(kind, in: a)
+            try await add("a", kind: kind, in: a, picture: true)
+            try await add("b", kind: kind, in: a)
+            try await a.library.setPersonalVerseNote(reference: first, content: "Mine")
+            _ = try await a.pass()
+            _ = try await b.pass()
+            try #require(try await items(kind, in: b.library) == ["a", "b"])
+            try #require(FileManager.default.fileExists(atPath: picture(kind, in: b).path))
+
+            try await deleteAndPublish(a)
+            let path = kind == .notes ? notes : writing
+            #expect(a.lastOutcome?.tombstoned == [path])
+            #expect(a.lastOutcome?.written?.bundle.manifest.entry(at: path)?.deletedAt == deletion)
+            #expect(a.store.body(at: path) == nil)
+            let ledger = try await a.library.personalDeletionLedger()
+            for key in kind == .notes ? ["study:\(first)", "study:\(first + 1)"] : ["a", "b"] {
+                #expect(ledger.entry(kind == .notes ? .note : .devotional, key)?.deletedAt == deletion)
+            }
+            _ = try await b.pass()
+            #expect(b.lastOutcome?.failures == [])
+            #expect(b.lastOutcome?.deletedLocally == [path])
+            for client in [a, b] {
+                #expect(try await client.library.editableModule(id: "study") == nil)
+                #expect(!FileManager.default.fileExists(atPath: picture(kind, in: client).path))
+                #expect(try await client.library.verseNotes(reference: first).first?.content == "Mine")
+            }
+        }
+    }
+
+    @Test func aDeletionDuringGatherCarriesItsItemLedger() async throws {
+        try await withClients { a, _ in
+            try await create(.notes, in: a)
+            try await add("a", kind: .notes, in: a)
+            _ = try await a.pass()
+            _ = try await a.pass(whileGathering: {
+                do { try await a.library.deleteEditableModule(id: "study") }
+                catch { Issue.record(error) }
+            })
+            let bundle = try #require(a.lastOutcome?.written?.bundle)
+            #expect(bundle.manifest.entry(at: notes)?.isMember == false)
+            let ledger = try #require(LampSyncBundleLedgers.personalDeletions(in: bundle))
+            #expect(ledger.entry(.note, "study:\(first)")?.deletedAt != nil)
+        }
+    }
+
+    @Test func aDeletedModuleDoesNotComeBackReadOnly() async throws {
+        try await withClients { a, b in
+            try await agree(.notes, a, b)
+            try await add("a", kind: .notes, in: a)
+            let library = b.library
+            _ = try await a.pass()
+            b.store.beforeDownload(notes) {
+                try await LampLibrary.$fixedMilliseconds.withValue(1_800_000_000_000) {
+                    try await library.deleteEditableModule(id: "study")
+                }
+            }
+            _ = try await b.pass()
+            try #require(try await library.editableModule(id: "study") == nil)
+            _ = try await b.pass()
+            #expect(b.lastOutcome?.failures == [])
+            #expect(try await library.installedModuleFiles().isEmpty)
+            #expect(b.store.body(at: notes) == nil)
+        }
+    }
+
+    @Test func anEditAfterTheDeletionSurvivesAlone() async throws {
+        try await withClients { a, b in
+            try await agree(.notes, a, b)
+            try await add("a", kind: .notes, in: a)
+            try await add("b", kind: .notes, in: a)
+            _ = try await a.pass()
+            _ = try await b.pass()
+            try await deleteAndPublish(a)
+            try await lateEdit(in: b)
+            _ = try await b.pass()
+            #expect(b.lastOutcome?.uploaded.contains(notes) == true)
+            #expect(try await items(.notes, in: b.reading(notes)) == ["Later"])
+            #expect(try await items(.notes, in: b.library) == ["Later"])
+        }
+    }
+
+    @Test func anEditDuringThePassKeepsTheModule() async throws {
+        try await withClients { a, b in
+            try await agree(.notes, a, b)
+            let before = try #require(b.record(notes))
+            try await deleteAndPublish(a)
+            _ = try await b.pass(whileGathering: {
+                do { try await lateEdit(in: b) } catch { Issue.record(error) }
+            })
+            #expect(b.lastOutcome?.changedDuringPass == [notes])
+            #expect(b.lastOutcome?.failures == [])
+            #expect(b.record(notes) == before)
+            #expect(try await items(.notes, in: b.library) == ["Later"])
+            _ = try await b.pass()
+            #expect(b.lastOutcome?.uploaded.contains(notes) == true)
+            #expect(try await items(.notes, in: b.reading(notes)) == ["Later"])
+        }
+    }
+
+    @Test(arguments: [LampModuleKind.notes, .devotional])
+    func whatRemainsLeavesNoLedgerEntry(kind: LampModuleKind) async throws {
+        try await withClients { a, b in
+            try await agree(kind, a, b)
+            // Only B has this item. An edit in another module of the same
+            // kind during the gather cannot keep study alive.
+            try await add("a", kind: kind, in: b)
+            try await b.library.createEditableModule(kind: kind, name: "Other", id: "other", renamedAt: 2)
+            let before = try await b.library.personalDeletionLedger()
+            try await deleteAndPublish(a)
+            _ = try await b.pass(whileGathering: {
+                do { try await b.library.renameEditableModule(id: "other", name: "New") }
+                catch { Issue.record(error) }
+            })
+            #expect(b.lastOutcome?.deletedLocally == [kind == .notes ? notes : writing])
+            #expect(try await b.library.editableModule(id: "study") == nil)
+            #expect(try await b.library.personalDeletionLedger() == before)
+            #expect(LampSyncRemovedModules.load(fromLibraryAt: b.library.rootURL).removedAt.isEmpty)
+        }
+    }
+
+    @Test func aModuleMadeAgainUnderItsIDOutlivesTheQueuedDeletion() async throws {
+        try await withClients { a, _ in
+            try await create(.notes, in: a)
+            _ = try await a.pass()
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion) {
+                try await a.library.deleteEditableModule(id: "study")
+            }
+            try await a.library.createEditableModule(kind: .notes, name: "New", id: "study", renamedAt: deletion + 1)
+            _ = try await a.pass()
+            #expect(a.lastOutcome?.tombstoned == [notes])
+            #expect(a.store.body(at: notes) == nil)
+            _ = try await a.pass()
+            #expect(a.lastOutcome?.uploaded.contains(notes) == true)
+            #expect(try await a.reading(notes).editableModule(id: "study")?.name == "New")
+            try await a.expectQuietPass()
+        }
+    }
+
+    @Test(arguments: [LampModuleKind.notes, .devotional])
+    func aDeletedModulesPicturesAreNotFetchedAgain(kind: LampModuleKind) async throws {
+        try await withClients { a, b in
+            try await create(kind, in: a)
+            try placePicture(kind, in: a)
+            try await add("a", kind: kind, in: a, picture: true)
+            _ = try await a.pass()
+            try await deleteAndPublish(a)
+            let path = kind == .notes ? "NoteMedia/study/sun.png" : "WritingMedia/study/a/sun.png"
+            for _ in 0..<2 {
+                _ = try await b.pass()
+                #expect(b.lastOutcome?.failures == [])
+                #expect(b.lastResult?.manifest.entry(at: path)?.isMember == true)
+            }
+            #expect(a.store.downloads(of: path) == 0)
+            #expect(a.store.body(at: path) == Data([42]))
+        }
+    }
+
+    @Test func anInstalledWritingModulesPicturesAreClaimed() async throws {
+        try await withClients { a, b in
+            try await create(.devotional, in: a)
+            try placePicture(.devotional, in: a)
+            try await add("a", kind: .devotional, in: a, picture: true)
+            _ = try await a.pass()
+            _ = try await b.pass()
+            let path = "WritingMedia/study/a/sun.png"
+            try #require(try await b.library.installedModuleFiles().map(\.module.id) == ["study"])
+            #expect(try Data(contentsOf: picture(.devotional, in: b)) == Data([42]))
+            let before = a.store.downloads(of: path)
+            #expect(before == 1)
+            try await b.expectQuietPass()
+            #expect(a.store.downloads(of: path) == before)
+        }
+    }
+}

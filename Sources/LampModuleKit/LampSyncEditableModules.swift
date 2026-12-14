@@ -75,6 +75,19 @@ public enum LampSyncEditableModules {
         return heldEditable ? .mergeModule : .install
     }
 
+    public enum ModuleRemoval: Equatable, Sendable {
+        case absent, changed, remove
+    }
+
+    /// A direct removal has no gather. During a pass the decision must
+    /// still describe the copy that was gathered.
+    public static func removal<Revision: Equatable>(
+        held: Bool, gathered: Revision?, current: Revision?
+    ) -> ModuleRemoval {
+        guard held else { return .absent }
+        return gathered == nil || gathered == current ? .remove : .changed
+    }
+
     /// Recording a rename the file lacks as agreed would leave other
     /// devices with the older name (`aRecordTheFileLacksGoesBackUp`).
     public static func answersOwnExport(unchanged: Bool, held: ModuleRecord, arrived: ModuleRecord) -> Bool {

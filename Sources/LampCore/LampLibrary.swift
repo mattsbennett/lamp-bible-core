@@ -3247,9 +3247,9 @@ public actor LampLibrary {
 
     /// Records a deletion of writing `id` made here, after the save it
     /// removes: read before the row goes.
-    private static func recordWritingDeletion(_ db: Database, _ id: String) throws {
+    private static func recordWritingDeletion(_ db: Database, _ id: String, now: Int64 = nowMilliseconds()) throws {
         try LampPersonalLedgerStore.recordDeletion(
-            db, .devotional, id, storedSecondStatement: heldWritingRevisionStatement, now: nowMilliseconds()
+            db, .devotional, id, storedSecondStatement: heldWritingRevisionStatement, now: now
         )
     }
 
@@ -4781,6 +4781,43 @@ public actor LampLibrary {
         }
     }
 
+    struct EditableModuleState: Sendable {
+        let module: LampEditableModule
+        let revision: PersonalRevision
+        let savedAt: Int64?
+    }
+
+    // Read the stamp and save time together before exporting. A later save
+    // must not date an older export or escape the removal check.
+    func editableModuleSaveTimes() throws -> [EditableModuleState] {
+        try openUserDatabase().read { db in
+            try Row.fetchAll(db, sql: "SELECT * FROM editable_modules ORDER BY name COLLATE NOCASE, id").map { row in
+                let module = try Self.editableModule(row)
+                let latest = try Int64.fetchOne(db, sql: module.kind == .notes ? """
+                    SELECT MAX(l.present_since) FROM personal_notes n
+                    JOIN personal_sync_ledger l ON l.kind = 'note' AND l.item_key = n.id
+                    WHERE module_id = ? AND n.id = n.module_id || ':' || n.verse_id
+                    """ : """
+                    SELECT MAX(l.present_since) FROM personal_devotionals w
+                    JOIN personal_sync_ledger l ON l.kind = 'devotional' AND l.item_key = w.id
+                    WHERE module_id = ?
+                    """, arguments: [module.id])
+                return EditableModuleState(
+                    module: module, revision: try editableRevision(db, id: module.id, kind: module.kind),
+                    savedAt: [module.renamedAt, latest].compactMap { $0 }.max()
+                )
+            }
+        }
+    }
+
+    private func editableRevision(_ db: Database, id: String, kind: LampModuleKind) throws -> PersonalRevision {
+        let key = kind == .notes ? "note:\(id)" : "devotional:\(id)"
+        let stamp = try Row.fetchOne(db, sql: "SELECT rowid, revision FROM personal_revisions WHERE kind = ?",
+                                     arguments: [key])
+        return PersonalRevision(database: personalDatabaseGeneration, changes: stamp?["revision"] ?? 0,
+                                moduleRowID: stamp?["rowid"])
+    }
+
     // A module deleted and recreated by another writer can reach the same
     // revision while these bytes are still cached. New modules get a negative
     // revision rowid from the editable_module counter before the insert
@@ -4793,14 +4830,12 @@ public actor LampLibrary {
             guard let row = try Row.fetchOne(db, sql: "SELECT * FROM editable_modules WHERE id = ?", arguments: [id])
             else { throw LampLibraryError.moduleNotFound(id) }
             let kind = try Self.editableModule(row).kind
-            let key = kind == .notes ? "note:\(id)" : "devotional:\(id)"
-            let stamp = try Row.fetchOne(db, sql: "SELECT rowid, revision FROM personal_revisions WHERE kind = ?",
-                                         arguments: [key])
+            let stamp = try editableRevision(db, id: id, kind: kind)
             // The module index covers the IDs. Leave the bodies unread on a cache hit.
             let ids = kind == .devotional ? try String.fetchAll(
                 db, sql: "SELECT id FROM personal_devotionals WHERE module_id = ?", arguments: [id]
             ) : nil
-            return (kind, stamp?["rowid"], stamp?["revision"] ?? 0, ids)
+            return (kind, stamp.moduleRowID, stamp.changes, ids)
         }
     }
 
@@ -5050,32 +5085,79 @@ public actor LampLibrary {
         // Keep the ID unavailable until the old pictures are gone.
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
-        let writings = try openUserDatabase().write { db -> [String]? in
-            guard let kind = try String.fetchOne(db, sql: "SELECT kind FROM editable_modules WHERE id = ?", arguments: [id])
+        let (module, writings, time) = try openUserDatabase().write { db in
+            guard let row = try Row.fetchOne(db, sql: "SELECT * FROM editable_modules WHERE id = ?", arguments: [id])
             else { throw LampLibraryError.moduleNotFound(id) }
-            var deleted: [String]?
-            if kind == LampModuleKind.notes.rawValue {
+            let module = try Self.editableModule(row)
+            let time = Self.nowMilliseconds()
+            let writings = try Self.deleteEditableRows(db, id: id, kind: module.kind, deletedHereAt: time)
+            return (module, writings, time)
+        }
+        // A failed transaction must never queue a tombstone. Even a failed
+        // queue write leaves the local removal committed and due for cleanup.
+        defer { finishModuleRemoval(id: id, writings: writings) }
+        try LampSyncRemovedModules.record(module, inLibraryAt: rootURL, at: time, fileManager: fileManager)
+    }
+
+    /// A kind-wide revision would defer this deletion for an unrelated
+    /// edit to My Notes or a merge into a different module in the same pass.
+    /// Check this module's record and items inside the write that removes them.
+    func removeEditableModuleDeletedElsewhere(
+        id: String, kind: LampModuleKind, ifUnchangedSince gathered: PersonalRevision?,
+        writingsRemovedByLedger: [String] = []
+    ) throws -> Bool {
+        let lock = try lockModuleIDs()
+        defer { lock.unlock() }
+        let (decision, writings) = try openUserDatabase().write { db -> (LampSyncEditableModules.ModuleRemoval, [String]?) in
+            let held = try String.fetchOne(db, sql: "SELECT kind FROM editable_modules WHERE id = ?", arguments: [id])
+            let decision = LampSyncEditableModules.removal(
+                held: held == kind.rawValue, gathered: gathered, current: try editableRevision(db, id: id, kind: kind)
+            )
+            guard decision == .remove else { return (decision, nil) }
+            var ids = try Self.deleteEditableRows(db, id: id, kind: kind, deletedHereAt: nil)
+            // The ledger runs before the gather. Its rows are gone, but their
+            // folders still belong to this removal unless claimed again.
+            if kind == .devotional, !writingsRemovedByLedger.isEmpty {
+                let held = try String.fetchAll(db, sql: "SELECT id FROM personal_devotionals")
+                let keys = Set(held.map(LampBookMediaFiles.fileSystemKey))
+                ids?.append(contentsOf: writingsRemovedByLedger.filter { !keys.contains(LampBookMediaFiles.fileSystemKey($0)) })
+            }
+            return (decision, ids)
+        }
+        if decision == .remove { finishModuleRemoval(id: id, writings: writings) }
+        return decision != .changed
+    }
+
+    // A removal from another device must not date a new item deletion
+    // here. It could defeat a third device's edit after the real deletion.
+    private static func deleteEditableRows(
+        _ db: Database, id: String, kind: LampModuleKind, deletedHereAt time: Int64?
+    ) throws -> [String]? {
+        var writings: [String]?
+        if kind == .notes {
+            if let time {
                 let ids = try String.fetchAll(db, sql: """
                     SELECT id FROM personal_notes WHERE module_id = ? AND id = module_id || ':' || verse_id
                     """, arguments: [id])
-                for noteID in ids {
-                    try Self.recordNoteDeletion(db, id: noteID)
-                }
-                try db.execute(sql: """
-                    DELETE FROM personal_notes WHERE module_id = ? AND id = module_id || ':' || verse_id
-                    """, arguments: [id])
-            } else if kind == LampModuleKind.devotional.rawValue {
-                let ids = try String.fetchAll(db, sql: "SELECT id FROM personal_devotionals WHERE module_id = ?",
-                                              arguments: [id])
-                for writingID in ids {
-                    try Self.recordWritingDeletion(db, writingID)
-                }
-                try db.execute(sql: "DELETE FROM personal_devotionals WHERE module_id = ?", arguments: [id])
-                deleted = ids
+                for noteID in ids { try recordNoteDeletion(db, id: noteID, now: time) }
             }
-            try db.execute(sql: "DELETE FROM editable_modules WHERE id = ?", arguments: [id])
-            return deleted
+            try db.execute(sql: """
+                DELETE FROM personal_notes WHERE module_id = ? AND id = module_id || ':' || verse_id
+                """, arguments: [id])
+        } else {
+            let ids = try String.fetchAll(db, sql: "SELECT id FROM personal_devotionals WHERE module_id = ?",
+                                          arguments: [id])
+            if let time {
+                for writingID in ids { try recordWritingDeletion(db, writingID, now: time) }
+            }
+            try db.execute(sql: "DELETE FROM personal_devotionals WHERE module_id = ?", arguments: [id])
+            writings = ids
         }
+        try db.execute(sql: "DELETE FROM editable_modules WHERE id = ?", arguments: [id])
+        return writings
+    }
+
+    private func finishModuleRemoval(id: String, writings: [String]?) {
         personalArchives["editable:\(id)"] = nil
         if let writings {
             removeDeletedWritingFiles(writings)
@@ -5502,10 +5584,10 @@ public actor LampLibrary {
         return try saveVerseNote(note)
     }
 
-    private static func recordNoteDeletion(_ db: Database, id: String) throws {
+    private static func recordNoteDeletion(_ db: Database, id: String, now: Int64 = nowMilliseconds()) throws {
         // Read the stored second before deleting so the deletion outranks even a future save.
         try LampPersonalLedgerStore.recordDeletion(
-            db, .note, id, storedSecondStatement: noteSecondStatement, now: nowMilliseconds()
+            db, .note, id, storedSecondStatement: noteSecondStatement, now: now
         )
     }
 
@@ -6265,6 +6347,8 @@ public actor LampLibrary {
     public struct PersonalRevision: Equatable, Sendable {
         let database: Int
         let changes: Int64
+        // A recreated module can reach the same count as its predecessor.
+        var moduleRowID: Int64? = nil
     }
 
     /// The revision of the reader's notes or writings, counted by any
@@ -7638,17 +7722,24 @@ public actor LampLibrary {
     /// device's copy was last saved. Nothing new is recorded: the deletions
     /// are already in the ledger.
     public func applyPersonalDeletionLedger() throws {
+        _ = try applyLedgerReportingModuleWritings()
+    }
+
+    func applyLedgerReportingModuleWritings() throws -> [LampExactID: [String]] {
         let ledger = try personalDeletionLedger()
-        guard ledger.hasDeletions else { return }
+        guard ledger.hasDeletions else { return [:] }
         let queue = try openUserDatabase()
-        try queue.write { db in
+        return try queue.write { db in
+            var removed: [LampExactID: [String]] = [:]
             for row in try Row.fetchAll(db, sql: """
-                SELECT id, last_modified FROM personal_devotionals WHERE id IN (
+                SELECT id, module_id, last_modified FROM personal_devotionals WHERE id IN (
                     SELECT item_key FROM personal_sync_ledger WHERE kind = 'devotional' AND deleted_at IS NOT NULL
                 )
                 """) {
                 let id: String = row["id"]
                 if ledger.isDeleted(.devotional, id, itemModified: row["last_modified"]) {
+                    let module: String = row["module_id"]
+                    if module != LampPersonalModule.writing.id { removed[LampExactID(module), default: []].append(id) }
                     try db.execute(sql: "DELETE FROM personal_devotionals WHERE id = ?", arguments: [id])
                 }
             }
@@ -7685,14 +7776,18 @@ public actor LampLibrary {
                         """, arguments: [setID, color, style])
                 }
             }
+            return removed
         }
     }
 
     /// What every chapter introduction is called unless it has its own title.
     static let defaultIntroductionTitle = "Introduction"
 
-    private static func nowMilliseconds() -> Int64 {
-        Int64((Date().timeIntervalSince1970 * 1_000).rounded(.down))
+    // Tests advance the same clock for local saves and manifest writes.
+    @TaskLocal static var fixedMilliseconds: Int64?
+
+    static func nowMilliseconds() -> Int64 {
+        fixedMilliseconds ?? Int64((Date().timeIntervalSince1970 * 1_000).rounded(.down))
     }
 
     /// A time's whole second, saturated: one past either end of the range is
@@ -8155,6 +8250,11 @@ public actor LampLibrary {
         AFTER UPDATE ON personal_notes WHEN NEW.module_id <> 'personal-notes' BEGIN
             \(bumpModuleRevision("'note:' || NEW.module_id"))
         END;
+        CREATE TRIGGER IF NOT EXISTS module_archive_notes_move
+        AFTER UPDATE OF module_id ON personal_notes
+        WHEN OLD.module_id <> NEW.module_id AND OLD.module_id <> 'personal-notes' BEGIN
+            \(bumpModuleRevision("'note:' || OLD.module_id"))
+        END;
         CREATE TRIGGER IF NOT EXISTS module_archive_notes_delete
         AFTER DELETE ON personal_notes WHEN OLD.module_id <> 'personal-notes' BEGIN
             \(bumpModuleRevision("'note:' || OLD.module_id"))
@@ -8166,6 +8266,11 @@ public actor LampLibrary {
         CREATE TRIGGER IF NOT EXISTS module_archive_writings_update
         AFTER UPDATE ON personal_devotionals WHEN NEW.module_id <> 'personal-devotionals' BEGIN
             \(bumpModuleRevision("'devotional:' || NEW.module_id"))
+        END;
+        CREATE TRIGGER IF NOT EXISTS module_archive_writings_move
+        AFTER UPDATE OF module_id ON personal_devotionals
+        WHEN OLD.module_id <> NEW.module_id AND OLD.module_id <> 'personal-devotionals' BEGIN
+            \(bumpModuleRevision("'devotional:' || OLD.module_id"))
         END;
         CREATE TRIGGER IF NOT EXISTS module_archive_writings_delete
         AFTER DELETE ON personal_devotionals WHEN OLD.module_id <> 'personal-devotionals' BEGIN

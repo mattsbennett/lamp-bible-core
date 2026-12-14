@@ -384,7 +384,7 @@ public struct LampSyncLibraryPass {
         do {
         outcome = try await reportingWeakRevision {
             try await LampSyncBundlePass(
-            store: store, library: passLibrary, source: source
+            store: store, library: passLibrary, source: source, now: LampLibrary.nowMilliseconds
         ).run(
             gathering: {
                 let gathered = try await self.gather(
@@ -398,6 +398,15 @@ public struct LampSyncLibraryPass {
                 skippedHighlightSets = gathered.skippedHighlightSets
                 observation = gathered.observation
                 carriedDeletions = gathered.gathered.deletedLocally
+                // A module can be deleted after preparation and before
+                // the queue read. Never publish its path deletion ahead
+                // of the item deletions committed before it was queued.
+                if carriedDeletions.keys.contains(where: { path in
+                    let kind = LampSyncFolderLayout.kind(of: path)
+                    return kind == .module(.notes) || kind == .module(.devotionals)
+                }) {
+                    ledgers?.personal = try await library.personalDeletionLedger()
+                }
                 var files = gathered.gathered
                 files.fetchedMedia = learned.fetchedMedia
                 return files
@@ -429,10 +438,11 @@ public struct LampSyncLibraryPass {
                 manifest = bundle.manifest
                 preparedFrom = bundle
                 plannedSettings = try macSettings?.receive(bundle)
-                try await LampSyncBundleLedgers.apply(
+                let applied = try await LampSyncBundleLedgers.apply(
                     bundle, to: library, fileManager: self.fileManager, syncsDecks: syncsDecks,
                     afterRemovingDecks: afterRemovingDecks
                 )
+                passLibrary.gathered.appliedLedger(removing: applied.removedModuleWritings)
                 // Read after applying, so what goes back up includes what was
                 // just taken in, and read here because the update's change
                 // cannot await.
@@ -551,7 +561,8 @@ public struct LampSyncLibraryPass {
 
         let modules = try await library.installedModuleFiles()
         let placed = LampSyncLocalFiles.installedModules(modules, here: here)
-        let editable = try await library.editableModules()
+        let states = try await library.editableModuleSaveTimes()
+        let editable = states.map(\.module)
         let byKey = Dictionary(editable.map { (LampBookMediaFiles.fileSystemKey($0.id), $0) },
                                uniquingKeysWith: { first, _ in first })
         for candidate in placed.candidates {
@@ -607,7 +618,7 @@ public struct LampSyncLibraryPass {
             }
         }
 
-        let collections = try await passLibrary.editableCollections(modules: editable) { setID in
+        let collections = try await passLibrary.editableCollections(modules: states) { setID in
             moduleIDs[setID]
         }
         candidates += collections.candidates
@@ -699,6 +710,16 @@ public struct LampSyncLibraryPass {
         // file to publish: one whose file has gone is still read from its
         // database, and still keeps pictures under its ID.
         let modulesHere = try await library.installedModules()
+        let installedWritings = Set(modulesHere.filter { $0.kind == .devotional }.map { LampExactID($0.id) })
+        let claimWritings = Set(mediaMembers.compactMap { path -> LampExactID? in
+            guard LampSyncFolderLayout.kind(of: path) == .devotionalMedia,
+                  let id = LampSyncFolderLayout.remoteModuleID(of: path),
+                  id != LampSyncLibrarySide.remoteWritingModuleID,
+                  installedWritings.contains(LampExactID(id)),
+                  byKey[LampBookMediaFiles.fileSystemKey(id)] == nil else { return nil }
+            return LampExactID(id)
+        })
+
         // Walk the picture folders off the main thread.
         let books = Set(modules.filter { $0.module.kind == .book }.map(\.module.id))
         let otherModules = Set(modulesHere.filter { $0.kind != .book }.map(\.id))
@@ -706,6 +727,16 @@ public struct LampSyncLibraryPass {
         let memberPaths = Set(remotePaths)
         let mediaRoot = library.rootURL
         let mediaFiles = self.fileManager
+        for id in claimWritings.sorted() {
+            try Task.checkCancellation()
+            let files = await Task.detached {
+                LampSyncDevotionalMedia.filesOnDisk(
+                    scope: .devotional, moduleID: id.string, satisfying: mediaMembers,
+                    in: mediaRoot, fileManager: mediaFiles
+                )
+            }.value
+            candidates += files.map { .init(path: $0.remotePath, kind: .devotionalMedia, url: $0.localURL) }
+        }
         let pictures = await Task.detached {
             LampSyncLocalFiles.bookMedia(
                 books: books, otherModules: otherModules, remotePaths: remotePaths,
@@ -929,6 +960,26 @@ public struct LampSyncLibraryPass {
             log(.info, "Queued \(toolOutput.count) tool-output file(s) for removal from the server", nil)
         }
         let removals = LampSyncRemovedModules.load(fromLibraryAt: library.rootURL, fileManager: fileManager).removedAt
+        // Pictures stay on the server. A module arriving this pass needs
+        // them, but one we are about to tombstone must not fetch them back.
+        let heldNotes = Set(modulesHere.filter { $0.kind == .notes }.map { LampExactID($0.id) })
+            .union(editable.filter { $0.kind == .notes }.map { LampExactID($0.id) })
+        let heldWritings = installedWritings.union(editable.filter { $0.kind == .devotional }.map { LampExactID($0.id) })
+        for path in mediaMembers {
+            try Task.checkCancellation()
+            let kind: LampSyncContentKind
+            guard let id = LampSyncFolderLayout.remoteModuleID(of: path) else { continue }
+            switch LampSyncFolderLayout.kind(of: path) {
+            case .noteMedia where id != LampSyncLibrarySide.remoteNotesModuleID && !heldNotes.contains(LampExactID(id)):
+                kind = .notes
+            case .devotionalMedia where id != LampSyncLibrarySide.remoteWritingModuleID && !heldWritings.contains(LampExactID(id)):
+                kind = .devotionals
+            default: continue
+            }
+            if let module = try? LampSyncFolderLayout.modulePath(kind: kind, moduleID: id),
+               memberPaths.contains(module), removals[module] == nil { continue }
+            result.gathered.withheld.insert(path)
+        }
         // Sources too, now that one can be deleted. A reader who removes a
         // source and attaches another at the same name before the next pass
         // would otherwise have the queued deletion win: the path tombstoned,
@@ -1089,7 +1140,8 @@ public struct LampSyncLibraryPass {
             decks: decks.candidates.compactMap { candidate in
                 guard let modified = LampFileModification.date(of: candidate.url) else { return nil }
                 return (candidate.path, modified)
-            }
+            },
+            editableModules: states.map { ($0.module.id, $0.module.kind, $0.savedAt) }
         )
         result.gathered.savedAt.merge(sourceTimes) { _, source in source }
         // A skill file changed here since it was last agreed with the server

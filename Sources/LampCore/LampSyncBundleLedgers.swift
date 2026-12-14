@@ -56,7 +56,7 @@ public enum LampSyncBundleLedgers {
     /// Read before rather than inside, because the update's change must only
     /// compute, and may run more than once against a newer bundle.
     public struct Contribution: Sendable {
-        public let personal: LampPersonalDeletionLedger
+        public internal(set) var personal: LampPersonalDeletionLedger
         public let decks: LampPresentationDeckDeletionLedger
         // An empty ledger still joins and re-encodes the server's entries.
         // When the client leaves decks out, preserve the original bytes.
@@ -142,6 +142,8 @@ extension LampSyncBundleLedgers {
     public struct Applied: Equatable, Sendable {
         /// Writings, notes and highlights the ledger said had gone.
         public var personalDeletionsApplied = false
+        // A module removal later in this pass must sweep these folders too.
+        var removedModuleWritings: [LampExactID: [String]] = [:]
         /// The decks that went, by ID.
         public var decksRemoved: [String] = []
         /// Whether a plan's selection or a reading's tick moved.
@@ -174,7 +176,7 @@ extension LampSyncBundleLedgers {
             let incoming = try? LampPersonalDeletionLedger.decode(data)
             if let incoming {
                 try await library.mergePersonalDeletionLedger(incoming)
-                try await library.applyPersonalDeletionLedger()
+                applied.removedModuleWritings = try await library.applyLedgerReportingModuleWritings()
                 applied.personalDeletionsApplied = true
             }
         }

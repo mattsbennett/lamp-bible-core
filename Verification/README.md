@@ -31,7 +31,7 @@ the code it describes:
   any error or warning.
 - **The model and Swift answer alike.** The model's last section prints a table
   for each decision that has a Swift counterpart: its inputs and the model's
-  answer, 12,684 cases across 96 decisions. `SyncModelConformanceTests` asks the
+  answer, 12,702 cases across 97 decisions. `SyncModelConformanceTests` asks the
   shipped Swift decision every one of those questions. A decision changed on one
   side and not the other fails the suite and names the case that differs. So
   does a table with no Swift check, or a check with no table.
@@ -225,7 +225,7 @@ the deletion, the copy survives and goes back up; otherwise it goes
 since nothing says the edit came after (`anUnreportedSaveLosesToADeletion`).
 So each client must report a save time for every copy that holds a person's
 own writing — notes, writing, highlights and decks — and each app's coverage
-entry for its gather says which kinds it reports. Modules and media may go
+entry for its gather says which kinds it reports. Installed modules and media may go
 without, since the server can always supply them again.
 
 ### Deleting a copy here
@@ -375,6 +375,21 @@ Two libraries holding different timed records therefore meet at the join
 may record its own export as agreed. As with the collections, an item
 missing from the arriving file alone waits for the next local change to
 the module before it goes back up.
+
+A local deletion records each item in the ledger and queues the module
+path after commit. A device applying that deletion first applies the ledger.
+The module survives if its record time or the latest ledger presence of
+an item it still holds is later than the deletion. Swift tests check the
+join by item kind and key. A module made again under its ID can therefore
+follow the queued tombstone with a new upload on the next pass.
+
+The `moduleRemoval` table checks the final decision. An absent module needs
+no removal. A direct call without a gather can remove a held module. During
+a pass an edit after gathering defers removal (`aModuleEditedDuringThePassIsKept`).
+Swift checks the database generation, revision row ID and change count in
+the deleting write. Only that module counts, so an unrelated merge of the
+same kind cannot defer it. Remaining items go without fresh ledger entries
+that could defeat a later edit elsewhere. File cleanup follows commit.
 
 ### Records, conflicts and deletions
 
@@ -574,8 +589,13 @@ enriched, never dropped (`existingMediaMetadataIsPreserved`,
 first failure after trying the rest; a batch completes only if every file did
 (`mediaBatchComplete`, `failedMediaTransferBlocksCompletion`). In the pass, a
 media file is a library member like any other: one with no local copy is
-downloaded, and an upload is decided by digest against the records. The Mac's
-highlight export skips only the one expected empty set, and the pass carries
+downloaded, and an upload is decided by digest against the records. A notes
+or writing picture outside the collections stays on the server but is
+withheld when the module is absent here and either absent from the manifest
+or queued for removal here. An installed writing module claims pictures on
+disk that the manifest names.
+
+The Mac's highlight export skips only the one expected empty set, and the pass carries
 on; any other failure reaches the pass, so the set is never recorded as
 published (`emptyMacHighlightSetMayBeSkipped`,
 `failedMacHighlightExportStopsPublish`).

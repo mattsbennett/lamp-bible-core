@@ -3214,6 +3214,21 @@ inductive ArrivalRoute where
 def arrivalRoute (collection heldEditable : Bool) : ArrivalRoute :=
   if collection then .mergeCollection else if heldEditable then .mergeModule else .install
 
+inductive ModuleRemoval where
+  | absent | changed | remove
+  deriving DecidableEq, Repr
+
+-- A revision names the database, the module's lifetime and its change count.
+def moduleRemoval (held : Bool) (gathered current : Option Nat) : ModuleRemoval :=
+  if !held then .absent
+  else if gathered = none ∨ gathered = current then .remove
+  else .changed
+
+theorem aModuleEditedDuringThePassIsKept (gathered : Nat) (current : Option Nat)
+    (moved : some gathered ≠ current) :
+    moduleRemoval true (some gathered) current = .changed := by
+  simp [moduleRemoval, moved]
+
 inductive Holding where
   | absent | installed | editable
   deriving DecidableEq, Repr
@@ -6118,6 +6133,14 @@ def fieldName (fresh : Nat) : Option PrefField → String
   | some f => optNat f.value ++ "@" ++ (if f.revision == fresh then "fresh" else toString f.revision)
 
 #eval show IO Unit from do
+  for held in [true, false] do
+    for gathered in [none, some 0, some 1] do
+      for current in [none, some 0, some 1] do
+        let removal := match moduleRemoval held gathered current with
+          | .absent => "absent"
+          | .changed => "changed"
+          | .remove => "remove"
+        IO.println <| conformanceLine "moduleRemoval" [toString held, optNat gathered, optNat current, removal]
   for flag in [none, some 0, some 1, some 2] do
     IO.println <| conformanceLine "moduleFileReadOnly" [optNat flag, toString (moduleFileReadOnly flag)]
   for collection in [true, false] do

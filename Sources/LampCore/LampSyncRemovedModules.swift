@@ -152,15 +152,30 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
         at date: Date = Date(),
         fileManager: FileManager = .default
     ) throws -> String? {
+        try record(id: module.id, kind: module.kind, inLibraryAt: libraryRoot,
+                   at: LampSyncSavedAt.milliseconds(date), fileManager: fileManager)
+    }
+
+    @discardableResult
+    public static func record(
+        _ module: LampEditableModule, inLibraryAt libraryRoot: URL,
+        at time: Int64, fileManager: FileManager = .default
+    ) throws -> String? {
+        try record(id: module.id, kind: module.kind, inLibraryAt: libraryRoot, at: time, fileManager: fileManager)
+    }
+
+    private static func record(
+        id: String, kind: LampModuleKind, inLibraryAt libraryRoot: URL, at time: Int64, fileManager: FileManager
+    ) throws -> String? {
         guard let path = try? LampSyncFolderLayout.modulePath(
-            kind: LampSyncContentKind(module.kind), moduleID: module.id
+            kind: LampSyncContentKind(kind), moduleID: id
         ), LampSyncLocalDeletion.target(of: path).isAllowed else { return nil }
         // Refused by core's rule, which is the same rule every client's
         // `deleteLocally` answers to. Recording a deletion no client carries
         // out is how an imported module whose ID is `notes` would tombstone
         // the file every note lives in.
         try update(inLibraryAt: libraryRoot, fileManager: fileManager) { records in
-            records.record(path, at: Int64(date.timeIntervalSince1970 * 1_000))
+            records.record(path, at: time)
         }
         return path
     }
