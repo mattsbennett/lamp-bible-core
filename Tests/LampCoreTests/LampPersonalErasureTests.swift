@@ -231,6 +231,39 @@ struct LampPersonalErasureTests {
         #expect(try await library.personalDeletionLedger().isEmpty)
     }
 
+    @Test func startingFreshKeepsDeletedNotesOutOfArrivals() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        try await seed(library)
+        let deletedVerse = verse + 1
+        let key = LampLibrary.noteID(moduleID: "study", reference: deletedVerse)
+        let copy = try #require(try await library.setPersonalVerseNote(
+            reference: deletedVerse, moduleID: "study", content: "Old copy"
+        ))
+        try await library.editableModuleArchive(id: "study").write(to: file("study"))
+        try await library.deleteVerseNote(id: key)
+        let ledger = try await library.personalDeletionLedger()
+        let deletedAt = try #require(ledger.entry(.note, key)?.deletedAt)
+        try #require(deletedAt > Int64(copy.lastModified.timeIntervalSince1970) * 1_000)
+        let bytes = try ledger.encoded()
+        let before = try await tables()
+
+        try await library.erasePersonalData(kinds: all, includingLedger: false, keepingModules: true)
+
+        let after = try await tables()
+        #expect(after["editable_modules"] == before["editable_modules"])
+        for table in ["highlight_sets", "highlights", "highlight_themes", "personal_notes", "personal_devotionals"] {
+            #expect(after[table] == [])
+        }
+        #expect(try await library.personalDeletionLedger().encoded() == bytes)
+        let span = try await library.mergeEditableModuleForSync(
+            from: file("study"), expectedID: "study", expectedKind: .notes
+        )
+        #expect(span.result.importedCount == 1)
+        #expect(try await library.verseNotes(reference: deletedVerse, moduleID: "study").isEmpty)
+        #expect(try await library.verseNotes(reference: verse, moduleID: "study").first?.content == "Local")
+    }
+
     @Test func rollbackKeepsAllKindsFilesAndCaches() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = LampLibrary(rootURL: root)

@@ -5128,8 +5128,11 @@ public actor LampLibrary {
 
     /// Discard interrupted phone staging or reset local data. The sync pass
     /// never calls this. No deletion, presence or module removal is recorded.
-    /// Keep the ledger for a staging retry. A provider switch can clear it
-    /// and keep the editable module records so arrivals merge into them.
+    /// Discarding staging removes editable module records and keeps the ledger.
+    /// Starting fresh on a provider switch keeps both so arrivals merge into
+    /// the existing records. Clearing the ledger on a switch would bring back
+    /// items this device deleted. Only a debug reset clears the ledger, and
+    /// it removes the editable module records too.
     ///
     /// Media removal follows commit and is best effort. Writing workspaces
     /// (documents, Context sources and chats under AgentWorkspaces) and
