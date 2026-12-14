@@ -323,8 +323,8 @@ public struct LampSyncLibraryPass {
         // it runs. Inverted for the pass: a tombstone names a module path and
         // deleting the set behind it needs the set's own ID.
         let highlightModuleIDs = records.highlightModuleIDs(in: source)
-        // And what each file was last agreed as, for the same reason: a
-        // skill file's save time is judged against it.
+        // Installed modules and skill files are dated against the copy
+        // last agreed with this source.
         let agreedAtStart = records
         // Built from the sets that *exist*, not from the whole mapping.
         //
@@ -624,6 +624,9 @@ public struct LampSyncLibraryPass {
             }
         }
         result.gaps += placed.unplaceable
+        // Editable exports can share a module's path. Only the installed
+        // archive has a file date that can say when the reader chose it.
+        let installedArchives = Set(candidates.map(\.url))
 
         // A set can have different names on different servers. Discover this
         // server's name even when the library already has a name from elsewhere.
@@ -891,14 +894,21 @@ public struct LampSyncLibraryPass {
             fromLibraryAt: library.rootURL, fileManager: fileManager
         ).removedAt
         await Self.beforeWorkspaceGather?()
-        let described = try await Task.detached {
+        let (described, installedTimes) = try await Task.detached {
             let workspaces = try await LampSyncLocalFiles.workspaceFiles(
                 inLibraryAt: library.rootURL, stagingIn: exports,
                 includingWorkspaceFiles: syncsWorkspaceFiles, fileManager: fileManager
             )
-            return LampSyncLocalFiles.describe(
-                gatheredSoFar + workspaces, fileManager: fileManager, digests: digests
-            )
+            var times: [String: Int64] = [:]
+            let described = LampSyncLocalFiles.describe(gatheredSoFar + workspaces, digests: digests) { file, identity in
+                guard case .module = file.kind, installedArchives.contains(file.url) else { return }
+                passLibrary.gathered.observedArchive(file.path, identity: identity)
+                times[file.path] = LampSyncSavedAt.installedModuleSavedAt(
+                    digest: file.digest, record: agreed.record(file.path, in: source),
+                    modified: LampFileModification.date(of: identity)
+                )
+            }
+            return (described, times)
         }.value
         // The detached gather does not hear a cancellation; the pass does.
         try Task.checkCancellation()
@@ -1231,13 +1241,14 @@ public struct LampSyncLibraryPass {
             },
             editableModules: states.map { ($0.module.id, $0.module.kind, $0.savedAt) }
         )
+        result.gathered.savedAt.merge(installedTimes) { existing, _ in existing }
         result.gathered.savedAt.merge(sourceTimes) { _, source in source }
         // A skill file changed here since it was last agreed with the server
         // is saved "now", raised past any deletion of it, so an edit another
         // device's removal never saw outlives the removal. The agreed copy
         // has no save time and goes with a removal: its modification time
         // cannot say, since a download dates a file when it arrives and
-        // would outrank a removal made before it (`decisions/0049`). The same
+        // would outrank a removal made before it. The same
         // test the deletion applies to the live file
         // (`LampWritingDocumentMerge.keepsOnDeletion`), so the plan and the
         // act agree.

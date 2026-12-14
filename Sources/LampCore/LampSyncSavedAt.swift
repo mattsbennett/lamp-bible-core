@@ -24,6 +24,18 @@ public enum LampSyncSavedAt {
         Int64(date.timeIntervalSince1970 * 1_000)
     }
 
+    /// A download can arrive after its deletion elsewhere. Even picking the
+    /// agreed bytes again looks like a touch. Only a new path or a known
+    /// change of bytes dates a choice, on this device's clock.
+    static func installedModuleSavedAt(
+        digest: String, record: LampSyncFileRecords.Record?, modified: Date
+    ) -> Int64? {
+        if let record {
+            guard let agreed = record.uploadedDigest, agreed != digest else { return nil }
+        }
+        return milliseconds(modified)
+    }
+
     /// The collections, editable modules and decks, by the path each is published at.
     public static func paths(
         notesLastSaved: Int64?,

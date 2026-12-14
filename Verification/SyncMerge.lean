@@ -3773,9 +3773,27 @@ The plan settles a tombstone against a copy by the copy's last save: saved
 after the deletion, it survives and goes back up; otherwise it goes. A copy
 with no save time always goes, since nothing says the edit came after. So a
 client must report a save time for every copy that holds a person's own
-writing — notes, writing, highlights and decks. Modules and media may go
-without: the server can always supply them again. Each app's gather is held to
-this by its own tests. -/
+writing — notes, writing, highlights and decks. An installed module's date
+counts only for a choice at this source. A record with no digest cannot
+establish a change. Swift tests cover the gather and the file clock. -/
+
+def installedModuleSavedAt (digest : Nat) (record : Option (Option Nat)) (modified : Nat) :
+    Option Nat :=
+  match record with
+  | none => some modified
+  | some none => none
+  | some (some agreed) => if agreed = digest then none else some modified
+
+theorem anAgreedInstallIsNeverDated (digest modified : Nat) :
+    installedModuleSavedAt digest (some (some digest)) modified = none := by
+  simp [installedModuleSavedAt]
+
+theorem anUnrecordedInstallIsDated (digest modified : Nat) :
+    installedModuleSavedAt digest none modified = some modified := rfl
+
+theorem aChangedInstallIsDated (digest agreed modified : Nat) (changed : agreed ≠ digest) :
+    installedModuleSavedAt digest (some (some agreed)) modified = some modified := by
+  simp [installedModuleSavedAt, changed]
 
 theorem anUnreportedSaveLosesToADeletion (changed : Bool) (last : Option Nat) (r d : Nat) :
     (filePlanAction .listed (some ⟨some 0, some r, some d, some r⟩)
@@ -6654,6 +6672,11 @@ def manifestEntries : List ManifestEntry :=
            toString (pruneTombstone e now listed present)]
 
 #eval show IO Unit from do
+  for record in [none, some none, some (some 1), some (some 2)] do
+    for modified in [0, 1250] do
+      IO.println <| conformanceLine "installedModuleSavedAt"
+        ["1", toString record.isSome, optNat record.join, toString modified,
+         optNat (installedModuleSavedAt 1 record modified)]
   let entries : List (Option ManifestEntry) :=
     [none, some ⟨some 5, some 1, none, none⟩, some ⟨some 5, some 1, some 7, some 2⟩,
      some ⟨some 5, some 1, some 7, none⟩, some ⟨none, none, some 7, none⟩,

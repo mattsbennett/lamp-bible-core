@@ -335,7 +335,7 @@ public actor LampLibrary {
         }
         return try installStaged(
             moduleURL: stagedModuleURL, databaseURL: stagedDatabaseURL, fallbackID: fallbackID,
-            staging: staging, verified: verified
+            staging: staging, verified: verified, forSync: expectedID != nil
         )
     }
 
@@ -397,7 +397,7 @@ public actor LampLibrary {
         )
         return try installStaged(
             moduleURL: module, databaseURL: database, fallbackID: nil, staging: staging,
-            verified: verified, sourceDatabase: source
+            verified: verified, forSync: false, sourceDatabase: source
         )
     }
 
@@ -429,7 +429,8 @@ public actor LampLibrary {
 
     private func installStaged(
         moduleURL stagedModuleURL: URL, databaseURL stagedDatabaseURL: URL,
-        fallbackID: String?, staging: URL, verified importable: Importable, sourceDatabase: LampFileIdentity? = nil
+        fallbackID: String?, staging: URL, verified importable: Importable, forSync: Bool,
+        sourceDatabase: LampFileIdentity? = nil
     ) throws -> LampModuleInstallation {
         let module = importable.module
 
@@ -523,6 +524,20 @@ public actor LampLibrary {
         defer { if databaseSource != databaseToStore { try? fileManager.removeItem(at: databaseSource) } }
         let moduleSource = try onVolume(of: installedModuleURL, moduleToStore)
         defer { if moduleSource != moduleToStore { try? fileManager.removeItem(at: moduleSource) } }
+
+        // A copy can inherit a date years before the reader chose it. Stamp
+        // the final archive before either rename, including after repacking.
+        // A download is no choice, even if stripping media changed its digest
+        // or the pass stops before saving the record.
+        if forSync {
+            try fileManager.setAttributes([.modificationDate: Date(timeIntervalSince1970: 0)], ofItemAtPath: moduleSource.path)
+        } else {
+            // The phone already dates its private copy for a pick or a fetch.
+            #if !os(iOS)
+            let chosen = Date(timeIntervalSince1970: Double(Self.nowMilliseconds()) / 1_000)
+            try fileManager.setAttributes([.modificationDate: chosen], ofItemAtPath: moduleSource.path)
+            #endif
+        }
 
         // The pictures go in before the module: a book's have no folder date
         // of their own for sync to see, so a module there first could start a
@@ -963,6 +978,17 @@ public actor LampLibrary {
     /// Does not queue a sync removal or write to the personal deletion ledger.
     public func remove(moduleID: String) throws {
         try removeInstalledFiles(moduleID: moduleID, recordingChoice: true)
+    }
+
+    // A fresh choice during a pass can have the same bytes and a later
+    // date. Recheck the gathered archive under the installer's lock.
+    func removeInstalledModuleDeletedElsewhere(id: String, ifUnchangedSince observed: LampFileIdentity) throws -> Bool {
+        let lock = try lockModuleIDs()
+        defer { lock.unlock() }
+        let archive = installedFileURLs(for: id).archive
+        guard (try? LampFileIdentity(url: archive)) == observed else { return false }
+        try remove(moduleID: id)
+        return true
     }
 
     /// Discards a staged or duplicate copy the reader didn't choose to remove.

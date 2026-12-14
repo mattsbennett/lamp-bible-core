@@ -125,6 +125,15 @@ public enum LampSyncLocalFiles {
         fileManager: FileManager = .default,
         digests: LampSyncDigestCache? = nil
     ) -> Described {
+        describe(candidates, digests: digests) { _, _ in }
+    }
+
+    /// A caller dating a choice needs the time of the file it digested.
+    /// Looking up its path again could date those bytes by a replacement.
+    package static func describe(
+        _ candidates: [Candidate], digests: LampSyncDigestCache?,
+        observing: (LampSyncLocalFile, LampFileIdentity) -> Void
+    ) -> Described {
         var described = Described()
         for candidate in candidates {
             // One open, and the identity, the bytes and the digest all come
@@ -150,11 +159,13 @@ public enum LampSyncLocalFiles {
             // a 540 ms pass over fourteen thousand candidates, most of them
             // already known.
             let digest: String
+            let observed: LampFileIdentity
             if let digests, candidate.kind.keepsDigestAgainstIdentity || candidate.isFixedAtItsPath,
                let identity = try? LampFileIdentity(url: candidate.url),
                digests.keeps(identity),
                let held = digests.digest(at: candidate.url, identity: identity) {
                 digest = held
+                observed = identity
             } else {
                 // Anything that has to be read is read through **one** open,
                 // and the identity it is remembered under comes from that
@@ -169,7 +180,7 @@ public enum LampSyncLocalFiles {
                 // through the link. `0010` rejects that; the upload is where
                 // a refusal is safe.
                 do {
-                    digest = try LampSyncOpenFile.with(candidate.url, followingLinks: true) { file in
+                    (digest, observed) = try LampSyncOpenFile.with(candidate.url, followingLinks: true) { file in
                         let identity = try file.identity()
                         let read = try file.digest()
                         // The same descriptor throughout, so this cannot be a
@@ -183,7 +194,7 @@ public enum LampSyncLocalFiles {
                         if let caching, try file.identity() == identity {
                             caching.remember(read, at: candidate.url, identity: identity)
                         }
-                        return read
+                        return (read, identity)
                     }
                 } catch {
                     described.unreadable.append(
@@ -192,20 +203,21 @@ public enum LampSyncLocalFiles {
                     continue
                 }
             }
-            described.files.append(LampSyncLocalFile(
+            let file = LampSyncLocalFile(
                 path: candidate.path,
                 kind: candidate.kind,
                 url: candidate.url,
                 digest: digest,
                 isFixedAtItsPath: candidate.isFixedAtItsPath
-            ))
+            )
+            observing(file, observed)
+            described.files.append(file)
         }
         return described
     }
 
     /// Each described file in the form the plan reads, with `savedAt` looked
-    /// up per path — a module file has no save time of its own, so a caller
-    /// with nothing better passes nil and lets the manifest's own times rule.
+    /// up per path. A caller with no evidence of a save passes nil.
     public static func locals(
         _ files: [LampSyncLocalFile],
         records: LampSyncFileRecords,

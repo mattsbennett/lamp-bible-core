@@ -1,5 +1,5 @@
 import Foundation
-import LampCore
+@testable import LampCore
 import LampModuleKit
 import Testing
 
@@ -76,5 +76,150 @@ struct LampSyncSavedAtTests {
 
         #expect(LampSyncSavedAt.lastSaved(.note, in: ledger) == 900)
         #expect(LampSyncSavedAt.lastSaved(.devotional, in: ledger) == nil)
+    }
+}
+
+@MainActor
+struct LampSyncLibraryPassInstalledModuleTests {
+    private typealias Client = LampSyncLibraryPassInstallChecksTests.Client
+    private let path = "Books/study.lamp"
+    private let deletion: Int64 = 1_800_000_000_000
+    private let chosen = Date(timeIntervalSince1970: 1_800_000_001)
+
+    /// A record on another server says nothing here. Run the pass with
+    /// its clock behind the deletion so only supersede can restore membership.
+    @Test(arguments: [false, true])
+    func aLaterHandInstallSupersedesDeletion(changed: Bool) async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let file = try SyncModuleFixture.studyBook(in: client.root)
+        let old = Date(timeIntervalSince1970: 1_600_000_000)
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: file.path)
+        let bytes = try Data(contentsOf: file)
+        try await LampLibrary.$fixedMilliseconds.withValue(deletion + 1_000) {
+            _ = try await client.library.install(from: file)
+        }
+        let archive = try #require(try await client.library.installedModuleFiles().first)
+        #expect(LampFileModification.date(of: archive.fileURL) == chosen)
+        #expect(LampFileModification.date(of: file) == old)
+        var records = LampSyncFileRecords()
+        records.recordInstall(path, in: "other", revision: "r", digest: LampSyncContentRevision.digest(for: bytes))
+        if changed {
+            records.recordInstall(path, in: client.source, revision: "r", digest: "earlier")
+        }
+        try records.save(toLibraryAt: client.library.rootURL)
+        try await client.store.seed(.init(manifest: LampSyncLibraryManifest().removing(path, at: deletion, revision: "r")))
+
+        _ = try await LampLibrary.$fixedMilliseconds.withValue(deletion - 1_000) { try await client.pass() }
+        let outcome = try #require(client.lastOutcome)
+        #expect(outcome.failures.isEmpty)
+        #expect(outcome.uploaded.contains(path))
+        #expect(outcome.deletedLocally.isEmpty)
+        #expect(client.store.body(at: path) == bytes)
+        #expect(outcome.written?.bundle.manifest.entry(at: path)?.isMember == true)
+    }
+
+    /// Even a new path needs a strictly later choice. A slow clock or a
+    /// tie cannot turn this pass's time into the time the file was chosen.
+    @Test(arguments: [0, -1_000] as [Int64])
+    func aPickNoLaterThanDeletionGoes(offset: Int64) async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let file = try SyncModuleFixture.studyBook(in: client.root)
+        try FileManager.default.setAttributes([.modificationDate: chosen], ofItemAtPath: file.path)
+        try await LampLibrary.$fixedMilliseconds.withValue(deletion + offset) {
+            _ = try await client.library.install(from: file)
+        }
+        try await client.store.seed(.init(manifest: LampSyncLibraryManifest().removing(path, at: deletion, revision: nil)))
+        _ = try await LampLibrary.$fixedMilliseconds.withValue(deletion + 2_000) { try await client.pass() }
+        #expect(client.lastOutcome?.deletedLocally == [path])
+    }
+
+    @Test(arguments: [false, true])
+    func aPickDuringThePassIsJudgedOnTheNextPass(agreed: Bool) async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let library = client.library
+        let file = try SyncModuleFixture.studyBook(in: client.root)
+        try await LampLibrary.$fixedMilliseconds.withValue(deletion - 1_000) {
+            _ = try await library.install(from: file)
+        }
+        let bytes = try Data(contentsOf: file)
+        if agreed {
+            var records = LampSyncFileRecords()
+            records.recordInstall(path, in: client.source, revision: "r", digest: LampSyncContentRevision.digest(for: bytes))
+            try records.save(toLibraryAt: library.rootURL)
+        }
+        let other = SyncModuleFixture.daily
+        let revision = try await client.store.write(
+            fileAt: other.file(in: client.root, content: "Morning"), to: other.path, condition: .ifAbsent
+        )
+        let manifest = try LampSyncLibraryManifest()
+            .removing(path, at: deletion, revision: nil)
+            .recordingWrite(other.path, revision: revision, replacing: nil, at: deletion)
+        try await client.store.seed(.init(manifest: manifest))
+        client.store.beforeDownload(other.path) { try await library.install(from: file) }
+        try await LampLibrary.$fixedMilliseconds.withValue(deletion + 1_000) {
+            _ = try await client.pass()
+            #expect(!client.store.isArmed(other.path))
+            #expect(client.lastOutcome?.changedDuringPass == [path])
+            #expect(client.lastOutcome?.deletedLocally == [])
+            _ = try await client.pass()
+            if agreed {
+                #expect(client.lastOutcome?.deletedLocally == [path])
+                #expect(client.store.body(at: path) == nil)
+            } else {
+                #expect(client.lastOutcome?.uploaded.contains(path) == true)
+                #expect(client.store.body(at: path) == bytes)
+            }
+        }
+    }
+
+    enum Copy: CaseIterable { case download, sameBytesPickedAgain, conversion }
+
+    @Test(arguments: Copy.allCases)
+    func anAgreedInstallHasNoSaveTime(_ copy: Copy) async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let file = try SyncModuleFixture.studyBook(in: client.root)
+        let digest = LampSyncContentRevision.digest(for: try Data(contentsOf: file))
+        let manifest = try LampSyncLibraryManifest().removing(path, at: deletion, revision: nil)
+        try await LampLibrary.$fixedMilliseconds.withValue(deletion + 1_000) {
+            if copy == .conversion {
+                // Conversion seeds the active source with the stored archive's
+                // digest and the revision it fetched, without a pass here.
+                try await client.library.install(from: file)
+                var records = LampSyncFileRecords()
+                records.recordInstall(path, in: client.source, revision: "converted", digest: digest)
+                try records.save(toLibraryAt: client.library.rootURL)
+                try await client.store.seed(.init(manifest: manifest))
+            } else {
+                try await client.store.seed(.init())
+                let revision = try #require(try await client.store.write(fileAt: file, to: path, condition: .ifAbsent))
+                try #require(try await client.pass().contains(path))
+                let archive = try #require(try await client.library.installedModuleFiles().first)
+                #expect(LampFileModification.date(of: archive.fileURL) == Date(timeIntervalSince1970: 0))
+                try await client.store.delete(path: path, condition: .ifRevision(revision))
+                let bundle = LampSyncFolderLayout.bundlePath
+                let current = try #require(try await client.store.revision(path: bundle))
+                _ = try await client.store.write(
+                    LampSyncSettingsBundle(manifest: manifest).encoded(), to: bundle, condition: .ifRevision(current)
+                )
+                if copy == .sameBytesPickedAgain {
+                    try await client.library.install(from: file)
+                } else {
+                    try FileManager.default.setAttributes([.modificationDate: chosen], ofItemAtPath: archive.fileURL.path)
+                }
+            }
+            let archive = try #require(try await client.library.installedModuleFiles().first)
+            let record = try #require(client.record(path))
+            try #require(record.uploadedDigest == digest)
+            try #require(LampFileModification.date(of: archive.fileURL) == chosen)
+            #expect(LampSyncSavedAt.installedModuleSavedAt(digest: digest, record: record, modified: chosen) == nil)
+            _ = try await client.pass()
+            #expect(client.lastOutcome?.deletedLocally == [path])
+            #expect(client.store.body(at: path) == nil)
+            #expect(try await client.library.installedModuleFiles().isEmpty)
+        }
     }
 }

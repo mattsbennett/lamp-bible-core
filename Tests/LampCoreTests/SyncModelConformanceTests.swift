@@ -104,7 +104,7 @@ struct SyncModelConformanceTests {
         "selectedCandidateIndex", "moduleFolderListing", "initialSync",
         "mediaBatchComplete", "macHighlightAllowsPublish", "archiveCaptureChoice",
         "sameColumn", "manifestMerge", "recordWrite", "adoptFile", "pruneTombstone",
-        "filePlanAction", "deleteTarget", "listedRevision", "fetchedAgain", "recordsAdeletion",
+        "filePlanAction", "installedModuleSavedAt", "deleteTarget", "listedRevision", "fetchedAgain", "recordsAdeletion",
         "reviewWording", "reviewRouting", "reviewFate",
         "deletionNotCarriedOut", "settingsUpdate", "bundlePathHolds", "directoryWrite",
         "directoryDelete", "emptyBundlePath", "versionMerges", "settingsWrite", "versionMerge",
@@ -1041,6 +1041,17 @@ struct SyncModelConformanceTests {
             let entry = manifestEntry(f[0], at: f[2] == "true" ? path : "WritingMedia/m/w/a.png")
             return LampSyncLibraryManifest.prunes(entry, now: Int64(f[1])!, present: f[3] == "true")
                 == (f[4] == "true")
+        }
+    }
+
+    @Test func installedModuleSavedAt() throws {
+        try conform("installedModuleSavedAt") { f in
+            let record = f[1] == "true"
+                ? LampSyncFileRecords.Record(uploadedDigest: f[2] == "-" ? nil : f[2]) : nil
+            let saved = LampSyncSavedAt.installedModuleSavedAt(
+                digest: f[0], record: record, modified: Date(timeIntervalSince1970: Double(f[3])! / 1_000)
+            )
+            return saved == Int64(f[4])
         }
     }
 

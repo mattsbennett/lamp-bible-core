@@ -17,7 +17,11 @@ import Foundation
 public enum LampFileModification {
     public static func date(of url: URL) -> Date? {
         guard let identity = try? LampFileIdentity(url: url) else { return nil }
-        return Date(
+        return date(of: identity)
+    }
+
+    package static func date(of identity: LampFileIdentity) -> Date {
+        Date(
             timeIntervalSince1970: Double(identity.modifiedSeconds)
                 + Double(identity.modifiedNanoseconds) / 1_000_000_000
         )

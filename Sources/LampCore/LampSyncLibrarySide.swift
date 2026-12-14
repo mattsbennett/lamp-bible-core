@@ -120,7 +120,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         }
     }
 
-    /// What the gather read of each editable collection as it exported it,
+    /// What the gather read of installed archives and editable collections,
     /// so `install` can tell whether the reader changed one since.
     ///
     /// The pass plans from the gathered export, and an edit made to the
@@ -137,6 +137,15 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         // library what it holds. Such a file must never become an install.
         private var modules: [LampExactID: LampLibrary.PersonalRevision] = [:]
         private var removedWritings: [LampExactID: [String]] = [:]
+        private var observedArchives: [LampExactID: LampFileIdentity] = [:]
+
+        func observedArchive(_ path: String, identity: LampFileIdentity) {
+            lock.withLock { observedArchives[LampExactID(path)] = identity }
+        }
+
+        func observedArchive(_ path: String) -> LampFileIdentity? {
+            lock.withLock { observedArchives[LampExactID(path)] }
+        }
 
         func appliedLedger(removing writings: [LampExactID: [String]]) {
             lock.withLock { removedWritings = writings }
@@ -1094,6 +1103,10 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                 guard try await library.removeEditableModuleDeletedElsewhere(
                     id: moduleID, kind: module.kind, ifUnchangedSince: gathered.revision(of: moduleID),
                     writingsRemovedByLedger: gathered.writingsRemovedByLedger(in: moduleID)
+                ) else { throw LampSyncBundlePass.ChangedDuringPass() }
+            } else if let observed = gathered.observedArchive(path) {
+                guard try await library.removeInstalledModuleDeletedElsewhere(
+                    id: moduleID, ifUnchangedSince: observed
                 ) else { throw LampSyncBundlePass.ChangedDuringPass() }
             } else {
                 try await library.remove(moduleID: moduleID)
