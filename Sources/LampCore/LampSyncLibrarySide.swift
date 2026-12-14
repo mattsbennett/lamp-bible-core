@@ -422,7 +422,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             // stored module differ and publishes it stripped, and the
             // pictures beside it as members of their own (plan D7).
             let installation = try await library.installReporting(
-                from: try named(url, as: path), expectedID: id, expectedKind: expected
+                from: try named(url, as: path), dating: .fetched, expectedID: id, expectedKind: expected
             )
             let installed = installation.module
             logMedia(installation.media, of: path)

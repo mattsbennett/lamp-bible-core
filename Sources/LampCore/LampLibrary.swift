@@ -270,6 +270,21 @@ public actor LampLibrary {
             }
     }
 
+    enum InstallDating {
+        case choice, fetched, keep
+
+        // The phone dates its private copy before handing it to the library.
+        static func forImport(onPhone: Bool) -> Self {
+            onPhone ? .keep : .choice
+        }
+
+        #if os(iOS)
+        static let localImport = forImport(onPhone: true)
+        #else
+        static let localImport = forImport(onPhone: false)
+        #endif
+    }
+
     @discardableResult
     public func install(from sourceURL: URL) throws -> LampInstalledModule {
         try installReporting(from: sourceURL).module
@@ -281,13 +296,13 @@ public actor LampLibrary {
     /// module goes in, and the module is stored without them.
     @discardableResult
     public func installReporting(from sourceURL: URL) throws -> LampModuleInstallation {
-        try installReporting(from: sourceURL, expectedID: nil, expectedKind: nil)
+        try installReporting(from: sourceURL, dating: .localImport)
     }
 
     /// Sync supplies the ID from the filename and the kind from the
     /// folder. Inspect the staged copy that would replace the installed files.
     func installReporting(
-        from sourceURL: URL, expectedID: String?, expectedKind: LampModuleKind?
+        from sourceURL: URL, dating: InstallDating, expectedID: String? = nil, expectedKind: LampModuleKind? = nil
     ) throws -> LampModuleInstallation {
         // Installing replaces a database file that a cached connection may be
         // holding open, so no connection outlives this call.
@@ -335,7 +350,7 @@ public actor LampLibrary {
         }
         return try installStaged(
             moduleURL: stagedModuleURL, databaseURL: stagedDatabaseURL, fallbackID: fallbackID,
-            staging: staging, verified: verified, forSync: expectedID != nil
+            staging: staging, verified: verified, dating: dating
         )
     }
 
@@ -397,7 +412,7 @@ public actor LampLibrary {
         )
         return try installStaged(
             moduleURL: module, databaseURL: database, fallbackID: nil, staging: staging,
-            verified: verified, forSync: false, sourceDatabase: source
+            verified: verified, dating: .localImport, sourceDatabase: source
         )
     }
 
@@ -429,7 +444,7 @@ public actor LampLibrary {
 
     private func installStaged(
         moduleURL stagedModuleURL: URL, databaseURL stagedDatabaseURL: URL,
-        fallbackID: String?, staging: URL, verified importable: Importable, forSync: Bool,
+        fallbackID: String?, staging: URL, verified importable: Importable, dating: InstallDating,
         sourceDatabase: LampFileIdentity? = nil
     ) throws -> LampModuleInstallation {
         let module = importable.module
@@ -529,14 +544,14 @@ public actor LampLibrary {
         // the final archive before either rename, including after repacking.
         // A download is no choice, even if stripping media changed its digest
         // or the pass stops before saving the record.
-        if forSync {
-            try fileManager.setAttributes([.modificationDate: Date(timeIntervalSince1970: 0)], ofItemAtPath: moduleSource.path)
-        } else {
-            // The phone already dates its private copy for a pick or a fetch.
-            #if !os(iOS)
+        switch dating {
+        case .choice:
             let chosen = Date(timeIntervalSince1970: Double(Self.nowMilliseconds()) / 1_000)
             try fileManager.setAttributes([.modificationDate: chosen], ofItemAtPath: moduleSource.path)
-            #endif
+        case .fetched:
+            try fileManager.setAttributes([.modificationDate: Date(timeIntervalSince1970: 0)], ofItemAtPath: moduleSource.path)
+        case .keep:
+            break
         }
 
         // The pictures go in before the module: a book's have no folder date
@@ -980,22 +995,40 @@ public actor LampLibrary {
         try removeInstalledFiles(moduleID: moduleID, recordingChoice: true)
     }
 
-    // A fresh choice during a pass can have the same bytes and a later
-    // date. Recheck the gathered archive under the installer's lock.
-    func removeInstalledModuleDeletedElsewhere(id: String, ifUnchangedSince observed: LampFileIdentity) throws -> Bool {
+    // The gather already hashed this archive. Do not stamp a pick that
+    // landed since, and give the deletion check the identity after stamping.
+    func clearInstalledArrivalDate(
+        at archive: URL, ifUnchangedSince observed: LampFileIdentity
+    ) throws -> LampFileIdentity? {
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
-        let archive = installedFileURLs(for: id).archive
-        guard (try? LampFileIdentity(url: archive)) == observed else { return false }
-        try remove(moduleID: id)
-        return true
+        guard try LampFileIdentity(regularFileAt: archive) == observed else { return nil }
+        try fileManager.setAttributes([.modificationDate: Date(timeIntervalSince1970: 0)], ofItemAtPath: archive.path)
+        return try LampFileIdentity(regularFileAt: archive)
+    }
+
+    func removeInstalledModuleDeletedElsewhere(id: String, ifUnchangedSince observed: LampFileIdentity) throws -> Bool {
+        try removeInstalledFiles(moduleID: id, ifUnchangedSince: observed, recordingChoice: true)
     }
 
     /// Discards a staged or duplicate copy the reader didn't choose to remove.
     /// Leaves plan selection, completed readings, sync ledgers and the removal
-    /// queue untouched.
-    public func discardInstalledCopy(moduleID: String) throws {
-        try removeInstalledFiles(moduleID: moduleID, recordingChoice: false)
+    /// queue untouched. Returns false if the archive changed or disappeared.
+    public func discardInstalledCopy(moduleID: String, ifUnchangedSince observed: LampFileIdentity) throws -> Bool {
+        try removeInstalledFiles(moduleID: moduleID, ifUnchangedSince: observed, recordingChoice: false)
+    }
+
+    // A fresh choice can have the same bytes and a later date. Recheck
+    // the gathered archive under the installer's lock.
+    private func removeInstalledFiles(
+        moduleID: String, ifUnchangedSince observed: LampFileIdentity, recordingChoice: Bool
+    ) throws -> Bool {
+        let lock = try lockModuleIDs()
+        defer { lock.unlock() }
+        let archive = installedFileURLs(for: moduleID).archive
+        guard (try? LampFileIdentity(regularFileAt: archive)) == observed else { return false }
+        try removeInstalledFiles(moduleID: moduleID, recordingChoice: recordingChoice)
+        return true
     }
 
     private func removeInstalledFiles(moduleID: String, recordingChoice: Bool) throws {
@@ -7208,7 +7241,7 @@ public actor LampLibrary {
         for module in backup.installed {
             try Task.checkCancellation()
             do {
-                try install(from: module)
+                _ = try installReporting(from: module, dating: .fetched)
             } catch LampLibraryError.reservedModuleIdentifier(let id) where LampPersonalModule(rawValue: id) == nil {
                 // The install checks two reservations under the ID lock.
                 // Personal collection IDs remain invalid in a backup.

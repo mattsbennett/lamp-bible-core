@@ -72,6 +72,8 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
 
     public var formatVersion = LampSyncFileRecords.currentFormatVersion
     public var sources: [String: Source] = [:]
+    /// Absent in records written before downloads were stamped at the epoch.
+    package var migratedInstalledModuleDates: Bool?
 
     public init() {}
 
@@ -79,6 +81,17 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
 
     public func record(_ path: String, in source: String) -> Record? {
         sources[source]?.files[path]
+    }
+
+    /// Only the bytes can be recognised across sources. Never plan against
+    /// a revision from a different provider.
+    package func recordForDatingInstalledModule(_ path: String, in source: String, digest: String) -> Record? {
+        let active = record(path, in: source)
+        if active?.uploadedDigest == digest { return active }
+        for other in sources.values {
+            if let match = other.files[path], match.uploadedDigest == digest { return match }
+        }
+        return active
     }
 
     /// Whether a file whose current digest is `digest` differs from what this
@@ -216,13 +229,20 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
         fromLibraryAt libraryRoot: URL,
         fileManager: FileManager = .default
     ) -> LampSyncFileRecords {
+        readIfAvailable(fromLibraryAt: libraryRoot, fileManager: fileManager) ?? LampSyncFileRecords()
+    }
+
+    /// An empty history is evidence of a new path only if we could read it.
+    package static func readIfAvailable(
+        fromLibraryAt libraryRoot: URL, fileManager: FileManager
+    ) -> LampSyncFileRecords? {
         let url = url(inLibraryAt: libraryRoot)
         guard fileManager.fileExists(atPath: url.path),
               (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink != true,
               let data = try? Data(contentsOf: url),
               let records = try? JSONDecoder().decode(LampSyncFileRecords.self, from: data),
               records.formatVersion <= currentFormatVersion
-        else { return LampSyncFileRecords() }
+        else { return nil }
         return records.atFormatFourPaths()
     }
 

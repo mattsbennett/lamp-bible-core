@@ -105,9 +105,6 @@ So a skill deleted on one Mac came back from the server on the next pass.
   dates a file when it arrives, so a Mac that had only fetched the old copy
   outranked a removal made before the fetch, and published the removed
   skill again. Codex's second review of step 5 found it.
-  Installed modules keep the same protection for agreed copies, counting
-  the file date as a choice only when the active source has no record of
-  the path or the bytes differ from its recorded digest.
 - **A record of when the editor saved each file.** It misses every edit made
   outside Lamp's editor, in the Finder or another editor, and adds state to
   keep out of the export.

@@ -86,7 +86,122 @@ struct LampSyncLibraryPassInstalledModuleTests {
     private let deletion: Int64 = 1_800_000_000_000
     private let chosen = Date(timeIntervalSince1970: 1_800_000_001)
 
-    /// A record on another server says nothing here. Run the pass with
+    /// The old downloader left the arrival date on disk. Even after the
+    /// migration a touch of those same bytes must not revive them.
+    @Test(arguments: [false, true])
+    func switchingSourcesHonoursTheNewSourcesDeletion(afterMigration: Bool) async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let file = try SyncModuleFixture.studyBook(in: client.root)
+        let digest = LampSyncContentRevision.digest(for: try Data(contentsOf: file))
+        try await LampLibrary.$fixedMilliseconds.withValue(deletion + 1_000) {
+            try await client.library.install(from: file)
+            var records = LampSyncFileRecords()
+            records.recordInstall(path, in: client.source, revision: "old", digest: digest)
+            try records.save(toLibraryAt: client.library.rootURL)
+            if afterMigration {
+                try await client.store.seed(.init())
+                _ = try await client.pass()
+                try #require(client.record(path)?.uploadedDigest == digest)
+                try await client.library.install(from: file)
+            }
+            let archive = try #require(try await client.library.installedModuleFiles().first)
+            try #require(LampFileModification.date(of: archive.fileURL) == chosen)
+            let other = LampSyncLibraryPassInstallChecksTests.MemoryStore()
+            try await other.seed(.init(manifest: LampSyncLibraryManifest().removing(path, at: deletion, revision: nil)))
+            _ = try await client.pass(secondStore: other)
+            #expect(client.lastOutcome?.deletedLocally == [path])
+            #expect(other.body(at: path) == nil)
+            #expect(try await client.library.installedModuleFiles().isEmpty)
+        }
+    }
+
+    @Test func migrationClearsOnlyAgreedArrivalDatesOnce() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let file = try SyncModuleFixture.studyBook(in: client.root)
+        let digest = LampSyncContentRevision.digest(for: try Data(contentsOf: file))
+        try await LampLibrary.$fixedMilliseconds.withValue(deletion + 1_000) {
+            try await client.library.install(from: file)
+            let archive = try #require(try await client.library.installedModuleFiles().first)
+            var records = LampSyncFileRecords()
+            records.recordInstall(path, in: "other", revision: "old", digest: digest)
+            records.recordInstall(path, in: client.source, revision: "new", digest: "different")
+            try records.save(toLibraryAt: client.library.rootURL)
+            try await client.store.seed(.init())
+            _ = try await client.pass()
+            #expect(LampFileModification.date(of: archive.fileURL) == Date(timeIntervalSince1970: 0))
+            try await client.library.install(from: file)
+            _ = try await client.pass()
+            #expect(LampFileModification.date(of: archive.fileURL) == chosen)
+        }
+    }
+
+    enum LostRecords: CaseIterable { case missing, corrupt, newer }
+
+    @Test(arguments: LostRecords.allCases)
+    func unavailableRecordsCannotDateAnInstall(_ loss: LostRecords) async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let file = try SyncModuleFixture.studyBook(in: client.root)
+        let root = client.library.rootURL
+        try await LampLibrary.$fixedMilliseconds.withValue(deletion + 1_000) {
+            try await client.library.install(from: file)
+            switch loss {
+            case .missing: break
+            case .corrupt:
+                try Data("broken".utf8).write(to: LampSyncFileRecords.url(inLibraryAt: root))
+            case .newer:
+                var records = LampSyncFileRecords()
+                records.formatVersion += 1
+                try records.save(toLibraryAt: root)
+            }
+            try await client.store.seed(.init(manifest: LampSyncLibraryManifest().removing(path, at: deletion, revision: nil)))
+            _ = try await client.pass()
+            #expect(client.lastOutcome?.deletedLocally == [path])
+            #expect(client.store.body(at: path) == nil)
+        }
+    }
+
+    @Test func restoringABackupDoesNotUndoALaterDeletion() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let source = LampLibrary(rootURL: client.root.appendingPathComponent("Earlier"))
+        let backup = client.root.appendingPathComponent("Backup")
+        let file = try SyncModuleFixture.studyBook(in: client.root)
+        try await LampLibrary.$fixedMilliseconds.withValue(deletion - 1_000) {
+            try await source.install(from: file)
+            _ = try await source.exportPortableBackup(to: backup)
+        }
+        try LampSyncFileRecords().save(toLibraryAt: client.library.rootURL)
+        try await client.store.seed(.init(manifest: LampSyncLibraryManifest().removing(path, at: deletion, revision: nil)))
+        try await LampLibrary.$fixedMilliseconds.withValue(deletion + 1_000) {
+            try await client.library.restorePortableBackup(from: backup)
+            let archive = try #require(try await client.library.installedModuleFiles().first)
+            #expect(LampFileModification.date(of: archive.fileURL) == Date(timeIntervalSince1970: 0))
+            _ = try await client.pass()
+            #expect(client.lastOutcome?.deletedLocally == [path])
+            #expect(client.store.body(at: path) == nil)
+        }
+    }
+
+    @Test func thePhoneKeepsItsOwnChoiceAndFetchDates() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let file = try SyncModuleFixture.studyBook(in: client.root)
+        for date in [chosen, Date(timeIntervalSince1970: 0)] {
+            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion + 2_000) {
+                _ = try await client.library.installReporting(
+                    from: file, dating: .forImport(onPhone: true)
+                )
+            }
+            let archive = try #require(try await client.library.installedModuleFiles().first)
+            #expect(LampFileModification.date(of: archive.fileURL) == date)
+        }
+    }
+
+    /// No source has agreed these bytes. Run the pass with
     /// its clock behind the deletion so only supersede can restore membership.
     @Test(arguments: [false, true])
     func aLaterHandInstallSupersedesDeletion(changed: Bool) async throws {
@@ -103,7 +218,7 @@ struct LampSyncLibraryPassInstalledModuleTests {
         #expect(LampFileModification.date(of: archive.fileURL) == chosen)
         #expect(LampFileModification.date(of: file) == old)
         var records = LampSyncFileRecords()
-        records.recordInstall(path, in: "other", revision: "r", digest: LampSyncContentRevision.digest(for: bytes))
+        records.recordInstall(path, in: "other", revision: "r", digest: "other bytes")
         if changed {
             records.recordInstall(path, in: client.source, revision: "r", digest: "earlier")
         }
@@ -115,6 +230,7 @@ struct LampSyncLibraryPassInstalledModuleTests {
         #expect(outcome.failures.isEmpty)
         #expect(outcome.uploaded.contains(path))
         #expect(outcome.deletedLocally.isEmpty)
+        #expect(LampFileModification.date(of: archive.fileURL) == chosen)
         #expect(client.store.body(at: path) == bytes)
         #expect(outcome.written?.bundle.manifest.entry(at: path)?.isMember == true)
     }
@@ -127,6 +243,7 @@ struct LampSyncLibraryPassInstalledModuleTests {
         defer { client.remove() }
         let file = try SyncModuleFixture.studyBook(in: client.root)
         try FileManager.default.setAttributes([.modificationDate: chosen], ofItemAtPath: file.path)
+        try LampSyncFileRecords().save(toLibraryAt: client.library.rootURL)
         try await LampLibrary.$fixedMilliseconds.withValue(deletion + offset) {
             _ = try await client.library.install(from: file)
         }
@@ -145,11 +262,11 @@ struct LampSyncLibraryPassInstalledModuleTests {
             _ = try await library.install(from: file)
         }
         let bytes = try Data(contentsOf: file)
+        var records = LampSyncFileRecords()
         if agreed {
-            var records = LampSyncFileRecords()
             records.recordInstall(path, in: client.source, revision: "r", digest: LampSyncContentRevision.digest(for: bytes))
-            try records.save(toLibraryAt: library.rootURL)
         }
+        try records.save(toLibraryAt: library.rootURL)
         let other = SyncModuleFixture.daily
         let revision = try await client.store.write(
             fileAt: other.file(in: client.root, content: "Morning"), to: other.path, condition: .ifAbsent

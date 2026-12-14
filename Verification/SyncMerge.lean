@@ -3774,26 +3774,48 @@ after the deletion, it survives and goes back up; otherwise it goes. A copy
 with no save time always goes, since nothing says the edit came after. So a
 client must report a save time for every copy that holds a person's own
 writing — notes, writing, highlights and decks. An installed module's date
-counts only for a choice at this source. A record with no digest cannot
-establish a change. Swift tests cover the gather and the file clock. -/
+counts only for a choice. Swift selects a matching record from any source
+before falling back to the active record. A record with no digest cannot
+establish a change. Zero marks an undated archive. -/
 
 def installedModuleSavedAt (digest : Nat) (record : Option (Option Nat)) (modified : Nat) :
     Option Nat :=
-  match record with
-  | none => some modified
-  | some none => none
-  | some (some agreed) => if agreed = digest then none else some modified
+  if modified = 0 then none else
+    match record with
+    | none => some modified
+    | some none => none
+    | some (some agreed) => if agreed = digest then none else some modified
 
 theorem anAgreedInstallIsNeverDated (digest modified : Nat) :
     installedModuleSavedAt digest (some (some digest)) modified = none := by
   simp [installedModuleSavedAt]
 
-theorem anUnrecordedInstallIsDated (digest modified : Nat) :
-    installedModuleSavedAt digest none modified = some modified := rfl
+theorem anUnrecordedInstallIsDated (digest modified : Nat) (dated : modified ≠ 0) :
+    installedModuleSavedAt digest none modified = some modified := by
+  simp [installedModuleSavedAt, dated]
 
-theorem aChangedInstallIsDated (digest agreed modified : Nat) (changed : agreed ≠ digest) :
+theorem aChangedInstallIsDated (digest agreed modified : Nat) (changed : agreed ≠ digest)
+    (dated : modified ≠ 0) :
     installedModuleSavedAt digest (some (some agreed)) modified = some modified := by
-  simp [installedModuleSavedAt, changed]
+  simp [installedModuleSavedAt, changed, dated]
+
+-- The tombstone still covers the listed revision, or it has already been reaped.
+theorem aTombstoneDeletesAnAgreedInstall (changed : Bool) (last listed : Option Nat)
+    (digest modified d : Nat) :
+    (filePlanAction .listed (some ⟨none, none, some d, listed⟩)
+      (some ⟨changed, last, installedModuleSavedAt digest (some (some digest)) modified⟩)
+      none listed).deleteLocally = true := by
+  rw [anAgreedInstallIsNeverDated]
+  cases listed <;> simp [filePlanAction, entryIsMember, deletesRevision, savedAfter]
+
+theorem aLaterChoiceSupersedesATombstone (changed : Bool) (last listed : Option Nat)
+    (digest modified d : Nat) (record : Option (Option Nat))
+    (dated : installedModuleSavedAt digest record modified = some modified) (later : d < modified) :
+    (filePlanAction .listed (some ⟨none, none, some d, listed⟩)
+      (some ⟨changed, last, installedModuleSavedAt digest record modified⟩)
+      none listed).supersede = some d := by
+  rw [dated]
+  cases listed <;> simp [filePlanAction, entryIsMember, deletesRevision, savedAfter, later]
 
 theorem anUnreportedSaveLosesToADeletion (changed : Bool) (last : Option Nat) (r d : Nat) :
     (filePlanAction .listed (some ⟨some 0, some r, some d, some r⟩)

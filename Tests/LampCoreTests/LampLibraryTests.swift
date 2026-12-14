@@ -1256,6 +1256,32 @@ struct LampLibraryTests {
         return library
     }
 
+    @Test func discardKeepsAReplacementInstalledAfterTheCheck() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try await installTestPlan(at: root)
+        let archive = try #require(try await library.installedModuleFiles().first?.fileURL)
+        // Identical bytes and identical dates still belong to different installs.
+        let date = Date(timeIntervalSince1970: 1_800_000_001)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: archive.path)
+        let observed = try LampFileIdentity(url: archive)
+        let other = LampLibrary(rootURL: library.rootURL)
+        try await other.install(from: root.appendingPathComponent("TEST_PLAN.lamp"))
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: archive.path)
+        let replacement = try LampFileIdentity(url: archive)
+        try #require(replacement != observed)
+        #expect(try await !library.discardInstalledCopy(moduleID: "TEST_PLAN", ifUnchangedSince: observed))
+        #expect(try LampFileIdentity(url: archive) == replacement)
+        #expect(try await library.installedModuleFiles().count == 1)
+    }
+
+    @Test func thePublicSaveTimeIgnoresAnEpochStamp() {
+        #expect(LampSyncSavedAt.installedModuleSavedAt(
+            digest: "new", record: nil, modified: Date(timeIntervalSince1970: 0)
+        ) == nil)
+    }
+
     @Test func discardingInstalledCopyKeepsPlanProgressAndSyncRecords() async throws {
         let fixtureURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("lamp-plan-library-tests-\(UUID().uuidString)", isDirectory: true)
@@ -1275,7 +1301,8 @@ struct LampLibraryTests {
         let progress = try await library.planProgressLedger()
         let deletions = try await library.personalDeletionLedger()
 
-        try await library.discardInstalledCopy(moduleID: "TEST_PLAN")
+        let observed = try LampFileIdentity(url: archive)
+        #expect(try await library.discardInstalledCopy(moduleID: "TEST_PLAN", ifUnchangedSince: observed))
 
         #expect(!FileManager.default.fileExists(atPath: archive.path))
         #expect(!FileManager.default.fileExists(atPath: database.path))

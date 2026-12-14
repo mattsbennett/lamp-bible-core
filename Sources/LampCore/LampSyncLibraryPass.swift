@@ -299,9 +299,11 @@ public struct LampSyncLibraryPass {
         // (`saveRecords`).
         let recordsRoot = library.rootURL
         let recordsFiles = fileManager
-        var records = await Task.detached {
-            LampSyncFileRecords.load(fromLibraryAt: recordsRoot, fileManager: recordsFiles)
+        let loaded = await Task.detached {
+            LampSyncFileRecords.readIfAvailable(fromLibraryAt: recordsRoot, fileManager: recordsFiles)
         }.value
+        var records = loaded ?? LampSyncFileRecords()
+        var migratedInstalledDates = false
         // And once more before the server is touched.
         try Task.checkCancellation()
         // The mapping used to live in a client's defaults alone. Seeded
@@ -323,8 +325,8 @@ public struct LampSyncLibraryPass {
         // it runs. Inverted for the pass: a tombstone names a module path and
         // deleting the set behind it needs the set's own ID.
         let highlightModuleIDs = records.highlightModuleIDs(in: source)
-        // Installed modules and skill files are dated against the copy
-        // last agreed with this source.
+        // Skills use the active source. A module may have arrived from
+        // any source, so its digest is checked against them all.
         let agreedAtStart = records
         // Built from the sets that *exist*, not from the whole mapping.
         //
@@ -423,9 +425,10 @@ public struct LampSyncLibraryPass {
                     library: library, store: store, source: source,
                     exports: exports, staging: staging,
                     highlightModuleIDs: highlightModuleIDs, manifest: manifest,
-                    agreed: agreedAtStart,
+                    agreed: agreedAtStart, canDateInstalls: loaded != nil,
                     passLibrary: passLibrary, learned: learned
                 )
+                migratedInstalledDates = gathered.migratedInstalledDates
                 gaps = gathered.gaps
                 skippedHighlightSets = gathered.skippedHighlightSets
                 observation = gathered.observation
@@ -524,6 +527,7 @@ public struct LampSyncLibraryPass {
             throw error
         }
 
+        if migratedInstalledDates { records.migratedInstalledModuleDates = true }
         // Keep this source's mappings even if the client fails to record the commit.
         for (setID, moduleID) in learned.highlightModuleIDsBySet {
             records.setHighlightModuleID(moduleID, forSet: setID, in: source)
@@ -576,6 +580,7 @@ public struct LampSyncLibraryPass {
 
     private struct GatheredLibrary {
         var gathered = LampSyncBundlePass.Gathered()
+        var migratedInstalledDates = false
         var gaps: [LampSyncLocalFiles.Unreadable] = []
         var skippedHighlightSets: [String] = []
         var observation: Observation?
@@ -596,7 +601,7 @@ public struct LampSyncLibraryPass {
         staging: URL,
         highlightModuleIDs: [String: String],
         manifest: LampSyncLibraryManifest,
-        agreed: LampSyncFileRecords,
+        agreed: LampSyncFileRecords, canDateInstalls: Bool,
         passLibrary: LampSyncLibrarySide,
         learned: LampSyncLibrarySide.Learned
     ) async throws -> GatheredLibrary {
@@ -894,24 +899,47 @@ public struct LampSyncLibraryPass {
             fromLibraryAt: library.rootURL, fileManager: fileManager
         ).removedAt
         await Self.beforeWorkspaceGather?()
-        let (described, installedTimes) = try await Task.detached {
+        let (described, installedTimes, migrated) = try await Task.detached {
             let workspaces = try await LampSyncLocalFiles.workspaceFiles(
                 inLibraryAt: library.rootURL, stagingIn: exports,
                 includingWorkspaceFiles: syncsWorkspaceFiles, fileManager: fileManager
             )
             var times: [String: Int64] = [:]
+            var arrivals: [(LampSyncLocalFile, LampFileIdentity)] = []
+            var observed = 0
             let described = LampSyncLocalFiles.describe(gatheredSoFar + workspaces, digests: digests) { file, identity in
                 guard case .module = file.kind, installedArchives.contains(file.url) else { return }
                 passLibrary.gathered.observedArchive(file.path, identity: identity)
+                // Losing the records cannot turn old arrival dates into choices.
+                guard canDateInstalls else { return }
+                observed += 1
+                let record = agreed.recordForDatingInstalledModule(file.path, in: source, digest: file.digest)
+                let modified = LampFileModification.date(of: identity)
                 times[file.path] = LampSyncSavedAt.installedModuleSavedAt(
-                    digest: file.digest, record: agreed.record(file.path, in: source),
-                    modified: LampFileModification.date(of: identity)
+                    digest: file.digest, record: record, modified: modified
                 )
+                if agreed.migratedInstalledModuleDates != true, record?.uploadedDigest == file.digest,
+                   modified.timeIntervalSince1970 != 0 {
+                    arrivals.append((file, identity))
+                }
             }
-            return (described, times)
+            // Use the gather's digest, then recheck under the install lock.
+            // Retry incomplete migrations without blocking the pass.
+            var complete = observed == installedArchives.count
+            for (file, identity) in arrivals {
+                guard let stamped = try? await library.clearInstalledArrivalDate(
+                    at: file.url, ifUnchangedSince: identity
+                ) else {
+                    complete = false
+                    continue
+                }
+                passLibrary.gathered.observedArchive(file.path, identity: stamped)
+            }
+            return (described, times, complete)
         }.value
         // The detached gather does not hear a cancellation; the pass does.
         try Task.checkCancellation()
+        result.migratedInstalledDates = migrated
         result.gathered.local = described.files
         // A revision this device compacted away leaves no file at its path, and
         // a member with no local copy is downloaded — then written back by

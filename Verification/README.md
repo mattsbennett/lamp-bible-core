@@ -227,13 +227,19 @@ So each client must report a save time for every copy that holds a person's
 own writing — notes, writing, highlights and decks — and each app's coverage
 entry for its gather says which kinds it reports. Media has no save time.
 
-An installed module's modification time dates a choice only if this source
-has no record of the path or the recorded digest differs from the gathered
-bytes (`installedModuleSavedAt`). A record without a digest cannot show a
-change. A download, a conversion or a hand install of the agreed bytes
-stays undated even if its file date moves (`anAgreedInstallIsNeverDated`).
-The library stamps a hand install before publication so an old archive's
-date cannot hide a new choice. Device clocks still decide the order.
+Core compares an installed archive with the agreed digest at its path on
+every source. A match anywhere makes it undated, even after a source
+switch or another pick of the same bytes. Otherwise the active record
+applies. A record without a digest cannot establish a change. Missing,
+unreadable or newer records leave all installed archives undated for that
+pass. Swift selects the record and clears old arrival dates on agreed
+copies once. The phone still checks its active source independently.
+
+A hand install takes the time of the choice. Downloads and portable restores
+take the epoch, which reports no save (`installedModuleSavedAt`). Under a
+tombstone an agreed copy goes (`aTombstoneDeletesAnAgreedInstall`) and a
+later choice goes back up (`aLaterChoiceSupersedesATombstone`).
+Device clocks still decide the order.
 A tie or a clock behind the deletion loses. Once a choice wins, the pass
 records its upload past the deletion even if the clock has moved back.
 

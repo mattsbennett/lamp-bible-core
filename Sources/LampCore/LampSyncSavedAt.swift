@@ -26,10 +26,12 @@ public enum LampSyncSavedAt {
 
     /// A download can arrive after its deletion elsewhere. Even picking the
     /// agreed bytes again looks like a touch. Only a new path or a known
-    /// change of bytes dates a choice, on this device's clock.
-    static func installedModuleSavedAt(
+    /// change of bytes dates a choice, on this device's clock. Pass the
+    /// record for dating across sources. The epoch marks a fetch or restore.
+    public static func installedModuleSavedAt(
         digest: String, record: LampSyncFileRecords.Record?, modified: Date
     ) -> Int64? {
+        guard modified.timeIntervalSince1970 != 0 else { return nil }
         if let record {
             guard let agreed = record.uploadedDigest, agreed != digest else { return nil }
         }

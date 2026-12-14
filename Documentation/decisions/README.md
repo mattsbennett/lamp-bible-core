@@ -390,3 +390,6 @@ read-only modules into core's library.
 0176 (a notes or writing module is edited as rows beside the collections,
 unless its file says it is read-only) covers making installed modules
 editable, who holds each item, and how edits and deletions travel.
+
+0177 (an installed module’s file dates only a choice no source has agreed)
+covers which installs can outlive a deletion after a source switch or restore.
