@@ -826,11 +826,15 @@ extension LampSyncEditableModulePassTests {
 
     private func refuseWriting(in client: Client) async throws {
         try await install(writingFile("b"), in: client)
-        try await client.library.savePersonalDevotional(LampDevotional(
-            id: "b", moduleID: LampPersonalModule.writing.id, moduleName: "My Writing",
-            title: "Folded", content: "Mine", created: modified, lastModified: modified
-        ), preserveLastModified: true)
+        try await holdWriting("b", in: client)
         try await checkAdoption(client.library, imports: 1)
+    }
+
+    private func holdWriting(_ key: String, in client: Client) async throws {
+        try await client.library.savePersonalDevotional(LampDevotional(
+            id: key, moduleID: LampPersonalModule.writing.id, moduleName: "My Writing",
+            title: "Folded", content: "Mine", created: modified, lastModified: modified
+        ))
     }
 
     private func checkAdoption(
@@ -874,6 +878,58 @@ extension LampSyncEditableModulePassTests {
             try await other.deletePersonalDevotional(id: "b")
             try await checkAdoption(a.library, imports: 1, verdict: .adopted)
             #expect(try await items(.devotional, in: a.library) == ["b"])
+        }
+    }
+
+    private func adoptionCounters(_ database: URL) async throws -> [Int64] {
+        let queue = try DatabaseQueue(path: database.path)
+        return try await queue.read { db in
+            try Int64.fetchAll(db, sql: """
+                SELECT revision FROM personal_revisions
+                WHERE kind IN ('devotional', 'editable_module') ORDER BY kind
+                """)
+        }
+    }
+
+    @Test func aRefusedWritingRetriesAfterDatabaseReplacement() async throws {
+        try await withClients { a, b in
+            try await refuseWriting(in: a)
+            try await checkAdoption(a.library, imports: 0)
+            // One save in each database, but only the first holds b.
+            try await holdWriting("c", in: b)
+            let database = a.library.rootURL.appendingPathComponent("UserData.sqlite")
+            let copy = a.root.appendingPathComponent("replacement.sqlite")
+            try FileManager.default.copyItem(at: b.library.rootURL.appendingPathComponent("UserData.sqlite"), to: copy)
+            let before = try await adoptionCounters(database)
+            try #require(before.count == 2)
+            _ = try FileManager.default.replaceItemAt(database, withItemAt: copy)
+            try #require(try await adoptionCounters(database) == before)
+            try await checkAdoption(a.library, imports: 1, verdict: .adopted)
+            #expect(try await items(.devotional, in: a.library) == ["b"])
+        }
+    }
+
+    @Test func aPendingInstallRetriesAfterLedgerDeletion() async throws {
+        try await withClients { a, _ in
+            try await install(writingFile("b"), in: a)
+            let result = try await LampLibrary.$beforeRemovingAdoptedInstall.withValue({ _ in
+                throw CocoaError(.fileWriteNoPermission)
+            }) {
+                try await a.library.makeInstalledModulesEditable()
+            }
+            try #require(result.map(\.verdict) == [.adoptedInstallPending])
+            try await a.library.deleteEditableModuleWriting(moduleID: "study", id: "b")
+            try await holdWriting("b", in: a)
+            try await checkAdoption(a.library, imports: 1)
+
+            let database = a.library.rootURL.appendingPathComponent("UserData.sqlite")
+            let before = try await adoptionCounters(database)
+            var ledger = LampPersonalDeletionLedger()
+            ledger.recordDeletion(.devotional, "b", at: deletion)
+            try await a.library.mergePersonalDeletionLedger(ledger)
+            try #require(try await adoptionCounters(database) == before)
+            try await checkAdoption(a.library, imports: 1, verdict: .adopted)
+            #expect(try await items(.devotional, in: a.library).isEmpty)
         }
     }
 

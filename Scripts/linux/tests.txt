@@ -1,7 +1,7 @@
 # The tests core runs on Linux, by name, as check.sh --record last wrote
 # them. check.sh fails where one is no longer listed, or where fewer
 # than the floor ran.
-# floor 4243
+# floor 4247
 LampCoreTests.AgentRemoteModelConformanceTests/admit()
 LampCoreTests.AgentRemoteModelConformanceTests/approvalAnswer()
 LampCoreTests.AgentRemoteModelConformanceTests/channelOpens()
@@ -1957,9 +1957,11 @@ LampCoreTests.LampSyncEditableModulePassTests/aModuleDeletedDuringThePassIsNotBr
 LampCoreTests.LampSyncEditableModulePassTests/aModuleMadeAgainUnderItsIDOutlivesTheQueuedDeletion(offset:)
 LampCoreTests.LampSyncEditableModulePassTests/aModulesPicturesTravelWithIt(kind:)
 LampCoreTests.LampSyncEditableModulePassTests/aNoteFoldedBeforeIsNotDoubledAgain()
+LampCoreTests.LampSyncEditableModulePassTests/aPendingInstallRetriesAfterLedgerDeletion()
 LampCoreTests.LampSyncEditableModulePassTests/aQuietPassCompilesNoModule()
 LampCoreTests.LampSyncEditableModulePassTests/aReadOnlyFileIsNeverAdopted()
 LampCoreTests.LampSyncEditableModulePassTests/aRefusedModuleFileDoesNotBlockMyNotes()
+LampCoreTests.LampSyncEditableModulePassTests/aRefusedWritingRetriesAfterDatabaseReplacement()
 LampCoreTests.LampSyncEditableModulePassTests/aRefusedWritingRetriesAfterDeletionElsewhere()
 LampCoreTests.LampSyncEditableModulePassTests/aRefusedWritingRetriesAfterFileReplacement()
 LampCoreTests.LampSyncEditableModulePassTests/aRefusedWritingRetriesAfterModuleCreationAndDeletion()

@@ -4853,6 +4853,7 @@ public actor LampLibrary {
         }
         let archive: Archive
         let kind: LampModuleKind
+        let database: Int
         let items: Int64
         let modules: Int64
     }
@@ -4881,7 +4882,10 @@ public actor LampLibrary {
         } else {
             return nil
         }
-        return AdoptionStamp(archive: archive, kind: module.kind, items: row["items"], modules: row["modules"])
+        return AdoptionStamp(
+            archive: archive, kind: module.kind, database: personalDatabaseGeneration,
+            items: row["items"], modules: row["modules"]
+        )
     }
 
     private func installedModuleAdoption(preview: Bool) throws -> [AdoptionCandidate] {
@@ -8529,6 +8533,7 @@ public actor LampLibrary {
         // altogether — a restore, or a copy put there from outside — and
         // nothing read from the one before it answers for this one.
         personalArchives.removeAll()
+        adoptionRefusals.removeAll()
         personalDatabaseGeneration += 1
         personalArchiveGeneration += 1
         try queue.writeWithoutTransaction(Self.prepareUserTables)
