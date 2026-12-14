@@ -199,17 +199,8 @@ extension LampSyncLocalFiles {
     /// the module that names them, so a writing arriving on another device
     /// finds its attachments already there.
     ///
-    /// A writing whose attachment the library does not hold is **reported,
-    /// not withheld**. Every writing shares one module file, so withholding
-    /// would stop them all over one missing image; and the gap heals by
-    /// itself, because an immutable path is a predictable one — if the file
-    /// comes back, a later pass writes it there with `.ifAbsent` and every
-    /// device's reference resolves. A writing that references a file the
-    /// library has lost is the library's own state, and sync reproducing it
-    /// is not sync worsening it.
-    ///
-    /// Collected one writing at a time so a single bad one cannot hide the
-    /// attachments of the rest.
+    /// Report every missing attachment, but gather the other writings
+    /// even when a missing file prevents exporting the collection.
     ///
     /// - Parameter members: the media paths the manifest already names.
     ///   Disk discovery may only say "that member is here"; a file at a path
@@ -226,19 +217,20 @@ extension LampSyncLocalFiles {
         var missing: [Unreadable] = []
         for devotional in devotionals {
             do {
-                candidates.append(contentsOf: try LampSyncDevotionalMedia.outgoingFileURLs(
-                    for: [devotional], to: remoteModuleID, from: libraryRoot,
-                    fileManager: fileManager
-                ).map {
+                let before = missing.count
+                let files = try LampSyncDevotionalMedia.outgoingFileURLs(
+                    scope: .devotional,
+                    owners: [.init(id: devotional.id, mediaJSON: devotional.mediaJSON, content: devotional.content)],
+                    to: remoteModuleID, from: libraryRoot, fileManager: fileManager
+                ) { path in
+                    missing.append(Unreadable(
+                        path: path, reason: "“\(name(of: devotional))” refers to a file the library does not hold"
+                    ))
+                }
+                guard missing.count == before else { continue }
+                candidates.append(contentsOf: files.map {
                     Candidate(path: $0.remotePath, kind: .devotionalMedia, url: $0.localURL)
                 })
-            } catch LampSyncDevotionalMedia.UploadError.invalidLocalFile(let path) {
-                // Keyed by the attachment's own remote path, which the error
-                // carries, so `unresolved` can ask the manifest about it.
-                missing.append(Unreadable(
-                    path: path,
-                    reason: "“\(name(of: devotional))” refers to a file the library does not hold"
-                ))
             } catch {
                 // An attachment whose name cannot be a path, say. No remote
                 // path to ask the manifest about, so it is always reported.

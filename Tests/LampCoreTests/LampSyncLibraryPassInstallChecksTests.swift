@@ -206,6 +206,28 @@ struct LampSyncLibraryPassInstallChecksTests {
         #expect(try await notes.verseNotes(reference: 1_001_001).first?.content == "Still published")
     }
 
+    @Test func myWritingRefusalCountsMissingPicturesAcrossWritings() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        try await LampLibrary.$fixedMilliseconds.withValue(1_800_000_000_000) {
+            for id in ["a", "b"] {
+                try await client.library.savePersonalDevotional(LampDevotional(
+                    id: id, moduleID: LampPersonalModule.writing.id, moduleName: "My Writing",
+                    title: id, content: "Draft",
+                    mediaJSON: #"[{"id":"x","type":"image","filename":"x.png"},{"id":"y","type":"image","filename":"y.png"}]"#,
+                    created: date, lastModified: date
+                ), preserveLastModified: true)
+            }
+            _ = try await client.pass()
+            let result = try #require(client.lastResult)
+            #expect(result.outcome.failures == [
+                "Writing/writing.lamp: 4 missing media files in My Writing, including a/x.png, a/y.png, b/x.png."
+            ])
+            #expect(result.gaps.isEmpty)
+        }
+    }
+
     @Test func olderDeletionLeavesModuleWritingFilesAlone() async throws {
         let client = try Client()
         defer { client.remove() }

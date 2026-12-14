@@ -3813,31 +3813,31 @@ theorem aSweepRemovesTheWriteItIsDatedAfter (m now : Nat) (r : Option Nat) :
   simp [entryIsMember, ManifestEntry.withStamps, documentDeletionStamp]
   omega
 
-/-! ### A document deleted while a pass sent it
+/-! ### A document or module deleted while a pass sent it
 
-`LampSyncBundlePass.queuedDeletionTime`: a deletion queued here is recorded
-when it was made; but for a document no longer held here whose manifest
-write is the copy this client last had (its record names that revision),
-just past that write. Such a write is this client's own upload, sent while
-the document was being deleted, or the copy it took and then deleted: either
-way the deletion saw it. A write it has no record of is a save made elsewhere
-the deletion never saw, and outlives it. Documents only: both apps forget a
-document's deletion once it is held again, where a module's or deck's ledger
-can outlive its re-creation here. -/
+A writing document or a notes or writing module can be deleted after
+gathering. If this client no longer holds the path and its record identifies
+the manifest write, date the deletion past that write. A different listed
+revision can be a later upload elsewhere. Leave the deletion at its original
+time in that case. Other kinds can retain a deletion across re-creation. -/
 
-def queuedDeletionStamp (document held : Bool) (deletedAt : Nat)
+inductive QueuedPath where
+  | document | notes | writing | other
+  deriving DecidableEq, Repr
+
+def queuedDeletionStamp (kind : QueuedPath) (held : Bool) (deletedAt : Nat)
     (memberWrite : Option (Nat × Nat)) (recorded listed : Option Nat) : Nat :=
   match memberWrite with
   | some (written, rev) =>
-    if document && !held && recorded == some rev && (listed.isNone || listed == some rev) then
+    if kind != .other && !held && recorded == some rev && (listed.isNone || listed == some rev) then
       documentDeletionStamp (some written) deletedAt
     else deletedAt
   | none => deletedAt
 
 -- Never earlier than the deletion was made.
-theorem aQueuedDeletionIsNeverDatedEarlier (document held : Bool) (d : Nat)
+theorem aQueuedDeletionIsNeverDatedEarlier (kind : QueuedPath) (held : Bool) (d : Nat)
     (m : Option (Nat × Nat)) (recorded listed : Option Nat) :
-    d ≤ queuedDeletionStamp document held d m recorded listed := by
+    d ≤ queuedDeletionStamp kind held d m recorded listed := by
   unfold queuedDeletionStamp
   split
   · split
@@ -3847,16 +3847,23 @@ theorem aQueuedDeletionIsNeverDatedEarlier (document held : Bool) (d : Nat)
 
 -- Deleted while its own upload was in flight, dated before that upload's
 -- write: dated past it, so the deletion is what the manifest keeps.
-theorem anUploadDeletedInFlightStaysDeleted (d written r : Nat) (listed : Option Nat)
+theorem anUploadDeletedInFlightStaysDeleted (kind : QueuedPath) (eligible : kind ≠ .other)
+    (d written r : Nat) (listed : Option Nat)
     (shown : listed = none ∨ listed = some r) :
-    written < queuedDeletionStamp true false d (some (written, r)) (some r) listed := by
-  rcases shown with h | h <;> subst h <;> (simp [queuedDeletionStamp, documentDeletionStamp]; omega)
+    written < queuedDeletionStamp kind false d (some (written, r)) (some r) listed := by
+  rcases shown with h | h <;> subst h <;> (simp [queuedDeletionStamp, documentDeletionStamp, eligible]; omega)
 
 -- And planned so: tombstoned past the write, and that copy reaped.
 theorem anUploadDeletedInFlightIsReaped :
     filePlanAction .unlisted (some ⟨some 4, some 3, none, none⟩) none
-        (some (queuedDeletionStamp true false 2 (some (4, 3)) (some 3) (some 3))) (some 3)
+        (some (queuedDeletionStamp .document false 2 (some (4, 3)) (some 3) (some 3))) (some 3)
       = { tombstone := some 5, reap := some 3 } := by decide
+
+theorem aModuleDeletedInFlightIsReaped (kind : QueuedPath) (modulePath : kind = .notes ∨ kind = .writing) :
+    filePlanAction .listed (some ⟨some 4, some 3, none, none⟩) none
+        (some (queuedDeletionStamp kind false 2 (some (4, 3)) (some 3) (some 3))) (some 3)
+      = { tombstone := some 5, reap := some 3 } := by
+  rcases modulePath with h | h <;> subst h <;> decide
 
 -- Unstamped, the same deletion lost to the write and the document came back.
 theorem anUnstampedDeletionLosesToTheUpload :
@@ -3865,9 +3872,9 @@ theorem anUnstampedDeletionLosesToTheUpload :
 
 -- A copy on the server other than the recorded one, uploaded elsewhere since
 -- and not yet recorded, is never dated past: it would be reaped, unseen.
-theorem anUnrecordedUploadElsewhereIsNotDatedPast (d written r r' : Nat) (recorded : Option Nat)
+theorem anUnrecordedUploadElsewhereIsNotDatedPast (kind : QueuedPath) (d written r r' : Nat) (recorded : Option Nat)
     (other : r' ≠ r) :
-    queuedDeletionStamp true false d (some (written, r)) recorded (some r') = d := by
+    queuedDeletionStamp kind false d (some (written, r)) recorded (some r') = d := by
   simp [queuedDeletionStamp, other]
 
 -- A copy put back by hand after an old tombstone, while this client, which
@@ -3922,19 +3929,19 @@ theorem theCopyThisClientDeletedIsReaped :
       = { tombstone := some 5, reap := some 3 } := by decide
 
 -- A save made elsewhere, which this client has no record of, outlives it;
-theorem aSaveElsewhereOutlivesAQueuedDeletion (d written r : Nat) (recorded listed : Option Nat)
+theorem aSaveElsewhereOutlivesAQueuedDeletion (kind : QueuedPath) (d written r : Nat) (recorded listed : Option Nat)
     (other : recorded ≠ some r) :
-    queuedDeletionStamp true false d (some (written, r)) recorded listed = d := by
+    queuedDeletionStamp kind false d (some (written, r)) recorded listed = d := by
   simp [queuedDeletionStamp, other]
 
 -- a copy held here is never deleted past its write;
-theorem aHeldDocumentIsNeverDatedPast (d : Nat) (m : Option (Nat × Nat)) (recorded listed : Option Nat) :
-    queuedDeletionStamp true true d m recorded listed = d := by
+theorem aHeldPathIsNeverDatedPast (kind : QueuedPath) (d : Nat) (m : Option (Nat × Nat)) (recorded listed : Option Nat) :
+    queuedDeletionStamp kind true d m recorded listed = d := by
   unfold queuedDeletionStamp; split <;> simp
 
--- and nothing but a document is.
-theorem onlyADocumentIsDatedPast (held : Bool) (d : Nat) (m : Option (Nat × Nat)) (recorded listed : Option Nat) :
-    queuedDeletionStamp false held d m recorded listed = d := by
+-- Neither is a deletion of any other kind.
+theorem otherDeletionsKeepTheirTime (held : Bool) (d : Nat) (m : Option (Nat × Nat)) (recorded listed : Option Nat) :
+    queuedDeletionStamp .other held d m recorded listed = d := by
   unfold queuedDeletionStamp; split <;> simp
 
 /-! ### When a merge is recorded
@@ -6790,17 +6797,22 @@ def documentDecisionName : DocumentDecision → String
         [memberWrite.map toString |>.getD "none", toString now, toString (documentDeletionStamp memberWrite now)]
   -- A member written at 5000 as revision 7, or none; the record and the
   -- server's copy 7, 8 or none.
-  for document in [false, true] do
+  for kind in [QueuedPath.document, .notes, .writing, .other] do
+    let name := match kind with
+      | .document => "document"
+      | .notes => "notes"
+      | .writing => "writing"
+      | .other => "other"
     for held in [false, true] do
       for deletedAt in [4000, 9000] do
         for memberWrite in [none, some (5000, 7)] do
           for recorded in [none, some 7, some 8] do
             for listed in [none, some 7, some 8] do
               IO.println <| conformanceLine "queuedDeletionStamp"
-                [toString document, toString held, toString deletedAt,
+                [name, toString held, toString deletedAt,
                  (memberWrite.map fun (t, r) => toString t ++ ":" ++ toString r).getD "none",
                  recorded.map toString |>.getD "none", listed.map toString |>.getD "none",
-                 toString (queuedDeletionStamp document held deletedAt memberWrite recorded listed)]
+                 toString (queuedDeletionStamp kind held deletedAt memberWrite recorded listed)]
 
 #eval show IO Unit from do
   for asked in [false, true] do

@@ -161,7 +161,10 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
         _ module: LampEditableModule, inLibraryAt libraryRoot: URL,
         at time: Int64, fileManager: FileManager = .default
     ) throws -> String? {
-        try record(id: module.id, kind: module.kind, inLibraryAt: libraryRoot, at: time, fileManager: fileManager)
+        // A peer holding the same record must see a deletion later than
+        // its save time even if this device's clock runs behind.
+        let stamp = LampSyncEditableModules.stampRecord(now: time, held: module.renamedAt) ?? .max
+        return try record(id: module.id, kind: module.kind, inLibraryAt: libraryRoot, at: stamp, fileManager: fileManager)
     }
 
     private static func record(

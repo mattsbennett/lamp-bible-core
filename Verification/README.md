@@ -379,11 +379,18 @@ missing from the arriving file alone waits for the next local change to
 the module before it goes back up.
 
 A local deletion records each item in the ledger and queues the module
-path after commit. A device applying that deletion first applies the ledger.
+path after commit, dated at least one millisecond past the record time.
+Creating the module again cancels the queue entry. The gather drops a
+notes or writing module removal if the active source has no file record
+for the path. For a module or writing document that is still absent,
+`queuedDeletionStamp` advances the deletion past a manifest write of the
+recorded revision unless the listing shows a different copy. This covers
+an upload that finished after the deletion (`aModuleDeletedInFlightIsReaped`).
+
+A device applying that deletion first applies the ledger.
 The module survives if its record time or the latest ledger presence of
 an item it still holds is later than the deletion. Swift tests check the
-join by item kind and key. A module made again under its ID can therefore
-follow the queued tombstone with a new upload on the next pass.
+join by item kind and key.
 
 The `moduleRemoval` table checks the final decision. An absent module needs
 no removal. A direct call without a gather can remove a held module. During

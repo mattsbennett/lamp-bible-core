@@ -4727,12 +4727,21 @@ public actor LampLibrary {
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
         let installed = try installedModules().map(\.id)
-        return try openUserDatabase().write { db in
+        let module = try openUserDatabase().write { db in
             try insertEditableModule(db, kind: kind, id: id, installed: installed, record: .init(
                 name: name, description: description, author: author, version: version,
                 renamedAt: LampSyncEditableModules.renameTime(renamedAt)
             ))
         }
+        try cancelRemoval(of: module)
+        return module
+    }
+
+    // A new module can have an old or absent record time. Cancel the
+    // previous lifetime's removal after commit, still under the ID lock.
+    private func cancelRemoval(of module: LampEditableModule) throws {
+        let path = try LampSyncFolderLayout.modulePath(kind: LampSyncContentKind(module.kind), moduleID: module.id)
+        try LampSyncRemovedModules.forget([path], inLibraryAt: rootURL, fileManager: fileManager)
     }
 
     private typealias ModuleRecord = LampSyncEditableModules.ModuleRecord
@@ -5043,7 +5052,7 @@ public actor LampLibrary {
             let lock = try lockModuleIDs()
             defer { lock.unlock() }
             let installed = creates ? try installedModules().map(\.id) : []
-            return try openUserDatabase().write { db in
+            let imported = try openUserDatabase().write { db in
                 let (module, held) = try mergeModuleRecord(
                     db, id: id, kind: kind, record: record, installed: installed, creates: creates
                 )
@@ -5067,6 +5076,8 @@ public actor LampLibrary {
                     )
                 }
             }
+            if imported.heldRecord == nil { try cancelRemoval(of: imported.module) }
+            return imported
         }
     }
 

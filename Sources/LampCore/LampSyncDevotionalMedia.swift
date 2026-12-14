@@ -100,6 +100,17 @@ public enum LampSyncDevotionalMedia {
         from libraryRootURL: URL,
         fileManager: FileManager = .default
     ) throws -> [OutgoingFile] {
+        try outgoingFileURLs(scope: scope, owners: owners, to: moduleID, from: libraryRootURL,
+                             fileManager: fileManager) { throw UploadError.invalidLocalFile($0) }
+    }
+
+    // A pass needs every missing path for its refusal, even when several
+    // belong to the same writing. Other callers stop at the first one.
+    static func outgoingFileURLs(
+        scope: LampMediaScope, owners: [Owner], to moduleID: String,
+        from libraryRootURL: URL, fileManager: FileManager,
+        missing: (String) throws -> Void
+    ) throws -> [OutgoingFile] {
         var files: [OutgoingFile] = []
         var plannedPaths = Set<String>()
         for owner in owners {
@@ -124,7 +135,8 @@ public enum LampSyncDevotionalMedia {
                       ),
                       values.isRegularFile == true,
                       values.isSymbolicLink != true else {
-                    throw UploadError.invalidLocalFile(remotePath)
+                    try missing(remotePath)
+                    continue
                 }
                 files.append(OutgoingFile(remotePath: remotePath, localURL: localURL))
             }

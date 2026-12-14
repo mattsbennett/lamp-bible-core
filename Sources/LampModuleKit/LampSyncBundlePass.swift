@@ -411,11 +411,9 @@ public struct LampSyncBundlePass {
             }
         }
 
-        // A document deleted here while a pass sent it: that pass recorded
-        // its write after the deletion, which then reads as a save made
-        // elsewhere since, and the document comes back. Where the write is
-        // the copy this client last had, the deletion saw it, and is dated
-        // past it (`queuedDeletionTime`).
+        // A document or module deleted while a pass sent it can have a
+        // manifest write later than the deletion. Date the deletion past
+        // that write when this client recorded the copy (`queuedDeletionTime`).
         var deletedLocally = gathered.deletedLocally
         // A deletion whose file the server was asked about and gave no
         // answer for is left queued for the next pass, and nothing is
@@ -1260,29 +1258,22 @@ public struct LampSyncBundlePass {
         reconciled && (!takenTogether || treeIn)
     }
 
-    /// When a deletion queued here is recorded: when it was made, or, for a
-    /// document this client no longer holds whose manifest write is the copy
-    /// this client last had (`recorded`, its record's revision), just past
-    /// that write. Such a write is this client's own upload, sent while the
-    /// document was being deleted, or the copy it took and then deleted:
-    /// either way the deletion saw it. A write it has no record of is a save
-    /// made elsewhere that the deletion never saw, and it outlives the
-    /// deletion; so does a copy the server holds (`listed`) other than the
-    /// recorded one, uploaded since and not yet recorded, which dated past
-    /// the write would be reaped. Documents only, whose deletions both apps forget once the
-    /// document is held again: a module's or deck's ledger can outlive its
-    /// re-creation here, and dated past this client's own new write it would
-    /// delete it everywhere. (`Verification/SyncMerge.lean`: `queuedDeletionStamp`.)
+    /// A queued deletion of a writing document or a notes or writing
+    /// module covers the copy this client took or sent while deleting it.
+    /// Advance past that write only while the path is absent here and the
+    /// listing shows no different revision. Other kinds can keep a ledger
+    /// entry even after re-creation (`queuedDeletionStamp`).
     static func queuedDeletionTime(
         kind: LampSyncFileKind?, deletedAt: Int64, held: Bool,
         entry: LampSyncLibraryManifest.Entry?, recorded: String?, listed: String?
     ) -> Int64 {
-        guard kind == .writingDocument, !held, let entry, entry.isMember,
+        guard kind == .writingDocument || kind == .module(.notes) || kind == .module(.devotionals),
+              !held, let entry, entry.isMember,
               let written = entry.presentSince, let revision = entry.revision, let recorded,
               LampSyncConditionalWrite.namesSameRevision(revision, recorded),
               listed.map({ LampSyncConditionalWrite.namesSameRevision($0, revision) }) ?? true
         else { return deletedAt }
-        return max(deletedAt, written + 1)
+        return max(deletedAt, written == .max ? written : written + 1)
     }
 
     public struct ChangedDuringPass: LocalizedError {

@@ -1205,13 +1205,18 @@ struct SyncModelConformanceTests {
         }
     }
 
-    /// When a deletion queued here is recorded: a document's dated past a
-    /// manifest write this client has a record of, nothing else's.
+    /// Date a deletion past the recorded write only for a document or
+    /// a notes or writing module no longer held here.
     @Test func queuedDeletionStamp() throws {
         try conform("queuedDeletionStamp") { f in
-            let path = f[0] == "true"
-                ? try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "a.md")
-                : try LampSyncFolderLayout.modulePath(kind: .translations, moduleID: "kjv")
+            let path: String
+            switch f[0] {
+            case "document": path = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "a.md")
+            case "notes": path = try LampSyncFolderLayout.modulePath(kind: .notes, moduleID: "study")
+            case "writing": path = try LampSyncFolderLayout.modulePath(kind: .devotionals, moduleID: "study")
+            case "other": path = try LampSyncFolderLayout.modulePath(kind: .translations, moduleID: "kjv")
+            default: return false
+            }
             var manifest = LampSyncLibraryManifest()
             if f[3] != "none" {
                 let parts = f[3].split(separator: ":").map(String.init)

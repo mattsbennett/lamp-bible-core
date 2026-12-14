@@ -916,11 +916,19 @@ public struct LampSyncLibraryPass {
         // status line twice, and two of them crowded out whatever else had
         // gone wrong in the pass.
         for gap in described.unreadable { result.gathered.refused[gap.path] = gap.reason }
-        // My Writing's refusal already names its missing picture.
+        // The export stops at the first missing file. The media gather
+        // checked the rest, so report them together in the same refusal.
         let writingPath = try LampSyncFolderLayout.modulePath(
             kind: .devotionals, moduleID: LampSyncLibrarySide.remoteWritingModuleID
         )
-        if collections.refused[writingPath] == nil {
+        if collections.refused[writingPath] != nil {
+            let prefix = "\(LampSyncFolderLayout.devotionalMediaDirectory)/\(LampSyncLibrarySide.remoteWritingModuleID)/"
+            let paths = media.missing.map(\.path).filter { $0.hasPrefix(prefix) }
+            if paths.count > 1 {
+                let names = paths.sorted().prefix(3).map { $0.dropFirst(prefix.count) }.joined(separator: ", ")
+                result.gathered.refused[writingPath] = "\(paths.count) missing media files in My Writing, including \(names)."
+            }
+        } else {
             result.gaps += LampSyncLocalFiles.unresolved(
                 media.missing, candidates: media.candidates, manifest: manifest
             )
@@ -965,7 +973,25 @@ public struct LampSyncLibraryPass {
         if !toolOutput.isEmpty {
             log(.info, "Queued \(toolOutput.count) tool-output file(s) for removal from the server", nil)
         }
-        let removals = LampSyncRemovedModules.load(fromLibraryAt: library.rootURL, fileManager: fileManager).removedAt
+        var removals = LampSyncRemovedModules.load(fromLibraryAt: library.rootURL, fileManager: fileManager).removedAt
+        // IDs are minted against this library alone. A module at that path
+        // on a source we never synced it with can belong to someone else.
+        // Check here, since an upload in progress when the module was
+        // deleted can still leave a record before this pass starts.
+        let unrecordedModules = Set(removals.keys.filter { path in
+            let kind = LampSyncFolderLayout.kind(of: path)
+            return (kind == .module(.notes) || kind == .module(.devotionals))
+                && agreed.record(path, in: source) == nil
+        })
+        if !unrecordedModules.isEmpty {
+            try LampSyncRemovedModules.forget(
+                unrecordedModules, carried: removals, inLibraryAt: library.rootURL, fileManager: fileManager
+            )
+            for path in unrecordedModules { removals[path] = nil }
+            // A deletion during the first gather can leave an export
+            // behind. Publishing it now would bring it back next pass.
+            result.gathered.local.removeAll { unrecordedModules.contains($0.path) }
+        }
         // Pictures stay on the server. A module arriving this pass needs
         // them, but one we are about to tombstone must not fetch them back.
         let heldNotes = Set(modulesHere.filter { $0.kind == .notes }.map { LampExactID($0.id) })
