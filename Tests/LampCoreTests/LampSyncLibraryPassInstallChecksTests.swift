@@ -13,6 +13,52 @@ import Testing
 /// controller; these run anywhere core does, Linux included.
 @MainActor
 struct LampSyncLibraryPassInstallChecksTests {
+    @Test func highlightDiscoveryOutranksStoredNamesAndReservesTheServerPath() async throws {
+        let publisher = try Client()
+        defer { publisher.remove() }
+        let path = try await publisher.holding(.highlights).path
+        let serverID = try #require(LampSyncFolderLayout.remoteModuleID(of: path))
+        let reader = try Client(sharing: publisher.store)
+        defer { reader.remove() }
+        for id in ["set-1", "other", "recorded"] {
+            try await reader.library.saveVerseHighlight(
+                translationID: "KJVs", reference: 19_001_002, startOffset: 0, endOffset: 7, setID: id
+            )
+        }
+        try await reader.library.recordHighlightSetModuleID("elsewhere", forSet: "set-1")
+        try await reader.library.recordHighlightSetModuleID(serverID, forSet: "other")
+        try await reader.library.recordHighlightSetModuleID("old-name", forSet: "recorded")
+        var prior = LampSyncFileRecords()
+        prior.setHighlightModuleID("source-name", forSet: "recorded", in: reader.source)
+        try prior.save(toLibraryAt: reader.library.rootURL)
+        _ = try await reader.pass()
+        let records = LampSyncFileRecords.load(fromLibraryAt: reader.library.rootURL)
+        let names = records.highlightModuleIDs(in: reader.source)
+        #expect(names["recorded"] == "source-name")
+        #expect(names["set-1"] == serverID)
+        #expect(names["other"] == LampSyncHighlightModules.mintedModuleID(forSet: "other"))
+        #expect(try await reader.library.highlightSets().first { $0.id == "set-1" }?.moduleID == "elsewhere")
+    }
+
+    @Test func syncedHighlightSetKeepsItsPublishedNameOnASecondServer() async throws {
+        let publisher = try Client()
+        defer { publisher.remove() }
+        var records = LampSyncFileRecords()
+        records.setHighlightModuleID("psalms-study", forSet: "set-1", in: publisher.source)
+        try records.save(toLibraryAt: publisher.library.rootURL)
+        let path = try await publisher.holding(.highlights).path
+        #expect(LampSyncFolderLayout.remoteModuleID(of: path) == "psalms-study")
+
+        let reader = try Client(sharing: publisher.store)
+        defer { reader.remove() }
+        #expect(try await reader.pass().contains(path))
+        #expect(try await reader.library.highlightSets().map(\.moduleID) == ["psalms-study"])
+
+        let second = MemoryStore()
+        _ = try await reader.pass(secondStore: second)
+        #expect(second.paths.filter { LampSyncFolderLayout.kind(of: $0) == .module(.highlights) } == [path])
+    }
+
     @Test func olderDeletionLeavesModuleWritingFilesAlone() async throws {
         let client = try Client()
         defer { client.remove() }
@@ -1111,10 +1157,14 @@ struct LampSyncLibraryPassInstallChecksTests {
             here: String = LampSyncLibraryPass.defaultHere,
             settings: LampSyncLibraryPass.Settings = .macDefaults,
             through link: URL? = nil, receiver: PublicationRecorder? = nil,
+            secondStore: MemoryStore? = nil,
             whileGathering: (@MainActor @Sendable () async -> Void)? = nil
         ) async throws -> Set<String> {
             let workspace = root.appendingPathComponent("pass-\(UUID().uuidString)", isDirectory: true)
             defer { try? FileManager.default.removeItem(at: workspace) }
+            let source = secondStore == nil ? self.source
+                : LampSyncFileRecords.webDAVSource(URL(string: "https://second.example.com/sync/")!)
+            let store = secondStore ?? self.store
             let result = try await LampSyncLibraryPass.$beforeWorkspaceGather.withValue(whileGathering) {
                 try await LampSyncLibraryPass(
                     library: link.map { LampLibrary(rootURL: $0) } ?? library, store: store, source: source, preferenceSource: source,

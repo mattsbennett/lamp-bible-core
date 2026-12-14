@@ -10,14 +10,17 @@ Recording the ID leaves the set's edit time and deletion ledger unchanged.
 Advancing either could make an older name win a merge. `saveHighlightSet`
 ignores any supplied module ID and preserves the stored one.
 
-Sync neither reads nor writes the column. When the current source has no
-record for a set, discovery finds its module if the server holds it. If the
-server has no copy, minting a fresh name duplicates nothing. The owner's
-question 12, whether sync should write the column, remains open.
+When a highlight set arrives by sync, the Mac records its published module
+ID if the column is NULL. A later sync keeps the first name. Importing a
+file by hand leaves the column alone.
+
+When gathering for a source, use its recorded ID first, then the ID found
+on that server. If neither exists, reuse the stored name when it gives a
+safe path no other set claims. This lets a set travel to a second server
+under its first name. Reserve those names before minting any missing IDs.
 
 ## Considered options
 
-We first tried using the stored ID to resolve tombstones. Review rejected
-that because the same name can belong to an unrelated set on another server.
-We then tried it as a preferred publication name. Review rejected that too
-because it introduced name collisions without preventing duplicates.
+We rejected using the stored ID to resolve tombstones because the same
+name can belong to an unrelated set on another server. The same risk
+rules out preferring the stored ID over a server's own mapping.

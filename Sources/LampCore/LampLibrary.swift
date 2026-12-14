@@ -5595,7 +5595,7 @@ public actor LampLibrary {
     }
 
     /// The phone's conversion keeps the module ID a set was published under.
-    /// This metadata leaves the set's edit time and ledger alone. Sync doesn't read the column.
+    /// This metadata leaves the set's edit time and ledger alone.
     public func recordHighlightSetModuleID(_ moduleID: String?, forSet setID: String) throws {
         if let moduleID, moduleID.isEmpty || moduleID.utf8.contains(0) {
             throw LampLibraryError.invalidPersonalContent("A module ID must be non-empty and contain no NUL.")
@@ -6156,7 +6156,7 @@ public actor LampLibrary {
         from url: URL, setID: String, moduleID: String
     ) throws -> (before: SyncedHighlightSet?, after: SyncedHighlightSet?) {
         let before = syncedHighlightSet(setID: setID, moduleID: moduleID)
-        _ = try importPersonalStudyData(from: url, forSync: true)
+        _ = try importPersonalStudyData(from: url, forSync: true, publishedModuleID: moduleID)
         return (before, syncedHighlightSet(setID: setID, moduleID: moduleID))
     }
 
@@ -6180,6 +6180,12 @@ public actor LampLibrary {
         from sourceURL: URL,
         forSync: Bool = false
     ) throws -> LampStudyImportResult {
+        try importPersonalStudyData(from: sourceURL, forSync: forSync, publishedModuleID: nil)
+    }
+
+    func importPersonalStudyData(
+        from sourceURL: URL, forSync: Bool, publishedModuleID: String?
+    ) throws -> LampStudyImportResult {
         let fileExtension = sourceURL.pathExtension.lowercased()
         guard fileExtension == "json" || fileExtension == "lamp" else {
             throw LampLibraryError.invalidStudyDataExtension
@@ -6191,7 +6197,7 @@ public actor LampLibrary {
             return try importPersonalStudyArchive(
                 at: sourceURL,
                 fallbackModuleID: sourceURL.deletingPathExtension().lastPathComponent,
-                forSync: forSync
+                publishedModuleID: publishedModuleID, forSync: forSync
             )
         }
 
@@ -6220,7 +6226,7 @@ public actor LampLibrary {
         return try importPersonalStudyArchive(
             at: moduleURL,
             fallbackModuleID: moduleID,
-            forSync: forSync
+            publishedModuleID: publishedModuleID, forSync: forSync
         )
     }
 
@@ -6457,6 +6463,7 @@ public actor LampLibrary {
     private func importPersonalStudyArchive(
         at archiveURL: URL,
         fallbackModuleID: String,
+        publishedModuleID: String?,
         forSync: Bool
     ) throws -> LampStudyImportResult {
         try readStudyArchive(at: archiveURL, fallbackModuleID: fallbackModuleID) {
@@ -6558,6 +6565,7 @@ public actor LampLibrary {
                     lastModified: lastModified,
                     themes: themes,
                     setMetadata: setMetadata,
+                    publishedModuleID: publishedModuleID ?? moduleID,
                     forSync: forSync
                 )
             }
@@ -6747,6 +6755,7 @@ public actor LampLibrary {
         lastModified: Int? = nil,
         themes: [LampHighlightTheme] = [],
         setMetadata: [String: ImportedHighlightSetMetadata] = [:],
+        publishedModuleID: String,
         forSync: Bool
     ) throws -> LampStudyImportResult {
         // A translation's default set used to be exported under its module
@@ -6803,8 +6812,8 @@ public actor LampLibrary {
                 }
                 try db.execute(sql: """
                     INSERT INTO highlight_sets (
-                        id, name, description, translation_id, created, last_modified
-                    ) VALUES (?, ?, ?, ?, ?, ?)
+                        id, name, description, translation_id, created, last_modified, module_id
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(id) DO UPDATE SET
                         -- The newer side's name, not the incoming one.
                         -- Taking incoming always meant renaming a set here
@@ -6819,6 +6828,7 @@ public actor LampLibrary {
                         description = CASE
                             WHEN excluded.last_modified > highlight_sets.last_modified
                             THEN excluded.description ELSE highlight_sets.description END,
+                        module_id = COALESCE(highlight_sets.module_id, excluded.module_id),
                         translation_id = excluded.translation_id,
                         last_modified = MAX(highlight_sets.last_modified, excluded.last_modified)
                     """, arguments: [
@@ -6831,6 +6841,7 @@ public actor LampLibrary {
                         LampTranslationID.original(translationID),
                         metadata?.created ?? created ?? now,
                         metadata?.lastModified ?? lastModified ?? now,
+                        forSync ? publishedModuleID : nil,
                     ])
                 for highlight in setGroup.value {
                     let components = LampBibleReferenceFormatter.components(of: highlight.reference)

@@ -1590,7 +1590,7 @@ public struct LampHighlightSet: Identifiable, Equatable, Sendable {
     public let translationID: String
     public let created: Date
     public let lastModified: Date
-    /// The module the phone used before conversion. A sync source can have its own mapping.
+    /// The publication name kept from conversion or sync. A sync source can have its own mapping.
     public let moduleID: String?
 
     public init(

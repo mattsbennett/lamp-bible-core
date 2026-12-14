@@ -471,8 +471,7 @@ public struct LampSyncLibraryPass {
             throw error
         }
 
-        // A highlight set's module ID lives only in the module on the
-        // server. Keep it even if the client fails to record the commit.
+        // Keep this source's mappings even if the client fails to record the commit.
         for (setID, moduleID) in learned.highlightModuleIDsBySet {
             records.setHighlightModuleID(moduleID, forSet: setID, in: source)
         }
@@ -571,26 +570,29 @@ public struct LampSyncLibraryPass {
         }
         result.gaps += placed.unplaceable
 
-        // A set's module ID exists only inside the module it was published
-        // under, so a device that has not recorded one asks the server before
-        // concluding anything. Learning it only when a module was *installed*
-        // left a set whose bytes this device already had waiting for ever.
+        // A set can have different names on different servers. Discover this
+        // server's name even when the library already has a name from elsewhere.
         var moduleIDs = highlightModuleIDs
         let sets = try await library.highlightSets()
         if sets.contains(where: { moduleIDs[$0.id] == nil }) {
             let onServer = try await LampSyncHighlightModules.discover(in: store)
             // What is recorded wins: it is this device's own history with this
             // source, and discovery is only filling gaps.
-            moduleIDs.merge(onServer) { recorded, _ in recorded }
-            for (setID, moduleID) in onServer { learned.note(setID: setID, moduleID: moduleID) }
+            for (setID, moduleID) in onServer where moduleIDs[setID] == nil {
+                moduleIDs[setID] = moduleID
+                learned.note(setID: setID, moduleID: moduleID)
+            }
 
-            // Anything still unknown is a set no module on the server claims,
-            // which is the one case where minting an ID is right rather than
-            // the way a library ends up holding the same highlights twice.
-            // Avoiding every module ID already spoken for — discovered on the
-            // server or recorded here for another set — and each one minted
-            // just now, so two unclaimed sets cannot land on one file either.
-            var taken = Set(moduleIDs.values)
+            // Reserve every usable stored name before minting. A different
+            // set can otherwise mint the name a later set brought with it.
+            var taken = Set(moduleIDs.values).union(onServer.values)
+            for set in sets where moduleIDs[set.id] == nil {
+                guard let id = set.moduleID,
+                      (try? LampSyncFolderLayout.modulePath(kind: .highlights, moduleID: id)) != nil,
+                      taken.insert(id).inserted else { continue }
+                moduleIDs[set.id] = id
+                learned.note(setID: set.id, moduleID: id)
+            }
             for set in sets where moduleIDs[set.id] == nil {
                 let minted = LampSyncHighlightModules.mintedModuleID(
                     forSet: set.id, avoiding: taken

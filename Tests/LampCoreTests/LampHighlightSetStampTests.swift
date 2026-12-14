@@ -54,6 +54,40 @@ struct LampHighlightSetStampTests {
         return url
     }
 
+    @Test func syncFillsOnlyAMissingModuleIDWithoutEditingTheSetOrLedger() async throws {
+        let (local, root) = library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (remote, remoteRoot) = library()
+        defer { try? FileManager.default.removeItem(at: remoteRoot) }
+        try await set(in: local, at: root, dated: 42)
+        try await set(in: remote, at: remoteRoot, dated: 41)
+        let file = try await document(of: remote, in: remoteRoot)
+        let database = try DatabaseQueue(path: root.appendingPathComponent("UserData.sqlite").path)
+        try await database.write { db in
+            try db.execute(sql: "UPDATE personal_sync_ledger SET present_since = 42001")
+        }
+        let ledger = try await local.personalDeletionLedger()
+        _ = try await local.importHighlightSetForSync(from: file, setID: setID, moduleID: "published-study")
+        #expect(try await local.highlightSets().first?.moduleID == "published-study")
+        #expect(try await storedSecond(local) == 42)
+        #expect(try await local.personalDeletionLedger() == ledger)
+
+        try await local.recordHighlightSetModuleID("first-study", forSet: setID)
+        _ = try await local.importPersonalStudyData(from: file, forSync: true)
+        #expect(try await local.highlightSets().first?.moduleID == "first-study")
+    }
+
+    @Test func handImportLeavesTheHighlightModuleIDNull() async throws {
+        let (local, root) = library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (remote, remoteRoot) = library()
+        defer { try? FileManager.default.removeItem(at: remoteRoot) }
+        try await set(in: remote, at: remoteRoot, dated: 41)
+        let file = try await document(of: remote, in: remoteRoot)
+        _ = try await local.importPersonalStudyData(from: file)
+        #expect(try await local.highlightSets().map(\.moduleID) == [nil])
+    }
+
     @Test func openingAnOldLibraryAddsANullableModuleIDAndKeepsItsSets() async throws {
         let (library, root) = library()
         defer { try? FileManager.default.removeItem(at: root) }

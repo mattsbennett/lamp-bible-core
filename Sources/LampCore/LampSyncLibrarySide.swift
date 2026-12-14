@@ -229,10 +229,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// A reference because installing happens inside the pass, which holds
     /// the records exclusively while it runs.
     public final class Learned: @unchecked Sendable {
-        /// Each highlight set's module ID, read from the module that carries
-        /// it. Without this a set stays unpublished for ever: a set with no
-        /// recorded module ID is skipped rather than given a fresh one, and
-        /// the ID only exists in the module already on the server.
+        /// The publication names learned for this source during the pass.
         public var highlightModuleIDsBySet: [String: String] { lock.withLock { highlights } }
 
         public struct SkippedItem: Equatable, Sendable {
@@ -351,13 +348,13 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         switch kind {
         case .module(.highlights):
             let file = try named(url, as: path)
-            // Read before importing: the set ID is in the module, and this is
-            // the only place the mapping to its module ID can be learned.
+            // The file names the set. Its path names the publication on this source.
             let setID = (try? LampWebDAVPersonalArchiveAdapter.highlightSetID(
                 in: try Data(contentsOf: file, options: .mappedIfSafe)
             )) ?? nil
-            guard let setID, let moduleID = LampSyncFolderLayout.remoteModuleID(of: path) else {
-                _ = try await library.importPersonalStudyData(from: file, forSync: true)
+            let moduleID = LampSyncFolderLayout.remoteModuleID(of: path)
+            guard let setID, let moduleID else {
+                _ = try await library.importPersonalStudyData(from: file, forSync: true, publishedModuleID: moduleID)
                 return nil
             }
             learned.note(setID: setID, moduleID: moduleID)

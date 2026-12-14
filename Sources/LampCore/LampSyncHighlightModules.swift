@@ -3,15 +3,9 @@ import LampModuleKit
 
 /// Which module each highlight set is published under.
 ///
-/// The mapping is not derivable: a set's module ID is chosen once, written
-/// inside the module as `highlight_meta.id`, and thereafter exists only
-/// there. A client whose library keeps its sets apart from their modules, as
-/// `LampLibrary` does, and has lost it — a fresh install, a library moved, a
-/// sync source it has not used before — must read it back off the server, because
-/// choosing a new one publishes a second module for a set that already has
-/// one, and the person then has the same highlights twice. Learned only from
-/// an install, it would never be learned for a module whose bytes the client
-/// already had, and that set would be skipped every pass, for ever.
+/// A set may already have a different name on this server. Discover it
+/// before reusing a name from another source or minting a new one, even
+/// when the client already has the file and will never install it.
 public enum LampSyncHighlightModules {
     /// The file deletions a pass queues for highlight sets the ledger
     /// records as deleted, by path, each at its deletion's time.

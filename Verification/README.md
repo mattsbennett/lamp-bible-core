@@ -196,6 +196,14 @@ device's (`recordingAStagedInstallSendsTheOldCopyBack`).
 
 ### Which highlight set a module ID names
 
+Swift tests cover how the Mac chooses a publication name. Conversion can
+record a name in `highlight_sets.module_id`. Sync fills a missing name from
+the incoming module without stamping an edit or changing the ledger. A hand
+import leaves it alone. The source's record wins, followed by server
+discovery, then a safe, unclaimed stored name, then a newly minted name
+(`syncedHighlightSetKeepsItsPublishedNameOnASecondServer`). The stored name
+does not resolve deletions on another server.
+
 The Mac publishes each highlight set under a module ID, and a pass acting on a
 path resolves that ID back to a set. The recorded mapping outlives the sets in
 it — a set deleted here keeps its entry, and the phone gives a new set on the
