@@ -896,16 +896,21 @@ struct LampSyncLibraryPassInstallChecksTests {
         defer { client.remove() }
         let file = try archive(fixture, in: client.root, changing: "DROP TABLE module_meta")
         try await client.library.install(from: file)
-        _ = try await LampSyncSettingsStore.readOrClaim(from: client.store)
-        _ = try await client.store.write(fileAt: file, to: fixture.path, condition: .ifAbsent)
         _ = try await client.pass(adoptsEditableModules: true)
         #expect(client.lastResult?.adoption.map(\.verdict) == [.adopted])
         #expect(client.lastOutcome?.failures == [])
-        #expect(client.lastOutcome?.reconciled.contains(fixture.path) == true)
+        #expect(client.lastOutcome?.uploaded.contains(fixture.path) == true)
         let module = try #require(try await client.library.editableModule(id: fixture.rawValue))
         #expect(module.name == fixture.rawValue)
         #expect(module.renamedAt == nil)
         #expect(try await client.library.installedModuleFiles().isEmpty)
+        // The installed file can supply its identity alone. A subsequent
+        // sync merge still needs the portable record in module_meta.
+        await #expect(throws: LampLibraryError.unsupportedModuleSchema) {
+            try await client.library.mergeEditableModuleForSync(
+                from: file, expectedID: fixture.rawValue, expectedKind: module.kind
+            )
+        }
     }
 
     @Test(arguments: [
@@ -925,6 +930,22 @@ struct LampSyncLibraryPassInstallChecksTests {
         }
         #expect(try await client.library.editableModules().isEmpty)
         #expect(try await client.library.installedModuleFiles().count == 1)
+    }
+
+    @Test func aNullWritingIDDoesNotBlockSyncOfOtherWritings() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let file = try archive(.daily, in: client.root, changing: """
+            INSERT INTO devotional_entries(id, module_id, title, content_json, created)
+            VALUES (NULL, 'daily', 'Unreadable', '[]', 1700000000)
+            """)
+        try await client.library.createEditableModule(kind: .devotional, name: "Daily", id: "daily", renamedAt: nil)
+        let span = try await client.library.mergeEditableModuleForSync(
+            from: file, expectedID: "daily", expectedKind: .devotional
+        )
+        #expect(span.result.importedCount == 1)
+        #expect(span.result.skippedCount == 1)
+        #expect(try await client.library.devotionals(moduleID: "daily").map(\.id) == ["morning"])
     }
 
     @Test func notesListedAsABookCannotReplaceSyncedNotes() async throws {

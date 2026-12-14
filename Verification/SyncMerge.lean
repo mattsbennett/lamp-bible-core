@@ -4205,8 +4205,8 @@ revision history on the one measured — and nothing could remove one from the
 server: a workspace file was never deleted as a file, so a reader who removed
 an 86 MB PDF still paid for it for ever.
 
-Only safe alongside the rule that an absent source is *not* a deletion.
-A workspace runs agents in it, and while the ledger
+Only safe alongside the rule that an absent source is *not* a deletion
+(`decisions/0018`). A workspace runs agents in it, and while the ledger
 inferred a deletion from absence, making a source deletable would have let any
 tidy-up remove a reader's sources everywhere. -/
 theorem areadersSourceIsDeletedEverywhere (id : Option Nat) :
@@ -4219,7 +4219,7 @@ file at a time. Removing one deleted it on this Mac only, and the next pass
 fetched it back from the server's copy, so a skill could never be removed.
 Each of its files is now recorded as a deletion when the reader removes the
 skill, and only then: as with a source, a skill merely missing — deleted in
-the Finder, say — is not a deletion. -/
+the Finder, say — is not a deletion (`decisions/0049`). -/
 theorem areadersSkillIsDeletedEverywhere (id : Option Nat) :
     deleteAllowed (deleteTarget .skillFile id) = true := rfl
 

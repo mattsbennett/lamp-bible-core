@@ -381,7 +381,9 @@ editable from any starting holding (`adoptionEndsADisagreement`). Without
 conversion, an editable and an installed copy stay that way
 (`aDisagreementWithoutAdoptionIsStable`). Swift tests cover the transaction
 and retry. The library commits the record and items before removing the
-install, so a retry can merge again without losing edits or pictures.
+install. The first conversion keeps every item in the installed file
+regardless of the deletion ledger. A retry sees the editable record and
+applies the ledger, as later syncs do.
 
 A device holding a later record answers an older writer's undated file
 with its own export on the next pass (`aRecordTheFileLacksGoesBackUp`).

@@ -37,7 +37,7 @@ public actor LampLibrary {
         revision: LampDatabaseFileRevision, words: LampDatabaseFileIdentity?, queue: DatabaseQueue
     )] = [:]
     /// The open connections, least recently used first, and how many are
-    /// kept. Each one holds a file
+    /// kept. See `Documentation/decisions/0006`: each one holds a file
     /// descriptor, and an app launched from the Finder gets 256 of those in
     /// all — measured — so a library of a few hundred modules could exhaust
     /// them and then fail to open anything at all, a module or a socket
@@ -93,7 +93,7 @@ public actor LampLibrary {
     private var strongsFingerprints: [String: (revision: LampDatabaseFileRevision, value: String)] = [:]
     private var strongsIndexesBuilding: Set<String> = []
     /// Each published collection's compiled archive, against what it was
-    /// built from.
+    /// built from. See `Documentation/decisions/0002`.
     private var personalArchives: [String: PersonalArchive] = [:]
     /// Tests check eviction directly. A revision miss alone would also recompile.
     var cachedPersonalArchiveKeys: Set<String> { Set(personalArchives.keys) }
@@ -217,7 +217,8 @@ public actor LampLibrary {
         // What a previous run inspected, read once per process. Inspecting a
         // module means opening its database and reading its metadata, and a
         // library of several hundred paid that on every launch for modules
-        // that had not changed since the last one.
+        // that had not changed since the last one
+        // (`Documentation/decisions/0005`).
         if !readInstalledModuleIndex {
             readInstalledModuleIndex = true
             for (path, entry) in InstalledModuleIndex.read(at: installedModuleIndexURL).entries
@@ -797,7 +798,8 @@ public actor LampLibrary {
     /// The portable file and media folders an export with media reads.
     /// Refuses a destination inside the library, or inside its `Modules`
     /// or `Databases` wherever a link puts them, where an export with its
-    /// table would take the place of a stored module, which never holds one.
+    /// table would take the place of a stored module, which never holds one
+    /// (decisions/0149). Found by Codex.
     private func mediaExportSource(
         moduleID: String, destinationURL: URL
     ) throws -> (LampInstalledModule, URL, LampBookMediaFiles.Folders) {
@@ -2761,7 +2763,7 @@ public actor LampLibrary {
     /// `devotionals(moduleIDs:)` reads every row of every module asked for,
     /// which is a great deal of reading — and JSON decoding, for an installed
     /// collection — to answer about one entry. The agent tools asked that way
-    /// for a single writing on every call.
+    /// for a single writing on every call (`Documentation/decisions/0004`).
     public func devotional(moduleID: String = LampPersonalModule.writing.id, id: String) throws -> LampDevotional? {
         if moduleID == LampPersonalModule.writing.id { return try personalDevotional(id: id) }
         guard let module = try installedModules().first(where: {
@@ -3387,7 +3389,7 @@ public actor LampLibrary {
     }
 
     private func mergeImportedWritings(
-        _ devotionals: [LampDevotional], forSync: Bool, in db: Database
+        _ devotionals: [LampDevotional], forSync: Bool, firstConversion: Bool = false, in db: Database
     ) throws -> WritingImportResult {
         var skipped: [(id: String, title: String)] = []
         /// Written as it comes, with its own time; one the person asked to
@@ -3404,7 +3406,7 @@ public actor LampLibrary {
             return saved
         }
         let imported: [LampDevotional] = try devotionals.compactMap { devotional in
-            if forSync, try Self.isDeleted(
+            if forSync, !firstConversion, try Self.isDeleted(
                 db, .devotional, devotional.id,
                 itemModified: devotional.lastModified.map { Int($0.timeIntervalSince1970) }
             ) {
@@ -4719,13 +4721,14 @@ public actor LampLibrary {
         }
 
         case adopted
+        case adoptedInstallPending
         case leftInstalled(Reason)
     }
 
     public typealias AdoptionCandidate = (module: LampInstalledModule, verdict: EditableModuleAdoption)
 
     /// Preview the same ordered imports, including competition between two
-    /// installed modules for a writing. Roll back even the schema preparation.
+    /// installed modules for a writing. Even schema preparation runs on a copy.
     public func editableModuleAdoptionCandidates() throws -> [AdoptionCandidate] {
         try installedModuleAdoption(preview: true)
     }
@@ -4735,11 +4738,12 @@ public actor LampLibrary {
         try installedModuleAdoption(preview: false)
     }
 
+    @TaskLocal static var beforeReadingInstalledArchive: (@Sendable () throws -> Void)?
     @TaskLocal static var beforeRemovingAdoptedInstall: (@Sendable (String) throws -> Void)?
 
     private func installedModuleAdoption(preview: Bool) throws -> [AdoptionCandidate] {
-        let lock = try lockModuleIDs()
-        defer { lock.unlock() }
+        let lock = preview ? nil : try lockModuleIDs()
+        defer { lock?.unlock() }
         let files = try installedModuleFiles().filter { $0.module.kind == .notes || $0.module.kind == .devotional }
         guard !files.isEmpty else { return [] }
         // The public catalog hides a bundled copy behind a local one.
@@ -4754,19 +4758,23 @@ public actor LampLibrary {
                 let otherIDs = bundled + local.filter { !LampExactID.same($0, module.id) }
                 do {
                     try takeInstalledModule(file, otherIDs: otherIDs, in: db)
-                    if !preview {
-                        // The rows are durable before either installed file goes.
-                        // A retry joins the record and merges the same items again.
-                        try cancelRemoval(id: module.id, kind: module.kind)
-                        try Self.beforeRemovingAdoptedInstall?(module.id)
-                        try remove(moduleID: module.id)
-                    }
-                    return (module, .adopted)
                 } catch let reason as EditableModuleAdoption.Reason {
                     return (module, .leftInstalled(reason))
                 } catch {
                     try Task.checkCancellation()
                     return (module, .leftInstalled(.unreadable(error.localizedDescription)))
+                }
+                guard !preview else { return (module, .adopted) }
+                // The rows are durable. A failure here leaves only cleanup
+                // for the next pass, which can safely merge the file again.
+                do {
+                    try cancelRemoval(id: module.id, kind: module.kind)
+                    try Self.beforeRemovingAdoptedInstall?(module.id)
+                    try remove(moduleID: module.id)
+                    return (module, .adopted)
+                } catch {
+                    try Task.checkCancellation()
+                    return (module, .adoptedInstallPending)
                 }
             }
         }
@@ -4774,17 +4782,19 @@ public actor LampLibrary {
         if !preview {
             return try openUserDatabase().writeWithoutTransaction(process)
         }
-        let queue = fileManager.fileExists(atPath: userDatabaseURL.path)
-            ? try DatabaseQueue(path: userDatabaseURL.path, configuration: Self.sharedFileConfiguration)
-            : try DatabaseQueue()
-        return try queue.writeWithoutTransaction { db in
-            var result: [AdoptionCandidate] = []
-            try db.inTransaction {
-                try Self.prepareUserTables(db)
-                result = try process(db)
-                return .rollback
-            }
-            return result
+        // SQLite gives an empty filename a private temporary database.
+        // Release the live reader before unpacking any archives. Committing
+        // each preview there lets later modules see earlier claims on IDs.
+        let previewDB = try DatabaseQueue(path: "")
+        if fileManager.fileExists(atPath: userDatabaseURL.path) {
+            var configuration = Self.sharedFileConfiguration
+            configuration.readonly = true
+            let source = try DatabaseQueue(path: userDatabaseURL.path, configuration: configuration)
+            try source.backup(to: previewDB)
+        }
+        return try previewDB.writeWithoutTransaction { db in
+            try Self.prepareUserTables(db)
+            return try process(db)
         }
     }
 
@@ -4823,11 +4833,12 @@ public actor LampLibrary {
             }
         }
         try eligible(skipped: [])
+        try Self.beforeReadingInstalledArchive?()
         let archive = try readEditableArchive(
-            from: file.fileURL, honoursReadOnly: true, expectedID: id, expectedKind: module.kind
+            from: file.fileURL, honoursReadOnly: true, expectedID: id, expectedKind: module.kind,
+            convertingInstall: true
         )
-        // A top-level savepoint commits just this module. In a preview
-        // the next file sees its rows until the outer transaction rolls back.
+        // A top-level savepoint commits just this module.
         try db.inSavepoint {
             let imported = try mergeEditableArchive(
                 archive, in: db, installed: otherIDs, creates: true, forSync: true, adopting: true
@@ -5155,10 +5166,12 @@ public actor LampLibrary {
         let kind: LampModuleKind
         let record: ModuleRecord
         let items: EditableItems
+        let malformedCount: Int
     }
 
     private func readEditableArchive(
-        from url: URL, honoursReadOnly: Bool, expectedID: String?, expectedKind: LampModuleKind?
+        from url: URL, honoursReadOnly: Bool, expectedID: String?, expectedKind: LampModuleKind?,
+        convertingInstall: Bool = false
     ) throws -> EditableArchive {
         let scope = LampSecurityScope(url)
         defer { scope.end() }
@@ -5167,7 +5180,7 @@ public actor LampLibrary {
             let meta: Row
             if tables.contains("module_meta"), let row = try Row.fetchOne(db, sql: "SELECT * FROM module_meta") {
                 meta = row
-            } else if expectedID != nil, !id.isEmpty {
+            } else if convertingInstall, !id.isEmpty {
                 meta = ["id": id]
             } else {
                 throw LampLibraryError.unsupportedModuleSchema
@@ -5193,26 +5206,35 @@ public actor LampLibrary {
                 name: meta["name"] ?? id, description: meta["description"], author: meta["author"],
                 version: meta["version"], renamedAt: renamedAt
             )
-            // SQLite permits NULL in a text primary key. An automatic
-            // conversion must leave malformed rows installed, and must
-            // never mint a different writing ID on every retry.
-            if expectedID != nil {
-                let invalid = try Int.fetchOne(db, sql: kind == .notes ? """
-                    SELECT 1 FROM note_entries WHERE id IS NULL OR module_id IS NULL
-                        OR typeof(verse_id) <> 'integer' OR content IS NULL LIMIT 1
-                    """ : """
-                    SELECT 1 FROM devotional_entries WHERE id IS NULL OR id = ''
-                        OR title IS NULL OR content_json IS NULL LIMIT 1
-                    """)
-                guard invalid == nil else { throw LampLibraryError.unsupportedModuleSchema }
+            // Check before decoding nonoptional values. A merge can skip
+            // a malformed row. Conversion has to keep the whole file or
+            // leave it installed, including a writing with no stable ID.
+            var malformedCount = 0
+            func malformed() throws -> Bool {
+                guard !convertingInstall else { throw LampLibraryError.unsupportedModuleSchema }
+                malformedCount += 1
+                return false
+            }
+            func accept(_ row: Row) throws -> Bool {
+                guard let entryID: String = row["id"] else { return try malformed() }
+                if kind == .notes {
+                    let verse: DatabaseValue = row["verse_id"]
+                    guard case .int64 = verse.storage, (row["content"] as String?) != nil
+                    else { return try malformed() }
+                } else {
+                    guard !convertingInstall || !entryID.isEmpty,
+                          (row["title"] as String?) != nil, (row["content_json"] as String?) != nil
+                    else { return try malformed() }
+                }
+                return true
             }
             let items: EditableItems
             if kind == .notes {
-                let (notes, media) = try archivedNotes(db, databaseURL: databaseURL, moduleID: id)
+                let (notes, media) = try archivedNotes(db, databaseURL: databaseURL, moduleID: id, accepting: accept)
                 guard Set(notes.map(\.reference)).count == notes.count else {
                     throw LampLibraryError.invalidPersonalContent("A module with two notes on one verse is read-only.")
                 }
-                if expectedID != nil, notes.contains(where: { Self.importableReference($0.reference) == nil }) {
+                if convertingInstall, notes.contains(where: { Self.importableReference($0.reference) == nil }) {
                     throw LampLibraryError.unsupportedModuleSchema
                 }
                 items = .notes(notes, carriesMedia: media)
@@ -5220,9 +5242,9 @@ public actor LampLibrary {
                 try LampPortableModuleInspector.validateOwnership(
                     databaseURL: databaseURL, expectedID: id, kind: kind, verifyIntegrity: false
                 )
-                items = .writings(try devotionalsFromDatabase(at: databaseURL, destination: id))
+                items = .writings(try devotionalsFromDatabase(at: databaseURL, destination: id, accepting: accept))
             }
-            return EditableArchive(id: id, kind: kind, record: record, items: items)
+            return EditableArchive(id: id, kind: kind, record: record, items: items, malformedCount: malformedCount)
         }
     }
 
@@ -5236,22 +5258,28 @@ public actor LampLibrary {
         let (module, held) = try mergeModuleRecord(
             db, id: id, kind: kind, record: record, installed: installed, creates: creates, adopting: adopting
         )
+        // Only a retry has an editable record. Keep the installed copy
+        // intact on first conversion without stamping a new personal save.
+        let firstConversion = adopting && held == nil
         switch archive.items {
         case .notes(let notes, let media):
             let result = try mergeImportedNotes(
-                notes, destination: id, forSync: forSync, carriesMedia: media, in: db
+                notes, destination: id, forSync: forSync, firstConversion: firstConversion,
+                carriesMedia: media, in: db
             )
             return EditableModuleImportResult(
                 module: module, heldRecord: held, arrivedRecord: record, incomingWritingIDs: [],
-                importedCount: result.importedCount, skippedCount: result.skippedCount,
+                importedCount: result.importedCount, skippedCount: archive.malformedCount + result.skippedCount,
                 skipped: result.skipped
             )
         case .writings(let writings):
-            let result = try mergeImportedWritings(writings, forSync: forSync, in: db)
+            let result = try mergeImportedWritings(
+                writings, forSync: forSync, firstConversion: firstConversion, in: db
+            )
             return EditableModuleImportResult(
                 module: module, heldRecord: held, arrivedRecord: record,
                 incomingWritingIDs: Set(writings.map { LampExactID($0.id) }),
-                importedCount: result.count, skippedCount: writings.count - result.count,
+                importedCount: result.count, skippedCount: archive.malformedCount + writings.count - result.count,
                 skipped: result.skipped
             )
         }
@@ -5326,9 +5354,15 @@ public actor LampLibrary {
     // If conversion stopped after commit, deleting the rows first would
     // leave an install that the next pass could make editable again.
     private func removeInterruptedInstall(id: String, kind: LampModuleKind) throws {
-        guard let url = installedDatabaseURL(moduleID: id) else { return }
-        let installed = try Self.inspectDatabase(at: url, fallbackID: nil, compressedByteCount: 0, verifyIntegrity: false)
-        guard LampExactID.same(installed.id, id), installed.kind == kind else { return }
+        guard try hasInstalledFile(for: id) else { return }
+        if let url = installedDatabaseURL(moduleID: id),
+           let installed = try? Self.inspectDatabase(
+               at: url, fallbackID: nil, compressedByteCount: 0, verifyIntegrity: false
+           ) {
+            guard LampExactID.same(installed.id, id), installed.kind == kind else { return }
+        }
+        // The storage key still identifies both files if the database is
+        // damaged or the previous removal stopped after deleting it.
         try remove(moduleID: id)
     }
 
@@ -6964,7 +6998,7 @@ public actor LampLibrary {
     }
 
     private func archivedNotes(
-        _ db: Database, databaseURL: URL, moduleID: String
+        _ db: Database, databaseURL: URL, moduleID: String, accepting: (Row) throws -> Bool = { _ in true }
     ) throws -> (notes: [LampVerseNote], carriesMedia: Bool) {
         try LampPortableModuleInspector.validateOwnership(
             databaseURL: databaseURL,
@@ -6977,7 +7011,9 @@ public actor LampLibrary {
             SELECT \(Self.noteEntrySelection(columns: columns, moduleIDIfAbsent: moduleID))
             FROM note_entries
             ORDER BY verse_id, id
-            """).map(makeVerseNote)
+            """).compactMap { row in
+                try accepting(row) ? makeVerseNote(row) : nil
+            }
         let carriesMedia = columns.contains("media_json")
         return (notes, carriesMedia)
     }
@@ -7189,7 +7225,8 @@ public actor LampLibrary {
     }
 
     private func mergeImportedNotes(
-        _ notes: [LampVerseNote], destination: String, forSync: Bool, carriesMedia: Bool, in db: Database
+        _ notes: [LampVerseNote], destination: String, forSync: Bool, firstConversion: Bool = false,
+        carriesMedia: Bool, in db: Database
     ) throws -> (importedCount: Int, skippedCount: Int, skipped: [(id: String, title: String)]) {
         var skipped: [(id: String, title: String)] = []
         let importTimestamp = Int(Date().timeIntervalSince1970)
@@ -7202,7 +7239,7 @@ public actor LampLibrary {
             }
             let id = Self.noteID(moduleID: destination, reference: note.reference)
             let incomingTimestamp = Int(note.lastModified.timeIntervalSince1970)
-            if forSync, try Self.isDeleted(db, .note, id, itemModified: incomingTimestamp) {
+            if forSync, !firstConversion, try Self.isDeleted(db, .note, id, itemModified: incomingTimestamp) {
                 skippedCount += 1
                 continue
             }
@@ -8439,7 +8476,7 @@ public actor LampLibrary {
     /// A number each personal table bumps whenever a row of it changes, kept
     /// by the database rather than by whoever writes.
     ///
-    /// For caching a published collection,
+    /// For caching a published collection (`Documentation/decisions/0002`),
     /// and it has to be the database's own count, because neither of the two
     /// obvious alternatives works.
     ///
@@ -9287,7 +9324,7 @@ public actor LampLibrary {
     }
 
     /// Compiled once per change rather than once per pass, which is what a
-    /// pass used to ask for.
+    /// pass used to ask for: `Documentation/decisions/0002`.
     ///
     /// Compiling means a temp database, every row inserted, `ANALYZE`,
     /// `VACUUM`, zlib and a verify — 1.7 s at a thousand writings, measured,
@@ -9980,7 +10017,7 @@ public actor LampLibrary {
     /// dictionary entry's counted Characters too, on the word that the
     /// compiler wrote them so; every lexicon written counts code points, as
     /// core's styles and the phone read them, so a link after a pointed word
-    /// cut a different word.
+    /// cut a different word (record 0144).
     ///
     /// Counted once per text, because a definition carries scores of
     /// annotations and `JSONSerialization` hands back bridged strings whose
@@ -10330,7 +10367,10 @@ public actor LampLibrary {
         )
     }
 
-    private func devotionalsFromDatabase(at databaseURL: URL, destination: String = LampPersonalModule.writing.id) throws -> [LampDevotional] {
+    private func devotionalsFromDatabase(
+        at databaseURL: URL, destination: String = LampPersonalModule.writing.id,
+        accepting: (Row) throws -> Bool = { _ in true }
+    ) throws -> [LampDevotional] {
         let queue = try openReadOnlyDatabase(at: databaseURL)
         return try queue.read { db in
             guard try tableNames(in: db).contains("devotional_entries") else {
@@ -10342,7 +10382,8 @@ public actor LampLibrary {
                 : destination
             // Read as the sync file's rows are, through the one reader both
             // apps use, so a writing compares alike wherever it came from.
-            return try Row.fetchAll(db, sql: "SELECT * FROM devotional_entries ORDER BY title").map { row in
+            return try Row.fetchAll(db, sql: "SELECT * FROM devotional_entries ORDER BY title").compactMap { row in
+                guard try accepting(row) else { return nil }
                 let created: Int? = row["created"]
                 return LampPersonalWritingFile.writing(from: LampPersonalWritingFile.Row(
                     id: row["id"],

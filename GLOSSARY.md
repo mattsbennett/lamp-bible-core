@@ -113,6 +113,7 @@ _Avoid_: package, resource
 **Editable module**:
 A **Module** of **Personal notes** or of **Writings** that the reader writes in,
 kept beside My Notes and My Writing and synced as its own file.
+Use “make editable” for the change from an installed **Module**.
 _Avoid_: personal module, extra module, collection, notebook
 _In code_: `LampEditableModule`, `editable_modules`
 
@@ -227,8 +228,8 @@ the record of which files were deleted.
 _Avoid_: index, listing
 
 **Adopt**:
-To add an unknown file found on the **Server** to the **Manifest**. Making an installed
-**Module** editable gives the reader an **Editable module** in this library.
+To add an unknown file found on the **Server** to the **Manifest**.
+_Avoid_: adopt for making an installed **Module** editable. Say “make editable”.
 
 ## Chat
 

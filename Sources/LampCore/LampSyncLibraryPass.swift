@@ -249,6 +249,8 @@ public struct LampSyncLibraryPass {
         switch verdict {
         case .adopted:
             log(.info, "Made an installed module editable", module.id)
+        case .adoptedInstallPending:
+            log(.notice, "Made a module editable, but removal of its installed copy is still pending", module.id)
         case .leftInstalled(let reason):
             let why = switch reason {
             case .readOnly: "the file is read-only"
@@ -873,7 +875,7 @@ public struct LampSyncLibraryPass {
         // The first pass of a session reads every file. After that the bytes
         // — modules and media — are answered from what this session already
         // read, where the library's filesystem keeps an identity worth
-        // trusting.
+        // trusting (`lamp-bible-core/Documentation/decisions/0007`).
         let gatheredSoFar = candidates
         let fileManager = self.fileManager
         let syncsWorkspaceFiles = self.syncsWorkspaceFiles
@@ -899,7 +901,7 @@ public struct LampSyncLibraryPass {
         // a member with no local copy is downloaded — then written back by
         // the merge and deleted again by the compaction that follows it, on
         // every pass, for ever. The history is held; it is in the revision
-        // that replaced it.
+        // that replaced it. (`lamp-bible-core/Documentation/decisions/0016`.)
         //
         // After the locals, not beside the other claim above, because this
         // one asks what the gather actually produced for every workspace,
@@ -917,7 +919,9 @@ public struct LampSyncLibraryPass {
         // first version of this withheld every absent source, which cannot
         // tell a file this device offloaded from one it has never seen: a new
         // Mac withheld the whole library's sources and had no way to fetch
-        // one. Absence alone cannot tell us what the reader offloaded.
+        // one. Absence is not a fact about intent, and this is the fourth
+        // place tonight that has had to be said
+        // (`lamp-bible-core/Documentation/decisions/0016`, `0017`, `0018`).
         let sourceTimes: [String: Int64]
         if syncsWorkspaceFiles {
             let root = documentStore.rootURL
@@ -943,7 +947,7 @@ public struct LampSyncLibraryPass {
         // Said to the pass rather than only to the person: a path left out of
         // the locals reads as one this device does not hold, so the plan used to
         // fetch the server's copy and install it over the file it could not
-        // read.
+        // read (`lamp-bible-core/Documentation/decisions/0013`).
         //
         // And *only* to the pass, which reports a line per refused path —
         // adding them to `gaps` as well put each unreadable file in the
@@ -995,8 +999,9 @@ public struct LampSyncLibraryPass {
         // A tool's output under a writing's sources — `node_modules` and the
         // like — is no longer gathered, and a copy already on the server is
         // removed from it, queued as a reader's removal would be: left there
-        // with nothing here, it would be planned as a download on every pass. The queue changes
-        // only when a path is added.
+        // with nothing here, it would be planned as a download on every pass
+        // (`decisions/0023`). Once; the file is written only when something
+        // is added.
         let toolOutput = syncsWorkspaceFiles
             ? try await LampSyncRemovedModules.queueToolOutput(
                 amongMembers: manifest.members.map { (path: $0.path, presentSince: $0.presentSince) },
@@ -1226,7 +1231,7 @@ public struct LampSyncLibraryPass {
         // device's removal never saw outlives the removal. The agreed copy
         // has no save time and goes with a removal: its modification time
         // cannot say, since a download dates a file when it arrives and
-        // would outrank a removal made before it. The same
+        // would outrank a removal made before it (`decisions/0049`). The same
         // test the deletion applies to the live file
         // (`LampWritingDocumentMerge.keepsOnDeletion`), so the plan and the
         // act agree.
@@ -1274,7 +1279,7 @@ public struct LampSyncLibraryPass {
         // store was built with, not whatever the settings say by the time
         // anyone reads it; the client adds who it was reached as. Not proof
         // of any file:
-        // an offload reads the server's copy back.
+        // an offload reads the server's copy back (`decisions/0022`).
         result.observation = Observation(
             source: source,
             members: Set(manifest.members.map(\.path)),
@@ -1285,6 +1290,8 @@ public struct LampSyncLibraryPass {
         result.gathered.extraListing.merge(unlisted) { _, listed in listed }
         // What a pass costs, in the terms that drive it: what this device
         // offers, what the server counts, and what had to be listed for it.
+        // One line a pass, to compare before and after a change like
+        // `decisions/0023`'s.
         log(.notice, "Gathered \(result.gathered.local.count) local, \(manifest.members.count) members, \(unlisted.count) listed by folder", nil)
         return result
     }

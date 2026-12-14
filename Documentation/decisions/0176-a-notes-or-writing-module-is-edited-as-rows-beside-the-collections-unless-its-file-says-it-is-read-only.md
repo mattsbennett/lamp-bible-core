@@ -33,9 +33,16 @@ needs translating and no new marker has to reach files already published.
   elsewhere, an ID creation would refuse or an unreadable file leaves the
   module installed. The pass says why. A file arriving during a pass waits
   until the next one.
+- When the library first makes an installed module editable, it keeps
+  every item in the file, even one the deletion ledger marks as deleted.
+  This preserves everything the reader can see, including a writing whose
+  folded copy in My Writing was deleted. An item deleted elsewhere can
+  reappear, and the reader may have to delete it again. Once the library
+  holds the editable record, retries and later syncs apply the ledger.
 - Removing the install first would lose a hand-installed file on a crash.
   Instead the record and items commit together before the install goes.
-  An interruption can leave both copies. Only the rows publish and a retry
+  If cleanup fails, the pass reports that the module is editable and the
+  installed copy still awaits removal. Only the rows publish and a retry
   merges again, respecting edits and ledger deletions. Pictures stay put.
 - One side editable and the other installed is stable. The installed side
   takes changes whole and sends nothing back. A new install can still
