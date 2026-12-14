@@ -669,8 +669,8 @@ public struct LampSyncLibraryPass {
         result.skippedHighlightSets = collections.skipped
         for (path, reason) in collections.refused { result.gathered.refused[path] = reason }
 
-        // A merged collection can leave no file, as an empty highlight
-        // set does. The pass honours that claim only with a recorded install.
+        // A merged collection can leave no file, for example when the
+        // ledger drops the set. Only a recorded install supports that claim.
         // Other notes and writing modules need an actual archive, even if an
         // older client recorded the install while folding the rows into ours.
         let produced = Set(candidates.map(\.path))

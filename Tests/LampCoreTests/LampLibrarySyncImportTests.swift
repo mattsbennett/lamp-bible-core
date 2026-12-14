@@ -112,15 +112,14 @@ struct LampLibrarySyncImportTests {
         #expect(new.before == nil, "not here before")
         #expect(new.after?.document != nil)
 
-        // A set here with no highlights has no document, and is still told
-        // from one that isn't here.
+        // An empty set publishes its own metadata and themes too.
         let (empty, emptyRoot) = try library()
         defer { try? FileManager.default.removeItem(at: emptyRoot) }
         _ = try await empty.saveHighlightSet(LampHighlightSet(id: "set-1", name: "Psalms", translationID: "KJVs"))
         try await empty.saveHighlightTheme(LampHighlightTheme(setID: "set-1", color: "FFCC00", style: .highlight, name: "Promises"))
         let first = try await empty.importHighlightSetForSync(from: file, setID: "set-1", moduleID: "psalms-highlights")
         #expect(first.before?.set.name == "Psalms")
-        #expect(first.before?.document == nil)
+        #expect(first.before?.document != nil)
         #expect(first.before?.themes.map(\.name) == ["Promises"], "with its themes, which the set's own row doesn't carry")
     }
 }

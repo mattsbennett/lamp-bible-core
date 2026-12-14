@@ -232,9 +232,8 @@ public struct LampSyncBundlePass {
         /// path.
         ///
         /// An editable collection is merged *into* the library, so a copy
-        /// taken from the server leaves nothing behind to re-export when the
-        /// collection has nothing in it — an empty highlight set exports to
-        /// nothing at all. The plan downloads any member with no local copy,
+        /// taken from the server can leave nothing behind to re-export when
+        /// the ledger drops a set. The plan downloads any member with no local copy,
         /// so without saying so this client fetches and installs the same
         /// file on every pass, for ever. Saying so is the truth about it:
         /// taken at that revision, unchanged since.

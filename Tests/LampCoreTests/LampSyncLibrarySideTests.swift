@@ -1260,8 +1260,7 @@ extension LampSyncLibrarySideTests {
     // MARK: - What an install is agreed as
 
     /// A highlight set is compared by everything its module would carry,
-    /// so a change to one with no highlights, which has no document, is a
-    /// change too: a rename, or a theme, which the set's row doesn't carry.
+    /// so a rename or a theme change counts even without a document.
     @Test func aHighlightSetIsComparedByAllItsModuleCarries() {
         let set = LampHighlightSet(id: "set-1", name: "Psalms", translationID: "KJVs", lastModified: Date(timeIntervalSince1970: 1))
         let renamed = LampHighlightSet(id: "set-1", name: "Songs", translationID: "KJVs", lastModified: Date(timeIntervalSince1970: 2))

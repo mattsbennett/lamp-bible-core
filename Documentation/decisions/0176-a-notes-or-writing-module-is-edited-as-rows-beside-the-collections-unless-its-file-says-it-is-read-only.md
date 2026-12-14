@@ -35,6 +35,8 @@ needs translating and no new marker has to reach files already published.
   until the next one.
 - When the library first makes an installed module editable, it keeps
   every item in the file, even one the deletion ledger marks as deleted.
+  The same rule covers a client's first conversion of its personal
+  collections, editable modules and highlights, including sets and themes.
   This preserves everything the reader can see, including a writing whose
   folded copy in My Writing was deleted. For each item the ledger would
   remove, the library records it present after the deletion in the same

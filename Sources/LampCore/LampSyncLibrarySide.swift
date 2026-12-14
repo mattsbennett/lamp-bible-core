@@ -21,8 +21,8 @@ public typealias LampSyncLog = @Sendable (
 /// library-sized archive. Documents are always carried. Other workspace
 /// files travel as a tree when the client enables them.
 public struct LampSyncLibrarySide: LampSyncSourceLibrary {
-    /// Only paths merged by install can be held without a file, as when
-    /// an empty highlight set exports nothing. The published path identifies
+    /// Only paths merged by install can be held without a file.
+    /// The published path identifies
     /// a personal collection even when the phone marks other modules editable.
     public static func mergedIntoTheLibrary(_ path: String) -> Bool {
         switch LampSyncFolderLayout.kind(of: path) {
@@ -215,9 +215,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
 
     /// What a highlight set is compared by: everything its module would
     /// carry, apart from the module ID it is published as. The set's own
-    /// fields and its themes, which its row doesn't carry, and its document,
-    /// or none for a set with no highlights, so a change to an empty set is
-    /// a change too.
+    /// fields and themes still count if the document can't be read.
     static func highlightState(_ set: LampHighlightSet, themes: [LampHighlightTheme], document: Data?) -> String {
         var fields = [set.name, set.description ?? "", set.translationID, "\(set.lastModified.timeIntervalSince1970)"]
         fields += themes.map { [$0.color, "\($0.style.rawValue)", $0.name, $0.description ?? ""].joined(separator: "\u{1}") }
@@ -1015,7 +1013,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     }
 
     /// One highlight set as the document its module is compiled from, or
-    /// nil where the set isn't here or has no highlights.
+    /// nil where the set isn't here.
     private func highlightsDocument(setID: String, moduleID: String) async throws -> LampPortableStudyDocument? {
         guard let set = try await library.highlightSets().first(where: { $0.id.utf8.elementsEqual(setID.utf8) }) else {
             return nil

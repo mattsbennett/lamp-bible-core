@@ -3456,16 +3456,22 @@ public actor LampLibrary {
         from sourceURL: URL,
         forSync: Bool = false
     ) throws -> WritingImportResult {
+        try importPersonalDevotional(from: sourceURL, forSync: forSync, firstConversion: false)
+    }
+
+    private func importPersonalDevotional(
+        from sourceURL: URL, forSync: Bool, firstConversion: Bool
+    ) throws -> WritingImportResult {
         let devotionals = try personalDevotionalCandidates(from: sourceURL)
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
         return try openUserDatabase().write { db in
-            try mergeImportedWritings(devotionals, forSync: forSync, in: db)
+            try mergeImportedWritings(devotionals, forSync: forSync, firstConversion: firstConversion, in: db)
         }
     }
 
     private func mergeImportedWritings(
-        _ devotionals: [LampDevotional], forSync: Bool, firstConversion: Bool = false, in db: Database
+        _ devotionals: [LampDevotional], forSync: Bool, firstConversion: Bool, in db: Database
     ) throws -> WritingImportResult {
         var skipped: [(id: String, title: String)] = []
         let imported: [LampDevotional] = try devotionals.compactMap { devotional in
@@ -5200,12 +5206,15 @@ public actor LampLibrary {
 
     /// Phone conversion and hand import can create the named module.
     /// The pass never calls this. For conversion, merge the deletion
-    /// ledger first. A hand import restores deleted items and stops on a tie
-    /// with different content, just as an import into the collections does.
+    /// ledger first and set both flags, even if the client has already
+    /// created the empty module. A hand import restores deleted items
+    /// and stops on a tie with different content, as in the collections.
     @discardableResult
-    public func importEditableModule(from url: URL, forSync: Bool = false) throws -> EditableModuleImportResult {
+    public func importEditableModule(
+        from url: URL, forSync: Bool = false, firstConversion: Bool = false
+    ) throws -> EditableModuleImportResult {
         try takeInEditableModule(from: url, forSync: forSync, creates: true, honoursReadOnly: true,
-                                 expectedID: nil, expectedKind: nil)
+                                 expectedID: nil, expectedKind: nil, firstConversion: firstConversion)
     }
 
     public struct EditableModuleSyncSpan: Sendable {
@@ -5231,7 +5240,7 @@ public actor LampLibrary {
 
     private func takeInEditableModule(
         from url: URL, forSync: Bool, creates: Bool, honoursReadOnly: Bool,
-        expectedID: String?, expectedKind: LampModuleKind?, restoring: Bool = false
+        expectedID: String?, expectedKind: LampModuleKind?, restoring: Bool = false, firstConversion: Bool = false
     ) throws -> EditableModuleImportResult {
         let archive = try readEditableArchive(
             from: url, honoursReadOnly: honoursReadOnly, expectedID: expectedID, expectedKind: expectedKind,
@@ -5241,7 +5250,10 @@ public actor LampLibrary {
         defer { lock.unlock() }
         let installed = creates ? try installedModules().map(\.id) : []
         let imported = try openUserDatabase().write { db in
-            let result = try mergeEditableArchive(archive, in: db, installed: installed, creates: creates, forSync: forSync)
+            let result = try mergeEditableArchive(
+                archive, in: db, installed: installed, creates: creates, forSync: forSync,
+                firstConversion: firstConversion
+            )
             // For a new module every surviving item is an insert. Roll back
             // the record and its revisions together if none made it through.
             if restoring, result.heldRecord == nil, result.importedCount == 0 {
@@ -5355,7 +5367,7 @@ public actor LampLibrary {
 
     private func mergeEditableArchive(
         _ archive: EditableArchive, in db: Database, installed: [String], creates: Bool,
-        forSync: Bool, adopting: Bool = false
+        forSync: Bool, adopting: Bool = false, firstConversion: Bool = false
     ) throws -> EditableModuleImportResult {
         let id = archive.id
         let kind = archive.kind
@@ -5364,14 +5376,13 @@ public actor LampLibrary {
             db, id: id, kind: kind, record: record, installed: installed, creates: creates,
             adopting: adopting, createdAt: archive.backupCreated
         )
-        // Only a retry has an editable record. The first conversion keeps
-        // every item and records presence for those the ledger would delete
-        // on the next pass, in the same savepoint as the rows.
-        let firstConversion = adopting && held == nil
+        // A held record means a retry only for adoption. A client converting
+        // its own store can create the record before bringing in the items.
+        let keepDeleted = firstConversion || (adopting && held == nil)
         switch archive.items {
         case .notes(let notes, let media):
             let result = try mergeImportedNotes(
-                notes, destination: id, forSync: forSync, firstConversion: firstConversion,
+                notes, destination: id, forSync: forSync, firstConversion: keepDeleted,
                 carriesMedia: media, in: db
             )
             return EditableModuleImportResult(
@@ -5381,7 +5392,7 @@ public actor LampLibrary {
             )
         case .writings(let writings):
             let result = try mergeImportedWritings(
-                writings, forSync: forSync, firstConversion: firstConversion, in: db
+                writings, forSync: forSync, firstConversion: keepDeleted, in: db
             )
             return EditableModuleImportResult(
                 module: module, heldRecord: held, arrivedRecord: record,
@@ -6727,7 +6738,8 @@ public actor LampLibrary {
             let description: String? = metadata?["description"]
             return (name, description, created, modified, highlights, themes)
         }
-        guard !export.highlights.isEmpty else {
+        // An empty set still publishes its identity, name and themes.
+        guard export.name != nil else {
             throw LampLibraryError.noPersonalHighlights(translationID: translationID)
         }
 
@@ -6786,25 +6798,32 @@ public actor LampLibrary {
     /// made in this process falls between them. A sync pass compares
     /// `before` with the revision it read when it gathered the notes, to
     /// learn whether the reader changed them since.
-    public func importNotesForSync(from url: URL) throws -> (before: PersonalRevision, after: PersonalRevision) {
+    ///
+    /// Set firstConversion only when moving the client's own rows into
+    /// the library after joining its ledger. Items it would delete are
+    /// kept and recorded present past the deletion in the same write.
+    public func importNotesForSync(
+        from url: URL, firstConversion: Bool = false
+    ) throws -> (before: PersonalRevision, after: PersonalRevision) {
         let before = try personalRevision(of: .note)
-        _ = try importPersonalStudyData(from: url, forSync: true)
+        _ = try importPersonalStudyData(
+            from: url, forSync: true, publishedModuleID: nil, firstConversion: firstConversion
+        )
         return (before, try personalRevision(of: .note))
     }
 
-    /// `importNotesForSync(from:)` for a synced writing file.
+    /// As for notes, only the client's first conversion may override deletions.
     public func importWritingsForSync(
-        from url: URL
+        from url: URL, firstConversion: Bool = false
     ) throws -> (before: PersonalRevision, after: PersonalRevision, skipped: [(id: String, title: String)]) {
         let before = try personalRevision(of: .devotional)
-        let result = try importPersonalDevotional(from: url, forSync: true)
+        let result = try importPersonalDevotional(from: url, forSync: true, firstConversion: firstConversion)
         return (before, try personalRevision(of: .devotional), result.skipped)
     }
 
     /// A highlight set as a sync pass compares it before and after taking
     /// in its file: the set, its themes, and the document its module is
-    /// compiled from, nil where the set has no highlights or the document
-    /// can't be read.
+    /// compiled from, nil only if the document can't be read.
     public struct SyncedHighlightSet: Sendable {
         public let set: LampHighlightSet
         public let themes: [LampHighlightTheme]
@@ -6815,12 +6834,15 @@ public actor LampLibrary {
     /// be published read before and after the import in the same turn of
     /// this actor. Highlights keep no revision, so a sync pass compares
     /// `before` with what it published from. Nil where the set isn't here.
-    /// The import's own failure throws.
+    /// The import's own failure throws. On the client's first conversion
+    /// the set, its highlights and its themes all follow the notes rule.
     public func importHighlightSetForSync(
-        from url: URL, setID: String, moduleID: String
+        from url: URL, setID: String, moduleID: String, firstConversion: Bool = false
     ) throws -> (before: SyncedHighlightSet?, after: SyncedHighlightSet?) {
         let before = syncedHighlightSet(setID: setID, moduleID: moduleID)
-        _ = try importPersonalStudyData(from: url, forSync: true, publishedModuleID: moduleID)
+        _ = try importPersonalStudyData(
+            from: url, forSync: true, publishedModuleID: moduleID, firstConversion: firstConversion
+        )
         return (before, syncedHighlightSet(setID: setID, moduleID: moduleID))
     }
 
@@ -6848,7 +6870,7 @@ public actor LampLibrary {
     }
 
     func importPersonalStudyData(
-        from sourceURL: URL, forSync: Bool, publishedModuleID: String?
+        from sourceURL: URL, forSync: Bool, publishedModuleID: String?, firstConversion: Bool = false
     ) throws -> LampStudyImportResult {
         let fileExtension = sourceURL.pathExtension.lowercased()
         guard fileExtension == "json" || fileExtension == "lamp" else {
@@ -6861,7 +6883,7 @@ public actor LampLibrary {
             return try importPersonalStudyArchive(
                 at: sourceURL,
                 fallbackModuleID: sourceURL.deletingPathExtension().lastPathComponent,
-                publishedModuleID: publishedModuleID, forSync: forSync
+                publishedModuleID: publishedModuleID, forSync: forSync, firstConversion: firstConversion
             )
         }
 
@@ -6890,7 +6912,7 @@ public actor LampLibrary {
         return try importPersonalStudyArchive(
             at: moduleURL,
             fallbackModuleID: moduleID,
-            publishedModuleID: publishedModuleID, forSync: forSync
+            publishedModuleID: publishedModuleID, forSync: forSync, firstConversion: firstConversion
         )
     }
 
@@ -7205,14 +7227,15 @@ public actor LampLibrary {
         at archiveURL: URL,
         fallbackModuleID: String,
         publishedModuleID: String?,
-        forSync: Bool
+        forSync: Bool, firstConversion: Bool
     ) throws -> LampStudyImportResult {
         try readStudyArchive(at: archiveURL, fallbackModuleID: fallbackModuleID) {
             db, databaseURL, tables, declaredKind, moduleID in
             if declaredKind == .notes || tables.contains("note_entries") {
                 let (notes, carriesMedia) = try archivedNotes(db, databaseURL: databaseURL, moduleID: moduleID)
                 return try mergeImportedNotes(
-                    notes, moduleID: moduleID, forSync: forSync, carriesMedia: carriesMedia
+                    notes, moduleID: moduleID, forSync: forSync,
+                    firstConversion: firstConversion, carriesMedia: carriesMedia
                 )
             }
             if declaredKind == .highlights
@@ -7248,30 +7271,20 @@ public actor LampLibrary {
                     in: db,
                     referenceRange: 1_000_000...66_999_999
                 )
-                let metadata = tables.contains("highlight_meta")
-                    ? try Row.fetchOne(db, sql: "SELECT * FROM highlight_meta LIMIT 1")
-                    : nil
-                let name: String? = metadata?["name"]
-                let description: String? = metadata?["description"]
-                let created: Int? = metadata?["created"]
-                let lastModified: Int? = metadata?["last_modified"]
-                let setMetadata: [String: ImportedHighlightSetMetadata]
-                if tables.contains("highlight_sets") {
-                    // Highlights group by String ID. Keep the first metadata row for each group.
-                    setMetadata = Dictionary(try Row.fetchAll(db, sql: """
-                        SELECT id, name, description, created, last_modified
-                        FROM highlight_sets
-                        """).map { row in
-                            let id: String = row["id"]
-                            return (id, ImportedHighlightSetMetadata(
-                                name: row["name"],
-                                description: row["description"],
-                                created: row["created"],
-                                lastModified: row["last_modified"]
-                            ))
-                        }, uniquingKeysWith: { first, _ in first })
-                } else {
-                    setMetadata = [:]
+                // Both formats name the sets independently of their marks.
+                // A compact file carries one set, a library archive can carry many.
+                let compact = tables.contains("highlight_meta")
+                let rows = try Row.fetchCursor(db, sql: compact
+                    ? "SELECT * FROM highlight_meta LIMIT 1"
+                    : "SELECT id, name, description, translation_id, created, last_modified FROM highlight_sets")
+                var setMetadata: [String: ImportedHighlightSetMetadata] = [:]
+                while let row = try rows.next() {
+                    guard let id: String = row["id"], let translation: String = row["translation_id"],
+                          setMetadata[id] == nil else { continue }
+                    setMetadata[id] = ImportedHighlightSetMetadata(
+                        translationID: translation, name: row["name"] ?? "My Highlights",
+                        description: row["description"], created: row["created"], lastModified: row["last_modified"]
+                    )
                 }
                 let themes: [LampHighlightTheme]
                 if tables.contains("highlight_themes") {
@@ -7288,7 +7301,7 @@ public actor LampLibrary {
                         // theme in a compact file was being given the
                         // module's name, matching no set, and was dropped
                         // without a word. Found by a Codex review.
-                        let setID: String? = metadata?["id"]
+                        let setID = compact ? setMetadata.keys.first : nil
                         themes = try Row.fetchAll(db, sql: """
                             SELECT ? AS set_id, color, style, name, description
                             FROM highlight_themes ORDER BY name, color, style
@@ -7298,16 +7311,9 @@ public actor LampLibrary {
                     themes = []
                 }
                 return try mergeImportedHighlights(
-                    highlights,
-                    moduleID: moduleID,
-                    name: name,
-                    description: description,
-                    created: created,
-                    lastModified: lastModified,
-                    themes: themes,
-                    setMetadata: setMetadata,
+                    highlights, moduleID: moduleID, themes: themes, setMetadata: setMetadata,
                     publishedModuleID: publishedModuleID ?? moduleID,
-                    forSync: forSync
+                    forSync: forSync, firstConversion: firstConversion
                 )
             }
             throw LampLibraryError.unsupportedModuleSchema
@@ -7390,12 +7396,13 @@ public actor LampLibrary {
     private func mergeImportedNotes(
         _ notes: [LampVerseNote],
         moduleID: String,
-        forSync: Bool,
-        carriesMedia: Bool = false
+        forSync: Bool, firstConversion: Bool,
+        carriesMedia: Bool
     ) throws -> LampStudyImportResult {
         try openUserDatabase().write { db in
             let result = try mergeImportedNotes(
-                notes, destination: LampPersonalModule.notes.id, forSync: forSync, carriesMedia: carriesMedia, in: db
+                notes, destination: LampPersonalModule.notes.id, forSync: forSync,
+                firstConversion: firstConversion, carriesMedia: carriesMedia, in: db
             )
             return LampStudyImportResult(moduleID: moduleID, kind: .notes, importedCount: result.importedCount,
                                          skippedCount: result.skippedCount)
@@ -7408,7 +7415,7 @@ public actor LampLibrary {
     }
 
     private func mergeImportedNotes(
-        _ notes: [LampVerseNote], destination: String, forSync: Bool, firstConversion: Bool = false,
+        _ notes: [LampVerseNote], destination: String, forSync: Bool, firstConversion: Bool,
         carriesMedia: Bool, in db: Database
     ) throws -> (importedCount: Int, skippedCount: Int, skipped: [(id: String, title: String)]) {
         var skipped: [(id: String, title: String)] = []
@@ -7495,14 +7502,10 @@ public actor LampLibrary {
     private func mergeImportedHighlights(
         _ highlights: [LampVerseHighlight],
         moduleID: String,
-        name: String? = nil,
-        description: String? = nil,
-        created: Int? = nil,
-        lastModified: Int? = nil,
-        themes: [LampHighlightTheme] = [],
-        setMetadata: [String: ImportedHighlightSetMetadata] = [:],
+        themes: [LampHighlightTheme],
+        setMetadata: [String: ImportedHighlightSetMetadata],
         publishedModuleID: String,
-        forSync: Bool
+        forSync: Bool, firstConversion: Bool
     ) throws -> LampStudyImportResult {
         // A translation's default set used to be exported under its module
         // name, which cannot hold the colon in that set's id. Read back, it
@@ -7514,47 +7517,37 @@ public actor LampLibrary {
         // those would take a set the reader deliberately named
         // `personal-highlights-<translation>` and merge it into the default
         // one.
-        var canonical: [String: String] = [:]
-        for highlight in highlights
-        where canonical[highlight.setID] == nil && highlight.setID == moduleID {
-            canonical[highlight.setID] = Self.canonicalHighlightSetID(
-                highlight.setID, translationID: highlight.translationID
-            )
+        let defaultID = setMetadata[moduleID].map {
+            Self.canonicalHighlightSetID(moduleID, translationID: $0.translationID)
         }
-        let highlights = highlights.map { highlight in
-            guard let setID = canonical[highlight.setID], setID != highlight.setID else { return highlight }
-            return LampVerseHighlight(
-                id: highlight.id, setID: setID, translationID: highlight.translationID,
-                reference: highlight.reference, startOffset: highlight.startOffset,
-                endOffset: highlight.endOffset, style: highlight.style, color: highlight.color
-            )
+        func canonical(_ id: String) -> String {
+            if let defaultID, LampExactID.same(id, moduleID) { return defaultID }
+            return id
         }
-        let themes = themes.map { theme in
-            guard let setID = canonical[theme.setID], setID != theme.setID else { return theme }
-            return LampHighlightTheme(
-                setID: setID, color: theme.color, style: theme.style,
-                name: theme.name, description: theme.description
-            )
-        }
-        let setMetadata = Dictionary(
-            setMetadata.map { (canonical[$0.key] ?? $0.key, $0.value) },
-            uniquingKeysWith: { first, _ in first }
-        )
+        let sets = Dictionary(setMetadata.map { (canonical($0.key), $0.value) },
+                              uniquingKeysWith: { first, _ in first })
+        let marks = Dictionary(grouping: highlights) { canonical($0.setID) }
+        let themesBySet = Dictionary(grouping: themes) { canonical($0.setID) }
         let queue = try openUserDatabase()
-        let now = Int(Date().timeIntervalSince1970)
+        let now = Int(Self.nowMilliseconds() / 1_000)
         var importedCount = 0
         var skippedCount = 0
         try queue.write { db in
-            for setGroup in Dictionary(grouping: highlights, by: \.setID) {
-                let setID = setGroup.key
-                guard let translationID = setGroup.value.first?.translationID else { continue }
-                let metadata = setMetadata[setID]
-                if forSync, try Self.isDeleted(
-                    db, .highlightSet, setID,
-                    itemModified: metadata?.lastModified ?? lastModified
-                ) {
-                    skippedCount += setGroup.value.count
+            for (setID, metadata) in sets {
+                let setHighlights = marks[setID] ?? []
+                let setDeleted = try forSync && Self.isDeleted(
+                    db, .highlightSet, setID, itemModified: metadata.lastModified
+                )
+                if setDeleted && !firstConversion {
+                    skippedCount += setHighlights.count
                     continue
+                }
+                // An undated empty set gets a time once. Seeing the same
+                // file again must not turn the import time into a rename.
+                var modified = metadata.lastModified
+                if modified == nil, setHighlights.isEmpty {
+                    modified = try Int.fetchOne(db, sql: "SELECT last_modified FROM highlight_sets WHERE id = ?",
+                                                arguments: [setID])
                 }
                 try db.execute(sql: """
                     INSERT INTO highlight_sets (
@@ -7577,19 +7570,23 @@ public actor LampLibrary {
                         module_id = COALESCE(highlight_sets.module_id, excluded.module_id),
                         translation_id = excluded.translation_id,
                         last_modified = MAX(highlight_sets.last_modified, excluded.last_modified)
+                    WHERE excluded.last_modified > highlight_sets.last_modified
+                       OR excluded.translation_id != highlight_sets.translation_id
+                       OR (highlight_sets.module_id IS NULL AND excluded.module_id IS NOT NULL)
                     """, arguments: [
                         setID,
-                        metadata?.name ?? name ?? "My Highlights",
-                        metadata?.description ?? description,
+                        metadata.name,
+                        metadata.description,
                         // Its first ID, as this device writes it: a copy
                         // naming the translation otherwise would set the two
                         // devices writing it back and forth.
-                        LampTranslationID.original(translationID),
-                        metadata?.created ?? created ?? now,
-                        metadata?.lastModified ?? lastModified ?? now,
+                        LampTranslationID.original(metadata.translationID),
+                        metadata.created ?? now,
+                        modified ?? now,
                         forSync ? publishedModuleID : nil,
                     ])
-                for highlight in setGroup.value {
+                if !forSync || setDeleted { try Self.recordPresence(db, .highlightSet, setID) }
+                for highlight in setHighlights {
                     let components = LampBibleReferenceFormatter.components(of: highlight.reference)
                     guard (1...66).contains(components.book),
                           components.chapter > 0,
@@ -7605,7 +7602,8 @@ public actor LampLibrary {
                         start: highlight.startOffset, end: highlight.endOffset,
                         style: highlight.style.rawValue, color: color
                     )
-                    if forSync, try Self.isDeleted(db, .highlight, key, itemModified: nil) {
+                    let deleted = try forSync && Self.isDeleted(db, .highlight, key, itemModified: nil)
+                    if deleted && !firstConversion {
                         skippedCount += 1
                         continue
                     }
@@ -7624,6 +7622,7 @@ public actor LampLibrary {
                             color,
                         ]) ?? false
                     if exists {
+                        if deleted { try Self.recordPresence(db, .highlight, key) }
                         skippedCount += 1
                         continue
                     }
@@ -7638,24 +7637,24 @@ public actor LampLibrary {
                             highlight.style.rawValue,
                             color,
                         ])
-                    if !forSync { try Self.recordPresence(db, .highlight, key) }
+                    if !forSync || deleted { try Self.recordPresence(db, .highlight, key) }
                     importedCount += 1
                 }
-                if !forSync { try Self.recordPresence(db, .highlightSet, setID) }
-                for theme in themes where theme.setID == setID {
+                for theme in themesBySet[setID] ?? [] {
                     let themeKey = Self.highlightThemeKey(
                         setID: setID, color: theme.color, style: theme.style.rawValue
                     )
-                    if forSync, try Self.isDeleted(db, .highlightTheme, themeKey, itemModified: nil) {
-                        continue
-                    }
-                    if !forSync { try Self.recordPresence(db, .highlightTheme, themeKey) }
+                    let deleted = try forSync && Self.isDeleted(db, .highlightTheme, themeKey, itemModified: nil)
+                    if deleted && !firstConversion { continue }
+                    if !forSync || deleted { try Self.recordPresence(db, .highlightTheme, themeKey) }
                     try db.execute(sql: """
                         INSERT INTO highlight_themes (set_id, color, style, name, description)
                         VALUES (?, ?, ?, ?, ?)
                         ON CONFLICT(set_id, color, style) DO UPDATE SET
                             name = excluded.name,
                             description = excluded.description
+                        WHERE excluded.name != highlight_themes.name
+                           OR excluded.description IS NOT highlight_themes.description
                         """, arguments: [
                             setID,
                             theme.color,
@@ -7675,6 +7674,7 @@ public actor LampLibrary {
     }
 
     private struct ImportedHighlightSetMetadata {
+        let translationID: String
         let name: String
         let description: String?
         let created: Int?
