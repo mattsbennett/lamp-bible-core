@@ -198,11 +198,16 @@ device's (`recordingAStagedInstallSendsTheOldCopyBack`).
 
 Swift tests cover how the Mac chooses a publication name. Conversion can
 record a name in `highlight_sets.module_id`. Sync fills a missing name from
-the incoming module without stamping an edit or changing the ledger. A hand
-import leaves it alone. The source's record wins, followed by server
-discovery, then a safe, unclaimed stored name, then a newly minted name
-(`syncedHighlightSetKeepsItsPublishedNameOnASecondServer`). The stored name
-does not resolve deletions on another server.
+an incoming module or, for an existing set, once from the current source's
+records. Neither changes the edit time or ledger. Backfill leaves the file
+revision unchanged and sends nothing (`highlightBackfillKeepsTheRecordedCopyAgreed`).
+A hand import leaves the column alone.
+
+The source's record wins, followed by server discovery. The pass reserves
+safe, unclaimed stored names before minting any others. Both choices compare
+names as the filesystem does and skip paths the manifest tombstones.
+Otherwise the next pass could resolve an unrelated deletion through the
+new source record (`highlightNamesSkipTombstonesOnASecondServer`).
 
 The Mac publishes each highlight set under a module ID, and a pass acting on a
 path resolves that ID back to a set. The recorded mapping outlives the sets in

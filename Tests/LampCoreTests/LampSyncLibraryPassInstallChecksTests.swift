@@ -13,6 +13,97 @@ import Testing
 /// controller; these run anywhere core does, Linux included.
 @MainActor
 struct LampSyncLibraryPassInstallChecksTests {
+    @Test func highlightNamesSkipTombstonesOnASecondServer() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        try await client.library.saveVerseHighlight(
+            translationID: "KJVs", reference: 19_001_001, startOffset: 0, endOffset: 7, setID: "study"
+        )
+        try await client.library.recordHighlightSetModuleID("kjv-highlights", forSet: "study")
+        _ = try await client.pass()
+        let original = "Highlights/kjv-highlights.lamp"
+        try #require(client.store.paths.contains(original))
+
+        // Both the stored name and the first name minting would try belonged
+        // to other sets here. Date their deletions after this set's save.
+        let second = MemoryStore()
+        let deletion: Int64 = 4_000_000_000_000
+        let manifest = try LampSyncLibraryManifest()
+            .removing(original, at: deletion, revision: nil)
+            .removing("Highlights/study-highlights.lamp", at: deletion, revision: nil)
+        try await second.seed(.init(manifest: manifest))
+        let minted = "Highlights/study-highlights-2.lamp"
+        for _ in 1...2 {
+            _ = try await client.pass(secondStore: second)
+            #expect(second.paths.filter { LampSyncFolderLayout.kind(of: $0) == .module(.highlights) } == [minted])
+            #expect(try await client.library.highlightSets().map(\.id) == ["study"])
+            #expect(client.lastOutcome?.deletedLocally.isEmpty == true)
+        }
+    }
+
+    @Test func highlightNamesAvoidCaseAliasesOfDiscoveredModules() async throws {
+        let publisher = try Client()
+        defer { publisher.remove() }
+        var records = LampSyncFileRecords()
+        records.setHighlightModuleID("kjv-highlights", forSet: "set-1", in: publisher.source)
+        try records.save(toLibraryAt: publisher.library.rootURL)
+        let path = try await publisher.holding(.highlights).path
+        try #require(path == "Highlights/kjv-highlights.lamp")
+
+        let reader = try Client(sharing: publisher.store)
+        defer { reader.remove() }
+        try await reader.library.saveVerseHighlight(
+            translationID: "KJVs", reference: 19_001_002, startOffset: 0, endOffset: 7, setID: "other"
+        )
+        try await reader.library.recordHighlightSetModuleID("KJV-highlights", forSet: "other")
+        _ = try await reader.pass()
+        let names = LampSyncFileRecords.load(fromLibraryAt: reader.library.rootURL).highlightModuleIDs(in: reader.source)
+        #expect(names["set-1"] == "kjv-highlights")
+        #expect(names["other"] == "other-highlights")
+        #expect(reader.store.paths.contains("Highlights/other-highlights.lamp"))
+    }
+
+    @Test func highlightMintingReservesALaterSetsStoredNameFirst() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        for (id, name) in [("x", "First"), ("other", "Second")] {
+            try await client.library.saveHighlightSet(.init(id: id, name: name, translationID: "KJVs"))
+            try await client.library.saveVerseHighlight(
+                translationID: "KJVs", reference: 19_001_001, startOffset: 0, endOffset: 7, setID: id
+            )
+        }
+        try await client.library.recordHighlightSetModuleID("x-highlights", forSet: "other")
+        try #require(try await client.library.highlightSets().map(\.id) == ["x", "other"])
+        _ = try await client.pass()
+        let names = LampSyncFileRecords.load(fromLibraryAt: client.library.rootURL).highlightModuleIDs(in: client.source)
+        #expect(names["other"] == "x-highlights")
+        #expect(names["x"] == "x-highlights-2")
+    }
+
+    @Test func highlightBackfillKeepsTheRecordedCopyAgreed() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        var records = LampSyncFileRecords()
+        records.setHighlightModuleID("psalms-study", forSet: "set-1", in: client.source)
+        try records.save(toLibraryAt: client.library.rootURL)
+        let path = try await client.holding(.highlights).path
+        let record = try #require(client.record(path))
+        // An older library has the source's mapping but no name on the set.
+        try await client.library.recordHighlightSetModuleID(nil, forSet: "set-1")
+        let before = try #require(try await client.library.highlightSets().first)
+        try #require(before.moduleID == nil)
+        let ledger = try await client.library.personalDeletionLedger()
+        let revision = try await client.store.revision(path: path)
+
+        try await client.expectQuietPass()
+        let after = try #require(try await client.library.highlightSets().first)
+        #expect(after.moduleID == "psalms-study")
+        #expect(after.lastModified == before.lastModified)
+        #expect(try await client.library.personalDeletionLedger() == ledger)
+        #expect(client.record(path) == record)
+        #expect(try await client.store.revision(path: path) == revision)
+    }
+
     @Test func highlightDiscoveryOutranksStoredNamesAndReservesTheServerPath() async throws {
         let publisher = try Client()
         defer { publisher.remove() }
@@ -38,6 +129,7 @@ struct LampSyncLibraryPassInstallChecksTests {
         #expect(names["set-1"] == serverID)
         #expect(names["other"] == LampSyncHighlightModules.mintedModuleID(forSet: "other"))
         #expect(try await reader.library.highlightSets().first { $0.id == "set-1" }?.moduleID == "elsewhere")
+        #expect(try await reader.library.highlightSets().first { $0.id == "recorded" }?.moduleID == "old-name")
     }
 
     @Test func syncedHighlightSetKeepsItsPublishedNameOnASecondServer() async throws {

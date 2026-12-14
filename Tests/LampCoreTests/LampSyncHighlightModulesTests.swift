@@ -3,11 +3,8 @@ import LampCore
 import LampModuleKit
 import Testing
 
-/// Which module a highlight set is published under is chosen once and then
-/// lives only inside that module. A client that has lost the mapping must read
-/// it back rather than choose again: choosing again publishes a second module
-/// for a set that already has one, and the person then has the same
-/// highlights twice.
+/// A client missing a source's mapping must discover it before choosing a
+/// name, or it may publish a second module for the same set.
 struct LampSyncHighlightModulesTests {
     /// A set the ledger records as deleted queues its file's deletion, but
     /// not while this client still publishes that file: it outlived the
@@ -80,6 +77,13 @@ struct LampSyncHighlightModulesTests {
                 "a minted ID must be spellable as a path: \(minted)"
             )
         }
+    }
+
+    @Test func mintingSkipsCaseAliasesOfTheBaseAndSuffix() {
+        let name = LampSyncHighlightModules.mintedModuleID(
+            forSet: "kjv", avoiding: ["KJV-highlights", "kjv-Highlights-2"]
+        )
+        #expect(name == "kjv-highlights-3")
     }
 
     @Test func anEmptyHighlightsFolderYieldsNothingRatherThanFailing() async throws {

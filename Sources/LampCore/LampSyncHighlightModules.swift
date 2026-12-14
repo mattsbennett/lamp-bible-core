@@ -80,8 +80,7 @@ public enum LampSyncHighlightModules {
     /// two modules. Derived from the set's own ID so it is recognisable, and
     /// made safe for a path.
     ///
-    /// `taken` is every module ID already spoken for: the ones discovered on
-    /// the server and the ones this client has recorded for other sets. Without
+    /// `taken` includes recorded, discovered, tombstoned and reserved names. Without
     /// it the name is a pure function of the set ID, and two different sets
     /// can land on one module — a set here called "ESVs" mints
     /// `esvs-highlights`, which is exactly what the phone names an ESVs set
@@ -91,18 +90,39 @@ public enum LampSyncHighlightModules {
         forSet setID: String,
         avoiding taken: Set<String> = []
     ) -> String {
-        let safe = String(setID.map { character in
-            character.isLetter || character.isNumber || character == "-" || character == "_"
-                ? Character(character.lowercased())
-                : "-"
-        })
-        let trimmed = safe.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
-        let base = "\(trimmed.isEmpty ? "set" : trimmed)-highlights"
-        guard taken.contains(base) else { return base }
-        for suffix in 2...99 where !taken.contains("\(base)-\(suffix)") {
-            return "\(base)-\(suffix)"
+        var names = TakenNames()
+        for id in taken { names.reserve(id) }
+        return names.mint(forSet: setID)
+    }
+
+    /// Keep the published spelling, but reserve every spelling that would
+    /// occupy the same file on the Mac or phone.
+    struct TakenNames {
+        private var keys: Set<String> = []
+
+        @discardableResult
+        mutating func reserve(_ id: String) -> Bool {
+            keys.insert(LampBookMediaFiles.fileSystemKey(id)).inserted
         }
-        return "\(base)-\(UUID().uuidString.prefix(8).lowercased())"
+
+        mutating func mint(forSet setID: String) -> String {
+            let safe = String(setID.map { character in
+                character.isLetter || character.isNumber || character == "-" || character == "_"
+                    ? Character(character.lowercased())
+                    : "-"
+            })
+            let trimmed = safe.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+            let base = "\(trimmed.isEmpty ? "set" : trimmed)-highlights"
+            if reserve(base) { return base }
+            for suffix in 2...99 {
+                let candidate = "\(base)-\(suffix)"
+                if reserve(candidate) { return candidate }
+            }
+            while true {
+                let candidate = "\(base)-\(UUID().uuidString.prefix(8).lowercased())"
+                if reserve(candidate) { return candidate }
+            }
+        }
     }
 }
 

@@ -5594,6 +5594,30 @@ public actor LampLibrary {
         )
     }
 
+    /// Read the live sets in library order for deletion lookup. A set already
+    /// synced before the library kept its publication name may never arrive
+    /// again, so fill that gap from this source's records on the same pass.
+    func highlightSetIDsForSync(backfillingFrom moduleIDs: [String: String]) throws -> [String] {
+        let sets = try highlightSets()
+        let ids = sets.map(\.id)
+        guard !moduleIDs.isEmpty else { return ids }
+        let missing = Set(sets.lazy.filter { $0.moduleID == nil }.map { LampExactID($0.id) })
+        guard !missing.isEmpty else { return ids }
+        let names = moduleIDs.filter { missing.contains(LampExactID($0.key)) }
+        guard !names.isEmpty else { return ids }
+        let queue = try openUserDatabase()
+        try queue.write { db in
+            for (setID, moduleID) in names {
+                guard !setID.utf8.contains(0), !moduleID.isEmpty, !moduleID.utf8.contains(0) else { continue }
+                try db.execute(
+                    sql: "UPDATE highlight_sets SET module_id = ? WHERE id = ? AND module_id IS NULL",
+                    arguments: [moduleID, setID]
+                )
+            }
+        }
+        return ids
+    }
+
     /// The phone's conversion keeps the module ID a set was published under.
     /// This metadata leaves the set's edit time and ledger alone.
     public func recordHighlightSetModuleID(_ moduleID: String?, forSet setID: String) throws {

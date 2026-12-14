@@ -382,8 +382,9 @@ read-only) records the owner's decision of 2026-12-12.
 with U+FEFF is written behind one) covers how the Mac and phone read and
 save a writing's documents.
 
-0174 (a converted highlight set keeps its module ID) covers storage at phone
-conversion and why sync ignores the column (stage 3, C2).
+0174 (a highlight set keeps the module ID it was published under) covers
+phone conversion and how sync keeps the name on a second server (stage 3,
+question 12).
 
 0175 (the phone fetches a module for the library, rebuilds only what the server
 never had, and otherwise waits) covers how the phone's stage 4 converts its

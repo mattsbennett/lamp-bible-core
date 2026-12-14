@@ -311,7 +311,7 @@ public struct LampSyncLibraryPass {
         // right set on one run and silently delete nothing on the next.
         let setIDsByModule = LampSyncHighlightModules.setIDsByModule(
             highlightModuleIDs,
-            existingSetIDs: try await library.highlightSets().map(\.id)
+            existingSetIDs: try await library.highlightSetIDsForSync(backfillingFrom: highlightModuleIDs)
         )
         let passLibrary = LampSyncLibrarySide(
             library: library, workspace: staging, fileManager: fileManager, defaults: defaults, learned: learned,
@@ -585,19 +585,23 @@ public struct LampSyncLibraryPass {
 
             // Reserve every usable stored name before minting. A different
             // set can otherwise mint the name a later set brought with it.
-            var taken = Set(moduleIDs.values).union(onServer.values)
+            var taken = LampSyncHighlightModules.TakenNames()
+            for id in moduleIDs.values { taken.reserve(id) }
+            for id in onServer.values { taken.reserve(id) }
+            // Recording a new set at a deleted path would let the next pass
+            // apply an unrelated set's tombstone to it.
+            for entry in manifest.tombstones where entry.kind == .module(.highlights) {
+                if let id = LampSyncFolderLayout.remoteModuleID(of: entry.path) { taken.reserve(id) }
+            }
             for set in sets where moduleIDs[set.id] == nil {
                 guard let id = set.moduleID,
                       (try? LampSyncFolderLayout.modulePath(kind: .highlights, moduleID: id)) != nil,
-                      taken.insert(id).inserted else { continue }
+                      taken.reserve(id) else { continue }
                 moduleIDs[set.id] = id
                 learned.note(setID: set.id, moduleID: id)
             }
             for set in sets where moduleIDs[set.id] == nil {
-                let minted = LampSyncHighlightModules.mintedModuleID(
-                    forSet: set.id, avoiding: taken
-                )
-                taken.insert(minted)
+                let minted = taken.mint(forSet: set.id)
                 moduleIDs[set.id] = minted
                 learned.note(setID: set.id, moduleID: minted)
             }
