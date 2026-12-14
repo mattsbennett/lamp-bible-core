@@ -4846,10 +4846,52 @@ public actor LampLibrary {
     @TaskLocal static var beforeReadingInstalledArchive: (@Sendable () throws -> Void)?
     @TaskLocal static var beforeRemovingAdoptedInstall: (@Sendable (String) throws -> Void)?
 
+    private struct AdoptionStamp: Equatable {
+        enum Archive: Equatable {
+            case identity(LampFileIdentity)
+            case digest(String)
+        }
+        let archive: Archive
+        let kind: LampModuleKind
+        let items: Int64
+        let modules: Int64
+    }
+
+    // Keep only refusals from this library's live database. A preview can
+    // reach the same counters through different imports on its private copy.
+    private var adoptionRefusals: [LampExactID: (stamp: AdoptionStamp, ids: [String])] = [:]
+
+    private func adoptionStamp(_ file: LampInstalledModuleFile, in db: Database) throws -> AdoptionStamp? {
+        let module = file.module
+        let kind: LampPersonalItemKind = module.kind == .notes ? .note : .devotional
+        // A pending install already held editable applies the deletion ledger,
+        // which can change independently of item ownership. Always retry it.
+        guard let row = try Row.fetchOne(db, sql: """
+            SELECT items.revision AS items, modules.revision AS modules
+            FROM personal_revisions items, personal_revisions modules
+            WHERE items.kind = ? AND modules.kind = 'editable_module'
+              AND NOT EXISTS (SELECT 1 FROM editable_modules WHERE id = ?)
+            """, arguments: [kind.rawValue, module.id]) else { return nil }
+        let archive: AdoptionStamp.Archive
+        if let identity = try? LampFileIdentity(regularFileAt: file.fileURL),
+           identity.device == LampSyncIdentityTrust.trustedDevice(ofVolumeAt: modulesURL) {
+            archive = .identity(identity)
+        } else if let digest = try? LampSyncContentRevision.digest(forFileAt: file.fileURL) {
+            archive = .digest(digest)
+        } else {
+            return nil
+        }
+        return AdoptionStamp(archive: archive, kind: module.kind, items: row["items"], modules: row["modules"])
+    }
+
     private func installedModuleAdoption(preview: Bool) throws -> [AdoptionCandidate] {
         let lock = preview ? nil : try lockModuleIDs()
         defer { lock?.unlock() }
         let files = try installedModuleFiles().filter { $0.module.kind == .notes || $0.module.kind == .devotional }
+        if !preview && !adoptionRefusals.isEmpty {
+            let installed = Set(files.map { LampExactID($0.module.id) })
+            adoptionRefusals = adoptionRefusals.filter { installed.contains($0.key) }
+        }
         guard !files.isEmpty else { return [] }
         // The public catalog hides a bundled copy behind a local one.
         // Exempt only this file, keeping every other claim on the key.
@@ -4862,7 +4904,7 @@ public actor LampLibrary {
                 let module = file.module
                 let otherIDs = bundled + local.filter { !LampExactID.same($0, module.id) }
                 do {
-                    try takeInstalledModule(file, otherIDs: otherIDs, in: db)
+                    try takeInstalledModule(file, otherIDs: otherIDs, preview: preview, in: db)
                 } catch let reason as EditableModuleAdoption.Reason {
                     return (module, .leftInstalled(reason))
                 } catch {
@@ -4904,7 +4946,7 @@ public actor LampLibrary {
     }
 
     private func takeInstalledModule(
-        _ file: LampInstalledModuleFile, otherIDs: [String], in db: Database
+        _ file: LampInstalledModuleFile, otherIDs: [String], preview: Bool, in db: Database
     ) throws {
         typealias Reason = EditableModuleAdoption.Reason
         let module = file.module
@@ -4938,19 +4980,32 @@ public actor LampLibrary {
             }
         }
         try eligible(skipped: [])
+        // Read before importing. After rollback another writer may already
+        // have freed an item, and its revision must never label this refusal.
+        let key = LampExactID(id)
+        let stamp = preview ? nil : try adoptionStamp(file, in: db)
+        if let stamp, let refusal = adoptionRefusals[key], stamp == refusal.stamp {
+            throw Reason.itemsHeldElsewhere(refusal.ids)
+        }
+        if !preview { adoptionRefusals[key] = nil }
         try Self.beforeReadingInstalledArchive?()
         let archive = try readEditableArchive(
             from: file.fileURL, honoursReadOnly: true, expectedID: id, expectedKind: module.kind,
             convertingInstall: true
         )
         // A top-level savepoint commits just this module.
-        try db.inSavepoint {
-            let imported = try mergeEditableArchive(
-                archive, in: db, installed: otherIDs, creates: true, forSync: true, adopting: true
-            )
-            try eligible(skipped: imported.skippedIDs)
-            try Task.checkCancellation()
-            return .commit
+        do {
+            try db.inSavepoint {
+                let imported = try mergeEditableArchive(
+                    archive, in: db, installed: otherIDs, creates: true, forSync: true, adopting: true
+                )
+                try eligible(skipped: imported.skippedIDs)
+                try Task.checkCancellation()
+                return .commit
+            }
+        } catch Reason.itemsHeldElsewhere(let ids) {
+            if let stamp { adoptionRefusals[key] = (stamp, ids) }
+            throw Reason.itemsHeldElsewhere(ids)
         }
     }
 

@@ -766,7 +766,10 @@ extension LampSyncEditableModulePassTests {
         private var count = 0
         var lines: Int { lock.withLock { count } }
         func note(_ detail: String?) {
-            if detail == "study" { lock.withLock { count += 1 } }
+            if detail == "study" { increment() }
+        }
+        func increment() {
+            lock.withLock { count += 1 }
         }
     }
 
@@ -815,6 +818,77 @@ extension LampSyncEditableModulePassTests {
         }
     }
 
+    private func writingFile(_ key: String) throws -> Data {
+        let item = LampDevotional(id: key, moduleID: "study", moduleName: "Study", title: key,
+                                  content: key, created: modified, lastModified: modified)
+        return try LampPersonalWritingFile.archive([item], moduleID: "study")
+    }
+
+    private func refuseWriting(in client: Client) async throws {
+        try await install(writingFile("b"), in: client)
+        try await client.library.savePersonalDevotional(LampDevotional(
+            id: "b", moduleID: LampPersonalModule.writing.id, moduleName: "My Writing",
+            title: "Folded", content: "Mine", created: modified, lastModified: modified
+        ), preserveLastModified: true)
+        try await checkAdoption(client.library, imports: 1)
+    }
+
+    private func checkAdoption(
+        _ library: LampLibrary, imports: Int,
+        verdict: LampLibrary.EditableModuleAdoption = .leftInstalled(.itemsHeldElsewhere(["b"]))
+    ) async throws {
+        let preview = try await library.editableModuleAdoptionCandidates()
+        let attempts = Log()
+        let actual = try await LampLibrary.$beforeReadingInstalledArchive.withValue({
+            attempts.increment()
+        }) {
+            try await library.makeInstalledModulesEditable()
+        }
+        #expect(attempts.lines == imports)
+        #expect(actual.map(\.verdict) == [verdict])
+        #expect(actual.map(\.verdict) == preview.map(\.verdict))
+    }
+
+    @Test func aRefusedWritingSkipsUnchangedImports() async throws {
+        try await withClients { a, _ in
+            try await refuseWriting(in: a)
+            try await checkAdoption(a.library, imports: 0)
+            try await a.library.setPersonalVerseNote(reference: first, content: "Unrelated")
+            try await checkAdoption(a.library, imports: 0)
+        }
+    }
+
+    @Test func aRefusedWritingRetriesAfterFileReplacement() async throws {
+        try await withClients { a, _ in
+            try await refuseWriting(in: a)
+            try await install(writingFile("c"), in: a)
+            try await checkAdoption(a.library, imports: 1, verdict: .adopted)
+            #expect(try await items(.devotional, in: a.library) == ["c"])
+        }
+    }
+
+    @Test func aRefusedWritingRetriesAfterDeletionElsewhere() async throws {
+        try await withClients { a, _ in
+            try await refuseWriting(in: a)
+            let other = LampLibrary(rootURL: a.library.rootURL)
+            try await other.deletePersonalDevotional(id: "b")
+            try await checkAdoption(a.library, imports: 1, verdict: .adopted)
+            #expect(try await items(.devotional, in: a.library) == ["b"])
+        }
+    }
+
+    @Test func aRefusedWritingRetriesAfterModuleCreationAndDeletion() async throws {
+        try await withClients { a, _ in
+            try await refuseWriting(in: a)
+            // The other kind leaves the writings counter alone.
+            try await a.library.createEditableModule(kind: .notes, name: "Other", id: "other")
+            try await checkAdoption(a.library, imports: 1)
+            try await checkAdoption(a.library, imports: 0)
+            try await a.library.deleteEditableModule(id: "other")
+            try await checkAdoption(a.library, imports: 1)
+        }
+    }
+
     @Test func aLegacyNoteKeyStopsTheWholeConversion() async throws {
         try await withClients { a, _ in
             try await install(olderFile(), in: a)
@@ -825,6 +899,9 @@ extension LampSyncEditableModulePassTests {
             #expect(result.map(\.verdict) == [.leftInstalled(.itemsHeldElsewhere(["study:1001001"]))])
             #expect(try await a.library.editableModules().isEmpty)
             #expect(try await a.library.verseNotes(reference: first).map(\.content) == ["Legacy"])
+            try await checkAdoption(a.library, imports: 0, verdict: .leftInstalled(.itemsHeldElsewhere(["study:1001001"])))
+            try await a.library.deleteVerseNote(id: "study:1001001")
+            try await checkAdoption(a.library, imports: 1, verdict: .adopted)
         }
     }
 
