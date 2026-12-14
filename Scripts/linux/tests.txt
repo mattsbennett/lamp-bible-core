@@ -1,7 +1,7 @@
 # The tests core runs on Linux, by name, as check.sh --record last wrote
 # them. check.sh fails where one is no longer listed, or where fewer
 # than the floor ran.
-# floor 4241
+# floor 4243
 LampCoreTests.AgentRemoteModelConformanceTests/admit()
 LampCoreTests.AgentRemoteModelConformanceTests/approvalAnswer()
 LampCoreTests.AgentRemoteModelConformanceTests/channelOpens()
@@ -77,6 +77,7 @@ LampCoreTests.LampAgentLibraryTests/commentaryIsServedAsItsTextUnderItsHeadings(
 LampCoreTests.LampAgentLibraryTests/commentaryLongerThanOneResultIsReadInTurns()
 LampCoreTests.LampAgentLibraryTests/commentaryOnAPassageFromAnEarlierChapterIsServed()
 LampCoreTests.LampAgentLibraryTests/entryWithoutAnArticleOmitsTheFlag()
+LampCoreTests.LampAgentLibraryTests/heldWritingRevisionRequiresPersonalAndModuleAccess()
 LampCoreTests.LampAgentLibraryTests/parsesHumanReferencesAndCommonAliases()
 LampCoreTests.LampAgentLibraryTests/readsCleanCrossChapterPassagesAndEnforcesPolicy()
 LampCoreTests.LampAgentLibraryTests/unreadableArticlesAreNotAdvertised(editSQL:)
@@ -566,6 +567,7 @@ LampCoreTests.LampEditableModuleTests/indexRefreshesOnlyChangedModules(kind:)
 LampCoreTests.LampEditableModuleTests/installedPicturesSurviveACaseOnlyCollision()
 LampCoreTests.LampEditableModuleTests/installedWritingsDoNotNeedThePersonalDatabase()
 LampCoreTests.LampEditableModuleTests/installingAnEditableIDLeavesTheLibraryAlone()
+LampCoreTests.LampEditableModuleTests/interruptedRemovalKeepsTheEditableList()
 LampCoreTests.LampEditableModuleTests/longNamesLeaveRoomForFilenamesAndSuffixes()
 LampCoreTests.LampEditableModuleTests/markdownPlanRejectsOtherModulesBeforeMediaPlacement()
 LampCoreTests.LampEditableModuleTests/markdownUsesOnlyTheNamedEditableModule(kind:)
