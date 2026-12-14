@@ -95,7 +95,7 @@ enum SyncModel {
 struct SyncModelConformanceTests {
     /// Every rule the model prints, with the Swift decision it describes.
     static let checkedRules: Set<String> = [
-        "moduleRecord", "moduleRecordStamp", "moduleFileReadOnly", "arrivalRoute", "moduleExportAgreed", "moduleRemoval",
+        "moduleRecord", "moduleRecordStamp", "moduleFileReadOnly", "adoptsInstalled", "arrivalRoute", "moduleExportAgreed", "moduleRemoval",
         "decide", "importOutcome", "landing", "tombstone", "tombstoneSecondsCopy", "tombstoneMerge", "baselessReading",
         "namesSameRevision", "needsImport", "preferenceMerge", "replaceFile", "deckPull",
         "mergeMembership", "chooseWholeValue", "chooseReading", "folderSealAccepts",
@@ -184,6 +184,15 @@ struct SyncModelConformanceTests {
         }
         return .init(name: name, description: rank == "4" ? "D" : nil,
                      author: rank == "3" ? "A" : nil, version: version, renamedAt: Int64(time))
+    }
+
+    @Test func adoptsInstalled() throws {
+        try conform("adoptsInstalled") { f in
+            LampSyncEditableModules.adoptsInstalled(
+                adopts: f[0] == "true", readOnly: f[1] == "true", repeatedVerse: f[2] == "true",
+                itemHeldElsewhere: f[3] == "true", idRefused: f[4] == "true"
+            ) == (f[5] == "true")
+        }
     }
 
     @Test func moduleRemoval() throws {

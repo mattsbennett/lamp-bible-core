@@ -720,4 +720,370 @@ extension LampSyncEditableModulePassTests {
             #expect(a.store.downloads(of: path) == before)
         }
     }
+
+    private func install(_ bytes: Data, id: String = "study", in client: Client) async throws {
+        let file = client.root.appendingPathComponent("\(id).lamp")
+        try bytes.write(to: file)
+        try await client.library.install(from: file)
+    }
+
+    private func expectQuietAdoptingPass(_ client: Client) async throws {
+        let taken = try await client.pass(adoptsEditableModules: true)
+        #expect(taken.isEmpty)
+        let result = try #require(client.lastResult)
+        #expect(result.outcome.uploaded.isEmpty)
+        #expect(result.outcome.failures.isEmpty)
+        #expect(result.adoption.isEmpty)
+    }
+
+    @Test(arguments: [LampModuleKind.notes, .devotional])
+    func twoAdoptingLibrariesEndEditableAndQuiet(kind: LampModuleKind) async throws {
+        try await withClients { a, b in
+            let maker = try Client()
+            defer { maker.remove() }
+            try await create(kind, in: maker)
+            try await add("a", kind: kind, in: maker)
+            try await install(maker.library.editableModuleArchive(id: "study"), in: a)
+            _ = try await a.pass(adoptsEditableModules: true)
+            _ = try await b.pass(adoptsEditableModules: true)
+            try #require(try await b.library.installedModuleFiles().count == 1)
+            _ = try await b.pass(adoptsEditableModules: true)
+            for client in [a, b] {
+                let result = try #require(client.lastResult)
+                #expect(result.adoption.map(\.id) == ["study"])
+                #expect(result.adoption.map(\.kind) == [kind])
+                #expect(result.adoption.map(\.verdict) == [.adopted])
+                #expect(try await client.library.installedModuleFiles().isEmpty)
+                #expect(try await client.library.editableModule(id: "study")?.renamedAt == 1_000)
+                #expect(try await items(kind, in: client.library) == ["a"])
+                try await expectQuietAdoptingPass(client)
+            }
+        }
+    }
+
+    private final class Log: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        var lines: Int { lock.withLock { count } }
+        func note(_ detail: String?) {
+            if detail == "study" { lock.withLock { count += 1 } }
+        }
+    }
+
+    @Test func aReadOnlyFileIsNeverAdopted() async throws {
+        try await withClients { a, _ in
+            try await install(olderFile(flag: 0.databaseValue), in: a)
+            let log = Log()
+            for _ in 0..<2 {
+                _ = try await a.pass(adoptsEditableModules: true, log: { _, _, detail in log.note(detail) })
+                #expect(a.lastResult?.adoption.map(\.verdict) == [.leftInstalled(.readOnly)])
+                #expect(try await a.library.editableModules().isEmpty)
+                #expect(try await a.library.installedModuleFiles().count == 1)
+            }
+            #expect(log.lines == 1)
+        }
+    }
+
+    @Test func twoNotesOnAVerseStaysInstalled() async throws {
+        try await withClients { a, _ in
+            let twins = ["one", "two"].map { LampVerseNote(id: $0, reference: first, content: $0, lastModified: modified) }
+            try await install(LampPersonalNotesFile.archive(twins, moduleID: "study"), in: a)
+            _ = try await a.pass(adoptsEditableModules: true)
+            #expect(a.lastResult?.adoption.map(\.verdict) == [.leftInstalled(.repeatedVerse)])
+            #expect(try await a.library.editableModules().isEmpty)
+            #expect(try await a.library.moduleVerseNotes(moduleID: "study", reference: first).count == 2)
+        }
+    }
+
+    @Test func aWritingHeldElsewhereStaysInstalled() async throws {
+        try await withClients { a, b in
+            try await create(.devotional, in: a)
+            for key in ["a", "b"] { try await add(key, kind: .devotional, in: a) }
+            try await install(a.library.editableModuleArchive(id: "study"), in: b)
+            try await b.library.savePersonalDevotional(LampDevotional(
+                id: "b", moduleID: LampPersonalModule.writing.id, moduleName: "My Writing",
+                title: "Folded", content: "Mine", created: modified, lastModified: modified
+            ), preserveLastModified: true)
+            _ = try await b.pass(adoptsEditableModules: true)
+            #expect(b.lastResult?.adoption.map(\.verdict) == [.leftInstalled(.itemsHeldElsewhere(["b"]))])
+            #expect(try await b.library.installedModuleFiles().count == 1)
+            #expect(try await b.library.editableModules().isEmpty)
+            #expect(try await b.library.personalDevotionals().map(\.content) == ["Mine"])
+            #expect(try await b.library.heldWritingIDs() == ["b"])
+        }
+    }
+
+    @Test func aLegacyNoteKeyStopsTheWholeConversion() async throws {
+        try await withClients { a, _ in
+            try await install(olderFile(), in: a)
+            try await a.library.saveVerseNote(LampVerseNote(
+                id: "study:1001001", reference: first, content: "Legacy", lastModified: modified
+            ), preserveLastModified: true)
+            let result = try await a.library.makeInstalledModulesEditable()
+            #expect(result.map(\.verdict) == [.leftInstalled(.itemsHeldElsewhere(["study:1001001"]))])
+            #expect(try await a.library.editableModules().isEmpty)
+            #expect(try await a.library.verseNotes(reference: first).map(\.content) == ["Legacy"])
+        }
+    }
+
+    @Test func anIDCreateWouldRefuseStaysInstalled() async throws {
+        try await withClients { a, _ in
+            for id in ["notes", "Study", "study"] {
+                try await install(LampPersonalNotesFile.archive([], moduleID: id), id: id, in: a)
+            }
+            let result = try await a.library.makeInstalledModulesEditable()
+            #expect(result.map(\.verdict) == Array(repeating: .leftInstalled(.idRefused), count: 3))
+            #expect(try await a.library.installedModuleFiles().count == 3)
+            #expect(try await a.library.editableModules().isEmpty)
+        }
+    }
+
+    @Test(arguments: [LampModuleKind.notes, .devotional])
+    func adoptionKeepsTheModulesPictures(kind: LampModuleKind) async throws {
+        try await withClients { a, b in
+            try await create(kind, in: a)
+            try placePicture(kind, in: a)
+            try await add("a", kind: kind, in: a, picture: true)
+            try await install(a.library.editableModuleArchive(id: "study"), in: b)
+            try placePicture(kind, in: b)
+            let url = picture(kind, in: b)
+            let inode = try FileManager.default.attributesOfItem(atPath: url.path)[.systemFileNumber] as? NSNumber
+            _ = try await b.pass(adoptsEditableModules: true)
+            #expect(b.lastResult?.adoption.first?.verdict == .adopted)
+            #expect(try FileManager.default.attributesOfItem(atPath: url.path)[.systemFileNumber] as? NSNumber == inode)
+            let path = kind == .notes ? "NoteMedia/study/sun.png" : "WritingMedia/study/a/sun.png"
+            #expect(b.store.body(at: path) == Data([42]))
+            #expect(LampSyncRemovedModules.load(fromLibraryAt: b.library.rootURL).removedAt.isEmpty)
+        }
+    }
+
+    @Test func anInterruptedAdoptionFinishes() async throws {
+        try await withClients { a, _ in
+            try await install(olderFile(), in: a)
+            let interrupted = try await LampLibrary.$beforeRemovingAdoptedInstall.withValue({ _ in
+                throw CocoaError(.fileWriteNoPermission)
+            }) {
+                try await a.library.makeInstalledModulesEditable()
+            }
+            guard case .leftInstalled(.unreadable) = interrupted.first?.verdict else {
+                Issue.record("The removal failure was not reported")
+                return
+            }
+            try #require(try await a.library.installedModuleFiles().count == 1)
+            try #require(try await items(.notes, in: a.library) == ["a"])
+            let record = try #require(try await a.library.editableModule(id: "study"))
+            #expect(record.renamedAt == nil)
+            #expect(try await a.library.personalDeletionLedger().entry(.note, "study:1001001") == nil)
+            try await a.library.deleteVerseNote(id: "study:1001001")
+            try await add("b", kind: .notes, in: a)
+            _ = try await a.pass()
+            #expect(try await items(.notes, in: a.reading(notes)) == ["b"])
+            let resumed = LampLibrary(rootURL: a.library.rootURL)
+            #expect(try await resumed.makeInstalledModulesEditable().map(\.verdict) == [.adopted])
+            #expect(try await resumed.installedModuleFiles().isEmpty)
+            #expect(try await items(.notes, in: resumed) == ["b"])
+        }
+    }
+
+    @Test func oneAdoptingOneNotIsStable() async throws {
+        try await withClients { a, b in
+            try await install(olderFile(), in: a)
+            _ = try await a.pass(adoptsEditableModules: true)
+            _ = try await b.pass()
+            try await add("b", kind: .notes, in: a)
+            _ = try await a.pass(adoptsEditableModules: true)
+            #expect(try await b.pass().contains(notes))
+            #expect(b.lastOutcome?.uploaded.isEmpty == true)
+            let file = try #require(try await b.library.installedModuleFiles().first)
+            #expect(try Data(contentsOf: file.fileURL) == a.store.body(at: notes))
+            #expect(try await b.library.editableModules().isEmpty)
+            try await b.expectQuietPass()
+            try await expectQuietAdoptingPass(a)
+        }
+    }
+
+    @Test func aNoteFoldedBeforeIsNotDoubledAgain() async throws {
+        try await withClients { a, b in
+            try await install(olderFile(), in: a)
+            try await a.library.setPersonalVerseNote(reference: first, content: "Folded")
+            _ = try await a.pass(adoptsEditableModules: true)
+            _ = try await b.pass(adoptsEditableModules: true)
+            _ = try await b.pass(adoptsEditableModules: true)
+            for client in [a, b] {
+                let own = try await client.library.verseNotes(reference: first)
+                #expect(own.map(\.id) == ["personal-notes:1001001"])
+                #expect(own.map(\.content) == ["Folded"])
+                let study = try await client.library.verseNotes(reference: first, moduleID: "study")
+                #expect(study.map(\.id) == ["study:1001001"])
+                #expect(study.map(\.content) == ["a"])
+            }
+            // B reconciled My Notes on first contact. Let A take that revision.
+            _ = try await a.pass(adoptsEditableModules: true)
+            let database = a.root.appendingPathComponent("collection.sqlite")
+            try LampZlib.decompress(#require(a.store.body(at: "Notes/notes.lamp")), to: database)
+            let queue = try DatabaseQueue(path: database.path)
+            let ids = try await queue.read { try String.fetchAll($0, sql: "SELECT id FROM note_entries") }
+            #expect(ids == ["personal-notes:1001001"])
+            try await expectQuietAdoptingPass(a)
+            try await expectQuietAdoptingPass(b)
+        }
+    }
+
+    @Test func withoutTheInputNothingIsAdopted() async throws {
+        try await withClients { a, _ in
+            try await install(olderFile(), in: a)
+            let result = try await LampSyncLibraryPass(
+                library: a.library, store: a.store, source: a.source, preferenceSource: a.source,
+                workspace: a.root.appendingPathComponent("pass"), defaults: a.defaults,
+                defaultsDomain: a.suiteName, deviceName: "Test device", syncsWorkspaceFiles: false
+            ).run()
+            #expect(result.adoption.isEmpty)
+            #expect(try await a.library.editableModules().isEmpty)
+            #expect(try await a.library.installedModuleFiles().count == 1)
+        }
+    }
+
+    @Test func candidatesSayWhatAdoptionDoes() async throws {
+        try await withClients { a, _ in
+            try await install(olderFile(), in: a)
+            for id in ["daily", "weekly"] {
+                let item = LampDevotional(id: "x", moduleID: id, moduleName: id, title: "Entry", content: "Text",
+                                          created: modified, lastModified: modified)
+                try await install(LampPersonalWritingFile.archive([item], moduleID: id), id: id, in: a)
+            }
+            let before = try await a.library.installedModuleFiles()
+            let stamp = try await a.library.personalChangeStamp()
+            let preview = try await a.library.editableModuleAdoptionCandidates()
+            #expect(try await a.library.personalChangeStamp() == stamp)
+            #expect(try await a.library.installedModuleFiles() == before)
+            #expect(try await a.library.editableModules().isEmpty)
+            #expect(preview.map(\.verdict) == [.adopted, .leftInstalled(.itemsHeldElsewhere(["x"])), .adopted])
+            let actual = try await a.library.makeInstalledModulesEditable()
+            #expect(preview.map(\.module) == actual.map(\.module))
+            #expect(preview.map(\.verdict) == actual.map(\.verdict))
+        }
+    }
+
+    @Test func conversionSeesTheIncomingLedger() async throws {
+        try await withClients { a, b in
+            var ledger = LampPersonalDeletionLedger()
+            ledger.recordDeletion(.note, "study:1001001", at: deletion)
+            try await a.library.mergePersonalDeletionLedger(ledger)
+            _ = try await a.pass()
+            try await install(olderFile(), in: b)
+            _ = try await b.pass(adoptsEditableModules: true)
+            #expect(b.lastResult?.adoption.first?.verdict == .adopted)
+            #expect(try await items(.notes, in: b.library).isEmpty)
+            #expect(try await items(.notes, in: b.reading(notes)).isEmpty)
+        }
+    }
+
+    @Test(arguments: [LampModuleKind.notes, .devotional])
+    func unpublishedPicturesStayOffTheServer(kind: LampModuleKind) async throws {
+        try await withClients { a, _ in
+            try await create(kind, in: a)
+            try placePicture(kind, in: a)
+            try await add("a", kind: kind, in: a, picture: true)
+            _ = try await a.pass(whileGathering: {
+                do {
+                    try await a.library.deleteEditableModule(id: "study")
+                    // The best-effort sweep can leave the gathered file readable.
+                    try placePicture(kind, in: a)
+                } catch { Issue.record(error) }
+            })
+            let path = kind == .notes ? "NoteMedia/study/sun.png" : "WritingMedia/study/a/sun.png"
+            #expect(a.store.body(at: path) == nil)
+            #expect(a.lastOutcome?.written?.bundle.manifest.entry(at: path) == nil)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func recreationDuringAPassCancelsTheTombstone(handImport: Bool) async throws {
+        try await withClients { a, b in
+            try await create(.notes, in: a)
+            _ = try await a.pass()
+            try await b.library.setPersonalVerseNote(reference: first, content: "Download")
+            _ = try await b.pass()
+            let library = a.library
+            let file = a.root.appendingPathComponent("study.lamp")
+            try olderFile().write(to: file)
+            try await library.deleteEditableModule(id: "study")
+            let path = "Notes/notes.lamp"
+            a.store.beforeDownload(path) {
+                if handImport { try await library.importEditableModule(from: file) }
+                else { try await library.createEditableModule(kind: .notes, name: "New", id: "study", renamedAt: nil) }
+            }
+            _ = try await a.pass()
+            #expect(!a.store.isArmed(path))
+            #expect(a.lastOutcome?.tombstoned.contains(notes) == false)
+            #expect(a.lastOutcome?.reaped.contains(notes) == false)
+            #expect(a.lastOutcome?.written?.bundle.manifest.entry(at: notes)?.isMember == true)
+            #expect(a.store.body(at: notes) != nil)
+            _ = try await a.pass()
+            #expect(try await library.editableModule(id: "study") != nil)
+        }
+    }
+
+    @Test func aMissingSharedWritingPictureReturnsOnTheNextPass() async throws {
+        try await withClients { a, b in
+            try await create(.devotional, in: a)
+            try placePicture(.devotional, in: a)
+            try await add("a", kind: .devotional, in: a, picture: true)
+            _ = try await a.pass()
+            _ = try await b.pass()
+            let path = "WritingMedia/study/a/sun.png"
+            let url = picture(.devotional, in: b)
+            try #require(try Data(contentsOf: url) == Data([42]))
+            let before = a.store.downloads(of: path)
+            try FileManager.default.removeItem(at: url.deletingLastPathComponent())
+            _ = try await b.pass()
+            #expect(try Data(contentsOf: url) == Data([42]))
+            #expect(a.store.downloads(of: path) == before + 1)
+            try await b.expectQuietPass()
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func deletingBeforeRetryLeavesNothingToConvert(remote: Bool) async throws {
+        try await withClients { a, _ in
+            try await install(olderFile(), in: a)
+            _ = try await LampLibrary.$beforeRemovingAdoptedInstall.withValue({ _ in
+                throw CocoaError(.fileWriteNoPermission)
+            }) {
+                try await a.library.makeInstalledModulesEditable()
+            }
+            try #require(try await a.library.installedModuleFiles().count == 1)
+            if remote {
+                try #require(try await a.library.removeEditableModuleDeletedElsewhere(
+                    id: "study", kind: .notes, ifUnchangedSince: nil
+                ))
+            } else {
+                try await a.library.deleteEditableModule(id: "study")
+            }
+            #expect(try await a.library.makeInstalledModulesEditable().isEmpty)
+            #expect(try await a.library.editableModules().isEmpty)
+        }
+    }
+
+    @Test(arguments: [false, true], ["a", "A"])
+    func anInstalledWritingKeepsItsOnlyPicture(erase: Bool, id: String) async throws {
+        try await withClients { a, b in
+            try await create(.devotional, in: a)
+            try placePicture(.devotional, in: a)
+            try await add("a", kind: .devotional, in: a, picture: true)
+            try await install(a.library.editableModuleArchive(id: "study"), in: b)
+            try placePicture(.devotional, in: b)
+            try await b.library.createEditableModule(kind: .devotional, name: "Other", id: "other", renamedAt: nil)
+            try await b.library.savePersonalDevotional(LampDevotional(
+                id: id, moduleID: "other", moduleName: "Other", title: "Other", content: "Here",
+                created: modified, lastModified: modified
+            ), preserveLastModified: true)
+            if erase {
+                try await b.library.erasePersonalData(kinds: [.writing])
+            } else {
+                try await b.library.deleteEditableModule(id: "other")
+            }
+            #expect(try Data(contentsOf: picture(.devotional, in: b)) == Data([42]))
+        }
+    }
 }

@@ -20,6 +20,7 @@ public struct LampSyncLibraryPass {
         public let outcome: LampSyncBundlePass.Outcome
         public let gaps: [LampSyncLocalFiles.Unreadable]
         public let skippedHighlightSets: [String]
+        public let adoption: [(id: String, kind: LampModuleKind, verdict: LampLibrary.EditableModuleAdoption)]
         public let skippedItems: [LampSyncLibrarySide.Learned.SkippedItem]
         public let manifest: LampSyncLibraryManifest
         /// The Mac defaults' merge, so the disputed preferences can be shown.
@@ -154,6 +155,7 @@ public struct LampSyncLibraryPass {
     private let here: String
     let syncsWorkspaceFiles: Bool
     private let syncsDecks: Bool
+    private let adoptsEditableModules: Bool
     let receiver: (any LampDocumentPublicationReceiver)?
     /// Nil where the library's filesystem keeps no identity worth trusting.
     let digests: LampSyncDigestCache?
@@ -183,6 +185,7 @@ public struct LampSyncLibraryPass {
         deviceName: String,
         syncsWorkspaceFiles: Bool,
         syncsDecks: Bool = true,
+        adoptsEditableModules: Bool = false,
         here: String = LampSyncLibraryPass.defaultHere,
         settings: Settings = .macDefaults,
         receiver: (any LampDocumentPublicationReceiver)? = nil,
@@ -207,6 +210,7 @@ public struct LampSyncLibraryPass {
         self.here = here
         self.syncsWorkspaceFiles = syncsWorkspaceFiles
         self.syncsDecks = syncsDecks
+        self.adoptsEditableModules = adoptsEditableModules
         self.receiver = receiver
         self.digests = digests
         self.seedHighlightModuleIDs = seedHighlightModuleIDs
@@ -235,6 +239,27 @@ public struct LampSyncLibraryPass {
     /// byte: a link to the library is the library, and two folders whose
     /// names differ only in how a letter is written are two.
     private static var running: Set<Data> = []
+
+    private static var lastAdoption: [LampExactID: LampLibrary.EditableModuleAdoption] = [:]
+
+    private func logAdoption(_ candidate: LampLibrary.AdoptionCandidate) {
+        let (module, verdict) = candidate
+        let key = LampExactID("\(library.rootURL.resolvingSymlinksInPath().path)/\(module.kind.rawValue)/\(module.id)")
+        guard Self.lastAdoption.updateValue(verdict, forKey: key) != verdict else { return }
+        switch verdict {
+        case .adopted:
+            log(.info, "Made an installed module editable", module.id)
+        case .leftInstalled(let reason):
+            let why = switch reason {
+            case .readOnly: "the file is read-only"
+            case .repeatedVerse: "two notes share a verse"
+            case .itemsHeldElsewhere(let ids): "another module holds \(ids.count) item(s)"
+            case .idRefused: "the module ID is unavailable"
+            case .unreadable: "the conversion could not finish"
+            }
+            log(.notice, "Left a module installed because \(why)", module.id)
+        }
+    }
 
     public func run() async throws -> Result {
         // Nothing done for a caller who has already let go, not even the
@@ -352,6 +377,7 @@ public struct LampSyncLibraryPass {
         // What the gather saw of the server, handed to `observe` as soon as
         // it is known, and again as the pass leaves the server.
         var observation: Observation?
+        var adoption: [LampLibrary.AdoptionCandidate] = []
         // When each deletion the pass was handed was made, for forgetting
         // only those, not one made again while it ran.
         var carriedDeletions: [String: Int64] = [:]
@@ -387,6 +413,10 @@ public struct LampSyncLibraryPass {
             store: store, library: passLibrary, source: source, now: LampLibrary.nowMilliseconds
         ).run(
             gathering: {
+                if adoptsEditableModules {
+                    adoption = try await library.makeInstalledModulesEditable()
+                    adoption.forEach(logAdoption)
+                }
                 let gathered = try await self.gather(
                     library: library, store: store, source: source,
                     exports: exports, staging: staging,
@@ -401,13 +431,18 @@ public struct LampSyncLibraryPass {
                 // A module can be deleted after preparation and before
                 // the queue read. Never publish its path deletion ahead
                 // of the item deletions committed before it was queued.
-                if carriedDeletions.keys.contains(where: { path in
+                var files = gathered.gathered
+                let queued = carriedDeletions.filter { path, _ in
                     let kind = LampSyncFolderLayout.kind(of: path)
                     return kind == .module(.notes) || kind == .module(.devotionals)
-                }) {
-                    ledgers?.personal = try await library.personalDeletionLedger()
                 }
-                var files = gathered.gathered
+                if !queued.isEmpty {
+                    ledgers?.personal = try await library.personalDeletionLedger()
+                    files.cancelledRemovals = {
+                        let current = LampSyncRemovedModules.load(fromLibraryAt: library.rootURL, fileManager: fileManager)
+                        return Set(queued.compactMap { current.removedAt[$0.key] == $0.value ? nil : $0.key })
+                    }
+                }
                 files.fetchedMedia = learned.fetchedMedia
                 return files
             },
@@ -526,6 +561,7 @@ public struct LampSyncLibraryPass {
         try clientCommit.get()
         return Result(
             outcome: outcome, gaps: gaps, skippedHighlightSets: skippedHighlightSets,
+            adoption: adoption.map { ($0.module.id, $0.module.kind, $0.verdict) },
             skippedItems: learned.skippedItems, manifest: manifest, preferences: plannedSettings?.merge
         )
     }
@@ -837,7 +873,7 @@ public struct LampSyncLibraryPass {
         // The first pass of a session reads every file. After that the bytes
         // — modules and media — are answered from what this session already
         // read, where the library's filesystem keeps an identity worth
-        // trusting (`lamp-bible-core/Documentation/decisions/0007`).
+        // trusting.
         let gatheredSoFar = candidates
         let fileManager = self.fileManager
         let syncsWorkspaceFiles = self.syncsWorkspaceFiles
@@ -863,7 +899,7 @@ public struct LampSyncLibraryPass {
         // a member with no local copy is downloaded — then written back by
         // the merge and deleted again by the compaction that follows it, on
         // every pass, for ever. The history is held; it is in the revision
-        // that replaced it. (`lamp-bible-core/Documentation/decisions/0016`.)
+        // that replaced it.
         //
         // After the locals, not beside the other claim above, because this
         // one asks what the gather actually produced for every workspace,
@@ -881,9 +917,7 @@ public struct LampSyncLibraryPass {
         // first version of this withheld every absent source, which cannot
         // tell a file this device offloaded from one it has never seen: a new
         // Mac withheld the whole library's sources and had no way to fetch
-        // one. Absence is not a fact about intent, and this is the fourth
-        // place tonight that has had to be said
-        // (`lamp-bible-core/Documentation/decisions/0016`, `0017`, `0018`).
+        // one. Absence alone cannot tell us what the reader offloaded.
         let sourceTimes: [String: Int64]
         if syncsWorkspaceFiles {
             let root = documentStore.rootURL
@@ -909,7 +943,7 @@ public struct LampSyncLibraryPass {
         // Said to the pass rather than only to the person: a path left out of
         // the locals reads as one this device does not hold, so the plan used to
         // fetch the server's copy and install it over the file it could not
-        // read (`lamp-bible-core/Documentation/decisions/0013`).
+        // read.
         //
         // And *only* to the pass, which reports a line per refused path —
         // adding them to `gaps` as well put each unreadable file in the
@@ -961,9 +995,8 @@ public struct LampSyncLibraryPass {
         // A tool's output under a writing's sources — `node_modules` and the
         // like — is no longer gathered, and a copy already on the server is
         // removed from it, queued as a reader's removal would be: left there
-        // with nothing here, it would be planned as a download on every pass
-        // (`decisions/0023`). Once; the file is written only when something
-        // is added.
+        // with nothing here, it would be planned as a download on every pass. The queue changes
+        // only when a path is added.
         let toolOutput = syncsWorkspaceFiles
             ? try await LampSyncRemovedModules.queueToolOutput(
                 amongMembers: manifest.members.map { (path: $0.path, presentSince: $0.presentSince) },
@@ -990,7 +1023,19 @@ public struct LampSyncLibraryPass {
             for path in unrecordedModules { removals[path] = nil }
             // A deletion during the first gather can leave an export
             // behind. Publishing it now would bring it back next pass.
-            result.gathered.local.removeAll { unrecordedModules.contains($0.path) }
+            result.gathered.local.removeAll { file in
+                if unrecordedModules.contains(file.path) { return true }
+                let kind: LampSyncContentKind
+                switch LampSyncFolderLayout.kind(of: file.path) {
+                case .noteMedia: kind = .notes
+                case .devotionalMedia: kind = .devotionals
+                default: return false
+                }
+                guard let id = LampSyncFolderLayout.remoteModuleID(of: file.path),
+                      let path = try? LampSyncFolderLayout.modulePath(kind: kind, moduleID: id)
+                else { return false }
+                return unrecordedModules.contains(path)
+            }
         }
         // Pictures stay on the server. A module arriving this pass needs
         // them, but one we are about to tombstone must not fetch them back.
@@ -1181,7 +1226,7 @@ public struct LampSyncLibraryPass {
         // device's removal never saw outlives the removal. The agreed copy
         // has no save time and goes with a removal: its modification time
         // cannot say, since a download dates a file when it arrives and
-        // would outrank a removal made before it (`decisions/0049`). The same
+        // would outrank a removal made before it. The same
         // test the deletion applies to the live file
         // (`LampWritingDocumentMerge.keepsOnDeletion`), so the plan and the
         // act agree.
@@ -1229,7 +1274,7 @@ public struct LampSyncLibraryPass {
         // store was built with, not whatever the settings say by the time
         // anyone reads it; the client adds who it was reached as. Not proof
         // of any file:
-        // an offload reads the server's copy back (`decisions/0022`).
+        // an offload reads the server's copy back.
         result.observation = Observation(
             source: source,
             members: Set(manifest.members.map(\.path)),
@@ -1240,8 +1285,6 @@ public struct LampSyncLibraryPass {
         result.gathered.extraListing.merge(unlisted) { _, listed in listed }
         // What a pass costs, in the terms that drive it: what this device
         // offers, what the server counts, and what had to be listed for it.
-        // One line a pass, to compare before and after a change like
-        // `decisions/0023`'s.
         log(.notice, "Gathered \(result.gathered.local.count) local, \(manifest.members.count) members, \(unlisted.count) listed by folder", nil)
         return result
     }

@@ -221,6 +221,8 @@ public struct LampSyncBundlePass {
         package var sourceAttachments: [String: LampSyncSourceAttachment]?
         /// What this client has deleted since its last pass, by remote path.
         public var deletedLocally: [String: Int64] = [:]
+        /// A creation during this pass can cancel a queued module removal.
+        package var cancelledRemovals: (() -> Set<String>)?
         /// Revisions for paths no folder listing reaches — writing
         /// attachments, book pictures and workspace files, which the manifest
         /// names and the caller checks one at a time.
@@ -240,8 +242,7 @@ public struct LampSyncBundlePass {
         /// A writing's revision history is the second case, and it arrives at
         /// the same place from the other direction: the file was real, and
         /// compaction replaced it with one that covers it, so the history is
-        /// held by that replacement rather than by a file at this path
-        /// (`Documentation/decisions/0016`).
+        /// held by that replacement rather than by a file at this path.
         ///
         /// A claim is kept only where this client's own records name an
         /// install at the path, below. A claim about a path it has never held
@@ -256,18 +257,15 @@ public struct LampSyncBundlePass {
         /// something and wants it reported. This says only that the client
         /// is not taking part in this path: it is left out of the plan
         /// before any action, so nothing is fetched, nothing is deleted,
-        /// nothing is recorded, and pruning still sees the whole listing
-        /// (`0013`'s treatment, which the phone has applied to every
-        /// workspace file since the beginning through `plannedKinds`).
+        /// nothing is recorded, and pruning still sees the whole listing.
         ///
         /// This exists so a client can decline a path rather than a *kind*.
         /// A writing's sources are the case: hundreds of megabytes of PDFs
         /// that a second device should be able to see without pulling, and
         /// that the Mac holding them may offload once it has them on the
         /// server. A member with no local copy is otherwise fetched on
-        /// every pass for ever, which is `0016`'s defect — and the lesson
-        /// those records carry is why this is a policy rather than an
-        /// inference: it asserts nothing about *why* the file is absent.
+        /// every pass. Absence alone cannot tell us which files the
+        /// reader chose to offload.
         public var withheld: Set<String> = []
 
         /// Paths this client holds something at and will not sync, by the
@@ -472,7 +470,7 @@ public struct LampSyncBundlePass {
         // refuse a genuinely different file on a case-sensitive volume, and
         // that is the conservative way round: nothing is lost on the server,
         // and a pair of paths differing only in case is a thing to tell the
-        // person about rather than to act on (see `0010`).
+        // person about rather than to act on.
         let withheldSpellings = Set(gathered.withheld.map(folded))
         func isPlanned(_ path: String) -> Bool {
             guard !refusedSpellings.contains(folded(path)),
@@ -508,7 +506,7 @@ public struct LampSyncBundlePass {
         // one of them, and only a person can say which. Refused on every
         // receiver rather than only on the ones that fold case: core cannot
         // ask the volume, and a receiver that *could* hold both would
-        // publish the ambiguity onward. `Documentation/decisions/0013`.
+        // publish the ambiguity onward.
         var collisions: [String: String] = [:]
         for (_, spellings) in Dictionary(grouping: plan.downloads, by: folded)
         where spellings.count > 1 {
@@ -673,8 +671,7 @@ public struct LampSyncBundlePass {
             let cameFromTheGather = transacted == nil
             // One copy of the file, taken here, hashed here and sent from
             // here — because a candidate may name a **live** file rather
-            // than a copy of it (`LampWorkspaceSync.WorkspaceExportRecord`,
-            // `Documentation/decisions/0008`), and a live file can be
+            // than a copy of it (`LampWorkspaceSync.WorkspaceExportRecord`), and a live file can be
             // rewritten or deleted between the plan and this line: the Mac's
             // own import compacts revision history, and opening a workspace
             // compacts it on a background queue.
@@ -688,10 +685,8 @@ public struct LampSyncBundlePass {
             // those reads would send A and record B. Found by a Codex
             // review of the first version of this, which did exactly that.
             //
-            // A copy is affordable here where it was not in the gather,
-            // which is the whole of `0008`: this runs for the handful of
-            // files a pass actually uploads, not for every candidate it
-            // considered, and `copyItem` on APFS clones.
+            // Only the handful of files actually uploaded need a copy.
+            // On APFS the clone moves no bytes.
             //
             // Sending what is held now is what the model says: `act`'s
             // upload arm sends `(w.device who).copy` — the copy at act time
@@ -713,23 +708,8 @@ public struct LampSyncBundlePass {
             }
             defer { try? FileManager.default.removeItem(at: staging) }
             let sending = staging.appendingPathComponent("body")
-            // One copy of the file, taken through one open of it, hashed
-            // from that copy and sent from it.
-            //
-            // `0009`: the digest has to be of the bytes that went up, or a
-            // pass sends one thing and records another and a later revert to
-            // the recorded bytes reads as already synced. `0010`: only an
-            // ordinary file is published, a symbolic link's target being any
-            // file this app can read. `0012`: both answered from a single
-            // descriptor, because a path asked twice can answer differently
-            // — and a clone of an open regular file cannot come out as
-            // anything but a regular file, where `copyItem` on a link
-            // copied the link.
-            //
-            // A copy is affordable here where it was not in the gather,
-            // which is the whole of `0008`: this runs for the handful of
-            // files a pass actually uploads, and on APFS the clone moves no
-            // bytes.
+            // Open once and clone from the descriptor. A second lookup
+            // could find different bytes or follow a link outside the library.
             // The source, and the copy of it, in two steps — because what a
             // failure means depends on which one failed. A source that has
             // gone is a file that changed under the pass; a *copy* that has
@@ -868,7 +848,7 @@ public struct LampSyncBundlePass {
         // 6. One update, carrying everything this pass did.
         let time = now()
         let adopt = plan.adopt
-        let tombstone = plan.tombstone
+        var cancelled: Set<String> = []
         // A listed file with no revision still keeps its tombstone, even
         // when this client skips the fallback read.
         let present = listed.found.union(listing.keys)
@@ -884,7 +864,10 @@ public struct LampSyncBundlePass {
             }
             do {
                 snapshot = try await update(
-                    adopt: adopt, tombstone: tombstone, written: written, recovered: recovered, listing: listing,
+                    adopt: adopt, tombstones: {
+                        cancelled = gathered.cancelledRemovals?() ?? []
+                        return plan.tombstone.filter { !cancelled.contains($0.key) }
+                    }, written: written, recovered: recovered, listing: listing,
                     present: present, supersede: plan.supersede,
                     time: time, mergingVersion: mergingVersion, patience: patience,
                     attempts: attempts, contributing: contributing
@@ -913,17 +896,17 @@ public struct LampSyncBundlePass {
         // tombstoning the same path in between makes that a deletion this
         // pass only shares the credit for, which is the safe way to be wrong:
         // a caller may act once too often, never once too few.
-        outcome.tombstoned = tombstone.keys.filter {
-            snapshot.bundle.manifest.recordsAdeletion(of: $0, notIn: opened.bundle.manifest)
+        outcome.tombstoned = plan.tombstone.keys.filter {
+            !cancelled.contains($0) && snapshot.bundle.manifest.recordsAdeletion(of: $0, notIn: opened.bundle.manifest)
         }.sorted()
-        outcome.settled = plan.settled.sorted()
+        outcome.settled = plan.settled.filter { !cancelled.contains($0) }.sorted()
         records.confirmRecorded(
             written.compactMapValues(\.revision), in: source
         )
 
         // 7. Only now may the bytes go. Before the bundle named the deletion,
         //    a missing file reads as one nobody has uploaded yet.
-        for (path, revision) in plan.reap.sorted(by: { $0.key < $1.key }) {
+        for (path, revision) in plan.reap.sorted(by: { $0.key < $1.key }) where !cancelled.contains(path) {
             do {
                 try await store.delete(path: path, condition: .ifRevision(revision))
                 // Reaping the server copy says nothing about a local
@@ -983,7 +966,7 @@ public struct LampSyncBundlePass {
         // server and being adopted — and its record is the baseline the next
         // install compares against. And a refused path is protected by
         // `isPlanned` under either spelling, while the report matches exactly,
-        // so the folded check belongs here too (`decisions/0013`).
+        // so the folded check belongs here too.
         for path in outcome.deletionsNotCarriedOut where !actedOn.contains(path) {
             guard let deletedAt = manifest.entry(at: path)?.deletedAt,
                   now - deletedAt >= Self.reapRetryWindow,
@@ -1000,7 +983,7 @@ public struct LampSyncBundlePass {
     /// write, adoption and tombstone the pass made, then pruning.
     private func update(
         adopt: [String: String],
-        tombstone: [String: Int64],
+        tombstones: () -> [String: Int64],
         written: [String: (revision: String?, previous: String?)],
         recovered: [String: String?],
         listing: [String: String],
@@ -1044,7 +1027,8 @@ public struct LampSyncBundlePass {
             for (path, revision) in adopt where written[path] == nil && recovered[path] == nil {
                 bundle.manifest = try bundle.manifest.adopting(path, revision: revision, at: time)
             }
-            for (path, deletedAt) in tombstone {
+            // Recheck on every attempt, including a retry after a competing write.
+            for (path, deletedAt) in tombstones() {
                 bundle.manifest = try bundle.manifest.removing(
                     path, at: deletedAt, revision: listing[path]
                 )
@@ -1138,7 +1122,7 @@ public struct LampSyncBundlePass {
     /// written one, differing only as the pass folds paths (`folded`): on a
     /// server that ignores case the refused write and the read both met that
     /// other file, and naming this spelling too would give a fresh client
-    /// two members it may take neither of (`decisions/0013`). Found by Codex.
+    /// two members it may take neither of. Found by Codex.
     ///
     /// Nor where the bundle holds a deletion of another spelling: that file,
     /// a deck image whose reap failed say, was deleted, and the bytes this

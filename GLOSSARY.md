@@ -222,9 +222,13 @@ One run of sync on a device: read what changed, then send and fetch.
 _Avoid_: sync (for one run), cycle
 
 **Manifest**:
-The **Server**'s list of the files Lamp has sent; a device fetches only what it
-names, so a file put on the **Server** by hand is never fetched.
+The list of files that belong to the library on the **Server**, including
+the record of which files were deleted.
 _Avoid_: index, listing
+
+**Adopt**:
+To add an unknown file found on the **Server** to the **Manifest**. Making an installed
+**Module** editable gives the reader an **Editable module** in this library.
 
 ## Chat
 

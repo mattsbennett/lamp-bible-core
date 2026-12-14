@@ -31,7 +31,7 @@ the code it describes:
   any error or warning.
 - **The model and Swift answer alike.** The model's last section prints a table
   for each decision that has a Swift counterpart: its inputs and the model's
-  answer, 12,702 cases across 97 decisions. `SyncModelConformanceTests` asks the
+  answer, 12,878 cases across 98 decisions. `SyncModelConformanceTests` asks the
   shipped Swift decision every one of those questions. A decision changed on one
   side and not the other fails the suite and names the case that differs. So
   does a table with no Swift check, or a check with no table.
@@ -370,6 +370,19 @@ module merges its items independently of the collections. Other modules
 install whole. The `moduleFileReadOnly` and `arrivalRoute` tables check the
 flag and the route separately.
 
+After applying the ledgers and before gathering, a client can ask to make
+installed modules editable. A file that arrives later waits for the next
+pass. The default leaves it installed (`aClientThatDoesNotAdoptInstallsEveryModule`).
+The `adoptsInstalled` table checks all 32 combinations of the client choice,
+a read-only flag, repeated verses, an item held elsewhere and a refused ID.
+A read-only file stays installed (`aReadOnlyFileIsNeverAdopted`). For a
+qualifying file, arrival followed by conversion leaves both libraries
+editable from any starting holding (`adoptionEndsADisagreement`). Without
+conversion, an editable and an installed copy stay that way
+(`aDisagreementWithoutAdoptionIsStable`). Swift tests cover the transaction
+and retry. The library commits the record and items before removing the
+install, so a retry can merge again without losing edits or pictures.
+
 A device holding a later record answers an older writer's undated file
 with its own export on the next pass (`aRecordTheFileLacksGoesBackUp`).
 Two libraries holding different timed records therefore meet at the join
@@ -382,7 +395,11 @@ A local deletion records each item in the ledger and queues the module
 path after commit, dated at least one millisecond past the record time.
 Creating the module again cancels the queue entry. The gather drops a
 notes or writing module removal if the active source has no file record
-for the path. For a module or writing document that is still absent,
+for the path, along with any unpublished export and its pictures. On
+each bundle update attempt Swift checks the original queued time again.
+A cancelled removal neither tombstones the path nor reaps its bytes.
+The check and the server write are separate operations.
+For a module or writing document that is still absent,
 `queuedDeletionStamp` advances the deletion past a manifest write of the
 recorded revision unless the listing shows a different copy. This covers
 an upload that finished after the deletion (`aModuleDeletedInFlightIsReaped`).

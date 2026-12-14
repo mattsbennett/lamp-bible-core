@@ -375,9 +375,6 @@ returns and removals in a writing workspace.
 0171 (a lexicon's media is listed per article and synced under DictionaryMedia)
 covers lexicon 3.1 pictures and recordings.
 
-0172 (sync keeps notes and writing modules outside the personal collections
-read-only) records the owner's decision of 2026-12-12.
-
 0173 (a leading signature is not a document's text, and a text that starts
 with U+FEFF is written behind one) covers how the Mac and phone read and
 save a writing's documents.
@@ -389,3 +386,7 @@ question 12).
 0175 (the phone fetches a module for the library, rebuilds only what the server
 never had, and otherwise waits) covers how the phone's stage 4 converts its
 read-only modules into core's library.
+
+0176 (a notes or writing module is edited as rows beside the collections,
+unless its file says it is read-only) covers making installed modules
+editable, who holds each item, and how edits and deletions travel.

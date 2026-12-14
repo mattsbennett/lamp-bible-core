@@ -37,7 +37,7 @@ public actor LampLibrary {
         revision: LampDatabaseFileRevision, words: LampDatabaseFileIdentity?, queue: DatabaseQueue
     )] = [:]
     /// The open connections, least recently used first, and how many are
-    /// kept. See `Documentation/decisions/0006`: each one holds a file
+    /// kept. Each one holds a file
     /// descriptor, and an app launched from the Finder gets 256 of those in
     /// all — measured — so a library of a few hundred modules could exhaust
     /// them and then fail to open anything at all, a module or a socket
@@ -93,7 +93,7 @@ public actor LampLibrary {
     private var strongsFingerprints: [String: (revision: LampDatabaseFileRevision, value: String)] = [:]
     private var strongsIndexesBuilding: Set<String> = []
     /// Each published collection's compiled archive, against what it was
-    /// built from. See `Documentation/decisions/0002`.
+    /// built from.
     private var personalArchives: [String: PersonalArchive] = [:]
     /// Tests check eviction directly. A revision miss alone would also recompile.
     var cachedPersonalArchiveKeys: Set<String> { Set(personalArchives.keys) }
@@ -217,8 +217,7 @@ public actor LampLibrary {
         // What a previous run inspected, read once per process. Inspecting a
         // module means opening its database and reading its metadata, and a
         // library of several hundred paid that on every launch for modules
-        // that had not changed since the last one
-        // (`Documentation/decisions/0005`).
+        // that had not changed since the last one.
         if !readInstalledModuleIndex {
             readInstalledModuleIndex = true
             for (path, entry) in InstalledModuleIndex.read(at: installedModuleIndexURL).entries
@@ -798,8 +797,7 @@ public actor LampLibrary {
     /// The portable file and media folders an export with media reads.
     /// Refuses a destination inside the library, or inside its `Modules`
     /// or `Databases` wherever a link puts them, where an export with its
-    /// table would take the place of a stored module, which never holds one
-    /// (decisions/0149). Found by Codex.
+    /// table would take the place of a stored module, which never holds one.
     private func mediaExportSource(
         moduleID: String, destinationURL: URL
     ) throws -> (LampInstalledModule, URL, LampBookMediaFiles.Folders) {
@@ -2763,7 +2761,7 @@ public actor LampLibrary {
     /// `devotionals(moduleIDs:)` reads every row of every module asked for,
     /// which is a great deal of reading — and JSON decoding, for an installed
     /// collection — to answer about one entry. The agent tools asked that way
-    /// for a single writing on every call (`Documentation/decisions/0004`).
+    /// for a single writing on every call.
     public func devotional(moduleID: String = LampPersonalModule.writing.id, id: String) throws -> LampDevotional? {
         if moduleID == LampPersonalModule.writing.id { return try personalDevotional(id: id) }
         guard let module = try installedModules().first(where: {
@@ -4712,10 +4710,137 @@ public actor LampLibrary {
         }
     }
 
+    public enum EditableModuleAdoption: Equatable, Sendable {
+        public enum Reason: Error, Equatable, Sendable {
+            case readOnly, repeatedVerse, idRefused
+            /// The item IDs another module owns, in import order.
+            case itemsHeldElsewhere([String])
+            case unreadable(String)
+        }
+
+        case adopted
+        case leftInstalled(Reason)
+    }
+
+    public typealias AdoptionCandidate = (module: LampInstalledModule, verdict: EditableModuleAdoption)
+
+    /// Preview the same ordered imports, including competition between two
+    /// installed modules for a writing. Roll back even the schema preparation.
+    public func editableModuleAdoptionCandidates() throws -> [AdoptionCandidate] {
+        try installedModuleAdoption(preview: true)
+    }
+
+    @discardableResult
+    public func makeInstalledModulesEditable() throws -> [AdoptionCandidate] {
+        try installedModuleAdoption(preview: false)
+    }
+
+    @TaskLocal static var beforeRemovingAdoptedInstall: (@Sendable (String) throws -> Void)?
+
+    private func installedModuleAdoption(preview: Bool) throws -> [AdoptionCandidate] {
+        let lock = try lockModuleIDs()
+        defer { lock.unlock() }
+        let files = try installedModuleFiles().filter { $0.module.kind == .notes || $0.module.kind == .devotional }
+        guard !files.isEmpty else { return [] }
+        // The public catalog hides a bundled copy behind a local one.
+        // Exempt only this file, keeping every other claim on the key.
+        let local = try installedDatabases().map(\.module.id)
+        let bundled = try bundledModules().map(\.id)
+
+        func process(_ db: Database) throws -> [AdoptionCandidate] {
+            try files.map { file in
+                try Task.checkCancellation()
+                let module = file.module
+                let otherIDs = bundled + local.filter { !LampExactID.same($0, module.id) }
+                do {
+                    try takeInstalledModule(file, otherIDs: otherIDs, in: db)
+                    if !preview {
+                        // The rows are durable before either installed file goes.
+                        // A retry joins the record and merges the same items again.
+                        try cancelRemoval(id: module.id, kind: module.kind)
+                        try Self.beforeRemovingAdoptedInstall?(module.id)
+                        try remove(moduleID: module.id)
+                    }
+                    return (module, .adopted)
+                } catch let reason as EditableModuleAdoption.Reason {
+                    return (module, .leftInstalled(reason))
+                } catch {
+                    try Task.checkCancellation()
+                    return (module, .leftInstalled(.unreadable(error.localizedDescription)))
+                }
+            }
+        }
+
+        if !preview {
+            return try openUserDatabase().writeWithoutTransaction(process)
+        }
+        let queue = fileManager.fileExists(atPath: userDatabaseURL.path)
+            ? try DatabaseQueue(path: userDatabaseURL.path, configuration: Self.sharedFileConfiguration)
+            : try DatabaseQueue()
+        return try queue.writeWithoutTransaction { db in
+            var result: [AdoptionCandidate] = []
+            try db.inTransaction {
+                try Self.prepareUserTables(db)
+                result = try process(db)
+                return .rollback
+            }
+            return result
+        }
+    }
+
+    private func takeInstalledModule(
+        _ file: LampInstalledModuleFile, otherIDs: [String], in db: Database
+    ) throws {
+        typealias Reason = EditableModuleAdoption.Reason
+        let module = file.module
+        let id = module.id
+        let (readOnly, repeated) = try openDatabase(moduleID: id).read { installed in
+            if try installed.tableExists("module_meta"),
+               let meta = try Row.fetchOne(installed, sql: "SELECT * FROM module_meta LIMIT 1"),
+               Self.moduleFileReadOnly(meta) { return (true, false) }
+            guard module.kind == .notes else { return (false, false) }
+            let duplicate = try Int.fetchOne(installed, sql: """
+                SELECT 1 FROM note_entries GROUP BY verse_id HAVING COUNT(*) > 1 LIMIT 1
+                """)
+            return (false, duplicate != nil)
+        }
+        var refused = false
+        if !readOnly && !repeated {
+            let editable = try String.fetchAll(db, sql: "SELECT id FROM editable_modules WHERE id <> ?", arguments: [id])
+            let keys = Set((otherIDs + editable).map(LampBookMediaFiles.fileSystemKey))
+            do { try Self.checkModuleID(id, heldKeys: keys, creating: module.kind) }
+            catch { refused = true }
+        }
+        func eligible(skipped: [String]) throws {
+            guard LampSyncEditableModules.adoptsInstalled(
+                adopts: true, readOnly: readOnly, repeatedVerse: repeated,
+                itemHeldElsewhere: !skipped.isEmpty, idRefused: refused
+            ) else {
+                if readOnly { throw Reason.readOnly }
+                if repeated { throw Reason.repeatedVerse }
+                if refused { throw Reason.idRefused }
+                throw Reason.itemsHeldElsewhere(skipped)
+            }
+        }
+        try eligible(skipped: [])
+        let archive = try readEditableArchive(
+            from: file.fileURL, honoursReadOnly: true, expectedID: id, expectedKind: module.kind
+        )
+        // A top-level savepoint commits just this module. In a preview
+        // the next file sees its rows until the outer transaction rolls back.
+        try db.inSavepoint {
+            let imported = try mergeEditableArchive(
+                archive, in: db, installed: otherIDs, creates: true, forSync: true, adopting: true
+            )
+            try eligible(skipped: imported.skippedIDs)
+            try Task.checkCancellation()
+            return .commit
+        }
+    }
+
     /// Omit the ID to mint one that leaves existing notes picture folders alone.
     /// An explicit ID keeps pictures already in place for phone conversion.
-    /// Creation refuses installed IDs, so adoption must remove the install first
-    /// or use a separate path.
+    /// Only conversion can create a record while its own install is present.
     /// A new name is dated here. Conversion can pass nil for a name whose time is unknown.
     @discardableResult
     public func createEditableModule(
@@ -4733,14 +4858,14 @@ public actor LampLibrary {
                 renamedAt: LampSyncEditableModules.renameTime(renamedAt)
             ))
         }
-        try cancelRemoval(of: module)
+        try cancelRemoval(id: module.id, kind: module.kind)
         return module
     }
 
     // A new module can have an old or absent record time. Cancel the
     // previous lifetime's removal after commit, still under the ID lock.
-    private func cancelRemoval(of module: LampEditableModule) throws {
-        let path = try LampSyncFolderLayout.modulePath(kind: LampSyncContentKind(module.kind), moduleID: module.id)
+    private func cancelRemoval(id: String, kind: LampModuleKind) throws {
+        let path = try LampSyncFolderLayout.modulePath(kind: LampSyncContentKind(kind), moduleID: id)
         try LampSyncRemovedModules.forget([path], inLibraryAt: rootURL, fileManager: fileManager)
     }
 
@@ -4748,7 +4873,8 @@ public actor LampLibrary {
 
     /// Caller holds the module ID lock through commit.
     private func insertEditableModule(
-        _ db: Database, kind: LampModuleKind, id: String?, installed: [String], record: ModuleRecord
+        _ db: Database, kind: LampModuleKind, id: String?, installed: [String], record: ModuleRecord,
+        adopting: Bool = false
     ) throws -> LampEditableModule {
         let editable = try String.fetchAll(db, sql: "SELECT id FROM editable_modules")
         // Distinct IDs can share a picture folder on a case-insensitive volume.
@@ -4756,7 +4882,7 @@ public actor LampLibrary {
         let identifier: String
         if let id {
             try Self.checkModuleID(id, heldKeys: heldKeys, creating: kind)
-            if try hasInstalledFile(for: id) {
+            if !adopting, try hasInstalledFile(for: id) {
                 throw LampLibraryError.reservedModuleIdentifier(id)
             }
             identifier = id
@@ -5001,13 +5127,52 @@ public actor LampLibrary {
         from url: URL, forSync: Bool, creates: Bool, honoursReadOnly: Bool,
         expectedID: String?, expectedKind: LampModuleKind?
     ) throws -> EditableModuleImportResult {
+        let archive = try readEditableArchive(
+            from: url, honoursReadOnly: honoursReadOnly, expectedID: expectedID, expectedKind: expectedKind
+        )
+        let lock = try lockModuleIDs()
+        defer { lock.unlock() }
+        let installed = creates ? try installedModules().map(\.id) : []
+        let imported = try openUserDatabase().write { db in
+            try mergeEditableArchive(archive, in: db, installed: installed, creates: creates, forSync: forSync)
+        }
+        if imported.heldRecord == nil { try cancelRemoval(id: imported.module.id, kind: imported.module.kind) }
+        return imported
+    }
+
+    private static func moduleFileReadOnly(_ meta: Row) -> Bool {
+        let flag: DatabaseValue? = meta["is_editable"]
+        let editable: Int64? = switch flag?.storage {
+        case nil, .null: nil
+        case .int64(let value): value
+        default: 0
+        }
+        return LampSyncEditableModules.moduleFileReadOnly(isEditable: editable)
+    }
+
+    private struct EditableArchive {
+        let id: String
+        let kind: LampModuleKind
+        let record: ModuleRecord
+        let items: EditableItems
+    }
+
+    private func readEditableArchive(
+        from url: URL, honoursReadOnly: Bool, expectedID: String?, expectedKind: LampModuleKind?
+    ) throws -> EditableArchive {
         let scope = LampSecurityScope(url)
         defer { scope.end() }
         return try readStudyArchive(at: url, fallbackModuleID: "") { db, databaseURL, tables, declared, id in
-            guard tables.contains("module_meta"),
-                  let meta = try Row.fetchOne(db, sql: "SELECT * FROM module_meta"),
-                  let embedded: String = meta["id"]
-            else { throw LampLibraryError.unsupportedModuleSchema }
+            // An install can carry its identity in module_format alone.
+            let meta: Row
+            if tables.contains("module_meta"), let row = try Row.fetchOne(db, sql: "SELECT * FROM module_meta") {
+                meta = row
+            } else if expectedID != nil, !id.isEmpty {
+                meta = ["id": id]
+            } else {
+                throw LampLibraryError.unsupportedModuleSchema
+            }
+            guard let embedded: String = meta["id"] else { throw LampLibraryError.unsupportedModuleSchema }
             if let expectedID, !LampExactID.same(embedded, expectedID) {
                 throw LampLibraryError.moduleIdentifierMismatch(expected: expectedID, actual: embedded)
             }
@@ -5016,16 +5181,8 @@ public actor LampLibrary {
             if let expectedKind, kind != expectedKind {
                 throw LampPortableModuleInspector.InspectionError.wrongKind(expected: expectedKind, actual: kind)
             }
-            if honoursReadOnly {
-                let flag: DatabaseValue? = meta["is_editable"]
-                let editable: Int64? = switch flag?.storage {
-                case nil, .null: nil
-                case .int64(let value): value
-                default: 0
-                }
-                if LampSyncEditableModules.moduleFileReadOnly(isEditable: editable) {
-                    throw LampLibraryError.invalidPersonalContent("This module is read-only.")
-                }
+            if honoursReadOnly, Self.moduleFileReadOnly(meta) {
+                throw LampLibraryError.invalidPersonalContent("This module is read-only.")
             }
             let stored: DatabaseValue? = meta["renamed_at"]
             let renamedAt: Int64? = switch stored?.storage {
@@ -5036,11 +5193,27 @@ public actor LampLibrary {
                 name: meta["name"] ?? id, description: meta["description"], author: meta["author"],
                 version: meta["version"], renamedAt: renamedAt
             )
+            // SQLite permits NULL in a text primary key. An automatic
+            // conversion must leave malformed rows installed, and must
+            // never mint a different writing ID on every retry.
+            if expectedID != nil {
+                let invalid = try Int.fetchOne(db, sql: kind == .notes ? """
+                    SELECT 1 FROM note_entries WHERE id IS NULL OR module_id IS NULL
+                        OR typeof(verse_id) <> 'integer' OR content IS NULL LIMIT 1
+                    """ : """
+                    SELECT 1 FROM devotional_entries WHERE id IS NULL OR id = ''
+                        OR title IS NULL OR content_json IS NULL LIMIT 1
+                    """)
+                guard invalid == nil else { throw LampLibraryError.unsupportedModuleSchema }
+            }
             let items: EditableItems
             if kind == .notes {
                 let (notes, media) = try archivedNotes(db, databaseURL: databaseURL, moduleID: id)
                 guard Set(notes.map(\.reference)).count == notes.count else {
                     throw LampLibraryError.invalidPersonalContent("A module with two notes on one verse is read-only.")
+                }
+                if expectedID != nil, notes.contains(where: { Self.importableReference($0.reference) == nil }) {
+                    throw LampLibraryError.unsupportedModuleSchema
                 }
                 items = .notes(notes, carriesMedia: media)
             } else {
@@ -5049,44 +5222,50 @@ public actor LampLibrary {
                 )
                 items = .writings(try devotionalsFromDatabase(at: databaseURL, destination: id))
             }
-            let lock = try lockModuleIDs()
-            defer { lock.unlock() }
-            let installed = creates ? try installedModules().map(\.id) : []
-            let imported = try openUserDatabase().write { db in
-                let (module, held) = try mergeModuleRecord(
-                    db, id: id, kind: kind, record: record, installed: installed, creates: creates
-                )
-                switch items {
-                case .notes(let notes, let media):
-                    let result = try mergeImportedNotes(
-                        notes, destination: id, forSync: forSync, carriesMedia: media, in: db
-                    )
-                    return EditableModuleImportResult(
-                        module: module, heldRecord: held, arrivedRecord: record, incomingWritingIDs: [],
-                        importedCount: result.importedCount, skippedCount: result.skippedCount,
-                        skipped: result.skipped
-                    )
-                case .writings(let writings):
-                    let result = try mergeImportedWritings(writings, forSync: forSync, in: db)
-                    return EditableModuleImportResult(
-                        module: module, heldRecord: held, arrivedRecord: record,
-                        incomingWritingIDs: Set(writings.map { LampExactID($0.id) }),
-                        importedCount: result.count, skippedCount: writings.count - result.count,
-                        skipped: result.skipped
-                    )
-                }
-            }
-            if imported.heldRecord == nil { try cancelRemoval(of: imported.module) }
-            return imported
+            return EditableArchive(id: id, kind: kind, record: record, items: items)
+        }
+    }
+
+    private func mergeEditableArchive(
+        _ archive: EditableArchive, in db: Database, installed: [String], creates: Bool,
+        forSync: Bool, adopting: Bool = false
+    ) throws -> EditableModuleImportResult {
+        let id = archive.id
+        let kind = archive.kind
+        let record = archive.record
+        let (module, held) = try mergeModuleRecord(
+            db, id: id, kind: kind, record: record, installed: installed, creates: creates, adopting: adopting
+        )
+        switch archive.items {
+        case .notes(let notes, let media):
+            let result = try mergeImportedNotes(
+                notes, destination: id, forSync: forSync, carriesMedia: media, in: db
+            )
+            return EditableModuleImportResult(
+                module: module, heldRecord: held, arrivedRecord: record, incomingWritingIDs: [],
+                importedCount: result.importedCount, skippedCount: result.skippedCount,
+                skipped: result.skipped
+            )
+        case .writings(let writings):
+            let result = try mergeImportedWritings(writings, forSync: forSync, in: db)
+            return EditableModuleImportResult(
+                module: module, heldRecord: held, arrivedRecord: record,
+                incomingWritingIDs: Set(writings.map { LampExactID($0.id) }),
+                importedCount: result.count, skippedCount: writings.count - result.count,
+                skipped: result.skipped
+            )
         }
     }
 
     private func mergeModuleRecord(
-        _ db: Database, id: String, kind: LampModuleKind, record: ModuleRecord, installed: [String], creates: Bool
+        _ db: Database, id: String, kind: LampModuleKind, record: ModuleRecord, installed: [String],
+        creates: Bool, adopting: Bool
     ) throws -> (LampEditableModule, ModuleRecord?) {
         guard let row = try Row.fetchOne(db, sql: "SELECT * FROM editable_modules WHERE id = ?", arguments: [id]) else {
             guard creates else { throw LampLibraryError.moduleNotFound(id) }
-            return (try insertEditableModule(db, kind: kind, id: id, installed: installed, record: record), nil)
+            return (try insertEditableModule(
+                db, kind: kind, id: id, installed: installed, record: record, adopting: adopting
+            ), nil)
         }
         let module = try Self.editableModule(row)
         guard module.kind == kind else { throw LampLibraryError.reservedModuleIdentifier(id) }
@@ -5144,6 +5323,15 @@ public actor LampLibrary {
         }
     }
 
+    // If conversion stopped after commit, deleting the rows first would
+    // leave an install that the next pass could make editable again.
+    private func removeInterruptedInstall(id: String, kind: LampModuleKind) throws {
+        guard let url = installedDatabaseURL(moduleID: id) else { return }
+        let installed = try Self.inspectDatabase(at: url, fallbackID: nil, compressedByteCount: 0, verifyIntegrity: false)
+        guard LampExactID.same(installed.id, id), installed.kind == kind else { return }
+        try remove(moduleID: id)
+    }
+
     public func deleteEditableModule(id: String) throws {
         // Keep the ID unavailable until the old pictures are gone.
         let lock = try lockModuleIDs()
@@ -5152,6 +5340,7 @@ public actor LampLibrary {
             guard let row = try Row.fetchOne(db, sql: "SELECT * FROM editable_modules WHERE id = ?", arguments: [id])
             else { throw LampLibraryError.moduleNotFound(id) }
             let module = try Self.editableModule(row)
+            try removeInterruptedInstall(id: id, kind: module.kind)
             let time = Self.nowMilliseconds()
             let writings = try Self.deleteEditableRows(db, id: id, kind: module.kind, deletedHereAt: time)
             return (module, writings, time)
@@ -5177,6 +5366,7 @@ public actor LampLibrary {
                 held: held == kind.rawValue, gathered: gathered, current: try editableRevision(db, id: id, kind: kind)
             )
             guard decision == .remove else { return (decision, nil) }
+            try removeInterruptedInstall(id: id, kind: kind)
             var ids = try Self.deleteEditableRows(db, id: id, kind: kind, deletedHereAt: nil)
             // The ledger runs before the gather. Its rows are gone, but their
             // folders still belong to this removal unless claimed again.
@@ -5231,6 +5421,29 @@ public actor LampLibrary {
         }
     }
 
+    // An installed writing uses the same folder as a stored writing.
+    // Only pictures already published on this source can be fetched again.
+    // Check just IDs, once per sweep, and keep the folders on a read error.
+    private func installedWritingFolders(among ids: [String]) -> Set<String> {
+        var needed = Set<String>()
+        let keys = Set(ids.map(LampBookMediaFiles.fileSystemKey))
+        guard !keys.isEmpty else { return [] }
+        do {
+            for module in try installedModules() where module.kind == .devotional {
+                try openDatabase(moduleID: module.id).read { db in
+                    let rows = try String.fetchCursor(db, sql: "SELECT id FROM devotional_entries")
+                    while let id = try rows.next() {
+                        let key = LampBookMediaFiles.fileSystemKey(id)
+                        if keys.contains(key) { needed.insert(key) }
+                    }
+                }
+            }
+            return needed
+        } catch {
+            return keys
+        }
+    }
+
     @TaskLocal static var logWritingCleanupFailure: @Sendable (String) -> Void = { NSLog("%@", $0) }
 
     /// Run the same local sweeps as the next sync pass, after commit and
@@ -5256,13 +5469,14 @@ public actor LampLibrary {
         }
         let documents = LampWritingDocumentStore(rootURL: LampWritingWorkspace.root(libraryRootURL: rootURL))
         // Workspace folders use the ID's bytes. A Set would collapse equivalent spellings.
+        let installed = installedWritingFolders(among: ids)
         for id in ids {
             if local(documents.folderURL(writingID: id)) {
                 sweep("documents") {
                     _ = try documents.deletions(deleted: [id], held: [], members: [:], now: now)
                 }
             }
-            if !keepingSharedFiles,
+            if !keepingSharedFiles, !installed.contains(LampBookMediaFiles.fileSystemKey(id)),
                let folder = LampPortableDevotionalMedia.folderURL(rootURL: rootURL, scope: .devotional, ownerID: id),
                local(folder), fileManager.fileExists(atPath: folder.path) {
                 sweep("media") { try fileManager.removeItem(at: folder) }
@@ -5306,7 +5520,8 @@ public actor LampLibrary {
                 personalArchives = personalArchives.filter { !$0.key.utf8.starts(with: prefix) }
                 for id in change.modules { personalArchives["editable:\(id)"] = nil }
                 let scope: LampMediaScope = item == .note ? .note : .devotional
-                for owner in change.owners {
+                let installed = scope == .devotional ? installedWritingFolders(among: change.owners) : []
+                for owner in change.owners where !installed.contains(LampBookMediaFiles.fileSystemKey(owner)) {
                     removeErasedMedia(scope: scope, owner: owner, counts: &change.counts)
                 }
             }
@@ -6968,6 +7183,11 @@ public actor LampLibrary {
         }
     }
 
+    private static func importableReference(_ reference: Int) -> (book: Int, chapter: Int, verse: Int)? {
+        let components = LampBibleReferenceFormatter.components(of: reference)
+        return (1...66).contains(components.book) && components.chapter > 0 ? components : nil
+    }
+
     private func mergeImportedNotes(
         _ notes: [LampVerseNote], destination: String, forSync: Bool, carriesMedia: Bool, in db: Database
     ) throws -> (importedCount: Int, skippedCount: Int, skipped: [(id: String, title: String)]) {
@@ -6976,9 +7196,7 @@ public actor LampLibrary {
         var importedCount = 0
         var skippedCount = 0
         for note in notes {
-            let components = LampBibleReferenceFormatter.components(of: note.reference)
-            guard (1...66).contains(components.book),
-                  components.chapter > 0 else {
+            guard let components = Self.importableReference(note.reference) else {
                 skippedCount += 1
                 continue
             }
@@ -8037,189 +8255,191 @@ public actor LampLibrary {
         personalArchives.removeAll()
         personalDatabaseGeneration += 1
         personalArchiveGeneration += 1
-        try queue.writeWithoutTransaction { db in
-            try db.execute(sql: """
-                CREATE TABLE IF NOT EXISTS selected_plans (
-                    plan_id TEXT PRIMARY KEY,
-                    selected_at DATETIME NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS personal_sync_ledger (
-                    kind TEXT NOT NULL,
-                    item_key TEXT NOT NULL,
-                    present_since INTEGER,
-                    deleted_at INTEGER,
-                    PRIMARY KEY (kind, item_key)
-                );
-                CREATE TABLE IF NOT EXISTS plan_progress_ledger (
-                    id INTEGER PRIMARY KEY CHECK (id = 1),
-                    payload BLOB NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS completed_readings (
-                    id TEXT PRIMARY KEY,
-                    plan_id TEXT NOT NULL,
-                    day INTEGER NOT NULL,
-                    reading_index INTEGER NOT NULL,
-                    year INTEGER NOT NULL,
-                    completed_at DATETIME NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS idx_completed_readings_plan_year
-                    ON completed_readings(plan_id, year);
-                CREATE TABLE IF NOT EXISTS editable_modules (
-                    id TEXT PRIMARY KEY,
-                    kind TEXT NOT NULL,
-                    name TEXT NOT NULL,
-                    description TEXT, author TEXT, version TEXT,
-                    created INTEGER NOT NULL,
-                    renamed_at INTEGER
-                );
-                CREATE TABLE IF NOT EXISTS personal_notes (
-                    id TEXT PRIMARY KEY,
-                    module_id TEXT NOT NULL,
-                    verse_id INTEGER NOT NULL,
-                    book INTEGER NOT NULL,
-                    chapter INTEGER NOT NULL,
-                    verse INTEGER NOT NULL,
-                    title TEXT,
-                    content TEXT NOT NULL,
-                    verse_refs_json TEXT,
-                    footnotes_json TEXT,
-                    media_json TEXT,
-                    last_modified INTEGER NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS idx_personal_notes_module ON personal_notes(module_id);
-                CREATE INDEX IF NOT EXISTS idx_personal_notes_verse
-                    ON personal_notes(verse_id);
-                CREATE INDEX IF NOT EXISTS idx_personal_notes_chapter
-                    ON personal_notes(book, chapter, verse);
-                CREATE TABLE IF NOT EXISTS personal_devotionals (
-                    id TEXT PRIMARY KEY,
-                    module_id TEXT NOT NULL DEFAULT 'personal-devotionals',
-                    title TEXT NOT NULL,
-                    subtitle TEXT,
-                    author TEXT,
-                    devotional_date TEXT,
-                    tags_json TEXT NOT NULL,
-                    category TEXT,
-                    series_name TEXT,
-                    series_order INTEGER,
-                    key_scriptures_json TEXT NOT NULL,
-                    summary TEXT,
-                    content TEXT NOT NULL,
-                    content_json TEXT,
-                    footnotes TEXT,
-                    media_json TEXT,
-                    created INTEGER NOT NULL,
-                    last_modified INTEGER NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS idx_personal_devotionals_date
-                    ON personal_devotionals(devotional_date, last_modified);
-                """)
-            // Covering, so heldWritingModificationDates() reads dates
-            // without walking the writings' bodies. Reaching last_modified
-            // past the body in a table scan traverses overflow pages:
-            // measured at 402 page-cache accesses against 2, for 100
-            // writings of 15 KB each.
-            try db.execute(sql: """
-                CREATE INDEX IF NOT EXISTS idx_personal_devotionals_modified
-                    ON personal_devotionals(id, last_modified);
-                CREATE TABLE IF NOT EXISTS highlight_sets (
-                    id TEXT PRIMARY KEY,
-                    name TEXT NOT NULL,
-                    description TEXT,
-                    translation_id TEXT NOT NULL,
-                    created INTEGER NOT NULL,
-                    last_modified INTEGER NOT NULL,
-                    module_id TEXT
-                );
-                CREATE INDEX IF NOT EXISTS idx_highlight_sets_translation
-                    ON highlight_sets(translation_id);
-                CREATE TABLE IF NOT EXISTS highlights (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    set_id TEXT NOT NULL REFERENCES highlight_sets(id) ON DELETE CASCADE,
-                    ref INTEGER NOT NULL,
-                    sc INTEGER NOT NULL,
-                    ec INTEGER NOT NULL,
-                    style INTEGER NOT NULL,
-                    color TEXT
-                );
-                CREATE INDEX IF NOT EXISTS idx_highlights_set_ref
-                    ON highlights(set_id, ref, sc);
-                CREATE TABLE IF NOT EXISTS highlight_themes (
-                    set_id TEXT NOT NULL REFERENCES highlight_sets(id) ON DELETE CASCADE,
-                    color TEXT NOT NULL,
-                    style INTEGER NOT NULL,
-                    name TEXT NOT NULL,
-                    description TEXT,
-                    PRIMARY KEY (set_id, color, style)
-                );
-                """)
-            try db.execute(sql: Self.personalRevisionsSchema)
-            let personalNoteColumns = try Row.fetchAll(db, sql: "PRAGMA table_info(personal_notes)")
-                .compactMap { $0["name"] as String? }
-            if !personalNoteColumns.contains("footnotes_json") {
-                try db.execute(sql: "ALTER TABLE personal_notes ADD COLUMN footnotes_json TEXT")
-            }
-            try Self.addColumn("media_json", type: "TEXT", to: "personal_notes",
-                               existing: personalNoteColumns, in: db)
-            let highlightSetColumns = try Row.fetchAll(db, sql: "PRAGMA table_info(highlight_sets)")
-                .compactMap { $0["name"] as String? }
-            try Self.addColumn("module_id", type: "TEXT", to: "highlight_sets",
-                               existing: highlightSetColumns, in: db)
-            let devotionalColumns = try Row.fetchAll(db, sql: "PRAGMA table_info(personal_devotionals)")
-                .compactMap { $0["name"] as String? }
-            if !devotionalColumns.contains("media_json") {
-                try db.execute(sql: "ALTER TABLE personal_devotionals ADD COLUMN media_json TEXT")
-            }
-            if !devotionalColumns.contains("content_json") {
-                try db.execute(sql: "ALTER TABLE personal_devotionals ADD COLUMN content_json TEXT")
-            }
-            try Self.addColumn("module_id", type: "TEXT NOT NULL DEFAULT 'personal-devotionals'",
-                               to: "personal_devotionals", existing: devotionalColumns, in: db)
-            // Cover the date sweep and search change query without reading bodies.
-            try db.execute(sql: """
-                CREATE INDEX IF NOT EXISTS idx_personal_devotionals_module
-                ON personal_devotionals(module_id, id, last_modified)
-                """)
-            try db.execute(sql: Self.moduleArchiveRevisionsSchema)
-            try db.execute(sql: Self.syncConflictsTable)
-            // The stash only ever holds a copy the other device still has, so a
-            // layout from before it stopped being devotional-shaped is dropped
-            // rather than migrated: the next run offers the same disagreement
-            // again, and nothing a person decided is lost.
-            let conflictColumns = try Row.fetchAll(db, sql: "PRAGMA table_info(sync_conflicts)")
-                .compactMap { $0["name"] as String? }
-            if !conflictColumns.contains("payload_json") {
-                try db.execute(sql: "DROP TABLE sync_conflicts")
-                try db.execute(sql: Self.syncConflictsTable)
-            }
-            // Choosing the other device's note used to keep the archive's
-            // module ID, hiding it from sync and backups. Only old rows match.
-            try db.execute(sql: """
-                UPDATE personal_notes SET module_id = 'personal-notes' WHERE module_id = 'notes'
-                """)
-            // Reading IDs are rebuilt from the columns that hold the truth, so
-            // the Mac's old "plan_1_r0_2026" becomes the phone's
-            // "plan_1_0_2026" and the two apps name a reading alike. Rows
-            // already in the canonical form are untouched, so this settles
-            // after the first open. `OR REPLACE` collapses a reading that
-            // somehow exists in both forms rather than failing on the key:
-            // they are the same reading, and keeping one of them is the point.
-            try db.execute(sql: """
-                UPDATE OR REPLACE completed_readings
-                SET id = plan_id || '_' || day || '_' || reading_index || '_' || year
-                WHERE id = plan_id || '_' || day || '_r' || reading_index || '_' || year
-                """)
-        }
+        try queue.writeWithoutTransaction(Self.prepareUserTables)
         let schema = try queue.read { try Int.fetchOne($0, sql: "PRAGMA schema_version") ?? 0 }
         preparedUserDatabase = (try? LampDatabaseFileRevision.identity(of: userDatabaseURL))
             .map { ($0.device, $0.inode, schema) }
         return queue
     }
 
+    private static func prepareUserTables(_ db: Database) throws {
+        try db.execute(sql: """
+            CREATE TABLE IF NOT EXISTS selected_plans (
+                plan_id TEXT PRIMARY KEY,
+                selected_at DATETIME NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS personal_sync_ledger (
+                kind TEXT NOT NULL,
+                item_key TEXT NOT NULL,
+                present_since INTEGER,
+                deleted_at INTEGER,
+                PRIMARY KEY (kind, item_key)
+            );
+            CREATE TABLE IF NOT EXISTS plan_progress_ledger (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                payload BLOB NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS completed_readings (
+                id TEXT PRIMARY KEY,
+                plan_id TEXT NOT NULL,
+                day INTEGER NOT NULL,
+                reading_index INTEGER NOT NULL,
+                year INTEGER NOT NULL,
+                completed_at DATETIME NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_completed_readings_plan_year
+                ON completed_readings(plan_id, year);
+            CREATE TABLE IF NOT EXISTS editable_modules (
+                id TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                name TEXT NOT NULL,
+                description TEXT, author TEXT, version TEXT,
+                created INTEGER NOT NULL,
+                renamed_at INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS personal_notes (
+                id TEXT PRIMARY KEY,
+                module_id TEXT NOT NULL,
+                verse_id INTEGER NOT NULL,
+                book INTEGER NOT NULL,
+                chapter INTEGER NOT NULL,
+                verse INTEGER NOT NULL,
+                title TEXT,
+                content TEXT NOT NULL,
+                verse_refs_json TEXT,
+                footnotes_json TEXT,
+                media_json TEXT,
+                last_modified INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_personal_notes_module ON personal_notes(module_id);
+            CREATE INDEX IF NOT EXISTS idx_personal_notes_verse
+                ON personal_notes(verse_id);
+            CREATE INDEX IF NOT EXISTS idx_personal_notes_chapter
+                ON personal_notes(book, chapter, verse);
+            CREATE TABLE IF NOT EXISTS personal_devotionals (
+                id TEXT PRIMARY KEY,
+                module_id TEXT NOT NULL DEFAULT 'personal-devotionals',
+                title TEXT NOT NULL,
+                subtitle TEXT,
+                author TEXT,
+                devotional_date TEXT,
+                tags_json TEXT NOT NULL,
+                category TEXT,
+                series_name TEXT,
+                series_order INTEGER,
+                key_scriptures_json TEXT NOT NULL,
+                summary TEXT,
+                content TEXT NOT NULL,
+                content_json TEXT,
+                footnotes TEXT,
+                media_json TEXT,
+                created INTEGER NOT NULL,
+                last_modified INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_personal_devotionals_date
+                ON personal_devotionals(devotional_date, last_modified);
+            """)
+        // Covering, so heldWritingModificationDates() reads dates
+        // without walking the writings' bodies. Reaching last_modified
+        // past the body in a table scan traverses overflow pages:
+        // measured at 402 page-cache accesses against 2, for 100
+        // writings of 15 KB each.
+        try db.execute(sql: """
+            CREATE INDEX IF NOT EXISTS idx_personal_devotionals_modified
+                ON personal_devotionals(id, last_modified);
+            CREATE TABLE IF NOT EXISTS highlight_sets (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                description TEXT,
+                translation_id TEXT NOT NULL,
+                created INTEGER NOT NULL,
+                last_modified INTEGER NOT NULL,
+                module_id TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_highlight_sets_translation
+                ON highlight_sets(translation_id);
+            CREATE TABLE IF NOT EXISTS highlights (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                set_id TEXT NOT NULL REFERENCES highlight_sets(id) ON DELETE CASCADE,
+                ref INTEGER NOT NULL,
+                sc INTEGER NOT NULL,
+                ec INTEGER NOT NULL,
+                style INTEGER NOT NULL,
+                color TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_highlights_set_ref
+                ON highlights(set_id, ref, sc);
+            CREATE TABLE IF NOT EXISTS highlight_themes (
+                set_id TEXT NOT NULL REFERENCES highlight_sets(id) ON DELETE CASCADE,
+                color TEXT NOT NULL,
+                style INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                description TEXT,
+                PRIMARY KEY (set_id, color, style)
+            );
+            """)
+        try db.execute(sql: Self.personalRevisionsSchema)
+        let personalNoteColumns = try Row.fetchAll(db, sql: "PRAGMA table_info(personal_notes)")
+            .compactMap { $0["name"] as String? }
+        if !personalNoteColumns.contains("footnotes_json") {
+            try db.execute(sql: "ALTER TABLE personal_notes ADD COLUMN footnotes_json TEXT")
+        }
+        try Self.addColumn("media_json", type: "TEXT", to: "personal_notes",
+                           existing: personalNoteColumns, in: db)
+        let highlightSetColumns = try Row.fetchAll(db, sql: "PRAGMA table_info(highlight_sets)")
+            .compactMap { $0["name"] as String? }
+        try Self.addColumn("module_id", type: "TEXT", to: "highlight_sets",
+                           existing: highlightSetColumns, in: db)
+        let devotionalColumns = try Row.fetchAll(db, sql: "PRAGMA table_info(personal_devotionals)")
+            .compactMap { $0["name"] as String? }
+        if !devotionalColumns.contains("media_json") {
+            try db.execute(sql: "ALTER TABLE personal_devotionals ADD COLUMN media_json TEXT")
+        }
+        if !devotionalColumns.contains("content_json") {
+            try db.execute(sql: "ALTER TABLE personal_devotionals ADD COLUMN content_json TEXT")
+        }
+        try Self.addColumn("module_id", type: "TEXT NOT NULL DEFAULT 'personal-devotionals'",
+                           to: "personal_devotionals", existing: devotionalColumns, in: db)
+        // Cover the date sweep and search change query without reading bodies.
+        try db.execute(sql: """
+            CREATE INDEX IF NOT EXISTS idx_personal_devotionals_module
+            ON personal_devotionals(module_id, id, last_modified)
+            """)
+        try db.execute(sql: Self.moduleArchiveRevisionsSchema)
+        try db.execute(sql: Self.syncConflictsTable)
+        // The stash only ever holds a copy the other device still has, so a
+        // layout from before it stopped being devotional-shaped is dropped
+        // rather than migrated: the next run offers the same disagreement
+        // again, and nothing a person decided is lost.
+        let conflictColumns = try Row.fetchAll(db, sql: "PRAGMA table_info(sync_conflicts)")
+            .compactMap { $0["name"] as String? }
+        if !conflictColumns.contains("payload_json") {
+            try db.execute(sql: "DROP TABLE sync_conflicts")
+            try db.execute(sql: Self.syncConflictsTable)
+        }
+        // Choosing the other device's note used to keep the archive's
+        // module ID, hiding it from sync and backups. Only old rows match.
+        try db.execute(sql: """
+            UPDATE personal_notes SET module_id = 'personal-notes' WHERE module_id = 'notes'
+            """)
+        // Reading IDs are rebuilt from the columns that hold the truth, so
+        // the Mac's old "plan_1_r0_2026" becomes the phone's
+        // "plan_1_0_2026" and the two apps name a reading alike. Rows
+        // already in the canonical form are untouched, so this settles
+        // after the first open. `OR REPLACE` collapses a reading that
+        // somehow exists in both forms rather than failing on the key:
+        // they are the same reading, and keeping one of them is the point.
+        try db.execute(sql: """
+            UPDATE OR REPLACE completed_readings
+            SET id = plan_id || '_' || day || '_' || reading_index || '_' || year
+            WHERE id = plan_id || '_' || day || '_r' || reading_index || '_' || year
+            """)
+    }
+
     /// A number each personal table bumps whenever a row of it changes, kept
     /// by the database rather than by whoever writes.
     ///
-    /// For caching a published collection (`Documentation/decisions/0002`),
+    /// For caching a published collection,
     /// and it has to be the database's own count, because neither of the two
     /// obvious alternatives works.
     ///
@@ -9067,7 +9287,7 @@ public actor LampLibrary {
     }
 
     /// Compiled once per change rather than once per pass, which is what a
-    /// pass used to ask for: `Documentation/decisions/0002`.
+    /// pass used to ask for.
     ///
     /// Compiling means a temp database, every row inserted, `ANALYZE`,
     /// `VACUUM`, zlib and a verify — 1.7 s at a thousand writings, measured,
@@ -9760,7 +9980,7 @@ public actor LampLibrary {
     /// dictionary entry's counted Characters too, on the word that the
     /// compiler wrote them so; every lexicon written counts code points, as
     /// core's styles and the phone read them, so a link after a pointed word
-    /// cut a different word (record 0144).
+    /// cut a different word.
     ///
     /// Counted once per text, because a definition carries scores of
     /// annotations and `JSONSerialization` hands back bridged strings whose
@@ -10117,8 +10337,9 @@ public actor LampLibrary {
                 throw LampLibraryError.unsupportedModuleSchema
             }
             let columns = try columnNames(in: db, table: "devotional_entries")
-            let moduleName = try Row.fetchOne(db, sql: "SELECT name FROM module_meta LIMIT 1")
-                .flatMap { $0["name"] as String? } ?? "Imported Devotionals"
+            let moduleName = try db.tableExists("module_meta")
+                ? String.fetchOne(db, sql: "SELECT name FROM module_meta LIMIT 1") ?? "Imported Devotionals"
+                : destination
             // Read as the sync file's rows are, through the one reader both
             // apps use, so a writing compares alike wherever it came from.
             return try Row.fetchAll(db, sql: "SELECT * FROM devotional_entries ORDER BY title").map { row in

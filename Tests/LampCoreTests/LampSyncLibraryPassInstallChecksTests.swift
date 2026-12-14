@@ -890,6 +890,43 @@ struct LampSyncLibraryPassInstallChecksTests {
         #expect(results.map(\.moduleID) == [fixture.rawValue])
     }
 
+    @Test(arguments: SyncModuleFixture.allCases)
+    func aFormatIDAloneCanBecomeEditable(_ fixture: SyncModuleFixture) async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let file = try archive(fixture, in: client.root, changing: "DROP TABLE module_meta")
+        try await client.library.install(from: file)
+        _ = try await LampSyncSettingsStore.readOrClaim(from: client.store)
+        _ = try await client.store.write(fileAt: file, to: fixture.path, condition: .ifAbsent)
+        _ = try await client.pass(adoptsEditableModules: true)
+        #expect(client.lastResult?.adoption.map(\.verdict) == [.adopted])
+        #expect(client.lastOutcome?.failures == [])
+        #expect(client.lastOutcome?.reconciled.contains(fixture.path) == true)
+        let module = try #require(try await client.library.editableModule(id: fixture.rawValue))
+        #expect(module.name == fixture.rawValue)
+        #expect(module.renamedAt == nil)
+        #expect(try await client.library.installedModuleFiles().isEmpty)
+    }
+
+    @Test(arguments: [
+        (SyncModuleFixture.study, "UPDATE note_entries SET verse_id = 0"),
+        (.daily, "UPDATE devotional_entries SET id = ''"),
+        (.study, "UPDATE note_entries SET id = NULL")
+    ])
+    func anUnrepresentableEntryKeepsItsArchive(_ fixture: SyncModuleFixture, sql: String) async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let file = try archive(fixture, in: client.root, changing: sql)
+        try await client.library.install(from: file)
+        let result = try await client.library.makeInstalledModulesEditable()
+        guard case .leftInstalled(.unreadable) = result.first?.verdict else {
+            Issue.record("An entry would be lost or given a new ID")
+            return
+        }
+        #expect(try await client.library.editableModules().isEmpty)
+        #expect(try await client.library.installedModuleFiles().count == 1)
+    }
+
     @Test func notesListedAsABookCannotReplaceSyncedNotes() async throws {
         let client = try Client()
         defer { client.remove() }
@@ -1322,7 +1359,8 @@ struct LampSyncLibraryPassInstallChecksTests {
         /// One whole pass, answering the paths it took in.
         func pass(
             syncsWorkspaceFiles: Bool = false, defaultsDomain: String?? = .none,
-            syncsDecks: Bool = true,
+            syncsDecks: Bool = true, adoptsEditableModules: Bool = false,
+            log: @escaping LampSyncLog = { _, _, _ in },
             here: String = LampSyncLibraryPass.defaultHere,
             settings: LampSyncLibraryPass.Settings = .macDefaults,
             through link: URL? = nil, receiver: PublicationRecorder? = nil,
@@ -1339,7 +1377,8 @@ struct LampSyncLibraryPassInstallChecksTests {
                     library: link.map { LampLibrary(rootURL: $0) } ?? library, store: store, source: source, preferenceSource: source,
                     workspace: workspace, defaults: defaults, defaultsDomain: defaultsDomain ?? suiteName,
                     deviceName: "Test device", syncsWorkspaceFiles: syncsWorkspaceFiles,
-                    syncsDecks: syncsDecks, here: here, settings: settings, receiver: receiver
+                    syncsDecks: syncsDecks, adoptsEditableModules: adoptsEditableModules,
+                    here: here, settings: settings, receiver: receiver, log: log
                 ).run()
             }
             lastResult = result

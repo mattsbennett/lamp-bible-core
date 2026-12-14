@@ -3239,6 +3239,42 @@ def holdingAfterArrival (held : Holding) : Holding :=
   | .install => .installed
   | .mergeCollection => held
 
+-- Making an installed module editable is separate from adding an unknown
+-- file to the manifest. It happens before the next gather, after the ledger.
+def adoptsInstalled (adopts readOnly repeatedVerse itemHeldElsewhere idRefused : Bool) : Bool :=
+  adopts && !readOnly && !repeatedVerse && !itemHeldElsewhere && !idRefused
+
+def holdingAfterAdoption (adopts : Bool) (flag : Option Nat)
+    (repeated heldElsewhere idRefused : Bool) : Holding → Holding
+  | .installed =>
+    if adoptsInstalled adopts (moduleFileReadOnly flag) repeated heldElsewhere idRefused then
+      .editable
+    else .installed
+  | other => other
+
+theorem aReadOnlyFileIsNeverAdopted (flag : Option Nat) (readOnly : moduleFileReadOnly flag = true)
+    (adopts repeated heldElsewhere idRefused : Bool) :
+    holdingAfterAdoption adopts flag repeated heldElsewhere idRefused .installed = .installed := by
+  simp [holdingAfterAdoption, adoptsInstalled, readOnly]
+
+theorem aClientThatDoesNotAdoptInstallsEveryModule (held : Holding) (h : held ≠ .editable)
+    (flag : Option Nat) (repeated heldElsewhere idRefused : Bool) :
+    holdingAfterAdoption false flag repeated heldElsewhere idRefused (holdingAfterArrival held)
+      = .installed := by
+  cases held <;> first | rfl | contradiction
+
+theorem adoptionEndsADisagreement (held : Holding) (flag : Option Nat)
+    (eligible : moduleFileReadOnly flag = false) :
+    holdingAfterAdoption true flag false false false (holdingAfterArrival held) = .editable := by
+  cases held <;> simp [holdingAfterArrival, arrivalRoute, holdingAfterAdoption, adoptsInstalled, eligible]
+
+theorem aDisagreementWithoutAdoptionIsStable (flag : Option Nat)
+    (repeated heldElsewhere idRefused : Bool) :
+    holdingAfterAdoption false flag repeated heldElsewhere idRefused (holdingAfterArrival .installed)
+      = .installed ∧
+    holdingAfterAdoption false flag repeated heldElsewhere idRefused (holdingAfterArrival .editable)
+      = .editable := ⟨rfl, rfl⟩
+
 def answersOwnExport (unchanged : Bool) (held arrived : ModuleRecord) : Bool :=
   unchanged && Decidable.decide (joinRecord held arrived = arrived)
 
@@ -4169,8 +4205,8 @@ revision history on the one measured — and nothing could remove one from the
 server: a workspace file was never deleted as a file, so a reader who removed
 an 86 MB PDF still paid for it for ever.
 
-Only safe alongside the rule that an absent source is *not* a deletion
-(`decisions/0018`). A workspace runs agents in it, and while the ledger
+Only safe alongside the rule that an absent source is *not* a deletion.
+A workspace runs agents in it, and while the ledger
 inferred a deletion from absence, making a source deletable would have let any
 tidy-up remove a reader's sources everywhere. -/
 theorem areadersSourceIsDeletedEverywhere (id : Option Nat) :
@@ -4183,7 +4219,7 @@ file at a time. Removing one deleted it on this Mac only, and the next pass
 fetched it back from the server's copy, so a skill could never be removed.
 Each of its files is now recorded as a deletion when the reader removes the
 skill, and only then: as with a source, a skill merely missing — deleted in
-the Finder, say — is not a deletion (`decisions/0049`). -/
+the Finder, say — is not a deletion. -/
 theorem areadersSkillIsDeletedEverywhere (id : Option Nat) :
     deleteAllowed (deleteTarget .skillFile id) = true := rfl
 
@@ -6150,6 +6186,14 @@ def fieldName (fresh : Nat) : Option PrefField → String
         IO.println <| conformanceLine "moduleRemoval" [toString held, optNat gathered, optNat current, removal]
   for flag in [none, some 0, some 1, some 2] do
     IO.println <| conformanceLine "moduleFileReadOnly" [optNat flag, toString (moduleFileReadOnly flag)]
+  for adopts in [true, false] do
+    for readOnly in [true, false] do
+      for repeated in [true, false] do
+        for elsewhere in [true, false] do
+          for refused in [true, false] do
+            IO.println <| conformanceLine "adoptsInstalled"
+              [toString adopts, toString readOnly, toString repeated, toString elsewhere, toString refused,
+               toString (adoptsInstalled adopts readOnly repeated elsewhere refused)]
   for collection in [true, false] do
     for held in [true, false] do
       let route := match arrivalRoute collection held with

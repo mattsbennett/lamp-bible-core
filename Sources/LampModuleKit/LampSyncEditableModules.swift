@@ -64,6 +64,13 @@ public enum LampSyncEditableModules {
         isEditable.map { $0 != 1 } ?? false
     }
 
+    /// Only an installed file the client can take in whole becomes editable.
+    public static func adoptsInstalled(
+        adopts: Bool, readOnly: Bool, repeatedVerse: Bool, itemHeldElsewhere: Bool, idRefused: Bool
+    ) -> Bool {
+        adopts && !readOnly && !repeatedVerse && !itemHeldElsewhere && !idRefused
+    }
+
     public enum ArrivalRoute: Equatable, Sendable {
         case mergeCollection, mergeModule, install
     }
