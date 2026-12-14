@@ -63,6 +63,32 @@ struct LampSyncLibraryPassInstallChecksTests {
         #expect(reader.store.paths.contains("Highlights/other-highlights.lamp"))
     }
 
+    @Test func highlightNamesSkipUnlistedManifestMembers() async throws {
+        final class LaggingStore: MemoryStore, @unchecked Sendable {
+            override func list(directory: String) async throws -> [LampSyncRemoteEntry]? {
+                try await super.list(directory: directory)?.filter { $0.path != "Highlights/kjv-highlights.lamp" }
+            }
+        }
+        let publisher = try Client(sharing: LaggingStore())
+        defer { publisher.remove() }
+        var records = LampSyncFileRecords()
+        records.setHighlightModuleID("kjv-highlights", forSet: "set-1", in: publisher.source)
+        try records.save(toLibraryAt: publisher.library.rootURL)
+        let path = try await publisher.holding(.highlights).path
+        try #require(path == "Highlights/kjv-highlights.lamp")
+
+        let reader = try Client(sharing: publisher.store)
+        defer { reader.remove() }
+        try await reader.library.saveVerseHighlight(
+            translationID: "KJVs", reference: 19_001_002, startOffset: 0, endOffset: 7, setID: "other"
+        )
+        try await reader.library.recordHighlightSetModuleID("kjv-highlights", forSet: "other")
+        _ = try await reader.pass()
+        let names = LampSyncFileRecords.load(fromLibraryAt: reader.library.rootURL).highlightModuleIDs(in: reader.source)
+        #expect(names["other"] == "other-highlights")
+        #expect(reader.store.paths.contains("Highlights/other-highlights.lamp"))
+    }
+
     @Test func highlightMintingReservesALaterSetsStoredNameFirst() async throws {
         let client = try Client()
         defer { client.remove() }

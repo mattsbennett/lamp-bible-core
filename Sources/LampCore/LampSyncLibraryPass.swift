@@ -588,10 +588,10 @@ public struct LampSyncLibraryPass {
             var taken = LampSyncHighlightModules.TakenNames()
             for id in moduleIDs.values { taken.reserve(id) }
             for id in onServer.values { taken.reserve(id) }
-            // Recording a new set at a deleted path would let the next pass
-            // apply an unrelated set's tombstone to it.
-            for entry in manifest.tombstones where entry.kind == .module(.highlights) {
-                if let id = LampSyncFolderLayout.remoteModuleID(of: entry.path) { taken.reserve(id) }
+            // Discovery can miss a live file. Reserve its path too so
+            // a later deletion cannot reach the wrong set.
+            for path in manifest.paths where LampSyncFolderLayout.kind(of: path) == .module(.highlights) {
+                if let id = LampSyncFolderLayout.remoteModuleID(of: path) { taken.reserve(id) }
             }
             for set in sets where moduleIDs[set.id] == nil {
                 guard let id = set.moduleID,
