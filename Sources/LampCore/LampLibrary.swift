@@ -3392,25 +3392,23 @@ public actor LampLibrary {
         _ devotionals: [LampDevotional], forSync: Bool, firstConversion: Bool = false, in db: Database
     ) throws -> WritingImportResult {
         var skipped: [(id: String, title: String)] = []
-        /// Written as it comes, with its own time; one the person asked to
-        /// import is recorded present in the same write, at that time or now
-        /// if later: at the clock, in a write of its own, a presence behind
-        /// the second it is stored as isn't read as its record.
-        func saveImported(_ devotional: LampDevotional) throws -> LampDevotional? {
-            guard case .written(let saved, _) = try writePersonalDevotional(
-                devotional, preserveLastModified: true, condition: nil, recordingPresence: !forSync, importingIn: db
-            ) else {
-                skipped.append((devotional.id, devotional.title))
-                return nil
-            }
-            return saved
-        }
         let imported: [LampDevotional] = try devotionals.compactMap { devotional in
-            if forSync, !firstConversion, try Self.isDeleted(
+            let deleted = try forSync && Self.isDeleted(
                 db, .devotional, devotional.id,
                 itemModified: devotional.lastModified.map { Int($0.timeIntervalSince1970) }
-            ) {
-                return nil
+            )
+            if deleted && !firstConversion { return nil }
+            // Keep the writing's own time even when a hand import or
+            // first conversion has to record it present again.
+            func saveImported(_ writing: LampDevotional) throws -> LampDevotional? {
+                guard case .written(let saved, _) = try writePersonalDevotional(
+                    writing, preserveLastModified: true, condition: nil,
+                    recordingPresence: !forSync || deleted, importingIn: db
+                ) else {
+                    skipped.append((writing.id, writing.title))
+                    return nil
+                }
+                return saved
             }
             if let local = try storedWriting(db, moduleID: devotional.moduleID, id: devotional.id) {
                 let (sameCore, sameContent) = Self.compareWriting(local, devotional)
@@ -5258,8 +5256,9 @@ public actor LampLibrary {
         let (module, held) = try mergeModuleRecord(
             db, id: id, kind: kind, record: record, installed: installed, creates: creates, adopting: adopting
         )
-        // Only a retry has an editable record. Keep the installed copy
-        // intact on first conversion without stamping a new personal save.
+        // Only a retry has an editable record. The first conversion keeps
+        // every item and records presence for those the ledger would delete
+        // on the next pass, in the same savepoint as the rows.
         let firstConversion = adopting && held == nil
         switch archive.items {
         case .notes(let notes, let media):
@@ -7239,7 +7238,8 @@ public actor LampLibrary {
             }
             let id = Self.noteID(moduleID: destination, reference: note.reference)
             let incomingTimestamp = Int(note.lastModified.timeIntervalSince1970)
-            if forSync, !firstConversion, try Self.isDeleted(db, .note, id, itemModified: incomingTimestamp) {
+            let deleted = try forSync && Self.isDeleted(db, .note, id, itemModified: incomingTimestamp)
+            if deleted && !firstConversion {
                 skippedCount += 1
                 continue
             }
@@ -7299,7 +7299,7 @@ public actor LampLibrary {
                 ])
             // At its own time, where that is ahead of the clock: a presence
             // behind the second it is stored as isn't read as its record.
-            if !forSync {
+            if !forSync || deleted {
                 let own = LampPersonalSaveStamp.stamp(of: Date(timeIntervalSince1970: Double(storedSecond)))
                 try Self.recordPresence(db, .note, id, at: max(Self.nowMilliseconds(), own))
             }

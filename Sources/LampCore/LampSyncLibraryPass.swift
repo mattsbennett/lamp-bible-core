@@ -438,8 +438,14 @@ public struct LampSyncLibraryPass {
                     let kind = LampSyncFolderLayout.kind(of: path)
                     return kind == .module(.notes) || kind == .module(.devotionals)
                 }
-                if !queued.isEmpty {
+                // Conversion can restore an item after the pass prepared
+                // its ledger. Publish that presence with the module, even
+                // when the installed copy still awaits removal.
+                let converted = adoption.contains { $0.verdict == .adopted || $0.verdict == .adoptedInstallPending }
+                if converted || !queued.isEmpty {
                     ledgers?.personal = try await library.personalDeletionLedger()
+                }
+                if !queued.isEmpty {
                     files.cancelledRemovals = {
                         let current = LampSyncRemovedModules.load(fromLibraryAt: library.rootURL, fileManager: fileManager)
                         return Set(queued.compactMap { current.removedAt[$0.key] == $0.value ? nil : $0.key })

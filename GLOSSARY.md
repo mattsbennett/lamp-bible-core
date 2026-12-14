@@ -230,6 +230,8 @@ _Avoid_: index, listing
 **Adopt**:
 To add an unknown file found on the **Server** to the **Manifest**.
 _Avoid_: adopt for making an installed **Module** editable. Say “make editable”.
+_In code_: `EditableModuleAdoption`, `adoptsEditableModules`, `adoptsInstalled`,
+`.adoptedInstallPending` and `adoptionEndsADisagreement` refer to making a module editable.
 
 ## Chat
 

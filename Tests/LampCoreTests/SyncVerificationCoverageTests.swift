@@ -196,6 +196,18 @@ struct SyncVerificationCoverageTests {
         }
     }
 
+    @Test func glossaryDistinguishesMakingEditableFromManifestAdoption() throws {
+        let glossary = try String(contentsOf: Self.root.appendingPathComponent("GLOSSARY.md"), encoding: .utf8)
+        let adopt = try #require(glossary.components(separatedBy: "\n\n").first { $0.hasPrefix("**Adopt**:") })
+        #expect(adopt.contains("**Manifest**"))
+        #expect(adopt.contains("make editable"))
+        let names = try #require(adopt.range(of: "_In code_:")).upperBound
+        for name in ["EditableModuleAdoption", "adoptsEditableModules", "adoptsInstalled",
+                     ".adoptedInstallPending", "adoptionEndsADisagreement"] {
+            #expect(adopt[names...].contains("`\(name)`"))
+        }
+    }
+
     @Test func librarySideBoundaryExplainsSkippedWritings() throws {
         let boundary = try #require(try manifest().sources["Sources/LampCore/LampSyncLibrarySide.swift"]?.boundary)
         #expect(boundary.contains("Reconciliation skips and logs a writing whose ID another module holds, so the re-export leaves it out."))

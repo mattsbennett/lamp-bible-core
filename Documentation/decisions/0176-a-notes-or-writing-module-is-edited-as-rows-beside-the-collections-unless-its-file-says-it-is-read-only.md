@@ -36,9 +36,11 @@ needs translating and no new marker has to reach files already published.
 - When the library first makes an installed module editable, it keeps
   every item in the file, even one the deletion ledger marks as deleted.
   This preserves everything the reader can see, including a writing whose
-  folded copy in My Writing was deleted. An item deleted elsewhere can
-  reappear, and the reader may have to delete it again. Once the library
-  holds the editable record, retries and later syncs apply the ledger.
+  folded copy in My Writing was deleted. For each item the ledger would
+  remove, the library records it present after the deletion in the same
+  write. That presence syncs too, so the item can reappear on the device
+  that deleted it and the reader may have to delete it again. Once the
+  library holds the editable record, retries and later syncs apply the ledger.
 - Removing the install first would lose a hand-installed file on a crash.
   Instead the record and items commit together before the install goes.
   If cleanup fails, the pass reports that the module is editable and the
