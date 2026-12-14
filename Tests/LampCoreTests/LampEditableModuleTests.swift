@@ -300,13 +300,19 @@ struct LampEditableModuleTests {
         #expect(!FileManager.default.fileExists(atPath: folder.path))
     }
 
-    @Test func onlyMyNotesAreSearchable() async throws {
+    @Test func searchesKeepNotesInTheirOwnModules() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = self.library
         try await studyAndMine(library)
         try await library.saveVerseNote(LampVerseNote(id: "legacy", reference: verse + 1, content: "Earlier"))
         let agent = LampAgentLibrary(library: library, policy: .init(includesPersonalContent: true))
-        for (query, count) in [("Study", 0), ("Mine", 1), ("Earlier", 1)] {
+        let hits = try await library.searchModules(query: "Study", kinds: [.notes], moduleIDs: ["study"])
+        #expect(hits.map(\.moduleID) == ["study"])
+        #expect(hits.map(\.moduleName) == ["Study"])
+        #expect(hits.first?.snippet.contains("Study") == true)
+        #expect(try await library.searchModules(query: "Study", moduleIDs: ["personal-notes"]).isEmpty)
+        #expect(try await library.searchModules(query: "Mine", moduleIDs: ["study"]).isEmpty)
+        for (query, count) in [("Study", 1), ("Mine", 1), ("Earlier", 1)] {
             #expect(try await library.searchModules(query: query, kinds: [.notes]).count == count)
             #expect(try await agent.searchLibrary(query: query, kinds: [.notes]).count == count)
         }
@@ -360,6 +366,14 @@ struct LampEditableModuleTests {
         #expect(try await library.personalArchive(.notes, moduleID: "notes") == bytes)
         #expect(try await library.personalNotesDocument(bookNumber: 1) == document)
         #expect(try await library.personalNotesWithMedia() == media)
+        #expect(try await library.searchModules(query: "Old", moduleIDs: ["study"]).isEmpty)
+        for format in [LampModuleExportFormat.lamp, .markdown] {
+            let actual = root.appendingPathComponent("actual")
+            let expected = root.appendingPathComponent("expected")
+            try await library.exportPersonalModule(.notes, format: format, to: actual)
+            try await control.exportPersonalModule(.notes, format: format, to: expected)
+            #expect(try Data(contentsOf: actual) == Data(contentsOf: expected))
+        }
     }
 
     @Test func savingReplacesOnlyThatModulesNote() async throws {
@@ -443,14 +457,50 @@ struct LampEditableModuleTests {
         #expect(try await library.verseNotes(reference: verse).map(\.content) == ["Mine"])
     }
 
-    @Test func theAgentSeesOnlyMyNotes() async throws {
+    @Test func agentReadsRequireEachEditableModulesPermission() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = self.library
         try await studyAndMine(library)
         _ = try await library.install(from: translation())
-        let agent = LampAgentLibrary(library: library, policy: .init(includesPersonalContent: true))
-        let result = try await agent.readStudyMaterial(reference: "Genesis 1:1", translationID: "text")
-        #expect(result.notes.map(\.content) == ["Mine"])
+        try await library.createEditableModule(kind: .devotional, name: "Daily")
+        try await library.savePersonalDevotional(writing("entry", in: "daily", body: "Quiet"))
+        try await library.saveHighlightSet(.init(id: "study", name: "Marks", translationID: "text"))
+        try await library.saveVerseHighlight(
+            translationID: "text", reference: verse, startOffset: 0, endOffset: 2, setID: "study"
+        )
+        let agent = LampAgentLibrary(library: library, policy: .init(
+            allowedModuleIDs: ["text", "personal-notes", "personal-devotionals", "personal-highlights"],
+            includesPersonalContent: true
+        ))
+        func study() async throws -> [LampAgentNote] {
+            try await agent.readStudyMaterial(reference: "Genesis 1:1", translationID: "text").notes
+        }
+        #expect(try await study().map(\.content) == ["Mine"])
+        #expect(try await agent.listModules().allSatisfy { !["study", "daily"].contains($0.id) })
+        #expect(try await agent.searchLibrary(query: "Study").isEmpty)
+        #expect(try await agent.searchLibrary(query: "beginning", moduleIDs: ["study"]).map(\.kind) == [.highlights])
+        #expect(try await agent.searchLibrary(query: "Quiet", moduleIDs: ["daily"]).isEmpty)
+        await #expect(throws: LampAgentError.moduleNotAllowed("daily")) {
+            try await agent.readDevotional(moduleID: "daily", devotionalID: "entry")
+        }
+        await #expect(throws: LampAgentError.itemNotFound("entry")) {
+            try await agent.readDevotional(moduleID: "personal-devotionals", devotionalID: "entry")
+        }
+        await agent.updatePolicy(.init(allowedModuleIDs: ["text", "study", "daily"], includesPersonalContent: true))
+        let modules = try await agent.listModules(kinds: [.notes, .devotional])
+        #expect(Set(modules.map(\.name)) == ["Study", "Daily"])
+        #expect(modules.allSatisfy { $0.isPersonal })
+        #expect(try await study().map(\.moduleID) == ["study"])
+        #expect(try await agent.searchLibrary(query: "beginning", moduleIDs: ["study"]).isEmpty)
+        #expect(try await agent.searchLibrary(query: "Study").map(\.moduleID) == ["study"])
+        #expect(try await agent.searchLibrary(query: "Quiet").map(\.moduleID) == ["daily"])
+        #expect(try await agent.readDevotional(moduleID: "daily", devotionalID: "entry").content == "Quiet")
+        await agent.updatePolicy(.init(allowedModuleIDs: ["text", "study", "daily"]))
+        #expect(try await study().isEmpty)
+        #expect(try await agent.searchLibrary(query: "Quiet").isEmpty)
+        await #expect(throws: LampAgentError.moduleNotAllowed("daily")) {
+            try await agent.readDevotional(moduleID: "daily", devotionalID: "entry")
+        }
     }
 
     private func writing(_ id: String, in moduleID: String = "personal-devotionals", body: String = "Hope") -> LampDevotional {
@@ -784,7 +834,9 @@ struct LampEditableModuleTests {
         for query in ["Hope", "hidden"] {
             let expected = try await control.searchModules(query: query, kinds: [.devotional])
             #expect(expected.count == (query == "Hope" ? 1 : 0))
-            #expect(try await library.searchModules(query: query, kinds: [.devotional]) == expected)
+            #expect(try await library.searchModules(
+                query: query, kinds: [.devotional], moduleIDs: ["personal-devotionals"]
+            ) == expected)
         }
         for format in [LampModuleExportFormat.lamp, .markdown] {
             let a = root.appendingPathComponent("actual")
@@ -801,9 +853,10 @@ struct LampEditableModuleTests {
         }
         #expect(try await library.exportPortableBackup(to: backup).devotionalDocumentCount == 1)
         let ledger = backup.appendingPathComponent(LampPortableBackupLayout.deletionLedgerPath)
-        #expect(!FileManager.default.fileExists(atPath: ledger.path))
+        let saved = try LampPersonalDeletionLedger.decode(Data(contentsOf: ledger))
+        #expect(saved.entry(.devotional, "extra")?.presentSince != nil)
         let media = backup.appendingPathComponent("Media/Devotionals")
-        #expect(try FileManager.default.contentsOfDirectory(atPath: media.path) == ["mine"])
+        #expect(try Set(FileManager.default.contentsOfDirectory(atPath: media.path)) == ["mine", "extra"])
     }
 
     @Test func deletingWritingModuleCommitsBeforeSweepingFiles() async throws {
@@ -1094,6 +1147,79 @@ struct LampEditableModuleTests {
         }
     }
 
+    @Test func writingSearchIncludesEditableModulesAndFollowsRenames() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        try await library.createEditableModule(kind: .devotional, name: "Daily")
+        try await library.savePersonalDevotional(writing("essay", in: "daily", body: "Mountain"))
+        #expect(try await library.searchModules(query: "Mountain", moduleIDs: ["daily"]).map(\.moduleID) == ["daily"])
+        #expect(try await library.searchModules(query: "Mountain", moduleIDs: ["personal-devotionals"]).isEmpty)
+        try await library.renameEditableModule(id: "daily", name: "Morning")
+        #expect(try await library.searchModules(query: "Mountain").map(\.moduleName) == ["Morning"])
+        #expect(try await library.devotionals(query: "Mountain").map(\.moduleID) == ["daily"])
+        #expect(try await library.devotionals(moduleIDs: ["personal-devotionals"], query: "Mountain").isEmpty)
+    }
+
+    @Test(arguments: [LampModuleKind.notes, .devotional])
+    func indexRefreshesOnlyChangedModules(kind: LampModuleKind) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        for id in ["study", "other"] {
+            try await library.createEditableModule(kind: kind, name: id)
+            try await saveItem(kind, in: library, moduleID: id, body: "Beginning")
+        }
+        #expect(try await library.searchModules(query: "Beginning", kinds: [kind]).count == 2)
+        let name = kind == .notes ? "PersonalNotes" : "PersonalDevotionals"
+        let entries = kind == .notes ? "note_entries" : "devotional_entries"
+        let index = try DatabaseQueue(path: root.appendingPathComponent("Indexes/\(name).sqlite").path)
+        try await index.write { db in
+            try db.execute(sql: """
+                CREATE TABLE touched(id TEXT);
+                CREATE TRIGGER track_other BEFORE DELETE ON \(entries) WHEN OLD.module_id = 'other'
+                BEGIN INSERT INTO touched VALUES (OLD.id); END
+                """)
+        }
+        try await saveItem(kind, in: self.library, moduleID: "study", body: "Patience")
+        #expect(try await library.searchModules(query: "Patience", kinds: [kind]).map(\.moduleID) == ["study"])
+        #expect(try await library.searchModules(query: "Beginning", kinds: [kind]).map(\.moduleID) == ["other"])
+        #expect(try await index.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM touched") } == 0)
+    }
+
+    @Test(arguments: [LampModuleKind.notes, .devotional])
+    func deletionRemovesModuleEntriesAndFullTextRows(kind: LampModuleKind) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        try await library.createEditableModule(kind: kind, name: "Study")
+        try await saveItem(kind, in: library, moduleID: "study", body: "Vanishing")
+        #expect(try await library.searchModules(query: "Vanishing", kinds: [kind]).count == 1)
+        try await self.library.deleteEditableModule(id: "study")
+        let name = kind == .notes ? "PersonalNotes" : "PersonalDevotionals"
+        let tables = kind == .notes ? ["note_entries", "note_fts"] : ["devotional_entries", "devotional_entries_fts"]
+        let index = try DatabaseQueue(path: root.appendingPathComponent("Indexes/\(name).sqlite").path)
+        for table in tables {
+            #expect(try await index.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM \(table)") } == 0)
+        }
+        #expect(try await library.searchModules(query: "Vanishing", kinds: [kind]).isEmpty)
+    }
+
+    @Test(arguments: [LampModuleKind.notes, .devotional])
+    func markdownUsesOnlyTheNamedEditableModule(kind: LampModuleKind) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = self.library
+        try await library.createEditableModule(kind: kind, name: "Study")
+        try await library.renameEditableModule(id: "study", name: "Dawn Reflections")
+        let mine = kind == .notes ? LampPersonalModule.notes.id : LampPersonalModule.writing.id
+        try await saveItem(kind, in: library, moduleID: mine, body: "Elsewhere")
+        try await saveItem(kind, in: library, moduleID: "study", body: "Sunrise")
+        let file = root.appendingPathComponent("export.md")
+        #expect(try await library.supportedExportFormats(moduleID: "study").contains(.markdown))
+        try await library.exportModule(moduleID: "study", format: .markdown, to: file)
+        let markdown = try String(contentsOf: file, encoding: .utf8)
+        #expect(markdown.hasPrefix("# Dawn Reflections\n"))
+        #expect(markdown.contains("Sunrise"))
+        #expect(!markdown.contains("Elsewhere"))
+    }
+
     // Only accept a direct equality in the outer WHERE. More complex queries
     // need review before joining the exact statement allowlist.
     private func scopesModule(_ sql: String) -> Bool {
@@ -1169,7 +1295,9 @@ struct LampEditableModuleTests {
             #"select case when \(checks) then name end as name, \(keytype) as key_type from \(table) where id collate binary = ? limit 2"#,
             #"select ref, text from \(table) where \(condition)ref in (\(placeholders))"#,
             #"select id, translation_id from \(table)"#,
-            #"select id, last_modified, indexed_at from \(index.entries)"#,
+            #"select id, last_modified, indexed_at from \(index.entries) where module_id = ?"#,
+            #"delete from \(index.fts) where rowid in (select rowid from \(index.entries) where module_id = ?)"#,
+            #"delete from \(index.entries) where module_id = ?"#,
             #"delete from \(index.fts) where rowid = (select rowid from \(index.entries) where id = ?)"#,
             #"delete from \(index.entries) where id = ?"#,
             #"update \(index.entries) set indexed_at = ? where id = ?"#

@@ -335,7 +335,7 @@ struct LampLibrarySearchPerformanceTests {
         let rebuilt = try await other.searchModules(query: "kingdom of god", kinds: [.devotional])
         #expect(rebuilt == kingdom)
         let version = try await DatabaseQueue(path: index.path).read { try Int.fetchOne($0, sql: "PRAGMA user_version") }
-        #expect(version == 2)
+        #expect(version == 3)
         try Data("not a database".utf8).write(to: index)
         let repaired = try await other.searchModules(query: "seek", kinds: [.devotional])
         #expect(repaired == seek)

@@ -52,29 +52,15 @@ public actor LampAgentLibrary {
         try requireEnabled()
         var modules = try await permittedInstalledModules(kinds: kinds).map(Self.agentModule)
         if policy.includesPersonalContent {
-            let personal: [LampAgentModule] = [
-                LampAgentModule(
-                    id: "personal-devotionals",
-                    kind: .devotional,
-                    name: "My Writing",
-                    isPersonal: true
-                ),
-                LampAgentModule(
-                    id: "personal-notes",
-                    kind: .notes,
-                    name: "My Notes",
-                    isPersonal: true
-                ),
-                LampAgentModule(
-                    id: "personal-highlights",
-                    kind: .highlights,
-                    name: "My Highlights",
-                    isPersonal: true
-                ),
-            ]
+            let personal = LampPersonalModule.allCases.map {
+                LampAgentModule(id: $0.id, kind: $0.kind, name: $0.name, isPersonal: true)
+            }
             modules += personal.filter { module in
                 (kinds == nil || kinds?.contains(module.kind) == true)
                     && policy.allows(moduleID: module.id)
+            }
+            modules += try await permittedEditableModules(kinds: kinds).map {
+                LampAgentModule(id: $0.id, kind: $0.kind, name: $0.name, isPersonal: true)
             }
         }
         return modules.sorted {
@@ -98,15 +84,17 @@ public actor LampAgentLibrary {
         try requireEnabled()
         let allowedIDs = try await permittedModuleIDs(requested: moduleIDs, kinds: kinds)
         let boundedLimit = min(max(limit, 1), policy.maximumSearchResults)
-        let results = try await library.searchModules(
+        let request = LampModuleSearchRequest(
             query: query,
             kinds: kinds,
-            moduleIDs: allowedIDs,
+            moduleIDs: allowedIDs.modules,
             bookRange: try range.map(LampReferenceParser.books),
             strongsKey: strongsKey,
             highlightColors: highlightColors,
-            includesDictionaryArticles: true,
-            limit: boundedLimit
+            includesDictionaryArticles: true
+        )
+        let results = try await library.searchModules(
+            request, limit: boundedLimit, personalHighlightSetIDs: allowedIDs.highlightSets
         )
         return results.compactMap { result in
             if result.opensDictionaryArticle && !allowsArticle(in: result.moduleID) { return nil }
@@ -505,20 +493,23 @@ public actor LampAgentLibrary {
 
     public func readDevotional(moduleID: String, devotionalID: String) async throws -> LampAgentDevotional {
         try requireEnabled()
-        if moduleID == "personal-devotionals" {
-            guard policy.includesPersonalContent, policy.allows(moduleID: moduleID) else {
+        let editable = try await library.editableModule(id: moduleID)
+        let writing: LampDevotional?
+        if moduleID == LampPersonalModule.writing.id || editable != nil {
+            guard editable == nil || editable?.kind == .devotional,
+                  allowsPersonalModule(moduleID) else {
                 throw LampAgentError.moduleNotAllowed(moduleID)
             }
+            writing = try await library.storedWriting(moduleID: moduleID, id: devotionalID)
         } else {
             try requireAllowed(moduleID)
-            guard try await permittedInstalledModules(kinds: [.devotional])
-                .contains(where: { $0.id == moduleID }) else {
+            guard let module = try await permittedInstalledModules(kinds: [.devotional])
+                .first(where: { LampExactID.same($0.id, moduleID) }) else {
                 throw LampAgentError.moduleNotAllowed(moduleID)
             }
+            writing = try await library.installedWriting(module: module, id: devotionalID)
         }
-        guard let devotional = try await library.devotional(
-            moduleID: moduleID, id: devotionalID
-        ) else {
+        guard let devotional = writing else {
             throw LampAgentError.itemNotFound(devotionalID)
         }
         return LampAgentDevotional(devotional, content: limitedText(devotional.content))
@@ -596,6 +587,9 @@ public actor LampAgentLibrary {
         if policy.includesPersonalContent {
             if policy.allows(moduleID: "personal-notes") {
                 notes += try await library.verseNotes(reference: referenceID)
+            }
+            for module in try await permittedEditableModules(kinds: [.notes]) {
+                notes += try await library.verseNotes(reference: referenceID, moduleID: module.id)
             }
             if policy.allows(moduleID: "personal-highlights") {
                 highlights += try await library.verseHighlights(
@@ -763,11 +757,27 @@ public actor LampAgentLibrary {
         }
     }
 
+    private func allowsPersonalModule(_ id: String) -> Bool {
+        policy.includesPersonalContent && (policy.allowedModuleIDs?.contains { LampExactID.same($0, id) } ?? true)
+    }
+
+    private func permittedEditableModules(kinds: Set<LampModuleKind>?) async throws -> [LampEditableModule] {
+        guard policy.includesPersonalContent, kinds?.isDisjoint(with: [.notes, .devotional]) != true else { return [] }
+        return try await library.editableModules().filter {
+            (kinds?.contains($0.kind) ?? true) && allowsPersonalModule($0.id)
+        }
+    }
+
     private func permittedInstalledModules(
         kinds: Set<LampModuleKind>? = nil
     ) async throws -> [LampInstalledModule] {
         try requireEnabled()
         let installed = try await library.installedModules()
+        // An interrupted conversion leaves an install behind. It cannot
+        // grant access when the reader has closed personal content.
+        let converted = kinds?.isDisjoint(with: [.notes, .devotional]) == true
+            ? [] : try await library.editableModules().map { LampExactID($0.id) }
+        let editable = Set(converted)
         // A translation's rename is followed (`allowedModuleIDs(holding:)`);
         // any other kind is allowed only as the allowlist names it, so a
         // dictionary sharing a translation's new ID gains nothing by it.
@@ -776,7 +786,8 @@ public actor LampAgentLibrary {
             let allowed = module.kind == .translation
                 ? translations?.contains(module.id) ?? true
                 : policy.allows(moduleID: module.id)
-            return allowed && (kinds == nil || kinds?.contains(module.kind) == true)
+            return allowed && !editable.contains(LampExactID(module.id))
+                && (kinds == nil || kinds?.contains(module.kind) == true)
         }
     }
 
@@ -820,30 +831,22 @@ public actor LampAgentLibrary {
     private func permittedModuleIDs(
         requested: Set<String>?,
         kinds: Set<LampModuleKind>?
-    ) async throws -> Set<String> {
-        var allowed = Set(try await permittedInstalledModules(kinds: kinds).map(\.id))
-        if policy.includesPersonalContent {
-            let virtual: [(String, LampModuleKind)] = [
-                ("personal-devotionals", .devotional),
-                ("personal-notes", .notes),
-                ("personal-highlights", .highlights),
-            ]
-            for (id, kind) in virtual where
-                policy.allows(moduleID: id) && (kinds == nil || kinds?.contains(kind) == true) {
-                allowed.insert(id)
-            }
-            if policy.allows(moduleID: "personal-highlights"),
-               kinds == nil || kinds?.contains(.highlights) == true {
-                let setIDs = (try? await library.highlightSets())?.map(\.id) ?? []
-                allowed.formUnion(setIDs)
-            }
+    ) async throws -> (modules: Set<String>, highlightSets: Set<String>) {
+        let allowed = Set(try await listModules(kinds: kinds).map(\.id))
+        // A set and an editable module can have the same ID. Permission
+        // to search one must neither grant nor withdraw access to the other.
+        var sets = Set<String>()
+        if allowsPersonalModule("personal-highlights"), kinds == nil || kinds?.contains(.highlights) == true {
+            sets = Set(try await library.highlightSets().map(\.id))
+            if let requested { sets.formIntersection(requested) }
         }
         // Each asked-for ID as it is where it names a permitted module, and
         // otherwise read as the translation it names, as a search would.
         let installed = try await library.installedModules().filter { $0.kind == .translation }.map(\.id)
-        return requested.map { asked in
+        let modules = requested.map { asked in
             allowed.intersection(asked.map { allowed.contains($0) ? $0 : installedID($0, among: installed) })
         } ?? allowed
+        return (modules, sets)
     }
 
     private static func agentModule(_ module: LampInstalledModule) -> LampAgentModule {

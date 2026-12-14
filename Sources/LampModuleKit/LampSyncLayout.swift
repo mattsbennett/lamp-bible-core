@@ -45,6 +45,8 @@ public enum LampSyncLayout {
 /// Paths inside a portable backup or a decoded sync archive.
 public enum LampPortableBackupLayout {
     public static let manifestPath = "manifest.json"
+    /// Editable archives merge into rows. Only Modules/ installs read-only files.
+    public static let editableModulesDirectory = "EditableModules"
     public static let modulesDirectory = "Modules"
     public static let studyDirectory = "Study"
     public static let notesDirectory = "Study/Notes"

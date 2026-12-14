@@ -23,7 +23,7 @@ public enum LampPersonalFile {
     /// The collections keep their original DDL. Only a named editable module
     /// has a rename time, including a NULL for an undated name from a phone.
     static func archive(
-        _ module: LampEditableModule, entrySchema: String, entries: (Database) throws -> Void
+        _ module: LampEditableModule, entrySchema: String, forBackup: Bool = false, entries: (Database) throws -> Void
     ) throws -> Data {
         let schema = """
             CREATE TABLE module_meta (
@@ -41,6 +41,12 @@ public enum LampPersonalFile {
                     module.id, module.name, module.description, module.author,
                     module.version ?? LampModuleCompiler.formatVersion, module.renamedAt
                 ])
+            // Sync supplies a missing version and dates creation locally.
+            // A portable backup must reproduce both stored values exactly.
+            if forBackup {
+                try db.execute(sql: "ALTER TABLE module_meta ADD COLUMN created INTEGER")
+                try db.execute(sql: "UPDATE module_meta SET created = ?, version = ?", arguments: [module.created, module.version])
+            }
             try entries(db)
         }
     }

@@ -109,6 +109,83 @@ struct LampEditableModuleFileTests {
         #expect(try await b.editableModuleArchive(id: id) == bytes)
     }
 
+    @Test func portableBackupRestoresEditableRecordsItemsAndPictures() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = LampLibrary(rootURL: root.appendingPathComponent("source"))
+        let target = LampLibrary(rootURL: root.appendingPathComponent("target"))
+        let backup = root.appendingPathComponent("backup")
+        try await source.createEditableModule(
+            kind: .notes, name: "Study", description: "First", author: "Reader", version: "2",
+            renamedAt: 4_000_000_000_000
+        )
+        try await source.renameEditableModule(id: "study", name: "Dawn")
+        try await source.createEditableModule(kind: .devotional, name: "Daily", renamedAt: nil)
+        try await source.createEditableModule(kind: .notes, name: "Empty", renamedAt: nil)
+        // Make creation distinct from the restore second without a clock wait.
+        let db = try DatabaseQueue(path: source.rootURL.appendingPathComponent("UserData.sqlite").path)
+        try await db.write { try $0.execute(sql: "UPDATE editable_modules SET created = 1234") }
+        try picture("Notes/module-study", in: source)
+        try picture("Devotionals/essay", in: source)
+        try await source.setPersonalVerseNote(reference: verse, content: "Mine")
+        try await source.setPersonalVerseNote(reference: verse, moduleID: "study", content: "First light", mediaJSON: media)
+        try await source.savePersonalDevotional(LampDevotional(
+            id: "essay", moduleID: "daily", moduleName: "Daily", title: "Today", content: "Hope", mediaJSON: media
+        ))
+        let records = try await source.editableModules()
+        let summary = try await source.exportPortableBackup(to: backup)
+        #expect(summary.moduleCount == 3)
+        #expect(summary.noteDocumentCount == 1)
+        #expect(summary.devotionalDocumentCount == 0)
+        #expect(try await target.restorePortableBackup(from: backup).editableModules == 3)
+        #expect(try await target.editableModules() == records)
+        #expect(try await target.installedModules().isEmpty)
+        #expect(try await target.verseNotes(reference: verse).map(\.content) == ["Mine"])
+        #expect(try await target.personalDevotionals().isEmpty)
+        #expect(try await target.verseNotes(reference: verse, moduleID: "study").first?.content == "First light")
+        #expect(try await target.devotional(moduleID: "daily", id: "essay")?.content == "Hope")
+        for (id, folder) in [("study", "Notes/module-study"), ("daily", "Devotionals/essay")] {
+            let files = try await target.editableModuleMedia(id: id)
+            #expect(files.missing.isEmpty)
+            #expect(files.candidates.count == 1)
+            #expect(try Data(contentsOf: target.rootURL.appendingPathComponent("Media/\(folder)/sun.png")) == Data([42]))
+            let expected = try await source.editableModuleArchive(id: id)
+            #expect(try await target.editableModuleArchive(id: id) == expected)
+        }
+
+        // A restore merges like sync. Later edits and extra local rows survive.
+        try await target.renameEditableModule(id: "study", name: "Later")
+        try await target.setPersonalVerseNote(reference: verse, moduleID: "study", content: "Newer")
+        try await target.setPersonalVerseNote(reference: verse + 1, moduleID: "study", content: "Also here")
+        try await target.restorePortableBackup(from: backup)
+        #expect(try await target.editableModule(id: "study")?.name == "Later")
+        #expect(try await target.verseNotes(bookNumber: 1, chapterNumber: 1, moduleID: "study")
+            .map(\.content) == ["Newer", "Also here"])
+    }
+
+    @Test func versionOneBackupWithoutEditableModulesStillRestores() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = LampLibrary(rootURL: root.appendingPathComponent("target"))
+        try await target.createEditableModule(kind: .notes, name: "Study")
+        try await target.setPersonalVerseNote(reference: verse, moduleID: "study", content: "Here")
+        let backup = root.appendingPathComponent("old")
+        let folder = backup.appendingPathComponent("Devotionals")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(#"""
+            {"formatVersion":1,"generatedAt":"2026-01-01T00:00:00Z","summary":{
+            "moduleCount":0,"noteDocumentCount":0,"highlightDocumentCount":0,"devotionalDocumentCount":1}}
+            """#.utf8).write(to: backup.appendingPathComponent("manifest.json"))
+        try Data(#"""
+            {"meta":{"schemaVersion":"1.1","id":"old","type":"devotional","title":"Older","tags":[],
+             "keyScriptures":[],"created":1700000000,"lastModified":1700000000},
+             "content":[{"type":"paragraph","content":{"text":"Yesterday"}}]}
+            """#.utf8).write(to: folder.appendingPathComponent("old.json"))
+        let restored = try await target.restorePortableBackup(from: backup)
+        #expect(restored.devotionals == 1)
+        #expect(restored.editableModules == 0)
+        #expect(try await target.personalDevotional(id: "old")?.content == "Yesterday")
+        #expect(try await target.verseNotes(reference: verse, moduleID: "study").map(\.content) == ["Here"])
+    }
+
     // ModuleSyncManager.notesArchive and writingsArchive hand these stored
     // rows to core. In particular the phone writes [] for both missing lists,
     // and an old note's id need not have been minted from its verse.
