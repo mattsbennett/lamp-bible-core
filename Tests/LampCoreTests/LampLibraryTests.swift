@@ -1226,12 +1226,7 @@ struct LampLibraryTests {
         #expect(studyData.isEmpty)
     }
 
-    @Test func installsReadsAndTracksReadingPlan() async throws {
-        let fixtureURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("lamp-plan-library-tests-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: fixtureURL, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: fixtureURL) }
-
+    private func installTestPlan(at fixtureURL: URL) async throws -> LampLibrary {
         let moduleURL = fixtureURL.appendingPathComponent("TEST_PLAN.lamp")
         _ = try LampModuleCompiler().compile(
             data: Data(#"""
@@ -1258,6 +1253,47 @@ struct LampLibraryTests {
         let installed = try await library.install(from: moduleURL)
         #expect(installed.kind == .plan)
 
+        return library
+    }
+
+    @Test func discardingInstalledCopyKeepsPlanProgressAndSyncRecords() async throws {
+        let fixtureURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lamp-plan-library-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: fixtureURL, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: fixtureURL) }
+
+        let library = try await installTestPlan(at: fixtureURL)
+        let archive = try #require(try await library.installedModuleFiles().first?.fileURL)
+        let database = try #require(library.installedDatabaseURL(moduleID: "TEST_PLAN"))
+        let words = library.rootURL.appendingPathComponent("Indexes/Words")
+            .appendingPathComponent(database.lastPathComponent)
+        try FileManager.default.createDirectory(at: words, withIntermediateDirectories: true)
+        try await library.setPlanSelected(moduleID: "TEST_PLAN", selected: true)
+        try await library.setReadingCompleted(
+            planID: "TEST_PLAN", day: 1, readingIndex: 0, year: 2026, completed: true
+        )
+        let progress = try await library.planProgressLedger()
+        let deletions = try await library.personalDeletionLedger()
+
+        try await library.discardInstalledCopy(moduleID: "TEST_PLAN")
+
+        #expect(!FileManager.default.fileExists(atPath: archive.path))
+        #expect(!FileManager.default.fileExists(atPath: database.path))
+        #expect(!FileManager.default.fileExists(atPath: words.path))
+        #expect(try await library.selectedPlanIDs() == ["TEST_PLAN"])
+        #expect(try await library.completedReadings().map(\.id) == ["TEST_PLAN_1_0_2026"])
+        #expect(try await library.planProgressLedger() == progress)
+        #expect(try await library.personalDeletionLedger() == deletions)
+        #expect(LampSyncRemovedModules.load(fromLibraryAt: library.rootURL).removedAt.isEmpty)
+    }
+
+    @Test func installsReadsAndTracksReadingPlan() async throws {
+        let fixtureURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lamp-plan-library-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: fixtureURL, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: fixtureURL) }
+
+        let library = try await installTestPlan(at: fixtureURL)
         let plans = try await library.readingPlans()
         #expect(plans.first?.name == "Test Plan")
         #expect(plans.first?.duration == 2)
@@ -1298,7 +1334,14 @@ struct LampLibraryTests {
             completed: false
         )
         #expect(try await library.completedReadings().isEmpty)
+        try await library.setReadingCompleted(
+            planID: "TEST_PLAN", day: 1, readingIndex: 1, year: 2026, completed: true
+        )
         try await library.remove(moduleID: "TEST_PLAN")
+        let ledger = try await library.planProgressLedger()
+        #expect(ledger.selections["TEST_PLAN"]?.deletedAt != nil)
+        #expect(ledger.readings["TEST_PLAN_1_1_2026"]?.deletedAt != nil)
+        #expect(try await library.completedReadings().isEmpty)
         #expect(try await library.selectedPlanIDs().isEmpty)
     }
 

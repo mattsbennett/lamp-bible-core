@@ -957,7 +957,22 @@ public actor LampLibrary {
         return false
     }
 
+    /// Removes an installed module at the reader's request. For an identifiable
+    /// plan with no bundled plan of the same ID, stops following it, unticks
+    /// its readings and records both changes in the plan-progress ledger.
+    /// Does not queue a sync removal or write to the personal deletion ledger.
     public func remove(moduleID: String) throws {
+        try removeInstalledFiles(moduleID: moduleID, recordingChoice: true)
+    }
+
+    /// Discards a staged or duplicate copy the reader didn't choose to remove.
+    /// Leaves plan selection, completed readings, sync ledgers and the removal
+    /// queue untouched.
+    public func discardInstalledCopy(moduleID: String) throws {
+        try removeInstalledFiles(moduleID: moduleID, recordingChoice: false)
+    }
+
+    private func removeInstalledFiles(moduleID: String, recordingChoice: Bool) throws {
         defer { forgetOpenDatabases() }
         let (databaseURL, moduleURL) = installedFileURLs(for: moduleID)
 
@@ -970,7 +985,7 @@ public actor LampLibrary {
         // no reason to untick the plan's readings on every device. An
         // unreadable module leaves the progress alone: stray rows are
         // harmless, a recorded deselection travels.
-        let removedKind = fileManager.fileExists(atPath: databaseURL.path)
+        let removedKind = recordingChoice && fileManager.fileExists(atPath: databaseURL.path)
             ? (try? Self.inspectDatabase(
                 at: databaseURL, fallbackID: nil, compressedByteCount: 0, verifyIntegrity: false
             ))?.kind
@@ -982,6 +997,8 @@ public actor LampLibrary {
             try fileManager.removeItem(at: moduleURL)
         }
         try? fileManager.removeItem(at: derivedWordListsURL(for: databaseURL))
+        guard recordingChoice else { return }
+
         // An installed plan can shadow a bundled one of the same ID, and
         // removing it uncovers the bundled plan rather than taking the plan
         // away: it is still there to be read tomorrow, so following it and
