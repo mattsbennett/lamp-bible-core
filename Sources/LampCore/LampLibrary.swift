@@ -5083,29 +5083,53 @@ public actor LampLibrary {
                                 version: module.version, renamedAt: module.renamedAt)
         let joined = LampSyncEditableModules.joinRecord(held, record)
         guard joined != held else { return (module, held) }
+        return (try Self.writeModuleRecord(db, module: module, record: joined), held)
+    }
+
+    private static func writeModuleRecord(
+        _ db: Database, module: LampEditableModule, record: ModuleRecord
+    ) throws -> LampEditableModule {
         try db.execute(sql: """
             UPDATE editable_modules SET name = ?, description = ?, author = ?, version = ?, renamed_at = ? WHERE id = ?
-            """, arguments: [joined.name, joined.description, joined.author, joined.version, joined.renamedAt, id])
-        return (LampEditableModule(
-            id: id, kind: kind, name: joined.name, description: joined.description, author: joined.author,
-            version: joined.version, created: module.created, renamedAt: joined.renamedAt
-        ), held)
+            """, arguments: [record.name, record.description, record.author, record.version, record.renamedAt, module.id])
+        return LampEditableModule(
+            id: module.id, kind: module.kind, name: record.name, description: record.description,
+            author: record.author, version: record.version, created: module.created, renamedAt: record.renamedAt
+        )
     }
 
     @discardableResult
     public func renameEditableModule(id: String, name: String) throws -> LampEditableModule {
+        try updateEditableModule(id: id) { held, stamp in
+            ModuleRecord(name: name, description: held.description, author: held.author,
+                         version: held.version, renamedAt: stamp)
+        }
+    }
+
+    /// Replace the details as one record. Nil clears the description or
+    /// author. Omit the version to keep the one currently stored.
+    @discardableResult
+    public func updateEditableModule(
+        id: String, name: String, description: String?, author: String?, version: String? = nil
+    ) throws -> LampEditableModule {
+        try updateEditableModule(id: id) { held, stamp in
+            ModuleRecord(name: name, description: description, author: author,
+                         version: version ?? held.version, renamedAt: stamp)
+        }
+    }
+
+    // Sync joins the whole record by renamed_at, even when the name stays put.
+    private func updateEditableModule(
+        id: String, edit: (LampEditableModule, Int64) -> ModuleRecord
+    ) throws -> LampEditableModule {
         try openUserDatabase().write { db in
             guard let row = try Row.fetchOne(db, sql: "SELECT * FROM editable_modules WHERE id = ?", arguments: [id])
             else { throw LampLibraryError.moduleNotFound(id) }
-            var module = try Self.editableModule(row)
+            let module = try Self.editableModule(row)
             guard let stamp = LampSyncEditableModules.stampRecord(now: Self.nowMilliseconds(), held: module.renamedAt) else {
                 throw LampLibraryError.invalidPersonalContent("The module’s rename time cannot advance.")
             }
-            module.name = name
-            module.renamedAt = stamp
-            try db.execute(sql: "UPDATE editable_modules SET name = ?, renamed_at = ? WHERE id = ?",
-                           arguments: [name, module.renamedAt, id])
-            return module
+            return try Self.writeModuleRecord(db, module: module, record: edit(module, stamp))
         }
     }
 

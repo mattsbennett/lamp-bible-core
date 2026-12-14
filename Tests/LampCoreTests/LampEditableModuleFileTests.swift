@@ -151,6 +151,59 @@ struct LampEditableModuleFileTests {
         #expect(try await library.personalDeletionLedger().entry(.devotional, "w")?.presentSince != nil)
     }
 
+    @Test func editingModuleDetailsAdvancesTheStampWithoutARename() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        let original = try await library.createEditableModule(
+            kind: .notes, name: "Study", description: "Old", version: "1", renamedAt: 100
+        )
+        let updated = try await LampLibrary.$fixedMilliseconds.withValue(50) {
+            try await library.updateEditableModule(id: original.id, name: "Study", description: nil,
+                                                   author: "A", version: "2")
+        }
+        #expect(updated.renamedAt == 101)
+        #expect(updated.created == original.created)
+        #expect(updated.description == nil)
+        #expect(updated.author == "A")
+        #expect(updated.version == "2")
+        #expect(try await library.editableModule(id: original.id) == updated)
+        let renamed = try await LampLibrary.$fixedMilliseconds.withValue(200) {
+            try await library.renameEditableModule(id: original.id, name: "Later")
+        }
+        #expect(renamed.renamedAt == 200)
+        #expect(renamed.author == "A")
+        #expect(renamed.version == "2")
+    }
+
+    @Test func theLaterModuleDetailsWinOnBothDevices() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let a = LampLibrary(rootURL: root.appendingPathComponent("A"))
+        let b = LampLibrary(rootURL: root.appendingPathComponent("B"))
+        for device in [a, b] {
+            try await device.createEditableModule(kind: .devotional, name: "Study", version: "1", renamedAt: 1)
+        }
+        // The earlier edit would win a byte-order tie. Exchange the two
+        // original exports so each device sees the opposite arrival order.
+        _ = try await LampLibrary.$fixedMilliseconds.withValue(10) {
+            try await a.updateEditableModule(id: "study", name: "Z", description: "Earlier", author: "Z", version: "3")
+        }
+        _ = try await LampLibrary.$fixedMilliseconds.withValue(20) {
+            try await b.updateEditableModule(id: "study", name: "Study", description: "Later", author: nil)
+        }
+        let earlier = try await a.editableModuleArchive(id: "study")
+        let later = try await b.editableModuleArchive(id: "study")
+        try await a.importEditableModule(from: file(later), forSync: true)
+        try await b.importEditableModule(from: file(earlier), forSync: true)
+        for device in [a, b] {
+            let record = try #require(try await device.editableModule(id: "study"))
+            #expect(record.renamedAt == 20)
+            #expect(record.name == "Study")
+            #expect(record.description == "Later")
+            #expect(record.author == nil)
+            #expect(record.version == "1")
+        }
+    }
+
     @Test func recordJoinTakesOneWholeRecordByBytes() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let a = LampLibrary(rootURL: root.appendingPathComponent("a"))

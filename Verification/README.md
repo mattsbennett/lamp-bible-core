@@ -348,7 +348,9 @@ the phone's reads stop on a conflict the OS reports
 
 ### Editable modules
 
-For one notes or writing module, the later rename wins (`aLaterRenameWins`).
+For one notes or writing module, the later record edit wins (`aLaterRenameWins`).
+A local edit of the description, author or version advances the same stamp
+as a rename. The join takes all four fields together.
 An older writer drops `module_meta.renamed_at` when it rewrites the file.
 That undated record loses to any timed one (`aRecordWithNoTimeNeverRenames`).
 A device with no dated copy cannot recover the lost time. Equal times,
