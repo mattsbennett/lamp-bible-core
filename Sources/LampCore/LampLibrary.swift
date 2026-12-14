@@ -3513,13 +3513,13 @@ public actor LampLibrary {
                 // only one who can say which version they meant. An import
                 // they asked for still stops and says so, because there is
                 // someone right there to tell.
-                switch LampSyncMerge.importOutcome(decision, forSync: forSync) {
+                let outcome = LampSyncMerge.importOutcome(decision, forSync: forSync)
+                switch outcome {
                 case .stop:
                     throw LampLibraryError.importConflict("Your writing “\(local.title)”")
-                case .setAside:
-                    try Self.stashConflict(db, devotional: devotional)
-                    return nil
-                case .keepLocal:
+                case .setAside, .keepLocal:
+                    if outcome == .setAside { try Self.stashConflict(db, devotional: devotional) }
+                    if deleted { try Self.recordPresence(db, .devotional, local.id) }
                     return nil
                 case .takeIncoming:
                     break
@@ -6738,8 +6738,9 @@ public actor LampLibrary {
             let description: String? = metadata?["description"]
             return (name, description, created, modified, highlights, themes)
         }
-        // An empty set still publishes its identity, name and themes.
-        guard export.name != nil else {
+        // Sync and backup name a set explicitly, even when only its metadata
+        // and themes remain. A hand export asks for the translation's marks.
+        guard export.name != nil, requestedSetID != nil || !export.highlights.isEmpty else {
             throw LampLibraryError.noPersonalHighlights(translationID: translationID)
         }
 
@@ -6977,9 +6978,8 @@ public actor LampLibrary {
 
         let highlightSets = try queue.read { db in
             try Row.fetchAll(db, sql: """
-                SELECT DISTINCT s.id, s.translation_id
-                FROM highlight_sets s JOIN highlights h ON h.set_id = s.id
-                ORDER BY s.translation_id, s.name, s.id
+                SELECT id, translation_id FROM highlight_sets
+                ORDER BY translation_id, name, id
                 """).map { row -> (id: String, translationID: String) in
                     (row["id"], row["translation_id"])
                 }
@@ -7071,6 +7071,8 @@ public actor LampLibrary {
         }
 
         public fileprivate(set) var skippedInstalls: [SkippedInstall] = []
+        /// Incoming editable modules whose IDs were reserved during restore.
+        public fileprivate(set) var skippedEditableModuleIDs: [String] = []
         public fileprivate(set) var studyEntries = 0
         public fileprivate(set) var devotionals = 0
         public fileprivate(set) var editableModules = 0
@@ -7116,6 +7118,8 @@ public actor LampLibrary {
                 result.editableModules += 1
             } catch RestoreSkip.noSurvivingItems {
                 continue
+            } catch LampLibraryError.reservedModuleIdentifier(let id) {
+                result.skippedEditableModuleIDs.append(id)
             }
         }
         try applyPersonalDeletionLedger()
@@ -7456,12 +7460,9 @@ public actor LampLibrary {
                 if outcome == .stop {
                     throw LampLibraryError.importConflict("Your note on \(Self.notePlace(note.reference))")
                 }
-                if outcome == .setAside {
-                    try Self.stashConflict(db, note: incoming)
-                    skippedCount += 1
-                    continue
-                }
                 if outcome != .takeIncoming {
+                    if outcome == .setAside { try Self.stashConflict(db, note: incoming) }
+                    if deleted { try Self.recordPresence(db, .note, id) }
                     skippedCount += 1
                     continue
                 }

@@ -352,6 +352,42 @@ struct LampEditableModuleTests {
         #expect(try await target.verseNotes(reference: verse).map(\.content) == ["From backup"])
     }
 
+    @Test(arguments: ["installed", "case twin", "other kind"])
+    func restoreReportsReservedEditableModules(holder: String) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = LampLibrary(rootURL: root.appendingPathComponent("source"))
+        let target = LampLibrary(rootURL: root.appendingPathComponent("target"))
+        let backup = root.appendingPathComponent("backup")
+        try await source.createEditableModule(kind: .notes, name: "Study")
+        try await source.setPersonalVerseNote(reference: verse, moduleID: "study", content: "Incoming")
+        if holder == "installed" {
+            try await target.install(from: translation(id: "study"))
+        } else {
+            let twin = holder == "case twin"
+            try await target.createEditableModule(kind: twin ? .notes : .devotional, name: "Local",
+                                                  id: twin ? "Study" : "study")
+        }
+        let held = try await target.editableModules()
+        let note = try await target.setPersonalVerseNote(reference: verse, content: "Old")
+        let key = try #require(note?.id)
+        var ledger = try await target.personalDeletionLedger()
+        let saved = try #require(ledger.entry(.note, key)?.presentSince)
+        ledger.recordDeletion(.note, key, at: saved + 1)
+        try await source.mergePersonalDeletionLedger(ledger)
+        let folder = source.rootURL.appendingPathComponent("Media/Notes")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data([42]).write(to: folder.appendingPathComponent("sun.png"))
+        try await source.exportPortableBackup(to: backup)
+
+        let result = try await target.restorePortableBackup(from: backup)
+        #expect(result.skippedEditableModuleIDs == ["study"])
+        #expect(result.editableModules == 0)
+        #expect(try await target.editableModules() == held)
+        #expect(try await target.installedModules().map(\.id) == (holder == "installed" ? ["study"] : []))
+        #expect(try await target.verseNotes(reference: verse).isEmpty)
+        #expect(try Data(contentsOf: target.rootURL.appendingPathComponent("Media/Notes/sun.png")) == Data([42]))
+    }
+
     @Test func reusingABackupFolderPreservesItsFiles() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let source = LampLibrary(rootURL: root.appendingPathComponent("source"))

@@ -77,6 +77,34 @@ struct LampLibrarySyncImportTests {
 
     /// The set's document before the import is what this device held, and
     /// after it, that and what arrived. A set not here before is nil.
+    @Test func portableBackupRestoresAnEmptyHighlightSetAndItsThemes() async throws {
+        let (source, root) = try library()
+        let (target, destination) = try library()
+        defer { for url in [root, destination] { try? FileManager.default.removeItem(at: url) } }
+        let backup = root.appendingPathComponent("backup")
+        let set = try await source.saveHighlightSet(.init(id: "study", name: "Study", translationID: "TEST"))
+        let theme = LampHighlightTheme(setID: set.id, color: "FFCC00", style: .highlight, name: "Promises")
+        try await source.saveHighlightTheme(theme)
+        let summary = try await source.exportPortableBackup(to: backup)
+        #expect(summary.highlightDocumentCount == 1)
+        try await target.restorePortableBackup(from: backup)
+        #expect(try await target.highlightSets().map(\.id) == [set.id])
+        #expect(try await target.highlightThemes(setID: set.id) == [theme])
+    }
+
+    @Test func handExportRejectsAnEmptiedDefaultHighlightSet() async throws {
+        let (source, root) = try library()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mark = try await source.saveVerseHighlight(
+            translationID: "TEST", reference: 1_001_001, startOffset: 0, endOffset: 5
+        )
+        try await source.deleteVerseHighlight(id: mark.id)
+        #expect(try await source.highlightSets().count == 1)
+        await #expect(throws: LampLibraryError.noPersonalHighlights(translationID: "TEST")) {
+            try await source.personalHighlightsDocument(translationID: "TEST")
+        }
+    }
+
     @Test func aHighlightSetsDocumentIsReadEitherSideOfTheImport() async throws {
         let (theirs, theirRoot) = try library()
         let (mine, myRoot) = try library()

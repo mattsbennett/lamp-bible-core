@@ -85,6 +85,41 @@ struct LampSyncLibraryPassConversionTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func firstConversionRecordsPresenceForHeldRows(conflict: Bool) async throws {
+        try await withClients { a, _ in
+            let library = a.library
+            let notes = a.root.appendingPathComponent("notes.lamp")
+            let writings = a.root.appendingPathComponent("writing.lamp")
+            let key = LampLibrary.noteID(moduleID: LampPersonalModule.notes.id, reference: verse)
+            func stage(_ content: String) throws {
+                try LampPersonalNotesFile.archive([
+                    LampVerseNote(id: key, reference: verse, content: content, lastModified: modified)
+                ], moduleID: "notes").write(to: notes)
+                try LampPersonalWritingFile.archive([
+                    LampDevotional(id: "a", moduleID: "writing", moduleName: "Study", title: "A",
+                                   content: content, created: modified, lastModified: modified)
+                ], moduleID: "writing").write(to: writings)
+            }
+            try stage("Local")
+            _ = try await library.importNotesForSync(from: notes)
+            _ = try await library.importWritingsForSync(from: writings)
+            var ledger = LampPersonalDeletionLedger()
+            ledger.recordDeletion(.note, key, at: deletion)
+            ledger.recordDeletion(.devotional, "a", at: deletion)
+            try await library.mergePersonalDeletionLedger(ledger)
+            if conflict { try stage("Incoming") }
+            _ = try await library.importNotesForSync(from: notes, firstConversion: true)
+            _ = try await library.importWritingsForSync(from: writings, firstConversion: true)
+            ledger.recordPresence(.note, key, at: deletion + 1)
+            ledger.recordPresence(.devotional, "a", at: deletion + 1)
+            #expect(try await library.personalDeletionLedger() == ledger)
+            try await library.applyPersonalDeletionLedger()
+            #expect(try await library.verseNotes(reference: verse).map(\.content) == ["Local"])
+            #expect(try await library.personalDevotional(id: "a")?.content == "Local")
+        }
+    }
+
     private func highlightFile(in client: Client, empty: Bool, dated: Bool = true) throws -> URL {
         let marks = empty ? [] : [LampVerseHighlight(
             id: 1, setID: "study", translationID: "KJV", reference: verse,
