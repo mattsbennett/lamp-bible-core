@@ -214,6 +214,11 @@ struct LampAgentLibraryTests {
             id: "w", moduleID: module.id, moduleName: module.name, title: "Light", content: "abc"))
         let agent = LampAgentLibrary(library: library, policy: .init(
             allowedModuleIDs: [module.id], includesPersonalContent: true))
+        _ = try await library.savePersonalDevotional(LampDevotional(
+            id: "mine", moduleID: "personal-devotionals", moduleName: "My Writing", title: "Day", content: "abc"))
+        await #expect(throws: LampAgentError.moduleNotAllowed("personal-devotionals")) {
+            try await agent.heldWritingRevision("mine")
+        }
         #expect(try await agent.heldWritingRevision("w") ==
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
         for policy in [LampAgentAccessPolicy(allowedModuleIDs: [], includesPersonalContent: true),
