@@ -694,20 +694,32 @@ published (`emptyMacHighlightSetMayBeSkipped`,
 
 ### Switching provider on the phone
 
-`LampSyncBackendTransition` runs a switch through `LampSyncEngine`. It
-persists the new provider only after publishing to it, wipes local modules only
-after that persistence succeeds, and activates the new provider after the
-wipe; a failed wipe tries to restore the previous provider
+The phone uses the publish step of `LampSyncBackendTransition` to check
+that a new remote endpoint answers. The first pass there handles publication.
+The switch saves the new provider after the check, performs any requested
+wipe after saving and activates the provider only on success. A failed wipe
+requests a rollback of the provider choice
 (`failedBackendPublishCannotWipe`, `failedBackendPersistenceCannotWipe`,
-`failedWipeRequestsBackendRollback`). The phone writes the previous provider to
-its module database before changing the provider database, and the wipe removes
-that record in the same SQLite transaction; a record left behind restores the
-previous choice on launch or the next sync, and sync stays off if that fails
+`failedWipeRequestsBackendRollback`).
+
+For a switch without migration the phone records the previous settings in
+the module database before saving the new choice. Under the pass gate it
+sets writing documents aside and forgets the sync records for personal
+module paths at every source. It then erases the library's claimed personal
+rows, keeping the deletion ledger. A final transaction in the old store
+rechecks the database generation and claims, clears unclaimed personal
+rows, forgets those records again and removes the switch marker.
+
+The marker covers that final transaction. An interruption can leave the
+marker in place after the records or library rows are gone. On launch or
+before sync, a surviving marker calls for restoring the documents and the
+previous provider. Sync stays suspended if recovery fails
 (`committedBackendWipeClearsMarker`, `failedBackendWipeRetainsMarker`,
-`pendingMarkerSuspendsNewBackend`). The two databases are not one transaction,
-so this relies on SQLite's transactional writes. `LampSyncEngine.run` checks
-cancellation before each phase: cancelled after its pull it publishes nothing,
-and cancelled after publishing it records no completion
+`pendingMarkerSuspendsNewBackend`). This assumes SQLite transaction durability.
+
+`LampSyncEngine.run` checks cancellation before each phase. Cancellation
+after the pull prevents publication, and cancellation after publication
+prevents completion
 (`cancellableRunTrace`).
 
 `LampSyncOnce` coalesces concurrent first-sync calls and closes only after a

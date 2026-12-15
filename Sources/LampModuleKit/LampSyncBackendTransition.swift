@@ -5,15 +5,12 @@ import Foundation
 /// activated only after the wipe succeeds. Earlier remote writes are not
 /// rolled back if a later stage fails.
 ///
-/// A client's per-path sync records (the revision it last installed or
-/// wrote, its last upload's digest, writes and deletions waiting for a
-/// bundle) belong to one provider, and a transition leaves them behind: an
-/// ETag never equals a digest, so records offered to another provider make
-/// every file read as changed. Key them by provider, as the preference
-/// ledger is, so the new one starts with none. With no record a file is
-/// downloaded and compared by value, never written over
-/// (`Verification/SyncMerge.lean`: `noRecordNeverOverwrites`), and a switch
-/// back finds the old records intact.
+/// Keep per-path sync records separate by provider so a revision agreed
+/// with one provider is never offered to another. When the phone wipes
+/// personal data it forgets personal module records at every source.
+/// On switching back, sync downloads or merges a server module with
+/// no local agreement before it can overwrite the server copy
+/// (`Verification/SyncMerge.lean`: `noRecordNeverOverwrites`).
 public enum LampSyncBackendTransition {
     public enum TransitionError: Error, LocalizedError {
         case rollbackFailed(wipeError: Error, rollbackError: Error)

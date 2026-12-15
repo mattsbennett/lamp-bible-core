@@ -403,3 +403,6 @@ covers when a pick outlives a path or item deletion.
 0182 (a notes or writing module is edited as rows beside the collections,
 unless its file says it is read-only) covers making installed modules
 editable, who holds each item, and how edits and deletions travel.
+
+0183 (the phone moves personal data one kind at a time) covers the ledger,
+the comparison and the claim as highlights move first.
