@@ -33,8 +33,10 @@ agreed copy does not hold as it is now.
   note is already there. A writing goes to My Writing under a fresh UUID
   with its text and pictures. Documents, review marks, sources and chats
   stay under the old ID. The old media folder is swept after commit
-  unless still shared. A picture absent here may still be on the server,
-  so the device keeps its link and reports that it could not copy it.
+  unless still shared. Even if the server holds a picture under the old
+  ID, it cannot supply it under the new one. If the device cannot place
+  a picture, it drops the metadata entry, replaces the link with its alt
+  text or `[Picture unavailable]` and reports the loss in the notice.
 - Only the new home records a save. The same write removes the module
   and leaves a notice with the new writing IDs or note verses. It tells
   the reader where the work went, whether any workspace files stayed

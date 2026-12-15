@@ -1509,8 +1509,17 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// with the server on: a document edited here since is kept as a copy
     /// rather than removed (`LampWritingDocumentStore.remove`).
     public func deleteLocally(_ path: String, agreedDigest: String?) async throws {
+        try await deleteLocally(path, agreedDigest: agreedDigest, moduleExportAgreed: false)
+    }
+
+    /// Forward the bundle pass's `moduleExportAgreed` when deleting a module.
+    /// The flag is ignored unless this side gathered the module through `editableCollections`.
+    /// When an install answers the file, keep the library's own export digest
+    /// in the records as the engine records it. After saving records, still call
+    /// `noteAgreed(path:digest:)` except for paths reported through `installedWithoutAgreement`.
+    public func deleteLocally(_ path: String, agreedDigest: String?, moduleExportAgreed: Bool) async throws {
         try await deleteLocally(path, agreedDigest: agreedDigest, gatheredDigest: nil,
-                                attachment: nil, moduleExportAgreed: false)
+                                attachment: nil, moduleExportAgreed: moduleExportAgreed)
     }
 
     package func deleteLocally(

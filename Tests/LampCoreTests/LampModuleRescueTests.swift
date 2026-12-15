@@ -119,6 +119,31 @@ struct LampModuleRescueTests {
         }
     }
 
+    @Test func pictureLostAfterExportDoesNotBlockTheNextPass() async throws {
+        try await withClients(.devotional) { a, b in
+            _ = try await a.pass()
+            let folder = a.library.rootURL.appendingPathComponent("Media/Devotionals/original")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let sun = folder.appendingPathComponent("sun.png")
+            try Data([1]).write(to: sun)
+            try await saveWriting(a, "![Sun](lamp-media://original/sun.png)")
+            try await deleteElsewhere(b, path: "Writing/study.lamp")
+            _ = try await a.pass(whileGathering: {
+                do { try FileManager.default.removeItem(at: sun) }
+                catch { Issue.record(error) }
+            })
+            try #require(a.lastOutcome?.deletedLocally == ["Writing/study.lamp"])
+            let notice = try #require(a.lastResult?.rescued.first)
+            #expect(notice.droppedPictures)
+            let saved = try #require(try await a.library.personalDevotionals().first)
+            #expect(saved.id != "original")
+            #expect(saved.content == "Sun")
+            _ = try await a.pass()
+            #expect(a.lastOutcome?.failures == [])
+            #expect(a.lastOutcome?.uploaded.contains("Writing/writing.lamp") == true)
+        }
+    }
+
     @Test func aThirdLibraryGetsOnlyTheRescuedWritingAndSettles() async throws {
         try await withClients(.devotional) { a, b in
             let c = try Client(sharing: a.store)
@@ -232,6 +257,59 @@ struct LampModuleRescueTests {
             #expect(try await b.library.verseNotes().isEmpty)
             #expect(try await b.library.pendingRescueNotices().isEmpty)
             #expect(b.lastResult?.rescued.isEmpty == true)
+        }
+    }
+
+    private struct ForeignLibrary: LampSyncPassLibrary {
+        let side: LampSyncLibrarySide
+
+        func install(_ path: String, from url: URL) async throws -> String? {
+            try await side.install(path, from: url)
+        }
+
+        func reconcile(_ downloaded: [String: URL]) async throws -> [String: URL] {
+            try await side.reconcile(downloaded)
+        }
+
+        func deleteLocally(_ path: String) async throws {
+            try await side.deleteLocally(path)
+        }
+
+        func deleteLocally(_ path: String, agreedDigest: String?, moduleExportAgreed: Bool) async throws {
+            try await side.deleteLocally(path, agreedDigest: agreedDigest, moduleExportAgreed: moduleExportAgreed)
+        }
+    }
+
+    @Test func foreignPassUsesRecordedExportWithoutItemList() async throws {
+        try await withClients { a, b in
+            try await note(a, 0, "A")
+            try await note(a, 1, "B")
+            _ = try await a.pass()
+            try await deleteElsewhere(b)
+            let root = a.library.rootURL
+            let db = try DatabaseQueue(path: root.appendingPathComponent("UserData.sqlite").path)
+            try await db.write { try $0.execute(sql: "DELETE FROM agreed_module_exports") }
+            try #require(try await a.library.agreedItems(moduleID: "study") == nil)
+            var records = LampSyncFileRecords.load(fromLibraryAt: root)
+            let learned = LampSyncLibrarySide.Learned()
+            let side = LampSyncLibrarySide(
+                library: a.library, workspace: a.root.appendingPathComponent("foreign"), learned: learned,
+                readRemote: { _ in throw CocoaError(.fileReadNoSuchFile) }
+            )
+            let pass = LampSyncBundlePass(store: a.store, library: ForeignLibrary(side: side), source: a.source)
+            let outcome = try await pass.run(gathering: {
+                let exports = try await side.editableCollections { _ in nil }
+                var gathered = LampSyncBundlePass.Gathered()
+                gathered.local = LampSyncLocalFiles.describe(exports.candidates).files
+                gathered.refused = exports.refused
+                return gathered
+            }, records: &records)
+            #expect(outcome.failures.isEmpty)
+            #expect(outcome.deletedLocally == [path])
+            #expect(try await a.library.editableModule(id: "study") == nil)
+            #expect(try await a.library.verseNotes().isEmpty)
+            #expect(learned.rescued.isEmpty)
+            #expect(try await a.library.pendingRescueNotices().isEmpty)
         }
     }
 
@@ -522,7 +600,7 @@ struct LampModuleRescueTests {
         }
     }
 
-    @Test func unfetchedLegacyBlockKeepsItsAddress() async throws {
+    @Test func missingPicturesLeaveCaptionsAndALegacyBlockPlaceholder() async throws {
         try await withClients(.devotional) { a, _ in
             let url = "lamp-media://original/away.png"
             let text = "View ![Away](\(url)) ![Other](media/other)"
@@ -530,14 +608,16 @@ struct LampModuleRescueTests {
             try await a.library.savePersonalDevotional(LampDevotional(
                 id: "original", moduleID: "study", moduleName: "Study", title: "Dawn", content: text,
                 contentJSON: String(decoding: blocks, as: UTF8.self),
+                footnotes: "[See](\(url)) ![](media/other)",
                 mediaJSON: #"[{"id":"other","filename":"other.png"}]"#))
             try await remove(a, kind: .devotional)
             let saved = try #require(try await a.library.personalDevotionals().first)
             let data = try #require(saved.contentJSON?.data(using: .utf8))
             let kept = try JSONDecoder().decode([[String: String]].self, from: data)
-            #expect(kept.first?["mediaId"] == url)
-            #expect(saved.content == text)
-            #expect(saved.mediaJSON?.contains("other.png") == true)
+            #expect(kept.first?["mediaId"] == "[Picture unavailable]")
+            #expect(saved.content == "View Away Other")
+            #expect(saved.footnotes == "See [Picture unavailable]")
+            #expect(saved.mediaJSON == "[]")
             #expect(try await a.library.pendingRescueNotices().first?.droppedPictures == true)
         }
     }

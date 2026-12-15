@@ -68,6 +68,15 @@ public protocol LampSyncPassLibrary {
     /// (`LampWritingDocumentMerge.keepsOnDeletion`); the rest ignore it.
     func deleteLocally(_ path: String, agreedDigest: String?) async throws
 
+    /// `moduleExportAgreed` means the gathered module export matches the
+    /// digest recorded at this path at any source. Forward it to the same
+    /// `LampSyncLibrarySide` that gathered through `editableCollections`,
+    /// or the side ignores the flag. When an install answers the file,
+    /// keep the library's own export digest in the records as the engine
+    /// records it. After saving records, still call `noteAgreed(path:digest:)`
+    /// except for paths reported through `installedWithoutAgreement`.
+    func deleteLocally(_ path: String, agreedDigest: String?, moduleExportAgreed: Bool) async throws
+
     /// Called once after every download and merge, before anything is
     /// published.
     ///
@@ -87,6 +96,10 @@ public extension LampSyncPassLibrary {
 
     func deleteLocally(_ path: String, agreedDigest: String?) async throws {
         try await deleteLocally(path)
+    }
+
+    func deleteLocally(_ path: String, agreedDigest: String?, moduleExportAgreed: Bool) async throws {
+        try await deleteLocally(path, agreedDigest: agreedDigest)
     }
 
     func install(_ path: String, from url: URL, agreedDigest: String?) async throws -> String? {
@@ -929,7 +942,9 @@ public struct LampSyncBundlePass {
                         moduleExportAgreed: agreedModules.contains(path)
                     )
                 } else {
-                    try await library.deleteLocally(path, agreedDigest: agreed)
+                    try await library.deleteLocally(
+                        path, agreedDigest: agreed, moduleExportAgreed: agreedModules.contains(path)
+                    )
                 }
                 if case .module = LampSyncLocalDeletion.target(of: path) {
                     records.forgetRemovedModule(path)
