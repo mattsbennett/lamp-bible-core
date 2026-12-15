@@ -104,7 +104,7 @@ struct SyncModelConformanceTests {
         "selectedCandidateIndex", "moduleFolderListing", "initialSync",
         "mediaBatchComplete", "macHighlightAllowsPublish", "archiveCaptureChoice",
         "sameColumn", "manifestMerge", "recordWrite", "adoptFile", "pruneTombstone",
-        "filePlanAction", "installedModuleSavedAt", "deleteTarget", "listedRevision", "fetchedAgain", "recordsAdeletion",
+        "filePlanAction", "installedModuleSavedAt", "prefersLocalInstall", "deleteTarget", "listedRevision", "fetchedAgain", "recordsAdeletion",
         "reviewWording", "reviewRouting", "reviewFate",
         "deletionNotCarriedOut", "settingsUpdate", "bundlePathHolds", "directoryWrite",
         "directoryDelete", "emptyBundlePath", "versionMerges", "settingsWrite", "versionMerge",
@@ -1052,6 +1052,13 @@ struct SyncModelConformanceTests {
                 digest: f[0], record: record, modified: Date(timeIntervalSince1970: Double(f[3])! / 1_000)
             )
             return saved == Int64(f[4])
+        }
+    }
+
+    @Test func prefersLocalInstall() throws {
+        try conform("prefersLocalInstall") { f in
+            let entry = f[1] == "-" ? nil : manifestEntry(f[1], at: "Books/study.lamp")
+            return LampSyncSavedAt.prefersLocalInstall(savedAt: Int64(f[0]), over: entry) == (f[2] == "true")
         }
     }
 

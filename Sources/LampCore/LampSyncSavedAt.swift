@@ -38,6 +38,14 @@ public enum LampSyncSavedAt {
         return milliseconds(modified)
     }
 
+    /// When both copies changed, compare the choice dated by
+    /// `installedModuleSavedAt` with the upload, even if the other
+    /// device chose its file long before uploading it.
+    static func prefersLocalInstall(savedAt: Int64?, over entry: LampSyncLibraryManifest.Entry?) -> Bool {
+        guard let savedAt, let entry, entry.isMember, let written = entry.presentSince else { return false }
+        return savedAt > written
+    }
+
     /// The collections, editable modules and decks, by the path each is published at.
     public static func paths(
         notesLastSaved: Int64?,

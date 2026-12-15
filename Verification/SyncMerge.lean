@@ -3799,6 +3799,30 @@ theorem aChangedInstallIsDated (digest agreed modified : Nat) (changed : agreed 
     installedModuleSavedAt digest (some (some agreed)) modified = some modified := by
   simp [installedModuleSavedAt, changed, dated]
 
+-- Reconcile only after the engine has found that both copies changed.
+-- The manifest dates the other device's write, even if it picked earlier.
+def prefersLocalInstall (saved : Option Nat) (entry : Option ManifestEntry) : Bool :=
+  match saved, entry with
+  | some picked, some e =>
+    match e.presentSince with
+    | some written => entryIsMember e && Decidable.decide (written < picked)
+    | none => false
+  | _, _ => false
+
+theorem anUndatedInstallNeverWins (entry : Option ManifestEntry) :
+    prefersLocalInstall none entry = false := by
+  cases entry <;> rfl
+
+theorem anAgreedInstallNeverWins (digest modified : Nat) (entry : Option ManifestEntry) :
+    prefersLocalInstall (installedModuleSavedAt digest (some (some digest)) modified) entry = false := by
+  rw [anAgreedInstallIsNeverDated, anUndatedInstallNeverWins]
+
+theorem aPickWinsExactlyAfterAMembersWrite (picked written : Nat) (e : ManifestEntry)
+    (stamp : e.presentSince = some written) :
+    prefersLocalInstall (some picked) (some e) = true ↔
+      entryIsMember e = true ∧ written < picked := by
+  simp [prefersLocalInstall, stamp]
+
 -- The tombstone still covers the listed revision, or it has already been reaped.
 theorem aTombstoneDeletesAnAgreedInstall (changed : Bool) (last listed : Option Nat)
     (digest modified d : Nat) :
@@ -6703,6 +6727,10 @@ def manifestEntries : List ManifestEntry :=
     [none, some ⟨some 5, some 1, none, none⟩, some ⟨some 5, some 1, some 7, some 2⟩,
      some ⟨some 5, some 1, some 7, none⟩, some ⟨none, none, some 7, none⟩,
      some ⟨some 9, some 3, some 7, some 1⟩, some emptyEntry]
+  for entry in entries do
+    for saved in [none, some 4, some 5, some 6, some 9, some 10] do
+      IO.println <| conformanceLine "prefersLocalInstall"
+        [optNat saved, optEntryCode entry, toString (prefersLocalInstall saved entry)]
   let helds : List (Option HeldFile) :=
     [none, some ⟨false, some 1, some 6⟩, some ⟨true, some 1, some 8⟩, some ⟨false, some 2, some 6⟩,
      some ⟨true, none, some 8⟩, some ⟨false, none, none⟩]

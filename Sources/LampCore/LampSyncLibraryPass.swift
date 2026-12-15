@@ -929,9 +929,13 @@ public struct LampSyncLibraryPass {
                 observed += 1
                 let record = agreed.recordForDatingInstalledModule(file.path, in: source, digest: file.digest)
                 let modified = LampFileModification.date(of: identity)
-                times[file.path] = LampSyncSavedAt.installedModuleSavedAt(
+                let saved = LampSyncSavedAt.installedModuleSavedAt(
                     digest: file.digest, record: record, modified: modified
                 )
+                times[file.path] = saved
+                if LampSyncSavedAt.prefersLocalInstall(savedAt: saved, over: manifest.entry(at: file.path)) {
+                    passLibrary.gathered.preferArchive(file.path, at: file.url)
+                }
                 if agreed.migratedInstalledModuleDates != true, record?.uploadedDigest == file.digest,
                    modified.timeIntervalSince1970 != 0 {
                     arrivals.append((file, identity))

@@ -1189,10 +1189,15 @@ struct LampSyncLibraryPassInstallChecksTests {
         _ = try await client.pass()
         _ = try await other.pass()
         try #require(other.lastOutcome?.failures == [])
-        try await client.library.install(from: extra.file(in: client.root, content: "Local"))
+        // The later upload still wins for installed notes and writings.
+        _ = try await LampLibrary.$fixedMilliseconds.withValue(10_000) {
+            try await client.library.install(from: extra.file(in: client.root, content: "Local"))
+        }
         let remote = try extra.file(in: other.root, content: "Remote")
-        try await other.library.install(from: remote)
-        _ = try await other.pass()
+        try await LampLibrary.$fixedMilliseconds.withValue(20_000) {
+            try await other.library.install(from: remote)
+            _ = try await other.pass()
+        }
         let bytes = try Data(contentsOf: remote)
         try #require(client.store.body(at: extra.path) == bytes)
 
@@ -1207,6 +1212,46 @@ struct LampSyncLibraryPassInstallChecksTests {
         let side = LampSyncLibrarySide(library: client.library, workspace: client.root) { _ in Data() }
         let republish = try await side.reconcile([extra.path: remote])
         #expect(republish.isEmpty)
+    }
+
+    @Test(arguments: [(0, false), (9_000, false), (10_000, false), (11_000, false), (11_000, true)])
+    func onlyALaterUnagreedPickReplacesTheServerCopy(picked: Int, agreedElsewhere: Bool) async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let study = SyncModuleFixture.study
+        let path = study.path
+        let file = try study.file(in: client.root, content: "Local")
+        let local = try Data(contentsOf: file)
+        let digest = LampSyncContentRevision.digest(for: local)
+        _ = try await LampLibrary.$fixedMilliseconds.withValue(Int64(picked)) {
+            try await client.library.install(from: file)
+        }
+        var records = LampSyncFileRecords()
+        records.recordInstall(path, in: client.source, revision: "old", digest: "original")
+        if agreedElsewhere {
+            records.recordInstall(path, in: "other", revision: "another", digest: digest)
+        }
+        try records.save(toLibraryAt: client.library.rootURL)
+        let remote = try Data(contentsOf: study.file(in: client.root, content: "Remote"))
+        let revision = try await client.store.write(remote, to: path, condition: .ifAbsent)
+        let manifest = try LampSyncLibraryManifest().recordingWrite(
+            path, revision: revision, replacing: nil, at: 10_000
+        )
+        try await client.store.seed(.init(manifest: manifest))
+
+        _ = try await LampLibrary.$fixedMilliseconds.withValue(12_000) { try await client.pass() }
+
+        let outcome = try #require(client.lastOutcome)
+        let wins = picked > 10_000 && !agreedElsewhere
+        let expected = wins ? local : remote
+        #expect(outcome.failures.isEmpty)
+        #expect(outcome.reconciled.contains(path))
+        #expect(outcome.uploaded.contains(path) == wins)
+        #expect(client.store.body(at: path) == expected)
+        let installed = try #require(try await client.library.installedModuleFiles().first)
+        #expect(try Data(contentsOf: installed.fileURL) == expected)
+        #expect(client.record(path)?.uploadedDigest == LampSyncContentRevision.digest(for: expected))
+        try await LampLibrary.$fixedMilliseconds.withValue(13_000) { try await client.expectQuietPass() }
     }
 
     @Test func aModuleChangedDuringTheMergeDownloadIsLeftAlone() async throws {
@@ -1283,7 +1328,10 @@ struct LampSyncLibraryPassInstallChecksTests {
         let previous = try #require(client.record(study.path))
 
         // Both paths changed on both devices since the same agreement.
-        try await client.library.install(from: study.file(in: client.root, content: "Local"))
+        // An undated copy must reach the server archive's schema check.
+        _ = try await LampLibrary.$fixedMilliseconds.withValue(0) {
+            try await client.library.install(from: study.file(in: client.root, content: "Local"))
+        }
         try await client.library.setPersonalVerseNote(reference: 1_001_002, content: "Mine")
         try await other.library.setPersonalVerseNote(reference: 1_001_003, content: "Theirs")
         _ = try await other.pass()

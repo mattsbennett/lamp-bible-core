@@ -396,3 +396,6 @@ covers which installs can outlive a deletion after a source switch or restore.
 
 0178 (a client settings part owns plan progress) keeps a removal in the
 phone’s library from unfollowing a plan on every device.
+
+0179 (a later local pick wins over an installed module’s manifest write)
+covers which whole archive survives when both copies changed.
