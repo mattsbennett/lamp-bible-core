@@ -415,20 +415,26 @@ It records presence only for items the ledger would delete, and the pass
 publishes that presence with the module. A retry sees the editable record
 and applies the ledger, as later syncs do.
 
-A device holding a later record answers an older writer's undated file
-with its own export on the next pass (`aRecordTheFileLacksGoesBackUp`).
+A device holding a later record cannot agree its own export with an
+older writer's undated file (`aRecordTheFileLacksGoesBackUp`).
 Two libraries holding different timed records therefore meet at the join
 (`joinRecord_comm`). The `moduleExportAgreed` table checks when the pass
 may record its own export as agreed with the module record.
 
 For the rows of a module, collection or highlight set, `fileAnswers`
 counts a copy taken, a matching version or a conflict set aside for the
-reader. Only keys held in the resulting export need answers. A stable
-merge that kept a missing or later row sends its export back in the same
-pass, conditional on the downloaded revision (`aKeptRowGoesBackUp`).
-Otherwise the library can agree its own encoding (`exportAnswersTheFile`,
-`aMergeThatTookEverythingAgrees`, `aSetAsideCopyWaits`). Swift tests cover
-the export scope, revision checks and conditional upload.
+reader. Only keys held in the resulting export need answers. The theorems
+cover the pure agreement decision in `exportAnswersTheFile`. Keeping a
+different local version prevents agreement (`aKeptRowGoesBackUp`). A stable
+merge can agree after taking the incoming copy or setting it aside
+(`aMergeThatTookEverythingAgrees`, `aSetAsideCopyWaits`).
+
+Swift tests check that a stable merge sends a missing row or a later
+module record back in the same pass (`aRestoredItemGoesBackUpOnDownload`,
+`aDroppedRenameTimeGoesBackUp`). The send requires the revision read by
+the download (`aLaterNoteAndAnIncomingVerseGoUpTogether`). A competing
+write after that read prevents the send, and a refusal leaves the
+downloaded digest for the next pass (`aRefusedRepairKeepsTheDownloadAndRetries`).
 
 A local deletion records each item in the ledger and queues the module
 path after commit, dated at least one millisecond past the record time.

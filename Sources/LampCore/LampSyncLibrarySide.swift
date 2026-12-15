@@ -357,8 +357,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
 
     // MARK: - Installing
 
-    /// Installs a file, and says what this device then holds at that path.
-    ///
+    /// Takes the merged export waiting to be sent over this download.
     public func keptOverInstall(_ path: String) async throws -> URL? {
         gathered.takeKept(path)
     }
@@ -375,6 +374,8 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         return nil
     }
 
+    /// Installs a file, and says what this device then holds at that path.
+    ///
     /// An editable collection is merged into the library, so what this device
     /// would publish afterwards is its *own* export of the merged content —
     /// different bytes from the ones that arrived, because the two clients
@@ -382,9 +383,9 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// what stops the two devices trading encodings for ever. Unless the
     /// reader changed the collection while the pass ran (`Gathered`): then
     /// nil, so the change isn't recorded as sent and the next pass publishes
-    /// it. A merge that kept a row beyond the file sends its export in
-    /// this pass. An editable module also withholds agreement when the file
-    /// lacks the winning record. Installed files keep the bytes received.
+    /// it. A stable merge that kept a row or winning module record beyond
+    /// the file sends its export in this pass. Installed files keep the
+    /// bytes received.
     @discardableResult
     public func install(_ path: String, from url: URL) async throws -> String? {
         gathered.keep(nil, over: path)
@@ -614,10 +615,9 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         let agrees = LampSyncEditableModules.answersOwnExport(
             unchanged: unchanged, held: result.heldRecord ?? result.arrivedRecord, arrived: result.arrivedRecord
         )
-        guard agrees || result.heldBeyondFile else { return nil }
         return answer(
             path, export: (file, try? LampSyncContentRevision.digest(forFileAt: file)),
-            unchanged: unchanged, heldBeyondFile: result.heldBeyondFile
+            unchanged: unchanged, heldBeyondFile: result.heldBeyondFile || !agrees
         )
     }
 

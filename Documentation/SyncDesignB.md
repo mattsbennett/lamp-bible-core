@@ -199,7 +199,8 @@ record won and nothing changed concurrently. That lets different encodings
 of the same content settle. A conflict set aside waits for the reader.
 A skipped incoming row alone requires no upload.
 
-If the merge kept a row missing from the file or a later version of one,
+If the merge kept a row missing from the file, a later version of one
+or a winning module record the file lacks,
 send the stable merged export in this pass, conditional on the revision
 downloaded. Until that succeeds, keep the downloaded digest so a refusal
 or a missing revision leaves work for the next pass.

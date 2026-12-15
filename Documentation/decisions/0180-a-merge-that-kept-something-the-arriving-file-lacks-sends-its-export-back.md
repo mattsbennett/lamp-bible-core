@@ -5,7 +5,7 @@ the gather, though the merge could keep a row the file lacked. Presence
 travelled and content didn't, so a restored item stayed on one device for
 good. A library now records its own export as agreed only when the file
 answers for every row it holds, and sends a stable merge that kept a
-missing or later row back in the same pass.
+missing row, a later local copy or a winning module record back in the same pass.
 
 ## Considered options
 
@@ -17,7 +17,8 @@ missing or later row back in the same pass.
 ## Consequences
 
 - A copy set aside as a conflict waits for the reader.
-- A row the file has and this library skipped never triggers an upload.
+- A key the file carries counts as answered even if the importer refuses
+  the row. Keeping a later local copy still triggers an upload.
 - The upload requires the revision just downloaded. With no revision or
   a refused write, the downloaded digest leaves the change for the next pass.
 - A file read between another device's upload and its bundle update is

@@ -173,6 +173,124 @@ struct LampSyncEditableModulePassTests {
         #expect(try await holdsItem(.writing, in: a.library))
     }
 
+    @Test(arguments: [1_000_001, 67_001_001])
+    func aRefusedNoteOnBothDevicesDoesNotBounce(reference: Int) async throws {
+        try await withClients { a, b in
+            let path = "Notes/notes.lamp"
+            for client in [a, b] {
+                try await client.library.setPersonalVerseNote(reference: reference, content: "Refused")
+            }
+            _ = try await a.pass()
+            _ = try await b.pass()
+            _ = try await a.pass()
+            try await requireAgreedExport(b, path)
+            try await a.library.setPersonalVerseNote(reference: first, content: "New")
+            _ = try await a.pass()
+            try #require(a.lastOutcome?.uploaded == [path])
+            try await settle(b, a)
+            #expect(try await b.library.verseNotes(reference: first).first?.content == "New")
+            #expect(try await b.library.verseNotes(reference: reference).first?.content == "Refused")
+        }
+    }
+
+    // The compiler refuses these marks today. A file that already carries
+    // one still answers for the same mark in the library.
+    @Test(arguments: [19_001_001, 67_001_001])
+    func aRefusedHighlightStillAnswersItsKey(reference: Int) async throws {
+        try await withClients { a, b in
+            let path = try await a.holding(.highlights).path
+            let moduleID = try #require(LampSyncFolderLayout.remoteModuleID(of: path))
+            let end = reference == 19_001_001 ? 0 : 7
+            try await b.library.saveVerseHighlight(
+                translationID: "KJVs", reference: reference, startOffset: 0, endOffset: end, setID: "set-1"
+            )
+            let database = a.root.appendingPathComponent("changed.sqlite")
+            try LampZlib.decompress(#require(a.store.body(at: path)), to: database)
+            let queue = try DatabaseQueue(path: database.path)
+            try await queue.write { db in
+                try db.execute(sql: "UPDATE highlights SET ref = ?, ec = ?", arguments: [reference, end])
+                try db.execute(sql: "UPDATE highlight_meta SET last_modified = 4102444800, name = 'New'")
+            }
+            try queue.close()
+            let file = a.root.appendingPathComponent("changed.lamp")
+            try LampZlib.compress(Data(contentsOf: database)).write(to: file)
+            let merged = try await b.library.importHighlightSetForSyncReporting(
+                from: file, setID: "set-1", moduleID: moduleID
+            )
+            #expect(merged.after?.set.name == "New")
+            #expect(!merged.heldBeyondFile)
+        }
+    }
+
+    @Test func aMissingLegacyVerseInMyNotesGoesBackUp() async throws {
+        try await withClients { a, b in
+            let path = "Notes/notes.lamp"
+            try await b.library.saveVerseNote(LampVerseNote(
+                id: "legacy", reference: first, content: "Legacy", lastModified: modified
+            ), preserveLastModified: true)
+            _ = try await b.pass()
+            try await requireAgreedExport(b, path)
+            let empty = try await a.library.personalArchive(.notes, moduleID: "notes")
+            _ = try await a.store.write(empty, to: path, condition: .unconditional)
+            _ = try await b.pass()
+            try #require(b.lastOutcome?.uploaded == [path])
+            let sent = try await b.reading(path)
+            #expect(try await sent.verseNotes(reference: first).first?.content == "Legacy")
+            try await b.expectQuietPass()
+        }
+    }
+
+    private final class RefusingStore: LampSyncLibraryPassInstallChecksTests.MemoryStore, @unchecked Sendable {
+        enum Interruption {
+            case replace(Data)
+            case refuse
+        }
+        @TaskLocal static var interruption: Interruption?
+
+        override func write(fileAt url: URL, to path: String, condition: LampSyncWriteCondition) async throws -> String? {
+            if path == "Notes/notes.lamp", let interruption = Self.interruption {
+                switch interruption {
+                case .replace(let winner):
+                    _ = try await super.write(winner, to: path, condition: .unconditional)
+                case .refuse:
+                    throw LampSyncConditionalWrite.WriteError.conflict
+                }
+            }
+            return try await super.write(fileAt: url, to: path, condition: condition)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func aRefusedRepairKeepsTheDownloadAndRetries(serverChanged: Bool) async throws {
+        let b = try Client(sharing: RefusingStore())
+        defer { b.remove() }
+        let path = try await b.holding(.notes).path
+        let empty = try LampPersonalNotesFile.archive([], moduleID: "notes")
+        let revision = try await b.store.write(empty, to: path, condition: .unconditional)
+        let winner = try LampPersonalNotesFile.archive([
+            LampVerseNote(id: "extra", reference: first + 1, content: "Extra", lastModified: modified)
+        ], moduleID: "notes")
+        try await requireAgreedExport(b, path)
+        // The competing PUT lands after the GET, just before the repair's condition is tested.
+        _ = try await RefusingStore.$interruption.withValue(serverChanged ? .replace(winner) : .refuse) {
+            try await b.pass()
+        }
+        #expect(b.lastOutcome?.reconciled == [path])
+        #expect(b.lastOutcome?.uploaded == [])
+        #expect(b.lastOutcome?.failures == ["\(path): \(LampSyncConditionalWrite.WriteError.conflict.localizedDescription)"])
+        #expect(b.store.body(at: path) == (serverChanged ? winner : empty))
+        #expect(b.record(path)?.installedRevision == revision)
+        #expect(b.record(path)?.uploadedDigest == LampSyncContentRevision.digest(for: empty))
+        _ = try await b.pass()
+        try #require(b.lastOutcome?.uploaded == [path])
+        let sent = try await b.reading(path)
+        #expect(try await sent.verseNotes(reference: first).first?.content == "In the beginning.")
+        if serverChanged {
+            #expect(try await sent.verseNotes(reference: first + 1).first?.content == "Extra")
+        }
+        try await b.expectQuietPass()
+    }
+
     @Test func aLaterNoteAndAnIncomingVerseGoUpTogether() async throws {
         try await withClients { a, b in
             let path = try await b.holding(.notes).path
@@ -249,6 +367,38 @@ struct LampSyncEditableModulePassTests {
             let sent = try await b.reading(path).personalDevotional(id: "advent")
             #expect(sent?.lastModified == local.lastModified)
             #expect(sent?.mediaJSON == "[]")
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func enrichingAWritingRespectsDifferentBlocks(newer: Bool) async throws {
+        try await withClients { a, b in
+            let path = "Writing/writing.lamp"
+            let local = LampDevotional(
+                id: "advent", moduleID: LampPersonalModule.writing.id, moduleName: "My Writing",
+                title: "Advent", content: "Text",
+                contentJSON: #"[{"type":"paragraph","id":"local","content":{"text":"Text"}}]"#,
+                created: modified, lastModified: modified
+            )
+            try await b.library.savePersonalDevotional(local, preserveLastModified: true)
+            _ = try await b.pass()
+            try await requireAgreedExport(b, path)
+            let incoming = LampDevotional(
+                id: local.id, moduleID: local.moduleID, moduleName: local.moduleName,
+                title: local.title, content: local.content,
+                contentJSON: #"[{"type":"paragraph","id":"remote","content":{"text":"Text"}}]"#,
+                mediaJSON: "[]", created: modified, lastModified: newer ? modified.addingTimeInterval(1) : modified
+            )
+            let file = try LampPersonalWritingFile.archive([incoming], moduleID: "writing")
+            _ = try await a.store.write(file, to: path, condition: .unconditional)
+            _ = try await b.pass()
+            #expect(b.lastOutcome?.uploaded == [])
+            #expect(b.lastOutcome?.failures == [])
+            let held = try #require(try await b.library.personalDevotional(id: local.id))
+            #expect(held.contentJSON == (newer ? incoming.contentJSON : local.contentJSON))
+            #expect(held.lastModified == incoming.lastModified)
+            #expect(try await b.library.pendingSyncConflicts().count == (newer ? 0 : 1))
+            try await b.expectQuietPass()
         }
     }
 
@@ -376,8 +526,8 @@ struct LampSyncEditableModulePassTests {
         _ = try await b.store.write(olderFile(flag: 0.databaseValue), to: notes, condition: .unconditional)
         #expect(try await b.pass().contains(notes))
         #expect(try await items(.notes, in: b.library) == ["a"])
-        _ = try await b.pass()
         #expect(b.lastOutcome?.uploaded.contains(notes) == true)
+        try await b.expectQuietPass()
         let database = b.root.appendingPathComponent("sent.sqlite")
         try LampZlib.decompress(#require(b.store.body(at: notes)), to: database)
         let queue = try DatabaseQueue(path: database.path)
@@ -396,6 +546,9 @@ struct LampSyncEditableModulePassTests {
         try #require(a.lastOutcome?.uploaded.contains(notes) == true)
         _ = try await a.store.write(olderFile(), to: notes, condition: .unconditional)
         let order = bFirst ? [b, a] : [a, b]
+        try await requireAgreedExport(order[0], notes)
+        _ = try await order[0].pass()
+        #expect(order[0].lastOutcome?.uploaded == [notes])
         for _ in 0..<4 {
             for client in order {
                 _ = try await client.pass()
@@ -1504,6 +1657,36 @@ extension LampSyncEditableModulePassTests {
             #expect(span.result.importedCount == 1)
             #expect(span.result.skippedCount == 1)
             #expect(try await items(.notes, in: a.library) == ["Entry"])
+            try await add("b", kind: .notes, in: a)
+            let again = try await a.library.mergeEditableModuleForSync(
+                from: file, expectedID: "study", expectedKind: .notes
+            )
+            // Only a row that lost its verse key leaves the second note unanswered.
+            #expect(again.result.heldBeyondFile == change.hasPrefix("verse_id"))
+        }
+    }
+
+    @Test func aMalformedWritingStillAnswersItsID() async throws {
+        try await withClients { a, _ in
+            try await create(.devotional, in: a)
+            try await add("a", kind: .devotional, in: a)
+            let file = a.root.appendingPathComponent("study.lamp")
+            let schema = LampPersonalWritingFile.schema.replacingOccurrences(of: "title TEXT NOT NULL", with: "title TEXT")
+            try LampPersonalFile.archive(
+                kind: .devotional, moduleID: "study", schema: LampPersonalFile.metaSchema + schema
+            ) { db in
+                try LampPersonalWritingFile.write([], moduleID: "study", into: db)
+                try db.execute(sql: """
+                    INSERT INTO devotional_entries (id, module_id, content_json, created)
+                    VALUES ('a', 'study', 'Text', 1)
+                    """)
+            }.write(to: file)
+            let span = try await a.library.mergeEditableModuleForSync(
+                from: file, expectedID: "study", expectedKind: .devotional
+            )
+            #expect(span.result.skippedCount == 1)
+            #expect(!span.result.heldBeyondFile)
+            #expect(try await items(.devotional, in: a.library) == ["a"])
         }
     }
 

@@ -3580,11 +3580,14 @@ public actor LampLibrary {
     }
 
     private func mergeImportedWritings(
-        _ devotionals: [LampDevotional], destination: String, forSync: Bool, firstConversion: Bool, in db: Database
+        _ devotionals: [LampDevotional], destination: String, forSync: Bool, firstConversion: Bool,
+        refusedIDs: Set<LampExactID> = [], in db: Database
     ) throws -> (result: WritingImportResult, heldBeyondFile: Bool) {
-        var answered = Set<LampExactID>()
+        var answered = refusedIDs
         var skipped: [(id: String, title: String)] = []
         let imported: [LampDevotional] = try devotionals.compactMap { devotional in
+            let key = LampExactID(devotional.id)
+            if forSync { answered.insert(key) }
             let deleted = try forSync && Self.isDeleted(
                 db, .devotional, devotional.id,
                 itemModified: devotional.lastModified.map { Int($0.timeIntervalSince1970) }
@@ -3592,7 +3595,7 @@ public actor LampLibrary {
             if deleted && !firstConversion { return nil }
             // Keep the writing's own time even when a hand import or
             // first conversion has to record it present again.
-            func saveImported(_ writing: LampDevotional, answeredByFile: Bool = true) throws -> LampDevotional? {
+            func saveImported(_ writing: LampDevotional) throws -> LampDevotional? {
                 guard case .written(let saved, _) = try writePersonalDevotional(
                     writing, preserveLastModified: true, condition: nil,
                     recordingPresence: !forSync || deleted, importingIn: db
@@ -3600,11 +3603,21 @@ public actor LampLibrary {
                     skipped.append((writing.id, writing.title))
                     return nil
                 }
-                if forSync && answeredByFile { answered.insert(LampExactID(saved.id)) }
+                if forSync && writing.id.isEmpty { answered.insert(LampExactID(saved.id)) }
                 return saved
             }
-            if let local = try storedWriting(db, moduleID: destination, id: devotional.id) {
-                let (sameCore, sameContent) = Self.compareWriting(local, devotional)
+            if var local = try storedWriting(db, moduleID: destination, id: devotional.id) {
+                // Fill missing fields before deciding. A difference in the
+                // other field can still require a conflict or a newer copy.
+                let enrich = (local.mediaJSON == nil && devotional.mediaJSON != nil
+                              || local.contentJSON == nil && devotional.contentJSON != nil)
+                    && local.differingAuthoredFields(from: devotional).isEmpty
+                if enrich {
+                    local.mediaJSON = local.mediaJSON ?? devotional.mediaJSON
+                    local.contentJSON = local.contentJSON ?? devotional.contentJSON
+                    if !forSync { return try saveImported(local) }
+                }
+                let sameContent = Self.compareWriting(local, devotional).sameContent
                 let localTime = local.lastModified.map { Int($0.timeIntervalSince1970) }
                 let remoteTime = devotional.lastModified.map { Int($0.timeIntervalSince1970) }
                 let decision = LampSyncMerge.decide(
@@ -3617,25 +3630,15 @@ public actor LampLibrary {
                 // they asked for still stops and says so, because there is
                 // someone right there to tell.
                 let outcome = LampSyncMerge.importOutcome(decision, forSync: forSync)
-                let answeredByFile = LampSyncMerge.fileAnswers(
+                if forSync && !LampSyncMerge.fileAnswers(
                     outcome, localModified: localTime, incomingModified: remoteTime, sameContent: sameContent
-                )
-                if sameCore,
-                   (local.mediaJSON == nil && devotional.mediaJSON != nil
-                    || local.contentJSON == nil && devotional.contentJSON != nil) {
-                    var enriched = local
-                    enriched.mediaJSON = local.mediaJSON ?? devotional.mediaJSON
-                    enriched.contentJSON = local.contentJSON ?? devotional.contentJSON
-                    // Enrichment keeps the local second, even if the
-                    // arriving metadata belongs to an older save.
-                    return try saveImported(enriched, answeredByFile: answeredByFile)
-                }
+                ) { answered.remove(key) }
                 switch outcome {
                 case .stop:
                     throw LampLibraryError.importConflict("Your writing “\(local.title)”")
                 case .setAside, .keepLocal:
-                    if forSync && answeredByFile { answered.insert(LampExactID(local.id)) }
                     if outcome == .setAside { try Self.stashConflict(db, devotional: devotional) }
+                    if enrich { return try saveImported(local) }
                     if deleted { try Self.recordPresence(db, .devotional, local.id) }
                     return nil
                 case .takeIncoming:
@@ -5457,6 +5460,8 @@ public actor LampLibrary {
         let record: ModuleRecord
         let items: EditableItems
         let malformedCount: Int
+        let refusedVerses: Set<Int>
+        let refusedWritingIDs: Set<LampExactID>
         let backupCreated: Int64?
     }
 
@@ -5501,21 +5506,31 @@ public actor LampLibrary {
             // a malformed row. Conversion has to keep the whole file or
             // leave it installed, including a writing with no stable ID.
             var malformedCount = 0
-            func malformed() throws -> Bool {
+            var refusedVerses = Set<Int>()
+            var refusedWritingIDs = Set<LampExactID>()
+            func malformed(_ row: Row) throws -> Bool {
                 guard !convertingInstall else { throw LampLibraryError.unsupportedModuleSchema }
+                // Even an unreadable body can carry the key of a held row.
+                if kind == .notes {
+                    if case .int64(let verse) = (row["verse_id"] as DatabaseValue).storage {
+                        refusedVerses.insert(Int(verse))
+                    }
+                } else if let id: String = row["id"] {
+                    refusedWritingIDs.insert(LampExactID(id))
+                }
                 malformedCount += 1
                 return false
             }
             func accept(_ row: Row) throws -> Bool {
-                guard let entryID: String = row["id"] else { return try malformed() }
+                guard let entryID: String = row["id"] else { return try malformed(row) }
                 if kind == .notes {
                     let verse: DatabaseValue = row["verse_id"]
                     guard case .int64 = verse.storage, (row["content"] as String?) != nil
-                    else { return try malformed() }
+                    else { return try malformed(row) }
                 } else {
                     guard !convertingInstall || !entryID.isEmpty,
                           (row["title"] as String?) != nil, (row["content_json"] as String?) != nil
-                    else { return try malformed() }
+                    else { return try malformed(row) }
                 }
                 return true
             }
@@ -5537,7 +5552,8 @@ public actor LampLibrary {
             }
             let created: Int64? = restoring ? Int64.fromDatabaseValue(meta["created"] ?? .null) : nil
             return EditableArchive(id: id, kind: kind, record: record, items: items,
-                                   malformedCount: malformedCount, backupCreated: created)
+                                   malformedCount: malformedCount, refusedVerses: refusedVerses,
+                                   refusedWritingIDs: refusedWritingIDs, backupCreated: created)
         }
     }
 
@@ -5559,7 +5575,7 @@ public actor LampLibrary {
         case .notes(let notes, let media):
             let result = try mergeImportedNotes(
                 notes, destination: id, forSync: forSync, firstConversion: keepDeleted,
-                carriesMedia: media, in: db
+                carriesMedia: media, refusedVerses: archive.refusedVerses, in: db
             )
             return EditableModuleImportResult(
                 module: module, heldRecord: held, arrivedRecord: record,
@@ -5569,7 +5585,8 @@ public actor LampLibrary {
             )
         case .writings(let writings):
             let (result, beyond) = try mergeImportedWritings(
-                writings, destination: id, forSync: forSync, firstConversion: keepDeleted, in: db
+                writings, destination: id, forSync: forSync, firstConversion: keepDeleted,
+                refusedIDs: archive.refusedWritingIDs, in: db
             )
             return EditableModuleImportResult(
                 module: module, heldRecord: held, arrivedRecord: record,
@@ -7558,7 +7575,8 @@ public actor LampLibrary {
                 }
                 let highlights = try readModuleHighlights(
                     in: db,
-                    referenceRange: 1_000_000...66_999_999
+                    // Sync needs even the keys the importer will refuse.
+                    referenceRange: forSync ? Int.min...Int.max : 1_000_000...66_999_999
                 )
                 // Both formats name the sets independently of their marks.
                 // A compact file carries one set, a library archive can carry many.
@@ -7706,14 +7724,17 @@ public actor LampLibrary {
 
     private func mergeImportedNotes(
         _ notes: [LampVerseNote], destination: String, forSync: Bool, firstConversion: Bool,
-        carriesMedia: Bool, in db: Database
+        carriesMedia: Bool, refusedVerses: Set<Int> = [], in db: Database
     ) throws -> (importedCount: Int, skippedCount: Int, skipped: [(id: String, title: String)], heldBeyondFile: Bool) {
-        var answered = Set<Int>()
+        var answered = refusedVerses
         var skipped: [(id: String, title: String)] = []
         let importTimestamp = Int(Date().timeIntervalSince1970)
         var importedCount = 0
         var skippedCount = 0
         for note in notes {
+            // A refused row still carries its verse. Several legacy IDs
+            // can answer for one verse, so keep any earlier answer.
+            let firstAnswer = forSync && answered.insert(note.reference).inserted
             guard let components = Self.importableReference(note.reference) else {
                 skippedCount += 1
                 continue
@@ -7748,10 +7769,10 @@ public actor LampLibrary {
                     throw LampLibraryError.importConflict("Your note on \(Self.notePlace(note.reference))")
                 }
                 if outcome != .takeIncoming {
-                    if forSync && LampSyncMerge.fileAnswers(
+                    if firstAnswer && !LampSyncMerge.fileAnswers(
                         outcome, localModified: existingTimestamp, incomingModified: incomingTimestamp,
                         sameContent: pair.sameContent
-                    ) { answered.insert(note.reference) }
+                    ) { answered.remove(note.reference) }
                     if outcome == .setAside { try Self.stashConflict(db, note: incoming) }
                     if deleted { try Self.recordPresence(db, .note, id) }
                     skippedCount += 1
@@ -7786,7 +7807,6 @@ public actor LampLibrary {
                 let own = LampPersonalSaveStamp.stamp(of: Date(timeIntervalSince1970: Double(storedSecond)))
                 try Self.recordPresence(db, .note, id, at: max(Self.nowMilliseconds(), own))
             }
-            if forSync { answered.insert(note.reference) }
             importedCount += 1
         }
         // My Notes exports legacy IDs too. A module exports only its own verse keys.
@@ -7889,6 +7909,13 @@ public actor LampLibrary {
                     ])
                 if !forSync || setDeleted { try Self.recordPresence(db, .highlightSet, setID) }
                 for highlight in setHighlights {
+                    let color = normalizedHighlightColor(highlight.color)
+                    let key = Self.highlightKey(
+                        setID: setID, reference: highlight.reference,
+                        start: highlight.startOffset, end: highlight.endOffset,
+                        style: highlight.style.rawValue, color: color
+                    )
+                    if forSync { answeredMarks.insert(key) }
                     let components = LampBibleReferenceFormatter.components(of: highlight.reference)
                     guard (1...66).contains(components.book),
                           components.chapter > 0,
@@ -7898,18 +7925,11 @@ public actor LampLibrary {
                         skippedCount += 1
                         continue
                     }
-                    let color = normalizedHighlightColor(highlight.color)
-                    let key = Self.highlightKey(
-                        setID: setID, reference: highlight.reference,
-                        start: highlight.startOffset, end: highlight.endOffset,
-                        style: highlight.style.rawValue, color: color
-                    )
                     let deleted = try forSync && Self.isDeleted(db, .highlight, key, itemModified: nil)
                     if deleted && !firstConversion {
                         skippedCount += 1
                         continue
                     }
-                    if forSync { answeredMarks.insert(key) }
                     let exists = try Bool.fetchOne(db, sql: """
                         SELECT EXISTS(
                             SELECT 1 FROM highlights
@@ -7947,9 +7967,9 @@ public actor LampLibrary {
                     let themeKey = Self.highlightThemeKey(
                         setID: setID, color: theme.color, style: theme.style.rawValue
                     )
+                    if forSync { answeredThemes.insert(themeKey) }
                     let deleted = try forSync && Self.isDeleted(db, .highlightTheme, themeKey, itemModified: nil)
                     if deleted && !firstConversion { continue }
-                    if forSync { answeredThemes.insert(themeKey) }
                     if !forSync || deleted { try Self.recordPresence(db, .highlightTheme, themeKey) }
                     try db.execute(sql: """
                         INSERT INTO highlight_themes (set_id, color, style, name, description)
