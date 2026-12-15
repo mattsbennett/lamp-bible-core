@@ -1154,6 +1154,12 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         manifest: LampSyncLibraryManifest,
         highlightModuleID: (String) -> String?
     ) async throws -> EditableCollections {
+        // A client can still apply tombstones after any export throws.
+        // Protect every requested kind before starting the first one.
+        let notes = kinds.contains(.notes) ? gathered.recordModules(of: .notes, from: modules) : nil
+        let writings = kinds.contains(.writing) ? gathered.recordModules(of: .devotional, from: modules) : nil
+        if kinds.contains(.highlights) { gathered.gatheringHighlights() }
+
         var candidates: [LampSyncLocalFiles.Candidate] = []
         var refused: [String: String] = [:]
         var keptInstalled: [LampSyncLocalFiles.Candidate] = []
@@ -1196,10 +1202,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
 
         // Each revision read before its export, so a change between the two
         // reads as one made since: one needless publish, never a lost one.
-        // Record the modules first. A client can still apply tombstones
-        // after the collection export throws.
-        if kinds.contains(.notes) {
-            let notes = gathered.recordModules(of: .notes, from: modules)
+        if let notes {
             gathered.gathered(.note, at: try await library.personalRevision(of: .note))
             candidates.append(try LampSyncLocalFiles.personalModuleCandidate(
                 remoteModuleID: Self.remoteNotesModuleID,
@@ -1211,8 +1214,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             ))
             try await exportModules(notes)
         }
-        if kinds.contains(.writing) {
-            let writings = gathered.recordModules(of: .devotional, from: modules)
+        if let writings {
             gathered.gathered(.devotional, at: try await library.personalRevision(of: .devotional))
             do {
                 candidates.append(try LampSyncLocalFiles.personalModuleCandidate(
@@ -1232,7 +1234,6 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         }
         var skipped: [String] = []
         if kinds.contains(.highlights) {
-            gathered.gatheringHighlights()
             let sets = try await library.highlightSets()
             var moduleIDsBySet: [String: String] = [:]
             var states: [String: String] = [:]
@@ -1286,6 +1287,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     }
 
     /// Pictures left on the server for absent notes and writing modules.
+    /// Editable modules count as held only for kinds gathered on this side.
     /// After gathering the personal kinds, pass the manifest's live member
     /// paths and the removals still queued here. An arriving module needs
     /// its pictures unless this pass will remove it. Add the result to

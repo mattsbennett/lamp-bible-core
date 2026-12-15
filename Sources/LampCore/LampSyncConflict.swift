@@ -1,4 +1,5 @@
 import Foundation
+import LampModuleKit
 
 /// Two copies awaiting a choice, including disagreements carried over from another library.
 ///
@@ -72,7 +73,7 @@ public struct LampSyncConflict: Identifiable, Equatable, Sendable {
     public let thisDevicePreview: String
     public let otherDevicePreview: String
     /// What the two versions actually disagree about, in the order a reader
-    /// meets it. Empty only if the disagreement has since been edited away.
+    /// meets it. The library hides a pair once its contents agree.
     public let differences: [Difference]
     public let detected: Date
 
@@ -361,10 +362,13 @@ extension LampSyncConflict {
         and incoming: LampVerseNote
     ) -> [Difference] {
         var differences: [Difference] = []
-        if !same(local.title, incoming.title) { differences.append(.title) }
+        if local.title != incoming.title { differences.append(.title) }
         if local.content != incoming.content { differences.append(.body) }
         if local.verseReferences != incoming.verseReferences { differences.append(.verses) }
         if local.footnotes != incoming.footnotes { differences.append(.footnotes) }
+        if !LampSyncJSONComparison.sameValue(local.mediaJSON, incoming.mediaJSON) {
+            differences.append(.attachments)
+        }
         return differences
     }
 }

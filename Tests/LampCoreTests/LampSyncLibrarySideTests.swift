@@ -127,6 +127,20 @@ struct LampSyncLibrarySideTests {
     func aFailedPersonalExportStillProtectsAnEditedModule(
         kind: LampPersonalDataKind, moduleKind: LampModuleKind, filename: String, path: String
     ) async throws {
+        try await checkFailedExport(kinds: [kind], moduleKind: moduleKind, filename: filename, path: path)
+    }
+
+    @Test(arguments: [false, true])
+    func aFailedNotesExportStillProtectsLaterKinds(highlights: Bool) async throws {
+        try await checkFailedExport(
+            kinds: highlights ? [.notes, .writing, .highlights] : [.notes, .writing],
+            moduleKind: .devotional, filename: "notes.lamp", path: "Writing/draft.lamp"
+        )
+    }
+
+    private func checkFailedExport(
+        kinds: Set<LampPersonalDataKind>, moduleKind: LampModuleKind, filename: String, path: String
+    ) async throws {
         let (library, root, workspace) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }
         try await library.createEditableModule(kind: moduleKind, name: "Draft", id: "draft")
@@ -136,7 +150,10 @@ struct LampSyncLibrarySideTests {
             at: workspace.appendingPathComponent(filename), withIntermediateDirectories: true
         )
         await #expect(throws: CocoaError.self) {
-            try await side.editableCollections(kinds: [kind]) { _ in nil }
+            try await side.editableCollections(kinds: kinds) { _ in nil }
+        }
+        if kinds.contains(.highlights) {
+            #expect(!side.gathered.agrees(highlightSet: "unread", before: "old", after: "new"))
         }
         try await library.renameEditableModule(id: "draft", name: "Edited")
         await #expect(throws: LampSyncBundlePass.ChangedDuringPass.self) {

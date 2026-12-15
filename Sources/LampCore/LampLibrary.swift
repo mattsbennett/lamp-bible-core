@@ -3847,16 +3847,17 @@ public actor LampLibrary {
 
     /// Conflicts still waiting for someone to choose a version.
     ///
-    /// Only this device's copy is read live, from the table it already lives
-    /// in, so a conflict reflects any editing done since it was raised. A
-    /// conflict whose record has since been deleted here is dropped: there is
-    /// no longer a version to choose between.
+    /// Compares the live row on this device with the copy set aside.
+    /// This sweep drops conflicts with a missing row or unreadable payload
+    /// and pairs whose contents agree by the merge comparison, even when
+    /// the save times differ.
     public func pendingSyncConflicts() throws -> [LampSyncConflict] {
         try sweepSyncConflicts(kind: nil)
     }
 
-    /// Writes once to remove this kind's conflicts with a missing local copy or
-    /// unreadable payload. Returns the remaining pairs in detection order.
+    /// Writes once to remove this kind's settled pairs and conflicts with
+    /// a missing local copy or unreadable payload. Returns the remaining
+    /// pairs in detection order.
     /// Call before showing conflicts and after deletion, before an ID can be reused.
     @discardableResult
     public func sweepStaleSyncConflicts(kind: LampSyncConflict.Kind) throws -> [LampSyncConflict] {
@@ -3882,7 +3883,8 @@ public actor LampLibrary {
         }
     }
 
-    /// Reads only this kind's live pairs in detection order, leaving even stale conflicts in place.
+    /// Reads this kind's disagreements in detection order. Hides stale and
+    /// settled pairs without deleting anything.
     public func pendingSyncConflicts(kind: LampSyncConflict.Kind) throws -> [LampSyncConflict] {
         try openUserDatabase().read { db in
             try syncConflictRows(db, kind: kind).compactMap { try pendingSyncConflict(db, row: $0) }
@@ -3911,7 +3913,8 @@ public actor LampLibrary {
         }
     }
 
-    /// Read both sides in one snapshot. A deleted live row leaves no pair.
+    /// Read both sides in one snapshot. Returns nil if either copy is
+    /// missing or the copies now agree by the merge comparison.
     public func syncConflictCopies(id: String) throws -> LampSyncConflictCopies? {
         guard let (kind, key) = LampSyncConflict.parse(id: id) else { return nil }
         return try openUserDatabase().read { db in
@@ -3930,11 +3933,13 @@ public actor LampLibrary {
         case .devotional:
             guard let incoming = LampSyncConflictPayload.devotional(from: payload),
                   let local = try storedWriting(db, moduleID: incoming.moduleID, id: itemKey) else { return nil }
+            guard !Self.compareWriting(local, incoming).sameContent else { return nil }
             return .devotional(thisDevice: local, otherDevice: incoming)
         case .note:
             guard let incoming = LampSyncConflictPayload.note(from: payload),
                   let row = try Row.fetchOne(db, sql: "SELECT * FROM personal_notes WHERE id = ?",
                                              arguments: [itemKey]) else { return nil }
+            guard try !Self.compareNote(row, incoming).sameContent else { return nil }
             return .note(thisDevice: makeVerseNote(row), otherDevice: incoming)
         case nil:
             return nil
@@ -8246,9 +8251,15 @@ public actor LampLibrary {
             content: note.content, verseReferences: note.verseReferences, footnotes: note.footnotes,
             mediaJSON: incomingMedia, lastModified: note.lastModified
         )
-        let referencesData = try JSONEncoder().encode(note.verseReferences)
+        return try compareNote(existing, incoming)
+    }
+
+    // An import has already supplied the effective title and media. A
+    // stashed copy keeps those values even if the live note changes later.
+    private static func compareNote(_ existing: Row?, _ incoming: LampVerseNote) throws -> ImportedNote {
+        let referencesData = try JSONEncoder().encode(incoming.verseReferences)
         let referencesJSON = String(decoding: referencesData, as: UTF8.self)
-        let footnotes = note.footnotes.map { footnote -> [String: String] in
+        let footnotes = incoming.footnotes.map { footnote -> [String: String] in
             var value = ["id": footnote.id, "content": footnote.content]
             if let kind = footnote.kind { value["type"] = kind }
             return value
@@ -8258,12 +8269,11 @@ public actor LampLibrary {
             options: [.sortedKeys]
         )
         let footnotesJSON = String(decoding: footnotesData, as: UTF8.self)
-        // A file predating the media column says nothing about pictures.
-        let sameContent = existingTitle == incoming.title
+        let sameContent = (existing?["title"] as String?) == incoming.title
             && (existing?["content"] as String?) == incoming.content
             && LampSyncJSONComparison.sameValue(existing?["verse_refs_json"], referencesJSON)
             && LampSyncJSONComparison.sameValue(existing?["footnotes_json"], footnotesJSON)
-            && (!carriesMedia || LampSyncJSONComparison.sameValue(existing?["media_json"], incoming.mediaJSON))
+            && LampSyncJSONComparison.sameValue(existing?["media_json"], incoming.mediaJSON)
         return ImportedNote(
             existingTimestamp: existing?["last_modified"], incoming: incoming,
             referencesJSON: referencesJSON, footnotesJSON: footnotesJSON, sameContent: sameContent

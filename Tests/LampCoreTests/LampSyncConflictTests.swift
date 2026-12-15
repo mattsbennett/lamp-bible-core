@@ -1,6 +1,7 @@
 import Foundation
 import GRDB
-import LampCore
+@testable import LampCore
+import LampModuleKit
 import Testing
 
 /// Two devices that changed the same record at the same second, which is the
@@ -1034,10 +1035,15 @@ extension LampSyncConflictTests {
         #expect(try await library.verseNotes(reference: 43_003_000).first?.content == "New edit")
     }
 
-    @Test func sweepingNotesMatchesTheAllKindsSweepForIdenticalCopies() async throws {
+    @Test(arguments: [false, true], [false, true])
+    func sweepingNotesMatchesTheAllKindsSweepForIdenticalCopies(sameSecond: Bool, byKind: Bool) async throws {
         let devices = try Devices()
         defer { devices.remove() }
         let library = devices.a
+        let writing = try await collide(devices, here: "One", there: "Two")
+        _ = try await library.importPersonalDevotional(from: writing, forSync: true)
+        let other = try await storedConflicts(devices)
+        try #require(other.count == 1)
         let file = try await collideNotes(devices, here: "Here", there: "There")
         _ = try await library.importPersonalStudyData(from: file, forSync: true)
         let id = "note:personal-notes:43003016"
@@ -1045,14 +1051,258 @@ extension LampSyncConflictTests {
             Issue.record("Expected a note conflict")
             return
         }
-        try await library.saveVerseNote(incoming, preserveLastModified: true)
-        let identical = LampSyncConflictCopies.note(thisDevice: incoming, otherDevice: incoming)
-        #expect(try await library.syncConflictCopies(id: id) == identical)
+        let saved = try await library.saveVerseNote(incoming, preserveLastModified: sameSecond)
+        #expect((saved.lastModified == incoming.lastModified) == sameSecond)
+        let both = try await storedConflicts(devices)
+        try #require(both.count == 2)
+        #expect(try await library.pendingSyncConflicts(kind: .note).isEmpty)
+        #expect(try await library.syncConflictCopies(id: id) == nil)
+        #expect(try await storedConflicts(devices) == both)
 
-        let all = try await library.pendingSyncConflicts()
-        #expect(all.map(\.id) == [id])
-        #expect(try await library.sweepStaleSyncConflicts(kind: .note) == all)
-        #expect(try await library.syncConflictCopies(id: id) == identical)
+        if byKind {
+            #expect(try await library.sweepStaleSyncConflicts(kind: .note).isEmpty)
+        } else {
+            #expect(try await library.pendingSyncConflicts().map(\.id) == ["devotional:w"])
+        }
+        #expect(try await storedConflicts(devices) == other)
+    }
+
+    @Test(arguments: [LampSyncConflict.Difference.title, .body, .verses, .footnotes, .attachments])
+    func aSingleNoteDifferenceSurvivesTheSweep(field: LampSyncConflict.Difference) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        // The default title was correct at import. Reapplying the fallback
+        // now would erase a title-only disagreement with the new live title.
+        let file = try await collideNotes(
+            devices, here: "Before", there: "After", title: "Introduction", reference: 43_003_000
+        )
+        _ = try await devices.a.importPersonalStudyData(from: file, forSync: true)
+        let id = "note:personal-notes:43003000"
+        guard case .note(_, let incoming) = try await devices.a.syncConflictCopies(id: id) else {
+            Issue.record("Expected a chapter introduction conflict")
+            return
+        }
+        try #require(incoming.title == "Introduction")
+        try await devices.a.saveVerseNote(LampVerseNote(
+            id: incoming.id, reference: incoming.reference,
+            title: field == .title ? " Introduction " : incoming.title,
+            content: field == .body ? "Edited" : incoming.content,
+            verseReferences: field == .verses ? [43_003_016] : [],
+            footnotes: field == .footnotes ? [.init(id: "a", kind: "note", content: "See also")] : [],
+            mediaJSON: field == .attachments ? #"[{"id":"p","filename":"night.png"}]"# : nil
+        ))
+        let pairs = try await devices.a.sweepStaleSyncConflicts(kind: .note)
+        #expect(pairs.map(\.differences) == [[field]])
+        #expect(try await devices.a.syncConflictCopies(id: id) != nil)
+    }
+
+    // Seed the exact wire spelling independently of the archive writer,
+    // which can re-encode blocks and fill in absent fields.
+    private func stashWriting(_ incoming: LampDevotional, in library: LampLibrary) async throws {
+        let db = try DatabaseQueue(path: library.rootURL.appendingPathComponent("UserData.sqlite").path)
+        let payload = try LampSyncConflictPayload.encode(incoming)
+        try await db.write { db in
+            try db.execute(sql: """
+                INSERT INTO sync_conflicts (kind, id, detected, payload_json)
+                VALUES ('devotional', ?, 1700000000, ?)
+                """, arguments: [incoming.id, payload])
+        }
+    }
+
+    @Test(arguments: [
+        "title", "subtitle", "author", "date", "tags", "category", "series", "series order",
+        "key scriptures", "summary", "body", "footnotes", "blocks", "pictures"
+    ])
+    func aSingleWritingDifferenceSurvivesTheSweep(field: String) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let moment = Date(timeIntervalSince1970: 1_700_000_000)
+        let local = writing("w", title: "Title", body: "Body", modified: moment)
+        try await devices.a.savePersonalDevotional(local, preserveLastModified: true)
+        let incoming = LampDevotional(
+            id: local.id, moduleID: local.moduleID, moduleName: local.moduleName,
+            title: field == "title" ? "Other" : local.title,
+            subtitle: field == "subtitle" ? "Part one" : nil,
+            author: field == "author" ? "Paul" : nil,
+            date: field == "date" ? "2026-01-01" : nil,
+            tags: field == "tags" ? ["Light"] : [],
+            category: field == "category" ? "Notes" : nil,
+            seriesName: field == "series" ? "Advent" : nil,
+            seriesOrder: field == "series order" ? 2 : nil,
+            keyScriptures: field == "key scriptures" ? [.init(startReference: 43_003_016)] : [],
+            summary: field == "summary" ? "Overview" : nil,
+            content: field == "body" ? "Other" : local.content,
+            contentJSON: field == "blocks" ? #"[{"type":"paragraph","content":"Body"}]"# : nil,
+            footnotes: field == "footnotes" ? #"[{"id":"a","text":"See also"}]"# : nil,
+            mediaJSON: field == "pictures" ? #"[{"id":"p","filename":"day.png"}]"# : nil,
+            created: moment, lastModified: moment
+        )
+        try await stashWriting(incoming, in: devices.a)
+        #expect(try await devices.a.pendingSyncConflicts().map(\.id) == ["devotional:w"])
+        #expect(try await devices.a.syncConflictCopies(id: "devotional:w") != nil)
+    }
+
+    @Test(arguments: [false, true])
+    func sweepingAWritingMatchesKeepingTheOtherCopy(silent: Bool) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let moment = Date(timeIntervalSince1970: 1_700_000_000)
+        let blocks = #"[{"type":"paragraph","content":"Body"}]"#
+        let picture = #"[{"id":"p","filename":"day.png"}]"#
+        func entry(_ title: String, remote: Bool = false) -> LampDevotional {
+            LampDevotional(
+                id: "w", moduleID: "personal-devotionals", moduleName: "My Writing",
+                title: title, content: "Body",
+                contentJSON: remote ? (silent ? nil : #"[{"content":"Body","type":"paragraph"}]"#) : blocks,
+                footnotes: remote ? #"[{"text":"See also","id":"a"}]"# : #"[{"id":"a","text":"See also"}]"#,
+                mediaJSON: remote ? (silent ? nil : #"[{"filename":"day.png","id":"p"}]"#) : picture,
+                created: moment, lastModified: moment
+            )
+        }
+        for library in [devices.a, devices.b] {
+            try await library.savePersonalDevotional(entry("Before"), preserveLastModified: true)
+            try await stashWriting(entry("After", remote: true), in: library)
+            try #require(try await library.pendingSyncConflicts(kind: .devotional).count == 1)
+        }
+        let id = "devotional:w"
+        try await LampLibrary.$fixedMilliseconds.withValue(1_800_000_000_000) {
+            try await devices.a.savePersonalDevotional(entry("After"))
+            #expect(try await devices.a.syncConflictCopies(id: id) == nil)
+            #expect(try await devices.a.sweepStaleSyncConflicts(kind: .devotional).isEmpty)
+            #expect(try await storedConflicts(devices).isEmpty)
+            _ = try #require(try await devices.b.resolveSyncConflict(id: id, keeping: .otherDevice))
+        }
+        let swept = try #require(try await devices.a.personalDevotional(id: "w"))
+        let kept = try #require(try await devices.b.personalDevotional(id: "w"))
+        #expect(swept.contentJSON == blocks && swept.mediaJSON == picture)
+        #expect(swept.differingAuthoredFields(from: kept).isEmpty)
+        #expect(LampSyncJSONComparison.sameValue(swept.contentJSON, kept.contentJSON))
+        #expect(LampSyncJSONComparison.sameValue(swept.mediaJSON, kept.mediaJSON))
+        #expect(swept.created == kept.created && swept.lastModified == kept.lastModified)
+        #expect(swept.id == kept.id && swept.moduleID == kept.moduleID)
+    }
+
+    @Test func sweepingSettledCopiesLeavesRowsLedgerAndRevisionsAlone() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let files = try await handInFiles(devices)
+        let library = devices.a
+        _ = try await library.setAsideSyncConflicts(from: files.notes)
+        _ = try await library.setAsideSyncConflicts(from: files.writings)
+        guard case .note(_, let note) = try await library.syncConflictCopies(id: "note:personal-notes:43003000"),
+              case .devotional(_, let writing) = try await library.syncConflictCopies(id: "devotional:w") else {
+            Issue.record("Expected both conflicts")
+            return
+        }
+        try await library.saveVerseNote(note)
+        try await library.savePersonalDevotional(writing)
+        try #require(try await storedConflicts(devices).count == 2)
+        let notes = try await library.verseNotes(reference: note.reference)
+        let writings = try await library.personalDevotionals()
+        let ledger = try await library.personalDeletionLedger()
+        let noteRevision = try await library.personalRevision(of: .note)
+        let writingRevision = try await library.personalRevision(of: .devotional)
+        #expect(try await library.pendingSyncConflicts().isEmpty)
+        #expect(try await storedConflicts(devices).isEmpty)
+        #expect(try await library.verseNotes(reference: note.reference) == notes)
+        #expect(try await library.personalDevotionals() == writings)
+        #expect(try await library.personalDeletionLedger() == ledger)
+        #expect(try await library.personalRevision(of: .note) == noteRevision)
+        #expect(try await library.personalRevision(of: .devotional) == writingRevision)
+    }
+
+    @MainActor
+    @Test func keepingTheOtherLibrarysOwnNoteSettlesHereForTwoQuietRounds() async throws {
+        typealias Client = LampSyncLibraryPassInstallChecksTests.Client
+        let a = try Client()
+        defer { a.remove() }
+        let b = try Client(sharing: a.store)
+        defer { b.remove() }
+        let verse = 43_003_016
+        let key = "personal-notes:\(verse)"
+        try await LampLibrary.$fixedMilliseconds.withValue(1_800_000_000_000) {
+            for (client, text) in [(a, "A"), (b, "B")] {
+                try await client.library.saveVerseNote(LampVerseNote(
+                    id: key, reference: verse, content: text, lastModified: Date(timeIntervalSince1970: 1_700_000_000)
+                ), preserveLastModified: true)
+            }
+            _ = try await b.pass()
+            _ = try await a.pass()
+            _ = try await b.pass()
+            for client in [a, b] {
+                try #require(try await client.library.pendingSyncConflicts(kind: .note).map(\.itemKey) == [key])
+            }
+            _ = try #require(try await b.library.resolveSyncConflict(id: "note:\(key)", keeping: .thisDevice))
+            _ = try await b.pass()
+            _ = try await a.pass()
+            #expect(try await a.library.verseNotes(reference: verse).map(\.content) == ["B"])
+            #expect(try await a.library.pendingSyncConflicts().isEmpty)
+            for _ in 0..<2 {
+                for client in [a, b] {
+                    try await client.expectQuietPass()
+                    #expect(try await client.library.pendingSyncConflicts(kind: .note).isEmpty)
+                    #expect(try await client.library.verseNotes(reference: verse).map(\.content) == ["B"])
+                }
+            }
+        }
+    }
+
+    @MainActor
+    @Test(arguments: [false, true])
+    func aSettledModuleNoteCountsAsPendingUntilSwept(swept: Bool) async throws {
+        typealias Client = LampSyncLibraryPassInstallChecksTests.Client
+        let a = try Client()
+        defer { a.remove() }
+        let b = try Client(sharing: a.store)
+        defer { b.remove() }
+        let peer = try Client()
+        defer { peer.remove() }
+        let path = "Notes/study.lamp"
+        let verse = 43_003_016
+        let deletion: Int64 = 1_800_000_000_000
+        try await LampLibrary.$fixedMilliseconds.withValue(deletion - 10_000) {
+            for (device, text) in [(a, "Here"), (peer, "Other")] {
+                try await device.library.createEditableModule(kind: .notes, name: "Study", id: "study", renamedAt: 1_000)
+                try await device.library.setPersonalVerseNote(reference: verse, moduleID: "study", content: text)
+            }
+            let file = a.root.appendingPathComponent("study.lamp")
+            try await peer.library.editableModuleArchive(id: "study").write(to: file)
+            let result = try await a.library.setAsideSyncConflicts(from: file)
+            try #require(result.setAside.count == 1)
+            let saved = try #require(try await a.library.setPersonalVerseNote(
+                reference: verse, moduleID: "study", content: "Other"
+            ))
+            #expect(try await a.library.pendingSyncConflicts(kind: .note).isEmpty)
+            if swept { try await a.library.sweepStaleSyncConflicts(kind: .note) }
+
+            // Export only after the optional sweep. A cached export remembers
+            // pending keys for as long as that export could be in flight.
+            _ = try await a.pass()
+            let agreed = try #require(try await a.library.agreedItems(moduleID: "study"))
+            let bytes = try await a.library.editableModuleArchive(id: "study")
+            try #require(agreed.digest == LampSyncContentRevision.digest(for: bytes))
+            let version = [LampExactID(saved.id): Int(saved.lastModified.timeIntervalSince1970)]
+            #expect(agreed.seconds == (swept ? version : [:]))
+
+            // Removing an installed copy publishes just the path tombstone.
+            _ = try await b.pass()
+            try #require(b.lastOutcome?.installed.contains(path) == true)
+            try await b.library.remove(moduleID: "study")
+            try LampSyncRemovedModules.update(inLibraryAt: b.library.rootURL) { $0.record(path, at: deletion) }
+            _ = try await LampLibrary.$fixedMilliseconds.withValue(deletion) { try await b.pass() }
+            try #require(b.lastOutcome?.tombstoned == [path])
+            _ = try await a.pass()
+            try #require(a.lastOutcome?.deletedLocally == [path])
+            #expect(try await a.library.editableModule(id: "study") == nil)
+
+            // Module agreement predates rescue. Where rescue is available,
+            // a matching digest must still protect an unswept item.
+            let db = try DatabaseQueue(path: a.library.rootURL.appendingPathComponent("UserData.sqlite").path)
+            let hasRescue = try await db.read { try $0.tableExists("rescue_notices") }
+            if swept || hasRescue {
+                #expect(try await a.library.verseNotes(reference: verse).map(\.content) == (swept ? [] : ["Other"]))
+            }
+        }
     }
 
     @Test func sweepingNotesPreventsAConflictReturningOnTheSameVerse() async throws {

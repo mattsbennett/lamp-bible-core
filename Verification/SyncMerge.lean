@@ -1472,11 +1472,11 @@ theorem committedFolderSealRejectsLaterEdit
 
 Since 15 October a sync run no longer stops on an equal-time disagreement over
 a note or a writing. `LampLibrary`'s personal import keeps this device's copy,
-stashes the other device's whole for the person to choose from, and carries on
-with the rest; an import someone asked for still stops, because someone is
-there to tell. Choosing later saves the kept copy past both, by `saveStamp`
-over the later of the two seconds, so neither device raises the same
-disagreement again (`resolvedChoiceWinsWhereItWasMade`,
+stashes the other device's copy until someone chooses or the copies come to
+agree, and carries on with the rest. An import someone asked for still stops
+because someone is there to tell. Choosing later saves the kept copy past
+both, by `saveStamp` over the later of the two seconds, so neither device
+raises the same disagreement again (`resolvedChoiceWinsWhereItWasMade`,
 `resolvedChoiceWinsOnTheOtherDevice`, after the save stamp below). -/
 
 inductive ImportOutcome where
@@ -1502,6 +1502,12 @@ theorem syncSetsEqualTimeDisagreementAside (t : Int) :
 theorem requestedImportStopsOnDisagreement (t : Int) :
     portableImportOutcome false t t false = .stop := by
   simp [portableImportOutcome, decide]
+
+theorem matchingContentIsNeverSetAside (forSync : Bool) (current incoming : Int) :
+    portableImportOutcome forSync current incoming true ≠ .setAside := by
+  by_cases h : current < incoming
+  · simp [portableImportOutcome, decide, h]
+  · by_cases k : incoming < current <;> simp [portableImportOutcome, decide, h, k]
 
 theorem setAsideNeverTakesTheIncomingCopy (current incoming : Int) (same : Bool) :
     portableImportOutcome true current incoming same = .setAside →
@@ -2546,9 +2552,11 @@ last-writer-wins time is ordered, and a deletion ledger keeps the later of
 each event (`mergeTombstone_comm`, `mergeTombstone_assoc`). Two exceptions
 are not a join and are outside this model: an equal-time disagreement over a
 record is set aside on each device, which keeps its own copy until someone
-chooses (`syncSetsEqualTimeDisagreementAside`; the choice then wins on both,
-`resolvedChoiceWinsOnTheOtherDevice`), and a settings merge with no baseline
-may bring back a deletion once (`baselessMergeRevivesAnUnseenDeletion`).
+chooses or the copies come to agree (`syncSetsEqualTimeDisagreementAside`,
+`matchingContentIsNeverSetAside`). A choice wins on both devices
+(`resolvedChoiceWinsOnTheOtherDevice`). The other exception is a settings
+merge with no baseline, which may bring back a deletion once
+(`baselessMergeRevivesAnUnseenDeletion`).
 
 Assumed, not proved: the server honours the write condition (WebDAV does;
 iCloud cannot, as the last two theorems show); each accepted write gets a new
