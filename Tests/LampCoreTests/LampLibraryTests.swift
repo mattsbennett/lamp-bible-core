@@ -341,6 +341,8 @@ struct LampLibraryTests {
                 )
                 """)
             try db.execute(sql: "INSERT INTO highlights VALUES (1, 43003016, 0, 4, 0, 'FFCC00')")
+            try db.execute(sql: "INSERT INTO highlights VALUES (2, 43003000, 0, 4, 0, 'FFCC00')")
+            try db.execute(sql: "INSERT INTO highlights VALUES (3, 43002999, 0, 4, 0, 'FFCC00')")
         }
         let archive = try LampZlib.compress(Data(contentsOf: databaseURL))
         try archive.write(to: archiveURL)
@@ -352,6 +354,10 @@ struct LampLibraryTests {
             moduleID: "highlight-module", reference: 43_003_016
         )
         #expect(highlights.first?.setID == "set-uuid")
+        let chapter = try await library.moduleVerseHighlights(
+            moduleID: "highlight-module", bookNumber: 43, chapterNumber: 3
+        )
+        #expect(chapter.map(\.reference) == [43_003_000, 43_003_016])
     }
 
     @Test func personalStudyImportRejectsForeignOwnedArchiveRows() async throws {

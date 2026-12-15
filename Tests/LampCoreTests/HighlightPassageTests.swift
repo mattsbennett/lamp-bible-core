@@ -24,6 +24,37 @@ struct HighlightPassageTests {
         return [other, first, tied, laterEnd, laterStart, gap, last]
     }
 
+    @Test func chapterHighlightsIncludeVerseZeroAndExcludePreviousChapter() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        let previous = try await library.saveVerseHighlight(
+            translationID: "KJVs", reference: 19_002_999, startOffset: 0, endOffset: 1
+        )
+        let title = try await library.saveVerseHighlight(
+            translationID: "KJVs", reference: 19_003_000, startOffset: 0, endOffset: 1
+        )
+
+        let chapter = try await library.verseHighlights(translationID: "KJVs", bookNumber: 19, chapterNumber: 3)
+        let passage = try await library.highlightPassage(translationID: "KJVs", chapters: [(19, 3)])
+        #expect(chapter.contains(title))
+        #expect(passage.highlights.contains(title))
+        #expect(!chapter.contains(previous))
+        #expect(!passage.highlights.contains(previous))
+    }
+
+    @Test func chapterHighlightsMatchEquivalentTranslationID() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        let mark = try await library.saveVerseHighlight(
+            translationID: "KJVs", reference: 19_003_001, startOffset: 0, endOffset: 1
+        )
+        #expect(mark.translationID == "KJVs")
+        let chapter = try await library.verseHighlights(translationID: "KJV", bookNumber: 19, chapterNumber: 3)
+        let passage = try await library.highlightPassage(translationID: "KJV", chapters: [(19, 3)])
+        #expect(chapter == [mark])
+        #expect(passage.highlights == [mark])
+    }
+
     @Test func passageReadsTranslationSetsThemesAndOrderedChapters() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = LampLibrary(rootURL: root)
@@ -45,9 +76,15 @@ struct HighlightPassageTests {
         ))
 
         let passage = try await library.highlightPassage(translationID: "KJV", chapters: [(44, 3), (43, 3), (43, 3)])
-        #expect(passage.sets.map(\.set) == [a, empty, z])
-        #expect(passage.sets.map(\.themes) == [[first, second], [unused], []])
-        #expect(passage.highlights == Array(rows[1...4]) + [rows[6]])
+        let expected = LampHighlightPassage(
+            sets: [
+                .init(set: a, themes: [first, second]),
+                .init(set: empty, themes: [unused]),
+                .init(set: z, themes: [])
+            ],
+            highlights: Array(rows[1...4]) + [rows[6]]
+        )
+        #expect(passage == expected)
         let noChapters = try await library.highlightPassage(translationID: "KJVs", chapters: [])
         #expect(noChapters.sets == passage.sets)
         #expect(noChapters.highlights.isEmpty)

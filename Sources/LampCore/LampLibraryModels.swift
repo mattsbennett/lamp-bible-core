@@ -1642,10 +1642,20 @@ public struct LampHighlightPassage: Equatable, Sendable {
     public struct ThemedSet: Equatable, Sendable {
         public let set: LampHighlightSet
         public let themes: [LampHighlightTheme]
+
+        public init(set: LampHighlightSet, themes: [LampHighlightTheme]) {
+            self.set = set
+            self.themes = themes
+        }
     }
 
     public let sets: [ThemedSet]
     public let highlights: [LampVerseHighlight]
+
+    public init(sets: [ThemedSet], highlights: [LampVerseHighlight]) {
+        self.sets = sets
+        self.highlights = highlights
+    }
 }
 
 public struct LampHighlightTheme: Identifiable, Equatable, Sendable {

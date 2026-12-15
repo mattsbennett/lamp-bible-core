@@ -6625,11 +6625,10 @@ public actor LampLibrary {
         bookNumber: Int,
         chapterNumber: Int
     ) throws -> [LampVerseHighlight] {
-        let startReference = bookNumber * 1_000_000 + chapterNumber * 1_000 + 1
-        let endReference = bookNumber * 1_000_000 + chapterNumber * 1_000 + 999
+        let base = bookNumber * 1_000_000 + chapterNumber * 1_000
         let queue = try openDatabase(moduleID: moduleID)
         return try queue.read { db in
-            try readModuleHighlights(in: db, referenceRange: startReference...endReference)
+            try readModuleHighlights(in: db, referenceRange: base...(base + 999))
         }
     }
 
@@ -6649,14 +6648,14 @@ public actor LampLibrary {
         let ids = Self.translationIDs(translationID)
         return try personalHighlights(
             in: db, matching: "s.translation_id IN (\(ids.placeholders)) AND h.ref BETWEEN ? AND ?",
-            arguments: ids.arguments + [base + 1, base + 999]
+            arguments: ids.arguments + [base, base + 999]
         )
     }
 
     /// One snapshot of all personal sets for the translation, including sets without marks.
     /// Sets follow highlightSets (case-insensitive name, then creation time) and themes
     /// follow highlightThemes (case-insensitive name, then color and style).
-    /// Each requested chapter contributes verses 1...999 once. Highlights across all sets
+    /// Each requested chapter contributes verses 0...999 once. Highlights across all sets
     /// ascend by reference, start offset, end offset, then row ID.
     public func highlightPassage(
         translationID: String, chapters: [(book: Int, chapter: Int)]
