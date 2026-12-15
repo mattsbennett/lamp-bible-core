@@ -1024,6 +1024,9 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         // The install's agreement check covered its own export. This second
         // export can include a later edit or even an empty, erased library.
         // Omit just that path so the engine has no merge to publish for it.
+        // For notes and writings the revision check below already catches an
+        // erase, and an erased highlight set exports nothing; the erase list
+        // is a backstop that names the cause.
         var deferred = Set<String>()
         if let pendingErasure {
             deferred = try await library.pathsErased(after: pendingErasure, among: Array(downloaded.keys))
