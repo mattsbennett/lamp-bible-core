@@ -7811,7 +7811,7 @@ public actor LampLibrary {
                     let components = LampBibleReferenceFormatter.components(of: highlight.reference)
                     guard (1...66).contains(components.book),
                           components.chapter > 0,
-                          components.verse > 0,
+                          components.verse >= 0,
                           highlight.startOffset >= 0,
                           highlight.endOffset > highlight.startOffset else {
                         skippedCount += 1

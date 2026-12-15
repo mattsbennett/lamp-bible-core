@@ -185,6 +185,41 @@ struct LampPersonalHighlightsFileTests {
         #expect(one.map { $0["sc"] as? Int } == [0, 0, 4])
     }
 
+    @Test func verseZeroSurvivesPersonalImport() async throws {
+        try await roundTripVerseZero(forSync: false)
+    }
+
+    @Test func verseZeroSurvivesSyncImport() async throws {
+        try await roundTripVerseZero(forSync: true)
+    }
+
+    private func roundTripVerseZero(forSync: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = LampLibrary(rootURL: root.appendingPathComponent("Source"))
+        let title = try await source.saveVerseHighlight(
+            translationID: "KJVs", reference: 19_003_000, startOffset: 1, endOffset: 4
+        )
+        let document = try await source.personalHighlightsDocument(translationID: title.translationID)
+        let file = root.appendingPathComponent(document.suggestedModuleFilename)
+        _ = try LampModuleCompiler().compile(
+            data: document.jsonData, sourceFilename: document.suggestedJSONFilename, destinationURL: file
+        )
+
+        let target = LampLibrary(rootURL: root.appendingPathComponent("Target"))
+        if forSync {
+            _ = try await target.importHighlightSetForSync(from: file, setID: title.setID, moduleID: document.moduleID)
+        } else {
+            _ = try await target.importPersonalStudyData(from: file)
+        }
+        let chapter = try await target.verseHighlights(
+            translationID: title.translationID, bookNumber: 19, chapterNumber: 3
+        )
+        try #require(chapter.map(\.reference) == [title.reference])
+        #expect(chapter.first?.startOffset == title.startOffset)
+        #expect(chapter.first?.endOffset == title.endOffset)
+    }
+
     /// Compiles a document and takes it into a library, as a sync does.
     private func install(
         _ document: [String: Any], moduleID: String, into library: LampLibrary, at root: URL

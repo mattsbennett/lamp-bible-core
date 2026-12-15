@@ -1906,7 +1906,7 @@ public struct ModuleJSONInspector: Sendable {
             let book = reference / 1_000_000
             let chapter = (reference / 1_000) % 1_000
             let verseNumber = reference % 1_000
-            if !(1...66).contains(book) || chapter < 1 || verseNumber < 1 {
+            if !(1...66).contains(book) || chapter < 1 || verseNumber < 0 {
                 issues.append(.init(
                     severity: .error,
                     path: "\(versePath)/ref",
