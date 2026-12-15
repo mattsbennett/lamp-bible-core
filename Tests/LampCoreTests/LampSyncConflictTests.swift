@@ -787,3 +787,139 @@ extension LampSyncConflictTests {
         #expect(other.content == "b")
     }
 }
+
+extension LampSyncConflictTests {
+    @Test func aMergedNoteSettlesBothCopiesAtALaterSecond() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let library = devices.a
+        let files = try await handInFiles(devices, offset: 2_300_000_000)
+        _ = try await library.setAsideSyncConflicts(from: files.notes)
+        let id = "note:personal-notes:43003000"
+        let pair = try #require(try await library.syncConflictCopies(id: id))
+        guard case .note(let local, let incoming) = pair else {
+            Issue.record("Expected a pair of notes")
+            return
+        }
+        let edit = LampLibrary.VerseNoteEdit(
+            title: "Both", content: "Here and there", verseReferences: [43_003_016, 43_003_017],
+            footnotes: [.init(id: "b", kind: "note", content: "Read on")],
+            mediaJSON: #"[{"id":"picture","filename":"night.png"}]"#
+        )
+        let saved = try #require(try await library.resolveNoteConflict(id: id, matching: pair, saving: edit))
+        #expect(saved.lastModified > local.lastModified)
+        #expect(saved.lastModified > incoming.lastModified)
+        #expect(saved == LampVerseNote(
+            id: local.id, moduleID: local.moduleID, reference: local.reference,
+            title: edit.title, content: edit.content, verseReferences: edit.verseReferences ?? [],
+            footnotes: edit.footnotes ?? [], mediaJSON: edit.mediaJSON, lastModified: saved.lastModified
+        ))
+        #expect(try await library.verseNotes(reference: local.reference) == [saved])
+        let ledger = try await library.personalDeletionLedger()
+        #expect(ledger.entry(.note, local.id)?.presentSince == 4_000_000_001_001)
+        #expect(try await storedConflicts(devices).isEmpty)
+    }
+
+    @Test func aFailedDiscardRollsBackTheMergedNote() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let library = devices.a
+        let files = try await handInFiles(devices)
+        _ = try await library.setAsideSyncConflicts(from: files.notes)
+        let id = "note:personal-notes:43003000"
+        let database = try DatabaseQueue(path: devices.root.appendingPathComponent("A/UserData.sqlite").path)
+        try await database.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER refuse_discard BEFORE DELETE ON sync_conflicts
+                BEGIN SELECT RAISE(ABORT, 'keep the conflict'); END
+                """)
+        }
+        let pair = try #require(try await library.syncConflictCopies(id: id))
+        let ledger = try await library.personalDeletionLedger()
+        let revision = try await library.personalRevision(of: .note)
+        await #expect(throws: DatabaseError.self) {
+            try await library.resolveNoteConflict(id: id, matching: pair, saving: .init(content: "Together"))
+        }
+        #expect(try await library.syncConflictCopies(id: id) == pair)
+        #expect(try await library.personalDeletionLedger() == ledger)
+        #expect(try await library.personalRevision(of: .note) == revision)
+    }
+
+    @Test func aSettledOrReplacedNoteConflictCannotBeMergedAgain() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let library = devices.a
+        let files = try await handInFiles(devices)
+        _ = try await library.setAsideSyncConflicts(from: files.notes)
+        let id = "note:personal-notes:43003000"
+        let pair = try #require(try await library.syncConflictCopies(id: id))
+        let database = try DatabaseQueue(path: devices.root.appendingPathComponent("A/UserData.sqlite").path)
+        try await database.write { db in
+            try db.execute(sql: "UPDATE sync_conflicts SET payload_json = replace(payload_json, 'There', 'Elsewhere')")
+        }
+        let replacement = try #require(try await library.syncConflictCopies(id: id))
+        #expect(replacement != pair)
+        let edit = LampLibrary.VerseNoteEdit(content: "Stale choice")
+        #expect(try await library.resolveNoteConflict(id: id, matching: pair, saving: edit) == nil)
+        #expect(try await library.syncConflictCopies(id: id) == replacement)
+        try await library.setPersonalVerseNote(reference: 43_003_000, content: "New edit")
+        #expect(try await library.resolveNoteConflict(id: id, matching: replacement, saving: edit) == nil)
+        let current = try #require(try await library.syncConflictCopies(id: id))
+        try await library.discardSyncConflict(id: id)
+        let revision = try await library.personalRevision(of: .note)
+        #expect(try await library.resolveNoteConflict(id: id, matching: current, saving: edit) == nil)
+        #expect(try await library.personalRevision(of: .note) == revision)
+        #expect(try await library.verseNotes(reference: 43_003_000).first?.content == "New edit")
+    }
+
+    @Test func readingOneConflictKindLeavesEvenBrokenAndStaleRowsAlone() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let library = devices.a
+        let files = try await handInFiles(devices)
+        _ = try await library.setAsideSyncConflicts(from: files.notes)
+        _ = try await library.setAsideSyncConflicts(from: files.writings)
+        let database = try DatabaseQueue(path: devices.root.appendingPathComponent("A/UserData.sqlite").path)
+        try await database.write { db in
+            try db.execute(sql: """
+                INSERT INTO sync_conflicts (kind, id, detected, payload_json)
+                    SELECT kind, 'missing', detected, payload_json FROM sync_conflicts WHERE kind = 'devotional';
+                UPDATE sync_conflicts SET payload_json = '{' WHERE kind = 'note';
+                """)
+        }
+        func table() async throws -> [String] {
+            try await database.read { db in
+                try String.fetchAll(db, sql: """
+                    SELECT quote(kind) || quote(id) || quote(detected) || quote(payload_json)
+                    FROM sync_conflicts ORDER BY kind, id
+                    """)
+            }
+        }
+        let before = try await table()
+        #expect(before.count == 3)
+        #expect(try await library.pendingSyncConflicts(kind: .note).isEmpty)
+        let writings = try await library.pendingSyncConflicts(kind: .devotional)
+        #expect(writings.map(\.id) == ["devotional:w"])
+        #expect(try await table() == before)
+    }
+
+    @Test func aFailedNoteLookupDoesNotHideWritingConflicts() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let library = devices.a
+        let files = try await handInFiles(devices)
+        _ = try await library.setAsideSyncConflicts(from: files.notes)
+        _ = try await library.setAsideSyncConflicts(from: files.writings)
+        let database = try DatabaseQueue(path: devices.root.appendingPathComponent("A/UserData.sqlite").path)
+        // Bad JSON decodes to nil. Break the live lookup too, so reading all
+        // kinds and filtering afterwards would throw before reaching the writing.
+        try await database.write { db in
+            try db.execute(sql: "ALTER TABLE personal_notes RENAME COLUMN id TO missing_id")
+        }
+        await #expect(throws: DatabaseError.self) {
+            try await library.pendingSyncConflicts(kind: .note)
+        }
+        let writings = try await library.pendingSyncConflicts(kind: .devotional)
+        #expect(writings.map(\.id) == ["devotional:w"])
+    }
+}

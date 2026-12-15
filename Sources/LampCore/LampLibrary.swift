@@ -3863,18 +3863,7 @@ public actor LampLibrary {
             for row in rows {
                 let rawKind: String = row["kind"]
                 let itemKey: String = row["id"]
-                let payload: String = row["payload_json"]
-                let detectedTimestamp: Int = row["detected"]
-                let detected = Date(timeIntervalSince1970: TimeInterval(detectedTimestamp))
-                let copies = try conflictCopies(db, kind: rawKind, itemKey: itemKey, payload: payload)
-                let conflict: LampSyncConflict? = switch copies {
-                case .devotional(let local, let incoming):
-                    devotionalConflict(local, incoming, itemKey: itemKey, detected: detected)
-                case .note(let local, let incoming):
-                    noteConflict(local, incoming, itemKey: itemKey, detected: detected)
-                case nil:
-                    nil
-                }
+                let conflict = try pendingSyncConflict(db, row: row)
                 if let conflict {
                     conflicts.append(conflict)
                 } else {
@@ -3888,6 +3877,30 @@ public actor LampLibrary {
                 )
             }
             return conflicts
+        }
+    }
+
+    /// Reads only this kind's live pairs in detection order, leaving even stale conflicts in place.
+    public func pendingSyncConflicts(kind: LampSyncConflict.Kind) throws -> [LampSyncConflict] {
+        try openUserDatabase().read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT kind, id, detected, payload_json FROM sync_conflicts
+                WHERE kind = ? ORDER BY detected
+                """, arguments: [kind.rawValue]).compactMap { try pendingSyncConflict(db, row: $0) }
+        }
+    }
+
+    private func pendingSyncConflict(_ db: Database, row: Row) throws -> LampSyncConflict? {
+        let itemKey: String = row["id"]
+        let detectedTimestamp: Int = row["detected"]
+        let detected = Date(timeIntervalSince1970: TimeInterval(detectedTimestamp))
+        switch try conflictCopies(db, kind: row["kind"], itemKey: itemKey, payload: row["payload_json"]) {
+        case .devotional(let local, let incoming):
+            return devotionalConflict(local, incoming, itemKey: itemKey, detected: detected)
+        case .note(let local, let incoming):
+            return noteConflict(local, incoming, itemKey: itemKey, detected: detected)
+        case nil:
+            return nil
         }
     }
 
@@ -3995,6 +4008,44 @@ public actor LampLibrary {
         guard let resolution else { return nil }
         try discardSyncConflict(id: id)
         return resolution
+    }
+
+    /// Saves the merge after both copies and clears the conflict in one write,
+    /// or returns nil if either copy changed or disappeared.
+    @discardableResult
+    public func resolveNoteConflict(
+        id: String, matching copies: LampSyncConflictCopies, saving edit: VerseNoteEdit
+    ) throws -> LampVerseNote? {
+        guard let (kind, key) = LampSyncConflict.parse(id: id), kind == .note,
+              case .note(let local, let incoming) = copies,
+              LampExactID.same(key, local.id), LampExactID.same(key, incoming.id),
+              LampExactID.same(local.moduleID, incoming.moduleID),
+              local.reference == incoming.reference else { return nil }
+        return try openUserDatabase().write { db in
+            guard let payload = try String.fetchOne(
+                db, sql: "SELECT payload_json FROM sync_conflicts WHERE kind = 'note' AND id = ?",
+                arguments: [key]
+            ), case .note(let here, let there) = try conflictCopies(
+                db, kind: kind.rawValue, itemKey: key, payload: payload
+            ), Self.sameNoteCopy(here, local), Self.sameNoteCopy(there, incoming) else { return nil }
+            let note = edit.note(id: key, moduleID: here.moduleID, reference: here.reference, existing: here)
+            let after = max(Self.wholeSecond(here.lastModified), Self.wholeSecond(there.lastModified))
+            let stored = try writeVerseNote(db, note, preserveLastModified: false, datedAfter: after)
+            try db.execute(sql: "DELETE FROM sync_conflicts WHERE kind = 'note' AND id = ?", arguments: [key])
+            return stored
+        }
+    }
+
+    // A second incoming copy can replace the first under the same key and timestamp.
+    private static func sameNoteCopy(_ a: LampVerseNote, _ b: LampVerseNote) -> Bool {
+        a.lastModified == b.lastModified && a.reference == b.reference
+            && LampExactID.same(a.id, b.id) && LampExactID.same(a.moduleID, b.moduleID)
+            && LampExactID.same(a.title, b.title) && LampExactID.same(a.content, b.content)
+            && LampExactID.same(a.mediaJSON, b.mediaJSON) && a.verseReferences == b.verseReferences
+            && a.footnotes.elementsEqual(b.footnotes) {
+                LampExactID.same($0.id, $1.id) && LampExactID.same($0.kind, $1.kind)
+                    && LampExactID.same($0.content, $1.content)
+            }
     }
 
     private func resolveDevotionalConflict(
@@ -6362,6 +6413,21 @@ public actor LampLibrary {
         }
     }
 
+    /// Reads My Notes or one editable module in book and chapter order,
+    /// with each chapter ordered as when read alone.
+    public func verseNotes(moduleID: String = LampPersonalModule.notes.id) throws -> [LampVerseNote] {
+        try openUserDatabase().read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT id, module_id, verse_id, title, content,
+                       verse_refs_json, footnotes_json, media_json, last_modified
+                FROM personal_notes
+                WHERE module_id = ?
+                  AND (module_id = 'personal-notes' OR id = module_id || ':' || verse_id)
+                ORDER BY book, chapter, verse, last_modified DESC, id
+                """, arguments: [moduleID]).map(makeVerseNote)
+        }
+    }
+
     private static func isEditableNotesModule(_ db: Database, id: String) throws -> Bool {
         try Bool.fetchOne(db, sql: """
             SELECT EXISTS (SELECT 1 FROM editable_modules WHERE id = ? AND kind = 'notes')
@@ -6396,7 +6462,14 @@ public actor LampLibrary {
     private func writeVerseNote(
         _ note: LampVerseNote, preserveLastModified: Bool, datedAfter: Int? = nil
     ) throws -> LampVerseNote {
-        let queue = try openUserDatabase()
+        try openUserDatabase().write { db in
+            try writeVerseNote(db, note, preserveLastModified: preserveLastModified, datedAfter: datedAfter)
+        }
+    }
+
+    private func writeVerseNote(
+        _ db: Database, _ note: LampVerseNote, preserveLastModified: Bool, datedAfter: Int? = nil
+    ) throws -> LampVerseNote {
         let referencesData = try JSONEncoder().encode(note.verseReferences)
         let referencesJSON = String(decoding: referencesData, as: UTF8.self)
         let footnotes = note.footnotes.map { footnote -> [String: String] in
@@ -6406,56 +6479,54 @@ public actor LampLibrary {
         }
         let footnotesData = try JSONSerialization.data(withJSONObject: footnotes, options: [.sortedKeys])
         let footnotesJSON = String(decoding: footnotesData, as: UTF8.self)
-        return try queue.write { db in
-            try Self.requireNotesModule(db, id: note.moduleID)
-            if note.moduleID != LampPersonalModule.notes.id,
-               !LampExactID.same(note.id, Self.noteID(moduleID: note.moduleID, reference: note.reference)) {
-                throw LampLibraryError.invalidPersonalContent("The note ID must match its module and verse.")
-            }
-            // My Notes also accepts legacy IDs. Never let one replace another module's row.
-            if let owner = try String.fetchOne(db, sql: "SELECT module_id FROM personal_notes WHERE id = ?",
-                                               arguments: [note.id]), !LampExactID.same(owner, note.moduleID) {
-                throw LampLibraryError.invalidPersonalContent("This note belongs to another module.")
-            }
-            func writeRow(second: Int) throws {
-                try db.execute(sql: """
-                    INSERT OR REPLACE INTO personal_notes (
-                        id, module_id, verse_id, book, chapter, verse,
-                        title, content, verse_refs_json, footnotes_json, media_json,
-                        last_modified
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """, arguments: [
-                        note.id,
-                        note.moduleID,
-                        note.reference,
-                        note.bookNumber,
-                        note.chapterNumber,
-                        note.verseNumber,
-                        note.title,
-                        note.content,
-                        referencesJSON,
-                        footnotesJSON,
-                        note.mediaJSON,
-                        second,
-                    ])
-            }
-            if preserveLastModified {
-                let second = Self.wholeSecond(note.lastModified)
-                try writeRow(second: second)
-                let own = LampPersonalSaveStamp.stamp(of: Date(timeIntervalSince1970: Double(second)))
-                try Self.recordPresence(db, .note, note.id, at: max(Self.nowMilliseconds(), own))
-                return note.withLastModified(Date(timeIntervalSince1970: Double(second)))
-            }
-            var stored = note
-            _ = try LampPersonalLedgerStore.saveHeld(
-                db, .note, note.id, storedSecondStatement: Self.noteSecondStatement,
-                held: .nothing, datedAfter: datedAfter, now: Self.nowMilliseconds()
-            ) { stamp in
-                try writeRow(second: Int(stamp / 1_000))
-                stored = note.withLastModified(Date(timeIntervalSince1970: Double(stamp / 1_000)))
-            }
-            return stored
+        try Self.requireNotesModule(db, id: note.moduleID)
+        if note.moduleID != LampPersonalModule.notes.id,
+           !LampExactID.same(note.id, Self.noteID(moduleID: note.moduleID, reference: note.reference)) {
+            throw LampLibraryError.invalidPersonalContent("The note ID must match its module and verse.")
         }
+        // My Notes also accepts legacy IDs. Never let one replace another module's row.
+        if let owner = try String.fetchOne(db, sql: "SELECT module_id FROM personal_notes WHERE id = ?",
+                                           arguments: [note.id]), !LampExactID.same(owner, note.moduleID) {
+            throw LampLibraryError.invalidPersonalContent("This note belongs to another module.")
+        }
+        func writeRow(second: Int) throws {
+            try db.execute(sql: """
+                INSERT OR REPLACE INTO personal_notes (
+                    id, module_id, verse_id, book, chapter, verse,
+                    title, content, verse_refs_json, footnotes_json, media_json,
+                    last_modified
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, arguments: [
+                    note.id,
+                    note.moduleID,
+                    note.reference,
+                    note.bookNumber,
+                    note.chapterNumber,
+                    note.verseNumber,
+                    note.title,
+                    note.content,
+                    referencesJSON,
+                    footnotesJSON,
+                    note.mediaJSON,
+                    second,
+                ])
+        }
+        if preserveLastModified {
+            let second = Self.wholeSecond(note.lastModified)
+            try writeRow(second: second)
+            let own = LampPersonalSaveStamp.stamp(of: Date(timeIntervalSince1970: Double(second)))
+            try Self.recordPresence(db, .note, note.id, at: max(Self.nowMilliseconds(), own))
+            return note.withLastModified(Date(timeIntervalSince1970: Double(second)))
+        }
+        var stored = note
+        _ = try LampPersonalLedgerStore.saveHeld(
+            db, .note, note.id, storedSecondStatement: Self.noteSecondStatement,
+            held: .nothing, datedAfter: datedAfter, now: Self.nowMilliseconds()
+        ) { stamp in
+            try writeRow(second: Int(stamp / 1_000))
+            stored = note.withLastModified(Date(timeIntervalSince1970: Double(stamp / 1_000)))
+        }
+        return stored
     }
 
     @discardableResult
@@ -6475,31 +6546,107 @@ public actor LampLibrary {
         footnotes: [LampVerseFootnote]? = nil,
         mediaJSON: String? = nil
     ) throws -> LampVerseNote? {
-        let noteID = Self.noteID(moduleID: moduleID, reference: reference)
-        let meaningfulTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let meaningfulContent = content.trimmingCharacters(in: .whitespacesAndNewlines)
-        if meaningfulTitle?.isEmpty != false
-            && meaningfulContent.isEmpty
-            && (footnotes ?? []).allSatisfy({ $0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
-            try deleteVerseNote(id: noteID, expectedModuleID: moduleID)
-            return nil
+        let edit = VerseNoteEdit(title: title, content: content, verseReferences: verseReferences,
+                                 footnotes: footnotes, mediaJSON: mediaJSON)
+        return try writeVerseNotes([.save(reference: reference, edit: edit)], moduleID: moduleID)
+    }
+
+    /// A note's new text, keeping the stored references, footnotes and media wherever the caller leaves them nil.
+    public struct VerseNoteEdit: Sendable {
+        public let title: String?
+        public let content: String
+        public let verseReferences: [Int]?
+        public let footnotes: [LampVerseFootnote]?
+        public let mediaJSON: String?
+
+        public init(
+            title: String? = nil, content: String, verseReferences: [Int]? = nil,
+            footnotes: [LampVerseFootnote]? = nil, mediaJSON: String? = nil
+        ) {
+            self.title = title
+            self.content = content
+            self.verseReferences = verseReferences
+            self.footnotes = footnotes
+            self.mediaJSON = mediaJSON
         }
-        let existing = try verseNotes(reference: reference, moduleID: moduleID)
-            .first { $0.id == noteID }
-        let note = LampVerseNote(
-            id: noteID,
-            moduleID: moduleID,
-            reference: reference,
-            title: meaningfulTitle?.isEmpty == false ? title : nil,
-            content: content,
-            verseReferences: verseReferences ?? existing?.verseReferences ?? [],
-            footnotes: footnotes ?? existing?.footnotes ?? [],
-            // Carried forward like the two above. Without this, every save
-            // of a note's text would take its attachments off it: this
-            // rebuilds the note rather than updating the text in place.
-            mediaJSON: mediaJSON ?? existing?.mediaJSON
-        )
-        return try saveVerseNote(note)
+
+        fileprivate var isEmpty: Bool {
+            title?.nilIfBlank == nil && content.nilIfBlank == nil
+                && (footnotes ?? []).allSatisfy { $0.content.nilIfBlank == nil }
+        }
+
+        fileprivate func note(
+            id: String, moduleID: String, reference: Int, existing: LampVerseNote?
+        ) -> LampVerseNote {
+            LampVerseNote(
+                id: id, moduleID: moduleID, reference: reference, title: title?.nilIfBlank == nil ? nil : title,
+                content: content, verseReferences: verseReferences ?? existing?.verseReferences ?? [],
+                footnotes: footnotes ?? existing?.footnotes ?? [], mediaJSON: mediaJSON ?? existing?.mediaJSON
+            )
+        }
+    }
+
+    /// An edit to one verse, with an empty save deleting the note just as a single save does.
+    public enum VerseNoteOperation: Sendable {
+        case save(reference: Int, edit: VerseNoteEdit)
+        case delete(reference: Int)
+    }
+
+    /// Applies one collection's edits in order, committing the notes and
+    /// ledger together as one revision or changing nothing.
+    public func applyVerseNoteOperations(
+        _ operations: [VerseNoteOperation], moduleID: String = LampPersonalModule.notes.id
+    ) throws {
+        _ = try writeVerseNotes(operations, moduleID: moduleID)
+    }
+
+    private func writeVerseNotes(_ operations: [VerseNoteOperation], moduleID: String) throws -> LampVerseNote? {
+        guard !operations.isEmpty else { return nil }
+        var emptyFolders = Set<String>()
+        let last = try openUserDatabase().write { db -> LampVerseNote? in
+            // The triggers count individual rows. Only this transaction can see
+            // those intermediate counts, so publish one step for each counter it moved.
+            // An older module may have no revision row until its first edit.
+            let revisions = operations.count > 1 ? try Row.fetchAll(db, sql: """
+                WITH counters(kind) AS (VALUES ('note'), (?))
+                SELECT kind, COALESCE(revision, 0) AS revision
+                FROM counters LEFT JOIN personal_revisions USING (kind)
+                """, arguments: ["note:" + moduleID]) : []
+            var saved: LampVerseNote?
+            for operation in operations {
+                let reference: Int
+                let edit: VerseNoteEdit?
+                switch operation {
+                case .save(let verse, let change): (reference, edit) = (verse, change)
+                case .delete(let verse): (reference, edit) = (verse, nil)
+                }
+                let id = Self.noteID(moduleID: moduleID, reference: reference)
+                guard let edit, !edit.isEmpty else {
+                    if let owner = try deleteVerseNote(db, id: id, expectedModuleID: moduleID) {
+                        emptyFolders.insert(owner)
+                    }
+                    saved = nil
+                    continue
+                }
+                let existing = try Row.fetchOne(db, sql: """
+                    SELECT * FROM personal_notes WHERE id = ? AND module_id = ? AND verse_id = ?
+                    """, arguments: [id, moduleID, reference]).map(makeVerseNote)
+                let note = edit.note(id: id, moduleID: moduleID, reference: reference, existing: existing)
+                saved = try writeVerseNote(db, note, preserveLastModified: false)
+                // A later save can reuse the last deleted note's folder.
+                emptyFolders.remove(Self.noteMediaOwnerID(of: note))
+            }
+            for row in revisions {
+                let before: Int64 = row["revision"]
+                let kind: String = row["kind"]
+                try db.execute(sql: """
+                    UPDATE personal_revisions SET revision = ? + 1 WHERE kind = ? AND revision > ? + 1
+                    """, arguments: [before, kind, before])
+            }
+            return saved
+        }
+        for owner in emptyFolders { removeNoteMedia(owner: owner) }
+        return last
     }
 
     private static func recordNoteDeletion(_ db: Database, id: String, now: Int64 = nowMilliseconds()) throws {
@@ -6510,38 +6657,44 @@ public actor LampLibrary {
     }
 
     public func deleteVerseNote(id: String) throws {
-        try deleteVerseNote(id: id, expectedModuleID: nil)
+        let owner = try openUserDatabase().write { db in
+            try deleteVerseNote(db, id: id, expectedModuleID: nil)
+        }
+        if let owner { removeNoteMedia(owner: owner) }
     }
 
-    private func deleteVerseNote(id: String, expectedModuleID: String?) throws {
-        let owner: String? = try openUserDatabase().write { db in
-            let row = try Row.fetchOne(db, sql: "SELECT module_id, verse_id FROM personal_notes WHERE id = ?",
-                                       arguments: [id])
-            if let expectedModuleID {
-                try Self.requireNotesModule(db, id: expectedModuleID)
-                if let row, !LampExactID.same(row["module_id"], expectedModuleID) {
-                    throw LampLibraryError.invalidPersonalContent("This note belongs to another module.")
-                }
+    private func deleteVerseNote(_ db: Database, id: String, expectedModuleID: String?) throws -> String? {
+        let row = try Row.fetchOne(db, sql: "SELECT module_id, verse_id FROM personal_notes WHERE id = ?",
+                                   arguments: [id])
+        if let expectedModuleID {
+            try Self.requireNotesModule(db, id: expectedModuleID)
+            if let row, !LampExactID.same(row["module_id"], expectedModuleID) {
+                throw LampLibraryError.invalidPersonalContent("This note belongs to another module.")
             }
-            try Self.recordNoteDeletion(db, id: id)
-            try db.execute(sql: "DELETE FROM personal_notes WHERE id = ?", arguments: [id])
-            guard let row else { return nil }
-            let moduleID: String = row["module_id"]
-            let reference: Int = row["verse_id"]
-            // My Notes shares a folder per verse. An editable module shares one across all its verses.
-            let personal = moduleID == LampPersonalModule.notes.id
-            if !personal {
-                // An orphan from an old import has no claim on an installed module's pictures.
-                guard LampExactID.same(id, Self.noteID(moduleID: moduleID, reference: reference)),
-                      try Self.isEditableNotesModule(db, id: moduleID) else { return nil }
-            }
-            let count = try Int.fetchOne(db, sql: """
-                SELECT COUNT(*) FROM personal_notes WHERE module_id = ? AND (? IS NULL OR verse_id = ?)
-                """, arguments: [moduleID, personal ? reference : nil, reference])
-            guard count == 0 else { return nil }
-            return personal ? Self.noteMediaOwnerID(reference) : Self.noteModuleMediaOwnerID(moduleID)
         }
-        guard let owner, let folder = LampPortableDevotionalMedia.folderURL(
+        try Self.recordNoteDeletion(db, id: id)
+        try db.execute(sql: "DELETE FROM personal_notes WHERE id = ?", arguments: [id])
+        guard let row else { return nil }
+        let moduleID: String = row["module_id"]
+        let reference: Int = row["verse_id"]
+        // My Notes shares a folder per verse. An editable module shares one across all its verses.
+        let personal = moduleID == LampPersonalModule.notes.id
+        if !personal {
+            // An orphan from an old import has no claim on an installed module's pictures.
+            guard LampExactID.same(id, Self.noteID(moduleID: moduleID, reference: reference)),
+                  try Self.isEditableNotesModule(db, id: moduleID) else { return nil }
+        }
+        let remaining = personal
+            ? try Int.fetchOne(db, sql: "SELECT 1 FROM personal_notes WHERE module_id = ? AND verse_id = ? LIMIT 1",
+                               arguments: [moduleID, reference])
+            : try Int.fetchOne(db, sql: "SELECT 1 FROM personal_notes WHERE module_id = ? LIMIT 1",
+                               arguments: [moduleID])
+        guard remaining == nil else { return nil }
+        return personal ? Self.noteMediaOwnerID(reference) : Self.noteModuleMediaOwnerID(moduleID)
+    }
+
+    private func removeNoteMedia(owner: String) {
+        guard let folder = LampPortableDevotionalMedia.folderURL(
             rootURL: rootURL, scope: .note, ownerID: owner
         ) else { return }
         try? fileManager.removeItem(at: folder)
@@ -9410,7 +9563,8 @@ public actor LampLibrary {
     /// library in another one.
     ///
     /// Triggers, so that no writer has to remember: insert, update and delete
-    /// each count, and `INSERT OR REPLACE` and `ON CONFLICT DO UPDATE` land
+    /// each count (a batch of verse edits folds its counts into one before
+    /// commit), and `INSERT OR REPLACE` and `ON CONFLICT DO UPDATE` land
     /// on one of those.
     private static let personalRevisionsSchema = """
         CREATE TABLE IF NOT EXISTS personal_revisions (

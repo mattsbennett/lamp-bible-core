@@ -1,0 +1,147 @@
+import Foundation
+import GRDB
+import LampCore
+import LampModuleKit
+import Testing
+
+struct LampNoteOperationsTests {
+    private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private let first = 1_001_000
+    private let second = 1_001_001
+    private let third = 1_001_002
+
+    @Test func aCollectionReadsAsItsChaptersInOrder() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        try await library.createEditableModule(kind: .notes, name: "Study")
+        try await library.setPersonalVerseNote(reference: second, moduleID: "study", content: "Another module")
+        for reference in [43_003_016, second, 1_002_001, first] {
+            try await library.setPersonalVerseNote(
+                reference: reference, title: "Title", content: "Text", verseReferences: [second],
+                footnotes: [.init(id: "a", content: "Aside")], mediaJSON: "[]"
+            )
+        }
+        // My Notes can also hold several old IDs on a verse.
+        for (id, time) in [("z", 200), ("b", 100), ("a", 100)] {
+            let note = LampVerseNote(id: id, reference: first, content: id,
+                                     lastModified: Date(timeIntervalSince1970: Double(time)))
+            try await library.saveVerseNote(note, preserveLastModified: true)
+        }
+        var chapters: [LampVerseNote] = []
+        for (book, chapter) in [(1, 1), (1, 2), (43, 3)] {
+            chapters += try await library.verseNotes(bookNumber: book, chapterNumber: chapter)
+        }
+        let notes = try await library.verseNotes(moduleID: "personal-notes")
+        #expect(notes.count == 7)
+        #expect(notes == chapters)
+        let study = try await library.verseNotes(moduleID: "study")
+        #expect(study.map(\.content) == ["Another module"])
+    }
+
+    @Test func orderedEditsPublishOneRevisionAndRecordEachDeletion() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        try await library.createEditableModule(kind: .notes, name: "Study")
+        for reference in [first, second, third] {
+            try await library.saveVerseNote(
+                .init(id: "study:\(reference)", moduleID: "study", reference: reference, content: "Original",
+                      lastModified: Date(timeIntervalSince1970: 4_000_000_000)), preserveLastModified: true
+            )
+        }
+        try await library.setPersonalVerseNote(reference: second, content: "My Notes")
+        let database = try DatabaseQueue(path: root.appendingPathComponent("UserData.sqlite").path)
+        func counters() async throws -> [Int64] {
+            try await database.read { db in
+                try Int64.fetchAll(db, sql: """
+                    SELECT revision FROM personal_revisions WHERE kind IN ('note', 'note:study') ORDER BY kind
+                    """) + Int64.fetchAll(db, sql: "PRAGMA data_version")
+            }
+        }
+        let before = try await counters()
+        #expect(before.count == 3)
+        let footnotes = [LampVerseFootnote(id: "f", kind: "note", content: "Footnote")]
+        try await library.applyVerseNoteOperations([
+            .delete(reference: first),
+            .save(reference: second, edit: .init(title: " ", content: "\n")),
+            .delete(reference: third),
+            .save(reference: third, edit: .init(content: "", verseReferences: [second],
+                                                footnotes: footnotes, mediaJSON: "[]")),
+            .save(reference: third, edit: .init(title: "  Last  ", content: "Last edit")),
+            .save(reference: 1_002_001, edit: .init(content: "New"))
+        ], moduleID: "study")
+        #expect(try await counters() == before.map { $0 + 1 })
+        let notes = try await library.verseNotes(bookNumber: 1, chapterNumber: 1, moduleID: "study")
+        #expect(notes.count == 1)
+        let saved = try #require(notes.first)
+        #expect(saved.reference == third)
+        #expect(saved.title == "  Last  ")
+        #expect(saved.content == "Last edit")
+        #expect(saved.verseReferences == [second])
+        #expect(saved.footnotes == footnotes)
+        #expect(saved.mediaJSON == "[]")
+        #expect(saved.lastModified == Date(timeIntervalSince1970: 4_000_000_002))
+        #expect(try await library.verseNotes(reference: 1_002_001, moduleID: "study").first?.content == "New")
+        #expect(try await library.verseNotes(reference: second).first?.content == "My Notes")
+        let ledger = try await library.personalDeletionLedger()
+        for reference in [first, second, third] {
+            #expect(ledger.entry(.note, "study:\(reference)")?.deletedAt == 4_000_000_000_001)
+        }
+        #expect(ledger.entry(.note, saved.id)?.presentSince == 4_000_000_002_001)
+    }
+
+    @Test func aMiddleFailureRollsBackTheBatchAndKeepsPictures() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        try await library.setPersonalVerseNote(reference: first, content: "Original")
+        let owner = LampLibrary.noteMediaOwnerID(first)
+        let folder = try #require(LampPortableDevotionalMedia.folderURL(rootURL: root, scope: .note, ownerID: owner))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let database = try DatabaseQueue(path: root.appendingPathComponent("UserData.sqlite").path)
+        try await database.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER refuse_note BEFORE INSERT ON personal_notes WHEN NEW.content = 'Refused'
+                BEGIN SELECT RAISE(ABORT, 'refused note'); END
+                """)
+        }
+        let before = try await library.verseNotes(bookNumber: 1, chapterNumber: 1)
+        let revision = try await library.personalRevision(of: .note)
+        let ledger = try await library.personalDeletionLedger()
+        await #expect(throws: DatabaseError.self) {
+            try await library.applyVerseNoteOperations([
+                .delete(reference: first),
+                .save(reference: second, edit: .init(content: "New")),
+                .save(reference: third, edit: .init(content: "Refused")),
+                .save(reference: first, edit: .init(content: "Later"))
+            ])
+        }
+        #expect(try await library.verseNotes(bookNumber: 1, chapterNumber: 1) == before)
+        #expect(try await library.personalRevision(of: .note) == revision)
+        #expect(try await library.personalDeletionLedger() == ledger)
+        #expect(FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    @Test func onlyFoldersStillEmptyAtCommitAreRemoved() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        try await library.createEditableModule(kind: .notes, name: "Study")
+        try await library.setPersonalVerseNote(reference: first, moduleID: "study", content: "One")
+        let owner = LampLibrary.noteModuleMediaOwnerID("study")
+        let folder = try #require(LampPortableDevotionalMedia.folderURL(rootURL: root, scope: .note, ownerID: owner))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // A module adopted before per-module revisions gets its first one with this edit.
+        let database = try DatabaseQueue(path: root.appendingPathComponent("UserData.sqlite").path)
+        try await database.write { db in
+            try db.execute(sql: "DELETE FROM personal_revisions WHERE kind = 'note:study'")
+        }
+        try await library.applyVerseNoteOperations([
+            .delete(reference: first), .save(reference: second, edit: .init(content: "Two"))
+        ], moduleID: "study")
+        let revision = try await database.read { db in
+            try Int.fetchOne(db, sql: "SELECT revision FROM personal_revisions WHERE kind = 'note:study'")
+        }
+        #expect(revision == 1)
+        #expect(FileManager.default.fileExists(atPath: folder.path))
+        try await library.applyVerseNoteOperations([.delete(reference: second)], moduleID: "study")
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+    }
+}
