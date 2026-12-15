@@ -148,6 +148,8 @@ public struct LampSyncLibraryPass {
     /// never read as the app's own.
     let defaultsDomain: String?
     private let settings: Settings
+    private let confirmByReading: (LampSyncFileKind) -> Bool
+    private let patience: LampSyncConditionalWrite.Patience
     /// Where the book positions and bookmarks a pass publishes are kept.
     let readingState: LampBookReadingStateStore
     let fileManager: FileManager
@@ -188,6 +190,8 @@ public struct LampSyncLibraryPass {
         adoptsEditableModules: Bool = false,
         here: String = LampSyncLibraryPass.defaultHere,
         settings: Settings = .macDefaults,
+        confirmByReading: @escaping (LampSyncFileKind) -> Bool = { _ in false },
+        patience: LampSyncConditionalWrite.Patience = .standard,
         receiver: (any LampDocumentPublicationReceiver)? = nil,
         digests: LampSyncDigestCache? = nil,
         seedHighlightModuleIDs: [String: String] = [:],
@@ -204,6 +208,8 @@ public struct LampSyncLibraryPass {
         self.defaults = defaults
         self.defaultsDomain = defaultsDomain
         self.settings = settings
+        self.confirmByReading = confirmByReading
+        self.patience = patience
         self.readingState = readingState ?? LampBookReadingStateStore(defaults: defaults)
         self.fileManager = fileManager
         self.deviceName = deviceName
@@ -475,6 +481,8 @@ public struct LampSyncLibraryPass {
                 try bundle.merge(version: other)
             },
             plannedKinds: syncs,
+            confirmByReading: confirmByReading,
+            patience: patience,
             receiving: { snapshot in
                 let bundle = snapshot.bundle
                 if case .client(let part) = settings {

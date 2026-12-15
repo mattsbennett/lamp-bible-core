@@ -23,6 +23,41 @@ struct LampSyncLibraryPassSettingsTests {
         #expect(result.preferences != nil)
     }
 
+    private final class StaleStore: MemoryStore, @unchecked Sendable {
+        let path = "Notes/notes.lamp"
+
+        override func write(fileAt url: URL, to path: String, condition: LampSyncWriteCondition) async throws -> String? {
+            let revision = try await super.write(fileAt: url, to: path, condition: condition)
+            return path == self.path ? nil : revision
+        }
+
+        override func read(path: String) async throws -> LampSyncRemoteFile? {
+            let file = try await super.read(path: path)
+            guard path == self.path, let file else { return file }
+            return LampSyncRemoteFile(data: Data("stale".utf8), revision: file.revision)
+        }
+    }
+
+    @Test func aStaleReadBackLeavesTheUploadUnrecorded() async throws {
+        let store = StaleStore()
+        let client = try Client(sharing: store)
+        defer { client.remove() }
+        try await LampLibrary.$fixedMilliseconds.withValue(10_000) {
+            try await client.library.setPersonalVerseNote(reference: 1_001_001, content: "New")
+            let result = try await LampSyncLibraryPass(
+                library: client.library, store: store, source: client.source, preferenceSource: client.source,
+                workspace: client.root, defaults: client.defaults, defaultsDomain: client.suiteName,
+                deviceName: "Test phone", syncsWorkspaceFiles: false,
+                confirmByReading: { $0 == .module(.notes) }, patience: .immediate
+            ).run()
+            #expect(store.body(at: store.path) != nil)
+            #expect(store.downloads(of: store.path) == 1)
+            #expect(result.outcome.failures.contains { $0.hasPrefix(store.path) })
+            #expect(!result.outcome.uploaded.contains(store.path))
+            #expect(client.record(store.path) == nil)
+        }
+    }
+
     private struct CommitFailed: Error {}
 
     private final class Part: LampSyncLibraryPass.SettingsPart {
