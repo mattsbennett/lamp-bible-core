@@ -138,6 +138,31 @@ struct LampSyncLibrarySideTests {
         )
     }
 
+    @Test func aFailedNotesExportLeavesALaterWritingEditUnagreed() async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let side = passLibrary(library, workspace: workspace)
+        let initial = try await library.personalRevision(of: .devotional)
+        try FileManager.default.createDirectory(
+            at: workspace.appendingPathComponent("notes.lamp"), withIntermediateDirectories: true
+        )
+        await #expect(throws: CocoaError.self) {
+            try await side.editableCollections(kinds: [.notes, .writing]) { _ in nil }
+        }
+
+        _ = try await library.savePersonalDevotional(LampDevotional(
+            id: "mine", moduleID: "personal-devotionals", moduleName: "My Writing",
+            title: "Evening", content: "Unpublished", isEditable: true
+        ))
+        let writing = root.appendingPathComponent("writing.lamp")
+        try LampPersonalWritingFile.archive([], moduleID: "writing").write(to: writing)
+        let digest = try await side.install("Writing/writing.lamp", from: writing)
+        #expect(try await library.personalDevotionals().map(\.content) == ["Unpublished"])
+        #expect(digest == nil)
+        #expect(side.gathered.revision(of: .devotional) == initial)
+        #expect(try await side.keptOverInstall("Writing/writing.lamp") == nil)
+    }
+
     private func checkFailedExport(
         kinds: Set<LampPersonalDataKind>, moduleKind: LampModuleKind, filename: String, path: String
     ) async throws {

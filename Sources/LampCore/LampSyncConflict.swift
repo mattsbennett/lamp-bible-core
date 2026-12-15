@@ -327,11 +327,10 @@ enum LampSyncConflictPayload {
 
 /// Why the two versions could not be reconciled.
 ///
-/// Every test here is the one the merge used to reach `.conflict`. An empty
-/// field and a missing one count as the same, because export leaves empty
-/// fields out and a record has to match its own copy coming back. An incoming
-/// record with nothing to say about its blocks or attachments is not
-/// disagreeing about them.
+/// Each comparison matches the merge rule that led to `.conflict`. Only
+/// optional fields of a writing treat empty and missing values as equal,
+/// because export omits empty fields. Note titles are compared exactly.
+/// An incoming writing that omits blocks or attachments says nothing about them.
 extension LampSyncConflict {
     static func differences(
         between local: LampDevotional,

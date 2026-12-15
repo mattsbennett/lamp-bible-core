@@ -1169,6 +1169,15 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         let writings = kinds.contains(.writing) ? gathered.recordModules(of: .devotional, from: modules) : nil
         if kinds.contains(.highlights) { gathered.gatheringHighlights() }
 
+        // An install can follow a failed export. Read each requested revision
+        // before any export so a later edit still needs a fresh gather.
+        if notes != nil {
+            gathered.gathered(.note, at: try await library.personalRevision(of: .note))
+        }
+        if writings != nil {
+            gathered.gathered(.devotional, at: try await library.personalRevision(of: .devotional))
+        }
+
         var candidates: [LampSyncLocalFiles.Candidate] = []
         var refused: [String: String] = [:]
         var keptInstalled: [LampSyncLocalFiles.Candidate] = []
@@ -1209,10 +1218,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             }
         }
 
-        // Each revision read before its export, so a change between the two
-        // reads as one made since: one needless publish, never a lost one.
         if let notes {
-            gathered.gathered(.note, at: try await library.personalRevision(of: .note))
             candidates.append(try LampSyncLocalFiles.personalModuleCandidate(
                 remoteModuleID: Self.remoteNotesModuleID,
                 kind: .notes,
@@ -1224,7 +1230,6 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             try await exportModules(notes)
         }
         if let writings {
-            gathered.gathered(.devotional, at: try await library.personalRevision(of: .devotional))
             do {
                 candidates.append(try LampSyncLocalFiles.personalModuleCandidate(
                     remoteModuleID: Self.remoteWritingModuleID,
