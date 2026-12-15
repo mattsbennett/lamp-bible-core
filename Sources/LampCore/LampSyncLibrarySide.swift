@@ -362,9 +362,10 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         gathered.takeKept(path)
     }
 
-    /// A peer can refuse a row. Offer it once per save, even though that
-    /// upload cannot land there. If a peer drops it again without deleting
-    /// it, a device that missed the offer waits for the holder's next change.
+    /// Offer a row once per save so a peer that refuses it cannot keep
+    /// us sending it. Even a willing peer can skip a restored row if it
+    /// reads the file before the bundle update. If it then uploads without
+    /// the row, everyone who missed the offer waits for our next change.
     /// Above 32 rows one digest covers the set, so alternating omissions
     /// across three devices can trigger repeat offers.
     private func answer(

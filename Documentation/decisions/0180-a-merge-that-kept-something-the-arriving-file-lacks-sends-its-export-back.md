@@ -32,14 +32,16 @@ back up because both devices take the same winner.
   the row. A later local copy still earns an offer.
 - The upload requires the revision just downloaded. With no revision or
   a refused write, the downloaded digest leaves the change for the next pass.
-- A file read between another device's upload and its bundle update is
-  merged under the older ledger. A row skipped then is not read again
-  until the file changes.
-- A row some device refuses is outside sync's guarantee: the devices that accept it converge, and the refusing device keeps its own copy.
-- A refused row costs one upload per save that cannot land on that peer.
+- A device that refuses a row keeps its own copy. Each save costs the
+  holder one offer that cannot land there.
 - If a peer drops the same row again without a deletion, the holder
   records its own export as agreed and waits for a change here to resend.
-  A third device that missed the offer can wait until that change too.
+  This can happen even when no device refuses the row. A offers a row
+  it has picked again. B reads A's file before A updates the bundle,
+  skips the row under the older ledger and uploads its own edit without
+  the row. A downloads B's file, remembers the mark it offered and does
+  not send the row again. If C missed the offer too, B and C get the
+  row only when A next changes the file.
 - Above 32 rows in one scope a single digest covers the whole set.
   Alternating omissions can then trigger repeat sends on three devices.
 - Forgetting the path forgets its offers. A new source starts with none.

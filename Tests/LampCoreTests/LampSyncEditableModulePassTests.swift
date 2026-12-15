@@ -315,6 +315,30 @@ struct LampSyncEditableModulePassTests {
         }
     }
 
+    @Test func aRefusedNoteEarnsOneMoreOfferAfterAnEdit() async throws {
+        try await withClients { a, b in
+            let path = "Notes/notes.lamp"
+            for (index, content) in ["Original", "Edited"].enumerated() {
+                try await a.library.setPersonalVerseNote(reference: 1_000_001, content: content)
+                // Publish the save first so the next download alone earns the offer.
+                try await passWithoutFailures(a)
+                try await passWithoutFailures(b)
+                try #require(try await b.library.verseNotes(reference: 1_000_001).isEmpty)
+                for attempt in 0..<2 {
+                    let verse = first + 2 * index + attempt
+                    try await b.library.setPersonalVerseNote(reference: verse, content: "Shared")
+                    try await passWithoutFailures(b)
+                    try #require(b.lastOutcome?.uploaded == [path])
+                    try await passWithoutFailures(a)
+                    try #require(try await a.library.verseNotes(reference: verse).first?.content == "Shared")
+                    #expect(a.lastOutcome?.uploaded == (attempt == 0 ? [path] : []))
+                    try await passWithoutFailures(b)
+                }
+            }
+            try await settle(a, b)
+        }
+    }
+
     @Test func aRefusedNoteIsNotOfferedOnEachPeerEdit() async throws {
         try await withClients { a, b in
             let path = "Notes/notes.lamp"
@@ -535,8 +559,12 @@ struct LampSyncEditableModulePassTests {
         }
     }
 
-    @Test(arguments: [false, true])
-    func aMissingThemeOrAnOlderSetGoesBackUp(theme: Bool) async throws {
+    @Test(arguments: [
+        "DELETE FROM highlights",
+        "DELETE FROM highlight_themes",
+        "UPDATE highlight_meta SET last_modified = 1, name = 'Old'",
+    ])
+    func aHighlightSetOffersEachMissingMarkThemeOrNewerSetOnce(_ change: String) async throws {
         try await withClients { a, b in
             let path = try await b.holding(.highlights).path
             _ = try await a.pass()
@@ -545,8 +573,7 @@ struct LampSyncEditableModulePassTests {
             try LampZlib.decompress(#require(a.store.body(at: path)), to: database)
             let queue = try DatabaseQueue(path: database.path)
             try await queue.write { db in
-                try db.execute(sql: theme ? "DELETE FROM highlight_themes"
-                               : "UPDATE highlight_meta SET last_modified = 1, name = 'Old'")
+                try db.execute(sql: change)
             }
             try queue.close()
             let file = try LampZlib.compress(Data(contentsOf: database))
@@ -556,8 +583,15 @@ struct LampSyncEditableModulePassTests {
             #expect(b.lastOutcome?.uploaded == [path])
             try await settle(a, b)
             let sent = try await b.reading(path)
+            #expect(try await holdsItem(.highlights, in: sent))
             #expect(try await sent.highlightThemes(setID: "set-1").first?.name == "Promises")
             #expect(try await sent.highlightSets().first?.name == "Psalms")
+
+            _ = try await a.store.write(file, to: path, condition: .unconditional)
+            try await passWithoutFailures(b)
+            #expect(b.lastOutcome?.uploaded == [])
+            #expect(b.lastOutcome?.installed.contains(path) == true)
+            try await b.expectQuietPass()
         }
     }
 

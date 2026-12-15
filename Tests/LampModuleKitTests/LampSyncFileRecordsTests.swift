@@ -43,6 +43,29 @@ struct LampSyncFileRecordsTests {
         #expect(LampSyncFileRecords.load(fromLibraryAt: root) == empty)
     }
 
+    @Test func recordsWithoutOffersKeepTheirFields() throws {
+        let library = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: library) }
+        let url = LampSyncFileRecords.url(inLibraryAt: library)
+        let old = Data("""
+        {"formatVersion":1,"sources":{"source":{
+          "files":{"Notes/notes.lamp":{"uploadedDigest":"sha","installedRevision":"r1","pendingRevision":"r2"}},
+          "highlightModuleIDsBySet":{"set-1":"psalms"}
+        }}}
+        """.utf8)
+        try old.write(to: url)
+        let records = try #require(try LampSyncFileRecords.readIfPresent(fromLibraryAt: library))
+        let record = try #require(records.record("Notes/notes.lamp", in: "source"))
+        #expect(record.offered == nil)
+        #expect(record.uploadedDigest == "sha")
+        #expect(record.installedRevision == "r1")
+        #expect(record.pendingRevision == "r2")
+        try records.save(toLibraryAt: library)
+        let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? NSDictionary
+        let original = try JSONSerialization.jsonObject(with: old) as? NSDictionary
+        #expect(saved == original)
+    }
+
     @Test func recordsSurviveARoundTripThroughTheLibrary() throws {
         let library = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: library) }
