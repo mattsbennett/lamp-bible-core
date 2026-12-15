@@ -1563,17 +1563,6 @@ extension LampSyncEditableModulePassTests {
         }
     }
 
-    // Let the gather inspect the queued removal, then withdraw it before
-    // planning. A deletion still submitted to the planner takes precedence
-    // over any local file, whatever date the gather supplied.
-    private func passWithRemovalWithdrawn(_ path: String, in client: Client) async throws {
-        let root = client.library.rootURL
-        _ = try await client.pass(adoptsEditableModules: true, whileGathering: {
-            do { try LampSyncRemovedModules.forget([path], inLibraryAt: root) }
-            catch { Issue.record(error) }
-        })
-    }
-
     @Test func aQueuedRemovalDatesAReadOnlyRepickOfAgreedBytes() async throws {
         try await withClients { a, b in
             let bytes = try olderFile(flag: 0.databaseValue)
@@ -1594,7 +1583,7 @@ extension LampSyncEditableModulePassTests {
             }
             try #require(a.record(notes)?.uploadedDigest == LampSyncContentRevision.digest(for: bytes))
             try #require(LampSyncRemovedModules.load(fromLibraryAt: a.library.rootURL).removedAt[notes] == deletion)
-            try await passWithRemovalWithdrawn(notes, in: a)
+            _ = try await a.pass(adoptsEditableModules: true)
             #expect(a.lastResult?.adoption.map(\.verdict) == [.leftInstalled(.readOnly)])
             #expect(a.lastOutcome?.failures == [])
             #expect(a.lastOutcome?.uploaded == [notes])
@@ -1628,16 +1617,16 @@ extension LampSyncEditableModulePassTests {
 
             _ = try await a.pass(adoptsEditableModules: true)
             #expect(a.lastOutcome?.failures == [])
-            #expect(a.lastOutcome?.uploaded.contains(path) == false)
+            #expect(a.lastOutcome?.uploaded.contains(path) == removedHere)
             #expect(a.lastOutcome?.deletedLocally == (removedHere ? [] : [path]))
             #expect(LampSyncRemovedModules.load(fromLibraryAt: root).removedAt[path] == nil)
             #expect(try await a.library.installedModuleFiles().count == (removedHere ? 1 : 0))
             #expect(LampSyncFileRecords.readIfAvailable(fromLibraryAt: root, fileManager: .default) != nil)
-            #expect(a.record(path) == nil)
+            #expect((a.record(path) != nil) == removedHere)
 
             _ = try await a.pass(adoptsEditableModules: true)
             #expect(a.lastOutcome?.failures == [])
-            #expect(a.lastOutcome?.uploaded == (removedHere ? [path] : []))
+            #expect(a.lastOutcome?.uploaded == [])
             #expect(a.lastOutcome?.deletedLocally == [])
             #expect((a.record(path) != nil) == removedHere)
         }
@@ -2423,6 +2412,180 @@ extension LampSyncEditableModulePassTests {
                 try await b.library.deleteEditableModule(id: "other")
             }
             #expect(try Data(contentsOf: picture(.devotional, in: b)) == Data([42]))
+        }
+    }
+}
+
+extension LampSyncEditableModulePassTests {
+    private func removeInstall(_ client: Client) async throws {
+        try await client.library.remove(moduleID: "study")
+        try LampSyncRemovedModules.update(inLibraryAt: client.library.rootURL) { $0.record(notes, at: deletion) }
+    }
+
+    private func repick(_ bytes: Data, in client: Client) async throws {
+        try await removeInstall(client)
+        try await LampLibrary.$fixedMilliseconds.withValue(deletion + 10_000) {
+            try await install(bytes, in: client)
+        }
+    }
+
+    private func queued(_ client: Client) -> Int64? {
+        LampSyncRemovedModules.load(fromLibraryAt: client.library.rootURL).removedAt[notes]
+    }
+
+    @Test func aRepickWithoutARecordBeatsAnEarlierServerCopy() async throws {
+        try await withClients { a, b in
+            let pick = try olderFile(flag: 0.databaseValue)
+            try await install(olderFile(), in: b)
+            _ = try await b.pass()
+            try #require(a.store.body(at: notes) != pick)
+            try await install(pick, in: a)
+            try await repick(pick, in: a)
+            try #require(a.record(notes) == nil)
+            _ = try await a.pass(adoptsEditableModules: true)
+            #expect(a.lastOutcome?.failures == [])
+            #expect(a.lastOutcome?.keptLocal == [notes])
+            #expect(a.lastOutcome?.uploaded.contains(notes) == true)
+            #expect(a.store.body(at: notes) == pick)
+            #expect(queued(a) == nil)
+        }
+    }
+
+    @Test func aReadOnlyRepickLeavesAnUnchangedMemberAlone() async throws {
+        try await withClients { a, _ in
+            let bytes = try olderFile(flag: 0.databaseValue)
+            try await install(bytes, in: a)
+            _ = try await a.pass()
+            let before = try #require(a.record(notes))
+            try await repick(bytes, in: a)
+            _ = try await a.pass(adoptsEditableModules: true)
+            #expect(a.lastOutcome?.tombstoned == [])
+            #expect(a.lastOutcome?.uploaded == [])
+            #expect(a.store.body(at: notes) == bytes)
+            #expect(a.record(notes) == before)
+            #expect(queued(a) == nil)
+        }
+    }
+
+    @Test func aRepickOfDifferentBytesGoesUpAgainstTheRecord() async throws {
+        try await withClients { a, _ in
+            try await install(olderFile(), in: a)
+            _ = try await a.pass()
+            let pick = try olderFile(flag: 0.databaseValue)
+            let downloads = a.store.downloads(of: notes)
+            try await repick(pick, in: a)
+            _ = try await a.pass(adoptsEditableModules: true)
+            #expect(a.lastOutcome?.uploaded == [notes])
+            #expect(a.store.downloads(of: notes) == downloads)
+            #expect(a.store.body(at: notes) == pick)
+            #expect(queued(a) == nil)
+        }
+    }
+
+    @Test func anEpochRestoreLeavesTheRemovalStanding() async throws {
+        try await withClients { a, _ in
+            let bytes = try olderFile(flag: 0.databaseValue)
+            try await install(bytes, in: a)
+            _ = try await a.pass()
+            try await removeInstall(a)
+            let file = a.root.appendingPathComponent("study.lamp")
+            _ = try await a.library.installReporting(from: file, dating: .fetched)
+            _ = try await a.pass(adoptsEditableModules: true)
+            #expect(a.lastOutcome?.tombstoned == [notes])
+            #expect(a.store.body(at: notes) == nil)
+            #expect(queued(a) == nil)
+        }
+    }
+
+    private struct Interrupted: Error {}
+    private struct StopAfterGather: LampSyncLibraryPass.SettingsPart {
+        func receive(_ snapshot: LampSyncSettingsStore.Snapshot) {}
+        func contribute(_ bundle: inout LampSyncSettingsBundle) throws { throw Interrupted() }
+        func committed(_ written: LampSyncSettingsStore.Snapshot) {}
+    }
+
+    @Test func aThrownPassKeepsTheRepickDatedAgainstATombstone() async throws {
+        try await withClients { a, b in
+            let bytes = try olderFile(flag: 0.databaseValue)
+            try await install(bytes, in: a)
+            _ = try await a.pass()
+            _ = try await b.pass()
+            try await removeInstall(b)
+            try await repick(bytes, in: a)
+            await #expect(throws: Interrupted.self) {
+                _ = try await a.pass(adoptsEditableModules: true, settings: .client(StopAfterGather()))
+            }
+            #expect(queued(a) == deletion)
+            _ = try await b.pass()
+            try #require(b.lastOutcome?.tombstoned == [notes])
+            _ = try await a.pass(adoptsEditableModules: true)
+            #expect(a.lastOutcome?.uploaded == [notes])
+            #expect(a.store.body(at: notes) == bytes)
+            #expect(queued(a) == nil)
+        }
+    }
+
+    @Test func lostRecordsReturnAnEmptyModuleAndTheNextRemovalCarries() async throws {
+        try await withClients { a, _ in
+            try await create(.notes, in: a)
+            try await add("a", kind: .notes, in: a)
+            _ = try await a.pass()
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion) {
+                try await a.library.deleteEditableModule(id: "study")
+            }
+            try Data("broken".utf8).write(to: LampSyncFileRecords.url(inLibraryAt: a.library.rootURL))
+            _ = try await a.pass(adoptsEditableModules: true)
+            #expect(a.lastOutcome?.installed.contains(notes) == true)
+            #expect(a.lastOutcome?.tombstoned == [])
+            #expect(queued(a) == nil)
+            _ = try await a.pass(adoptsEditableModules: true)
+            #expect(a.lastResult?.adoption.map(\.verdict) == [.adopted])
+            #expect(try await items(.notes, in: a.library).isEmpty)
+            #expect(try await items(.notes, in: a.reading(notes)).isEmpty)
+            try await deleteAndPublish(a)
+            #expect(a.lastOutcome?.tombstoned == [notes])
+            #expect(a.store.body(at: notes) == nil)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func aFailedOrChangedRepickStaysQueued(changed: Bool) async throws {
+        try await withClients { a, b in
+            try await install(olderFile(), in: b)
+            _ = try await b.pass()
+            let bytes = try olderFile(flag: 0.databaseValue)
+            try await install(bytes, in: a)
+            try await repick(bytes, in: a)
+            let library = a.library
+            a.store.beforeDownload(notes) {
+                if changed { try await library.remove(moduleID: "study") }
+                else { throw Interrupted() }
+            }
+            _ = try await a.pass(adoptsEditableModules: true)
+            if changed {
+                #expect(a.lastOutcome?.changedDuringPass == [notes])
+            } else {
+                #expect(a.lastOutcome?.failures.first?.hasPrefix(notes + ": ") == true)
+            }
+            #expect(queued(a) == deletion)
+        }
+    }
+
+    @Test func aLaterQueuedRemovalOutlivesAnInspectedPick() async throws {
+        try await withClients { a, _ in
+            let bytes = try olderFile(flag: 0.databaseValue)
+            try await install(bytes, in: a)
+            _ = try await a.pass()
+            try await repick(bytes, in: a)
+            let later = deletion + 20_000
+            _ = try await a.pass(whileGathering: {
+                do {
+                    try LampSyncRemovedModules.update(inLibraryAt: a.library.rootURL) { $0.record(notes, at: later) }
+                } catch { Issue.record(error) }
+            })
+            #expect(a.lastOutcome?.tombstoned == [notes])
+            #expect(a.lastOutcome?.written?.bundle.manifest.entry(at: notes)?.deletedAt == later)
+            #expect(queued(a) == nil)
         }
     }
 }

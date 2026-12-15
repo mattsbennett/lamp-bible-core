@@ -5049,8 +5049,11 @@ public actor LampLibrary {
         try installedModuleAdoption(preview: false, records: records, source: source)
     }
 
-    private func localAdoptionRecords() -> LampSyncFileRecords? {
-        LampSyncFileRecords.readIfAvailable(fromLibraryAt: rootURL, fileManager: fileManager)
+    private func localAdoptionRecords() throws -> LampSyncFileRecords? {
+        guard var records = LampSyncFileRecords.readIfAvailable(fromLibraryAt: rootURL, fileManager: fileManager)
+        else { return nil }
+        try pendingErasure().apply(to: &records)
+        return records
     }
 
     private func installedModuleAdoption(
@@ -6045,6 +6048,48 @@ public actor LampLibrary {
 
     // MARK: - Local personal data erasure
 
+    public struct PendingErasure: Sendable {
+        public let paths: [String]
+        fileprivate let through: Int64
+
+        func apply(to records: inout LampSyncFileRecords) {
+            guard !paths.isEmpty else { return }
+            let highlights = LampSyncContentKind.highlights.folder + "/"
+            for source in Array(records.sources.keys) {
+                for path in paths where path != highlights {
+                    records.forget(path, in: source)
+                }
+                if paths.contains(highlights), let files = records.sources[source]?.files {
+                    for path in files.keys where path.hasPrefix(highlights) {
+                        records.forget(path, in: source)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Read before using any source's agreements, including for adoption.
+    public func pendingErasure() throws -> PendingErasure {
+        try openUserDatabase().read { db in
+            let rows = try Row.fetchAll(db, sql: "SELECT id, path FROM pending_erasure ORDER BY id")
+            return PendingErasure(paths: rows.map { $0["path"] }, through: rows.last?["id"] ?? 0)
+        }
+    }
+
+    func pathsErased(after pending: PendingErasure) throws -> Set<String> {
+        try openUserDatabase().read { db in
+            try String.fetchSet(db, sql: "SELECT path FROM pending_erasure WHERE id > ?", arguments: [pending.through])
+        }
+    }
+
+    /// After saving the records, retire only the erases that pass saw.
+    public func clearPendingErasure(_ pending: PendingErasure) throws {
+        guard !pending.paths.isEmpty else { return }
+        try openUserDatabase().write { db in
+            try db.execute(sql: "DELETE FROM pending_erasure WHERE id <= ?", arguments: [pending.through])
+        }
+    }
+
     /// Discard interrupted phone staging or reset local data. The sync pass
     /// never calls this. No deletion, presence or module removal is recorded.
     /// Discarding a staged attempt for a kind the client hasn't claimed yet
@@ -6052,9 +6097,13 @@ public actor LampLibrary {
     /// (`includingLedger: true, keepingModules: false`): before the claim the
     /// library's ledger for the kind is only a copy each attempt joins again,
     /// and a stale copy would differ on every retry. Starting fresh on a
-    /// provider switch keeps the ledger and the records, so arrivals merge
+    /// provider switch keeps the ledger and editable modules, so arrivals merge
     /// into them; clearing the ledger then would bring back items this device
     /// deleted. A debug reset clears both.
+    ///
+    /// The next pass forgets the erased paths at every source. Deleting a
+    /// module between erase and that pass therefore leaves no agreement
+    /// to delete against. The removal is dropped and the module comes back.
     ///
     /// Media removal follows commit and is best effort. Writing workspaces
     /// (documents, Context sources and chats under AgentWorkspaces) and
@@ -6069,7 +6118,7 @@ public actor LampLibrary {
         defer { lock.unlock() }
         let erased = try openUserDatabase().write { db in
             try LampPersonalDataKind.allCases.filter(kinds.contains).map { kind in
-                try Self.erasePersonalRows(db, kind: kind, includingLedger: includingLedger, keepingModules: keepingModules)
+                try erasePersonalRows(db, kind: kind, includingLedger: includingLedger, keepingModules: keepingModules)
             }
         }
         var result = LampPersonalErasure()
@@ -6088,6 +6137,7 @@ public actor LampLibrary {
                 }
             }
             result[change.kind] = change.counts
+            result.pathsToForget += change.paths
         }
         return result
     }
@@ -6095,18 +6145,26 @@ public actor LampLibrary {
     private struct PersonalErasure {
         let kind: LampPersonalDataKind
         var counts = LampPersonalErasure.Counts()
+        var paths: [String] = []
         var collection: LampPersonalItemKind?
         var modules: [String] = []
         var owners: [String] = []
     }
 
-    private static func erasePersonalRows(
+    private func erasePersonalRows(
         _ db: Database, kind: LampPersonalDataKind, includingLedger: Bool, keepingModules: Bool
     ) throws -> PersonalErasure {
         var change = PersonalErasure(kind: kind)
         let ledgerKinds: [LampPersonalItemKind]
+        // Replacing a path gives it a fresh ID even when a pass is already
+        // forgetting that same path.
+        func queue(_ path: String) throws {
+            try db.execute(sql: "INSERT OR REPLACE INTO pending_erasure (path) VALUES (?)", arguments: [path])
+            change.paths.append(path)
+        }
         switch kind {
         case .highlights:
+            try queue(LampSyncContentKind.highlights.folder + "/")
             // Count the children before the set's cascade can take them.
             try db.execute(sql: "DELETE FROM highlights")
             change.counts.rows += db.changesCount
@@ -6123,6 +6181,17 @@ public actor LampLibrary {
             ledgerKinds = [item]
             change.modules = try String.fetchAll(db, sql: "SELECT id FROM editable_modules WHERE kind = ?",
                                                  arguments: [module.rawValue])
+            let content: LampSyncContentKind = notes ? .notes : .devotionals
+            let collection = notes ? LampSyncLocalDeletion.notesCollectionID : LampSyncLocalDeletion.writingCollectionID
+            try queue(LampSyncFolderLayout.modulePath(kind: content, moduleID: collection))
+            for id in change.modules {
+                try queue(LampSyncFolderLayout.modulePath(kind: content, moduleID: id))
+                try removeInterruptedInstall(id: id, kind: module)
+            }
+            try db.execute(sql: """
+                DELETE FROM agreed_module_exports
+                WHERE module_id IN (SELECT id FROM editable_modules WHERE kind = ?)
+                """, arguments: [module.rawValue])
             // Delete items first. Their triggers advance the per-module
             // revisions, which deleting the records then removes.
             if notes {
@@ -6130,7 +6199,7 @@ public actor LampLibrary {
                 let verses = try Int.fetchAll(db, sql: """
                     SELECT DISTINCT verse_id FROM personal_notes WHERE module_id = 'personal-notes'
                     """)
-                change.owners = verses.map(noteMediaOwnerID) + change.modules.map(noteModuleMediaOwnerID)
+                change.owners = verses.map(Self.noteMediaOwnerID) + change.modules.map(Self.noteModuleMediaOwnerID)
                 try db.execute(sql: "DELETE FROM personal_notes")
             } else {
                 change.owners = try String.fetchAll(db, sql: "SELECT id FROM personal_devotionals")
@@ -9155,6 +9224,10 @@ public actor LampLibrary {
                 description TEXT, author TEXT, version TEXT,
                 created INTEGER NOT NULL,
                 renamed_at INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS pending_erasure (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                path TEXT NOT NULL UNIQUE
             );
             CREATE TABLE IF NOT EXISTS agreed_module_exports (
                 module_id TEXT PRIMARY KEY REFERENCES editable_modules(id) ON DELETE CASCADE,

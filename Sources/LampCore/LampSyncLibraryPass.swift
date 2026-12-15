@@ -329,6 +329,8 @@ public struct LampSyncLibraryPass {
             LampSyncFileRecords.readIfAvailable(fromLibraryAt: recordsRoot, fileManager: recordsFiles)
         }.value
         var records = loaded ?? LampSyncFileRecords()
+        let erased = try await library.pendingErasure()
+        erased.apply(to: &records)
         var migratedInstalledDates = false
         // And once more before the server is touched.
         try Task.checkCancellation()
@@ -411,6 +413,7 @@ public struct LampSyncLibraryPass {
         // When each deletion the pass was handed was made, for forgetting
         // only those, not one made again while it ran.
         var carriedDeletions: [String: Int64] = [:]
+        var repicked: [String: Int64] = [:]
 
         // What the server sent, when it sent something unusable.
         //
@@ -464,7 +467,7 @@ public struct LampSyncLibraryPass {
                     library: library, store: store, source: source,
                     exports: exports, staging: staging,
                     highlightModuleIDs: highlightModuleIDs, manifest: manifest,
-                    agreed: agreedAtStart, canDateInstalls: loaded != nil,
+                    agreed: agreedAtStart, erased: erased, canDateInstalls: loaded != nil,
                     passLibrary: passLibrary, learned: learned
                 )
                 migratedInstalledDates = gathered.migratedInstalledDates
@@ -472,6 +475,7 @@ public struct LampSyncLibraryPass {
                 skippedHighlightSets = gathered.skippedHighlightSets
                 observation = gathered.observation
                 carriedDeletions = gathered.gathered.deletedLocally
+                repicked = gathered.repicked
                 // A module can be deleted after preparation and before
                 // the queue read. Never publish its path deletion ahead
                 // of the item deletions committed before it was queued.
@@ -567,6 +571,7 @@ public struct LampSyncLibraryPass {
             // deleted reads as one someone else put back, and comes back.
             do {
                 try await Self.saveRecords(records, inLibraryAt: recordsRoot, fileManager: recordsFiles, holding: holdWhileSavingRecords)
+                try await library.clearPendingErasure(erased)
                 // No outcome on a throw. Only records this pass moved count.
                 let changed = records.sources[source]?.files.compactMap { path, record in
                     agreedAtStart.record(path, in: source) == record ? nil : path
@@ -592,7 +597,18 @@ public struct LampSyncLibraryPass {
             }
         }
         try await Self.saveRecords(records, inLibraryAt: recordsRoot, fileManager: recordsFiles, holding: holdWhileSavingRecords)
+        try await library.clearPendingErasure(erased)
         await saveAgreements(outcome.uploaded + outcome.installed + outcome.alreadyInStep)
+        if !repicked.isEmpty {
+            // Independent archive failures are reported with the path as
+            // their label. Keep those picks dated for the retry too.
+            let finished = repicked.keys.filter { path in
+                !outcome.changedDuringPass.contains(path) && !outcome.failures.contains { $0.hasPrefix("\(path): ") }
+            }
+            try LampSyncRemovedModules.forget(
+                finished, carried: repicked, inLibraryAt: library.rootURL, fileManager: fileManager
+            )
+        }
         // The manifest carries these now, so this device need not. `tombstoned`
         // is what the manifest took, not what the plan asked for, which
         // matters here more than anywhere: this device's deletions come from the
@@ -633,6 +649,7 @@ public struct LampSyncLibraryPass {
 
     private struct GatheredLibrary {
         var gathered = LampSyncBundlePass.Gathered()
+        var repicked: [String: Int64] = [:]
         var migratedInstalledDates = false
         var gaps: [LampSyncLocalFiles.Unreadable] = []
         var skippedHighlightSets: [String] = []
@@ -654,7 +671,7 @@ public struct LampSyncLibraryPass {
         staging: URL,
         highlightModuleIDs: [String: String],
         manifest: LampSyncLibraryManifest,
-        agreed: LampSyncFileRecords, canDateInstalls: Bool,
+        agreed: LampSyncFileRecords, erased: LampLibrary.PendingErasure, canDateInstalls: Bool,
         passLibrary: LampSyncLibrarySide,
         learned: LampSyncLibrarySide.Learned
     ) async throws -> GatheredLibrary {
@@ -725,6 +742,13 @@ public struct LampSyncLibraryPass {
 
         let collections = try await passLibrary.editableCollections(modules: states) { setID in
             moduleIDs[setID]
+        }
+        // An erase between reading the records and exporting can make
+        // an empty export look like a local edit. Leave it to the pass
+        // that will forget its agreement, even on a second erase.
+        let erasedDuringExport = try await library.pathsErased(after: erased)
+        if !erasedDuringExport.isEmpty {
+            result.gathered.withheld.formUnion(erasedDuringExport.intersection(collections.candidates.map(\.path)))
         }
         candidates += collections.candidates
         result.skippedHighlightSets = collections.skipped
@@ -1109,6 +1133,14 @@ public struct LampSyncLibraryPass {
             log(.info, "Queued \(toolOutput.count) tool-output file(s) for removal from the server", nil)
         }
         var removals = LampSyncRemovedModules.load(fromLibraryAt: library.rootURL, fileManager: fileManager).removedAt
+        // The queued removal dated the pick, even for agreed bytes. Keep
+        // that evidence on disk until the pass succeeds. A restore at the
+        // epoch has no date, and a later removal still has to go out.
+        for (path, time) in inspected where installedTimes[path] != nil {
+            guard let removed = removals[path], removed <= time else { continue }
+            removals[path] = nil
+            result.repicked[path] = time
+        }
         // IDs are minted against this library alone. A module at that path
         // on a source we never synced it with can belong to someone else.
         // Check here, since an upload in progress when the module was

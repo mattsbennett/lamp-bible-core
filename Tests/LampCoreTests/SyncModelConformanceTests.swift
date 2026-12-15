@@ -144,7 +144,7 @@ struct SyncModelConformanceTests {
         let checks = run.lines.filter { $0.hasPrefix("SYSTEMCHECK ") }.map { $0.split(separator: " ").map(String.init) }
         #expect(Set(checks.map { $0[1] }) == [
             "converges", "quiet", "noLostEdit", "deletionSticks", "neverDeleted",
-            "aNamedDeletionSticks", "aLaterPickIsKept", "settles", "quietMeansTheSame",
+            "aNamedDeletionSticks", "aLaterPickIsKept", "settles", "quietMeansTheSame", "eraseNeverEmptiesTheServer",
         ])
         for check in checks {
             #expect(check.count == 4 && (Int(check[2]) ?? 0) > 0 && check[3] == "0", "\(check.joined(separator: " "))")

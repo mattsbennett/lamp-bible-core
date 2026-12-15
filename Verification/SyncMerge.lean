@@ -4036,7 +4036,9 @@ A writing document or a notes or writing module can be deleted after
 gathering. If this client no longer holds the path and its record identifies
 the manifest write, date the deletion past that write. A different listed
 revision can be a later upload elsewhere. Leave the deletion at its original
-time in that case. Other kinds can retain a deletion across re-creation. -/
+time in that case. Other kinds can retain a deletion across re-creation.
+A dated installed archive picked again has left the pass's removal queue
+before this is asked. -/
 
 inductive QueuedPath where
   | document | notes | writing | other
@@ -6518,8 +6520,10 @@ def step (w : World) (onB : Bool) (op : Step) : World :=
     put next hist server
   | .loseRecords => put { d with readable := false, record := none, offered := [] } h w.server
   | .erase | .eraseKeeping =>
-    -- Erasure leaves the records and ledger in place.
-    put { d with editable := if op == .erase then none else some empty } { h with erased := t } w.server
+    -- Erasure keeps the ledger and claims no agreement. Swift queues the
+    -- forgetting, and the next pass applies it before reading its records.
+    put { d with editable := if op == .erase then none else some empty,
+                 record := none, offered := [] } { h with erased := t } w.server
 
 def round (w : World) : World := step (step w false .pass) true .pass
 
@@ -6559,6 +6563,12 @@ def quietMeansTheSame (w : World) : Bool :=
     d.editable.all fun rows => w.server.file.any fun file =>
       onAcceptedRows w (rows.1 == file.1) (rows.2 == file.2)
 
+-- With no removal in the run, an erasure costs the server no row that
+-- both devices accept.
+def eraseNeverEmptiesTheServer (w : World) : Bool :=
+  w.history.erased == 0 || w.history.removed != 0 ||
+    w.server.file.any fun file => onAcceptedRows w file.1.isSome file.2.isSome
+
 def held : World :=
   let l : Ledger := (⟨some 1000, none⟩, ⟨some 2000, none⟩)
   let d : Device := { editable := some original, ledger := l, record := some (3000, digest original) }
@@ -6597,6 +6607,29 @@ theorem aSecondRevivalIsSentAgain :
       second.server.file = some original ∧ second.server.manifest.revision = some 18000 := by
   decide +kernel
 
+theorem anErasedModuleIsMergedBack :
+    let kept := step (step held false .eraseKeeping) false .pass
+    let gone := step (step (step held false .erase) false .pass) false .pass
+    let both := settle (step (step held false .eraseKeeping) true .eraseKeeping)
+    kept.a.editable = some original ∧ kept.server.file = some original ∧
+      kept.server.manifest.revision = some 5000 ∧
+      gone.a.editable = some original ∧ gone.server.file = some original ∧
+      gone.server.manifest.revision = some 3000 ∧
+      both.a.editable = some original ∧ both.b.editable = some original ∧
+      both.server.file = some original ∧ settles both = true := by
+  decide +kernel
+
+-- Lost records can undo a removal made here. They never cause one, and
+-- the copy that returns is undated, so named items stay gone.
+theorem lostRecordsUndoARemoval :
+    let lost := fun (op : Step) =>
+      step (step (step (step held false op) false .loseRecords) false .pass) false .pass
+    (lost .deletePath).a.editable = some original ∧ (lost .deletePath).server.file = some original ∧
+      (lost .deletePath).server.manifest.revision = some 3000 ∧
+      (lost .deleteNamed).a.editable = some empty ∧ (lost .deleteNamed).server.file = some empty ∧
+      entryIsMember (lost .deleteNamed).server.manifest = true := by
+  decide +kernel
+
 def starts : List (String × World) :=
   [("agreed", held), ("crossed", crossed),
    ("tombstone", round (step held false .deletePath)),
@@ -6619,7 +6652,8 @@ def bound : Nat := 4
 #eval show IO Unit from do
   let checks : List (String × (World → Bool)) :=
     [("aNamedDeletionSticks", aNamedDeletionSticks), ("aLaterPickIsKept", aLaterPickIsKept),
-     ("settles", settles), ("quietMeansTheSame", quietMeansTheSame)]
+     ("settles", settles), ("quietMeansTheSame", quietMeansTheSame),
+     ("eraseNeverEmptiesTheServer", eraseNeverEmptiesTheServer)]
   let mut made := 0
   let mut failed := checks.map fun _ => 0
   for n in List.range (bound + 1) do

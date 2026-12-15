@@ -23,6 +23,9 @@ public typealias LampSyncLog = @Sendable (
 ///
 /// If you drive your own pass, create one side per pass. Use it in
 /// `receiving`, during the gather and for that pass's `deleteLocally` calls.
+/// Before reading your records, forget `pendingErasure()`'s paths at every
+/// source, including every path under a listed folder. Call
+/// `clearPendingErasure(_:)` with that snapshot once the records are saved.
 /// Apply the incoming personal ledger only through `applyPersonalDeletionLedger(_:)`
 /// and record each installed archive with `noteInstalledArchive(_:identity:)`.
 /// Call `noteAgreed(path:digest:)` when saving records for editable modules.

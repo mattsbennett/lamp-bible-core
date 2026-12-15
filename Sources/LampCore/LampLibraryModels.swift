@@ -129,6 +129,13 @@ public struct LampPersonalErasure: Equatable, Sendable {
 
     private var removed: [LampPersonalDataKind: Counts] = [:]
 
+    /// Module paths and, for highlights, the whole folder with a trailing slash.
+    public internal(set) var pathsToForget: [String] = []
+
+    /// Equality reports what was removed. An already empty kind still
+    /// queues its paths, even though it has zero counts.
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.removed == rhs.removed }
+
     /// A kind left alone or already empty has zero counts.
     public internal(set) subscript(kind: LampPersonalDataKind) -> Counts {
         get { removed[kind] ?? Counts() }
