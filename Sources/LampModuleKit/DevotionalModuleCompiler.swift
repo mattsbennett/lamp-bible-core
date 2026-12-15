@@ -8,6 +8,7 @@ extension LampModuleCompiler {
         moduleID: String
     ) throws -> [String: Int] {
         let meta = try JSONSupport.requiredObject(root["meta"], path: "/meta")
+        let isEditable = try JSONSupport.moduleIsEditable(meta)
         let title = try JSONSupport.requiredString(meta["title"], path: "/meta/title")
         guard let content = root["content"], JSONSupport.isMeaningful(content) else {
             throw ModuleCompilationError.missingValue(path: "/content")
@@ -28,7 +29,7 @@ extension LampModuleCompiler {
                     JSONSupport.string(meta["subtitle"]),
                     JSONSupport.string(meta["author"]),
                     JSONSupport.string(meta["schemaVersion"]),
-                    JSONSupport.bool(meta["isEditable"]) == false ? 0 : 1,
+                    isEditable,
                 ])
 
             let tags = JSONSupport.array(meta["tags"])?

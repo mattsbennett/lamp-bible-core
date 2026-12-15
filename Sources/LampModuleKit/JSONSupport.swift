@@ -21,6 +21,14 @@ enum JSONSupport {
         LampJSONNumber.isBoolean(value) ? (value as? NSNumber)?.boolValue : nil
     }
 
+    static func moduleIsEditable(_ meta: [String: Any]) throws -> Bool {
+        guard let value = meta["isEditable"], !(value is NSNull) else { return true }
+        guard let editable = bool(value) else {
+            throw ModuleCompilationError.invalidValue(path: "/meta/isEditable", expected: "a boolean")
+        }
+        return editable
+    }
+
     static func requiredObject(_ value: Any?, path: String) throws -> [String: Any] {
         guard let value = object(value) else {
             throw ModuleCompilationError.invalidValue(path: path, expected: "an object")

@@ -818,7 +818,8 @@ For notes and devotionals (writing), set `meta.isEditable` to `false` to compile
 read-only file (`module_meta.is_editable = 0`). Hand import and sync adoption
 leave it read-only. If the library already holds that ID as an editable module,
 sync merges the incoming items and publishes an editable file. Omitting the
-field or setting it to `true` writes `1` and allows adoption.
+field, or setting it to `true` or `null`, writes `1` and allows adoption. Any
+other value, such as `"false"` or `0`, is an error at `/meta/isEditable`.
 
 ### Notes vs Commentary vs Devotional
 

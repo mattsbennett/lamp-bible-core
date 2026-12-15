@@ -146,6 +146,10 @@ public struct ModuleJSONInspector: Sendable {
     ) {
         requireObject(root, key: "meta", issues: &issues)
 
+        if kind == .notes || kind == .devotional, (try? JSONSupport.moduleIsEditable(meta)) == nil {
+            issues.append(.init(severity: .error, path: "/meta/isEditable", message: "Expected a boolean."))
+        }
+
         switch kind {
         case .translation:
             requireStrings(meta, keys: ["schemaVersion", "id", "type", "name", "abbreviation", "language"], issues: &issues)

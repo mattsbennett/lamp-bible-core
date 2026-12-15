@@ -8,6 +8,7 @@ extension LampModuleCompiler {
         moduleID: String
     ) throws -> [String: Int] {
         let meta = try JSONSupport.requiredObject(root["meta"], path: "/meta")
+        let isEditable = try JSONSupport.moduleIsEditable(meta)
         let book = try JSONSupport.requiredString(root["book"], path: "/book")
         let bookNumber = try JSONSupport.requiredInteger(root["bookNumber"], path: "/bookNumber")
         let chapters = try JSONSupport.requiredArray(root["chapters"], path: "/chapters")
@@ -41,7 +42,7 @@ extension LampModuleCompiler {
                     JSONSupport.string(meta["description"]),
                     JSONSupport.string(meta["author"]),
                     JSONSupport.string(meta["schemaVersion"]),
-                    JSONSupport.bool(meta["isEditable"]) == false ? 0 : 1,
+                    isEditable,
                 ])
             try db.execute(sql: """
                 INSERT INTO note_book_meta (module_id, book, book_number, media_json)
