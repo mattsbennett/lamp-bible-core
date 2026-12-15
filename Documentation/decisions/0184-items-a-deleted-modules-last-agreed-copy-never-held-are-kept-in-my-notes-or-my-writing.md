@@ -42,3 +42,6 @@ agreed copy does not hold as it is now.
   the reader where the work went, whether any workspace files stayed
   behind, whether a note was appended and whether any pictures could not
   be kept. Acknowledging a notice or erasing its kind clears it.
+- An open editor saving a draft after its module disappears uses the
+  same destinations and fresh writing ID, tells the reader directly and
+  leaves no pending notice. An empty draft saves nothing.

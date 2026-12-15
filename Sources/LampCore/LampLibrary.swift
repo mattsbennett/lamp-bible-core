@@ -3177,7 +3177,9 @@ public actor LampLibrary {
         case notStored
     }
 
-    private static func hasAuthoredContent(_ devotional: LampDevotional) -> Bool {
+    /// Whether a writing has enough authored content to save or recover.
+    /// A date, a category or a media list alone does not make a draft.
+    public nonisolated static func hasAuthoredContent(_ devotional: LampDevotional) -> Bool {
         [
             devotional.title,
             devotional.subtitle,
@@ -6145,24 +6147,79 @@ public actor LampLibrary {
         return rescue
     }
 
+    /// Save a draft whose notes module disappeared while its editor was open.
+    /// Returns nil for an empty draft. Otherwise switch to the returned My Notes
+    /// note and tell the reader directly about any append or lost pictures.
+    /// Only the destination records a save. No sync notice is queued.
+    public func recoverNote(
+        _ draft: LampVerseNote
+    ) throws -> (note: LampVerseNote, appended: Bool, droppedPictures: Bool)? {
+        let edit = VerseNoteEdit(title: draft.title, content: draft.content, footnotes: draft.footnotes)
+        guard !edit.isEmpty else { return nil }
+        let files = LampRescueFiles(root: rootURL, staging: importStagingURL)
+        var dropped = false
+        // The module folder has been swept. Keep pictures already held by the verse.
+        let note = try LampModuleRescue.copyNote(draft, from: Self.noteMediaOwnerID(draft.reference),
+                                                using: files, dropped: &dropped)
+        return try openUserDatabase().write { db in
+            let saved = try saveRescuedNote(db, note, dropped: &dropped)
+            return (saved.note, saved.appended, dropped)
+        }
+    }
+
+    /// Save a draft whose writing module disappeared while its editor was open.
+    /// Returns nil for an empty draft. Otherwise switch to the returned writing
+    /// in My Writing, including its fresh ID and rewritten media. Tell the reader
+    /// directly about any lost pictures. No sync notice or old-key save is made.
+    public func recoverWriting(_ draft: LampDevotional) throws -> LampWritingRecovery? {
+        guard Self.hasAuthoredContent(draft) else { return nil }
+        let lock = try lockModuleIDs()
+        defer { lock.unlock() }
+        let queue = try openUserDatabase()
+        let key = LampBookMediaFiles.fileSystemKey(draft.id)
+        let claimed = try queue.read { db in
+            let ids = try String.fetchCursor(db, sql: "SELECT id FROM personal_devotionals")
+            while let id = try ids.next() {
+                if LampBookMediaFiles.fileSystemKey(id) == key { return true }
+            }
+            return false
+        }
+        let files = LampRescueFiles(root: rootURL, staging: importStagingURL)
+        defer { files.discardUncommittedCopies() }
+        var copy = try LampModuleRescue.copyWriting(draft, using: claimed ? nil : files)
+        copy.writing = try queue.write { try saveRescuedWriting($0, copy.writing) }
+        files.commit()
+        return copy
+    }
+
+    private func saveRescuedNote(
+        _ db: Database, _ note: LampVerseNote, dropped: inout Bool
+    ) throws -> (note: LampVerseNote, appended: Bool) {
+        let id = Self.noteID(moduleID: LampPersonalModule.notes.id, reference: note.reference)
+        let existing = try Row.fetchOne(db, sql: """
+            SELECT * FROM personal_notes WHERE module_id = ? AND verse_id = ? AND id = ?
+            """, arguments: [LampPersonalModule.notes.id, note.reference, id]).map(makeVerseNote)
+        let recovered = try LampModuleRescue.recoverNote(note, under: existing, dropped: &dropped)
+        return (try writeVerseNote(db, recovered, preserveLastModified: false), existing != nil)
+    }
+
+    @discardableResult
+    private func saveRescuedWriting(_ db: Database, _ writing: LampDevotional) throws -> LampDevotional {
+        guard case .written(_, let stored?) = try writePersonalDevotional(
+            writing, preserveLastModified: false, condition: .some(nil), importingIn: db
+        ) else { throw LampLibraryError.invalidPersonalContent(Self.otherWritingModule) }
+        return stored
+    }
+
     private func saveRescue(_ db: Database, _ rescue: LampModuleRescue) throws -> LampRescueNotice? {
         guard !rescue.notes.isEmpty || !rescue.writings.isEmpty else { return nil }
         var appended = false
         var dropped = rescue.droppedPictures
         for note in rescue.notes {
-            let id = Self.noteID(moduleID: LampPersonalModule.notes.id, reference: note.reference)
-            let existing = try Row.fetchOne(db, sql: """
-                SELECT * FROM personal_notes WHERE module_id = ? AND verse_id = ? AND id = ?
-                """, arguments: [LampPersonalModule.notes.id, note.reference, id]).map(makeVerseNote)
-            let recovered = try LampModuleRescue.recoverNote(note, under: existing, dropped: &dropped)
-            _ = try writeVerseNote(db, recovered, preserveLastModified: false)
-            appended = appended || existing != nil
+            let saved = try saveRescuedNote(db, note, dropped: &dropped)
+            appended = appended || saved.appended
         }
-        for writing in rescue.writings {
-            guard case .written = try writePersonalDevotional(
-                writing, preserveLastModified: false, condition: .some(nil), importingIn: db
-            ) else { throw LampLibraryError.invalidPersonalContent(Self.otherWritingModule) }
-        }
+        for writing in rescue.writings { try saveRescuedWriting(db, writing) }
         let notice = LampRescueNotice(
             id: UUID(), moduleName: rescue.module.name, kind: rescue.module.kind,
             noteCount: rescue.notes.count, writingTitles: rescue.writings.map(\.title),

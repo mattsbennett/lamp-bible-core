@@ -32,6 +32,23 @@ public struct LampRescueNotice: Identifiable, Codable, Equatable, Sendable {
     let destinations: Destinations?
 }
 
+/// An open editor's new copy in My Writing. The old workspace stays with its original ID.
+public struct LampWritingRecovery: Sendable {
+    public internal(set) var writing: LampDevotional
+    public let droppedPictures: Bool
+    private let rewrite: @Sendable (String) -> String
+
+    init(writing: LampDevotional, droppedPictures: Bool, rewrite: @escaping @Sendable (String) -> String) {
+        self.writing = writing
+        self.droppedPictures = droppedPictures
+        self.rewrite = rewrite
+    }
+
+    /// Apply the same picture decisions to text edited while the save was in flight.
+    /// This neither reads nor writes files.
+    public func updatingLinks(in text: String) -> String { rewrite(text) }
+}
+
 /// The original module still owns its files while this prepares copies.
 /// Only the database write chooses which My Notes text to append to.
 struct LampModuleRescue {
@@ -44,30 +61,47 @@ struct LampModuleRescue {
     mutating func copyPictures(using files: LampRescueFiles) throws {
         for index in notes.indices {
             let note = notes[index]
-            guard note.mediaJSON != nil else { continue }
-            var media = Media(files: files, scope: .note, old: LampLibrary.noteMediaOwnerID(of: note),
-                              new: LampLibrary.noteMediaOwnerID(note.reference))
-            let json = try media.copyMetadata(note.mediaJSON)
-            notes[index] = media.cleaned(note, json: json)
-            droppedPictures = droppedPictures || media.dropped
+            notes[index] = try Self.copyNote(note, from: LampLibrary.noteMediaOwnerID(of: note),
+                                             using: files, dropped: &droppedPictures)
         }
         for index in writings.indices {
-            let writing = writings[index]
-            let id = UUID().uuidString
-            var media = Media(files: files, scope: .devotional, old: writing.id, new: id)
-            let json = try media.copyMetadata(writing.mediaJSON)
-            let collection = LampPersonalModule.writing
-            writings[index] = LampDevotional(
-                id: id, moduleID: collection.id, moduleName: collection.name,
-                title: media.clean(writing.title), subtitle: writing.subtitle.map { media.clean($0) },
-                author: writing.author, date: writing.date, tags: writing.tags, category: writing.category,
-                seriesName: writing.seriesName, seriesOrder: writing.seriesOrder, keyScriptures: writing.keyScriptures,
-                summary: writing.summary.map { media.clean($0) }, content: media.clean(writing.content),
-                contentJSON: try media.cleanBlocks(writing.contentJSON),
-                footnotes: writing.footnotes.map { media.clean($0) }, mediaJSON: json,
-                created: writing.created, isEditable: true)
-            droppedPictures = droppedPictures || media.dropped
+            let result = try Self.copyWriting(writings[index], using: files)
+            writings[index] = result.writing
+            droppedPictures = droppedPictures || result.droppedPictures
         }
+    }
+
+    // A draft's old ID may already belong to a different writing. In that
+    // case no file in the old folder is ours to copy.
+    static func copyWriting(_ writing: LampDevotional, using files: LampRescueFiles?) throws -> LampWritingRecovery {
+        let id = UUID().uuidString
+        var media = Media(files: files, scope: .devotional, old: writing.id, new: id)
+        let json = try media.copyMetadata(writing.mediaJSON)
+        let collection = LampPersonalModule.writing
+        let recovered = LampDevotional(
+            id: id, moduleID: collection.id, moduleName: collection.name,
+            title: media.clean(writing.title), subtitle: writing.subtitle.map { media.clean($0) },
+            author: writing.author, date: writing.date, tags: writing.tags, category: writing.category,
+            seriesName: writing.seriesName, seriesOrder: writing.seriesOrder, keyScriptures: writing.keyScriptures,
+            summary: writing.summary.map { media.clean($0) }, content: media.clean(writing.content),
+            contentJSON: try media.cleanBlocks(writing.contentJSON),
+            footnotes: writing.footnotes.map { media.clean($0) }, mediaJSON: json,
+            created: writing.created, isEditable: true)
+        return LampWritingRecovery(writing: recovered, droppedPictures: media.dropped) {
+            [old = writing.id, copied = media.copied, missing = media.missing] text in
+            var replay = Media(files: nil, scope: .devotional, old: old, new: id, copied: copied, missing: missing)
+            return replay.clean(text)
+        }
+    }
+
+    static func copyNote(
+        _ draft: LampVerseNote, from owner: String, using files: LampRescueFiles, dropped: inout Bool
+    ) throws -> LampVerseNote {
+        guard draft.mediaJSON != nil else { return draft }
+        var media = Media(files: files, scope: .note, old: owner, new: LampLibrary.noteMediaOwnerID(draft.reference))
+        let json = try media.copyMetadata(draft.mediaJSON)
+        dropped = dropped || media.dropped
+        return media.cleaned(draft, json: json)
     }
 
     static func recoverNote(
@@ -136,7 +170,7 @@ struct LampModuleRescue {
     }
 
     private struct Media {
-        let files: LampRescueFiles
+        let files: LampRescueFiles?
         let scope: LampMediaScope
         let old: String
         let new: String
@@ -149,7 +183,7 @@ struct LampModuleRescue {
         mutating func copy(_ filename: String) -> Bool {
             let key = LampExactID(filename)
             if let kept = copied[key] { return kept }
-            let kept = files.place(filename, scope: scope, from: old, to: new)
+            let kept = files?.place(filename, scope: scope, from: old, to: new) == true
             copied[key] = kept
             if !kept { dropped = true }
             return kept
@@ -308,6 +342,7 @@ final class LampRescueFiles {
             guard try fm.attributesOfItem(atPath: file.path)[.type] as? FileAttributeType == .typeRegular else {
                 return false
             }
+            if LampExactID.same(old, new) { return true }
             try fm.createDirectory(at: staging, withIntermediateDirectories: true)
             try fm.copyItem(at: file, to: staged)
             let result = try placement.placeIdentifying(staged: staged, at: destination)

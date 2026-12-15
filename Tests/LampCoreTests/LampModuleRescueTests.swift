@@ -44,6 +44,111 @@ struct LampModuleRescueTests {
             id: "original", moduleID: "study", moduleName: "Study", title: "Dawn", content: text))
     }
 
+    @Test func editorWritingRecordsOnlyAFreshPresence() async throws {
+        try await withClients(.devotional) { a, _ in
+            let library = a.library
+            try await saveWriting(a, "Before")
+            try await library.deleteEditableModule(id: "study")
+            try #require(try await library.heldWriting(id: "original") == nil)
+            var expected = try await library.personalDeletionLedger()
+            let draft = LampDevotional(id: "original", moduleID: "study", moduleName: "Study",
+                                       title: "Dawn", content: "After")
+            let result = try #require(try await library.recoverWriting(draft))
+            let saved = result.writing
+            #expect(saved.id != draft.id && UUID(uuidString: saved.id) != nil)
+            #expect(saved.moduleID == LampPersonalModule.writing.id && saved.content == "After")
+            #expect(try await library.personalDevotional(id: saved.id) == saved)
+            let after = try await library.personalDeletionLedger()
+            #expect(after.entry(.devotional, draft.id) == expected.entry(.devotional, draft.id))
+            let stamp = try #require(after.entry(.devotional, saved.id)?.presentSince)
+            expected.recordPresence(.devotional, saved.id, at: stamp)
+            #expect(after == expected)
+            #expect(try await library.pendingRescueNotices().isEmpty)
+        }
+    }
+
+    @Test func editorWritingCopiesPicturesAndRewritesLinks() async throws {
+        try await withClients(.devotional) { a, _ in
+            let library = a.library
+            let media = library.rootURL.appendingPathComponent("Media/Devotionals")
+            let folder = media.appendingPathComponent("draft")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data([1]).write(to: folder.appendingPathComponent("sun.png"))
+            try Data([2]).write(to: folder.appendingPathComponent("moon.png"))
+            try await library.deleteEditableModule(id: "study")
+            let draft = LampDevotional(
+                id: "draft", moduleID: "study", moduleName: "Study", title: "Dawn",
+                content: "![Sun](lamp-media://draft/sun.png) ![Moon](media/m) ![Star](media/s)",
+                footnotes: "[Sun](lamp-media://draft/sun.png)",
+                mediaJSON: #"[{"id":"m","filename":"moon.png"},{"id":"s","filename":"star.png"}]"#)
+            let result = try #require(try await library.recoverWriting(draft))
+            let saved = result.writing
+            #expect(result.droppedPictures)
+            #expect(saved.content == "![Sun](lamp-media://\(saved.id)/sun.png) ![Moon](media/m) Star")
+            #expect(saved.footnotes == "[Sun](lamp-media://\(saved.id)/sun.png)")
+            #expect(saved.mediaJSON?.contains("star.png") == false)
+            #expect(try Data(contentsOf: media.appendingPathComponent("\(saved.id)/sun.png")) == Data([1]))
+            #expect(try Data(contentsOf: media.appendingPathComponent("\(saved.id)/moon.png")) == Data([2]))
+            #expect(result.updatingLinks(in: draft.content + " later") == saved.content + " later")
+        }
+    }
+
+    @Test func editorWritingLeavesAnotherOwnersPicturesAlone() async throws {
+        try await withClients(.devotional) { a, _ in
+            let library = a.library
+            try await library.deleteEditableModule(id: "study")
+            let mine = LampPersonalModule.writing
+            _ = try await library.savePersonalDevotional(LampDevotional(
+                id: "old", moduleID: mine.id, moduleName: mine.name, title: "Other", content: "Other"))
+            let folder = library.rootURL.appendingPathComponent("Media/Devotionals/old")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data([3]).write(to: folder.appendingPathComponent("photo.png"))
+            let draft = LampDevotional(id: "old", moduleID: "study", moduleName: "Study", title: "Draft",
+                                       content: "![Caption](lamp-media://old/photo.png)")
+            let result = try #require(try await library.recoverWriting(draft))
+            #expect(result.droppedPictures && result.writing.content == "Caption")
+            #expect(try await library.personalDevotional(id: "old")?.content == "Other")
+        }
+    }
+
+    @Test func editorNoteAppendsAndRecordsOnlyMyNotes() async throws {
+        try await withClients { a, _ in
+            let library = a.library
+            try await note(a, 0, "Before")
+            try await library.deleteEditableModule(id: "study")
+            let draft = LampVerseNote(moduleID: "study", reference: first, title: "Addition", content: "After")
+            try await library.setPersonalVerseNote(reference: first, content: "Existing")
+            var expected = try await library.personalDeletionLedger()
+            let result = try #require(try await library.recoverNote(draft))
+            #expect(result.appended && !result.droppedPictures)
+            #expect(result.note.content == "Existing\n\n---\n\nAddition\n\nAfter")
+            #expect(result.note.moduleID == LampPersonalModule.notes.id)
+            #expect(try await library.verseNotes(reference: first) == [result.note])
+            let after = try await library.personalDeletionLedger()
+            let stamp = try #require(after.entry(.note, result.note.id)?.presentSince)
+            #expect(stamp > (expected.entry(.note, result.note.id)?.presentSince ?? 0))
+            expected.recordPresence(.note, result.note.id, at: stamp)
+            #expect(after == expected)
+            #expect(try await library.pendingRescueNotices().isEmpty)
+        }
+    }
+
+    @Test func emptyEditorDraftsWriteNothing() async throws {
+        try await withClients { a, _ in
+            let library = a.library
+            try await library.deleteEditableModule(id: "study")
+            let before = try await library.personalDeletionLedger()
+            let note = LampVerseNote(moduleID: "study", reference: first, title: " ", content: "\n")
+            let writing = LampDevotional(id: "draft", moduleID: "gone", moduleName: "Gone", title: "", content: " ")
+            #expect(try await library.recoverNote(note) == nil)
+            #expect(try await library.recoverWriting(writing) == nil)
+            #expect(try await library.verseNotes(reference: first).isEmpty)
+            #expect(try await library.personalDevotionals().isEmpty)
+            #expect(try await library.personalDeletionLedger() == before)
+            #expect(try await library.pendingRescueNotices().isEmpty)
+        }
+    }
+
     @Test func onlyNewAndEditedNotesMove() async throws {
         try await withClients { a, b in
             try await note(a, 0, "A")
