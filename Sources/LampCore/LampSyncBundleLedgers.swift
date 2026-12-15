@@ -59,9 +59,11 @@ public enum LampSyncBundleLedgers {
         public internal(set) var personal: LampPersonalDeletionLedger
         public let decks: LampPresentationDeckDeletionLedger
         // An empty ledger still joins and re-encodes the server's entries.
-        // When the client leaves decks out, preserve the original bytes.
+        // Preserve the original bytes for disabled decks and the settings
+        // part's bytes when it owns plan progress.
         fileprivate var syncsDecks = true
-        /// The whole of this client's plan ledger, every pass: that is what
+        fileprivate var syncsPlanProgress = true
+        /// The whole plan ledger when this contribution owns it. That is what
         /// restores the part when an app from before it wrote the bundle back
         /// without it.
         public let planProgress: LampSyncPlanProgress
@@ -113,13 +115,15 @@ public enum LampSyncBundleLedgers {
                 }
             }
 
-            // (`Verification/SyncMerge.lean`: `contributePlan`.)
-            var progress = planProgress
-            if let existing = LampSyncBundleLedgers.planProgress(in: bundle) {
-                progress.merge(existing)
-            }
-            if !progress.isEmpty {
-                bundle.planProgress = try progress.encoded()
+            if syncsPlanProgress {
+                // (`Verification/SyncMerge.lean`: `contributePlan`.)
+                var progress = planProgress
+                if let existing = LampSyncBundleLedgers.planProgress(in: bundle) {
+                    progress.merge(existing)
+                }
+                if !progress.isEmpty {
+                    bundle.planProgress = try progress.encoded()
+                }
             }
 
             // (`Verification/SyncMerge.lean`: `contributeReading`.)
@@ -166,6 +170,7 @@ extension LampSyncBundleLedgers {
         to library: LampLibrary,
         fileManager: FileManager = .default,
         syncsDecks: Bool = true,
+        syncsPlanProgress: Bool = true,
         afterRemovingDecks: () throws -> Void
     ) async throws -> Applied {
         var applied = Applied()
@@ -181,7 +186,7 @@ extension LampSyncBundleLedgers {
             }
         }
 
-        if let data = bundle.planProgress,
+        if syncsPlanProgress, let data = bundle.planProgress,
            let incoming = try? LampSyncPlanProgress.decode(data) {
             // Joined first, then applied, so what this library does matches
             // what it is about to publish.
@@ -221,14 +226,15 @@ extension LampSyncBundleLedgers {
         from library: LampLibrary,
         fileManager: FileManager = .default,
         readingState: LampBookReadingStateStore = LampBookReadingStateStore(),
-        syncsDecks: Bool = true
+        syncsDecks: Bool = true,
+        syncsPlanProgress: Bool = true
     ) async throws -> Contribution {
         var contribution = Contribution(
             personal: try await library.personalDeletionLedger(),
             decks: syncsDecks ? try LampPresentationDeckSync.deletions(
                 in: library.rootURL, fileManager: fileManager
             ) : .init(),
-            planProgress: try await library.planProgressLedger(),
+            planProgress: syncsPlanProgress ? try await library.planProgressLedger() : .init(),
             // Not the library's, unlike the rest: where a book was left is
             // this device's own record, in the defaults. The whole ledger every
             // pass, so that an app from before this part restores it by
@@ -236,6 +242,7 @@ extension LampSyncBundleLedgers {
             bookReading: readingState.ledger()
         )
         contribution.syncsDecks = syncsDecks
+        contribution.syncsPlanProgress = syncsPlanProgress
         return contribution
     }
 

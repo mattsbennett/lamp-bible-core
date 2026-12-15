@@ -98,7 +98,9 @@ public struct LampSyncLibraryPass {
         public static let none = Hold(begin: {}, end: {})
     }
 
-    /// Who handles the settings in the bundle, including shared preferences.
+    /// Who handles settings, shared preferences and plan progress.
+    /// A client part owns plan progress in its own store. Only the Mac
+    /// defaults path applies or contributes the library's plan ledger.
     public enum Settings {
         case macDefaults
         case client(any SettingsPart)
@@ -277,8 +279,10 @@ public struct LampSyncLibraryPass {
         guard Self.running.insert(key).inserted else { throw PassError.alreadyRunning }
         defer { Self.running.remove(key) }
         let macSettings: LampSyncBundleSettings?
+        let libraryOwnsPlans: Bool
         switch settings {
         case .macDefaults:
+            libraryOwnsPlans = true
             #if !canImport(Darwin)
             // Apple reads the whole of the defaults without one; elsewhere there
             // is nothing to read without a name, and a settings read stops.
@@ -294,6 +298,7 @@ public struct LampSyncLibraryPass {
                 source: preferenceSource, domainName: defaultsDomain, fileManager: fileManager
             )
         case .client:
+            libraryOwnsPlans = false
             macSettings = nil
         }
         // The records are read and written away from the main thread. A
@@ -494,14 +499,15 @@ public struct LampSyncLibraryPass {
                 plannedSettings = try macSettings?.receive(bundle)
                 let applied = try await LampSyncBundleLedgers.apply(
                     bundle, to: library, fileManager: self.fileManager, syncsDecks: syncsDecks,
-                    afterRemovingDecks: afterRemovingDecks
+                    syncsPlanProgress: libraryOwnsPlans, afterRemovingDecks: afterRemovingDecks
                 )
                 passLibrary.gathered.appliedLedger(removing: applied.removedModuleWritings)
                 // Read after applying, so what goes back up includes what was
                 // just taken in, and read here because the update's change
                 // cannot await.
                 ledgers = try await LampSyncBundleLedgers.prepareContribution(
-                    from: library, fileManager: self.fileManager, readingState: readingState, syncsDecks: syncsDecks
+                    from: library, fileManager: self.fileManager, readingState: readingState,
+                    syncsDecks: syncsDecks, syncsPlanProgress: libraryOwnsPlans
                 )
             },
             contributing: { bundle in

@@ -64,6 +64,7 @@ struct LampSyncLibraryPassSettingsTests {
         var received: [LampSyncSettingsStore.Snapshot] = []
         var commits: [LampSyncSettingsStore.Snapshot] = []
         var failCommit = false
+        var planProgress: Data?
 
         func receive(_ snapshot: LampSyncSettingsStore.Snapshot) {
             received.append(snapshot)
@@ -71,12 +72,71 @@ struct LampSyncLibraryPassSettingsTests {
 
         func contribute(_ bundle: inout LampSyncSettingsBundle) {
             bundle.userSettings = received.last?.versions.first?.bundle.userSettings ?? Data("phone".utf8)
+            if let planProgress { bundle.planProgress = planProgress }
         }
 
         func committed(_ written: LampSyncSettingsStore.Snapshot) throws {
             if failCommit { throw CommitFailed() }
             commits.append(written)
         }
+    }
+
+    @Test func theClientAloneAppliesAndContributesPlanProgress() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let library = client.library
+        let draft = try LampReadingPlanRequest(
+            name: "Luke", tracks: [.init(passages: [try LampPlanPassage("Luke")])],
+            readingDays: 4, start: Date(timeIntervalSince1970: 1_800_000_000)
+        ).draft(id: "daily")
+        try await LampLibrary.$fixedMilliseconds.withValue(30_000) {
+            let plan = try await library.installReadingPlan(draft)
+            try await library.remove(moduleID: plan.id)
+        }
+        let before = try await library.planProgressLedger()
+        try #require(before.selections["daily"]?.deletedAt == 30_000)
+
+        var incoming = LampSyncPlanProgress()
+        incoming.recordSelection("daily", at: 10_000)
+        incoming.recordCompletion("daily_1_0_2026", at: 20_000)
+        try await client.store.seed(.init(planProgress: incoming.encoded()))
+        let part = Part()
+        var joined = incoming
+        joined.recordSelection("phone", at: 40_000)
+        // A join with even an empty library ledger would strip this whitespace.
+        let contribution = try joined.encoded() + Data([0x20])
+        part.planProgress = contribution
+        _ = try await client.pass(settings: .client(part))
+
+        #expect(LampSyncBundleLedgers.planProgress(in: try #require(part.received.first).bundle) == incoming)
+        #expect(try await library.planProgressLedger() == before)
+        #expect(try await library.completedReadings().isEmpty)
+        let written = try #require(try await LampSyncSettingsStore.read(from: client.store))
+        #expect(written.bundle.planProgress == contribution)
+        #expect(LampSyncBundleLedgers.planProgress(in: written.bundle) == joined)
+    }
+
+    @Test func macDefaultsStillWritesTheLibraryPlanJoinByteForByte() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        _ = try await client.pass()
+        let path = LampSyncFolderLayout.bundlePath
+        var expected = try LampSyncSettingsBundle.decode(#require(client.store.body(at: path)))
+        var remote = LampSyncPlanProgress()
+        remote.recordCompletion("daily_1_0_2026", at: 10_000)
+        expected.planProgress = try remote.encoded()
+        _ = try await client.store.write(expected.encoded(), to: path, condition: .unconditional)
+        var local = LampSyncPlanProgress()
+        local.recordDeselection("another", at: 20_000)
+        try await client.library.mergePlanProgressLedger(local)
+        local.merge(remote)
+        expected.planProgress = try local.encoded()
+
+        _ = try await client.pass()
+
+        #expect(try await client.library.completedReadings().map(\.id) == ["daily_1_0_2026"])
+        #expect(try await client.library.planProgressLedger() == local)
+        #expect(try client.store.body(at: path) == expected.encoded())
     }
 
     @Test func theClientPublishesOnlyItsOwnSettings() async throws {

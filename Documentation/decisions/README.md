@@ -393,3 +393,6 @@ editable, who holds each item, and how edits and deletions travel.
 
 0177 (an installed module’s file dates only a choice no source has agreed)
 covers which installs can outlive a deletion after a source switch or restore.
+
+0178 (a client settings part owns plan progress) keeps a removal in the
+phone’s library from unfollowing a plan on every device.
