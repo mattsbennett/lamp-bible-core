@@ -372,7 +372,7 @@ public struct LampSyncLibraryPass {
         )
         let passLibrary = LampSyncLibrarySide(
             library: library, workspace: staging, fileManager: fileManager, defaults: defaults, learned: learned,
-            highlightSetIDsByModule: setIDsByModule,
+            pendingErasure: erased, highlightSetIDsByModule: setIDsByModule,
             deviceName: deviceName, syncsWorkspaceFiles: syncsWorkspaceFiles, here: here, receiver: receiver,
             log: log
         ) { path in
@@ -451,7 +451,7 @@ public struct LampSyncLibraryPass {
             }
         }
 
-        let outcome: LampSyncBundlePass.Outcome
+        var outcome: LampSyncBundlePass.Outcome
         do {
         outcome = try await reportingWeakRevision {
             try await LampSyncBundlePass(
@@ -573,16 +573,19 @@ public struct LampSyncLibraryPass {
             // deleted reads as one someone else put back, and comes back.
             do {
                 try await Self.saveRecords(records, inLibraryAt: recordsRoot, fileManager: recordsFiles, holding: holdWhileSavingRecords)
-                try await library.clearPendingErasure(erased)
                 // No outcome on a throw. Only records this pass moved count.
                 let changed = records.sources[source]?.files.compactMap { path, record in
                     agreedAtStart.record(path, in: source) == record ? nil : path
                 }
                 await saveAgreements(changed ?? [])
+                try await library.clearPendingErasure(erased)
             } catch { /* Keep the original pass error. */ }
             throw error
         }
 
+        let deferred = learned.deferredMerges
+        outcome.reconciled.removeAll { deferred.contains($0) }
+        outcome.changedDuringPass.append(contentsOf: deferred.sorted())
         for message in outcome.unobservedArchiveMessages {
             log(.warning, "Deferred a deletion because sync did not see the installed archive", message)
         }
@@ -599,18 +602,7 @@ public struct LampSyncLibraryPass {
             }
         }
         try await Self.saveRecords(records, inLibraryAt: recordsRoot, fileManager: recordsFiles, holding: holdWhileSavingRecords)
-        try await library.clearPendingErasure(erased)
         await saveAgreements(outcome.uploaded + outcome.installed + outcome.alreadyInStep)
-        if !repicked.isEmpty {
-            // Independent archive failures are reported with the path as
-            // their label. Keep those picks dated for the retry too.
-            let finished = repicked.keys.filter { path in
-                !outcome.changedDuringPass.contains(path) && !outcome.failures.contains { $0.hasPrefix("\(path): ") }
-            }
-            try LampSyncRemovedModules.forget(
-                finished, carried: repicked, inLibraryAt: library.rootURL, fileManager: fileManager
-            )
-        }
         // The manifest carries these now, so this device need not. `tombstoned`
         // is what the manifest took, not what the plan asked for, which
         // matters here more than anywhere: this device's deletions come from the
@@ -640,6 +632,19 @@ public struct LampSyncLibraryPass {
                 members: Set(written.manifest.members.map(\.path)),
                 deleted: Set(written.manifest.tombstones.map(\.path))
             ))
+        }
+        // Retire only what this pass saw, after saving the records and
+        // reporting the committed manifest. A failed clear can be retried.
+        try await library.clearPendingErasure(erased)
+        if !repicked.isEmpty {
+            // Independent archive failures are reported with the path as
+            // their label. Keep those picks dated for the retry too.
+            let finished = repicked.keys.filter { path in
+                !outcome.changedDuringPass.contains(path) && !outcome.failures.contains { $0.hasPrefix("\(path): ") }
+            }
+            try LampSyncRemovedModules.forget(
+                finished, carried: repicked, inLibraryAt: library.rootURL, fileManager: fileManager
+            )
         }
         try clientCommit.get()
         return Result(
@@ -748,10 +753,9 @@ public struct LampSyncLibraryPass {
         // An erase between reading the records and exporting can make
         // an empty export look like a local edit. Leave it to the pass
         // that will forget its agreement, even on a second erase.
-        let erasedDuringExport = try await library.pathsErased(after: erased)
-        if !erasedDuringExport.isEmpty {
-            result.gathered.withheld.formUnion(erasedDuringExport.intersection(collections.candidates.map(\.path)))
-        }
+        result.gathered.withheld.formUnion(try await library.pathsErased(
+            after: erased, among: collections.candidates.map(\.path)
+        ))
         candidates += collections.candidates
         result.skippedHighlightSets = collections.skipped
         for (path, reason) in collections.refused { result.gathered.refused[path] = reason }

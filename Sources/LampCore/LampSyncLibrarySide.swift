@@ -24,7 +24,8 @@ public typealias LampSyncLog = @Sendable (
 /// If you drive your own pass, create one side per pass. Use it in
 /// `receiving`, during the gather and for that pass's `deleteLocally` calls.
 /// Before reading your records, forget `pendingErasure()`'s paths at every
-/// source, including every path under a listed folder. Call
+/// source, including every path under a listed folder. Pass that snapshot
+/// as `pendingErasure` so merges can detect a later erase. Call
 /// `clearPendingErasure(_:)` with that snapshot once the records are saved.
 /// Apply the incoming personal ledger only through `applyPersonalDeletionLedger(_:)`
 /// and record each installed archive with `noteInstalledArchive(_:identity:)`.
@@ -189,6 +190,14 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         }
 
         private var revisions: [LampPersonalItemKind: LampLibrary.PersonalRevision] = [:]
+        // Reconcile exports again after install. Keep the import's revision
+        // even when the install couldn't agree with the gather.
+        private var imported: [LampPersonalItemKind: LampLibrary.PersonalRevision] = [:]
+
+        func revisionAfterImport(_ kind: LampPersonalItemKind) -> LampLibrary.PersonalRevision? {
+            lock.withLock { imported[kind] }
+        }
+
         /// Each highlight set's state (`highlightState`), by set ID, whatever
         /// module it is published as; nil until a gather read highlights.
         private var highlights: [String: String]?
@@ -213,6 +222,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             before: LampLibrary.PersonalRevision, after: LampLibrary.PersonalRevision, trailing: LampLibrary.PersonalRevision
         ) -> Bool {
             lock.withLock {
+                imported[kind] = after
                 guard LampSyncLibrarySide.agreed(
                     gathered: revisions[kind], before: before, after: after, trailing: trailing
                 ) else { return false }
@@ -298,6 +308,13 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         private var skipped: [SkippedItem] = []
         public var skippedItems: [SkippedItem] { lock.withLock { skipped } }
 
+        private var deferred: Set<String> = []
+        public var deferredMerges: Set<String> { lock.withLock { deferred } }
+
+        func deferMerges(_ paths: Set<String>) {
+            lock.withLock { deferred.formUnion(paths) }
+        }
+
         public func note(skipped item: SkippedItem) {
             lock.withLock { skipped.append(item) }
         }
@@ -314,6 +331,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     private let fileManager: FileManager
     private let defaults: UserDefaults
     private let learned: Learned
+    private let pendingErasure: LampLibrary.PendingErasure?
     /// Module ID to highlight set ID, the inverse of what the records keep.
     /// A tombstone names a module path; deleting the set it stands for needs
     /// the set's own ID, and this is the only place that direction is known.
@@ -340,6 +358,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         fileManager: FileManager = .default,
         defaults: UserDefaults = .standard,
         learned: Learned = Learned(),
+        pendingErasure: LampLibrary.PendingErasure? = nil,
         highlightSetIDsByModule: [String: String] = [:],
         placement: Placement = Placement(),
         deviceName: String = "This device",
@@ -365,6 +384,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         self.fileManager = fileManager
         self.defaults = defaults
         self.learned = learned
+        self.pendingErasure = pendingErasure
         self.readRemote = readRemote
     }
 
@@ -905,6 +925,8 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
 
     // MARK: - Merging
 
+    @TaskLocal static var beforeMergeExport: (@Sendable (String) async throws -> Void)?
+
     public func reconcilesIndependently(_ path: String) -> Bool {
         guard case .module = LampSyncFolderLayout.kind(of: path) else { return false }
         return !Self.mergedIntoTheLibrary(path)
@@ -940,6 +962,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             } else {
                 try await install(path, from: url)
             }
+            try await Self.beforeMergeExport?(path)
         }
 
         for path in downloaded.keys.sorted() {
@@ -998,6 +1021,27 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                 continue
             }
         }
+        // The install's agreement check covered its own export. This second
+        // export can include a later edit or even an empty, erased library.
+        // Omit just that path so the engine has no merge to publish for it.
+        var deferred = Set<String>()
+        if let pendingErasure {
+            deferred = try await library.pathsErased(after: pendingErasure, among: Array(downloaded.keys))
+        }
+        for path in republish.keys where !deferred.contains(path) {
+            let kind: LampPersonalItemKind
+            switch LampSyncFolderLayout.kind(of: path) {
+            case .module(.notes): kind = .note
+            case .module(.devotionals): kind = .devotional
+            default: continue
+            }
+            if let imported = gathered.revisionAfterImport(kind),
+               try await library.personalRevision(of: kind) != imported {
+                deferred.insert(path)
+            }
+        }
+        learned.deferMerges(deferred)
+        for path in deferred { republish[path] = nil }
         return republish
     }
 

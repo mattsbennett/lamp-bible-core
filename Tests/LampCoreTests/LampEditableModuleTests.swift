@@ -1467,7 +1467,7 @@ struct LampEditableModuleTests {
             // forbidden in every other function, including trigger bodies.
             let text = source as NSString
             var erasure: NSRange?
-            if name == "LampLibrary", let start = source.range(of: "private static func erasePersonalRows("),
+            if name == "LampLibrary", let start = source.range(of: "private func erasePersonalRows("),
                let end = source[start.upperBound...].range(of: "\n    }") {
                 erasure = NSRange(start.lowerBound..<end.lowerBound, in: source)
             }

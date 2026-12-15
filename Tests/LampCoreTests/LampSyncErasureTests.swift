@@ -90,6 +90,33 @@ struct LampSyncErasureTests {
         #expect(try await a.library.pendingErasure().paths == [notes])
     }
 
+    @Test func aFailedEraseClearStillRetiresDeletionsAndReportsTheManifest() async throws {
+        let a = try Client()
+        defer { a.remove() }
+        _ = try await a.holding(.notes)
+        try await a.library.erasePersonalData(kinds: [.notes])
+        let root = a.library.rootURL
+        let removed = try LampWritingWorkspaceLayout.documentPath(writingID: "w", name: "outline.md")
+        try LampSyncRemovedModules.update(inLibraryAt: root) { $0.record(removed, at: 4_000_000_000_000) }
+        let db = try DatabaseQueue(path: root.appendingPathComponent("UserData.sqlite").path)
+        try await db.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER abort_clear BEFORE DELETE ON pending_erasure
+                BEGIN SELECT RAISE(ABORT, 'cannot clear'); END
+                """)
+        }
+        var observations: [LampSyncLibraryPass.Observation] = []
+        let pass = LampSyncLibraryPass(
+            library: a.library, store: a.store, source: a.source, preferenceSource: a.source,
+            workspace: a.root, defaults: a.defaults, defaultsDomain: a.suiteName,
+            deviceName: "Test device", syncsWorkspaceFiles: false, observe: { observations.append($0) }
+        )
+        await #expect(throws: DatabaseError.self) { _ = try await pass.run() }
+        #expect(try await a.library.pendingErasure().paths == [notes])
+        #expect(LampSyncRemovedModules.load(fromLibraryAt: root).removedAt[removed] == nil)
+        #expect(observations.last?.deleted.contains(removed) == true)
+    }
+
     private struct Interrupted: Error {}
     private struct StopBeforeGather: LampSyncLibraryPass.SettingsPart {
         func receive(_ snapshot: LampSyncSettingsStore.Snapshot) throws { throw Interrupted() }
@@ -144,6 +171,61 @@ struct LampSyncErasureTests {
             try await client.expectQuietPass()
             #expect(try await client.library.storedWriting(moduleID: "study", id: "advent") != nil)
         }
+    }
+
+    @Test(arguments: [false, true])
+    func anEraseAfterMergeImportCannotPublishEmptyNotes(module: Bool) async throws {
+        let a = try Client()
+        defer { a.remove() }
+        let path = try await a.holding(module ? .notesModule : .notes).path
+        let server = try #require(a.store.body(at: path))
+        let revision = try await a.store.revision(path: path)
+        let id = module ? "study" : LampPersonalModule.notes.id
+        let library = a.library
+        let reference = verse
+        // Forget the agreement to force a merge. Erase the very same path
+        // again once the server's row is back, before the merge exports it.
+        try await library.erasePersonalData(kinds: [.notes], keepingModules: true)
+        _ = try await LampSyncLibrarySide.$beforeMergeExport.withValue({ imported in
+            guard imported == path else { return }
+            try #require(try await library.verseNotes(reference: reference, moduleID: id).count == 1)
+            try await library.erasePersonalData(kinds: [.notes], keepingModules: true)
+        }) {
+            try await a.pass()
+        }
+        #expect(a.lastOutcome?.failures == [])
+        #expect(a.lastOutcome?.changedDuringPass.contains(path) == true)
+        #expect(a.lastOutcome?.uploaded.contains(path) == false)
+        #expect(a.store.body(at: path) == server)
+        #expect(try await a.store.revision(path: path) == revision)
+        #expect(try await library.pendingErasure().paths.contains(path))
+        #expect(try await library.verseNotes(reference: verse, moduleID: id).isEmpty)
+
+        _ = try await a.pass()
+        #expect(a.lastOutcome?.reconciled.contains(path) == true)
+        #expect(try await library.verseNotes(reference: verse, moduleID: id).first?.content == "In the beginning.")
+        #expect(try await library.pendingErasure().paths.isEmpty)
+    }
+
+    @Test func anEditAfterMergeImportWaitsForTheNextPass() async throws {
+        let a = try Client()
+        defer { a.remove() }
+        _ = try await a.holding(.notes)
+        let server = try #require(a.store.body(at: notes))
+        let library = a.library
+        let other = verse + 1
+        try await library.erasePersonalData(kinds: [.notes])
+        _ = try await LampSyncLibrarySide.$beforeMergeExport.withValue({ _ in
+            try await library.setPersonalVerseNote(reference: other, content: "During the merge")
+        }) {
+            try await a.pass()
+        }
+        #expect(a.lastOutcome?.changedDuringPass == [notes])
+        #expect(a.lastOutcome?.uploaded == [])
+        #expect(a.store.body(at: notes) == server)
+        _ = try await a.pass()
+        #expect(a.lastOutcome?.uploaded == [notes])
+        #expect(try await a.reading(notes).verseNotes(reference: other).first?.content == "During the merge")
     }
 
     @Test func anotherEraseDuringThePassWaits() async throws {

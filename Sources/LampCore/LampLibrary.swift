@@ -5366,12 +5366,15 @@ public actor LampLibrary {
     // A conflict can arrive or be discarded without changing the module's
     // bytes. Take its keys with the rows, or with the stamp on a cache hit.
     private static func pendingKeys(_ db: Database, id: String, kind: LampModuleKind) throws -> Set<LampExactID> {
-        let table = kind == .notes ? "personal_notes" : "personal_devotionals"
         let conflict: LampSyncConflict.Kind = kind == .notes ? .note : .devotional
-        return Set(try String.fetchAll(db, sql: """
-            SELECT c.id FROM sync_conflicts c JOIN \(table) i ON i.id = c.id
-            WHERE c.kind = ? AND i.module_id = ?
-            """, arguments: [conflict.rawValue, id]).map(LampExactID.init))
+        let sql = kind == .notes ? """
+            SELECT c.id FROM sync_conflicts c JOIN personal_notes i ON i.id = c.id
+            WHERE c.kind = ? AND module_id = ?
+            """ : """
+            SELECT c.id FROM sync_conflicts c JOIN personal_devotionals i ON i.id = c.id
+            WHERE c.kind = ? AND module_id = ?
+            """
+        return Set(try String.fetchAll(db, sql: sql, arguments: [conflict.rawValue, id]).map(LampExactID.init))
     }
 
     struct EditableModuleState: Sendable {
@@ -6077,10 +6080,14 @@ public actor LampLibrary {
         }
     }
 
-    func pathsErased(after pending: PendingErasure) throws -> Set<String> {
-        try openUserDatabase().read { db in
+    func pathsErased(after pending: PendingErasure, among paths: [String]) throws -> Set<String> {
+        let erased = try openUserDatabase().read { db in
             try String.fetchSet(db, sql: "SELECT path FROM pending_erasure WHERE id > ?", arguments: [pending.through])
         }
+        guard !erased.isEmpty else { return [] }
+        let highlights = LampSyncContentKind.highlights.folder + "/"
+        let allSets = erased.contains(highlights)
+        return Set(paths.filter { erased.contains($0) || (allSets && $0.hasPrefix(highlights)) })
     }
 
     /// After saving the records, retire only the erases that pass saw.
