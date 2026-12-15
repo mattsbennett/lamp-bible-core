@@ -1,7 +1,7 @@
 # The tests core runs on Linux, by name, as check.sh --record last wrote
 # them. check.sh fails where one is no longer listed, or where fewer
 # than the floor ran.
-# floor 4285
+# floor 4289
 LampCoreTests.AgentRemoteModelConformanceTests/admit()
 LampCoreTests.AgentRemoteModelConformanceTests/approvalAnswer()
 LampCoreTests.AgentRemoteModelConformanceTests/channelOpens()
@@ -22,9 +22,13 @@ LampCoreTests.BookSectionTextTests/contentThatIsNoBlocksReadsAsBefore()
 LampCoreTests.FTS5Probe/matchRangesFollowTheSnippetsRule()
 LampCoreTests.HighlightKeyTests/deleteMatchesEveryFieldAndRemovesAllTitleCopies()
 LampCoreTests.HighlightKeyTests/failedDestinationInsertRollsBackSourceAndLedger()
+LampCoreTests.HighlightKeyTests/keyEqualityAndHashingUseLedgerBytes()
 LampCoreTests.HighlightKeyTests/missingSetRefusesSaveAndMoveWithoutResurrection()
+LampCoreTests.HighlightKeyTests/moveDistinguishesCanonicallyEquivalentSetIDs()
 LampCoreTests.HighlightKeyTests/moveKeepsImportedColorNames()
 LampCoreTests.HighlightKeyTests/moveMergesAndRefreshesDestinationPresence()
+LampCoreTests.HighlightKeyTests/strictSaveAndMoveAdvanceDestinationTimestamps()
+LampCoreTests.HighlightKeyTests/strictSaveAndMoveShareNamedColorKey()
 LampCoreTests.HighlightKeyTests/strictSaveMoveAndDeleteConvergeThroughSync()
 LampCoreTests.HighlightPassageTests/chapterHighlightsIncludeVerseZeroAndExcludePreviousChapter()
 LampCoreTests.HighlightPassageTests/chapterHighlightsMatchEquivalentTranslationID()

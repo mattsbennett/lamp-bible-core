@@ -102,6 +102,65 @@ struct HighlightKeyTests {
         #expect(try await local.verseHighlights() == [existing])
     }
 
+    @Test func strictSaveAndMoveShareNamedColorKey() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let local = try await library()
+        let named = LampVerseHighlightKey(
+            setID: "study", reference: title.reference, startOffset: 0, endOffset: 3, color: "yellow"
+        )
+        let saved = try await local.saveVerseHighlight(inExistingSet: named)
+        #expect(saved.key == named)
+        try await local.saveVerseHighlight(inExistingSet: verse)
+        #expect(try await local.moveVerseHighlight(from: verse, to: named))
+        #expect(try await local.verseHighlights() == [saved])
+    }
+
+    @Test func strictSaveAndMoveAdvanceDestinationTimestamps() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let local = try await library()
+        // Set timestamps have whole-second precision. Give each write its own backdated set.
+        let db = try DatabaseQueue(path: root.appendingPathComponent("UserData.sqlite").path)
+        try await db.write { db in
+            try db.execute(sql: "UPDATE highlight_sets SET last_modified = 1")
+        }
+        let before = Date(timeIntervalSince1970: 1)
+        try await local.saveVerseHighlight(inExistingSet: title)
+        let saved = try #require(try await local.highlightSets().first { $0.id == title.setID })
+        #expect(saved.lastModified > before)
+        #expect(try await local.moveVerseHighlight(from: title, to: verse))
+        let moved = try #require(try await local.highlightSets().first { $0.id == verse.setID })
+        #expect(moved.lastModified > before)
+    }
+
+    private func titleKey(_ id: String) -> LampVerseHighlightKey {
+        .init(setID: id, reference: title.reference, startOffset: 0, endOffset: 3)
+    }
+
+    @Test func moveDistinguishesCanonicallyEquivalentSetIDs() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let local = try await library()
+        let source = titleKey("\u{00C5}")
+        let target = titleKey("\u{212B}")
+        #expect(source.ledgerKey == target.ledgerKey)
+        for id in [source.setID, target.setID] {
+            try await local.saveHighlightSet(.init(id: id, name: id, translationID: "KJV"))
+        }
+        try await local.saveVerseHighlight(inExistingSet: source)
+        #expect(try await local.moveVerseHighlight(from: source, to: target))
+        let rows = try await local.verseHighlights()
+        #expect(rows.count == 1)
+        #expect(try #require(rows.first).setID.utf8.elementsEqual(target.setID.utf8))
+    }
+
+    @Test func keyEqualityAndHashingUseLedgerBytes() {
+        let first = titleKey("\u{00C5}")
+        let copy = titleKey("\u{00C5}")
+        let equivalent = titleKey("\u{212B}")
+        #expect(first == copy)
+        #expect(first != equivalent)
+        #expect(Set([first, copy, equivalent]).count == 2)
+    }
+
     @Test func moveKeepsImportedColorNames() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let local = try await library()

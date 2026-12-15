@@ -6829,12 +6829,15 @@ public actor LampLibrary {
     }
 
     /// Saves using the set's translation. A set deleted during editing stays deleted.
+    /// Like a move, this strips one leading # and uppercases only six- or
+    /// eight-digit hex colours. Names and short hex colours keep their case.
     @discardableResult
     public func saveVerseHighlight(inExistingSet key: LampVerseHighlightKey) throws -> LampVerseHighlight {
         try openUserDatabase().write { db in
             let translationID = try Self.highlightSetTranslation(db, key.setID)
             try Self.touchHighlightSet(db, key.setID)
-            return try Self.insertHighlight(db, key.normalizedForSave, translationID: translationID)
+            let target = key.normalized(color: normalizedHighlightColor(key.color))
+            return try Self.insertHighlight(db, target, translationID: translationID)
         }
     }
 
@@ -6849,6 +6852,8 @@ public actor LampLibrary {
     /// Requires the destination set even if the source has gone. Returns false for
     /// an absent source or an unchanged key. A merge keeps the destination row
     /// and records its presence just as a fresh save would.
+    /// Like ``saveVerseHighlight(inExistingSet:)``, this strips one leading #
+    /// from the destination colour and uppercases only six- or eight-digit hex colours.
     @discardableResult
     public func moveVerseHighlight(
         from source: LampVerseHighlightKey, to destination: LampVerseHighlightKey
@@ -6858,7 +6863,7 @@ public actor LampLibrary {
             // would miss the existing destination and create a second key.
             let target = destination.normalized(color: normalizedHighlightColor(destination.color))
             let translationID = try Self.highlightSetTranslation(db, target.setID)
-            guard !source.ledgerKey.utf8.elementsEqual(target.ledgerKey.utf8),
+            guard source != target,
                   try Self.deleteHighlight(db, source) else { return false }
             try Self.touchHighlightSet(db, target.setID)
             if try target.exists(in: db) {

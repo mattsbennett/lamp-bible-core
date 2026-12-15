@@ -1682,7 +1682,8 @@ public struct LampHighlightTheme: Identifiable, Equatable, Sendable {
 }
 
 /// A highlight's identity across devices. Use the stored values for lookups.
-public struct LampVerseHighlightKey: Sendable {
+/// Equality and hashing use the exact UTF-8 bytes of the ledger key.
+public struct LampVerseHighlightKey: Hashable, Sendable {
     public let setID: String
     public let reference: Int
     public let startOffset: Int
@@ -1700,6 +1701,14 @@ public struct LampVerseHighlightKey: Sendable {
         self.endOffset = endOffset
         self.style = style
         self.color = color
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.ledgerKey.utf8.elementsEqual(rhs.ledgerKey.utf8)
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        for byte in ledgerKey.utf8 { hasher.combine(byte) }
     }
 
     public var ledgerKey: String {
