@@ -1069,6 +1069,7 @@ public struct LampSyncLibraryPass {
             try LampSyncRemovedModules.forget(
                 unrecordedModules, carried: removals, inLibraryAt: library.rootURL, fileManager: fileManager
             )
+            result.gathered.localOnlyModuleRemovals = unrecordedModules
             for path in unrecordedModules { removals[path] = nil }
             // A deletion during the first gather can leave an export
             // behind. Publishing it now would bring it back next pass.

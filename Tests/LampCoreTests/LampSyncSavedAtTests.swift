@@ -116,6 +116,71 @@ struct LampSyncLibraryPassInstalledModuleTests {
         }
     }
 
+    enum Removal: CaseIterable {
+        case elsewhere, here, hereWithoutServerCopy, hereAlreadyTombstoned, notesUnknownToSecondSource
+    }
+
+    @Test(arguments: Removal.allCases)
+    func aRepickAfterRemovalSupersedesDeletionAcrossSources(_ removal: Removal) async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let notes = removal == .notesUnknownToSecondSource
+        let path = notes ? SyncModuleFixture.study.path : self.path
+        let file = try notes
+            ? SyncModuleFixture.study.file(in: client.root, content: "Study")
+            : SyncModuleFixture.studyBook(in: client.root)
+        let bytes = try Data(contentsOf: file)
+        let second = LampSyncLibraryPassInstallChecksTests.MemoryStore()
+        var manifest = LampSyncLibraryManifest()
+        if removal == .elsewhere || removal == .hereAlreadyTombstoned || notes {
+            manifest = try manifest.removing(path, at: deletion, revision: nil)
+        }
+        try await second.seed(.init(manifest: manifest))
+
+        let module = try await LampLibrary.$fixedMilliseconds.withValue(deletion - 1_000) {
+            let module = try await client.library.install(from: file)
+            _ = try await client.pass()
+            try #require(client.record(path)?.uploadedDigest == LampSyncContentRevision.digest(for: bytes))
+            if removal == .here {
+                _ = try await client.pass(secondStore: second)
+                try #require(second.body(at: path) == bytes)
+            }
+            return module
+        }
+        try await LampLibrary.$fixedMilliseconds.withValue(deletion) {
+            if removal != .elsewhere {
+                try LampSyncRemovedModules.record(
+                    module, inLibraryAt: client.library.rootURL, at: Date(timeIntervalSince1970: Double(deletion) / 1_000)
+                )
+                try await client.library.remove(moduleID: module.id)
+            }
+            _ = try await client.pass(secondStore: second)
+        }
+        let removed = try #require(client.lastOutcome)
+        try #require(removed.failures.isEmpty)
+        try #require(removed.written?.bundle.manifest.entry(at: path)?.deletedAt == deletion)
+        try #require(try await client.library.installedModuleFiles().isEmpty)
+        if removal == .elsewhere { #expect(removed.deletedLocally == [path]) }
+        if removal == .here { #expect(removed.reaped == [path]) }
+        let records = LampSyncFileRecords.load(fromLibraryAt: client.library.rootURL)
+        #expect(records.sources.values.allSatisfy { $0.files[path] == nil })
+        #expect(client.store.body(at: path) == bytes)
+
+        try await LampLibrary.$fixedMilliseconds.withValue(deletion + 1_000) {
+            _ = try await client.library.install(from: file)
+        }
+        // Even with the pass clock behind, the new choice must restore membership.
+        _ = try await LampLibrary.$fixedMilliseconds.withValue(deletion - 1_000) {
+            try await client.pass(secondStore: second)
+        }
+        let repicked = try #require(client.lastOutcome)
+        #expect(repicked.failures.isEmpty)
+        #expect(repicked.uploaded.contains(path))
+        #expect(repicked.deletedLocally.isEmpty)
+        #expect(repicked.written?.bundle.manifest.entry(at: path)?.isMember == true)
+        #expect(second.body(at: path) == bytes)
+    }
+
     @Test func migrationClearsOnlyAgreedArrivalDatesOnce() async throws {
         let client = try Client()
         defer { client.remove() }
@@ -160,6 +225,12 @@ struct LampSyncLibraryPassInstalledModuleTests {
             _ = try await client.pass()
             #expect(client.lastOutcome?.deletedLocally == [path])
             #expect(client.store.body(at: path) == nil)
+
+            // That pass saved readable records. The next pick of the same file counts.
+            try await client.library.install(from: file)
+            _ = try await client.pass()
+            #expect(client.lastOutcome?.uploaded.contains(path) == true)
+            #expect(client.lastOutcome?.deletedLocally.isEmpty == true)
         }
     }
 

@@ -16,7 +16,7 @@ import Foundation
 /// a provider change they would be compared against revisions from another
 /// namespace, so every file would read as changed and the first pass would
 /// re-upload the library. Scoping means a switch starts from nothing, and a
-/// switch back finds its records where it left them.
+/// switch back finds its records for copies this device still holds.
 ///
 /// Held in a dot-prefixed file in the library root, which is both where
 /// `LampSyncSettingsCommit` keeps its journal and the reason this never
@@ -181,6 +181,14 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
 
     public mutating func forget(_ path: String, in source: String) {
         sources[source]?.files[path] = nil
+    }
+
+    /// A removed module has no agreed local copy left. Any source's
+    /// digest would otherwise hide a later choice of the same bytes.
+    mutating func forgetRemovedModule(_ path: String) {
+        for source in Array(sources.keys) where sources[source]?.files[path] != nil {
+            forget(path, in: source)
+        }
     }
 
     public mutating func setHighlightModuleID(

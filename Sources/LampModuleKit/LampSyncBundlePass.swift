@@ -221,6 +221,9 @@ public struct LampSyncBundlePass {
         package var sourceAttachments: [String: LampSyncSourceAttachment]?
         /// What this client has deleted since its last pass, by remote path.
         public var deletedLocally: [String: Int64] = [:]
+        /// Modules removed here whose IDs were never agreed with this source.
+        /// Forget the old copy without asking this source to delete anything.
+        package var localOnlyModuleRemovals: Set<String> = []
         /// A creation during this pass can cancel a queued module removal.
         package var cancelledRemovals: (() -> Set<String>)?
         /// Revisions for paths no folder listing reaches — writing
@@ -358,6 +361,8 @@ public struct LampSyncBundlePass {
         // Only now: the library has had the other devices' deletions applied
         // to it, so this is what it actually holds.
         let gathered = try await gathering()
+        // A download in this pass can establish a new agreement at the same path.
+        for path in gathered.localOnlyModuleRemovals { records.forgetRemovedModule(path) }
         let manifest = opened.bundle.manifest
 
         func folded(_ path: String) -> String { Self.folded(path) }
@@ -856,12 +861,17 @@ public struct LampSyncBundlePass {
                 } else {
                     try await library.deleteLocally(path, agreedDigest: agreed)
                 }
-                records.forget(path, in: source)
+                if case .module = LampSyncLocalDeletion.target(of: path) {
+                    records.forgetRemovedModule(path)
+                } else {
+                    records.forget(path, in: source)
+                }
                 outcome.deletedLocally.append(path)
             } catch is ChangedDuringPass {
                 unresolved.insert(path)
                 outcome.changedDuringPass.append(path)
             } catch {
+                unresolved.insert(path)
                 outcome.failures.append("\(path): \(error.localizedDescription)")
             }
         }
@@ -942,6 +952,14 @@ public struct LampSyncBundlePass {
             } catch {
                 outcome.failures.append("\(path): \(error.localizedDescription)")
             }
+        }
+
+        // A reader's removal can be settled with nothing left to reap.
+        // A newer server copy can also settle it by coming back instead.
+        for path in Set(outcome.tombstoned).union(outcome.settled) {
+            guard case .module = LampSyncLocalDeletion.target(of: path),
+                  snapshot.bundle.manifest.entry(at: path)?.isMember != true else { continue }
+            records.forgetRemovedModule(path)
         }
 
         // Reported once, not on every pass for ever: the record behind a

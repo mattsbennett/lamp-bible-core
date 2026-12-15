@@ -233,7 +233,9 @@ switch or another pick of the same bytes. Otherwise the active record
 applies. A record without a digest cannot establish a change. Missing,
 unreadable or newer records leave all installed archives undated for that
 pass. Swift selects the record and clears old arrival dates on agreed
-copies once. The phone still checks its active source independently.
+copies once. Removing the local module forgets its path across all sources,
+so choosing the same bytes after removal counts as a new install. The phone
+still checks its active source independently.
 
 A hand install takes the time of the choice. Downloads and portable restores
 take the epoch, which reports no save (`installedModuleSavedAt`). Under a

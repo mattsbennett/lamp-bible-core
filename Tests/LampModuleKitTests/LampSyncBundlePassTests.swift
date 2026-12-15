@@ -2525,6 +2525,29 @@ struct LampSyncBundlePassTests {
         #expect(!kept.isMember)
     }
 
+    @Test func aFailedModuleDeletionKeepsAgreementsEvenAfterReaping() async throws {
+        let path = "Dictionaries/x.lamp"
+        let store = try seeded(path: path, revision: "\"x1\"", deletedAt: 5_000)
+        let url = try makeFile("x")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let file = local(path, url, "x")
+        var records = LampSyncFileRecords()
+        records.recordInstall(path, in: source, revision: "\"x1\"", digest: file.digest)
+        records.recordInstall(path, in: "other", revision: "old", digest: file.digest)
+        let before = records
+        let library = StubLibrary()
+        library.deleteFails = true
+
+        let outcome = try await LampSyncBundlePass(
+            store: store, library: library, source: source, now: { 6_000 }
+        ).run(gathering: { gathered([file]) }, records: &records, patience: immediate)
+
+        #expect(outcome.failures.contains { $0.hasPrefix(path) })
+        #expect(outcome.deletedLocally.isEmpty)
+        #expect(outcome.reaped == [path])
+        #expect(records == before)
+    }
+
     /// The same deletion with the file still on the server: removed here,
     /// and reaped there only at the revision the tombstone names. A copy
     /// another device wrote since is not the one deleted, so it comes back
@@ -3082,7 +3105,11 @@ final class StubLibrary: LampSyncPassLibrary, @unchecked Sendable {
         return reconciled(downloaded)
     }
 
-    func deleteLocally(_ path: String) async throws { deleted.append(path) }
+    var deleteFails = false
+    func deleteLocally(_ path: String) async throws {
+        if deleteFails { throw CocoaError(.fileWriteNoPermission) }
+        deleted.append(path)
+    }
 
     /// Makes taking in a staged tree fail, as a workspace import can partway.
     var finishFails = false
