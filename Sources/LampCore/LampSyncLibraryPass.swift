@@ -439,10 +439,11 @@ public struct LampSyncLibraryPass {
             }
         }
 
+        var installedWithoutAgreement = Set<LampExactID>()
         // An agreement belongs to the recorded export, even if a save
         // changed the library during the pass. Losing the list is safe.
         func saveAgreements(_ paths: [String]) async {
-            for path in paths {
+            for path in paths where !installedWithoutAgreement.contains(LampExactID(path)) {
                 let kind = LampSyncFolderLayout.kind(of: path)
                 guard kind == .module(.notes) || kind == .module(.devotionals),
                       let digest = records.record(path, in: source)?.uploadedDigest else { continue }
@@ -498,6 +499,7 @@ public struct LampSyncLibraryPass {
                     }
                 }
                 files.fetchedMedia = learned.fetchedMedia
+                files.installedWithoutAgreement = { installedWithoutAgreement.insert(LampExactID($0)) }
                 return files
             },
             records: &records,

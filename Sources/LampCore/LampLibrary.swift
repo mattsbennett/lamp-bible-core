@@ -5440,7 +5440,8 @@ public actor LampLibrary {
         let media = stamp.writingIDs.map { devotionalMediaFingerprint(writingIDs: $0) }
         if let held = personalArchives[key], held.moduleRowID == stamp.rowID,
            held.stamp == stamp.revision, held.media == media {
-            personalArchives[key]?.editable?.pending = stamp.pending
+            // A later cache hit can share a digest with an export still in flight.
+            personalArchives[key]?.editable?.pending.formUnion(stamp.pending)
             return held.bytes
         }
         let generation = personalArchiveGeneration

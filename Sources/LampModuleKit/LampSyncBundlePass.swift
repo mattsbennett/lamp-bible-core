@@ -246,6 +246,12 @@ public struct LampSyncBundlePass {
         /// A module can need an attachment to re-export before its planned
         /// download. Accept the same response once the library has placed it.
         package var fetchedMedia: ((String) -> (url: URL, revision: String?, digest: String)?)?
+        /// Report an install whose local digest stops repeat offers even
+        /// though the server may never have taken them. Records can be
+        /// saved even when the bundle update throws and returns no outcome.
+        /// A client driving its own pass sets this and doesn't call
+        /// `LampSyncLibrarySide.noteAgreed(path:digest:)` for these paths.
+        public var installedWithoutAgreement: ((String) -> Void)?
         package var sourceAttachments: [String: LampSyncSourceAttachment]?
         /// What this client has deleted since its last pass, by remote path.
         public var deletedLocally: [String: Int64] = [:]
@@ -636,6 +642,7 @@ public struct LampSyncBundlePass {
                         } else {
                             let own = try LampSyncContentRevision.digest(forFileAt: export.file)
                             records.recordInstall(path, in: source, revision: downloaded.revision, digest: own)
+                            gathered.installedWithoutAgreement?(path)
                         }
                     }
                     outcome.installed.append(path)

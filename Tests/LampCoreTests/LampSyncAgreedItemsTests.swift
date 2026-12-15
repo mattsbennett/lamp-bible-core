@@ -82,7 +82,11 @@ struct LampSyncAgreedItemsTests {
         _ = try await client.library.setAsideSyncConflicts(from: file)
         let conflict = try #require(try await client.library.pendingSyncConflicts().first)
         let bytes = try await client.library.editableModuleArchive(id: "study")
+        let compiles = await client.library.personalArchiveCompiles
         try await client.library.discardSyncConflict(id: conflict.id)
+        let cached = try await client.library.editableModuleArchive(id: "study")
+        try #require(await client.library.personalArchiveCompiles == compiles)
+        try #require(cached == bytes)
         try await side(client).noteAgreed(path: path, digest: LampSyncContentRevision.digest(for: bytes))
         let agreed = try #require(try await client.library.agreedItems(moduleID: "study"))
         #expect(agreed.seconds == [LampExactID("study:\(first + 1)"): second + 1])
@@ -121,6 +125,75 @@ struct LampSyncAgreedItemsTests {
         try await create(client)
         try await side(client).noteAgreed(path: path, digest: digest)
         #expect(try await client.library.agreedItems(moduleID: "study") == nil)
+    }
+
+    @Test func anotherWriterRecreatingTheModuleInvalidatesTheCachedAgreement() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        try await create(client)
+        try await save(client, verse: first, second: second)
+        let bytes = try await client.library.editableModuleArchive(id: "study")
+        let writer = LampLibrary(rootURL: client.library.rootURL)
+        try await writer.deleteEditableModule(id: "study")
+        try await writer.createEditableModule(kind: .notes, name: "Study", id: "study", renamedAt: 1_000)
+        try await side(client).noteAgreed(path: path, digest: LampSyncContentRevision.digest(for: bytes))
+        #expect(try await client.library.agreedItems(moduleID: "study") == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func aRememberedOfferDoesNotProveAgreement(bundleFails: Bool) async throws {
+        struct Interrupted: Error {}
+        struct FailingPart: LampSyncLibraryPass.SettingsPart {
+            func receive(_ snapshot: LampSyncSettingsStore.Snapshot) async throws {}
+            func contribute(_ bundle: inout LampSyncSettingsBundle) throws { throw Interrupted() }
+            func committed(_ written: LampSyncSettingsStore.Snapshot) throws {}
+        }
+        final class Store: LampSyncLibraryPassInstallChecksTests.MemoryStore, @unchecked Sendable {
+            override func write(_ data: Data, to path: String, condition: LampSyncWriteCondition) async throws -> String? {
+                if path == "Notes/study.lamp", case .ifRevision = condition {
+                    throw LampSyncConditionalWrite.WriteError.conflict
+                }
+                return try await super.write(data, to: path, condition: condition)
+            }
+        }
+        let client = try Client(sharing: Store())
+        defer { client.remove() }
+        try await create(client)
+        _ = try await client.pass()
+        let empty = try #require(client.store.body(at: path))
+        let previous = try #require(try await client.library.agreedItems(moduleID: "study"))
+        try #require(previous.seconds.isEmpty)
+        try await save(client, verse: first, second: second)
+        let own = try await client.library.editableModuleArchive(id: "study")
+        let digest = LampSyncContentRevision.digest(for: own)
+
+        // Force a download each time. After a refused repair the downloaded
+        // digest would ordinarily make the next pass publish or merge instead.
+        func planDownload() throws {
+            var records = LampSyncFileRecords.load(fromLibraryAt: client.library.rootURL)
+            records.recordInstall(path, in: client.source, revision: nil, digest: digest)
+            try records.save(toLibraryAt: client.library.rootURL)
+        }
+        try planDownload()
+        _ = try await client.pass()
+        try #require(client.lastOutcome?.reconciled == [path])
+        try #require(client.lastOutcome?.failures.count == 1)
+        try #require(client.record(path)?.offered?.count == 1)
+        try #require(client.record(path)?.uploadedDigest == previous.digest)
+        try #require(try await client.library.agreedItems(moduleID: "study") == previous)
+
+        try planDownload()
+        if bundleFails {
+            await #expect(throws: Interrupted.self) { _ = try await client.pass(settings: .client(FailingPart())) }
+        } else {
+            _ = try await client.pass()
+            try #require(client.lastOutcome?.installed.contains(path) == true)
+            try #require(client.lastOutcome?.failures == [])
+        }
+        try #require(client.store.body(at: path) == empty)
+        try #require(client.record(path)?.uploadedDigest == digest)
+        try #require(client.record(path)?.installedRevision != nil)
+        #expect(try await client.library.agreedItems(moduleID: "study") == previous)
     }
 
     @Test func aSavedUploadCountsEvenWhenTheBundleWriteFails() async throws {

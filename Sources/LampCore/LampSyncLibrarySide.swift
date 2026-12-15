@@ -396,7 +396,9 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// If you drive your own pass, call this after saving a record for an
     /// editable module you uploaded or whose install answered with your own
     /// export. Pass the digest you recorded, at any source. A missing or
-    /// superseded export leaves the previous agreement in place.
+    /// superseded export leaves the previous agreement in place. Skip a path
+    /// the bundle pass reported through `installedWithoutAgreement`: its
+    /// recorded digest is your own export's, but the server may lack rows.
     public func noteAgreed(path: String, digest: String) async throws {
         guard case .module(let id) = LampSyncLocalDeletion.target(of: path) else { return }
         let kind: LampModuleKind
