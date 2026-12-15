@@ -4045,8 +4045,9 @@ public actor LampLibrary {
     /// Deletes the note, records its deletion after both copies and clears the
     /// conflict in one write. Throws if no stamp can follow both copies.
     /// Returns false if the pair is stale. If the local note is gone, clears
-    /// only its conflict without recording another deletion. For a whole
-    /// kind, use `sweepStaleSyncConflicts(kind:)`.
+    /// only its conflict without recording another deletion, and also returns
+    /// false. Either way, read the conflicts again. For a whole kind, use
+    /// `sweepStaleSyncConflicts(kind:)`.
     @discardableResult
     public func resolveNoteConflictByDeleting(
         id: String, matching copies: LampSyncConflictCopies
