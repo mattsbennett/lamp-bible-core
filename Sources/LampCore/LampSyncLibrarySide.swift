@@ -337,6 +337,14 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         private var skipped: [SkippedItem] = []
         public var skippedItems: [SkippedItem] { lock.withLock { skipped } }
 
+        private var rescues: [LampRescueNotice] = []
+        /// Local rescues committed during this pass, also pending in the library until acknowledged.
+        public var rescued: [LampRescueNotice] { lock.withLock { rescues } }
+
+        func note(rescue: LampRescueNotice) {
+            lock.withLock { rescues.append(rescue) }
+        }
+
         private var deferred: Set<String> = []
         public var deferredMerges: Set<String> { lock.withLock { deferred } }
 
@@ -1460,7 +1468,8 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                       folder == .module(LampSyncContentKind(module.kind)) {
                 guard try await library.removeEditableModuleDeletedElsewhere(
                     id: moduleID, kind: module.kind, ifUnchangedSince: gathered.revision(of: moduleID, kind: module.kind),
-                    writingsRemovedByLedger: gathered.writingsRemovedByLedger(in: moduleID)
+                    writingsRemovedByLedger: gathered.writingsRemovedByLedger(in: moduleID),
+                    onRescue: { [learned] in learned.note(rescue: $0) }
                 ) else { throw LampSyncBundlePass.ChangedDuringPass() }
             } else {
                 // Even core can arrive here if the reader deleted an

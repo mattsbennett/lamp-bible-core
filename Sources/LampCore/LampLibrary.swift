@@ -5636,17 +5636,19 @@ public actor LampLibrary {
 
     /// An empty export still has a digest. Only a missing agreement returns nil.
     func agreedItems(moduleID: String) throws -> AgreedItems? {
-        try openUserDatabase().read { db in
-            guard let digest = try String.fetchOne(db, sql: """
-                SELECT digest FROM agreed_module_exports WHERE module_id = ?
-                """, arguments: [moduleID]) else { return nil }
-            var seconds: [LampExactID: Int] = [:]
-            let rows = try Row.fetchCursor(db, sql: """
-                SELECT item_key, save_second FROM agreed_module_items WHERE module_id = ?
-                """, arguments: [moduleID])
-            while let row = try rows.next() { seconds[LampExactID(row["item_key"])] = row["save_second"] }
-            return AgreedItems(digest: digest, seconds: seconds)
-        }
+        try openUserDatabase().read { try Self.agreedItems($0, moduleID: moduleID) }
+    }
+
+    private static func agreedItems(_ db: Database, moduleID: String) throws -> AgreedItems? {
+        guard let digest = try String.fetchOne(db, sql: """
+            SELECT digest FROM agreed_module_exports WHERE module_id = ?
+            """, arguments: [moduleID]) else { return nil }
+        var seconds: [LampExactID: Int] = [:]
+        let rows = try Row.fetchCursor(db, sql: """
+            SELECT item_key, save_second FROM agreed_module_items WHERE module_id = ?
+            """, arguments: [moduleID])
+        while let row = try rows.next() { seconds[LampExactID(row["item_key"])] = row["save_second"] }
+        return AgreedItems(digest: digest, seconds: seconds)
     }
 
     func noteAgreed(moduleID: String, kind: LampModuleKind, digest: String) throws {
@@ -6064,23 +6066,129 @@ public actor LampLibrary {
         try LampSyncRemovedModules.record(module, inLibraryAt: rootURL, at: time, fileManager: fileManager)
     }
 
+    /// Rescues on this device, oldest first. Reading leaves the notices
+    /// pending across launches. Show each one until the reader acknowledges it.
+    public func pendingRescueNotices() throws -> [LampRescueNotice] {
+        try openUserDatabase().read { db in
+            try Data.fetchAll(db, sql: "SELECT notice FROM rescue_notices ORDER BY rowid").map {
+                try JSONDecoder().decode(LampRescueNotice.self, from: $0)
+            }
+        }
+    }
+
+    /// Dismiss one local notice after showing it. Safe to repeat. The
+    /// rescued notes or writings and other pending notices are unchanged.
+    public func acknowledgeRescueNotice(id: UUID) throws {
+        try openUserDatabase().write { db in
+            try db.execute(sql: "DELETE FROM rescue_notices WHERE id = ?", arguments: [id.uuidString])
+        }
+    }
+
+    // Agreement and conflicts can change without moving the export revision.
+    private struct RescueState: Equatable {
+        let revision: PersonalRevision
+        let agreed: AgreedItems?
+        let pending: Set<LampExactID>
+
+        func needsRescue(_ row: Row) -> Bool {
+            let key = LampExactID(row["id"])
+            let second: Int = row["last_modified"]
+            return pending.contains(key) || agreed?.seconds[key] != second
+        }
+    }
+
+    private func rescueState(_ db: Database, id: String, kind: LampModuleKind) throws -> RescueState {
+        try RescueState(revision: editableRevision(db, id: id, kind: kind),
+                        agreed: Self.agreedItems(db, moduleID: id),
+                        pending: Self.pendingKeys(db, id: id, kind: kind))
+    }
+
+    private enum RemovalPreparation {
+        case absent, changed
+        case remove(RescueState, LampModuleRescue)
+    }
+
+    private func prepareRescue(
+        _ db: Database, module: LampEditableModule, state: RescueState
+    ) throws -> LampModuleRescue {
+        var rescue = LampModuleRescue(module: module)
+        let sql = module.kind == .notes ? """
+            SELECT * FROM personal_notes WHERE module_id = ? AND \(Self.moduleNoteKeyMatches) ORDER BY verse_id
+            """ : """
+            SELECT * FROM personal_devotionals WHERE module_id = ? ORDER BY id
+            """
+        let rows = try Row.fetchCursor(db, sql: sql, arguments: [module.id])
+        while let row = try rows.next() {
+            guard state.needsRescue(row) else { continue }
+            if module.kind == .notes {
+                rescue.notes.append(makeVerseNote(row))
+            } else {
+                rescue.writings.append(makePersonalDevotional(row, moduleName: module.name))
+            }
+        }
+        return rescue
+    }
+
+    private func saveRescue(_ db: Database, _ rescue: LampModuleRescue) throws -> LampRescueNotice? {
+        guard !rescue.notes.isEmpty || !rescue.writings.isEmpty else { return nil }
+        var appended = false
+        var dropped = rescue.droppedPictures
+        for note in rescue.notes {
+            let id = Self.noteID(moduleID: LampPersonalModule.notes.id, reference: note.reference)
+            let existing = try Row.fetchOne(db, sql: """
+                SELECT * FROM personal_notes WHERE module_id = ? AND verse_id = ? AND id = ?
+                """, arguments: [LampPersonalModule.notes.id, note.reference, id]).map(makeVerseNote)
+            let recovered = try LampModuleRescue.recoverNote(note, under: existing, dropped: &dropped)
+            _ = try writeVerseNote(db, recovered, preserveLastModified: false)
+            appended = appended || existing != nil
+        }
+        for writing in rescue.writings {
+            guard case .written = try writePersonalDevotional(
+                writing, preserveLastModified: false, condition: .some(nil), importingIn: db
+            ) else { throw LampLibraryError.invalidPersonalContent(Self.otherWritingModule) }
+        }
+        let notice = LampRescueNotice(
+            id: UUID(), moduleName: rescue.module.name, kind: rescue.module.kind,
+            noteCount: rescue.notes.count, writingTitles: rescue.writings.map(\.title),
+            appended: appended, droppedPictures: dropped
+        )
+        try db.execute(sql: "INSERT INTO rescue_notices (id, notice) VALUES (?, ?)",
+                       arguments: [notice.id.uuidString, try JSONEncoder().encode(notice)])
+        return notice
+    }
+
     /// A kind-wide revision would defer this deletion for an unrelated
     /// edit to My Notes or a merge into a different module in the same pass.
     /// Check this module's record and items inside the write that removes them.
     func removeEditableModuleDeletedElsewhere(
         id: String, kind: LampModuleKind, ifUnchangedSince gathered: PersonalRevision?,
-        writingsRemovedByLedger: [String] = []
+        writingsRemovedByLedger: [String] = [],
+        onRescue: @Sendable (LampRescueNotice) -> Void = { _ in }
     ) throws -> Bool {
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
-        let (decision, writings) = try openUserDatabase().write { db -> (LampSyncEditableModules.ModuleRemoval, [String]?) in
-            let held = try String.fetchOne(db, sql: "SELECT kind FROM editable_modules WHERE id = ?", arguments: [id])
-            let decision = LampSyncEditableModules.removal(
-                held: held == kind.rawValue, gathered: gathered, current: try editableRevision(db, id: id, kind: kind)
-            )
-            guard decision == .remove else { return (decision, nil) }
+        let queue = try openUserDatabase()
+        let prepared = try queue.read { db -> RemovalPreparation in
+            guard let row = try Row.fetchOne(db, sql: "SELECT * FROM editable_modules WHERE id = ? AND kind = ?",
+                                             arguments: [id, kind.rawValue]) else { return .absent }
+            let state = try rescueState(db, id: id, kind: kind)
+            guard LampSyncEditableModules.removal(held: true, gathered: gathered, current: state.revision) == .remove
+            else { return .changed }
+            return .remove(state, try prepareRescue(db, module: Self.editableModule(row), state: state))
+        }
+        if case .absent = prepared { return true }
+        guard case .remove(let state, var rescue) = prepared else { return false }
+        let rescued = Set(rescue.writings.map { LampExactID($0.id) })
+        let files = LampRescueFiles(root: rootURL, staging: importStagingURL)
+        defer { files.discardUncommittedCopies() }
+        try rescue.copyPictures(using: files)
+        let result = try queue.write { db -> (writings: [String]?, notice: LampRescueNotice?)? in
+            guard try String.fetchOne(db, sql: "SELECT kind FROM editable_modules WHERE id = ?",
+                                      arguments: [id]) == kind.rawValue,
+                  try rescueState(db, id: id, kind: kind) == state else { return nil }
             try removeInterruptedInstall(id: id, kind: kind)
             var ids = try Self.deleteEditableRows(db, id: id, kind: kind, deletedHereAt: nil)
+            let notice = try saveRescue(db, rescue)
             // The ledger runs before the gather. Its rows are gone, but their
             // folders still belong to this removal unless claimed again.
             if kind == .devotional, !writingsRemovedByLedger.isEmpty {
@@ -6088,10 +6196,15 @@ public actor LampLibrary {
                 let keys = Set(held.map(LampBookMediaFiles.fileSystemKey))
                 ids?.append(contentsOf: writingsRemovedByLedger.filter { !keys.contains(LampBookMediaFiles.fileSystemKey($0)) })
             }
-            return (decision, ids)
+            // A rescued writing's workspace stays under its original ID.
+            ids?.removeAll { rescued.contains(LampExactID($0)) }
+            return (ids, notice)
         }
-        if decision == .remove { finishModuleRemoval(id: id, writings: writings) }
-        return decision != .changed
+        guard let result else { return false }
+        files.commit()
+        finishModuleRemoval(id: id, writings: result.writings)
+        if let notice = result.notice { onRescue(notice) }
+        return true
     }
 
     // A removal from another device must not date a new item deletion
@@ -9496,6 +9609,10 @@ public actor LampLibrary {
             CREATE TABLE IF NOT EXISTS pending_erasure (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 path TEXT NOT NULL UNIQUE
+            );
+            CREATE TABLE IF NOT EXISTS rescue_notices (
+                id TEXT PRIMARY KEY,
+                notice BLOB NOT NULL
             );
             CREATE TABLE IF NOT EXISTS agreed_module_exports (
                 module_id TEXT PRIMARY KEY REFERENCES editable_modules(id) ON DELETE CASCADE,

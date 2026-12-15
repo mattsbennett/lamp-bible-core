@@ -1,0 +1,268 @@
+import Foundation
+import LampModuleKit
+
+/// A module deleted on another device contained local work that had not
+/// synced. The app names the module and the destination when showing this.
+public struct LampRescueNotice: Identifiable, Codable, Equatable, Sendable {
+    /// Stable across launches. Pass this to LampLibrary.acknowledgeRescueNotice(id:).
+    public let id: UUID
+    public let moduleName: String
+    /// Notes go to My Notes. Devotionals go to My Writing.
+    public let kind: LampModuleKind
+    /// Number kept in My Notes, including any appended to an existing note.
+    public let noteCount: Int
+    /// Titles kept in My Writing, one per rescued writing.
+    public let writingTitles: [String]
+    /// Tell the reader that at least one note follows an existing note under a divider.
+    public let appended: Bool
+    /// Tell the reader that some pictures could not be kept.
+    public let droppedPictures: Bool
+    /// For writings, explain that documents, review marks, sources and chats
+    /// remain under the original ID. Only text and pictures follow the new ID.
+    public var workspaceStayedUnderOldID: Bool { kind == .devotional }
+}
+
+/// The original module still owns its files while this prepares copies.
+/// Only the database write chooses which My Notes text to append to.
+struct LampModuleRescue {
+    let module: LampEditableModule
+    var notes: [LampVerseNote] = []
+    var writings: [LampDevotional] = []
+    var droppedPictures = false
+
+    mutating func copyPictures(using files: LampRescueFiles) throws {
+        for index in notes.indices {
+            let note = notes[index]
+            guard note.mediaJSON != nil else { continue }
+            var media = Media(files: files, scope: .note, old: LampLibrary.noteMediaOwnerID(of: note),
+                              new: LampLibrary.noteMediaOwnerID(note.reference))
+            let json = try media.copyMetadata(note.mediaJSON)
+            notes[index] = media.cleaned(note, json: json)
+            droppedPictures = droppedPictures || media.dropped
+        }
+        for index in writings.indices {
+            let writing = writings[index]
+            let id = UUID().uuidString
+            var media = Media(files: files, scope: .devotional, old: writing.id, new: id)
+            let json = try media.copyMetadata(writing.mediaJSON)
+            let collection = LampPersonalModule.writing
+            writings[index] = LampDevotional(
+                id: id, moduleID: collection.id, moduleName: collection.name,
+                title: media.clean(writing.title), subtitle: writing.subtitle.map { media.clean($0) },
+                author: writing.author, date: writing.date, tags: writing.tags, category: writing.category,
+                seriesName: writing.seriesName, seriesOrder: writing.seriesOrder, keyScriptures: writing.keyScriptures,
+                summary: writing.summary.map { media.clean($0) }, content: media.clean(writing.content),
+                contentJSON: try media.cleanBlocks(writing.contentJSON),
+                footnotes: writing.footnotes.map { media.clean($0) }, mediaJSON: json,
+                created: writing.created, isEditable: true)
+            droppedPictures = droppedPictures || media.dropped
+        }
+    }
+
+    static func recoverNote(
+        _ draft: LampVerseNote, under existing: LampVerseNote?, dropped: inout Bool
+    ) throws -> LampVerseNote {
+        let id = LampLibrary.noteID(moduleID: LampPersonalModule.notes.id, reference: draft.reference)
+        guard let existing else {
+            return LampVerseNote(id: id, reference: draft.reference, title: draft.title, content: draft.content,
+                                 verseReferences: draft.verseReferences, footnotes: draft.footnotes,
+                                 mediaJSON: draft.mediaJSON)
+        }
+        var note = draft
+        var json = existing.mediaJSON
+        if let incoming = draft.mediaJSON {
+            var combined = try Media.entries(existing.mediaJSON)
+            var refused = Set<LampExactID>()
+            for entry in try Media.entries(incoming) {
+                if let key = entry["id"] as? String,
+                   let held = combined.first(where: { LampExactID.same($0["id"] as? String, key) }) {
+                    if !LampExactID.same(held["filename"] as? String, entry["filename"] as? String) {
+                        refused.insert(LampExactID(key))
+                    }
+                } else {
+                    combined.append(entry)
+                }
+            }
+            json = try Media.encode(combined)
+            if !refused.isEmpty {
+                dropped = true
+                note = Media.mapText(draft, json: json) { Media.removing(refused, from: $0) }
+            }
+        }
+
+        // A second title belongs with its own text below the divider.
+        var body = note.content
+        var used = Set(existing.footnotes.map(\.id))
+        var reserved = used.union(note.footnotes.map(\.id))
+        let recovered = note.footnotes.map { footnote -> LampVerseFootnote in
+            guard !used.insert(footnote.id).inserted else { return footnote }
+            var label = footnote.id
+            repeat { label += "-copy" } while !reserved.insert(label).inserted
+            body = body.replacingOccurrences(of: "[^\(footnote.id)]", with: "[^\(label)]")
+            return LampVerseFootnote(id: label, kind: footnote.kind, content: footnote.content,
+                                     annotatedContent: footnote.annotatedContent)
+        }
+        let addition = [note.title, body].compactMap { $0 }
+            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .joined(separator: "\n\n")
+        return LampVerseNote(
+            id: id, reference: note.reference, title: existing.title,
+            content: existing.content + "\n\n---\n\n" + addition,
+            verseReferences: Set(existing.verseReferences + note.verseReferences).sorted(),
+            footnotes: existing.footnotes + recovered, mediaJSON: json)
+    }
+
+    private struct Media {
+        let files: LampRescueFiles
+        let scope: LampMediaScope
+        let old: String
+        let new: String
+        var copied: [LampExactID: Bool] = [:]
+        var missing = Set<LampExactID>()
+        var dropped = false
+
+        mutating func copy(_ filename: String) -> Bool {
+            let key = LampExactID(filename)
+            if let kept = copied[key] { return kept }
+            let kept = files.place(filename, scope: scope, from: old, to: new)
+            copied[key] = kept
+            if !kept { dropped = true }
+            return kept
+        }
+
+        static func entries(_ json: String?) throws -> [[String: Any]] {
+            guard let json else { return [] }
+            guard let rows = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]]
+            else { throw LampPortableDevotionalMedia.MetadataError.invalidJSON }
+            return rows
+        }
+
+        static func encode(_ object: Any) throws -> String {
+            String(decoding: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]),
+                   as: UTF8.self)
+        }
+
+        // Retain unknown fields. A portable export can use a legacy URL
+        // itself as the metadata ID.
+        mutating func copyMetadata(_ json: String?) throws -> String? {
+            guard let json else { return nil }
+            guard let entries = try? Self.entries(json) else { dropped = true; return nil }
+            var kept: [[String: Any]] = []
+            for var entry in entries {
+                guard let filename = entry["filename"] as? String, copy(filename) else {
+                    dropped = true
+                    if let id = entry["id"] as? String { missing.insert(LampExactID(id)) }
+                    continue
+                }
+                if scope == .devotional, LampExactID.same(entry["id"] as? String, "lamp-media://\(old)/\(filename)") {
+                    entry["id"] = "lamp-media://\(new)/\(filename)"
+                }
+                kept.append(entry)
+            }
+            return try Self.encode(kept)
+        }
+
+        static func fallback(_ caption: Substring) -> String {
+            caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "[Picture unavailable]" : String(caption)
+        }
+
+        static func removing(_ missing: Set<LampExactID>, from text: String) -> String {
+            guard !missing.isEmpty else { return text }
+            return text.replacing(#/!?\[([^\]\n]*)\]\(media/([^)]+)\)/#) { match in
+                missing.contains(LampExactID(String(match.2))) ? fallback(match.1) : String(match.0)
+            }
+        }
+
+        static func mapText(_ note: LampVerseNote, json: String?, transform: (String) -> String) -> LampVerseNote {
+            LampVerseNote(
+                id: note.id, moduleID: note.moduleID, reference: note.reference,
+                title: note.title.map(transform), content: transform(note.content), verseReferences: note.verseReferences,
+                footnotes: note.footnotes.map {
+                    LampVerseFootnote(id: $0.id, kind: $0.kind, content: transform($0.content))
+                }, mediaJSON: json)
+        }
+
+        func cleaned(_ note: LampVerseNote, json: String?) -> LampVerseNote {
+            Self.mapText(note, json: json) { Self.removing(missing, from: $0) }
+        }
+
+        mutating func clean(_ text: String) -> String {
+            let text = Self.removing(missing, from: text)
+            guard text.contains("lamp-media://") else { return text }
+            // A block's mediaId can itself be a legacy URL.
+            let prefix = "lamp-media://\(old)/"
+            if text.utf8.starts(with: prefix.utf8) {
+                let filename = String(decoding: text.utf8.dropFirst(prefix.utf8.count), as: UTF8.self)
+                if LampPortableDevotionalMedia.isSafePathComponent(filename) {
+                    return copy(filename) ? "lamp-media://\(new)/\(filename)" : "[Picture unavailable]"
+                }
+            }
+            return text.replacing(#/(!?)\[([^\]]*)\]\((media/)?lamp-media://([^/)]+)/([^)]+)\)/#) { match in
+                guard LampExactID.same(String(match.4), old) else { return String(match.0) }
+                guard copy(String(match.5)) else { return Self.fallback(match.2) }
+                return "\(match.1)[\(match.2)](\(match.3 ?? "")lamp-media://\(new)/\(match.5))"
+            }
+        }
+
+        // JSON can escape the slashes in the URL. Rewrite string values
+        // without flattening a rich writing into its display Markdown.
+        mutating func cleanBlocks(_ json: String?) throws -> String? {
+            guard let json, json.contains("lamp-media:") || !missing.isEmpty else { return json }
+            guard let blocks = try? JSONSerialization.jsonObject(with: Data(json.utf8)) else { return clean(json) }
+            func rewrite(_ value: Any) -> Any {
+                if let text = value as? String { return clean(text) }
+                if let array = value as? [Any] { return array.map(rewrite) }
+                if let object = value as? [String: Any] { return object.mapValues(rewrite) }
+                return value
+            }
+            return try Self.encode(rewrite(blocks))
+        }
+    }
+}
+
+/// Publish a complete copy only where nothing is. A volume without either
+/// exclusive move reports a missing picture instead of trying a plain rename.
+final class LampRescueFiles {
+    private let root: URL
+    private let placement: LampExclusivePlacement
+    private var placed: [(URL, LampExclusivePlacement.FileIdentity)] = []
+
+    init(root: URL, staging: URL) {
+        self.root = root.standardizedFileURL
+        var moves = LampExclusivePlacement.Moves.system
+        moves.plainRename = { _, _ in ENOTSUP }
+        placement = LampExclusivePlacement(stagingFolder: staging, moves: moves)
+    }
+
+    func place(_ filename: String, scope: LampMediaScope, from old: String, to new: String) -> Bool {
+        let fm = FileManager.default
+        guard LampPortableDevotionalMedia.isSafePathComponent(filename),
+              let source = LampPortableDevotionalMedia.folderURL(rootURL: root, scope: scope, ownerID: old),
+              let folder = LampPortableDevotionalMedia.folderURL(rootURL: root, scope: scope, ownerID: new),
+              LampSyncLocalWork.isReachedWithoutALink(source, from: root, fileManager: fm),
+              LampSyncLocalWork.isReachedWithoutALink(folder, from: root, fileManager: fm)
+        else { return false }
+        let file = source.appendingPathComponent(filename)
+        let destination = folder.appendingPathComponent(filename)
+        let staging = placement.stagingFolder
+        let staged = staging.appendingPathComponent(UUID().uuidString)
+        do {
+            guard try fm.attributesOfItem(atPath: file.path)[.type] as? FileAttributeType == .typeRegular else {
+                return false
+            }
+            try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+            try fm.copyItem(at: file, to: staged)
+            let result = try placement.placeIdentifying(staged: staged, at: destination)
+            if let identity = result.moved { placed.append((destination, identity)) }
+            return result.outcome == .placed || result.outcome == .alreadyHere
+        } catch { return false }
+    }
+
+    func commit() { placed.removeAll() }
+
+    func discardUncommittedCopies() {
+        for (url, identity) in placed where LampExclusivePlacement.FileIdentity(of: url) == identity {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+}

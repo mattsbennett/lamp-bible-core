@@ -1654,8 +1654,23 @@ extension LampSyncEditableModulePassTests {
             })
             #expect(b.lastOutcome?.deletedLocally == [kind == .notes ? notes : writing])
             #expect(try await b.library.editableModule(id: "study") == nil)
-            #expect(try await b.library.personalDeletionLedger() == before)
+            let key: String
+            if kind == .notes {
+                key = LampLibrary.noteID(moduleID: LampPersonalModule.notes.id, reference: first)
+                #expect(try await b.library.verseNotes(reference: first).map(\.id) == [key])
+            } else {
+                let saved = try await b.library.personalDevotionals()
+                try #require(saved.count == 1)
+                key = saved[0].id
+                #expect(key != "a")
+            }
+            var expected = before
+            expected.recordPresence(kind == .notes ? .note : .devotional, key, at: deletion - 10_000)
+            #expect(try await b.library.personalDeletionLedger() == expected)
             #expect(LampSyncRemovedModules.load(fromLibraryAt: b.library.rootURL).removedAt.isEmpty)
+            _ = try await b.pass()
+            #expect(try await b.library.editableModule(id: "study") == nil)
+            #expect(b.store.body(at: kind == .notes ? notes : writing) == nil)
         }
     }
 

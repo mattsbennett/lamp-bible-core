@@ -31,6 +31,8 @@ public struct LampSyncLibraryPass {
         public let skippedHighlightSets: [String]
         public let adoption: [(id: String, kind: LampModuleKind, verdict: LampLibrary.EditableModuleAdoption)]
         public let skippedItems: [LampSyncLibrarySide.Learned.SkippedItem]
+        /// Notices created by this pass. Use the library's pending notices for presentation across launches.
+        public let rescued: [LampRescueNotice]
         public let manifest: LampSyncLibraryManifest
         /// The Mac defaults' merge, so the disputed preferences can be shown.
         /// A client part handles its own preferences and leaves this nil.
@@ -589,6 +591,10 @@ public struct LampSyncLibraryPass {
         for message in outcome.unobservedArchiveMessages {
             log(.warning, "Deferred a deletion because sync did not see the installed archive", message)
         }
+        for notice in learned.rescued {
+            let count = notice.noteCount + notice.writingTitles.count
+            log(.notice, "Rescued \(count) unsynced \(count == 1 ? "item" : "items") from a deleted module", nil)
+        }
         if migratedInstalledDates { records.migratedInstalledModuleDates = true }
         // Keep this source's mappings even if the client fails to record the commit.
         for (setID, moduleID) in learned.highlightModuleIDsBySet {
@@ -650,7 +656,8 @@ public struct LampSyncLibraryPass {
         return Result(
             outcome: outcome, gaps: gaps, skippedHighlightSets: skippedHighlightSets,
             adoption: adoption.map { ($0.module.id, $0.module.kind, $0.verdict) },
-            skippedItems: learned.skippedItems, manifest: manifest, preferences: plannedSettings?.merge
+            skippedItems: learned.skippedItems, rescued: learned.rescued,
+            manifest: manifest, preferences: plannedSettings?.merge
         )
     }
 

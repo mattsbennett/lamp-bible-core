@@ -406,3 +406,7 @@ editable, who holds each item, and how edits and deletions travel.
 
 0183 (the phone moves personal data one kind at a time) covers the ledger,
 the comparison and the claim as highlights move first.
+
+0184 (items a deleted module's last agreed copy never held are kept in
+My Notes or My Writing) covers offline edits, fresh writing IDs and the
+notice on the device that rescued them.
