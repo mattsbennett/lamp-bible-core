@@ -739,7 +739,7 @@
         "filePlanAction",
         "recordingTheDownloadedBytesNeverSettles"
       ],
-      "boundary": "Per-source records behind `LampSyncFilePlan.Local`. Swift checks agreed installed bytes across sources and forgets a removed module's path at every source when the local copy goes. Revisions are compared only within a source. No record reads as changed, which the plan turns into a download or merge, never an upload over the server's copy. An install records this client's own digest of what it holds, so two clients that encode the same content differently do not trade it for ever. Change is judged by a digest of the bytes every pass, never by size or date."
+      "boundary": "Per-source records behind `LampSyncFilePlan.Local`. For recovery, readIfPresent distinguishes absence from a readable empty history and throws for unreadable or newer records and links. The pass still treats these failures as unavailable history. Swift checks agreed installed bytes across sources and forgets a removed module's path at every source when the local copy goes. Revisions are compared only within a source. No record reads as changed, which the plan turns into a download or merge, never an upload over the server's copy. An install records this client's own digest of what it holds, so two clients that encode the same content differently do not trade it for ever. Change is judged by a digest of the bytes every pass, never by size or date."
     },
     "Sources/LampModuleKit/LampSyncFolderLayout.swift": {
       "rules": [

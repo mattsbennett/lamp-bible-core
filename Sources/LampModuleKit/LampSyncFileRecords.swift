@@ -240,18 +240,34 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
         readIfAvailable(fromLibraryAt: libraryRoot, fileManager: fileManager) ?? LampSyncFileRecords()
     }
 
+    /// Returns nil only when the records file is absent. A saved empty
+    /// history returns records. An unreadable file, a link or a newer
+    /// format throws so recovery can leave the existing file alone.
+    public static func readIfPresent(
+        fromLibraryAt libraryRoot: URL, fileManager: FileManager = .default
+    ) throws -> LampSyncFileRecords? {
+        let url = url(inLibraryAt: libraryRoot)
+        let attributes: [FileAttributeKey: Any]
+        do {
+            attributes = try fileManager.attributesOfItem(atPath: url.path)
+        } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
+            return nil
+        }
+        guard attributes[.type] as? FileAttributeType == .typeRegular else {
+            throw CocoaError(.fileReadUnknown, userInfo: [NSURLErrorKey: url])
+        }
+        let records = try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
+        guard records.formatVersion <= currentFormatVersion else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return records.atFormatFourPaths()
+    }
+
     /// An empty history is evidence of a new path only if we could read it.
     package static func readIfAvailable(
         fromLibraryAt libraryRoot: URL, fileManager: FileManager
     ) -> LampSyncFileRecords? {
-        let url = url(inLibraryAt: libraryRoot)
-        guard fileManager.fileExists(atPath: url.path),
-              (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink != true,
-              let data = try? Data(contentsOf: url),
-              let records = try? JSONDecoder().decode(LampSyncFileRecords.self, from: data),
-              records.formatVersion <= currentFormatVersion
-        else { return nil }
-        return records.atFormatFourPaths()
+        try? readIfPresent(fromLibraryAt: libraryRoot, fileManager: fileManager)
     }
 
     /// These records with any kept at bundle format 3's writing paths carried

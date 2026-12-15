@@ -19,6 +19,30 @@ struct LampSyncFileRecordsTests {
         URL(string: "https://dav.example.com/sync/")!
     )
 
+    @Test func recoveryDistinguishesMissingEmptyAndUnreadableRecords() throws {
+        let root = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = LampSyncFileRecords.url(inLibraryAt: root)
+        #expect(try LampSyncFileRecords.readIfPresent(fromLibraryAt: root) == nil)
+        let empty = LampSyncFileRecords()
+        try empty.save(toLibraryAt: root)
+        #expect(try LampSyncFileRecords.readIfPresent(fromLibraryAt: root) == empty)
+
+        try Data("broken".utf8).write(to: url)
+        #expect(throws: (any Error).self) { try LampSyncFileRecords.readIfPresent(fromLibraryAt: root) }
+        var newer = empty
+        newer.formatVersion += 1
+        try newer.save(toLibraryAt: root)
+        #expect(throws: (any Error).self) { try LampSyncFileRecords.readIfPresent(fromLibraryAt: root) }
+
+        let target = root.appendingPathComponent("target")
+        try empty.save(toLibraryAt: target)
+        try FileManager.default.removeItem(at: url)
+        try FileManager.default.createSymbolicLink(at: url, withDestinationURL: LampSyncFileRecords.url(inLibraryAt: target))
+        #expect(throws: (any Error).self) { try LampSyncFileRecords.readIfPresent(fromLibraryAt: root) }
+        #expect(LampSyncFileRecords.load(fromLibraryAt: root) == empty)
+    }
+
     @Test func recordsSurviveARoundTripThroughTheLibrary() throws {
         let library = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: library) }
