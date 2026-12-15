@@ -4020,11 +4020,44 @@ public actor LampLibrary {
     /// Saves the merge after both copies and clears the conflict in one write,
     /// or returns nil if either copy changed or disappeared.
     /// A blank merge throws and leaves both copies untouched. To keep neither
-    /// copy, the caller deletes the note.
+    /// copy, use `resolveNoteConflict(id:matching:deleting:)`.
     @discardableResult
     public func resolveNoteConflict(
         id: String, matching copies: LampSyncConflictCopies, saving edit: VerseNoteEdit
     ) throws -> LampVerseNote? {
+        try withMatchedNoteConflict(id: id, matching: copies) { db, here, there in
+            guard !edit.isEmpty else {
+                throw LampLibraryError.invalidPersonalContent(
+                    "A merged note cannot be blank. Delete the note to keep neither copy."
+                )
+            }
+            let note = edit.note(id: here.id, moduleID: here.moduleID, reference: here.reference, existing: here)
+            let after = max(Self.wholeSecond(here.lastModified), Self.wholeSecond(there.lastModified))
+            return try writeVerseNote(db, note, preserveLastModified: false, datedAfter: after)
+        }
+    }
+
+    /// Pass true when the reader keeps neither copy or the chosen copy is blank.
+    /// Deletes the note, records its deletion and clears the conflict in one write.
+    /// Returns false without changes if deletion was not requested or either copy
+    /// changed or disappeared.
+    @discardableResult
+    public func resolveNoteConflict(
+        id: String, matching copies: LampSyncConflictCopies, deleting: Bool
+    ) throws -> Bool {
+        guard deleting else { return false }
+        // A matched deletion can leave a shared media folder in use.
+        guard let owner = try withMatchedNoteConflict(id: id, matching: copies, apply: { db, here, _ in
+            try deleteVerseNote(db, id: here.id, expectedModuleID: nil)
+        }) else { return false }
+        if let owner { removeNoteMedia(owner: owner) }
+        return true
+    }
+
+    private func withMatchedNoteConflict<Result>(
+        id: String, matching copies: LampSyncConflictCopies,
+        apply: (Database, LampVerseNote, LampVerseNote) throws -> Result
+    ) throws -> Result? {
         guard let (kind, key) = LampSyncConflict.parse(id: id), kind == .note,
               case .note(let local, let incoming) = copies,
               LampExactID.same(key, local.id), LampExactID.same(key, incoming.id) else { return nil }
@@ -4035,16 +4068,9 @@ public actor LampLibrary {
             ), case .note(let here, let there) = try conflictCopies(
                 db, kind: kind.rawValue, itemKey: key, payload: payload
             ), Self.sameNoteCopy(here, local), Self.sameNoteCopy(there, incoming) else { return nil }
-            guard !edit.isEmpty else {
-                throw LampLibraryError.invalidPersonalContent(
-                    "A merged note cannot be blank. Delete the note to keep neither copy."
-                )
-            }
-            let note = edit.note(id: key, moduleID: here.moduleID, reference: here.reference, existing: here)
-            let after = max(Self.wholeSecond(here.lastModified), Self.wholeSecond(there.lastModified))
-            let stored = try writeVerseNote(db, note, preserveLastModified: false, datedAfter: after)
+            let result = try apply(db, here, there)
             try db.execute(sql: "DELETE FROM sync_conflicts WHERE kind = 'note' AND id = ?", arguments: [key])
-            return stored
+            return result
         }
     }
 

@@ -820,6 +820,120 @@ extension LampSyncConflictTests {
         #expect(try await storedConflicts(devices).isEmpty)
     }
 
+    private func noteConflict(_ devices: Devices, local: String = "Here") async throws -> LampSyncConflictCopies {
+        let file = try await collideNotes(
+            devices, here: local, there: "There", at: Date(timeIntervalSince1970: 4_000_000_000)
+        )
+        _ = try await devices.a.importPersonalStudyData(from: file, forSync: true)
+        return try #require(try await devices.a.syncConflictCopies(id: "note:personal-notes:43003016"))
+    }
+
+    @Test func keepingNeitherNoteRecordsDeletionAndClearsTheConflict() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let library = devices.a
+        let pair = try await noteConflict(devices)
+        let id = "note:personal-notes:43003016"
+        #expect(try await library.resolveNoteConflict(id: id, matching: pair, deleting: true))
+        #expect(try await library.verseNotes(reference: 43_003_016).isEmpty)
+        let ledger = try await library.personalDeletionLedger()
+        #expect(ledger.entry(.note, "personal-notes:43003016")?.deletedAt == 4_000_000_000_001)
+        #expect(try await storedConflicts(devices).isEmpty)
+    }
+
+    @Test func aBlankLocalNoteCanBeResolvedByDeleting() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let pair = try await noteConflict(devices, local: "")
+        guard case .note(let local, _) = pair else { Issue.record("Expected notes"); return }
+        #expect(local.title == nil && local.content.isEmpty && local.footnotes.isEmpty)
+        #expect(try await devices.a.resolveNoteConflict(
+            id: "note:personal-notes:43003016", matching: pair, deleting: true
+        ))
+        #expect(try await devices.a.verseNotes(reference: 43_003_016).isEmpty)
+        #expect(try await storedConflicts(devices).isEmpty)
+    }
+
+    @Test(arguments: ["incoming", "local", "missing", "cancelled"])
+    func aNoteDeletionRequiresBothCurrentCopiesAndConsent(change: String) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let library = devices.a
+        let pair = try await noteConflict(devices)
+        let id = "note:personal-notes:43003016"
+        switch change {
+        case "incoming":
+            let database = try DatabaseQueue(path: devices.root.appendingPathComponent("A/UserData.sqlite").path)
+            try await database.write { db in
+                try db.execute(sql: "UPDATE sync_conflicts SET payload_json = replace(payload_json, 'There', 'New')")
+            }
+        case "local":
+            try await library.setPersonalVerseNote(reference: 43_003_016, content: "New")
+        case "missing":
+            try await library.deleteVerseNote(id: "personal-notes:43003016")
+        default: break
+        }
+        let notes = try await library.verseNotes(reference: 43_003_016)
+        let rows = try await storedConflicts(devices)
+        let ledger = try await library.personalDeletionLedger()
+        let revision = try await library.personalRevision(of: .note)
+        #expect(rows.count == 1)
+        #expect(try await library.resolveNoteConflict(id: id, matching: pair, deleting: change != "cancelled") == false)
+        #expect(try await library.verseNotes(reference: 43_003_016) == notes)
+        #expect(try await storedConflicts(devices) == rows)
+        #expect(try await library.personalDeletionLedger() == ledger)
+        #expect(try await library.personalRevision(of: .note) == revision)
+    }
+
+    @Test func aFailedDiscardRollsBackTheNoteDeletion() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let library = devices.a
+        let pair = try await noteConflict(devices)
+        let id = "note:personal-notes:43003016"
+        let database = try DatabaseQueue(path: devices.root.appendingPathComponent("A/UserData.sqlite").path)
+        try await database.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER refuse_discard BEFORE DELETE ON sync_conflicts
+                WHEN NOT EXISTS (SELECT 1 FROM personal_notes WHERE id = OLD.id)
+                BEGIN SELECT RAISE(ABORT, 'keep the conflict'); END
+                """)
+        }
+        let ledger = try await library.personalDeletionLedger()
+        let revision = try await library.personalRevision(of: .note)
+        await #expect(throws: DatabaseError.self) {
+            try await library.resolveNoteConflict(id: id, matching: pair, deleting: true)
+        }
+        #expect(try await library.syncConflictCopies(id: id) == pair)
+        #expect(try await library.personalDeletionLedger() == ledger)
+        #expect(try await library.personalRevision(of: .note) == revision)
+    }
+
+    @Test func deletingANoteLeavesAWritingConflictWithTheSameKey() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let library = devices.a
+        let key = "personal-notes:43003000"
+        let files = try await handInFiles(devices)
+        _ = try await library.setAsideSyncConflicts(from: files.writings)
+        // A notes key contains a colon, which the writing archive refuses in filenames.
+        let database = try DatabaseQueue(path: devices.root.appendingPathComponent("A/UserData.sqlite").path)
+        try await database.write { db in
+            try db.execute(sql: "UPDATE personal_devotionals SET id = ? WHERE id = 'w'", arguments: [key])
+            try db.execute(sql: """
+                UPDATE sync_conflicts SET id = ?, payload_json = json_set(payload_json, '$.id', ?)
+                WHERE kind = 'devotional' AND id = 'w'
+                """, arguments: [key, key])
+        }
+        let writingRows = try await storedConflicts(devices)
+        #expect(writingRows.map { $0[1] } == [key])
+        _ = try await library.setAsideSyncConflicts(from: files.notes)
+        let id = "note:" + key
+        let pair = try #require(try await library.syncConflictCopies(id: id))
+        #expect(try await library.resolveNoteConflict(id: id, matching: pair, deleting: true))
+        #expect(try await storedConflicts(devices) == writingRows)
+    }
+
     @Test func aBlankMergeLeavesTheNoteAndConflictUntouched() async throws {
         let devices = try Devices()
         defer { devices.remove() }
