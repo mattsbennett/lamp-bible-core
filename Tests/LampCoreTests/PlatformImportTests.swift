@@ -36,7 +36,7 @@ struct PlatformImportTests {
     /// decided, not assumed portable.
     static let portableModules: Set<String> = [
         "CLampZlib", "Dispatch", "Foundation", "GRDB", "LampCore", "LampDeflate", "LampIntelligence",
-        "LampModuleKit", "LampPresentationUI", "Markdown", "Observation", "Testing", "XCTest",
+        "LampModuleKit", "LampPresentationUI", "LampTestSupport", "Markdown", "Observation", "Testing", "XCTest",
     ]
 
     @Test func everyPlatformModuleIsImportedUnderCanImport() throws {

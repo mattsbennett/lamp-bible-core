@@ -33,41 +33,45 @@ struct LampSyncBundleSettingsTests {
         return try LampPortableSettingsCodec.encode(from: scratch)
     }
 
-    #if os(macOS)
-    @Test func planningAndReceivingLeaveNoScratchPlists() throws {
-        let live = TemporaryDefaults("lamp-settings-live-")
-        defer { live.remove() }
-        let library = try makeLibrary()
-        defer { try? FileManager.default.removeItem(at: library) }
-        let client = LampSyncBundleSettings(
-            defaults: live.defaults, libraryRoot: library, source: source, domainName: live.name
-        )
-        live.defaults.set("Charter", forKey: "reader.typeface")
-        var bundle = LampSyncSettingsBundle()
-        bundle.macSettings = try settings(["reader.typeface": "Palatino"])
-
-        func scratchCount() throws -> Int {
-            let preferences = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Library/Preferences")
-            let prefix = "lamp-bundle-settings-"
-            return try FileManager.default.contentsOfDirectory(atPath: preferences.path).filter {
-                // Exclude the test fixtures named lamp-bundle-settings-test-<UUID>.
-                $0.hasPrefix(prefix) && $0.hasSuffix(".plist")
-                    && UUID(uuidString: String($0.dropFirst(prefix.count).dropLast(6))) != nil
-            }.count
+    /// A fresh suite per sync leaves a plist behind even after its domain is cleared.
+    /// Check production call sites without depending on when cfprefsd writes files.
+    @Test func productionDefaultsSuitesHaveStableNames() throws {
+        let core = SyncModel.packageRoot.appendingPathComponent("Sources")
+        let mac = SyncModel.packageRoot.deletingLastPathComponent()
+            .appendingPathComponent("lamp-bible-macos/Sources")
+        let files = FileManager.default
+        let bundle = #"(Bundle.main.bundleIdentifier ?? "Lamp") + "#
+        let stableNames = ["reader-tabs", "reader-location", "scroll-positions"].map {
+            bundle + "\".\($0)\""
         }
 
-        let before = try scratchCount()
-        _ = try client.plan(bundle)
-        #expect(try scratchCount() == before)
-        #expect(live.defaults.string(forKey: "reader.typeface") == "Charter")
-
-        let beforeReceive = try scratchCount()
-        try client.receive(bundle)
-        #expect(try scratchCount() == beforeReceive)
-        #expect(live.defaults.string(forKey: "reader.typeface") == "Palatino")
+        let testSupport = core.appendingPathComponent("LampTestSupport", isDirectory: true)
+        for root in [core, mac] {
+            if root == mac && !files.fileExists(atPath: root.path) { continue }
+            let walker = try #require(files.enumerator(at: root, includingPropertiesForKeys: nil))
+            while let file = walker.nextObject() as? URL {
+                // LampTestSupport owns disposable suites for tests only.
+                if file == testSupport {
+                    walker.skipDescendants()
+                    continue
+                }
+                guard file.pathExtension == "swift" else { continue }
+                let source = try String(contentsOf: file, encoding: .utf8)
+                guard source.contains("suiteName") else { continue }
+                for call in source.matches(of: #/UserDefaults\s*\(\s*suiteName\s*:\s*/#) {
+                    let argument = source[call.range.upperBound...]
+                    // The migration helpers bind the name on the line before the guard.
+                    let previousLine = source[..<call.range.lowerBound].split(separator: "\n")
+                        .dropLast().last?.trimmingCharacters(in: .whitespaces)
+                    let stable = stableNames.contains { name in
+                        argument.hasPrefix(name + ")")
+                            || (argument.hasPrefix("suiteName)") && previousLine == "let suiteName = " + name)
+                    }
+                    #expect(stable, "Unexpected defaults suite in \(file.path): \(argument.prefix(80))")
+                }
+            }
+        }
     }
-    #endif
 
     @Test func aPlainSettingArrivesFromTheBundle() throws {
         let temporary = makeDefaults()

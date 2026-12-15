@@ -15,6 +15,7 @@ struct LampSkillChoicesTests {
         let temporary = makeDefaults()
         let defaults = temporary.defaults
         let name = temporary.name
+        // Only macOS leaves an empty domain plist in ~/Library/Preferences after removal.
         #if os(macOS)
         let plist = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Preferences/\(name).plist")
