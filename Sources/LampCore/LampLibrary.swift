@@ -5166,16 +5166,25 @@ public actor LampLibrary {
         }
     }
 
-    /// After applying the ledger, pass the gather's records across all sources
-    /// (nil if unavailable) and your queued removals by sync path. Cancel the
-    /// removal in your own queue for each module adopted, even if cleanup is pending.
+    /// Adopt after applying the ledger. Within a pass, adoption and every
+    /// call to `noteInstalledArchive` must use the same records snapshot across
+    /// all sources (nil if unavailable), source and removal queue. Otherwise
+    /// adoption and the gather can date the same file differently.
+    ///
+    /// Key `removedHere` by the exact, case-sensitive paths returned by
+    /// `LampInstalledModuleFile.syncPath()`. Adoption ignores the values and
+    /// maps old `Devotionals/<id>.lamp` keys to `Writing/<id>.lamp`.
+    /// `deleteEditableModule` queues the path only in core's removal file.
+    /// If you keep your own queue, record the path there too. Cancel each
+    /// adopted module's removal in your queue even if cleanup is pending.
     @discardableResult
     public func makeInstalledModulesEditable(
         kinds: Set<LampModuleKind> = [.notes, .devotional], records: LampSyncFileRecords?,
         source: String, removedHere: [String: Int64]
     ) throws -> [AdoptionCandidate] {
         try installedModuleAdoption(
-            kinds: kinds, preview: false, records: records, source: source, removedHere: removedHere
+            kinds: kinds, preview: false, records: records, source: source,
+            removedHere: LampSyncRemovedModules(removedAt: removedHere).atFormatFourPaths().removedAt
         )
     }
 

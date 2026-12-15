@@ -1248,6 +1248,24 @@ extension LampSyncEditableModulePassTests {
         }
     }
 
+    @Test func aForeignRemovalAtTheOldWritingPathDatesARepick() async throws {
+        try await withClients { a, _ in
+            try await install(writingFile("b"), in: a)
+            let (side, file, identity) = try await foreignArchive(in: a)
+            var records = LampSyncFileRecords()
+            records.recordInstall(writing, in: a.source, revision: "old", digest: file.digest)
+            let pick = try #require(side.noteInstalledArchive(
+                file, identity: identity, records: records, source: a.source, removedHere: true
+            ))
+            let result = try await a.library.makeInstalledModulesEditable(
+                kinds: [.devotional], records: records, source: a.source, removedHere: ["Devotionals/study.lamp": 0]
+            )
+            #expect(result.map(\.verdict) == [.adopted])
+            let ledger = try await a.library.personalDeletionLedger()
+            #expect(ledger.entry(.devotional, "b")?.presentSince == pick)
+        }
+    }
+
     @Test func aForeignGatherRecognisesAgreementAtAnotherSource() async throws {
         try await withClients { a, _ in
             try await install(writingFile("b"), in: a)

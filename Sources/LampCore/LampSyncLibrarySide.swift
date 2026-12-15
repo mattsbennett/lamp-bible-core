@@ -436,14 +436,23 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// call this method only for a `.module` whose URL is among the installed
     /// archive candidates. An editable export can share the same sync path.
     /// Deletion needs the identity seen with the digest because a fresh pick
-    /// can have identical bytes.
+    /// can have identical bytes. If you keep your own records, use
+    /// `noteInstalledArchive(_:identity:records:source:removedHere:)` instead.
     public func noteInstalledArchive(_ file: LampSyncLocalFile, identity: LampFileIdentity) {
         gathered.observedArchive(file.path, identity: identity)
     }
 
     /// In the same observer, record the archive for deletion and return its
-    /// choice time for `Gathered.savedAt`. Supply records across all sources
-    /// (nil if unavailable) and whether this path is queued for removal here.
+    /// choice time for `Gathered.savedAt`. Within a pass, adoption and every
+    /// call to `noteInstalledArchive` must use the same records snapshot across
+    /// all sources (nil if unavailable), source and removal queue. Otherwise
+    /// adoption and the gather can date the same file differently.
+    ///
+    /// Set `removedHere` if the queue contains the exact, case-sensitive path
+    /// from `LampInstalledModuleFile.syncPath()`. Ignore the value and map old
+    /// `Devotionals/<id>.lamp` keys to `Writing/<id>.lamp` before looking up
+    /// the path. `deleteEditableModule` queues the path only in core's removal
+    /// file. If you keep your own queue, record the path there too.
     public func noteInstalledArchive(
         _ file: LampSyncLocalFile, identity: LampFileIdentity, records: LampSyncFileRecords?,
         source: String, removedHere: Bool

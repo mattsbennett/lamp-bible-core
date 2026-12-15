@@ -26,6 +26,10 @@ public struct LampSyncRemovedModules: Codable, Equatable, Sendable {
 
     public init() {}
 
+    init(removedAt: [String: Int64]) {
+        self.removedAt = removedAt
+    }
+
     public static func url(inLibraryAt libraryRoot: URL) -> URL {
         libraryRoot.appendingPathComponent(filename)
     }
