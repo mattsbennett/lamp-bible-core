@@ -25,6 +25,7 @@ public typealias LampSyncLog = @Sendable (
 /// `receiving`, during the gather and for that pass's `deleteLocally` calls.
 /// Apply the incoming personal ledger only through `applyPersonalDeletionLedger(_:)`
 /// and record each installed archive with `noteInstalledArchive(_:identity:)`.
+/// Call `noteAgreed(path:digest:)` when saving records for editable modules.
 /// Let `LampSyncBundlePass.ChangedDuringPass` propagate unwrapped from
 /// `deleteLocally` so the pass defers the deletion and keeps the file record.
 public struct LampSyncLibrarySide: LampSyncSourceLibrary {
@@ -387,6 +388,21 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// can have identical bytes.
     public func noteInstalledArchive(_ file: LampSyncLocalFile, identity: LampFileIdentity) {
         gathered.observedArchive(file.path, identity: identity)
+    }
+
+    /// If you drive your own pass, call this after saving a record for an
+    /// editable module you uploaded or whose install answered with your own
+    /// export. Pass the digest you recorded, at any source. A missing or
+    /// superseded export leaves the previous agreement in place.
+    public func noteAgreed(path: String, digest: String) async throws {
+        guard case .module(let id) = LampSyncLocalDeletion.target(of: path) else { return }
+        let kind: LampModuleKind
+        switch LampSyncFolderLayout.kind(of: path) {
+        case .module(.notes): kind = .notes
+        case .module(.devotionals): kind = .devotional
+        default: return
+        }
+        try await library.noteAgreed(moduleID: id, kind: kind, digest: digest)
     }
 
     // MARK: - Installing

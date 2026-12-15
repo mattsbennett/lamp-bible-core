@@ -5339,19 +5339,36 @@ public actor LampLibrary {
 
     /// Read the name and entries in one snapshot, in the phone writer's order.
     private func editableContents(id: String) throws -> (LampEditableModule, EditableItems) {
+        let (module, items, _) = try editableContents(id: id, forSync: false)
+        return (module, items)
+    }
+
+    private func editableContents(id: String, forSync: Bool) throws -> (LampEditableModule, EditableItems, Set<LampExactID>) {
         try openUserDatabase().read { db in
             guard let row = try Row.fetchOne(db, sql: "SELECT * FROM editable_modules WHERE id = ?", arguments: [id])
             else { throw LampLibraryError.moduleNotFound(id) }
             let module = try Self.editableModule(row)
+            let pending = forSync ? try Self.pendingKeys(db, id: id, kind: module.kind) : []
             if module.kind == .notes {
                 let notes = try Row.fetchAll(db, sql: """
                     SELECT * FROM personal_notes WHERE module_id = ? AND \(Self.moduleNoteKeyMatches)
                     ORDER BY book, chapter, verse, last_modified, id
                     """, arguments: [id]).map(makeVerseNote)
-                return (module, .notes(notes, carriesMedia: true))
+                return (module, .notes(notes, carriesMedia: true), pending)
             }
-            return (module, .writings(try storedWritings(db, moduleID: id)))
+            return (module, .writings(try storedWritings(db, moduleID: id)), pending)
         }
+    }
+
+    // A conflict can arrive or be discarded without changing the module's
+    // bytes. Take its keys with the rows, or with the stamp on a cache hit.
+    private static func pendingKeys(_ db: Database, id: String, kind: LampModuleKind) throws -> Set<LampExactID> {
+        let table = kind == .notes ? "personal_notes" : "personal_devotionals"
+        let conflict: LampSyncConflict.Kind = kind == .notes ? .note : .devotional
+        return Set(try String.fetchAll(db, sql: """
+            SELECT c.id FROM sync_conflicts c JOIN \(table) i ON i.id = c.id
+            WHERE c.kind = ? AND i.module_id = ?
+            """, arguments: [conflict.rawValue, id]).map(LampExactID.init))
     }
 
     struct EditableModuleState: Sendable {
@@ -5397,7 +5414,7 @@ public actor LampLibrary {
     // advances it. Older modules start at zero and get a positive rowid
     // on first edit.
     private func editableArchiveStamp(id: String) throws -> (
-        kind: LampModuleKind, rowID: Int64?, revision: Int64, writingIDs: [String]?
+        kind: LampModuleKind, rowID: Int64?, revision: Int64, writingIDs: [String]?, pending: Set<LampExactID>
     ) {
         try openUserDatabase().read { db in
             guard let row = try Row.fetchOne(db, sql: "SELECT * FROM editable_modules WHERE id = ?", arguments: [id])
@@ -5408,7 +5425,7 @@ public actor LampLibrary {
             let ids = kind == .devotional ? try String.fetchAll(
                 db, sql: "SELECT id FROM personal_devotionals WHERE module_id = ?", arguments: [id]
             ) : nil
-            return (kind, stamp.moduleRowID, stamp.changes, ids)
+            return (kind, stamp.moduleRowID, stamp.changes, ids, try Self.pendingKeys(db, id: id, kind: kind))
         }
     }
 
@@ -5420,22 +5437,86 @@ public actor LampLibrary {
         let media = stamp.writingIDs.map { devotionalMediaFingerprint(writingIDs: $0) }
         if let held = personalArchives[key], held.moduleRowID == stamp.rowID,
            held.stamp == stamp.revision, held.media == media {
+            personalArchives[key]?.editable?.pending = stamp.pending
             return held.bytes
         }
         let generation = personalArchiveGeneration
-        let (module, items) = try editableContents(id: id)
+        let (module, items, pending) = try editableContents(id: id, forSync: true)
         guard module.kind == stamp.kind else { throw LampLibraryError.reservedModuleIdentifier(id) }
         let root = rootURL
         personalArchiveCompiles += 1
-        let bytes = try await Task.detached(priority: .utility) {
-            try Self.editableArchive(module, items: items, root: root)
+        let (bytes, export) = try await Task.detached(priority: .utility) {
+            let bytes = try Self.editableArchive(module, items: items, root: root)
+            let versions: [(String, Int)]
+            switch items {
+            case .notes(let notes, _):
+                versions = notes.map { ($0.id, Int($0.lastModified.timeIntervalSince1970)) }
+            case .writings(let writings):
+                versions = writings.compactMap { writing in
+                    writing.lastModified.map { (writing.id, Int($0.timeIntervalSince1970)) }
+                }
+            }
+            return (bytes, EditableExport(
+                digest: LampSyncContentRevision.digest(for: bytes), versions: versions, pending: pending
+            ))
         }.value
         if generation == personalArchiveGeneration {
             personalArchives[key] = PersonalArchive(
-                stamp: stamp.revision, media: media, bytes: bytes, moduleRowID: stamp.rowID
+                stamp: stamp.revision, media: media, bytes: bytes, moduleRowID: stamp.rowID, editable: export
             )
         }
         return bytes
+    }
+
+    private struct EditableExport: Sendable {
+        let digest: String
+        let versions: [(key: String, second: Int)]
+        var pending: Set<LampExactID>
+    }
+
+    struct AgreedItems: Equatable, Sendable {
+        let digest: String
+        let seconds: [LampExactID: Int]
+    }
+
+    /// An empty export still has a digest. Only a missing agreement returns nil.
+    func agreedItems(moduleID: String) throws -> AgreedItems? {
+        try openUserDatabase().read { db in
+            guard let digest = try String.fetchOne(db, sql: """
+                SELECT digest FROM agreed_module_exports WHERE module_id = ?
+                """, arguments: [moduleID]) else { return nil }
+            var seconds: [LampExactID: Int] = [:]
+            let rows = try Row.fetchCursor(db, sql: """
+                SELECT item_key, save_second FROM agreed_module_items WHERE module_id = ?
+                """, arguments: [moduleID])
+            while let row = try rows.next() { seconds[LampExactID(row["item_key"])] = row["save_second"] }
+            return AgreedItems(digest: digest, seconds: seconds)
+        }
+    }
+
+    func noteAgreed(moduleID: String, kind: LampModuleKind, digest: String) throws {
+        guard let archive = personalArchives["editable:\(moduleID)"],
+              let export = archive.editable, export.digest == digest else { return }
+        let generation = personalDatabaseGeneration
+        let queue = try openUserDatabase()
+        guard generation == personalDatabaseGeneration else { return }
+        try queue.write { db in
+            // Another writer can delete and recreate the ID during the pass.
+            // Edits in the same lifetime leave the exported versions valid.
+            guard try String.fetchOne(db, sql: "SELECT kind FROM editable_modules WHERE id = ?",
+                                      arguments: [moduleID]) == kind.rawValue,
+                  try editableRevision(db, id: moduleID, kind: kind).moduleRowID == archive.moduleRowID
+            else { return }
+            try db.execute(sql: "DELETE FROM agreed_module_exports WHERE module_id = ?", arguments: [moduleID])
+            try db.execute(sql: "INSERT INTO agreed_module_exports (module_id, digest) VALUES (?, ?)",
+                           arguments: [moduleID, digest])
+            let insert = try db.makeStatement(sql: """
+                INSERT INTO agreed_module_items (module_id, item_key, save_second) VALUES (?, ?, ?)
+                """)
+            for (key, second) in export.versions where !export.pending.contains(LampExactID(key)) {
+                try insert.execute(arguments: [moduleID, key, second])
+            }
+        }
     }
 
     private static func editableArchive(
@@ -9075,6 +9156,16 @@ public actor LampLibrary {
                 created INTEGER NOT NULL,
                 renamed_at INTEGER
             );
+            CREATE TABLE IF NOT EXISTS agreed_module_exports (
+                module_id TEXT PRIMARY KEY REFERENCES editable_modules(id) ON DELETE CASCADE,
+                digest TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS agreed_module_items (
+                module_id TEXT NOT NULL REFERENCES agreed_module_exports(module_id) ON DELETE CASCADE,
+                item_key TEXT NOT NULL,
+                save_second INTEGER NOT NULL,
+                PRIMARY KEY (module_id, item_key)
+            );
             CREATE TABLE IF NOT EXISTS personal_notes (
                 id TEXT PRIMARY KEY,
                 module_id TEXT NOT NULL,
@@ -10004,6 +10095,7 @@ public actor LampLibrary {
         let media: String?
         let bytes: Data
         var moduleRowID: Int64? = nil
+        var editable: EditableExport? = nil
     }
 
     /// How many times rows of one kind have changed in this library, as the

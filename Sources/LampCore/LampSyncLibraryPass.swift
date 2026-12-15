@@ -436,6 +436,17 @@ public struct LampSyncLibraryPass {
             }
         }
 
+        // An agreement belongs to the recorded export, even if a save
+        // changed the library during the pass. Losing the list is safe.
+        func saveAgreements(_ paths: [String]) async {
+            for path in paths {
+                let kind = LampSyncFolderLayout.kind(of: path)
+                guard kind == .module(.notes) || kind == .module(.devotionals),
+                      let digest = records.record(path, in: source)?.uploadedDigest else { continue }
+                try? await passLibrary.noteAgreed(path: path, digest: digest)
+            }
+        }
+
         let outcome: LampSyncBundlePass.Outcome
         do {
         outcome = try await reportingWeakRevision {
@@ -554,7 +565,14 @@ public struct LampSyncLibraryPass {
             // their revisions in `records`, unrecorded in the manifest, and
             // the next pass records them. Lost, a copy this device sent and then
             // deleted reads as one someone else put back, and comes back.
-            try? await Self.saveRecords(records, inLibraryAt: recordsRoot, fileManager: recordsFiles, holding: holdWhileSavingRecords)
+            do {
+                try await Self.saveRecords(records, inLibraryAt: recordsRoot, fileManager: recordsFiles, holding: holdWhileSavingRecords)
+                // No outcome on a throw. Only records this pass moved count.
+                let changed = records.sources[source]?.files.compactMap { path, record in
+                    agreedAtStart.record(path, in: source) == record ? nil : path
+                }
+                await saveAgreements(changed ?? [])
+            } catch { /* Keep the original pass error. */ }
             throw error
         }
 
@@ -574,6 +592,7 @@ public struct LampSyncLibraryPass {
             }
         }
         try await Self.saveRecords(records, inLibraryAt: recordsRoot, fileManager: recordsFiles, holding: holdWhileSavingRecords)
+        await saveAgreements(outcome.uploaded + outcome.installed + outcome.alreadyInStep)
         // The manifest carries these now, so this device need not. `tombstoned`
         // is what the manifest took, not what the plan asked for, which
         // matters here more than anywhere: this device's deletions come from the
