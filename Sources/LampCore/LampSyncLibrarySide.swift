@@ -158,7 +158,9 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         }
 
         func appliedLedger(removing writings: [LampExactID: [String]]) {
-            lock.withLock { removedWritings = writings }
+            lock.withLock {
+                for (module, ids) in writings { removedWritings[module, default: []] += ids }
+            }
         }
 
         func writingsRemovedByLedger(in id: String) -> [String] {
@@ -353,6 +355,23 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         self.defaults = defaults
         self.learned = learned
         self.readRemote = readRemote
+    }
+
+    // MARK: - Gathering
+
+    /// Before gathering, join and apply the personal ledger for the kinds
+    /// this library owns. Use the same side for the rest of the pass so a
+    /// module deletion can sweep the folders of writings already removed.
+    public func applyPersonalDeletionLedger(_ incoming: LampPersonalDeletionLedger) async throws {
+        try await library.mergePersonalDeletionLedger(incoming)
+        gathered.appliedLedger(removing: try await library.applyLedgerReportingModuleWritings())
+    }
+
+    /// Pass as the observer to `LampSyncLocalFiles.describe` for installed
+    /// archives only. A fresh pick can have the same digest, so deletion
+    /// needs the identity seen by the gather.
+    public func noteInstalledArchive(_ file: LampSyncLocalFile, identity: LampFileIdentity) {
+        gathered.observedArchive(file.path, identity: identity)
     }
 
     // MARK: - Installing
@@ -1153,12 +1172,13 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                     id: moduleID, kind: module.kind, ifUnchangedSince: gathered.revision(of: moduleID),
                     writingsRemovedByLedger: gathered.writingsRemovedByLedger(in: moduleID)
                 ) else { throw LampSyncBundlePass.ChangedDuringPass() }
-            } else if let observed = gathered.observedArchive(path) {
+            } else {
+                guard let observed = gathered.observedArchive(path) else {
+                    throw LampSyncBundlePass.ChangedDuringPass(unobservedModuleID: moduleID)
+                }
                 guard try await library.removeInstalledModuleDeletedElsewhere(
                     id: moduleID, ifUnchangedSince: observed
                 ) else { throw LampSyncBundlePass.ChangedDuringPass() }
-            } else {
-                try await library.remove(moduleID: moduleID)
             }
         }
     }

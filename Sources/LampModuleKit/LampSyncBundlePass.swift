@@ -1360,8 +1360,15 @@ public struct LampSyncBundlePass {
     }
 
     public struct ChangedDuringPass: LocalizedError {
-        public init() {}
-        public var errorDescription: String? { "A source changed during sync. Lamp will check it again." }
+        public let errorDescription: String?
+
+        public init() {
+            errorDescription = "A source changed during sync. Lamp will check it again."
+        }
+
+        package init(unobservedModuleID: String) {
+            errorDescription = "Sync did not see the installed archive for “\(unobservedModuleID)”. Lamp will check it again."
+        }
     }
 
     /// Whether a queued deletion is left out of this pass: where the pass

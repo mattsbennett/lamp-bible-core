@@ -128,9 +128,9 @@ public enum LampSyncLocalFiles {
         describe(candidates, digests: digests) { _, _ in }
     }
 
-    /// A caller dating a choice needs the time of the file it digested.
-    /// Looking up its path again could date those bytes by a replacement.
-    package static func describe(
+    /// Supplies the identity that goes with each digest. Looking up the
+    /// path again could date a choice or permit deletion of a replacement.
+    public static func describe(
         _ candidates: [Candidate], digests: LampSyncDigestCache?,
         observing: (LampSyncLocalFile, LampFileIdentity) -> Void
     ) -> Described {

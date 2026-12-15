@@ -940,7 +940,7 @@ public struct LampSyncLibraryPass {
             var observed = 0
             let described = LampSyncLocalFiles.describe(gatheredSoFar + workspaces, digests: digests) { file, identity in
                 guard case .module = file.kind, installedArchives.contains(file.url) else { return }
-                passLibrary.gathered.observedArchive(file.path, identity: identity)
+                passLibrary.noteInstalledArchive(file, identity: identity)
                 let modified = LampFileModification.date(of: identity)
                 times[file.path] = LampSyncSavedAt.installedChoice(
                     path: file.path, digest: file.digest, modified: modified,
@@ -964,7 +964,7 @@ public struct LampSyncLibraryPass {
                     complete = false
                     continue
                 }
-                passLibrary.gathered.observedArchive(file.path, identity: stamped)
+                passLibrary.noteInstalledArchive(file, identity: stamped)
             }
             return (described, times, complete)
         }.value

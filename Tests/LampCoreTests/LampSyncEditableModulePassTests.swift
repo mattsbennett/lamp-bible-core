@@ -1122,6 +1122,82 @@ extension LampSyncEditableModulePassTests {
         }
     }
 
+    @Test func aForeignGatherGuardsInstallsAndSweepsDeletedWritings() async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let library = client.library
+        let side = LampSyncLibrarySide(library: library, workspace: client.root) { _ in
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+        try await create(.devotional, in: client)
+        try placePicture(.devotional, in: client)
+        try await add("a", kind: .devotional, in: client, picture: true)
+        try #require(try await items(.devotional, in: library) == ["a"])
+        let folder = picture(.devotional, in: client).deletingLastPathComponent()
+        var ledger = LampPersonalDeletionLedger()
+        ledger.recordDeletion(.devotional, "a", at: deletion)
+
+        let noted = "Dictionaries/noted.lamp"
+        let unseen = "Dictionaries/unseen.lamp"
+        let repicked = "Dictionaries/repicked.lamp"
+        var records = LampSyncFileRecords()
+        var manifest = try LampSyncLibraryManifest().removing(writing, at: deletion, revision: nil)
+        for path in [noted, unseen, repicked] {
+            let id = try #require(LampSyncFolderLayout.remoteModuleID(of: path))
+            let file = try DictionaryMediaFixture.lamp(id: id, in: client.root)
+            try await library.install(from: file)
+            let digest = try LampSyncContentRevision.digest(forFileAt: file)
+            records.recordInstall(path, in: client.source, revision: "r", digest: digest)
+            manifest = try manifest.removing(path, at: deletion, revision: "r")
+        }
+
+        // A download runs after the gather and before local deletions.
+        // Re-pick identical bytes so the engine's digest check still passes.
+        let other = SyncModuleFixture.daily
+        let revision = try await client.store.write(
+            fileAt: other.file(in: client.root, content: "Morning"), to: other.path, condition: .ifAbsent
+        )
+        manifest = try manifest.recordingWrite(other.path, revision: revision, replacing: nil, at: deletion)
+        try await client.store.seed(.init(personalDeletions: ledger.encoded(), manifest: manifest))
+        let sameFile = client.root.appendingPathComponent("repicked.lamp")
+        client.store.beforeDownload(other.path) { try await library.install(from: sameFile) }
+
+        let pass = LampSyncBundlePass(store: client.store, library: side, source: client.source, now: { self.deletion })
+        let outcome = try await pass.run(gathering: {
+            try #require(try await items(.devotional, in: library).isEmpty)
+            try #require(FileManager.default.fileExists(atPath: folder.path))
+            let installed = LampSyncLocalFiles.installedModules(try await library.installedModuleFiles())
+            let archives = LampSyncLocalFiles.describe(installed.candidates, digests: nil) { file, identity in
+                if file.path != unseen { side.noteInstalledArchive(file, identity: identity) }
+            }
+            let exports = try await side.editableCollections { _ in nil }
+            let module = try #require(exports.candidates.first { $0.path == writing })
+            var gathered = LampSyncBundlePass.Gathered()
+            gathered.local = archives.files + LampSyncLocalFiles.describe([module]).files
+            return gathered
+        }, records: &records, receiving: { snapshot in
+            let incoming = try #require(LampSyncBundleLedgers.personalDeletions(in: snapshot.bundle))
+            try await side.applyPersonalDeletionLedger(incoming)
+            // Applying the same ledger again removes no rows. The side
+            // still needs the IDs from the first application.
+            try await side.applyPersonalDeletionLedger(incoming)
+        })
+
+        #expect(outcome.failures.isEmpty)
+        #expect(outcome.installed == [other.path])
+        #expect(outcome.deletedLocally == [noted, writing])
+        #expect(outcome.changedDuringPass == [repicked, unseen])
+        #expect(records.record(noted, in: client.source) == nil)
+        let held = try await library.installedModuleFiles().map { try $0.syncPath() }
+        #expect(!held.contains(noted))
+        for path in [unseen, repicked] {
+            #expect(held.contains(path))
+            #expect(records.record(path, in: client.source)?.installedRevision == "r")
+        }
+        #expect(try await library.editableModule(id: "study") == nil)
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+    }
+
     @Test func deletingDuringTheFirstGatherDiscardsTheUnpublishedExport() async throws {
         try await withClients { a, _ in
             try await create(.notes, in: a)
