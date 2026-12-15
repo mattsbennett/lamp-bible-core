@@ -49,6 +49,31 @@ it, while you work.
   you changed: a backticked lowercase name after "(`" has to be a Lean model
   name or a name defined in code.
 
+## Cleaning up after yourself
+
+Many sessions share these two Macs and their disks, and what each leaves
+behind adds up. Before you report your work done, remove what you made for it.
+Remove only what you made: a peer's worktree or folder may be in use. If you
+can't tell whose something is, ask.
+
+- **Settings a test writes.** A test that makes its own `UserDefaults`
+  suite deletes the suite's plist from `~/Library/Preferences` when it ends.
+  `removePersistentDomain(forName:)` empties the suite but leaves the file.
+  A suite with a fresh name each run then leaves one plist per run. About
+  130,000 of these piled up on minitail, and the settings daemon stopped
+  saving anything.
+- **Temporary directories** a test or script creates. Remove them in a
+  `defer`, so a failure removes them too.
+- **Worktrees and branches.** Once a worktree's work is pushed or abandoned,
+  `git worktree remove` it and delete its branch. Its build products go
+  with it.
+- **Build folders outside a worktree**, such as a `-derivedDataPath` or a
+  folder under `~/lamp-dd`: delete each one when the work it served is done.
+- **Simulators.** Delete a simulator you created (`xcrun simctl delete
+  <udid>`) once your session's phone work is done.
+- **Copies of the owner's library**, made with their approval for a check:
+  delete the copy once the check is done.
+
 ## Making a change
 
 - A substantial change follows the `lamp-change-workflow` skill
