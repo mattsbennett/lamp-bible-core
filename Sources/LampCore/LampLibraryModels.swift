@@ -1681,7 +1681,41 @@ public struct LampHighlightTheme: Identifiable, Equatable, Sendable {
     }
 }
 
+/// A highlight's identity across devices. Use the stored values for lookups.
+public struct LampVerseHighlightKey: Sendable {
+    public let setID: String
+    public let reference: Int
+    public let startOffset: Int
+    public let endOffset: Int
+    public let style: LampHighlightStyle
+    public let color: String?
+
+    public init(
+        setID: String, reference: Int, startOffset: Int, endOffset: Int,
+        style: LampHighlightStyle = .highlight, color: String? = nil
+    ) {
+        self.setID = setID
+        self.reference = reference
+        self.startOffset = startOffset
+        self.endOffset = endOffset
+        self.style = style
+        self.color = color
+    }
+
+    public var ledgerKey: String {
+        LampPersonalDeletionLedger.highlightKey(
+            setID: setID, reference: reference, start: startOffset, end: endOffset,
+            style: style.rawValue, color: color
+        )
+    }
+}
+
 public struct LampVerseHighlight: Identifiable, Equatable, Sendable {
+    public var key: LampVerseHighlightKey {
+        .init(setID: setID, reference: reference, startOffset: startOffset, endOffset: endOffset,
+              style: style, color: color)
+    }
+
     public let id: Int64
     public let setID: String
     public let translationID: String
@@ -1993,6 +2027,7 @@ public enum LampLibraryError: Error, LocalizedError, Equatable, Sendable {
     case notATranslation(String)
     case emptyChapter(book: Int, chapter: Int)
     case noPersonalNotes(book: Int)
+    case highlightSetNotFound(String)
     case noPersonalHighlights(translationID: String)
     case invalidStudyDataExtension
     case backupDestinationInUse
@@ -2041,6 +2076,8 @@ public enum LampLibraryError: Error, LocalizedError, Equatable, Sendable {
             return "No verses were found for book \(book), chapter \(chapter)."
         case .noPersonalNotes(let book):
             return "There are no saved personal notes for \(LampBibleReferenceFormatter.bookName(book))."
+        case .highlightSetNotFound(let id):
+            return "Highlight set \(id) was not found."
         case .noPersonalHighlights(let translationID):
             return "There are no saved personal highlights for \(translationID)."
         case .invalidStudyDataExtension:

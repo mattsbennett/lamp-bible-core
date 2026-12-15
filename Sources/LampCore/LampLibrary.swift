@@ -6807,11 +6807,6 @@ public actor LampLibrary {
         color: String? = nil,
         setID: String? = nil
     ) throws -> LampVerseHighlight {
-        let normalizedColor = color.map {
-            $0.trimmingCharacters(in: CharacterSet(charactersIn: "#")).uppercased()
-        }
-        let normalizedStartOffset = max(startOffset, 0)
-        let normalizedEndOffset = max(endOffset, normalizedStartOffset)
         // A translation's default set is named, and records it, by its first
         // ID, which every device computes alike, before a rename or after.
         let translationID = LampTranslationID.original(translationID)
@@ -6825,35 +6820,96 @@ public actor LampLibrary {
                 ) VALUES (?, ?, NULL, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET last_modified = excluded.last_modified
                 """, arguments: [resolvedSetID, "My Highlights", translationID, now, now])
-            try db.execute(sql: """
-                INSERT INTO highlights (set_id, ref, sc, ec, style, color)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """, arguments: [
-                    resolvedSetID,
-                    reference,
-                    normalizedStartOffset,
-                    normalizedEndOffset,
-                    style.rawValue,
-                    normalizedColor,
-                ])
-            let insertedID = db.lastInsertedRowID
-            try Self.recordPresence(db, .highlightSet, resolvedSetID)
-            try Self.recordPresence(db, .highlight, Self.highlightKey(
-                setID: resolvedSetID, reference: reference,
-                start: normalizedStartOffset, end: normalizedEndOffset,
-                style: style.rawValue, color: normalizedColor
-            ))
-            return LampVerseHighlight(
-                id: insertedID,
-                setID: resolvedSetID,
-                translationID: translationID,
-                reference: reference,
-                startOffset: normalizedStartOffset,
-                endOffset: normalizedEndOffset,
-                style: style,
-                color: normalizedColor
+            let key = LampVerseHighlightKey(
+                setID: resolvedSetID, reference: reference, startOffset: startOffset,
+                endOffset: endOffset, style: style, color: color
             )
+            return try Self.insertHighlight(db, key.normalizedForSave, translationID: translationID)
         }
+    }
+
+    /// Saves using the set's translation. A set deleted during editing stays deleted.
+    @discardableResult
+    public func saveVerseHighlight(inExistingSet key: LampVerseHighlightKey) throws -> LampVerseHighlight {
+        try openUserDatabase().write { db in
+            let translationID = try Self.highlightSetTranslation(db, key.setID)
+            try Self.touchHighlightSet(db, key.setID)
+            return try Self.insertHighlight(db, key.normalizedForSave, translationID: translationID)
+        }
+    }
+
+    /// Deletes every local copy of this ledger key. An absent key leaves no tombstone.
+    @discardableResult
+    public func deleteVerseHighlight(key: LampVerseHighlightKey) throws -> Bool {
+        try openUserDatabase().write { db in
+            try Self.deleteHighlight(db, key)
+        }
+    }
+
+    /// Requires the destination set even if the source has gone. Returns false for
+    /// an absent source or an unchanged key. A merge keeps the destination row
+    /// and records its presence just as a fresh save would.
+    @discardableResult
+    public func moveVerseHighlight(
+        from source: LampVerseHighlightKey, to destination: LampVerseHighlightKey
+    ) throws -> Bool {
+        try openUserDatabase().write { db in
+            // Imported colour names retain their case. Uppercasing one here
+            // would miss the existing destination and create a second key.
+            let target = destination.normalized(color: normalizedHighlightColor(destination.color))
+            let translationID = try Self.highlightSetTranslation(db, target.setID)
+            guard !source.ledgerKey.utf8.elementsEqual(target.ledgerKey.utf8),
+                  try Self.deleteHighlight(db, source) else { return false }
+            try Self.touchHighlightSet(db, target.setID)
+            if try target.exists(in: db) {
+                try Self.recordHighlightPresence(db, target)
+            } else {
+                _ = try Self.insertHighlight(db, target, translationID: translationID)
+            }
+            return true
+        }
+    }
+
+    private static func highlightSetTranslation(_ db: Database, _ id: String) throws -> String {
+        guard let translation = try String.fetchOne(
+            db, sql: "SELECT translation_id FROM highlight_sets WHERE id = ?", arguments: [id]
+        ) else { throw LampLibraryError.highlightSetNotFound(id) }
+        return translation
+    }
+
+    private static func touchHighlightSet(_ db: Database, _ id: String) throws {
+        try db.execute(
+            sql: "UPDATE highlight_sets SET last_modified = ? WHERE id = ?",
+            arguments: [Int(Date().timeIntervalSince1970), id]
+        )
+    }
+
+    private static func deleteHighlight(_ db: Database, _ key: LampVerseHighlightKey) throws -> Bool {
+        try db.execute(sql: "DELETE FROM highlights WHERE \(LampVerseHighlightKey.match)", arguments: key.arguments)
+        guard db.changesCount > 0 else { return false }
+        try recordDeletion(db, .highlight, key.ledgerKey)
+        return true
+    }
+
+    private static func recordHighlightPresence(_ db: Database, _ key: LampVerseHighlightKey) throws {
+        try recordPresence(db, .highlightSet, key.setID)
+        try recordPresence(db, .highlight, key.ledgerKey)
+    }
+
+    private static func insertHighlight(
+        _ db: Database, _ key: LampVerseHighlightKey, translationID: String
+    ) throws -> LampVerseHighlight {
+        try db.execute(sql: """
+            INSERT INTO highlights (set_id, ref, sc, ec, style, color)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """, arguments: key.arguments)
+        let insertedID = db.lastInsertedRowID
+        try recordHighlightPresence(db, key)
+        return LampVerseHighlight(
+            id: insertedID, setID: key.setID, translationID: translationID,
+            reference: key.reference, startOffset: key.startOffset, endOffset: key.endOffset,
+            style: key.style, color: key.color
+        )
     }
 
     public func deleteVerseHighlight(id: Int64) throws {
@@ -7972,11 +8028,11 @@ public actor LampLibrary {
                 if !forSync || setDeleted { try Self.recordPresence(db, .highlightSet, setID) }
                 for highlight in setHighlights {
                     let color = normalizedHighlightColor(highlight.color)
-                    let key = Self.highlightKey(
-                        setID: setID, reference: highlight.reference,
-                        start: highlight.startOffset, end: highlight.endOffset,
-                        style: highlight.style.rawValue, color: color
+                    let mark = LampVerseHighlightKey(
+                        setID: setID, reference: highlight.reference, startOffset: highlight.startOffset,
+                        endOffset: highlight.endOffset, style: highlight.style, color: color
                     )
+                    let key = mark.ledgerKey
                     if forSync { answeredMarks.insert(key) }
                     let components = LampBibleReferenceFormatter.components(of: highlight.reference)
                     guard (1...66).contains(components.book),
@@ -7992,21 +8048,7 @@ public actor LampLibrary {
                         skippedCount += 1
                         continue
                     }
-                    let exists = try Bool.fetchOne(db, sql: """
-                        SELECT EXISTS(
-                            SELECT 1 FROM highlights
-                            WHERE set_id = ? AND ref = ? AND sc = ? AND ec = ?
-                              AND style = ? AND COALESCE(color, '') = COALESCE(?, '')
-                        )
-                        """, arguments: [
-                            setID,
-                            highlight.reference,
-                            highlight.startOffset,
-                            highlight.endOffset,
-                            highlight.style.rawValue,
-                            color,
-                        ]) ?? false
-                    if exists {
+                    if try mark.exists(in: db) {
                         if deleted { try Self.recordPresence(db, .highlight, key) }
                         skippedCount += 1
                         continue
@@ -11036,3 +11078,31 @@ final class ModuleSearchReads {
     var databases: [URL] = []
 }
 
+private extension LampVerseHighlightKey {
+    var normalizedForSave: Self {
+        normalized(color: color?.trimmingCharacters(in: CharacterSet(charactersIn: "#")).uppercased())
+    }
+
+    func normalized(color: String?) -> Self {
+        let start = max(startOffset, 0)
+        return Self(
+            setID: setID, reference: reference, startOffset: start, endOffset: max(endOffset, start),
+            style: style, color: color
+        )
+    }
+
+    static let match = """
+        set_id = ? AND ref = ? AND sc = ? AND ec = ?
+        AND style = ? AND COALESCE(color, '') = COALESCE(?, '')
+        """
+
+    var arguments: StatementArguments {
+        [setID, reference, startOffset, endOffset, style.rawValue, color]
+    }
+
+    func exists(in db: Database) throws -> Bool {
+        try Bool.fetchOne(
+            db, sql: "SELECT EXISTS(SELECT 1 FROM highlights WHERE \(Self.match))", arguments: arguments
+        ) ?? false
+    }
+}

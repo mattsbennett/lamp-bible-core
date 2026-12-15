@@ -1,7 +1,7 @@
 # The tests core runs on Linux, by name, as check.sh --record last wrote
 # them. check.sh fails where one is no longer listed, or where fewer
 # than the floor ran.
-# floor 4279
+# floor 4285
 LampCoreTests.AgentRemoteModelConformanceTests/admit()
 LampCoreTests.AgentRemoteModelConformanceTests/approvalAnswer()
 LampCoreTests.AgentRemoteModelConformanceTests/channelOpens()
@@ -20,6 +20,12 @@ LampCoreTests.BookSectionTextTests/amalformedBlockCostsNoOther()
 LampCoreTests.BookSectionTextTests/asectionReadsAsItsDrawnWords()
 LampCoreTests.BookSectionTextTests/contentThatIsNoBlocksReadsAsBefore()
 LampCoreTests.FTS5Probe/matchRangesFollowTheSnippetsRule()
+LampCoreTests.HighlightKeyTests/deleteMatchesEveryFieldAndRemovesAllTitleCopies()
+LampCoreTests.HighlightKeyTests/failedDestinationInsertRollsBackSourceAndLedger()
+LampCoreTests.HighlightKeyTests/missingSetRefusesSaveAndMoveWithoutResurrection()
+LampCoreTests.HighlightKeyTests/moveKeepsImportedColorNames()
+LampCoreTests.HighlightKeyTests/moveMergesAndRefreshesDestinationPresence()
+LampCoreTests.HighlightKeyTests/strictSaveMoveAndDeleteConvergeThroughSync()
 LampCoreTests.HighlightPassageTests/chapterHighlightsIncludeVerseZeroAndExcludePreviousChapter()
 LampCoreTests.HighlightPassageTests/chapterHighlightsMatchEquivalentTranslationID()
 LampCoreTests.HighlightPassageTests/passageReadsTranslationSetsThemesAndOrderedChapters()
