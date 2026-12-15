@@ -329,8 +329,11 @@ public actor LampLibrary {
         // folder named like a module is refused before anything is copied;
         // the staged copy is checked again, for a source changed meanwhile.
         let resolvedSourceURL = sourceURL.resolvingSymlinksInPath()
-        guard (try fileManager.attributesOfItem(atPath: resolvedSourceURL.path))[.type] as? FileAttributeType
-            == .typeRegular else { throw LampLibraryError.decompressionFailed }
+        let sourceAttributes = try fileManager.attributesOfItem(atPath: resolvedSourceURL.path)
+        guard sourceAttributes[.type] as? FileAttributeType == .typeRegular else {
+            throw LampLibraryError.decompressionFailed
+        }
+        let sourceDate = sourceAttributes[.modificationDate] as? Date
         try fileManager.copyItem(at: resolvedSourceURL, to: stagedModuleURL)
         guard (try fileManager.attributesOfItem(atPath: stagedModuleURL.path))[.type] as? FileAttributeType
             == .typeRegular else { throw LampLibraryError.decompressionFailed }
@@ -352,7 +355,7 @@ public actor LampLibrary {
         }
         return try installStaged(
             moduleURL: stagedModuleURL, databaseURL: stagedDatabaseURL, fallbackID: fallbackID,
-            staging: staging, verified: verified, dating: dating
+            staging: staging, verified: verified, dating: dating, sourceDate: sourceDate
         )
     }
 
@@ -414,7 +417,8 @@ public actor LampLibrary {
         )
         return try installStaged(
             moduleURL: module, databaseURL: database, fallbackID: nil, staging: staging,
-            verified: verified, dating: .localImport, sourceDatabase: source
+            verified: verified, dating: .localImport,
+            sourceDate: LampFileModification.date(of: source), sourceDatabase: source
         )
     }
 
@@ -447,7 +451,7 @@ public actor LampLibrary {
     private func installStaged(
         moduleURL stagedModuleURL: URL, databaseURL stagedDatabaseURL: URL,
         fallbackID: String?, staging: URL, verified importable: Importable, dating: InstallDating,
-        sourceDatabase: LampFileIdentity? = nil
+        sourceDate: Date?, sourceDatabase: LampFileIdentity? = nil
     ) throws -> LampModuleInstallation {
         let module = importable.module
 
@@ -553,7 +557,9 @@ public actor LampLibrary {
         case .fetched:
             try fileManager.setAttributes([.modificationDate: Date(timeIntervalSince1970: 0)], ofItemAtPath: moduleSource.path)
         case .keep:
-            break
+            // Copying or repacking can lose the date the phone supplied.
+            guard let sourceDate else { throw CocoaError(.fileReadUnknown) }
+            try fileManager.setAttributes([.modificationDate: sourceDate], ofItemAtPath: moduleSource.path)
         }
 
         // The pictures go in before the module: a book's have no folder date
@@ -7889,8 +7895,12 @@ public actor LampLibrary {
     }
 
     /// A failed lookup of a local database entry, with the original POSIX code.
-    public struct InstalledDatabaseLookupError: Error {
+    public struct InstalledDatabaseLookupError: Error, CustomStringConvertible {
         public let code: Int32
+
+        public var description: String {
+            "Couldn't check the installed database (errno \(code): \(String(cString: strerror(code))))"
+        }
     }
 
     /// Whether the local database entry exists, even if unreadable or a dangling link.
