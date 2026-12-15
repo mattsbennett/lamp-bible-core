@@ -72,6 +72,10 @@ public enum LampSyncMerge {
         unchanged && !heldBeyondFile
     }
 
+    package static func offersSomethingNew(remembered: [String: String], offers: [String: String]) -> Bool {
+        offers.contains { remembered[$0.key] != $0.value }
+    }
+
     /// Choose a record by its stored modification time. Missing times are treated
     /// as zero, matching the legacy iOS note and devotional merge behavior.
     public static func decide(

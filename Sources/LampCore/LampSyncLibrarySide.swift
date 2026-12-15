@@ -137,13 +137,13 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         // library what it holds. Such a file must never become an install.
         private var modules: [LampExactID: LampLibrary.PersonalRevision] = [:]
         private var removedWritings: [LampExactID: [String]] = [:]
-        private var kept: [LampExactID: URL] = [:]
+        private var kept: [LampExactID: LampSyncKeptExport] = [:]
 
-        func keep(_ file: URL?, over path: String) {
+        func keep(_ file: LampSyncKeptExport?, over path: String) {
             lock.withLock { kept[LampExactID(path)] = file }
         }
 
-        func takeKept(_ path: String) -> URL? {
+        func takeKept(_ path: String) -> LampSyncKeptExport? {
             lock.withLock { kept.removeValue(forKey: LampExactID(path)) }
         }
 
@@ -358,19 +358,28 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     // MARK: - Installing
 
     /// Takes the merged export waiting to be sent over this download.
-    public func keptOverInstall(_ path: String) async throws -> URL? {
+    public func keptOverInstall(_ path: String) async throws -> LampSyncKeptExport? {
         gathered.takeKept(path)
     }
 
+    /// A peer can refuse a row. Offer it once per save, even though that
+    /// upload cannot land there. If a peer drops it again without deleting
+    /// it, a device that missed the offer waits for the holder's next change.
+    /// Above 32 rows one digest covers the set, so alternating omissions
+    /// across three devices can trigger repeat offers.
     private func answer(
-        _ path: String, export: (file: URL, digest: String?), unchanged: Bool, heldBeyondFile: Bool
+        _ path: String, export: (file: URL, digest: String?), unchanged: Bool,
+        offers: [String: String], alwaysNew: Bool = false
     ) -> String? {
+        let heldBeyondFile = alwaysNew || !offers.isEmpty
         if LampSyncMerge.exportAnswersTheFile(unchanged: unchanged, heldBeyondFile: heldBeyondFile) {
             return export.digest
         }
         // A concurrent edit still waits for a fresh gather. Only a stable
         // merge may be sent over the revision the pass just downloaded.
-        if unchanged && heldBeyondFile { gathered.keep(export.file, over: path) }
+        if unchanged && heldBeyondFile {
+            gathered.keep(LampSyncKeptExport(file: export.file, offers: offers, alwaysNew: alwaysNew), over: path)
+        }
         return nil
     }
 
@@ -384,7 +393,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// reader changed the collection while the pass ran (`Gathered`): then
     /// nil, so the change isn't recorded as sent and the next pass publishes
     /// it. A stable merge that kept a row or winning module record beyond
-    /// the file sends its export in this pass. Installed files keep the
+    /// the file offers its export in this pass. Installed files keep the
     /// bytes received.
     @discardableResult
     public func install(_ path: String, from url: URL) async throws -> String? {
@@ -414,7 +423,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             else { return nil }
             return answer(
                 path, export: (exported, try? LampSyncContentRevision.digest(forFileAt: exported)),
-                unchanged: true, heldBeyondFile: span.heldBeyondFile
+                unchanged: true, offers: span.offers
             )
         case .module(let folder):
             guard let id = LampSyncFolderLayout.remoteModuleID(of: path),
@@ -435,7 +444,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                     )
                     return answer(
                         path, export: exported, unchanged: try await agrees(.note, (span.before, span.after)),
-                        heldBeyondFile: span.heldBeyondFile
+                        offers: span.offers
                     )
                 case .mergeCollection:
                     let span = try await installWritings(path: path, from: try named(url, as: path))
@@ -445,7 +454,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                     )
                     return answer(
                         path, export: exported, unchanged: try await agrees(.devotional, (span.before, span.after)),
-                        heldBeyondFile: span.heldBeyondFile
+                        offers: span.offers
                     )
                 case .mergeModule:
                     return try await mergeEditableModule(id: id, kind: expected, path: path, from: url)
@@ -560,7 +569,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     @discardableResult
     private func installWritings(
         path: String, from url: URL
-    ) async throws -> (before: LampLibrary.PersonalRevision, after: LampLibrary.PersonalRevision, heldBeyondFile: Bool) {
+    ) async throws -> (before: LampLibrary.PersonalRevision, after: LampLibrary.PersonalRevision, offers: [String: String]) {
         let span = try await library.importWritingsForSyncReporting(from: url)
         let retained = try await library.personalDevotionals()
             .filter { span.incomingIDs.contains(LampExactID($0.id)) }
@@ -570,7 +579,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             try await readRemote(path)
         }
         reportSkipped(span.skipped, kind: .devotional, path: path)
-        return (span.before, span.after, span.heldBeyondFile)
+        return (span.before, span.after, span.offers)
     }
 
     private func reportSkipped(_ items: [(id: String, title: String)], kind: LampPersonalItemKind, path: String) {
@@ -617,7 +626,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         )
         return answer(
             path, export: (file, try? LampSyncContentRevision.digest(forFileAt: file)),
-            unchanged: unchanged, heldBeyondFile: result.heldBeyondFile || !agrees
+            unchanged: unchanged, offers: result.offers, alwaysNew: !agrees
         )
     }
 

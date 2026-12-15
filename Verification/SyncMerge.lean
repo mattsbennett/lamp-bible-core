@@ -3289,6 +3289,26 @@ def fileAnswers (outcome : ImportOutcome) (sameContent : Bool) : Bool :=
 def exportAnswersTheFile (unchanged heldBeyondFile : Bool) : Bool :=
   unchanged && !heldBeyondFile
 
+-- Each key stands for a digest. Only equality of marks matters.
+def offersSomethingNew {α : Type} [DecidableEq α]
+    (remembered offers : List (Nat × α)) : Bool :=
+  offers.any fun (key, mark) => remembered.lookup key != some mark
+
+theorem anOfferIsNeverRepeated {α : Type} [DecidableEq α]
+    (remembered offers : List (Nat × α))
+    (known : ∀ row ∈ offers, remembered.lookup row.1 = some row.2) :
+    offersSomethingNew remembered offers = false := by
+  apply List.any_eq_false.mpr
+  intro row h
+  simp [known row h]
+
+theorem aNewMarkIsOffered {α : Type} [DecidableEq α]
+    (remembered offers : List (Nat × α)) (key : Nat) (mark : α)
+    (held : (key, mark) ∈ offers) (fresh : remembered.lookup key ≠ some mark) :
+    offersSomethingNew remembered offers = true := by
+  apply List.any_eq_true.mpr
+  exact ⟨(key, mark), held, by simp [fresh]⟩
+
 theorem aKeptRowGoesBackUp (unchanged : Bool) :
     exportAnswersTheFile unchanged (!fileAnswers .keepLocal false) = false := by
   simp [exportAnswersTheFile, fileAnswers]
@@ -6313,6 +6333,18 @@ def fieldName (fresh : Nat) : Option PrefField → String
     for beyond in [true, false] do
       IO.println <| conformanceLine "exportAnswersTheFile"
         [toString unchanged, toString beyond, toString (exportAnswersTheFile unchanged beyond)]
+
+#eval show IO Unit from do
+  let rows := fun (a b : Option Nat) =>
+    (a.map (0, ·)).toList ++ (b.map (1, ·)).toList
+  let marks := [none, some 0, some 1]
+  for a in marks do
+    for b in marks do
+      for x in marks do
+        for y in marks do
+          IO.println <| conformanceLine "offersSomethingNew"
+            [optNat a, optNat b, optNat x, optNat y,
+             toString (offersSomethingNew (rows a b) (rows x y))]
 
 #eval show IO Unit from do
   for c in [0, 1, 2] do

@@ -95,6 +95,20 @@ struct LampSyncFileRecordsTests {
         #expect(records.record("Notes/notes.lamp", in: webDAV)?.uploadedDigest == "web")
     }
 
+    @Test func forgettingAFileForgetsItsOffersAtThatSource() {
+        let folder = LampSyncFileRecords.folderSource(URL(fileURLWithPath: "/Users/x/Lamp"))
+        let path = "Notes/notes.lamp"
+        var records = LampSyncFileRecords()
+        for source in [webDAV, folder] {
+            records.recordInstall(path, in: source, revision: "r1")
+            records.rememberOffers(["x": "1"], at: path, in: source)
+        }
+        records.forget(path, in: webDAV)
+        records.recordInstall(path, in: webDAV, revision: "r2")
+        #expect(records.record(path, in: webDAV)?.offered == nil)
+        #expect(records.record(path, in: folder)?.offered == ["x": "1"])
+    }
+
     @Test func aFileThisClientHasNeverUploadedCountsAsChanged() {
         var records = LampSyncFileRecords()
         // No record at all: the plan must not read this as "already uploaded"

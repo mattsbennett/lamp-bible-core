@@ -222,6 +222,221 @@ struct LampSyncEditableModulePassTests {
         }
     }
 
+    private func passWithoutFailures(_ client: Client) async throws {
+        _ = try await client.pass()
+        try #require(client.lastOutcome?.failures == [])
+    }
+
+    @Test func crossedRefusedNotesSettleAfterAnEdit() async throws {
+        try await withClients { a, b in
+            let path = "Notes/notes.lamp"
+            try await a.library.setPersonalVerseNote(reference: 1_000_001, content: "A")
+            try await b.library.setPersonalVerseNote(reference: 67_001_001, content: "B")
+            for client in [a, b] { try await passWithoutFailures(client) }
+            try await a.library.setPersonalVerseNote(reference: first, content: "Shared")
+            for client in [a, b, a] {
+                try await passWithoutFailures(client)
+                try #require(client.lastOutcome?.uploaded == [path])
+            }
+            try await settle(b, a)
+            #expect(try await b.library.verseNotes(reference: first).first?.content == "Shared")
+            #expect(try await a.library.verseNotes(reference: 1_000_001).first?.content == "A")
+            #expect(try await b.library.verseNotes(reference: 67_001_001).first?.content == "B")
+        }
+    }
+
+    private func splitWritings(_ client: Client, personal: String, module: [String]) async throws {
+        try await create(.devotional, in: client)
+        try await holdWriting(personal, in: client)
+        for key in module { try await add(key, kind: .devotional, in: client) }
+        try await passWithoutFailures(client)
+    }
+
+    @Test func crossedWritingsSettle() async throws {
+        try await withClients { a, b in
+            try await splitWritings(a, personal: "X", module: ["Y"])
+            try await splitWritings(b, personal: "Y", module: ["X"])
+            for client in [a, b] {
+                try await passWithoutFailures(client)
+                try #require(Set(client.lastOutcome?.uploaded ?? []) == [writing, "Writing/writing.lamp"])
+            }
+            try await settle(a, b)
+            #expect(try await items(.devotional, in: a.library) == ["Y"])
+            #expect(try await items(.devotional, in: b.library) == ["X"])
+        }
+    }
+
+    @Test func crossedLegacyModuleKeysSettle() async throws {
+        try await withClients { a, b in
+            for (client, key, blocked) in [(a, "a", first + 1), (b, "b", first)] {
+                try await create(.notes, in: client)
+                try await client.library.saveVerseNote(LampVerseNote(
+                    id: "study:\(blocked)", reference: blocked, content: "Legacy", lastModified: modified
+                ), preserveLastModified: true)
+                try await add(key, kind: .notes, in: client)
+                try await passWithoutFailures(client)
+            }
+            for client in [a, b] {
+                try await passWithoutFailures(client)
+                try #require(client.lastOutcome?.uploaded.contains(notes) == true)
+            }
+            try await settle(a, b)
+            #expect(try await items(.notes, in: a.library) == ["a"])
+            #expect(try await items(.notes, in: b.library) == ["b"])
+        }
+    }
+
+    @Test func aSecondRestorationOfTheSameBytesGoesBackUp() async throws {
+        try await withClients { a, b in
+            let path = try await b.holding(.notesModule).path
+            let original = b.root.appendingPathComponent("original.lamp")
+            try #require(b.store.body(at: path)).write(to: original)
+            _ = try await a.library.importEditableModule(from: original)
+            try await passWithoutFailures(a)
+            try await passWithoutFailures(b)
+            for time in [deletion, deletion + 20_000] {
+                try await LampLibrary.$fixedMilliseconds.withValue(time) {
+                    try await a.library.deleteVerseNote(id: "study:\(first)")
+                }
+                try await passWithoutFailures(a)
+                try #require(a.lastOutcome?.uploaded == [path])
+                try await b.library.mergePersonalDeletionLedger(a.library.personalDeletionLedger())
+                try await b.library.applyPersonalDeletionLedger()
+                try #require(try await !holdsItem(.notesModule, in: b.library))
+                _ = try await LampLibrary.$fixedMilliseconds.withValue(time + 10_000) {
+                    try await b.library.importEditableModule(from: original)
+                }
+                try await requireAgreedExport(b, path)
+                try await passWithoutFailures(b)
+                try #require(b.lastOutcome?.uploaded == [path])
+                try await settle(a, b)
+                try #require(try await holdsItem(.notesModule, in: a.library))
+            }
+        }
+    }
+
+    @Test func aRefusedNoteIsNotOfferedOnEachPeerEdit() async throws {
+        try await withClients { a, b in
+            let path = "Notes/notes.lamp"
+            try await a.library.setPersonalVerseNote(reference: 1_000_001, content: "Refused")
+            try await passWithoutFailures(a)
+            try await passWithoutFailures(b)
+            for index in 0..<3 {
+                try await b.library.setPersonalVerseNote(reference: first + index, content: "Edit \(index)")
+                try await passWithoutFailures(b)
+                try #require(b.lastOutcome?.uploaded == [path])
+                try await passWithoutFailures(a)
+                #expect(a.lastOutcome?.uploaded == (index == 0 ? [path] : []))
+                #expect(try await a.library.verseNotes(reference: first + index).first?.content == "Edit \(index)")
+                try await passWithoutFailures(b)
+            }
+            try await settle(a, b)
+        }
+    }
+
+    @Test func anInterruptedMergeOffersAgainBeforeRecordsAreSaved() async throws {
+        struct Interrupted: Error {}
+        let client = try Client(sharing: RefusingStore())
+        defer { client.remove() }
+        let path = try await client.holding(.notes).path
+        let empty = try LampPersonalNotesFile.archive([], moduleID: "notes")
+        _ = try await client.store.write(empty, to: path, condition: .unconditional)
+        let side = LampSyncLibrarySide(
+            library: client.library, workspace: client.root.appendingPathComponent("interrupted"),
+            readRemote: { _ in throw CocoaError(.fileReadNoSuchFile) }
+        )
+        let pass = LampSyncBundlePass(store: client.store, library: side, source: client.source)
+        var records = LampSyncFileRecords.load(fromLibraryAt: client.library.rootURL)
+        // The repair PUT fails and the bundle update throws. Lose the in-memory
+        // records just as a crash before the caller saves them would.
+        do {
+            _ = try await RefusingStore.$interruption.withValue(.refuse) {
+                try await pass.run(gathering: {
+                    let files = try await side.editableCollections { _ in nil }
+                    let file = try #require(files.candidates.first { $0.path == path })
+                    var gathered = LampSyncBundlePass.Gathered()
+                    gathered.local = [LampSyncLocalFile(
+                        path: path, kind: file.kind, url: file.url,
+                        digest: try LampSyncContentRevision.digest(forFileAt: file.url)
+                    )]
+                    return gathered
+                }, records: &records, contributing: { _ in throw Interrupted() })
+            }
+            Issue.record("The bundle update should have thrown")
+        } catch is Interrupted {}
+        try #require(records.record(path, in: client.source)?.offered?.count == 1)
+        try #require(records.record(path, in: client.source)?.uploadedDigest == LampSyncContentRevision.digest(for: empty))
+        #expect(client.record(path)?.offered == nil)
+        try await passWithoutFailures(client)
+        #expect(client.lastOutcome?.uploaded == [path])
+    }
+
+    @Test func crossedWritingsSettleWithoutADownloadRevision() async throws {
+        let a = try Client(sharing: MissingRevision())
+        let b = try Client(sharing: a.store)
+        defer { a.remove(); b.remove() }
+        let path = "Writing/writing.lamp"
+        try await splitWritings(a, personal: "X", module: ["Y"])
+        try await splitWritings(b, personal: "Y", module: ["X"])
+        try await MissingRevision.$omit.withValue(true) {
+            for client in [a, b] {
+                let remote = try #require(client.store.body(at: path))
+                try await passWithoutFailures(client)
+                try #require(client.lastOutcome?.installed.contains(path) == true)
+                try #require(client.record(path)?.uploadedDigest == LampSyncContentRevision.digest(for: remote))
+                try await passWithoutFailures(client)
+                try #require(client.lastOutcome?.uploaded.contains(path) == true)
+            }
+            // The listing still has a revision, so GETs can repeat. PUTs must stop.
+            for client in [a, b, a, b] {
+                try await passWithoutFailures(client)
+                try #require(client.lastOutcome?.uploaded == [])
+            }
+        }
+        try await settle(a, b)
+    }
+
+    @Test func threeLibrariesRememberAlternatingOmissions() async throws {
+        try await withClients { a, b in
+            let c = try Client(sharing: a.store)
+            defer { c.remove() }
+            try await splitWritings(a, personal: "Z", module: ["X", "Y"])
+            try await splitWritings(b, personal: "X", module: ["Y", "Z"])
+            try await splitWritings(c, personal: "Y", module: ["Z", "X"])
+            // Each peer omits a different row. Reverse direction to offer
+            // the other one, then repeat the first omission.
+            for client in [a, b, c, b, a, c] {
+                try await passWithoutFailures(client)
+                try #require(client.lastOutcome?.uploaded.contains(writing) == true)
+            }
+            for client in [a, b, c] {
+                try await passWithoutFailures(client)
+                try #require(client.lastOutcome?.uploaded == [])
+            }
+            for client in [a, b, c, a, b, c] { try await client.expectQuietPass() }
+        }
+    }
+
+    @Test func aLargeOmissionHasOneStableOffer() async throws {
+        try await withClients { a, b in
+            let empty = a.root.appendingPathComponent("empty.lamp")
+            try LampPersonalNotesFile.archive([], moduleID: "notes").write(to: empty)
+            for index in 0..<32 {
+                try await b.library.setPersonalVerseNote(reference: first + index, content: "Note")
+            }
+            let small = try await b.library.importNotesForSyncReporting(from: empty)
+            #expect(small.offers.count == 32)
+            try await b.library.setPersonalVerseNote(reference: first + 32, content: "More")
+            let large = try await b.library.importNotesForSyncReporting(from: empty)
+            #expect(large.offers.count == 1)
+            let again = try await b.library.importNotesForSyncReporting(from: empty)
+            #expect(again.offers == large.offers)
+            try await b.library.setPersonalVerseNote(reference: first, content: "Changed")
+            let changed = try await b.library.importNotesForSyncReporting(from: empty)
+            #expect(changed.offers != large.offers)
+        }
+    }
+
     @Test func aMissingLegacyVerseInMyNotesGoesBackUp() async throws {
         try await withClients { a, b in
             let path = "Notes/notes.lamp"

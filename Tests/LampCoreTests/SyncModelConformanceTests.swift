@@ -96,7 +96,7 @@ struct SyncModelConformanceTests {
     /// Every rule the model prints, with the Swift decision it describes.
     static let checkedRules: Set<String> = [
         "moduleRecord", "moduleRecordStamp", "moduleFileReadOnly", "adoptsInstalled", "arrivalRoute", "moduleExportAgreed", "moduleRemoval",
-        "fileAnswers", "exportAnswersTheFile", "decide", "importOutcome", "landing", "tombstone", "tombstoneSecondsCopy", "tombstoneMerge", "baselessReading",
+        "fileAnswers", "exportAnswersTheFile", "offersSomethingNew", "decide", "importOutcome", "landing", "tombstone", "tombstoneSecondsCopy", "tombstoneMerge", "baselessReading",
         "namesSameRevision", "needsImport", "preferenceMerge", "replaceFile", "deckPull",
         "mergeMembership", "chooseWholeValue", "chooseReading", "folderSealAccepts",
         "confirmWrite", "webDAVPresence", "webDAVDirectoryReady",
@@ -248,6 +248,17 @@ struct SyncModelConformanceTests {
             LampSyncMerge.exportAnswersTheFile(
                 unchanged: f[0] == "true", heldBeyondFile: f[1] == "true"
             ) == (f[2] == "true")
+        }
+    }
+
+    @Test func offersSomethingNew() throws {
+        func rows(_ a: String, _ b: String) -> [String: String] {
+            ["0": a, "1": b].filter { $0.value != "-" }
+        }
+        try conform("offersSomethingNew") { f in
+            LampSyncMerge.offersSomethingNew(
+                remembered: rows(f[0], f[1]), offers: rows(f[2], f[3])
+            ) == (f[4] == "true")
         }
     }
 

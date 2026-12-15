@@ -3566,7 +3566,7 @@ public actor LampLibrary {
 
     private func importPersonalDevotional(
         from sourceURL: URL, forSync: Bool, firstConversion: Bool
-    ) throws -> (result: WritingImportResult, heldBeyondFile: Bool, incomingIDs: Set<LampExactID>) {
+    ) throws -> (result: WritingImportResult, offers: [String: String], incomingIDs: Set<LampExactID>) {
         let devotionals = try personalDevotionalCandidates(from: sourceURL, allowingEmpty: forSync)
         let lock = try lockModuleIDs()
         defer { lock.unlock() }
@@ -3576,13 +3576,45 @@ public actor LampLibrary {
                 firstConversion: firstConversion, in: db
             )
         }
-        return (report.result, report.heldBeyondFile, Set(devotionals.map { LampExactID($0.id) }))
+        return (report.result, report.offers, Set(devotionals.map { LampExactID($0.id) }))
+    }
+
+    /// Feed unanswered rows in a stable order. The record contains no item
+    /// text, even for a theme, and one large omission costs just one entry.
+    private struct RowOffers {
+        private var rows: [String: String] = [:]
+        private var count = 0
+        private var whole = SHA256()
+
+        mutating func add(
+            _ kind: LampPersonalItemKind, key: String, second: Int64? = nil, presence: Int64? = nil,
+            name: String? = nil, description: String? = nil
+        ) throws {
+            let id = LampSyncContentRevision.digest(for: Data("\(kind.rawValue):\(key)".utf8))
+            let fields = [second.map(String.init), presence.map(String.init), name, description]
+            let mark = LampSyncContentRevision.digest(for: try JSONEncoder().encode(fields))
+            // Both digests have fixed width. Include every legacy ID sharing a verse.
+            whole.update(data: Data((id + mark).utf8))
+            count += 1
+            if count <= 32 {
+                if let earlier = rows[id] {
+                    rows[id] = LampSyncContentRevision.digest(for: Data((earlier + mark).utf8))
+                } else {
+                    rows[id] = mark
+                }
+            }
+        }
+
+        var offers: [String: String] {
+            guard count > 32 else { return rows }
+            return ["whole": Data(whole.finalize()).base64EncodedString()]
+        }
     }
 
     private func mergeImportedWritings(
         _ devotionals: [LampDevotional], destination: String, forSync: Bool, firstConversion: Bool,
         refusedIDs: Set<LampExactID> = [], in db: Database
-    ) throws -> (result: WritingImportResult, heldBeyondFile: Bool) {
+    ) throws -> (result: WritingImportResult, offers: [String: String]) {
         var answered = refusedIDs
         var skipped: [(id: String, title: String)] = []
         let imported: [LampDevotional] = try devotionals.compactMap { devotional in
@@ -3647,10 +3679,20 @@ public actor LampLibrary {
             }
             return try saveImported(devotional)
         }
-        let beyond = try forSync && String.fetchCursor(
-            db, sql: "SELECT id FROM personal_devotionals WHERE module_id = ?", arguments: [destination]
-        ).contains { !answered.contains(LampExactID($0)) }
-        return (WritingImportResult(imported: imported, skipped: skipped), beyond)
+        var beyond = RowOffers()
+        if forSync {
+            let rows = try Row.fetchCursor(db, sql: """
+                SELECT w.id, w.last_modified, l.present_since FROM personal_devotionals w
+                LEFT JOIN personal_sync_ledger l ON l.kind = 'devotional' AND l.item_key = w.id
+                WHERE w.module_id = ? ORDER BY w.id
+                """, arguments: [destination])
+            while let row = try rows.next() {
+                let id: String = row["id"]
+                guard !answered.contains(LampExactID(id)) else { continue }
+                try beyond.add(.devotional, key: id, second: row["last_modified"], presence: row["present_since"])
+            }
+        }
+        return (WritingImportResult(imported: imported, skipped: skipped), beyond.offers)
     }
 
     /// One of the person's writings, by id.
@@ -5361,7 +5403,8 @@ public actor LampLibrary {
         public let module: LampEditableModule
         public let heldRecord: LampSyncEditableModules.ModuleRecord?
         public let arrivedRecord: LampSyncEditableModules.ModuleRecord
-        let heldBeyondFile: Bool
+        let offers: [String: String]
+        var heldBeyondFile: Bool { !offers.isEmpty }
         /// Keep the file's IDs so sync can fetch pictures without unpacking it again.
         let incomingWritingIDs: Set<LampExactID>
         public let importedCount: Int
@@ -5579,7 +5622,7 @@ public actor LampLibrary {
             )
             return EditableModuleImportResult(
                 module: module, heldRecord: held, arrivedRecord: record,
-                heldBeyondFile: result.heldBeyondFile, incomingWritingIDs: [],
+                offers: result.offers, incomingWritingIDs: [],
                 importedCount: result.importedCount, skippedCount: archive.malformedCount + result.skippedCount,
                 skipped: result.skipped
             )
@@ -5590,7 +5633,7 @@ public actor LampLibrary {
             )
             return EditableModuleImportResult(
                 module: module, heldRecord: held, arrivedRecord: record,
-                heldBeyondFile: beyond, incomingWritingIDs: Set(writings.map { LampExactID($0.id) }),
+                offers: beyond, incomingWritingIDs: Set(writings.map { LampExactID($0.id) }),
                 importedCount: result.count, skippedCount: archive.malformedCount + writings.count - result.count,
                 skipped: result.skipped
             )
@@ -7072,12 +7115,12 @@ public actor LampLibrary {
 
     func importNotesForSyncReporting(
         from url: URL, firstConversion: Bool = false
-    ) throws -> (before: PersonalRevision, after: PersonalRevision, heldBeyondFile: Bool) {
+    ) throws -> (before: PersonalRevision, after: PersonalRevision, offers: [String: String]) {
         let before = try personalRevision(of: .note)
         let report = try importStudyReporting(
             from: url, forSync: true, publishedModuleID: nil, firstConversion: firstConversion
         )
-        return (before, try personalRevision(of: .note), report.notesBeyondFile)
+        return (before, try personalRevision(of: .note), report.noteOffers)
     }
 
     /// As for notes, only the client's first conversion may override deletions.
@@ -7092,12 +7135,12 @@ public actor LampLibrary {
         from url: URL, firstConversion: Bool = false
     ) throws -> (
         before: PersonalRevision, after: PersonalRevision, skipped: [(id: String, title: String)],
-        heldBeyondFile: Bool, incomingIDs: Set<LampExactID>
+        offers: [String: String], incomingIDs: Set<LampExactID>
     ) {
         let before = try personalRevision(of: .devotional)
         let report = try importPersonalDevotional(from: url, forSync: true, firstConversion: firstConversion)
         return (before, try personalRevision(of: .devotional), report.result.skipped,
-                report.heldBeyondFile, report.incomingIDs)
+                report.offers, report.incomingIDs)
     }
 
     /// A highlight set as a sync pass compares it before and after taking
@@ -7124,15 +7167,24 @@ public actor LampLibrary {
         return (span.before, span.after)
     }
 
+    struct HighlightSetMerge {
+        let before: SyncedHighlightSet?
+        let after: SyncedHighlightSet?
+        let offers: [String: String]
+        var heldBeyondFile: Bool { !offers.isEmpty }
+    }
+
     func importHighlightSetForSyncReporting(
         from url: URL, setID: String, moduleID: String, firstConversion: Bool = false
-    ) throws -> (before: SyncedHighlightSet?, after: SyncedHighlightSet?, heldBeyondFile: Bool) {
+    ) throws -> HighlightSetMerge {
         let before = syncedHighlightSet(setID: setID, moduleID: moduleID)
         let report = try importStudyReporting(
             from: url, forSync: true, publishedModuleID: moduleID, firstConversion: firstConversion
         )
-        return (before, syncedHighlightSet(setID: setID, moduleID: moduleID),
-                report.setsBeyondFile.contains(LampExactID(setID)))
+        return HighlightSetMerge(
+            before: before, after: syncedHighlightSet(setID: setID, moduleID: moduleID),
+            offers: report.setOffers[LampExactID(setID)] ?? [:]
+        )
     }
 
     /// The set under its name as it stands, since a rename is a change and
@@ -7168,8 +7220,8 @@ public actor LampLibrary {
 
     private struct StudyMerge {
         let result: LampStudyImportResult
-        var notesBeyondFile = false
-        var setsBeyondFile = Set<LampExactID>()
+        var noteOffers: [String: String] = [:]
+        var setOffers: [LampExactID: [String: String]] = [:]
     }
 
     private func importStudyReporting(
@@ -7713,7 +7765,7 @@ public actor LampLibrary {
             )
             return StudyMerge(result: LampStudyImportResult(
                 moduleID: moduleID, kind: .notes, importedCount: result.importedCount, skippedCount: result.skippedCount
-            ), notesBeyondFile: result.heldBeyondFile)
+            ), noteOffers: result.offers)
         }
     }
 
@@ -7725,7 +7777,7 @@ public actor LampLibrary {
     private func mergeImportedNotes(
         _ notes: [LampVerseNote], destination: String, forSync: Bool, firstConversion: Bool,
         carriesMedia: Bool, refusedVerses: Set<Int> = [], in db: Database
-    ) throws -> (importedCount: Int, skippedCount: Int, skipped: [(id: String, title: String)], heldBeyondFile: Bool) {
+    ) throws -> (importedCount: Int, skippedCount: Int, skipped: [(id: String, title: String)], offers: [String: String]) {
         var answered = refusedVerses
         var skipped: [(id: String, title: String)] = []
         let importTimestamp = Int(Date().timeIntervalSince1970)
@@ -7812,10 +7864,20 @@ public actor LampLibrary {
         // My Notes exports legacy IDs too. A module exports only its own verse keys.
         let scope = LampExactID.same(destination, LampPersonalModule.notes.id)
             ? "module_id = ?" : Self.moduleNotesScope
-        let beyond = try forSync && Int.fetchCursor(
-            db, sql: "SELECT verse_id FROM personal_notes WHERE \(scope)", arguments: [destination]
-        ).contains { !answered.contains($0) }
-        return (importedCount, skippedCount, skipped, beyond)
+        var beyond = RowOffers()
+        if forSync {
+            let rows = try Row.fetchCursor(db, sql: """
+                SELECT n.verse_id, n.last_modified, l.present_since FROM personal_notes n
+                LEFT JOIN personal_sync_ledger l ON l.kind = 'note' AND l.item_key = n.id
+                WHERE \(scope) ORDER BY n.verse_id, n.id
+                """, arguments: [destination])
+            while let row = try rows.next() {
+                let verse: Int = row["verse_id"]
+                guard !answered.contains(verse) else { continue }
+                try beyond.add(.note, key: String(verse), second: row["last_modified"], presence: row["present_since"])
+            }
+        }
+        return (importedCount, skippedCount, skipped, beyond.offers)
     }
 
     private func mergeImportedHighlights(
@@ -7851,7 +7913,7 @@ public actor LampLibrary {
         let now = Int(Self.nowMilliseconds() / 1_000)
         var importedCount = 0
         var skippedCount = 0
-        var beyond = Set<LampExactID>()
+        var beyond: [LampExactID: [String: String]] = [:]
         try queue.write { db in
             for (setID, metadata) in sets {
                 var answeredMarks = Set<String>()
@@ -7990,23 +8052,40 @@ public actor LampLibrary {
                 if forSync {
                     let held = try Int.fetchOne(db, sql: "SELECT last_modified FROM highlight_sets WHERE id = ?",
                                                 arguments: [setID])
-                    let marks = try Row.fetchCursor(db, sql: "SELECT * FROM highlights WHERE set_id = ?", arguments: [setID])
-                    let themes = try Row.fetchCursor(db, sql: "SELECT * FROM highlight_themes WHERE set_id = ?", arguments: [setID])
-                    let newer = (held ?? 0) > (modified ?? now)
-                    let extraMark = try marks.contains { !answeredMarks.contains(Self.highlightKey($0)) }
-                    let extraTheme = try themes.contains { row in
-                        guard let theme = makeHighlightTheme(row) else { return false }
-                        return !answeredThemes.contains(Self.highlightThemeKey(
-                            setID: setID, color: theme.color, style: theme.style.rawValue
-                        ))
+                    var extra = RowOffers()
+                    if let held, held > (modified ?? now) {
+                        try extra.add(.highlightSet, key: setID, second: Int64(held))
                     }
-                    if newer || extraMark || extraTheme { beyond.insert(LampExactID(setID)) }
+                    func presence(_ kind: LampPersonalItemKind, _ key: String) throws -> Int64? {
+                        try Int64.fetchOne(db, sql: """
+                            SELECT present_since FROM personal_sync_ledger WHERE kind = ? AND item_key = ?
+                            """, arguments: [kind.rawValue, key])
+                    }
+                    let marks = try Row.fetchCursor(db, sql: """
+                        SELECT * FROM highlights WHERE set_id = ? ORDER BY ref, sc, ec, style, color
+                        """, arguments: [setID])
+                    while let row = try marks.next() {
+                        let key = Self.highlightKey(row)
+                        guard !answeredMarks.contains(key) else { continue }
+                        try extra.add(.highlight, key: key, presence: presence(.highlight, key))
+                    }
+                    let themes = try Row.fetchCursor(db, sql: """
+                        SELECT * FROM highlight_themes WHERE set_id = ? ORDER BY color, style
+                        """, arguments: [setID])
+                    while let row = try themes.next() {
+                        guard let theme = makeHighlightTheme(row) else { continue }
+                        let key = Self.highlightThemeKey(setID: setID, color: theme.color, style: theme.style.rawValue)
+                        guard !answeredThemes.contains(key) else { continue }
+                        try extra.add(.highlightTheme, key: key, presence: presence(.highlightTheme, key),
+                                      name: theme.name, description: theme.description)
+                    }
+                    beyond[LampExactID(setID)] = extra.offers
                 }
             }
         }
         return StudyMerge(result: LampStudyImportResult(
             moduleID: moduleID, kind: .highlights, importedCount: importedCount, skippedCount: skippedCount
-        ), setsBeyondFile: beyond)
+        ), setOffers: beyond)
     }
 
     private struct ImportedHighlightSetMetadata {

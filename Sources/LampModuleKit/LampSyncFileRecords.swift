@@ -40,6 +40,8 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
         /// a pass that dies in between leaves this behind; the next pass
         /// records it rather than treating the file as never uploaded.
         public var pendingRevision: String?
+        /// Last mark offered per row key, retained across later installs and uploads.
+        public var offered: [String: String]?
         public init(
             uploadedDigest: String? = nil,
             installedRevision: String? = nil,
@@ -126,6 +128,15 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
     }
 
     // MARK: - Writing
+
+    /// A different peer may omit a different subset on its next write.
+    /// Keep the marks for rows this file answered too.
+    package mutating func rememberOffers(_ offers: [String: String], at path: String, in source: String) {
+        guard !offers.isEmpty else { return }
+        var record = sources[source, default: Source()].files[path] ?? Record()
+        record.offered = (record.offered ?? [:]).merging(offers) { _, new in new }
+        sources[source, default: Source()].files[path] = record
+    }
 
     /// Records a write the server took. `pending` until a bundle this client
     /// writes names the revision, at which point `confirmRecorded` moves it.

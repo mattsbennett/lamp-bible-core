@@ -31,7 +31,7 @@ the code it describes:
   any error or warning.
 - **The model and Swift answer alike.** The model's last section prints a table
   for each decision that has a Swift counterpart: its inputs and the model's
-  answer, 12,940 cases across 102 decisions. `SyncModelConformanceTests` asks the
+  answer, 13,021 cases across 103 decisions. `SyncModelConformanceTests` asks the
   shipped Swift decision every one of those questions. A decision changed on one
   side and not the other fails the suite and names the case that differs. So
   does a table with no Swift check, or a check with no table.
@@ -429,7 +429,13 @@ different local version prevents agreement (`aKeptRowGoesBackUp`). A stable
 merge can agree after taking the incoming copy or setting it aside
 (`aMergeThatTookEverythingAgrees`, `aSetAsideCopyWaits`).
 
-Swift tests check that a stable merge sends a missing row or a later
+The engine compares the offers for those rows with this source's file
+record (`offersSomethingNew`). A known mark for every key lets it record
+the local export without sending (`anOfferIsNeverRepeated`). A new key or
+changed mark earns a send (`aNewMarkIsOffered`). Swift builds the marks
+and keeps them across installs. A winning module record bypasses the bound.
+
+Swift tests check that a stable merge sends a newly offered row or a later
 module record back in the same pass (`aRestoredItemGoesBackUpOnDownload`,
 `aDroppedRenameTimeGoesBackUp`). The send requires the revision read by
 the download (`aLaterNoteAndAnIncomingVerseGoUpTogether`). A competing

@@ -1,5 +1,19 @@
 import Foundation
 
+/// A stable merge that kept more than the downloaded file carried.
+public struct LampSyncKeptExport: Sendable {
+    public let file: URL
+    public let offers: [String: String]
+    /// A winning module record always goes back up, independently of row offers.
+    public let alwaysNew: Bool
+
+    public init(file: URL, offers: [String: String], alwaysNew: Bool) {
+        self.file = file
+        self.offers = offers
+        self.alwaysNew = alwaysNew
+    }
+}
+
 /// What a pass needs the library to do. Everything about content lives behind
 /// this, so the pass itself only orders the work and keeps the records.
 public protocol LampSyncPassLibrary {
@@ -29,7 +43,7 @@ public protocol LampSyncPassLibrary {
 
     /// After a nil install answer, the merged export to send over the
     /// revision just read, if it kept rows the download did not carry.
-    func keptOverInstall(_ path: String) async throws -> URL?
+    func keptOverInstall(_ path: String) async throws -> LampSyncKeptExport?
 
     /// Whether a path changed on both sides is settled on its own, apart from
     /// the group, replaced whole or merged and published as `reconcile` answers.
@@ -67,7 +81,7 @@ public protocol LampSyncPassLibrary {
 public extension LampSyncPassLibrary {
     func reconcilesIndependently(_ path: String) -> Bool { false }
 
-    func keptOverInstall(_ path: String) async throws -> URL? { nil }
+    func keptOverInstall(_ path: String) async throws -> LampSyncKeptExport? { nil }
 
     func finishInstalling() async throws {}
 
@@ -603,13 +617,25 @@ public struct LampSyncBundlePass {
                         return
                     }
                     records.recordInstall(path, in: source, revision: downloaded.revision, digest: digest)
-                    if held == nil, let file = try await library.keptOverInstall(path),
-                       let revision = downloaded.revision {
-                        kept[path] = (file, revision)
-                        outcome.reconciled.append(path)
-                    } else {
-                        outcome.installed.append(path)
+                    if held == nil, let export = try await library.keptOverInstall(path) {
+                        let remembered = records.record(path, in: source)?.offered ?? [:]
+                        if export.alwaysNew || LampSyncMerge.offersSomethingNew(
+                            remembered: remembered, offers: export.offers
+                        ) {
+                            // Until a write succeeds the downloaded digest leaves the
+                            // export pending, even when this read gave no revision.
+                            records.rememberOffers(export.offers, at: path, in: source)
+                            if let revision = downloaded.revision {
+                                kept[path] = (export.file, revision)
+                                outcome.reconciled.append(path)
+                                return
+                            }
+                        } else {
+                            let own = try LampSyncContentRevision.digest(forFileAt: export.file)
+                            records.recordInstall(path, in: source, revision: downloaded.revision, digest: own)
+                        }
                     }
+                    outcome.installed.append(path)
                 }
             } catch {
                 outcome.failures.append("\(path): \(error.localizedDescription)")

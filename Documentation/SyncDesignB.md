@@ -199,11 +199,14 @@ record won and nothing changed concurrently. That lets different encodings
 of the same content settle. A conflict set aside waits for the reader.
 A skipped incoming row alone requires no upload.
 
-If the merge kept a row missing from the file, a later version of one
-or a winning module record the file lacks,
-send the stable merged export in this pass, conditional on the revision
-downloaded. Until that succeeds, keep the downloaded digest so a refusal
-or a missing revision leaves work for the next pass.
+A stable merge offers each missing or later row. Each source's path record
+remembers the latest mark per key across installs and uploads. A new key,
+a changed mark or a winning module record the file lacks sends the export
+in this pass, conditional on the downloaded revision. Until that succeeds,
+keep the downloaded digest so a refusal or a missing revision leaves work
+for the next pass. If all offers repeat and the module record agrees,
+record the local export as agreed. This stops two peers that refuse
+different rows from trading their exports indefinitely.
 
 Exports are byte-stable on
 both clients, with every query totally ordered and keys sorted. The SQLite
