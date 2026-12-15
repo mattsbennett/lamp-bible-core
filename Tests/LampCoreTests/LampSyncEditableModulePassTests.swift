@@ -1473,11 +1473,16 @@ extension LampSyncEditableModulePassTests {
         }
     }
 
-    @Test(arguments: [false, true])
-    func unreadableRecordsDateOnlyAPathRemovedHere(removedHere: Bool) async throws {
+    @Test(arguments: [false, true], ["Books/study.lamp", "Notes/study.lamp"])
+    func unreadableRecordsRecoverOnTheNextPass(removedHere: Bool, path: String) async throws {
         try await withClients { a, _ in
-            let path = "Books/study.lamp"
-            let file = try SyncModuleFixture.studyBook(in: a.root)
+            let file: URL
+            if path == notes {
+                file = a.root.appendingPathComponent("study.lamp")
+                try olderFile(flag: 0.databaseValue).write(to: file)
+            } else {
+                file = try SyncModuleFixture.studyBook(in: a.root)
+            }
             let manifest = try LampSyncLibraryManifest().removing(path, at: deletion, revision: nil)
             try await a.store.seed(.init(manifest: manifest))
             let root = a.library.rootURL
@@ -1490,10 +1495,21 @@ extension LampSyncEditableModulePassTests {
                 try await a.library.install(from: file)
             }
             try Data("broken".utf8).write(to: LampSyncFileRecords.url(inLibraryAt: root))
-            try await passWithRemovalWithdrawn(path, in: a)
+
+            _ = try await a.pass(adoptsEditableModules: true)
             #expect(a.lastOutcome?.failures == [])
-            #expect(a.lastOutcome?.uploaded.contains(path) == removedHere)
+            #expect(a.lastOutcome?.uploaded.contains(path) == false)
             #expect(a.lastOutcome?.deletedLocally == (removedHere ? [] : [path]))
+            #expect(LampSyncRemovedModules.load(fromLibraryAt: root).removedAt[path] == nil)
+            #expect(try await a.library.installedModuleFiles().count == (removedHere ? 1 : 0))
+            #expect(LampSyncFileRecords.readIfAvailable(fromLibraryAt: root, fileManager: .default) != nil)
+            #expect(a.record(path) == nil)
+
+            _ = try await a.pass(adoptsEditableModules: true)
+            #expect(a.lastOutcome?.failures == [])
+            #expect(a.lastOutcome?.uploaded == (removedHere ? [path] : []))
+            #expect(a.lastOutcome?.deletedLocally == [])
+            #expect((a.record(path) != nil) == removedHere)
         }
     }
 
@@ -1584,6 +1600,20 @@ extension LampSyncEditableModulePassTests {
             let result = try await a.library.makeInstalledModulesEditable(pickedAt: [LampExactID("study"): pick])
             #expect(result.map(\.verdict) == [.adopted])
             #expect(try await a.library.personalDeletionLedger().entry(.devotional, "b")?.presentSince == pick)
+        }
+    }
+
+    @Test func aHugeExternalPickStillAllowsDeletion() async throws {
+        try await withClients { a, _ in
+            try await install(writingFile("b"), in: a)
+            let result = try await a.library.makeInstalledModulesEditable(pickedAt: [LampExactID("study"): .max])
+            try #require(result.map(\.verdict) == [.adopted])
+            try #require(try await items(.devotional, in: a.library) == ["b"])
+            var ledger = LampPersonalDeletionLedger()
+            ledger.recordDeletion(.devotional, "b", at: LampPersonalSaveStamp.latest)
+            try await a.library.mergePersonalDeletionLedger(ledger)
+            try await a.library.applyPersonalDeletionLedger()
+            #expect(try await items(.devotional, in: a.library).isEmpty)
         }
     }
 

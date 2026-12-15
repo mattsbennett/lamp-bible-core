@@ -5009,7 +5009,7 @@ public actor LampLibrary {
     ) throws -> [AdoptionCandidate] {
         try installedModuleAdoption(preview: preview) { file in
             guard let time = pickedAt[LampExactID(file.module.id)], time > 0 else { return nil }
-            return time
+            return min(time, LampPersonalSaveStamp.latest)
         }
     }
 
