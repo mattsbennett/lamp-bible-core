@@ -1153,6 +1153,170 @@ extension LampSyncEditableModulePassTests {
         }
     }
 
+    /// A client that owns its records, removal queue and gather.
+    private func foreignPass(
+        _ client: Client, kinds: Set<LampPersonalDataKind> = [.notes],
+        additionalArchives: [LampSyncLocalFiles.Candidate] = [],
+        removals: [String: Int64] = [:],
+        plannedKinds: (LampSyncFileKind) -> Bool = { _ in true },
+        receiving: (LampSyncLibrarySide) async throws -> Void = { _ in },
+        check: (LampSyncLibrarySide.EditableCollections, LampSyncBundlePass.Gathered) throws -> Void = { _, _ in }
+    ) async throws -> LampSyncBundlePass.Outcome {
+        let library = client.library
+        let pending = try await library.pendingErasure()
+        var records = LampSyncFileRecords.load(fromLibraryAt: library.rootURL)
+        try #require(pending.paths.isEmpty)
+        let side = LampSyncLibrarySide(
+            library: library, workspace: client.root.appendingPathComponent("foreign"), pendingErasure: pending
+        ) { path in
+            try #require(try await client.store.read(path: path)).data
+        }
+        let pass = LampSyncBundlePass(store: client.store, library: side, source: client.source, now: { self.deletion })
+        var manifest = LampSyncLibraryManifest()
+        return try await pass.run(gathering: {
+            let installed = LampSyncLocalFiles.installedModules(try await library.installedModuleFiles())
+            let collections = try await side.editableCollections(
+                kinds: kinds, installed: installed.candidates + additionalArchives, manifest: manifest
+            ) { _ in "kjv-highlights" }
+            let archives = LampSyncLocalFiles.describe(collections.keptInstalled, digests: nil) { file, identity in
+                side.noteInstalledArchive(file, identity: identity)
+            }
+            var gathered = LampSyncBundlePass.Gathered()
+            gathered.local = archives.files + LampSyncLocalFiles.describe(collections.candidates).files
+            gathered.savedAt = collections.savedAt
+            gathered.refused = collections.refused
+            gathered.heldWithoutAFile = collections.heldWithoutAFile
+            gathered.withheld = collections.withheld
+            gathered.withheld.formUnion(try await side.withheldPictures(
+                memberPaths: Set(manifest.members.map(\.path)), queuedRemovals: removals
+            ))
+            gathered.deletedLocally = removals
+            try check(collections, gathered)
+            return gathered
+        }, records: &records, plannedKinds: plannedKinds, receiving: { snapshot in
+            manifest = snapshot.bundle.manifest
+            if let ledger = LampSyncBundleLedgers.personalDeletions(in: snapshot.bundle) {
+                try await side.applyPersonalDeletionLedger(ledger)
+            }
+            try await receiving(side)
+        })
+    }
+
+    @Test func aForeignGatherKeepsAnEditAfterATombstone() async throws {
+        try await withClients { a, b in
+            try await agree(.notes, a, b)
+            try await deleteAndPublish(a)
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion + 1) {
+                try await b.library.setPersonalVerseNote(reference: first, moduleID: "study", content: "Later")
+            }
+            let outcome = try await foreignPass(b)
+            #expect(outcome.failures.isEmpty)
+            #expect(outcome.uploaded.contains(notes))
+            #expect(try await items(.notes, in: b.library) == ["Later"])
+            #expect(try await items(.notes, in: b.reading(notes)) == ["Later"])
+        }
+    }
+
+    @Test func aForeignGatherFiltersInterruptedAdoptionAndRefusesAnAlias() async throws {
+        try await withClients { a, b in
+            try await install(olderFile(), in: a)
+            // A client can find a second spelling even on a volume where
+            // both spellings would name the same local file.
+            let alias = "Notes/Study.lamp"
+            try await install(LampPersonalNotesFile.archive([], moduleID: "Study"), id: "Study", in: b)
+            try await install(LampPersonalNotesFile.archive([], moduleID: "other"), id: "other", in: b)
+            let extra = LampSyncLocalFiles.installedModules(try await b.library.installedModuleFiles())
+            let outcome = try await foreignPass(a, additionalArchives: extra.candidates, receiving: { _ in
+                let adopted = try await LampLibrary.$beforeRemovingAdoptedInstall.withValue({ _ in
+                    throw CocoaError(.fileWriteNoPermission)
+                }) {
+                    try await a.library.makeInstalledModulesEditable()
+                }
+                try #require(adopted.map(\.verdict) == [.adoptedInstallPending])
+                try #require(try await a.library.installedModuleFiles().count == 1)
+            }, check: { collections, gathered in
+                #expect(collections.keptInstalled.map(\.path) == ["Notes/other.lamp"])
+                #expect(gathered.local.filter { $0.path == notes }.count == 1)
+                #expect(Set(gathered.refused.keys) == [alias])
+            })
+            #expect(outcome.failures.count == 1)
+            #expect(outcome.failures.first?.hasPrefix(alias) == true)
+        }
+    }
+
+    @Test(arguments: [LampModuleKind.notes, .devotional])
+    func aForeignGatherWithholdsOnlyPicturesOfAbsentModules(kind: LampModuleKind) async throws {
+        try await withClients { a, _ in
+            try await create(kind, in: a)
+            let archive = kind == .notes
+                ? try LampPersonalNotesFile.archive([], moduleID: "installed")
+                : try LampPersonalWritingFile.archive([], moduleID: "installed")
+            try await install(archive, id: "installed", in: a)
+            func picture(_ id: String) -> String {
+                kind == .notes ? "NoteMedia/\(id)/sun.png" : "WritingMedia/\(id)/a/sun.png"
+            }
+            let personal = kind == .notes ? "NoteMedia/notes/verse/sun.png" : "WritingMedia/writing/a/sun.png"
+            let queued = try LampSyncFolderLayout.modulePath(kind: LampSyncContentKind(kind), moduleID: "queued")
+            let arriving = try LampSyncFolderLayout.modulePath(kind: LampSyncContentKind(kind), moduleID: "arriving")
+            var manifest = LampSyncLibraryManifest()
+            let pictures = ["gone", "queued", "arriving", "study", "installed"].map(picture)
+            for path in pictures + [personal, queued, arriving] {
+                let revision = try await a.store.write(Data([42]), to: path, condition: .ifAbsent)
+                manifest = try manifest.recordingWrite(path, revision: revision, replacing: nil, at: deletion - 1)
+            }
+            try await a.store.seed(.init(manifest: manifest))
+            let outcome = try await foreignPass(
+                a, kinds: [kind == .notes ? .notes : .writing], removals: [queued: deletion],
+                plannedKinds: { $0.isMedia }, check: { _, gathered in
+                    #expect(gathered.withheld == [picture("gone"), picture("queued")])
+                }
+            )
+            #expect(outcome.failures.isEmpty)
+            #expect(a.store.downloads(of: picture("gone")) == 0)
+            #expect(a.store.downloads(of: picture("queued")) == 0)
+            #expect(a.store.downloads(of: picture("arriving")) == 1)
+            #expect(a.store.downloads(of: picture("study")) == 1)
+            #expect(a.store.downloads(of: picture("installed")) == 1)
+            #expect(a.store.downloads(of: personal) == 1)
+        }
+    }
+
+    @Test func aForeignGatherHoldsASetDroppedByTheLedger() async throws {
+        try await withClients { a, b in
+            let path = try await a.holding(.highlights).path
+            _ = try await b.pass()
+            try #require(try await b.library.highlightSets().map(\.id) == ["set-1"])
+            let before = a.store.downloads(of: path)
+            let outcome = try await foreignPass(b, kinds: [.highlights], receiving: { side in
+                var ledger = LampPersonalDeletionLedger()
+                ledger.recordDeletion(.highlightSet, "set-1", at: deletion)
+                try await side.applyPersonalDeletionLedger(ledger)
+                try #require(try await b.library.highlightSets().isEmpty)
+            }, check: { collections, gathered in
+                #expect(collections.candidates.isEmpty)
+                #expect(gathered.heldWithoutAFile == [path])
+            })
+            #expect(outcome.failures.isEmpty)
+            #expect(a.store.downloads(of: path) == before)
+        }
+    }
+
+    @Test func aForeignGatherWithholdsExportsAfterAnErase() async throws {
+        try await withClients { a, _ in
+            let path = try await a.holding(.notes).path
+            let original = try #require(a.store.body(at: path))
+            let outcome = try await foreignPass(a, receiving: { _ in
+                try await a.library.erasePersonalData(kinds: [.notes], keepingModules: true)
+            }, check: { collections, gathered in
+                #expect(collections.candidates.map(\.path) == [path])
+                #expect(gathered.withheld == [path])
+            })
+            #expect(outcome.failures.isEmpty)
+            #expect(outcome.uploaded.isEmpty)
+            #expect(a.store.body(at: path) == original)
+        }
+    }
+
     @Test func aForeignGatherGuardsInstallsAndSweepsDeletedWritings() async throws {
         let client = try Client()
         defer { client.remove() }

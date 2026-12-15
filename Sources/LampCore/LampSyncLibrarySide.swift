@@ -27,7 +27,7 @@ public typealias LampSyncLog = @Sendable (
 /// `editableCollections` on that same side, once per kind in any order.
 /// Before reading your records, forget `pendingErasure()`'s paths at every
 /// source, including every path under a listed folder. Pass that snapshot
-/// as `pendingErasure` so merges can detect a later erase. Call
+/// as `pendingErasure` so exports and merges can detect a later erase. Call
 /// `clearPendingErasure(_:)` with that snapshot once the records are saved.
 /// Apply the incoming personal ledger only through `applyPersonalDeletionLedger(_:)`
 /// and record each installed archive with `noteInstalledArchive(_:identity:)`.
@@ -39,11 +39,15 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// The published path identifies
     /// a personal collection even when the phone marks other modules editable.
     public static func mergedIntoTheLibrary(_ path: String) -> Bool {
+        mergedKind(of: path) != nil
+    }
+
+    private static func mergedKind(of path: String) -> LampPersonalDataKind? {
         switch LampSyncFolderLayout.kind(of: path) {
-        case .module(.highlights): true
-        case .module(.notes), .module(.devotionals):
-            LampSyncLocalDeletion.target(of: path) == .collection
-        default: false
+        case .module(.highlights): .highlights
+        case .module(.notes) where LampSyncLocalDeletion.target(of: path) == .collection: .notes
+        case .module(.devotionals) where LampSyncLocalDeletion.target(of: path) == .collection: .writing
+        default: nil
         }
     }
 
@@ -188,6 +192,10 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             let revisions = Dictionary(uniqueKeysWithValues: states.map { (LampExactID($0.module.id), $0.revision) })
             lock.withLock { self.modules[kind] = revisions }
             return states
+        }
+
+        func moduleIDs(of kind: LampModuleKind) -> Set<LampExactID> {
+            lock.withLock { Set((modules[kind] ?? [:]).keys) }
         }
 
         func revision(of id: String, kind: LampModuleKind) -> LampLibrary.PersonalRevision? {
@@ -1067,6 +1075,33 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         return republish
     }
 
+    /// The editable part of one gather. Describe the kept archives and
+    /// the exports together, recording archive identities only for the former.
+    public struct EditableCollections: Sendable {
+        /// Exports of the requested collections and their editable modules.
+        public let candidates: [LampSyncLocalFiles.Candidate]
+        /// Highlight sets with no module name, by display name or set ID.
+        public let skipped: [String]
+        /// Reasons to refuse paths, including installed IDs that collide
+        /// with an editable module but differ from its published path by bytes.
+        public let refused: [String: String]
+        /// Installed archives left after editable modules claim their paths.
+        public let keptInstalled: [LampSyncLocalFiles.Candidate]
+        /// Editable module save times in milliseconds since 1970, by path,
+        /// read with the revisions used to check removals. Date the personal
+        /// collections and highlight sets separately with `LampSyncSavedAt`.
+        public let savedAt: [String: Int64]
+        /// Merged members with no local file. The engine still requires an
+        /// install record before it treats one as held.
+        public let heldWithoutAFile: Set<String>
+        /// Exports affected by an erase since the side's `pendingErasure`
+        /// snapshot. Add these paths to `Gathered.withheld` for this pass.
+        public let withheld: Set<String>
+
+        // Installed pictures share the same folders as the editable modules.
+        let editableByKey: [String: LampEditableModule]
+    }
+
     /// The selected collections and their editable modules, exported ready
     /// to publish. Each call updates only the kinds it gathers.
     ///
@@ -1080,28 +1115,60 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// for deletion. To avoid publishing a second module for an existing set,
     /// ask the server first with `LampSyncHighlightModules.discover`. Only
     /// give a fresh name to a set with no module anywhere.
+    ///
+    /// Pass the installed candidates for this gather after adoption, and
+    /// the opening manifest to account for merged members without files.
+    /// With separate gathers, supply each archive only once, with its kind.
     public func editableCollections(
         kinds: Set<LampPersonalDataKind> = Set(LampPersonalDataKind.allCases),
+        installed: [LampSyncLocalFiles.Candidate] = [],
+        manifest: LampSyncLibraryManifest = .init(),
         highlightModuleID: (String) -> String?
-    ) async throws -> (candidates: [LampSyncLocalFiles.Candidate], skipped: [String], refused: [String: String]) {
+    ) async throws -> EditableCollections {
         let needsModules = kinds.contains(.notes) || kinds.contains(.writing)
         let modules = needsModules ? try await library.editableModuleSaveTimes() : []
-        return try await editableCollections(modules: modules, kinds: kinds, highlightModuleID: highlightModuleID)
+        return try await editableCollections(
+            modules: modules, kinds: kinds, installed: installed, manifest: manifest, highlightModuleID: highlightModuleID
+        )
     }
 
     func editableCollections(
         modules: [LampLibrary.EditableModuleState],
         kinds: Set<LampPersonalDataKind> = Set(LampPersonalDataKind.allCases),
+        installed: [LampSyncLocalFiles.Candidate],
+        manifest: LampSyncLibraryManifest,
         highlightModuleID: (String) -> String?
-    ) async throws -> (candidates: [LampSyncLocalFiles.Candidate], skipped: [String], refused: [String: String]) {
+    ) async throws -> EditableCollections {
         var candidates: [LampSyncLocalFiles.Candidate] = []
         var refused: [String: String] = [:]
+        var keptInstalled: [LampSyncLocalFiles.Candidate] = []
+        let byKey = Dictionary(
+            modules.map { (LampBookMediaFiles.fileSystemKey($0.module.id), $0.module) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        for candidate in installed {
+            guard candidate.kind == .module(.notes) || candidate.kind == .module(.devotionals),
+                  let id = LampSyncFolderLayout.remoteModuleID(of: candidate.path),
+                  let owner = byKey[LampBookMediaFiles.fileSystemKey(id)] else {
+                keptInstalled.append(candidate)
+                continue
+            }
+            // An interrupted conversion can leave both copies. Only the
+            // editable module may publish at its path or use its folder.
+            let path = try LampSyncFolderLayout.modulePath(kind: LampSyncContentKind(owner.kind), moduleID: owner.id)
+            if !LampExactID.same(path, candidate.path) {
+                refused[candidate.path] = "Its ID is in use by the editable module “\(owner.id)”."
+            }
+        }
+
+        var moduleTimes: [(id: String, kind: LampModuleKind, savedAt: Int64?)] = []
         func exportModules(_ states: [LampLibrary.EditableModuleState]) async throws {
             for state in states {
                 let module = state.module
                 try Task.checkCancellation()
                 let content = LampSyncContentKind(module.kind)
                 let path = try LampSyncFolderLayout.modulePath(kind: content, moduleID: module.id)
+                moduleTimes.append((module.id, module.kind, state.savedAt))
                 do {
                     let file = try await exportEditableModule(id: module.id, path: path)
                     candidates.append(.init(path: path, kind: .module(content), url: file))
@@ -1174,7 +1241,74 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                 moduleIDsBySet, existingSetIDs: sets.map(\.id)
             ))
         }
-        return (candidates, skipped, refused)
+        // An erase after the records were read can make an empty export
+        // look like an edit. Leave it to the pass that forgets its agreement.
+        let withheld: Set<String>
+        if let pendingErasure {
+            withheld = try await library.pathsErased(after: pendingErasure, among: candidates.map(\.path))
+        } else {
+            withheld = []
+        }
+
+        // The ledger can drop a set before the gather. Other notes and
+        // writing modules still need a file even if an older client recorded
+        // an install while folding their rows into a personal collection.
+        let produced = Set(keptInstalled.map(\.path)).union(candidates.map(\.path))
+        var heldWithoutAFile: Set<String> = []
+        for member in manifest.members where !produced.contains(member.path) {
+            if let kind = Self.mergedKind(of: member.path), kinds.contains(kind) {
+                heldWithoutAFile.insert(member.path)
+            }
+        }
+        let savedAt = LampSyncSavedAt.paths(
+            notesLastSaved: nil, writingsLastSaved: nil, highlightSets: [], highlightModuleIDs: [:],
+            decks: [], editableModules: moduleTimes
+        )
+        return EditableCollections(
+            candidates: candidates, skipped: skipped, refused: refused, keptInstalled: keptInstalled,
+            savedAt: savedAt, heldWithoutAFile: heldWithoutAFile, withheld: withheld, editableByKey: byKey
+        )
+    }
+
+    /// Pictures left on the server for absent notes and writing modules.
+    /// After gathering the personal kinds, pass the manifest's live member
+    /// paths and the removals still queued here. An arriving module needs
+    /// its pictures unless this pass will remove it. Add the result to
+    /// `LampSyncBundlePass.Gathered.withheld`.
+    public func withheldPictures(
+        memberPaths: Set<String>, queuedRemovals: [String: Int64]
+    ) async throws -> Set<String> {
+        try await withheldPictures(
+            memberPaths: memberPaths, queuedRemovals: queuedRemovals,
+            mediaMembers: memberPaths, installed: library.installedModules()
+        )
+    }
+
+    func withheldPictures(
+        memberPaths: Set<String>, queuedRemovals: [String: Int64],
+        mediaMembers: Set<String>, installed: [LampInstalledModule]
+    ) throws -> Set<String> {
+        let heldNotes = Set(installed.filter { $0.kind == .notes }.map { LampExactID($0.id) })
+            .union(gathered.moduleIDs(of: .notes))
+        let heldWritings = Set(installed.filter { $0.kind == .devotional }.map { LampExactID($0.id) })
+            .union(gathered.moduleIDs(of: .devotional))
+        var withheld: Set<String> = []
+        for path in mediaMembers {
+            try Task.checkCancellation()
+            let kind: LampSyncContentKind
+            guard let id = LampSyncFolderLayout.remoteModuleID(of: path) else { continue }
+            switch LampSyncFolderLayout.kind(of: path) {
+            case .noteMedia where id != Self.remoteNotesModuleID && !heldNotes.contains(LampExactID(id)):
+                kind = .notes
+            case .devotionalMedia where id != Self.remoteWritingModuleID && !heldWritings.contains(LampExactID(id)):
+                kind = .devotionals
+            default: continue
+            }
+            if let module = try? LampSyncFolderLayout.modulePath(kind: kind, moduleID: id),
+               memberPaths.contains(module), queuedRemovals[module] == nil { continue }
+            withheld.insert(path)
+        }
+        return withheld
     }
 
     private func exportEditableModule(id: String, path: String) async throws -> URL {

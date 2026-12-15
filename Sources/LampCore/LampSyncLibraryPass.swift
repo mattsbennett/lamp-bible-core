@@ -468,7 +468,7 @@ public struct LampSyncLibraryPass {
                     library: library, store: store, source: source,
                     exports: exports, staging: staging,
                     highlightModuleIDs: highlightModuleIDs, manifest: manifest,
-                    agreed: agreedAtStart, erased: erased, canDateInstalls: loaded != nil,
+                    agreed: agreedAtStart, canDateInstalls: loaded != nil,
                     passLibrary: passLibrary, learned: learned
                 )
                 migratedInstalledDates = gathered.migratedInstalledDates
@@ -678,37 +678,15 @@ public struct LampSyncLibraryPass {
         staging: URL,
         highlightModuleIDs: [String: String],
         manifest: LampSyncLibraryManifest,
-        agreed: LampSyncFileRecords, erased: LampLibrary.PendingErasure, canDateInstalls: Bool,
+        agreed: LampSyncFileRecords, canDateInstalls: Bool,
         passLibrary: LampSyncLibrarySide,
         learned: LampSyncLibrarySide.Learned
     ) async throws -> GatheredLibrary {
         var result = GatheredLibrary()
-        var candidates: [LampSyncLocalFiles.Candidate] = []
-
         let modules = try await library.installedModuleFiles()
         let placed = LampSyncLocalFiles.installedModules(modules, here: here)
         let states = try await library.editableModuleSaveTimes()
-        let editable = states.map(\.module)
-        let byKey = Dictionary(editable.map { (LampBookMediaFiles.fileSystemKey($0.id), $0) },
-                               uniquingKeysWith: { first, _ in first })
-        for candidate in placed.candidates {
-            guard candidate.kind == .module(.notes) || candidate.kind == .module(.devotionals),
-                  let id = LampSyncFolderLayout.remoteModuleID(of: candidate.path),
-                  let owner = byKey[LampBookMediaFiles.fileSystemKey(id)] else {
-                candidates.append(candidate)
-                continue
-            }
-            // An interrupted conversion can leave both copies. Only the
-            // editable module may publish at its path or use its folder.
-            let path = try LampSyncFolderLayout.modulePath(kind: LampSyncContentKind(owner.kind), moduleID: owner.id)
-            if !LampExactID.same(path, candidate.path) {
-                result.gathered.refused[candidate.path] = "Its ID is in use by the editable module “\(owner.id)”."
-            }
-        }
         result.gaps += placed.unplaceable
-        // Editable exports can share a module's path. Only the installed
-        // archive has a file date that can say when the reader chose it.
-        let installedArchives = Set(candidates.map(\.url))
 
         // A set can have different names on different servers. Discover this
         // server's name even when the library already has a name from elsewhere.
@@ -747,29 +725,16 @@ public struct LampSyncLibraryPass {
             }
         }
 
-        let collections = try await passLibrary.editableCollections(modules: states) { setID in
-            moduleIDs[setID]
-        }
-        // An erase between reading the records and exporting can make
-        // an empty export look like a local edit. Leave it to the pass
-        // that will forget its agreement, even on a second erase.
-        result.gathered.withheld.formUnion(try await library.pathsErased(
-            after: erased, among: collections.candidates.map(\.path)
-        ))
-        candidates += collections.candidates
+        let collections = try await passLibrary.editableCollections(
+            modules: states, installed: placed.candidates, manifest: manifest
+        ) { moduleIDs[$0] }
+        // Only installed archives have file dates that can date a pick.
+        let installedArchives = Set(collections.keptInstalled.map(\.url))
+        var candidates = collections.keptInstalled + collections.candidates
         result.skippedHighlightSets = collections.skipped
-        for (path, reason) in collections.refused { result.gathered.refused[path] = reason }
-
-        // A merged collection can leave no file, for example when the
-        // ledger drops the set. Only a recorded install supports that claim.
-        // Other notes and writing modules need an actual archive, even if an
-        // older client recorded the install while folding the rows into ours.
-        let produced = Set(candidates.map(\.path))
-        for member in manifest.members
-        where LampSyncLibrarySide.mergedIntoTheLibrary(member.path)
-            && !produced.contains(member.path) {
-            result.gathered.heldWithoutAFile.insert(member.path)
-        }
+        result.gathered.refused = collections.refused
+        result.gathered.withheld = collections.withheld
+        result.gathered.heldWithoutAFile = collections.heldWithoutAFile
 
         let writings = try await library.personalDevotionals()
         // The media the manifest already names. Disk discovery may only
@@ -808,7 +773,7 @@ public struct LampSyncLibraryPass {
         // A notes module's pictures, which are not inside its .lamp either.
         let notesModulePictures = LampSyncLocalFiles.noteModuleMedia(
             for: try await library.noteModuleMediaFilenames().filter {
-                byKey[LampBookMediaFiles.fileSystemKey($0.moduleID)] == nil
+                collections.editableByKey[LampBookMediaFiles.fileSystemKey($0.moduleID)] == nil
             },
             inLibraryAt: library.rootURL,
             fileManager: fileManager
@@ -823,7 +788,8 @@ public struct LampSyncLibraryPass {
             candidates: notesModulePictures.candidates, manifest: manifest
         )
 
-        for module in editable {
+        for state in states {
+            let module = state.module
             try Task.checkCancellation()
             let path = try LampSyncFolderLayout.modulePath(kind: LampSyncContentKind(module.kind), moduleID: module.id)
             do {
@@ -851,7 +817,7 @@ public struct LampSyncLibraryPass {
                   let id = LampSyncFolderLayout.remoteModuleID(of: path),
                   id != LampSyncLibrarySide.remoteWritingModuleID,
                   installedWritings.contains(LampExactID(id)),
-                  byKey[LampBookMediaFiles.fileSystemKey(id)] == nil else { return nil }
+                  collections.editableByKey[LampBookMediaFiles.fileSystemKey(id)] == nil else { return nil }
             return LampExactID(id)
         })
 
@@ -1178,26 +1144,9 @@ public struct LampSyncLibraryPass {
                 return unrecordedModules.contains(path)
             }
         }
-        // Pictures stay on the server. A module arriving this pass needs
-        // them, but one we are about to tombstone must not fetch them back.
-        let heldNotes = Set(modulesHere.filter { $0.kind == .notes }.map { LampExactID($0.id) })
-            .union(editable.filter { $0.kind == .notes }.map { LampExactID($0.id) })
-        let heldWritings = installedWritings.union(editable.filter { $0.kind == .devotional }.map { LampExactID($0.id) })
-        for path in mediaMembers {
-            try Task.checkCancellation()
-            let kind: LampSyncContentKind
-            guard let id = LampSyncFolderLayout.remoteModuleID(of: path) else { continue }
-            switch LampSyncFolderLayout.kind(of: path) {
-            case .noteMedia where id != LampSyncLibrarySide.remoteNotesModuleID && !heldNotes.contains(LampExactID(id)):
-                kind = .notes
-            case .devotionalMedia where id != LampSyncLibrarySide.remoteWritingModuleID && !heldWritings.contains(LampExactID(id)):
-                kind = .devotionals
-            default: continue
-            }
-            if let module = try? LampSyncFolderLayout.modulePath(kind: kind, moduleID: id),
-               memberPaths.contains(module), removals[module] == nil { continue }
-            result.gathered.withheld.insert(path)
-        }
+        result.gathered.withheld.formUnion(try passLibrary.withheldPictures(
+            memberPaths: memberPaths, queuedRemovals: removals, mediaMembers: mediaMembers, installed: modulesHere
+        ))
         // Sources too, now that one can be deleted. A reader who removes a
         // source and attaches another at the same name before the next pass
         // would otherwise have the queued deletion win: the path tombstoned,
@@ -1358,9 +1307,9 @@ public struct LampSyncLibraryPass {
             decks: decks.candidates.compactMap { candidate in
                 guard let modified = LampFileModification.date(of: candidate.url) else { return nil }
                 return (candidate.path, modified)
-            },
-            editableModules: states.map { ($0.module.id, $0.module.kind, $0.savedAt) }
+            }
         )
+        result.gathered.savedAt.merge(collections.savedAt) { _, module in module }
         for (path, saved) in installedTimes {
             guard let entry = manifest.entry(at: path), let revision = entry.revision,
                   LampSyncSavedAt.prefersLocalInstall(savedAt: saved, over: entry) else { continue }
