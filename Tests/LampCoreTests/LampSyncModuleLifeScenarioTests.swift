@@ -38,12 +38,17 @@ struct LampSyncModuleLifeScenarioTests {
         try await LampLibrary.$fixedMilliseconds.withValue(deletion + 20_000) {
             for round in 1...6 {
                 for client in clients {
+                    let bundle = LampSyncFolderLayout.bundlePath
+                    let before = try await client.store.revision(path: bundle)
                     let taken = try await client.pass(adoptsEditableModules: true)
                     let result = try #require(client.lastResult)
                     try #require(result.outcome.failures.isEmpty)
                     try #require(result.outcome.changedDuringPass.isEmpty)
                     if round > 4 {
                         #expect(taken.isEmpty)
+                        #expect(result.outcome.reaped.isEmpty)
+                        // The manifest is part of the bundle. Even an identical write changes its revision.
+                        #expect(try await client.store.revision(path: bundle) == before)
                         #expect(result.adoption.isEmpty)
                         #expect(result.outcome.uploaded.isEmpty)
                         #expect(result.outcome.tombstoned.isEmpty)
@@ -79,8 +84,10 @@ struct LampSyncModuleLifeScenarioTests {
             #expect(try await b.library.personalDeletionLedger() == before)
 
             try await settle([b, a])
-            #expect(try await a.library.editableModule(id: "study") == nil)
-            #expect(try await a.library.installedModuleFiles().isEmpty)
+            for client in [a, b] {
+                #expect(try await client.library.editableModule(id: "study") == nil)
+                #expect(try await client.library.installedModuleFiles().isEmpty)
+            }
             #expect(a.store.body(at: path) == nil)
         }
     }

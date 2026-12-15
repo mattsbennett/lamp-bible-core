@@ -19,6 +19,17 @@ struct LampSyncFileRecordsTests {
         URL(string: "https://dav.example.com/sync/")!
     )
 
+    @Test func datingWithoutAnActiveSourceRecognisesAgreedAndUnknownBytes() {
+        let path = "Notes/study.lamp"
+        var records = LampSyncFileRecords()
+        let unknown = LampSyncFileRecords.Record(installedRevision: "old")
+        records.sources["first", default: .init()].files[path] = unknown
+        let match = LampSyncFileRecords.Record(uploadedDigest: "agreed")
+        records.sources["second", default: .init()].files[path] = match
+        #expect(records.recordForDatingInstalledModule(path, in: nil, digest: "agreed") == match)
+        #expect(records.recordForDatingInstalledModule(path, in: nil, digest: "other") == unknown)
+    }
+
     @Test func recoveryDistinguishesMissingEmptyAndUnreadableRecords() throws {
         let root = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }

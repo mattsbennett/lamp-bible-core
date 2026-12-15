@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Testing
 @testable import LampCore
 @testable import LampModuleKit
@@ -1099,20 +1100,30 @@ struct SyncModelConformanceTests {
     }
 
     @Test func adoptedItem() throws {
-        try conform("adoptedItem") { f in
-            let picked = Int64(f[1])
-            let own = Int(f[2])!
-            var ledger = LampPersonalDeletionLedger()
-            ledger.set(.init(presentSince: Int64(f[3]), deletedAt: Int64(f[4])), kind: .note, key: "a")
-            let decision = LampSyncEditableModules.adoptionKeeps(
-                first: f[0] == "true", pickedAt: picked,
-                ledgerDeletes: ledger.isDeleted(.note, "a", itemModified: own)
-            )
-            if decision.recordsPresence {
-                guard let picked else { return false }
-                ledger.recordPresence(.note, "a", at: max(picked, Int64(own) * 1_000))
+        let queue = try DatabaseQueue()
+        try queue.write { db in
+            try db.execute(sql: """
+                CREATE TABLE personal_sync_ledger (
+                    kind TEXT, item_key TEXT, present_since INTEGER, deleted_at INTEGER,
+                    PRIMARY KEY (kind, item_key)
+                )
+                """)
+            try conform("adoptedItem") { f in
+                let own = Int(f[2])!
+                try db.execute(sql: """
+                    INSERT OR REPLACE INTO personal_sync_ledger VALUES (?, 'a', ?, ?)
+                    """, arguments: [LampPersonalItemKind.note.rawValue, Int64(f[3]), Int64(f[4])])
+                let entry = try LampPersonalLedgerStore.entry(db, .note, "a")
+                let decision = LampSyncEditableModules.adoptionKeeps(
+                    held: f[0] == "true" ? nil : .init(name: "Study", renamedAt: nil), pickedAt: Int64(f[1])
+                )
+                let keeps = decision.keepDeleted || entry?.isDeleted(itemModified: own) != true
+                if let picked = decision.presentAt {
+                    try LampPersonalLedgerStore.recordSave(db, .note, "a", at: max(picked, Int64(own) * 1_000))
+                }
+                let after = try LampPersonalLedgerStore.entry(db, .note, "a")
+                return keeps == (f[5] == "true") && after?.presentSince == Int64(f[6])
             }
-            return decision.keeps == (f[5] == "true") && ledger.entry(.note, "a")?.presentSince == Int64(f[6])
         }
     }
 

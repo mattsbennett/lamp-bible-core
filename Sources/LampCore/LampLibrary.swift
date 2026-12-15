@@ -3177,7 +3177,7 @@ public actor LampLibrary {
         try validateIdentifier(identifier)
         /// Writes the row, dated by `stamp` (milliseconds), or with the
         /// writing's own time when there is none.
-        func writeRow(_ db: Database, moduleName: String, stamp: Int64?) throws -> LampDevotional {
+        func writeRow(_ db: Database, moduleName: String, stamp: Int64?) throws -> (saved: LampDevotional, storedSecond: Int) {
             let prior = try Row.fetchOne(
                 db, sql: "SELECT content, content_json, media_json FROM personal_devotionals WHERE id = ?",
                 arguments: [identifier]
@@ -3185,7 +3185,7 @@ public actor LampLibrary {
             let priorContent: String? = prior?["content"]
             let storedContentJSON: String? = prior?["content_json"]
             let storedMediaJSON: String? = prior?["media_json"]
-            let now = Date()
+            let now = Date(timeIntervalSince1970: Double(Self.nowMilliseconds()) / 1_000)
             let created = devotional.created ?? now
             // A conditional save — an import's, an undo's — writes exactly
             // what it is given, so a copy with no media or blocks can be put
@@ -3269,7 +3269,7 @@ public actor LampLibrary {
                     Int(created.timeIntervalSince1970),
                     storedSecond,
                 ])
-            return saved
+            return (saved, storedSecond)
         }
 
         /// The copy as stored, for a caller that is handed it.
@@ -3306,12 +3306,12 @@ public actor LampLibrary {
             // time, and nothing held is checked.
             if preserveLastModified {
                 assert(notNewerThan == nil && !mustBeStored && datedAfter == nil, "a copy from sync is never held")
-                let saved = try writeRow(db, moduleName: name, stamp: nil)
+                let (saved, storedSecond) = try writeRow(db, moduleName: name, stamp: nil)
                 if recordingPresence {
                     // At its own time, where that is ahead of the clock: a
                     // presence left behind the second it is stored as is not
                     // read as the record of this save.
-                    let own = saved.lastModified.map(LampPersonalSaveStamp.stamp(of:)) ?? 0
+                    let own = LampPersonalSaveStamp.stamp(of: Date(timeIntervalSince1970: Double(storedSecond)))
                     try LampPersonalLedgerStore.recordSave(
                         db, .devotional, saved.id, at: max(presenceAt ?? Self.nowMilliseconds(), own)
                     )
@@ -3336,7 +3336,7 @@ public actor LampLibrary {
             let outcome = try LampPersonalLedgerStore.saveHeld(
                 db, .devotional, identifier, storedSecondStatement: Self.heldWritingRevisionStatement,
                 held: held, datedAfter: datedAfter, now: Self.nowMilliseconds(),
-                write: { stamp in written = try writeRow(db, moduleName: name, stamp: stamp) }
+                write: { stamp in written = try writeRow(db, moduleName: name, stamp: stamp).saved }
             )
             switch outcome {
             case .newer: return .refused
@@ -4985,8 +4985,10 @@ public actor LampLibrary {
         try installedModuleAdoption(preview: true, records: localAdoptionRecords(), source: nil)
     }
 
+    /// Preview using the exact ID installedModuleFiles reports for each pick.
+    /// Omitted or nonpositive times in milliseconds mean undated copies.
     public func editableModuleAdoptionCandidates(pickedAt: [LampExactID: Int64]) throws -> [AdoptionCandidate] {
-        try installedModuleAdoption(preview: true) { pickedAt[LampExactID($0.module.id)] }
+        try installedModuleAdoption(preview: true, pickedAt: pickedAt)
     }
 
     @discardableResult
@@ -4995,10 +4997,20 @@ public actor LampLibrary {
     }
 
     /// For a client keeping its own records. Supply the time of each hand
-    /// choice in milliseconds by module ID. Omit undated copies.
+    /// choice in milliseconds keyed by the exact ID installedModuleFiles reports.
+    /// Omitted or nonpositive times mean undated copies.
     @discardableResult
     public func makeInstalledModulesEditable(pickedAt: [LampExactID: Int64]) throws -> [AdoptionCandidate] {
-        try installedModuleAdoption(preview: false) { pickedAt[LampExactID($0.module.id)] }
+        try installedModuleAdoption(preview: false, pickedAt: pickedAt)
+    }
+
+    private func installedModuleAdoption(
+        preview: Bool, pickedAt: [LampExactID: Int64]
+    ) throws -> [AdoptionCandidate] {
+        try installedModuleAdoption(preview: preview) { file in
+            guard let time = pickedAt[LampExactID(file.module.id)], time > 0 else { return nil }
+            return time
+        }
     }
 
     func makeInstalledModulesEditable(records: LampSyncFileRecords?, source: String) throws -> [AdoptionCandidate] {
@@ -5656,13 +5668,13 @@ public actor LampLibrary {
         )
         // A held record means a retry only for adoption. A client converting
         // its own store can create the record before bringing in the items.
-        let picked = adopting && held == nil ? pickedAt : nil
-        let keepDeleted = firstConversion || picked != nil
+        let adoption = LampSyncEditableModules.adoptionKeeps(held: held, pickedAt: adopting ? pickedAt : nil)
+        let keepDeleted = firstConversion || adoption.keepDeleted
         switch archive.items {
         case .notes(let notes, let media):
             let result = try mergeImportedNotes(
                 notes, destination: id, forSync: forSync, firstConversion: keepDeleted,
-                presentAt: picked, carriesMedia: media, refusedVerses: archive.refusedVerses, in: db
+                presentAt: adoption.presentAt, carriesMedia: media, refusedVerses: archive.refusedVerses, in: db
             )
             return EditableModuleImportResult(
                 module: module, heldRecord: held, arrivedRecord: record,
@@ -5673,7 +5685,7 @@ public actor LampLibrary {
         case .writings(let writings):
             let (result, beyond) = try mergeImportedWritings(
                 writings, destination: id, forSync: forSync, firstConversion: keepDeleted,
-                presentAt: picked, refusedIDs: archive.refusedWritingIDs, in: db
+                presentAt: adoption.presentAt, refusedIDs: archive.refusedWritingIDs, in: db
             )
             return EditableModuleImportResult(
                 module: module, heldRecord: held, arrivedRecord: record,

@@ -1433,6 +1433,70 @@ extension LampSyncEditableModulePassTests {
         }
     }
 
+    // Let the gather inspect the queued removal, then withdraw it before
+    // planning. A deletion still submitted to the planner takes precedence
+    // over any local file, whatever date the gather supplied.
+    private func passWithRemovalWithdrawn(_ path: String, in client: Client) async throws {
+        let root = client.library.rootURL
+        _ = try await client.pass(adoptsEditableModules: true, whileGathering: {
+            do { try LampSyncRemovedModules.forget([path], inLibraryAt: root) }
+            catch { Issue.record(error) }
+        })
+    }
+
+    @Test func aQueuedRemovalDatesAReadOnlyRepickOfAgreedBytes() async throws {
+        try await withClients { a, b in
+            let bytes = try olderFile(flag: 0.databaseValue)
+            try await install(bytes, in: a)
+            _ = try await a.pass()
+            _ = try await b.pass()
+            for client in [a, b] {
+                try await client.library.remove(moduleID: "study")
+                try LampSyncRemovedModules.update(inLibraryAt: client.library.rootURL) {
+                    $0.record(notes, at: deletion)
+                }
+            }
+            // Only B publishes the deletion. A still remembers the original bytes.
+            _ = try await b.pass()
+            try #require(b.lastOutcome?.tombstoned == [notes])
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion + 10_000) {
+                try await install(bytes, in: a)
+            }
+            try #require(a.record(notes)?.uploadedDigest == LampSyncContentRevision.digest(for: bytes))
+            try #require(LampSyncRemovedModules.load(fromLibraryAt: a.library.rootURL).removedAt[notes] == deletion)
+            try await passWithRemovalWithdrawn(notes, in: a)
+            #expect(a.lastResult?.adoption.map(\.verdict) == [.leftInstalled(.readOnly)])
+            #expect(a.lastOutcome?.failures == [])
+            #expect(a.lastOutcome?.uploaded == [notes])
+            #expect(a.lastOutcome?.deletedLocally == [])
+            #expect(a.store.body(at: notes) == bytes)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func unreadableRecordsDateOnlyAPathRemovedHere(removedHere: Bool) async throws {
+        try await withClients { a, _ in
+            let path = "Books/study.lamp"
+            let file = try SyncModuleFixture.studyBook(in: a.root)
+            let manifest = try LampSyncLibraryManifest().removing(path, at: deletion, revision: nil)
+            try await a.store.seed(.init(manifest: manifest))
+            let root = a.library.rootURL
+            if removedHere {
+                try await a.library.install(from: file)
+                try await a.library.remove(moduleID: "study")
+                try LampSyncRemovedModules.update(inLibraryAt: root) { $0.record(path, at: deletion) }
+            }
+            _ = try await LampLibrary.$fixedMilliseconds.withValue(deletion + 10_000) {
+                try await a.library.install(from: file)
+            }
+            try Data("broken".utf8).write(to: LampSyncFileRecords.url(inLibraryAt: root))
+            try await passWithRemovalWithdrawn(path, in: a)
+            #expect(a.lastOutcome?.failures == [])
+            #expect(a.lastOutcome?.uploaded.contains(path) == removedHere)
+            #expect(a.lastOutcome?.deletedLocally == (removedHere ? [] : [path]))
+        }
+    }
+
     @Test func aReadOnlyFileIsNeverAdopted() async throws {
         try await withClients { a, _ in
             try await install(olderFile(flag: 0.databaseValue), in: a)
@@ -1511,6 +1575,69 @@ extension LampSyncEditableModulePassTests {
         #expect(attempts.lines == imports)
         #expect(actual.map(\.verdict) == [verdict])
         #expect(actual.map(\.verdict) == preview.map(\.verdict))
+    }
+
+    @Test func anExternalPickRecordsTheSuppliedTime() async throws {
+        try await withClients { a, _ in
+            try await install(writingFile("b"), in: a)
+            let pick = deletion + 123
+            let result = try await a.library.makeInstalledModulesEditable(pickedAt: [LampExactID("study"): pick])
+            #expect(result.map(\.verdict) == [.adopted])
+            #expect(try await a.library.personalDeletionLedger().entry(.devotional, "b")?.presentSince == pick)
+        }
+    }
+
+    private func installDeletedWritingHeldElsewhere(in client: Client) async throws {
+        try await install(writingFile("b"), in: client)
+        try await holdWriting("b", in: client)
+        var ledger = LampPersonalDeletionLedger()
+        ledger.recordDeletion(.devotional, "b", at: deletion)
+        try await client.library.mergePersonalDeletionLedger(ledger)
+        try #require(try await client.library.personalDevotional(id: "b") != nil)
+    }
+
+    @Test(arguments: [Int64(-1), 0, 1])
+    func externalPickPreviewMatchesAdoption(time: Int64) async throws {
+        try await withClients { a, _ in
+            try await installDeletedWritingHeldElsewhere(in: a)
+            let dates = [LampExactID("study"): time]
+            let preview = try await a.library.editableModuleAdoptionCandidates(pickedAt: dates)
+            let actual = try await a.library.makeInstalledModulesEditable(pickedAt: dates)
+            let expected: LampLibrary.EditableModuleAdoption = time > 0
+                ? .leftInstalled(.itemsHeldElsewhere(["b"])) : .adopted
+            #expect(preview.map(\.verdict) == [expected])
+            #expect(actual.map(\.verdict) == [expected])
+            #expect(actual.map(\.module) == preview.map(\.module))
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func previewAppliesTheInstalledDateToADeletedWriting(picked: Bool) async throws {
+        try await withClients { a, _ in
+            if picked { try LampSyncFileRecords().save(toLibraryAt: a.library.rootURL) }
+            try await installDeletedWritingHeldElsewhere(in: a)
+            try await checkAdoption(
+                a.library, imports: 1, verdict: picked ? .leftInstalled(.itemsHeldElsewhere(["b"])) : .adopted
+            )
+        }
+    }
+
+    @Test func aWritingRecordsItsStoredSecondAndUsesTheLibraryClockWhenUndated() async throws {
+        try await withClients { a, _ in
+            let clock = deletion - 10_000
+            let later = Date(timeIntervalSince1970: Double(deletion) / 1_000 + 0.875)
+            for (id, date) in [("dated", later), ("undated", nil)] {
+                _ = try await a.library.savePersonalDevotional(LampDevotional(
+                    id: id, moduleID: LampPersonalModule.writing.id, moduleName: "My Writing",
+                    title: id, content: id, lastModified: date
+                ), preserveLastModified: true, onlyOver: nil)
+            }
+            let ledger = try await a.library.personalDeletionLedger()
+            #expect(ledger.entry(.devotional, "dated")?.presentSince == deletion)
+            #expect(ledger.entry(.devotional, "undated")?.presentSince == clock)
+            let stored = try await a.library.personalDevotional(id: "undated")
+            #expect(stored?.lastModified == Date(timeIntervalSince1970: Double(clock) / 1_000))
+        }
     }
 
     @Test func aRefusedWritingSkipsUnchangedImports() async throws {
