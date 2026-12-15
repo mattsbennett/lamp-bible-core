@@ -399,3 +399,6 @@ phone’s library from unfollowing a plan on every device.
 
 0179 (a later local pick wins over an installed module’s manifest write)
 covers which whole archive survives when both copies changed.
+
+0180 (a merge that kept something the arriving file lacks sends its export
+back) covers when a download must also publish the merged rows.

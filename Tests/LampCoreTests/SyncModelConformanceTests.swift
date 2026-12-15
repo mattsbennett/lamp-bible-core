@@ -96,7 +96,7 @@ struct SyncModelConformanceTests {
     /// Every rule the model prints, with the Swift decision it describes.
     static let checkedRules: Set<String> = [
         "moduleRecord", "moduleRecordStamp", "moduleFileReadOnly", "adoptsInstalled", "arrivalRoute", "moduleExportAgreed", "moduleRemoval",
-        "decide", "importOutcome", "landing", "tombstone", "tombstoneSecondsCopy", "tombstoneMerge", "baselessReading",
+        "fileAnswers", "exportAnswersTheFile", "decide", "importOutcome", "landing", "tombstone", "tombstoneSecondsCopy", "tombstoneMerge", "baselessReading",
         "namesSameRevision", "needsImport", "preferenceMerge", "replaceFile", "deckPull",
         "mergeMembership", "chooseWholeValue", "chooseReading", "folderSealAccepts",
         "confirmWrite", "webDAVPresence", "webDAVDirectoryReady",
@@ -235,6 +235,19 @@ struct SyncModelConformanceTests {
             name(LampSyncMerge.decide(
                 localModified: Int(f[0]), incomingModified: Int(f[1]), sameContent: f[2] == "true"
             )) == f[3]
+        }
+    }
+
+    @Test func fileAnswers() throws {
+        try conform("fileAnswers") { f in
+            let outcomes: [LampSyncImportOutcome] = [.takeIncoming, .keepLocal, .setAside, .stop]
+            guard let outcome = outcomes.first(where: { String(describing: $0) == f[0] }) else { return false }
+            return LampSyncMerge.fileAnswers(outcome, sameContent: f[1] == "true") == (f[2] == "true")
+        }
+        try conform("exportAnswersTheFile") { f in
+            LampSyncMerge.exportAnswersTheFile(
+                unchanged: f[0] == "true", heldBeyondFile: f[1] == "true"
+            ) == (f[2] == "true")
         }
     }
 

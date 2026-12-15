@@ -52,6 +52,264 @@ struct LampSyncEditableModulePassTests {
         try #require(b.lastOutcome?.failures == [])
     }
 
+    typealias Collection = LampSyncLibraryPassInstallChecksTests.Collection
+
+    private func requireAgreedExport(_ client: Client, _ path: String) async throws {
+        let side = LampSyncLibrarySide(
+            library: client.library, workspace: client.root.appendingPathComponent(UUID().uuidString),
+            readRemote: { _ in throw CocoaError(.fileReadNoSuchFile) }
+        )
+        let files = try await side.editableCollections { _ in LampSyncFolderLayout.remoteModuleID(of: path) }
+        let file = try #require(files.candidates.first { $0.path == path })
+        let digest = try LampSyncContentRevision.digest(forFileAt: file.url)
+        try #require(client.record(path)?.uploadedDigest == digest)
+    }
+
+    /// The receiving pass can still take in a repair. Neither library
+    /// has anything more to publish, including in two further rounds.
+    private func settle(_ a: Client, _ b: Client) async throws {
+        for client in [a, b] {
+            _ = try await client.pass()
+            try #require(client.lastOutcome?.failures == [])
+            try #require(client.lastOutcome?.uploaded == [])
+        }
+        for _ in 0..<2 {
+            try await a.expectQuietPass()
+            try await b.expectQuietPass()
+        }
+    }
+
+    private func holdsItem(_ kind: Collection, in library: LampLibrary) async throws -> Bool {
+        switch kind {
+        case .notes: return try await !library.verseNotes(reference: first).isEmpty
+        case .notesModule: return try await !library.verseNotes(reference: first, moduleID: "study").isEmpty
+        case .writing: return try await library.personalDevotional(id: "advent") != nil
+        case .writingModule: return try await library.storedWriting(moduleID: "study", id: "advent") != nil
+        case .highlights:
+            return try await !library.verseHighlights(translationID: "KJVs", reference: 19_001_001).isEmpty
+        }
+    }
+
+    @Test(arguments: Collection.allCases)
+    func aRestoredItemGoesBackUpOnDownload(_ kind: Collection) async throws {
+        try await withClients { a, b in
+            let path = try await b.holding(kind).path
+            let original = b.root.appendingPathComponent("original.lamp")
+            try #require(b.store.body(at: path)).write(to: original)
+            if kind == .notesModule || kind == .writingModule {
+                _ = try await a.library.importEditableModule(from: original)
+            }
+            _ = try await a.pass()
+            _ = try await b.pass()
+            try #require(try await holdsItem(kind, in: a.library))
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion) {
+                switch kind {
+                case .notes, .notesModule:
+                    let id = kind == .notes ? LampPersonalModule.notes.id : "study"
+                    try await a.library.deleteVerseNote(id: LampLibrary.noteID(moduleID: id, reference: first))
+                case .writing: try await a.library.deletePersonalDevotional(id: "advent")
+                case .writingModule: try await a.library.deleteEditableModuleWriting(moduleID: "study", id: "advent")
+                case .highlights: try await a.library.deleteVerseHighlights(setID: "set-1", reference: 19_001_001)
+                }
+            }
+            _ = try await a.pass()
+            try #require(a.lastOutcome?.uploaded == [path])
+            try #require(try await !holdsItem(kind, in: a.library))
+
+            // The ledger reached B before the changed file. A hand import
+            // now moves presence while restoring the exact agreed export.
+            try await b.library.mergePersonalDeletionLedger(a.library.personalDeletionLedger())
+            try await b.library.applyPersonalDeletionLedger()
+            try #require(try await !holdsItem(kind, in: b.library))
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion + 10_000) {
+                switch kind {
+                case .notesModule, .writingModule: _ = try await b.library.importEditableModule(from: original)
+                case .writing: _ = try await b.library.importPersonalDevotional(from: original)
+                case .notes, .highlights: _ = try await b.library.importPersonalStudyData(from: original)
+                }
+            }
+            try await requireAgreedExport(b, path)
+            _ = try await b.pass()
+            try #require(b.lastOutcome?.failures == [])
+            #expect(b.lastOutcome?.reconciled == [path])
+            #expect(b.lastOutcome?.installed.contains(path) == false)
+            #expect(b.lastOutcome?.uploaded == [path])
+            try await settle(a, b)
+            #expect(try await holdsItem(kind, in: a.library))
+            #expect(try await holdsItem(kind, in: b.library))
+        }
+    }
+
+    private final class MissingRevision: LampSyncLibraryPassInstallChecksTests.MemoryStore, @unchecked Sendable {
+        @TaskLocal static var omit = false
+
+        override func read(path: String, into url: URL) async throws -> LampSyncDownloadedFile? {
+            guard let file = try await super.read(path: path, into: url) else { return nil }
+            return Self.omit && path == "Writing/writing.lamp" ? LampSyncDownloadedFile(url: file.url, revision: nil) : file
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func anEmptiedCollectionGetsItsWritingBack(missingRevision: Bool) async throws {
+        let a = try Client(sharing: MissingRevision())
+        let b = try Client(sharing: a.store)
+        defer { a.remove(); b.remove() }
+        _ = try await a.pass()
+        _ = try await b.pass()
+        _ = try await a.pass()
+        let path = try await b.holding(.writing).path
+        let empty = try await a.library.personalArchive(.writing, moduleID: "writing")
+        _ = try await a.store.write(empty, to: path, condition: .unconditional)
+        try await requireAgreedExport(b, path)
+        _ = try await MissingRevision.$omit.withValue(missingRevision) { try await b.pass() }
+        try #require(b.lastOutcome?.failures == [])
+        if missingRevision {
+            #expect(b.lastOutcome?.uploaded == [])
+            #expect(b.record(path)?.uploadedDigest == LampSyncContentRevision.digest(for: empty))
+            _ = try await b.pass()
+        }
+        #expect(b.lastOutcome?.uploaded == [path])
+        try await settle(a, b)
+        #expect(try await holdsItem(.writing, in: a.library))
+    }
+
+    @Test func aLaterNoteAndAnIncomingVerseGoUpTogether() async throws {
+        try await withClients { a, b in
+            let path = try await b.holding(.notes).path
+            _ = try await a.pass()
+            _ = try await b.pass()
+            let store = b.store
+            let rows = [
+                LampVerseNote(id: "old", reference: first, content: "Old", lastModified: modified),
+                LampVerseNote(id: "extra", reference: first + 1, content: "Extra", lastModified: modified)
+            ]
+            let file = try LampPersonalNotesFile.archive(rows, moduleID: "notes")
+            _ = try await store.write(file, to: path, condition: .unconditional)
+            // A second revision between listing and GET. Only the latter
+            // authorizes the repair, and it must carry both verses.
+            store.beforeDownload(path) {
+                _ = try await store.write(file, to: path, condition: .unconditional)
+            }
+            try await requireAgreedExport(b, path)
+            _ = try await b.pass()
+            #expect(b.lastOutcome?.uploaded == [path])
+            try #require(b.lastOutcome?.failures == [])
+            try await settle(a, b)
+            for client in [a, b] {
+                #expect(try await client.library.verseNotes(reference: first).first?.content == "In the beginning.")
+                #expect(try await client.library.verseNotes(reference: first + 1).first?.content == "Extra")
+            }
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func aMissingThemeOrAnOlderSetGoesBackUp(theme: Bool) async throws {
+        try await withClients { a, b in
+            let path = try await b.holding(.highlights).path
+            _ = try await a.pass()
+            _ = try await b.pass()
+            let database = a.root.appendingPathComponent("changed.sqlite")
+            try LampZlib.decompress(#require(a.store.body(at: path)), to: database)
+            let queue = try DatabaseQueue(path: database.path)
+            try await queue.write { db in
+                try db.execute(sql: theme ? "DELETE FROM highlight_themes"
+                               : "UPDATE highlight_meta SET last_modified = 1, name = 'Old'")
+            }
+            try queue.close()
+            let file = try LampZlib.compress(Data(contentsOf: database))
+            _ = try await a.store.write(file, to: path, condition: .unconditional)
+            try await requireAgreedExport(b, path)
+            _ = try await b.pass()
+            #expect(b.lastOutcome?.uploaded == [path])
+            try await settle(a, b)
+            let sent = try await b.reading(path)
+            #expect(try await sent.highlightThemes(setID: "set-1").first?.name == "Promises")
+            #expect(try await sent.highlightSets().first?.name == "Psalms")
+        }
+    }
+
+    @Test func enrichingAWritingStillPublishesItsLaterSecond() async throws {
+        try await withClients { a, b in
+            let path = try await b.holding(.writing).path
+            _ = try await a.pass()
+            _ = try await b.pass()
+            let local = try #require(try await b.library.personalDevotional(id: "advent"))
+            try #require(local.mediaJSON == nil)
+            let older = LampDevotional(
+                id: local.id, moduleID: local.moduleID, moduleName: local.moduleName,
+                title: local.title, content: local.content, mediaJSON: "[]",
+                created: local.created, lastModified: modified
+            )
+            let file = try LampPersonalWritingFile.archive([older], moduleID: "writing")
+            _ = try await a.store.write(file, to: path, condition: .unconditional)
+            try await requireAgreedExport(b, path)
+            _ = try await b.pass()
+            #expect(b.lastOutcome?.uploaded == [path])
+            try await settle(a, b)
+            let sent = try await b.reading(path).personalDevotional(id: "advent")
+            #expect(sent?.lastModified == local.lastModified)
+            #expect(sent?.mediaJSON == "[]")
+        }
+    }
+
+    @Test func aCompleteDownloadRecordsTheLocalEncoding() async throws {
+        try await withClients { a, b in
+            let path = try await b.holding(.notes).path
+            _ = try await a.pass()
+            _ = try await b.pass()
+            let own = try #require(b.record(path)?.uploadedDigest)
+            let other = try LampSyncEditableInstallChecks.respelled(#require(b.store.body(at: path)), at: path)
+            _ = try await a.store.write(other, to: path, condition: .unconditional)
+            try await requireAgreedExport(b, path)
+            _ = try await b.pass()
+            #expect(b.lastOutcome?.installed.contains(path) == true)
+            try #require(b.lastOutcome?.uploaded == [])
+            try #require(b.record(path)?.uploadedDigest == own)
+            #expect(own != LampSyncContentRevision.digest(for: other))
+            try await settle(a, b)
+        }
+    }
+
+    @Test func aTieWaitsForBothReaders() async throws {
+        try await withClients { a, b in
+            let path = "Notes/notes.lamp"
+            for (client, text) in [(a, "A"), (b, "B")] {
+                try await client.library.saveVerseNote(LampVerseNote(
+                    id: LampLibrary.noteID(moduleID: LampPersonalModule.notes.id, reference: first),
+                    reference: first, content: text, lastModified: modified
+                ), preserveLastModified: true)
+            }
+            _ = try await b.pass()
+            _ = try await a.pass()
+            try #require(try await a.library.pendingSyncConflicts().count == 1)
+            try await requireAgreedExport(b, path)
+            _ = try await b.pass()
+            try #require(b.lastOutcome?.uploaded == [])
+            #expect(try await b.library.pendingSyncConflicts().count == 1)
+            try await settle(a, b)
+            #expect(try await a.library.verseNotes(reference: first).first?.content == "A")
+            #expect(try await b.library.verseNotes(reference: first).first?.content == "B")
+        }
+    }
+
+    @Test func aWritingHeldElsewhereDoesNotSendTheEmptyModuleBack() async throws {
+        try await withClients { a, b in
+            try await agree(.devotional, a, b)
+            try await holdWriting("a", in: b)
+            _ = try await b.pass()
+            try await add("a", kind: .devotional, in: a)
+            _ = try await a.pass()
+            try await requireAgreedExport(b, writing)
+            _ = try await b.pass()
+            #expect(b.lastResult?.skippedItems.map(\.path) == [writing])
+            try #require(b.lastOutcome?.uploaded == [])
+            try await settle(a, b)
+            #expect(try await items(.devotional, in: b.library).isEmpty)
+            #expect(try await items(.devotional, in: a.library) == ["a"])
+            #expect(try await b.library.personalDevotional(id: "a") != nil)
+        }
+    }
+
     private func olderFile(flag: DatabaseValue = 1.databaseValue) throws -> Data {
         let note = LampVerseNote(id: "old", reference: first, content: "a", lastModified: modified)
         return try LampPersonalFile.archive(

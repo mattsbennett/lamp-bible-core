@@ -137,6 +137,16 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         // library what it holds. Such a file must never become an install.
         private var modules: [LampExactID: LampLibrary.PersonalRevision] = [:]
         private var removedWritings: [LampExactID: [String]] = [:]
+        private var kept: [LampExactID: URL] = [:]
+
+        func keep(_ file: URL?, over path: String) {
+            lock.withLock { kept[LampExactID(path)] = file }
+        }
+
+        func takeKept(_ path: String) -> URL? {
+            lock.withLock { kept.removeValue(forKey: LampExactID(path)) }
+        }
+
         private var observedArchives: [LampExactID: LampFileIdentity] = [:]
 
         func observedArchive(_ path: String, identity: LampFileIdentity) {
@@ -349,6 +359,22 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
 
     /// Installs a file, and says what this device then holds at that path.
     ///
+    public func keptOverInstall(_ path: String) async throws -> URL? {
+        gathered.takeKept(path)
+    }
+
+    private func answer(
+        _ path: String, export: (file: URL, digest: String?), unchanged: Bool, heldBeyondFile: Bool
+    ) -> String? {
+        if LampSyncMerge.exportAnswersTheFile(unchanged: unchanged, heldBeyondFile: heldBeyondFile) {
+            return export.digest
+        }
+        // A concurrent edit still waits for a fresh gather. Only a stable
+        // merge may be sent over the revision the pass just downloaded.
+        if unchanged && heldBeyondFile { gathered.keep(export.file, over: path) }
+        return nil
+    }
+
     /// An editable collection is merged into the library, so what this device
     /// would publish afterwards is its *own* export of the merged content —
     /// different bytes from the ones that arrived, because the two clients
@@ -356,10 +382,12 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// what stops the two devices trading encodings for ever. Unless the
     /// reader changed the collection while the pass ran (`Gathered`): then
     /// nil, so the change isn't recorded as sent and the next pass publishes
-    /// it. An editable module also withholds agreement when the file
+    /// it. A merge that kept a row beyond the file sends its export in
+    /// this pass. An editable module also withholds agreement when the file
     /// lacks the winning record. Installed files keep the bytes received.
     @discardableResult
     public func install(_ path: String, from url: URL) async throws -> String? {
+        gathered.keep(nil, over: path)
         guard let kind = LampSyncFolderLayout.kind(of: path) else {
             throw PassError.unsupported(path)
         }
@@ -376,14 +404,17 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                 return nil
             }
             learned.note(setID: setID, moduleID: moduleID)
-            let span = try await library.importHighlightSetForSync(from: file, setID: setID, moduleID: moduleID)
+            let span = try await library.importHighlightSetForSyncReporting(from: file, setID: setID, moduleID: moduleID)
             guard let after = span.after, let document = after.document,
                   let exported = try? compileHighlights(document),
                   gathered.agrees(
                       highlightSet: setID, before: span.before.map(Self.highlightState), after: Self.highlightState(after)
                   )
             else { return nil }
-            return try? LampSyncContentRevision.digest(forFileAt: exported)
+            return answer(
+                path, export: (exported, try? LampSyncContentRevision.digest(forFileAt: exported)),
+                unchanged: true, heldBeyondFile: span.heldBeyondFile
+            )
         case .module(let folder):
             guard let id = LampSyncFolderLayout.remoteModuleID(of: path),
                   let expected = LampModuleKind.allCases.first(where: { LampSyncContentKind($0) == folder })
@@ -395,20 +426,26 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                     collection: collection, heldEditable: held || gathered.revision(of: id) != nil
                 ) {
                 case .mergeCollection where expected == .notes:
-                    let span = try await library.importNotesForSync(from: try named(url, as: path))
+                    let span = try await library.importNotesForSyncReporting(from: try named(url, as: path))
                     try await downloadNoteMedia()
                     let exported = try await digestOfOwnExport(
                         .notes,
                         remoteModuleID: Self.remoteNotesModuleID, filename: "notes.lamp"
                     )
-                    return try await agrees(.note, span) ? exported : nil
+                    return answer(
+                        path, export: exported, unchanged: try await agrees(.note, (span.before, span.after)),
+                        heldBeyondFile: span.heldBeyondFile
+                    )
                 case .mergeCollection:
                     let span = try await installWritings(path: path, from: try named(url, as: path))
                     let exported = try await digestOfOwnExport(
                         .writing,
                         remoteModuleID: Self.remoteWritingModuleID, filename: "\(Self.remoteWritingModuleID).lamp"
                     )
-                    return try await agrees(.devotional, span) ? exported : nil
+                    return answer(
+                        path, export: exported, unchanged: try await agrees(.devotional, (span.before, span.after)),
+                        heldBeyondFile: span.heldBeyondFile
+                    )
                 case .mergeModule:
                     return try await mergeEditableModule(id: id, kind: expected, path: path, from: url)
                 case .install: break
@@ -522,19 +559,17 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     @discardableResult
     private func installWritings(
         path: String, from url: URL
-    ) async throws -> (before: LampLibrary.PersonalRevision, after: LampLibrary.PersonalRevision) {
-        let incoming = try await library.personalDevotionalCandidates(from: url)
-        let span = try await library.importWritingsForSync(from: url)
-        let incomingIDs = Set(incoming.map(\.id))
+    ) async throws -> (before: LampLibrary.PersonalRevision, after: LampLibrary.PersonalRevision, heldBeyondFile: Bool) {
+        let span = try await library.importWritingsForSyncReporting(from: url)
         let retained = try await library.personalDevotionals()
-            .filter { incomingIDs.contains($0.id) }
+            .filter { span.incomingIDs.contains(LampExactID($0.id)) }
         try await LampSyncDevotionalMedia.downloadToLibrary(
             for: retained, from: Self.remoteWritingModuleID, into: library.rootURL
         ) { path in
             try await readRemote(path)
         }
         reportSkipped(span.skipped, kind: .devotional, path: path)
-        return (span.before, span.after)
+        return (span.before, span.after, span.heldBeyondFile)
     }
 
     private func reportSkipped(_ items: [(id: String, title: String)], kind: LampPersonalItemKind, path: String) {
@@ -565,21 +600,25 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         }
         let itemKind: LampPersonalItemKind = kind == .notes ? .note : .devotional
         reportSkipped(result.skipped, kind: itemKind, path: path)
-        let digest: String?
+        let file: URL?
         do {
-            let file = try await exportEditableModule(id: id, path: path)
-            digest = try LampSyncContentRevision.digest(forFileAt: file)
+            file = try await exportEditableModule(id: id, path: path)
         } catch {
             try Task.checkCancellation()
-            digest = nil
+            file = nil
         }
         // The merge changed the shared revision even if the export failed.
         // Check it for later installs of this kind in the same pass.
         let unchanged = try await agrees(itemKind, (span.before, span.after))
-        guard let digest else { return nil }
-        return LampSyncEditableModules.answersOwnExport(
+        guard let file else { return nil }
+        let agrees = LampSyncEditableModules.answersOwnExport(
             unchanged: unchanged, held: result.heldRecord ?? result.arrivedRecord, arrived: result.arrivedRecord
-        ) ? digest : nil
+        )
+        guard agrees || result.heldBeyondFile else { return nil }
+        return answer(
+            path, export: (file, try? LampSyncContentRevision.digest(forFileAt: file)),
+            unchanged: unchanged, heldBeyondFile: result.heldBeyondFile
+        )
     }
 
     /// `Gathered.agrees`, with the revision read after the export.
@@ -739,11 +778,11 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         _ module: LampPersonalModule,
         remoteModuleID: String,
         filename: String
-    ) async throws -> String? {
+    ) async throws -> (file: URL, digest: String?) {
         let exported = try await exportPersonal(
             module, remoteModuleID: remoteModuleID, filename: filename
         )
-        return try? LampSyncContentRevision.digest(forFileAt: exported)
+        return (exported, try? LampSyncContentRevision.digest(forFileAt: exported))
     }
 
     /// The downloaded body under a name the library will accept.

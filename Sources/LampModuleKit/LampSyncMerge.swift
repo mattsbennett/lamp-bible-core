@@ -52,6 +52,26 @@ public struct LampSyncRecordMerge<Key: Hashable, Record> {
 }
 
 public enum LampSyncMerge {
+    package static func fileAnswers(_ outcome: LampSyncImportOutcome, sameContent: Bool) -> Bool {
+        switch outcome {
+        case .takeIncoming, .setAside: true
+        case .keepLocal: sameContent
+        case .stop: false
+        }
+    }
+
+    /// A newer save is a different version even if the text was put back.
+    /// A missing key has no answer at all. Both mergers count only held keys.
+    package static func fileAnswers(
+        _ outcome: LampSyncImportOutcome, localModified: Int?, incomingModified: Int?, sameContent: Bool
+    ) -> Bool {
+        fileAnswers(outcome, sameContent: (localModified ?? 0) == (incomingModified ?? 0) && sameContent)
+    }
+
+    package static func exportAnswersTheFile(unchanged: Bool, heldBeyondFile: Bool) -> Bool {
+        unchanged && !heldBeyondFile
+    }
+
     /// Choose a record by its stored modification time. Missing times are treated
     /// as zero, matching the legacy iOS note and devotional merge behavior.
     public static func decide(
@@ -104,14 +124,13 @@ public enum LampSyncMerge {
                 recordsToSave.append(current)
                 localCount += 1
             case (let current?, let remote?):
-                switch decide(
-                    localModified: modified(current),
-                    incomingModified: modified(remote),
-                    sameContent: sameContent(current, remote)
-                ) {
+                let localTime = modified(current)
+                let remoteTime = modified(remote)
+                let same = sameContent(current, remote)
+                switch decide(localModified: localTime, incomingModified: remoteTime, sameContent: same) {
                 case .local:
                     recordsToSave.append(current)
-                    if (modified(current) ?? 0) > (modified(remote) ?? 0) {
+                    if !fileAnswers(.keepLocal, localModified: localTime, incomingModified: remoteTime, sameContent: same) {
                         localCount += 1
                     }
                 case .incoming:

@@ -31,7 +31,7 @@ the code it describes:
   any error or warning.
 - **The model and Swift answer alike.** The model's last section prints a table
   for each decision that has a Swift counterpart: its inputs and the model's
-  answer, 12,928 cases across 100 decisions. `SyncModelConformanceTests` asks the
+  answer, 12,940 cases across 102 decisions. `SyncModelConformanceTests` asks the
   shipped Swift decision every one of those questions. A decision changed on one
   side and not the other fails the suite and names the case that differs. So
   does a table with no Swift check, or a check with no table.
@@ -419,9 +419,16 @@ A device holding a later record answers an older writer's undated file
 with its own export on the next pass (`aRecordTheFileLacksGoesBackUp`).
 Two libraries holding different timed records therefore meet at the join
 (`joinRecord_comm`). The `moduleExportAgreed` table checks when the pass
-may record its own export as agreed. As with the collections, an item
-missing from the arriving file alone waits for the next local change to
-the module before it goes back up.
+may record its own export as agreed with the module record.
+
+For the rows of a module, collection or highlight set, `fileAnswers`
+counts a copy taken, a matching version or a conflict set aside for the
+reader. Only keys held in the resulting export need answers. A stable
+merge that kept a missing or later row sends its export back in the same
+pass, conditional on the downloaded revision (`aKeptRowGoesBackUp`).
+Otherwise the library can agree its own encoding (`exportAnswersTheFile`,
+`aMergeThatTookEverythingAgrees`, `aSetAsideCopyWaits`). Swift tests cover
+the export scope, revision checks and conditional upload.
 
 A local deletion records each item in the ledger and queues the module
 path after commit, dated at least one millisecond past the record time.
@@ -726,7 +733,9 @@ deletes locally, makes one bundle update stamping each write and adoption at
 the pass's time and each tombstone at its deletion's, and reaps conditioned on
 the revision listed. Reading and acting are separate steps, so the other device
 can act in between and a write it beats is refused. Each device encodes
-content its own way.
+content its own way. This world models a download as a replacement.
+Its single content version cannot represent a merge keeping a row the
+file lacks.
 
 This is checked, not proved: every sequence of up to five edits, deletions,
 reads and acts — from an empty library, from one both devices hold, and from

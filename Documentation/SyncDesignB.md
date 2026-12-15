@@ -193,9 +193,18 @@ member's revision from the manifest, so evicted files are never read. Only a
 file the manifest doesn't record as a member is asked for its revision: one
 dropped in, or one put back. On the folder provider that read covers one file.
 
-**`changedSinceUpload`.** After installing a download with nothing pending,
-take the digest of your export straight after the install. Otherwise every
-import comes back as an upload in your own encoding. Exports are byte-stable on
+**`changedSinceUpload`.** After a merged download, record the digest of
+your own export when the file accounts for every row you hold, its module
+record won and nothing changed concurrently. That lets different encodings
+of the same content settle. A conflict set aside waits for the reader.
+A skipped incoming row alone requires no upload.
+
+If the merge kept a row missing from the file or a later version of one,
+send the stable merged export in this pass, conditional on the revision
+downloaded. Until that succeeds, keep the downloaded digest so a refusal
+or a missing revision leaves work for the next pass.
+
+Exports are byte-stable on
 both clients, with every query totally ordered and keys sorted. The SQLite
 version in an export's header re-uploads each personal module once after an OS
 update, and that's accepted.

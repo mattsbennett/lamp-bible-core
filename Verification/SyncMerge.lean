@@ -3278,6 +3278,28 @@ theorem aDisagreementWithoutAdoptionIsStable (flag : Option Nat)
 def answersOwnExport (unchanged : Bool) (held arrived : ModuleRecord) : Bool :=
   unchanged && Decidable.decide (joinRecord held arrived = arrived)
 
+-- Count only rows in the resulting export. A key absent from the file
+-- has no answer. A tie set aside waits for the reader's choice.
+def fileAnswers (outcome : ImportOutcome) (sameContent : Bool) : Bool :=
+  match outcome with
+  | .takeIncoming | .setAside => true
+  | .keepLocal => sameContent
+  | .stop => false
+
+def exportAnswersTheFile (unchanged heldBeyondFile : Bool) : Bool :=
+  unchanged && !heldBeyondFile
+
+theorem aKeptRowGoesBackUp (unchanged : Bool) :
+    exportAnswersTheFile unchanged (!fileAnswers .keepLocal false) = false := by
+  simp [exportAnswersTheFile, fileAnswers]
+
+theorem aMergeThatTookEverythingAgrees (same : Bool) :
+    exportAnswersTheFile true (!fileAnswers .takeIncoming same) = true := rfl
+
+theorem aSetAsideCopyWaits (t : Int) :
+    exportAnswersTheFile true (!fileAnswers (portableImportOutcome true t t false) false) = true := by
+  simp [portableImportOutcome, decide, fileAnswers, exportAnswersTheFile]
+
 theorem aFileThatSaysNothingIsEditable : moduleFileReadOnly none = false := rfl
 
 -- Only the holding chooses the route. The file cannot change it.
@@ -6281,6 +6303,16 @@ def fieldName (fresh : Nat) : Option PrefField → String
             IO.println <| conformanceLine "moduleExportAgreed"
               [toString unchanged, optNat t, toString a, optNat u, toString b,
                toString (answersOwnExport unchanged ⟨t, a⟩ ⟨u, b⟩)]
+
+#eval show IO Unit from do
+  for outcome in [ImportOutcome.keepLocal, .takeIncoming, .setAside, .stop] do
+    for same in [true, false] do
+      IO.println <| conformanceLine "fileAnswers"
+        [importOutcomeName outcome, toString same, toString (fileAnswers outcome same)]
+  for unchanged in [true, false] do
+    for beyond in [true, false] do
+      IO.println <| conformanceLine "exportAnswersTheFile"
+        [toString unchanged, toString beyond, toString (exportAnswersTheFile unchanged beyond)]
 
 #eval show IO Unit from do
   for c in [0, 1, 2] do

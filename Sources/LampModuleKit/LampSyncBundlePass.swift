@@ -6,7 +6,8 @@ public protocol LampSyncPassLibrary {
     /// Installs a file taken from the server, whose body is already on disk.
     ///
     /// Returns this client's own digest of what it now holds at that path, or
-    /// nil when that is simply the bytes it was given.
+    /// nil to record the downloaded bytes, including when the library
+    /// still needs to publish a change.
     ///
     /// The distinction decides whether two devices settle or argue. A
     /// read-only module is stored as it arrived, so the downloaded digest is
@@ -25,6 +26,10 @@ public protocol LampSyncPassLibrary {
     /// plan saw: a save can land between the plan and the install. The rest
     /// ignore it.
     func install(_ path: String, from url: URL, agreedDigest: String?) async throws -> String?
+
+    /// After a nil install answer, the merged export to send over the
+    /// revision just read, if it kept rows the download did not carry.
+    func keptOverInstall(_ path: String) async throws -> URL?
 
     /// Whether a path changed on both sides is settled on its own, apart from
     /// the group, replaced whole or merged and published as `reconcile` answers.
@@ -61,6 +66,8 @@ public protocol LampSyncPassLibrary {
 
 public extension LampSyncPassLibrary {
     func reconcilesIndependently(_ path: String) -> Bool { false }
+
+    func keptOverInstall(_ path: String) async throws -> URL? { nil }
 
     func finishInstalling() async throws {}
 
@@ -568,6 +575,7 @@ public struct LampSyncBundlePass {
         //    edit here and send back over the other device's.
         //    (`Verification/SyncMerge.lean`: `aPartialTreeImportIsCompletedByTheNextPass`.)
         var staged: [(path: String, revision: String?, digest: String?)] = []
+        var kept: [String: (file: URL, revision: String)] = [:]
         for path in plan.downloads.sorted() {
             if let media = gathered.fetchedMedia?(path),
                (try? LampSyncOpenFile.with(media.url) { try $0.digest() }) == media.digest {
@@ -595,7 +603,13 @@ public struct LampSyncBundlePass {
                         return
                     }
                     records.recordInstall(path, in: source, revision: downloaded.revision, digest: digest)
-                    outcome.installed.append(path)
+                    if held == nil, let file = try await library.keptOverInstall(path),
+                       let revision = downloaded.revision {
+                        kept[path] = (file, revision)
+                        outcome.reconciled.append(path)
+                    } else {
+                        outcome.installed.append(path)
+                    }
                 }
             } catch {
                 outcome.failures.append("\(path): \(error.localizedDescription)")
@@ -650,6 +664,10 @@ public struct LampSyncBundlePass {
         //    it ran. Each success is remembered as pending until the bundle
         //    below names it.
         var toPublish = plan.uploads
+        for (path, merge) in kept {
+            toPublish[path] = .ifRevision(merge.revision)
+            republish[path] = merge.file
+        }
         for (path, revision) in plan.merge where republish[path] != nil {
             toPublish[path] = .ifRevision(fetchedRevisions[path] ?? revision)
         }
