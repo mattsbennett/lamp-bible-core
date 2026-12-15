@@ -18,6 +18,21 @@ public enum LampHeldWritingSave: Equatable, Sendable {
     case notStored
 }
 
+/// How to date the installed archive. Sync uses `LampSyncSavedAt.installedChoice`
+/// for both cases. A queued local removal lets a non-epoch date count again.
+/// Otherwise sync needs readable records showing a new path or changed bytes.
+public enum LampInstallDating: Sendable {
+    /// Stamp the reader's choice with the current time. When sync recognises
+    /// the choice, first adoption keeps every item and the pick time must
+    /// be strictly later than a module tombstone to supersede it.
+    case pickedNow
+
+    /// Keep the source file's modification date. Only a date recognised
+    /// as a choice counts for adoption or against a tombstone. The epoch
+    /// always means an undated copy.
+    case keepSourceDate
+}
+
 /// A persistent, module-native Lamp Bible library.
 ///
 /// Installable `.lamp` files remain the portable source of truth. A verified,
@@ -296,9 +311,26 @@ public actor LampLibrary {
     /// pictures and recordings it carried (`LampModuleMedia`). Those are
     /// placed where sync would place them, never over anything, before the
     /// module goes in, and the module is stored without them.
+    ///
+    /// iOS keeps the source date. Other platforms stamp the choice now.
+    /// Keep this platform default until the phone moves to explicit dating
+    /// in stage 6.
     @discardableResult
     public func installReporting(from sourceURL: URL) throws -> LampModuleInstallation {
         try installReporting(from: sourceURL, dating: .localImport)
+    }
+
+    /// Installs and reports media as `installReporting(from:)` does, with
+    /// the caller's dating for the stored archive on every platform.
+    @discardableResult
+    public func installReporting(
+        from sourceURL: URL, dating: LampInstallDating
+    ) throws -> LampModuleInstallation {
+        let archiveDating: InstallDating = switch dating {
+        case .pickedNow: .choice
+        case .keepSourceDate: .keep
+        }
+        return try installReporting(from: sourceURL, dating: archiveDating)
     }
 
     /// Sync supplies the ID from the filename and the kind from the

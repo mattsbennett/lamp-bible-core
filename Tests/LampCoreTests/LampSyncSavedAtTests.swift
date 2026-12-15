@@ -256,6 +256,41 @@ struct LampSyncLibraryPassInstalledModuleTests {
         }
     }
 
+    @Test func pickedNowStampsTheChoiceOverAnOlderSourceDate() async throws {
+        try await checkInstallDate(.pickedNow, expected: chosen)
+    }
+
+    @Test func keepSourceDatePreservesTheEarlierChoice() async throws {
+        try await checkInstallDate(.keepSourceDate, expected: oldSourceDate)
+    }
+
+    @Test func defaultInstallDatingFollowsThePlatform() async throws {
+        #if os(iOS)
+        try await checkInstallDate(nil, expected: oldSourceDate)
+        #else
+        try await checkInstallDate(nil, expected: chosen)
+        #endif
+    }
+
+    private var oldSourceDate: Date { Date(timeIntervalSince1970: 1_600_000_000) }
+
+    private func checkInstallDate(_ dating: LampInstallDating?, expected: Date) async throws {
+        let client = try Client()
+        defer { client.remove() }
+        let file = try SyncModuleFixture.studyBook(in: client.root)
+        try FileManager.default.setAttributes([.modificationDate: oldSourceDate], ofItemAtPath: file.path)
+        try await LampLibrary.$fixedMilliseconds.withValue(deletion + 1_000) {
+            if let dating {
+                _ = try await client.library.installReporting(from: file, dating: dating)
+            } else {
+                _ = try await client.library.installReporting(from: file)
+            }
+        }
+        let archive = try #require(try await client.library.installedModuleFiles().first)
+        #expect(LampFileModification.date(of: archive.fileURL) == expected)
+        #expect(LampFileModification.date(of: file) == oldSourceDate)
+    }
+
     @Test func thePhoneKeepsItsOwnChoiceAndFetchDates() async throws {
         let client = try Client()
         defer { client.remove() }
