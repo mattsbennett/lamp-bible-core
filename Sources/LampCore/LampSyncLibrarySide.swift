@@ -20,6 +20,13 @@ public typealias LampSyncLog = @Sendable (
 /// kind of file; a file arrives on its own rather than inside a
 /// library-sized archive. Documents are always carried. Other workspace
 /// files travel as a tree when the client enables them.
+///
+/// If you drive your own pass, create one side per pass. Use it in
+/// `receiving`, during the gather and for that pass's `deleteLocally` calls.
+/// Apply the incoming personal ledger only through `applyPersonalDeletionLedger(_:)`
+/// and record each installed archive with `noteInstalledArchive(_:identity:)`.
+/// Let `LampSyncBundlePass.ChangedDuringPass` propagate unwrapped from
+/// `deleteLocally` so the pass defers the deletion and keeps the file record.
 public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// Only paths merged by install can be held without a file.
     /// The published path identifies
@@ -359,17 +366,25 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
 
     // MARK: - Gathering
 
-    /// Before gathering, join and apply the personal ledger for the kinds
-    /// this library owns. Use the same side for the rest of the pass so a
-    /// module deletion can sweep the folders of writings already removed.
+    /// Merges the incoming personal ledger and applies the merged deletions
+    /// to writings, notes, highlight sets, highlights and highlight themes.
+    ///
+    /// In your pass's `receiving` callback, use this as the only application
+    /// of each incoming personal ledger, including on a retry. If
+    /// `LampSyncBundleLedgers.apply` or `library.applyPersonalDeletionLedger()`
+    /// runs first, this side loses the IDs of the writings already removed
+    /// and a later module deletion leaves their media folders behind.
     public func applyPersonalDeletionLedger(_ incoming: LampPersonalDeletionLedger) async throws {
         try await library.mergePersonalDeletionLedger(incoming)
         gathered.appliedLedger(removing: try await library.applyLedgerReportingModuleWritings())
     }
 
-    /// Pass as the observer to `LampSyncLocalFiles.describe` for installed
-    /// archives only. A fresh pick can have the same digest, so deletion
-    /// needs the identity seen by the gather.
+    /// Describe every installed archive you put in `gathered.local` with
+    /// `LampSyncLocalFiles.describe(_:digests:observing:)`. In its observer,
+    /// call this method only for a `.module` whose URL is among the installed
+    /// archive candidates. An editable export can share the same sync path.
+    /// Deletion needs the identity seen with the digest because a fresh pick
+    /// can have identical bytes.
     public func noteInstalledArchive(_ file: LampSyncLocalFile, identity: LampFileIdentity) {
         gathered.observedArchive(file.path, identity: identity)
     }
@@ -1173,6 +1188,8 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                     writingsRemovedByLedger: gathered.writingsRemovedByLedger(in: moduleID)
                 ) else { throw LampSyncBundlePass.ChangedDuringPass() }
             } else {
+                // Even core can arrive here if the reader deleted an
+                // editable module after the gather exported it.
                 guard let observed = gathered.observedArchive(path) else {
                     throw LampSyncBundlePass.ChangedDuringPass(unobservedModuleID: moduleID)
                 }

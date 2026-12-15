@@ -168,6 +168,9 @@ public struct LampSyncBundlePass {
         /// alone: the next pass sees the edit and merges it, keeps the copy,
         /// or publishes what replaced it. Not a failure.
         public var changedDuringPass: [String] = []
+        /// Diagnostics for the subset of changedDuringPass whose deletion
+        /// needed an installed archive identity the gather did not record.
+        public var unobservedArchiveMessages: [String] = []
         /// A file the server would not take, or one whose work failed. The
         /// pass carries on and reports, rather than abandoning the rest.
         public var failures: [String] = []
@@ -916,9 +919,12 @@ public struct LampSyncBundlePass {
                     records.forget(path, in: source)
                 }
                 outcome.deletedLocally.append(path)
-            } catch is ChangedDuringPass {
+            } catch let change as ChangedDuringPass {
                 unresolved.insert(path)
                 outcome.changedDuringPass.append(path)
+                if let message = change.unobservedArchiveMessage {
+                    outcome.unobservedArchiveMessages.append(message)
+                }
             } catch {
                 unresolved.insert(path)
                 outcome.failures.append("\(path): \(error.localizedDescription)")
@@ -1360,14 +1366,18 @@ public struct LampSyncBundlePass {
     }
 
     public struct ChangedDuringPass: LocalizedError {
-        public let errorDescription: String?
+        fileprivate let unobservedArchiveMessage: String?
 
         public init() {
-            errorDescription = "A source changed during sync. Lamp will check it again."
+            unobservedArchiveMessage = nil
         }
 
         package init(unobservedModuleID: String) {
-            errorDescription = "Sync did not see the installed archive for “\(unobservedModuleID)”. Lamp will check it again."
+            unobservedArchiveMessage = "Sync did not see the installed archive for “\(unobservedModuleID)”. Lamp will check it again."
+        }
+
+        public var errorDescription: String? {
+            unobservedArchiveMessage ?? "A source changed during sync. Lamp will check it again."
         }
     }
 

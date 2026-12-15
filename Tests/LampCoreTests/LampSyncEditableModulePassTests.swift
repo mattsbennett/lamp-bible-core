@@ -1122,6 +1122,37 @@ extension LampSyncEditableModulePassTests {
         }
     }
 
+    @Test func aDeletionHereAfterGatherDefersTheRemoteRemoval() async throws {
+        try await withClients { a, b in
+            try await agree(.notes, a, b)
+            try await a.library.setPersonalVerseNote(reference: first, content: "From A")
+            try await deleteAndPublish(a)
+
+            // B gathered an editable export. By step 5 only an installed
+            // archive could remain, and the gather saw no such archive.
+            let library = b.library
+            b.store.beforeDownload("Notes/notes.lamp") {
+                try await library.deleteEditableModule(id: "study")
+            }
+            let log = Log()
+            let diagnostic = "Sync did not see the installed archive for “study”. Lamp will check it again."
+            _ = try await b.pass(log: { level, message, detail in
+                if level == .warning, !message.contains("study"), detail == diagnostic {
+                    log.increment()
+                }
+            })
+            let outcome = try #require(b.lastOutcome)
+            #expect(try await library.editableModule(id: "study") == nil)
+            #expect(outcome.failures.isEmpty)
+            #expect(outcome.deletedLocally.isEmpty)
+            #expect(outcome.changedDuringPass == [notes])
+            #expect(outcome.unobservedArchiveMessages == [diagnostic])
+            #expect(log.lines == 1)
+            let records = LampSyncFileRecords.load(fromLibraryAt: library.rootURL)
+            #expect(records.record(notes, in: b.source) != nil)
+        }
+    }
+
     @Test func aForeignGatherGuardsInstallsAndSweepsDeletedWritings() async throws {
         let client = try Client()
         defer { client.remove() }
@@ -1132,10 +1163,19 @@ extension LampSyncEditableModulePassTests {
         try await create(.devotional, in: client)
         try placePicture(.devotional, in: client)
         try await add("a", kind: .devotional, in: client, picture: true)
-        try #require(try await items(.devotional, in: library) == ["a"])
-        let folder = picture(.devotional, in: client).deletingLastPathComponent()
+        try await add("b", kind: .devotional, in: client)
+        try await holdWriting("unrelated", in: client)
+        try #require(try await items(.devotional, in: library) == ["a", "b"])
+        let mediaRoot = library.rootURL.appendingPathComponent("Media/Devotionals")
+        for id in ["unrelated", "b"] {
+            let folder = mediaRoot.appendingPathComponent(id)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data([42]).write(to: folder.appendingPathComponent("sun.png"))
+        }
+        let folder = mediaRoot.appendingPathComponent("b")
         var ledger = LampPersonalDeletionLedger()
         ledger.recordDeletion(.devotional, "a", at: deletion)
+        ledger.recordDeletion(.devotional, "b", at: deletion)
 
         let noted = "Dictionaries/noted.lamp"
         let unseen = "Dictionaries/unseen.lamp"
@@ -1166,6 +1206,12 @@ extension LampSyncEditableModulePassTests {
         let outcome = try await pass.run(gathering: {
             try #require(try await items(.devotional, in: library).isEmpty)
             try #require(FileManager.default.fileExists(atPath: folder.path))
+            // Only after the ledger frees “a” can My Writing claim its
+            // folder as “A”. Exercise both spellings on case-sensitive volumes.
+            try await holdWriting("A", in: client)
+            let claimed = mediaRoot.appendingPathComponent("A")
+            try FileManager.default.createDirectory(at: claimed, withIntermediateDirectories: true)
+            try Data([42]).write(to: claimed.appendingPathComponent("sun.png"))
             let installed = LampSyncLocalFiles.installedModules(try await library.installedModuleFiles())
             let archives = LampSyncLocalFiles.describe(installed.candidates, digests: nil) { file, identity in
                 if file.path != unseen { side.noteInstalledArchive(file, identity: identity) }
@@ -1187,6 +1233,9 @@ extension LampSyncEditableModulePassTests {
         #expect(outcome.installed == [other.path])
         #expect(outcome.deletedLocally == [noted, writing])
         #expect(outcome.changedDuringPass == [repicked, unseen])
+        #expect(outcome.unobservedArchiveMessages == [
+            "Sync did not see the installed archive for “unseen”. Lamp will check it again."
+        ])
         #expect(records.record(noted, in: client.source) == nil)
         let held = try await library.installedModuleFiles().map { try $0.syncPath() }
         #expect(!held.contains(noted))
@@ -1195,6 +1244,10 @@ extension LampSyncEditableModulePassTests {
             #expect(records.record(path, in: client.source)?.installedRevision == "r")
         }
         #expect(try await library.editableModule(id: "study") == nil)
+        for id in ["a", "A", "unrelated"] {
+            let picture = mediaRoot.appendingPathComponent(id).appendingPathComponent("sun.png")
+            #expect(FileManager.default.fileExists(atPath: picture.path))
+        }
         #expect(!FileManager.default.fileExists(atPath: folder.path))
     }
 
@@ -1274,6 +1327,7 @@ extension LampSyncEditableModulePassTests {
                 do { try await lateEdit(in: b) } catch { Issue.record(error) }
             })
             #expect(b.lastOutcome?.changedDuringPass == [notes])
+            #expect(b.lastOutcome?.unobservedArchiveMessages == [])
             #expect(b.lastOutcome?.failures == [])
             #expect(b.record(notes) == before)
             #expect(try await items(.notes, in: b.library) == ["Later"])

@@ -558,6 +558,9 @@ public struct LampSyncLibraryPass {
             throw error
         }
 
+        for message in outcome.unobservedArchiveMessages {
+            log(.warning, "Deferred a deletion because sync did not see the installed archive", message)
+        }
         if migratedInstalledDates { records.migratedInstalledModuleDates = true }
         // Keep this source's mappings even if the client fails to record the commit.
         for (setID, moduleID) in learned.highlightModuleIDsBySet {
