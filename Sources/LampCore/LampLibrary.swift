@@ -4025,43 +4025,52 @@ public actor LampLibrary {
     /// Saves the merge after both copies and clears the conflict in one write,
     /// or returns nil if either copy changed or disappeared.
     /// A blank merge throws and leaves both copies untouched. To keep neither
-    /// copy, use `resolveNoteConflict(id:matching:deleting:)`.
+    /// copy, use `resolveNoteConflictByDeleting(id:matching:)`.
     @discardableResult
     public func resolveNoteConflict(
         id: String, matching copies: LampSyncConflictCopies, saving edit: VerseNoteEdit
     ) throws -> LampVerseNote? {
-        try withMatchedNoteConflict(id: id, matching: copies) { db, here, there in
+        try withMatchedNoteConflict(id: id, matching: copies) { db, here, after in
             guard !edit.isEmpty else {
                 throw LampLibraryError.invalidPersonalContent(
                     "A merged note cannot be blank. Delete the note to keep neither copy."
                 )
             }
             let note = edit.note(id: here.id, moduleID: here.moduleID, reference: here.reference, existing: here)
-            let after = max(Self.wholeSecond(here.lastModified), Self.wholeSecond(there.lastModified))
             return try writeVerseNote(db, note, preserveLastModified: false, datedAfter: after)
         }
     }
 
-    /// Pass true when the reader keeps neither copy or the chosen copy is blank.
-    /// Deletes the note, records its deletion and clears the conflict in one write.
-    /// Returns false without changes if deletion was not requested or either copy
-    /// changed or disappeared.
+    /// Use when the reader keeps neither copy or the chosen copy is blank.
+    /// Deletes the note, records its deletion after both copies and clears the
+    /// conflict in one write. Throws if no stamp can follow both copies.
+    /// Returns false if the pair is stale. If the local note is gone, clears
+    /// only its conflict without recording another deletion. For a whole
+    /// kind, use `sweepStaleSyncConflicts(kind:)`.
     @discardableResult
-    public func resolveNoteConflict(
-        id: String, matching copies: LampSyncConflictCopies, deleting: Bool
+    public func resolveNoteConflictByDeleting(
+        id: String, matching copies: LampSyncConflictCopies
     ) throws -> Bool {
-        guard deleting else { return false }
-        // A matched deletion can leave a shared media folder in use.
-        guard let owner = try withMatchedNoteConflict(id: id, matching: copies, apply: { db, here, _ in
-            try deleteVerseNote(db, id: here.id, expectedModuleID: nil)
-        }) else { return false }
+        let deletion = try withMatchedNoteConflict(id: id, matching: copies, clearIfMissing: true) { db, here, after in
+            // A local presence can date only this device's copy. The incoming
+            // copy may have been saved anywhere in its second.
+            let floor = LampPersonalSaveStamp.startOfSecond(after: Int64(after))
+            guard floor <= LampPersonalSaveStamp.latest else {
+                throw LampLibraryError.invalidPersonalContent(
+                    "One copy has a change time Lamp can\u{2019}t date a choice after, so nothing was changed."
+                )
+            }
+            return try deleteVerseNote(db, id: here.id, expectedModuleID: nil, now: max(Self.nowMilliseconds(), floor))
+        }
+        guard let owner = deletion else { return false }
+        // The owner is nil when other notes still use the folder.
         if let owner { removeNoteMedia(owner: owner) }
         return true
     }
 
     private func withMatchedNoteConflict<Result>(
-        id: String, matching copies: LampSyncConflictCopies,
-        apply: (Database, LampVerseNote, LampVerseNote) throws -> Result
+        id: String, matching copies: LampSyncConflictCopies, clearIfMissing: Bool = false,
+        apply: (Database, LampVerseNote, _ datedAfter: Int) throws -> Result
     ) throws -> Result? {
         guard let (kind, key) = LampSyncConflict.parse(id: id), kind == .note,
               case .note(let local, let incoming) = copies,
@@ -4070,10 +4079,20 @@ public actor LampLibrary {
             guard let payload = try String.fetchOne(
                 db, sql: "SELECT payload_json FROM sync_conflicts WHERE kind = 'note' AND id = ?",
                 arguments: [key]
-            ), case .note(let here, let there) = try conflictCopies(
+            ) else { return nil }
+            let result: Result?
+            if case .note(let here, let there) = try conflictCopies(
                 db, kind: kind.rawValue, itemKey: key, payload: payload
-            ), Self.sameNoteCopy(here, local), Self.sameNoteCopy(there, incoming) else { return nil }
-            let result = try apply(db, here, there)
+            ) {
+                guard Self.sameNoteCopy(here, local), Self.sameNoteCopy(there, incoming) else { return nil }
+                let after = max(Self.wholeSecond(here.lastModified), Self.wholeSecond(there.lastModified))
+                result = try apply(db, here, after)
+            } else {
+                // A settled pair or unreadable payload can also hide a live note.
+                guard clearIfMissing,
+                      try Row.fetchOne(db, sql: Self.noteSecondStatement, arguments: [key]) == nil else { return nil }
+                result = nil
+            }
             try db.execute(sql: "DELETE FROM sync_conflicts WHERE kind = 'note' AND id = ?", arguments: [key])
             return result
         }
@@ -6720,7 +6739,7 @@ public actor LampLibrary {
         return last
     }
 
-    private static func recordNoteDeletion(_ db: Database, id: String, now: Int64 = nowMilliseconds()) throws {
+    private static func recordNoteDeletion(_ db: Database, id: String, now: Int64) throws {
         // Read the stored second before deleting so the deletion outranks even a future save.
         try LampPersonalLedgerStore.recordDeletion(
             db, .note, id, storedSecondStatement: noteSecondStatement, now: now
@@ -6734,7 +6753,9 @@ public actor LampLibrary {
         if let owner { removeNoteMedia(owner: owner) }
     }
 
-    private func deleteVerseNote(_ db: Database, id: String, expectedModuleID: String?) throws -> String? {
+    private func deleteVerseNote(
+        _ db: Database, id: String, expectedModuleID: String?, now: Int64 = LampLibrary.nowMilliseconds()
+    ) throws -> String? {
         let row = try Row.fetchOne(db, sql: "SELECT module_id, verse_id FROM personal_notes WHERE id = ?",
                                    arguments: [id])
         if let expectedModuleID {
@@ -6743,7 +6764,7 @@ public actor LampLibrary {
                 throw LampLibraryError.invalidPersonalContent("This note belongs to another module.")
             }
         }
-        try Self.recordNoteDeletion(db, id: id)
+        try Self.recordNoteDeletion(db, id: id, now: now)
         try db.execute(sql: "DELETE FROM personal_notes WHERE id = ?", arguments: [id])
         guard let row else { return nil }
         let moduleID: String = row["module_id"]

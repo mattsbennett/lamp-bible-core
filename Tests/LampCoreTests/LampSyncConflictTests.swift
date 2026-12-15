@@ -835,11 +835,73 @@ extension LampSyncConflictTests {
         let library = devices.a
         let pair = try await noteConflict(devices)
         let id = "note:personal-notes:43003016"
-        #expect(try await library.resolveNoteConflict(id: id, matching: pair, deleting: true))
+        let revision = try await library.personalRevision(of: .note)
+        #expect(try await library.resolveNoteConflictByDeleting(id: id, matching: pair))
         #expect(try await library.verseNotes(reference: 43_003_016).isEmpty)
+        #expect(try await library.personalRevision(of: .note).changes == revision.changes + 1)
         let ledger = try await library.personalDeletionLedger()
-        #expect(ledger.entry(.note, "personal-notes:43003016")?.deletedAt == 4_000_000_000_001)
+        #expect(ledger.entry(.note, "personal-notes:43003016")?.deletedAt == 4_000_000_001_000)
         #expect(try await storedConflicts(devices).isEmpty)
+    }
+
+    @Test func keepingNeitherNoteSurvivesReimportOfAFutureCopy() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let library = devices.a
+        let files = try await handInFiles(devices, offset: 2_300_000_000)
+        _ = try await library.setAsideSyncConflicts(from: files.notes)
+        let id = "note:personal-notes:43003000"
+        let pair = try #require(try await library.syncConflictCopies(id: id))
+        guard case .note(let here, let there) = pair else { Issue.record("Expected notes"); return }
+        #expect(here.lastModified.timeIntervalSince1970 == 1_700_000_000)
+        #expect(there.lastModified.timeIntervalSince1970 == 4_000_000_000)
+        #expect(try await library.resolveNoteConflictByDeleting(id: id, matching: pair))
+        let ledger = try await library.personalDeletionLedger()
+        let deleted = try #require(ledger.entry(.note, here.id)?.deletedAt)
+        #expect(deleted / 1_000 > 4_000_000_000)
+        _ = try await library.importNotesForSync(from: files.notes)
+        #expect(try await library.verseNotes(reference: here.reference).isEmpty)
+        #expect(try await storedConflicts(devices).isEmpty)
+    }
+
+    @Test func keepingNeitherNoteRefusesACopyAtTheStampLimit() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let library = devices.a
+        _ = try await noteConflict(devices)
+        let database = try DatabaseQueue(path: devices.root.appendingPathComponent("A/UserData.sqlite").path)
+        try await database.write { db in
+            try db.execute(sql: """
+                UPDATE sync_conflicts SET payload_json = json_set(payload_json, '$.lastModified', ?)
+                WHERE kind = 'note'
+                """, arguments: [LampPersonalSaveStamp.latest / 1_000])
+        }
+        let id = "note:personal-notes:43003016"
+        let pair = try #require(try await library.syncConflictCopies(id: id))
+        let ledger = try await library.personalDeletionLedger()
+        await #expect(throws: LampLibraryError.invalidPersonalContent(
+            "One copy has a change time Lamp can’t date a choice after, so nothing was changed."
+        )) {
+            try await library.resolveNoteConflictByDeleting(id: id, matching: pair)
+        }
+        #expect(try await library.syncConflictCopies(id: id) == pair)
+        #expect(try await library.personalDeletionLedger() == ledger)
+    }
+
+    @Test func keepingNeitherNoteRemovesItsMediaFolder() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let pair = try await noteConflict(devices)
+        let folder = try #require(LampPortableDevotionalMedia.folderURL(
+            rootURL: devices.a.rootURL, scope: .note,
+            ownerID: LampLibrary.noteMediaOwnerID(43_003_016)
+        ))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data([1]).write(to: folder.appendingPathComponent("picture.png"))
+        #expect(try await devices.a.resolveNoteConflictByDeleting(
+            id: "note:personal-notes:43003016", matching: pair
+        ))
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
     }
 
     @Test func aBlankLocalNoteCanBeResolvedByDeleting() async throws {
@@ -848,15 +910,15 @@ extension LampSyncConflictTests {
         let pair = try await noteConflict(devices, local: "")
         guard case .note(let local, _) = pair else { Issue.record("Expected notes"); return }
         #expect(local.title == nil && local.content.isEmpty && local.footnotes.isEmpty)
-        #expect(try await devices.a.resolveNoteConflict(
-            id: "note:personal-notes:43003016", matching: pair, deleting: true
+        #expect(try await devices.a.resolveNoteConflictByDeleting(
+            id: "note:personal-notes:43003016", matching: pair
         ))
         #expect(try await devices.a.verseNotes(reference: 43_003_016).isEmpty)
         #expect(try await storedConflicts(devices).isEmpty)
     }
 
-    @Test(arguments: ["incoming", "local", "missing", "cancelled"])
-    func aNoteDeletionRequiresBothCurrentCopiesAndConsent(change: String) async throws {
+    @Test(arguments: ["incoming", "local", "missing"])
+    func aNoteDeletionRequiresBothCurrentCopies(change: String) async throws {
         let devices = try Devices()
         defer { devices.remove() }
         let library = devices.a
@@ -871,17 +933,21 @@ extension LampSyncConflictTests {
         case "local":
             try await library.setPersonalVerseNote(reference: 43_003_016, content: "New")
         case "missing":
-            try await library.deleteVerseNote(id: "personal-notes:43003016")
-        default: break
+            // Leave no prior deletion that could mask an extra ledger write.
+            let database = try DatabaseQueue(path: devices.root.appendingPathComponent("A/UserData.sqlite").path)
+            try await database.write { db in
+                try db.execute(sql: "DELETE FROM personal_notes WHERE id = 'personal-notes:43003016'")
+            }
+        default: Issue.record("Unknown change")
         }
         let notes = try await library.verseNotes(reference: 43_003_016)
         let rows = try await storedConflicts(devices)
         let ledger = try await library.personalDeletionLedger()
         let revision = try await library.personalRevision(of: .note)
         #expect(rows.count == 1)
-        #expect(try await library.resolveNoteConflict(id: id, matching: pair, deleting: change != "cancelled") == false)
+        #expect(try await library.resolveNoteConflictByDeleting(id: id, matching: pair) == false)
         #expect(try await library.verseNotes(reference: 43_003_016) == notes)
-        #expect(try await storedConflicts(devices) == rows)
+        #expect(try await storedConflicts(devices) == (change == "missing" ? [] : rows))
         #expect(try await library.personalDeletionLedger() == ledger)
         #expect(try await library.personalRevision(of: .note) == revision)
     }
@@ -903,7 +969,7 @@ extension LampSyncConflictTests {
         let ledger = try await library.personalDeletionLedger()
         let revision = try await library.personalRevision(of: .note)
         await #expect(throws: DatabaseError.self) {
-            try await library.resolveNoteConflict(id: id, matching: pair, deleting: true)
+            try await library.resolveNoteConflictByDeleting(id: id, matching: pair)
         }
         #expect(try await library.syncConflictCopies(id: id) == pair)
         #expect(try await library.personalDeletionLedger() == ledger)
@@ -931,7 +997,7 @@ extension LampSyncConflictTests {
         _ = try await library.setAsideSyncConflicts(from: files.notes)
         let id = "note:" + key
         let pair = try #require(try await library.syncConflictCopies(id: id))
-        #expect(try await library.resolveNoteConflict(id: id, matching: pair, deleting: true))
+        #expect(try await library.resolveNoteConflictByDeleting(id: id, matching: pair))
         #expect(try await storedConflicts(devices) == writingRows)
     }
 
