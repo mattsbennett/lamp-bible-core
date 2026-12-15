@@ -120,21 +120,78 @@ struct LampSyncLibrarySideTests {
         #expect(answer == digest)
     }
 
-    @Test func aHighlightsOnlyGatherPreservesTheNotesModuleRevisionForDeletion() async throws {
+    @Test(arguments: [
+        (LampPersonalDataKind.notes, LampModuleKind.notes, "notes.lamp", "Notes/draft.lamp"),
+        (.writing, .devotional, "writing.lamp", "Writing/draft.lamp")
+    ])
+    func aFailedPersonalExportStillProtectsAnEditedModule(
+        kind: LampPersonalDataKind, moduleKind: LampModuleKind, filename: String, path: String
+    ) async throws {
         let (library, root, workspace) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }
-        try await library.createEditableModule(kind: .notes, name: "Study", id: "study")
-        try await library.createEditableModule(kind: .notes, name: "Draft", id: "draft")
+        try await library.createEditableModule(kind: moduleKind, name: "Draft", id: "draft")
         let side = passLibrary(library, workspace: workspace)
-        _ = try await side.editableCollections(kinds: [.notes]) { _ in nil }
+        // A directory in the collection file's place makes its atomic write fail.
+        try FileManager.default.createDirectory(
+            at: workspace.appendingPathComponent(filename), withIntermediateDirectories: true
+        )
+        await #expect(throws: CocoaError.self) {
+            try await side.editableCollections(kinds: [kind]) { _ in nil }
+        }
+        try await library.renameEditableModule(id: "draft", name: "Edited")
+        await #expect(throws: LampSyncBundlePass.ChangedDuringPass.self) {
+            try await side.deleteLocally(path)
+        }
+        #expect(try await library.editableModule(id: "draft")?.name == "Edited")
+    }
+
+    @Test(arguments: [false, true])
+    func aFailedHighlightsGatherDisagreesWithAnUnreadSet(retrying: Bool) async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try await library.saveHighlightSet(.init(id: "a", name: "First", translationID: "KJVs"))
+        try await library.saveHighlightSet(.init(id: "b", name: "Second", translationID: "KJVs"))
+        let side = passLibrary(library, workspace: workspace, highlightSetIDsByModule: ["study": "a"])
+        let source = retrying ? side : passLibrary(library, workspace: root.appendingPathComponent("source"))
+        let files = try await source.editableCollections(kinds: [.highlights]) { $0 == "b" ? "study" : "other" }
+        let file = try #require(files.candidates.first { $0.path == "Highlights/study.lamp" })
+
+        // The first set fails during export, before the gather reaches the second.
+        await #expect(throws: LampSyncFolderLayout.PathError.self) {
+            try await side.editableCollections(kinds: [.highlights]) { $0 == "a" ? "bad/name" : "study" }
+        }
+        #expect(try await side.install(file.path, from: file.url) == nil)
+        if retrying {
+            try await side.deleteLocally(file.path)
+            #expect(try await library.highlightSets().map(\.id) == ["a"])
+        }
+    }
+
+    @Test func aHighlightsOnlyGatherPreservesTheNotesModuleRevisionForDeletion() async throws {
+        try await checkModuleDeletionAfterHighlights(.notes, moduleKind: .notes, folder: "Notes")
+    }
+
+    @Test func aHighlightsOnlyGatherPreservesTheWritingModuleRevisionForDeletion() async throws {
+        try await checkModuleDeletionAfterHighlights(.writing, moduleKind: .devotional, folder: "Writing")
+    }
+
+    private func checkModuleDeletionAfterHighlights(
+        _ kind: LampPersonalDataKind, moduleKind: LampModuleKind, folder: String
+    ) async throws {
+        let (library, root, workspace) = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try await library.createEditableModule(kind: moduleKind, name: "Study", id: "study")
+        try await library.createEditableModule(kind: moduleKind, name: "Draft", id: "draft")
+        let side = passLibrary(library, workspace: workspace)
+        _ = try await side.editableCollections(kinds: [kind]) { _ in nil }
         // Without a gathered revision even a changed module can be removed.
         try await library.renameEditableModule(id: "draft", name: "Edited")
         _ = try await side.editableCollections(kinds: [.highlights]) { _ in nil }
 
-        try await side.deleteLocally("Notes/study.lamp")
+        try await side.deleteLocally("\(folder)/study.lamp")
         #expect(try await library.editableModule(id: "study") == nil)
         await #expect(throws: LampSyncBundlePass.ChangedDuringPass.self) {
-            try await side.deleteLocally("Notes/draft.lamp")
+            try await side.deleteLocally("\(folder)/draft.lamp")
         }
         #expect(try await library.editableModule(id: "draft")?.name == "Edited")
     }
@@ -154,12 +211,13 @@ struct LampSyncLibrarySideTests {
         #expect(files.candidates.map(\.path) == ["Notes/notes.lamp", "Notes/study.lamp"])
         #expect(files.skipped.isEmpty)
         #expect(files.refused.isEmpty)
-        #expect(side.gathered.revision(of: "daily") == nil)
+        #expect(side.gathered.revision(of: "daily", kind: .devotional) == nil)
     }
 
     @Test func separateGathersMatchOneGatherInEveryOrder() async throws {
         let (library, root, workspace) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }
+        try await library.setPersonalVerseNote(reference: 1_001_001, content: "Mine")
         try await library.createEditableModule(kind: .notes, name: "Study", id: "study")
         try await library.createEditableModule(kind: .devotional, name: "Daily", id: "daily")
         try await library.saveHighlightSet(.init(id: "named", name: "Study", translationID: "KJVs"))
@@ -176,6 +234,14 @@ struct LampSyncLibrarySideTests {
         #expect(Set(all.candidates.map(\.url)).count == 5)
         #expect(all.skipped == ["Skipped"])
         #expect(all.refused.isEmpty)
+        let modules = try await library.editableModuleSaveTimes()
+        for state in modules {
+            #expect(whole.gathered.revision(of: state.module.id, kind: state.module.kind) == state.revision)
+        }
+        for kind in [LampPersonalItemKind.note, .devotional] {
+            let revision = try await library.personalRevision(of: kind)
+            #expect(whole.gathered.revision(of: kind) == revision)
+        }
 
         let orders: [[LampPersonalDataKind]] = [
             [.notes, .writing, .highlights], [.notes, .highlights, .writing],
@@ -194,13 +260,16 @@ struct LampSyncLibrarySideTests {
             }
             #expect(try exports(candidates) == expected)
             #expect(skipped == all.skipped)
-            for id in ["study", "daily"] {
-                #expect(side.gathered.revision(of: id) == whole.gathered.revision(of: id))
+            for state in modules {
+                let id = state.module.id
+                let kind = state.module.kind
+                #expect(side.gathered.revision(of: id, kind: kind) == whole.gathered.revision(of: id, kind: kind))
+                #expect(side.gathered.revision(of: id, kind: kind == .notes ? .devotional : .notes) == nil)
             }
             #expect(side.gathered.highlightSetID(forModule: "notes") == "named")
-            // An install starting from a different state must disagree for each kind.
             let changed = LampLibrary.PersonalRevision(database: -1, changes: -1)
             for kind in [LampPersonalItemKind.note, .devotional] {
+                #expect(side.gathered.revision(of: kind) == whole.gathered.revision(of: kind))
                 #expect(!side.gathered.agrees(kind, before: changed, after: changed, trailing: changed))
             }
             #expect(!side.gathered.agrees(highlightSet: "named", before: nil, after: "new"))

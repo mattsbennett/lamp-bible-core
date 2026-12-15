@@ -181,17 +181,25 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             lock.withLock { removedWritings[LampExactID(id)] ?? [] }
         }
 
-        func gathered(modules states: [LampLibrary.EditableModuleState], of kind: LampModuleKind) {
+        func recordModules(
+            of kind: LampModuleKind, from modules: [LampLibrary.EditableModuleState]
+        ) -> [LampLibrary.EditableModuleState] {
+            let states = modules.filter { $0.module.kind == kind }
             let revisions = Dictionary(uniqueKeysWithValues: states.map { (LampExactID($0.module.id), $0.revision) })
-            lock.withLock { modules[kind] = revisions }
+            lock.withLock { self.modules[kind] = revisions }
+            return states
         }
 
-        func revision(of id: String) -> LampLibrary.PersonalRevision? {
-            let key = LampExactID(id)
-            return lock.withLock { modules[.notes]?[key] ?? modules[.devotional]?[key] }
+        func revision(of id: String, kind: LampModuleKind) -> LampLibrary.PersonalRevision? {
+            lock.withLock { modules[kind]?[LampExactID(id)] }
         }
 
         private var revisions: [LampPersonalItemKind: LampLibrary.PersonalRevision] = [:]
+
+        func revision(of kind: LampPersonalItemKind) -> LampLibrary.PersonalRevision? {
+            lock.withLock { revisions[kind] }
+        }
+
         // Reconcile exports again after install. Keep the import's revision
         // even when the install couldn't agree with the gather.
         private var imported: [LampPersonalItemKind: LampLibrary.PersonalRevision] = [:]
@@ -201,12 +209,18 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
         }
 
         /// Each highlight set's state (`highlightState`), by set ID, whatever
-        /// module it is published as; nil until a gather read highlights.
+        /// module it is published as. Nil until a highlights gather starts.
         private var highlights: [String: String]?
         private var highlightSetIDsByModule: [String: String] = [:]
 
         func gathered(_ kind: LampPersonalItemKind, at revision: LampLibrary.PersonalRevision) {
             lock.withLock { revisions[kind] = revision }
+        }
+
+        func gatheringHighlights() {
+            // A failed gather can't vouch for any set. Keep the last complete
+            // map so a deletion can't fall back to an older name on a retry.
+            lock.withLock { highlights = [:] }
         }
 
         func gathered(highlights states: [String: String], setIDsByModule: [String: String]) {
@@ -514,7 +528,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                 let collection = Self.mergedIntoTheLibrary(path)
                 let held = collection ? false : try await library.editableModule(id: id) != nil
                 switch LampSyncEditableModules.arrivalRoute(
-                    collection: collection, heldEditable: held || gathered.revision(of: id) != nil
+                    collection: collection, heldEditable: held || gathered.revision(of: id, kind: expected) != nil
                 ) {
                 case .mergeCollection where expected == .notes:
                     let span = try await library.importNotesForSyncReporting(from: try named(url, as: path))
@@ -1082,13 +1096,11 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     ) async throws -> (candidates: [LampSyncLocalFiles.Candidate], skipped: [String], refused: [String: String]) {
         var candidates: [LampSyncLocalFiles.Candidate] = []
         var refused: [String: String] = [:]
-        func gatherModules(_ kind: LampModuleKind) async throws {
-            let states = modules.filter { $0.module.kind == kind }
-            gathered.gathered(modules: states, of: kind)
+        func exportModules(_ states: [LampLibrary.EditableModuleState]) async throws {
             for state in states {
                 let module = state.module
                 try Task.checkCancellation()
-                let content = LampSyncContentKind(kind)
+                let content = LampSyncContentKind(module.kind)
                 let path = try LampSyncFolderLayout.modulePath(kind: content, moduleID: module.id)
                 do {
                     let file = try await exportEditableModule(id: module.id, path: path)
@@ -1102,7 +1114,10 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
 
         // Each revision read before its export, so a change between the two
         // reads as one made since: one needless publish, never a lost one.
+        // Record the modules first. A client can still apply tombstones
+        // after the collection export throws.
         if kinds.contains(.notes) {
+            let notes = gathered.recordModules(of: .notes, from: modules)
             gathered.gathered(.note, at: try await library.personalRevision(of: .note))
             candidates.append(try LampSyncLocalFiles.personalModuleCandidate(
                 remoteModuleID: Self.remoteNotesModuleID,
@@ -1112,9 +1127,10 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                     remoteModuleID: Self.remoteNotesModuleID, filename: "notes.lamp"
                 )
             ))
-            try await gatherModules(.notes)
+            try await exportModules(notes)
         }
         if kinds.contains(.writing) {
+            let writings = gathered.recordModules(of: .devotional, from: modules)
             gathered.gathered(.devotional, at: try await library.personalRevision(of: .devotional))
             do {
                 candidates.append(try LampSyncLocalFiles.personalModuleCandidate(
@@ -1130,10 +1146,11 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                 let path = try LampSyncFolderLayout.modulePath(kind: .devotionals, moduleID: Self.remoteWritingModuleID)
                 refused[path] = LampWebDAVCompatibilityError.missingDevotionalMedia(file).localizedDescription
             }
-            try await gatherModules(.devotional)
+            try await exportModules(writings)
         }
         var skipped: [String] = []
         if kinds.contains(.highlights) {
+            gathered.gatheringHighlights()
             let sets = try await library.highlightSets()
             var moduleIDsBySet: [String: String] = [:]
             var states: [String: String] = [:]
@@ -1277,7 +1294,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                       let module = try await library.editableModule(id: moduleID),
                       folder == .module(LampSyncContentKind(module.kind)) {
                 guard try await library.removeEditableModuleDeletedElsewhere(
-                    id: moduleID, kind: module.kind, ifUnchangedSince: gathered.revision(of: moduleID),
+                    id: moduleID, kind: module.kind, ifUnchangedSince: gathered.revision(of: moduleID, kind: module.kind),
                     writingsRemovedByLedger: gathered.writingsRemovedByLedger(in: moduleID)
                 ) else { throw LampSyncBundlePass.ChangedDuringPass() }
             } else {
