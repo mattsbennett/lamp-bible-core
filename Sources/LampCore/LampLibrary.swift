@@ -3852,29 +3852,31 @@ public actor LampLibrary {
     /// conflict whose record has since been deleted here is dropped: there is
     /// no longer a version to choose between.
     public func pendingSyncConflicts() throws -> [LampSyncConflict] {
-        let queue = try openUserDatabase()
-        return try queue.write { db in
+        try sweepSyncConflicts(kind: nil)
+    }
+
+    /// Writes once to remove this kind's conflicts with a missing local copy or
+    /// unreadable payload. Returns the remaining pairs in detection order.
+    /// Call before showing conflicts and after deletion, before an ID can be reused.
+    @discardableResult
+    public func sweepStaleSyncConflicts(kind: LampSyncConflict.Kind) throws -> [LampSyncConflict] {
+        try sweepSyncConflicts(kind: kind)
+    }
+
+    private func sweepSyncConflicts(kind: LampSyncConflict.Kind?) throws -> [LampSyncConflict] {
+        try openUserDatabase().write { db in
             var conflicts: [LampSyncConflict] = []
-            var settled: [(kind: String, itemKey: String)] = []
-            let rows = try Row.fetchAll(
-                db,
-                sql: "SELECT kind, id, detected, payload_json FROM sync_conflicts ORDER BY detected"
-            )
-            for row in rows {
-                let rawKind: String = row["kind"]
-                let itemKey: String = row["id"]
-                let conflict = try pendingSyncConflict(db, row: row)
-                if let conflict {
+            for row in try syncConflictRows(db, kind: kind) {
+                if let conflict = try pendingSyncConflict(db, row: row) {
                     conflicts.append(conflict)
                 } else {
-                    settled.append((rawKind, itemKey))
+                    let rawKind: String = row["kind"]
+                    let itemKey: String = row["id"]
+                    try db.execute(
+                        sql: "DELETE FROM sync_conflicts WHERE kind = ? AND id = ?",
+                        arguments: [rawKind, itemKey]
+                    )
                 }
-            }
-            for row in settled {
-                try db.execute(
-                    sql: "DELETE FROM sync_conflicts WHERE kind = ? AND id = ?",
-                    arguments: [row.kind, row.itemKey]
-                )
             }
             return conflicts
         }
@@ -3883,11 +3885,16 @@ public actor LampLibrary {
     /// Reads only this kind's live pairs in detection order, leaving even stale conflicts in place.
     public func pendingSyncConflicts(kind: LampSyncConflict.Kind) throws -> [LampSyncConflict] {
         try openUserDatabase().read { db in
-            try Row.fetchAll(db, sql: """
-                SELECT kind, id, detected, payload_json FROM sync_conflicts
-                WHERE kind = ? ORDER BY detected
-                """, arguments: [kind.rawValue]).compactMap { try pendingSyncConflict(db, row: $0) }
+            try syncConflictRows(db, kind: kind).compactMap { try pendingSyncConflict(db, row: $0) }
         }
+    }
+
+    private func syncConflictRows(_ db: Database, kind: LampSyncConflict.Kind?) throws -> [Row] {
+        let select = "SELECT kind, id, detected, payload_json FROM sync_conflicts"
+        if let kind {
+            return try Row.fetchAll(db, sql: select + " WHERE kind = ? ORDER BY detected", arguments: [kind.rawValue])
+        }
+        return try Row.fetchAll(db, sql: select + " ORDER BY detected")
     }
 
     private func pendingSyncConflict(_ db: Database, row: Row) throws -> LampSyncConflict? {

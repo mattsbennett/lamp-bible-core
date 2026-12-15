@@ -920,6 +920,85 @@ extension LampSyncConflictTests {
         #expect(try await library.verseNotes(reference: 43_003_000).first?.content == "New edit")
     }
 
+    @Test func sweepingNotesMatchesTheAllKindsSweepForIdenticalCopies() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let library = devices.a
+        let file = try await collideNotes(devices, here: "Here", there: "There")
+        _ = try await library.importPersonalStudyData(from: file, forSync: true)
+        let id = "note:personal-notes:43003016"
+        guard case .note(_, let incoming) = try await library.syncConflictCopies(id: id) else {
+            Issue.record("Expected a note conflict")
+            return
+        }
+        try await library.saveVerseNote(incoming, preserveLastModified: true)
+        let identical = LampSyncConflictCopies.note(thisDevice: incoming, otherDevice: incoming)
+        #expect(try await library.syncConflictCopies(id: id) == identical)
+
+        let all = try await library.pendingSyncConflicts()
+        #expect(all.map(\.id) == [id])
+        #expect(try await library.sweepStaleSyncConflicts(kind: .note) == all)
+        #expect(try await library.syncConflictCopies(id: id) == identical)
+    }
+
+    @Test func sweepingNotesPreventsAConflictReturningOnTheSameVerse() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let library = devices.a
+        let file = try await collideNotes(devices, here: "Here", there: "There")
+        _ = try await library.importPersonalStudyData(from: file, forSync: true)
+        let conflict = try #require(try await library.pendingSyncConflicts(kind: .note).first)
+        try await library.deleteVerseNote(id: conflict.itemKey)
+        #expect(try await library.pendingSyncConflicts(kind: .note).isEmpty)
+        #expect(try await storedConflicts(devices).count == 1)
+
+        try await library.sweepStaleSyncConflicts(kind: .note)
+        #expect(try await storedConflicts(devices).isEmpty)
+        let replacement = try await library.saveVerseNote(
+            LampVerseNote(id: conflict.itemKey, reference: 43_003_016, content: "New note")
+        )
+        #expect(replacement.id == conflict.itemKey)
+        #expect(try await library.syncConflictCopies(id: conflict.id) == nil)
+        #expect(try await library.pendingSyncConflicts(kind: .note).isEmpty)
+    }
+
+    @Test func sweepingNotesKeepsLivePairsAfterABrokenPayload() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let library = devices.a
+        let file = try await collideNotes(devices, here: "Here", there: "There")
+        _ = try await library.importPersonalStudyData(from: file, forSync: true)
+        let live = try await library.pendingSyncConflicts(kind: .note)
+        #expect(live.count == 1)
+        let before = try await storedConflicts(devices)
+        let database = try DatabaseQueue(path: devices.root.appendingPathComponent("A/UserData.sqlite").path)
+        try await database.write { db in
+            try db.execute(sql: """
+                INSERT INTO sync_conflicts (kind, id, detected, payload_json) VALUES ('note', 'broken', 0, '{')
+                """)
+        }
+        #expect(try await library.sweepStaleSyncConflicts(kind: .note) == live)
+        #expect(try await storedConflicts(devices) == before)
+    }
+
+    @Test func sweepingNotesLeavesADeletedWritingsConflictInPlace() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let library = devices.a
+        let files = try await handInFiles(devices)
+        _ = try await library.setAsideSyncConflicts(from: files.writings)
+        _ = try await library.setAsideSyncConflicts(from: files.notes)
+        try await library.deletePersonalDevotional(id: "w")
+        try await library.deleteVerseNote(id: "personal-notes:43003000")
+        let before = try await storedConflicts(devices)
+        #expect(before.map { $0[0] } == ["devotional", "note"])
+
+        try await library.sweepStaleSyncConflicts(kind: .note)
+        #expect(try await storedConflicts(devices) == before.filter { $0[0] == "devotional" })
+        try await library.sweepStaleSyncConflicts(kind: .devotional)
+        #expect(try await storedConflicts(devices).isEmpty)
+    }
+
     @Test func readingOneConflictKindLeavesEvenBrokenAndStaleRowsAlone() async throws {
         let devices = try Devices()
         defer { devices.remove() }
