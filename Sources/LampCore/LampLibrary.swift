@@ -5789,11 +5789,14 @@ public actor LampLibrary {
 
     /// Discard interrupted phone staging or reset local data. The sync pass
     /// never calls this. No deletion, presence or module removal is recorded.
-    /// Discarding staging removes editable module records and keeps the ledger.
-    /// Starting fresh on a provider switch keeps both so arrivals merge into
-    /// the existing records. Clearing the ledger on a switch would bring back
-    /// items this device deleted. Only a debug reset clears the ledger, and
-    /// it removes the editable module records too.
+    /// Discarding a staged attempt for a kind the client hasn't claimed yet
+    /// clears that kind's ledger too, and removes its editable module records
+    /// (`includingLedger: true, keepingModules: false`): before the claim the
+    /// library's ledger for the kind is only a copy each attempt joins again,
+    /// and a stale copy would differ on every retry. Starting fresh on a
+    /// provider switch keeps the ledger and the records, so arrivals merge
+    /// into them; clearing the ledger then would bring back items this device
+    /// deleted. A debug reset clears both.
     ///
     /// Media removal follows commit and is best effort. Writing workspaces
     /// (documents, Context sources and chats under AgentWorkspaces) and
