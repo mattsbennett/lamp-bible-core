@@ -120,6 +120,43 @@ struct LampNoteOperationsTests {
         #expect(FileManager.default.fileExists(atPath: folder.path))
     }
 
+    @Test func deletingAbsentNotesLeavesBothRevisionsAlone() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        try await library.createEditableModule(kind: .notes, name: "Study")
+        try await library.setPersonalVerseNote(reference: third, moduleID: "study", content: "Existing")
+        let database = try DatabaseQueue(path: root.appendingPathComponent("UserData.sqlite").path)
+        func moduleRevision() async throws -> Int64? {
+            try await database.read { db in
+                try Int64.fetchOne(db, sql: "SELECT revision FROM personal_revisions WHERE kind = 'note:study'")
+            }
+        }
+        let revision = try await library.personalRevision(of: .note)
+        let module = try #require(try await moduleRevision())
+        try await library.applyVerseNoteOperations([
+            .delete(reference: first), .delete(reference: second)
+        ], moduleID: "study")
+        #expect(try await library.personalRevision(of: .note) == revision)
+        #expect(try await moduleRevision() == module)
+    }
+
+    @Test func aTextOnlyReplacementSweepsTheDeletedNotesPicture() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LampLibrary(rootURL: root)
+        try await library.setPersonalVerseNote(
+            reference: first, content: "Original", mediaJSON: #"[{"filename":"old.png"}]"#
+        )
+        let owner = LampLibrary.noteMediaOwnerID(first)
+        let folder = try #require(LampPortableDevotionalMedia.folderURL(rootURL: root, scope: .note, ownerID: owner))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data([1]).write(to: folder.appendingPathComponent("old.png"))
+        try await library.applyVerseNoteOperations([
+            .delete(reference: first), .save(reference: first, edit: .init(content: "x"))
+        ])
+        #expect(try await library.verseNotes(reference: first).first?.content == "x")
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+    }
+
     @Test func onlyFoldersStillEmptyAtCommitAreRemoved() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = LampLibrary(rootURL: root)
@@ -134,7 +171,8 @@ struct LampNoteOperationsTests {
             try db.execute(sql: "DELETE FROM personal_revisions WHERE kind = 'note:study'")
         }
         try await library.applyVerseNoteOperations([
-            .delete(reference: first), .save(reference: second, edit: .init(content: "Two"))
+            .delete(reference: first),
+            .save(reference: second, edit: .init(content: "Two", mediaJSON: #"[{"filename":"kept.png"}]"#))
         ], moduleID: "study")
         let revision = try await database.read { db in
             try Int.fetchOne(db, sql: "SELECT revision FROM personal_revisions WHERE kind = 'note:study'")

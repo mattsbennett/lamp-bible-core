@@ -4012,15 +4012,15 @@ public actor LampLibrary {
 
     /// Saves the merge after both copies and clears the conflict in one write,
     /// or returns nil if either copy changed or disappeared.
+    /// A blank merge throws and leaves both copies untouched. To keep neither
+    /// copy, the caller deletes the note.
     @discardableResult
     public func resolveNoteConflict(
         id: String, matching copies: LampSyncConflictCopies, saving edit: VerseNoteEdit
     ) throws -> LampVerseNote? {
         guard let (kind, key) = LampSyncConflict.parse(id: id), kind == .note,
               case .note(let local, let incoming) = copies,
-              LampExactID.same(key, local.id), LampExactID.same(key, incoming.id),
-              LampExactID.same(local.moduleID, incoming.moduleID),
-              local.reference == incoming.reference else { return nil }
+              LampExactID.same(key, local.id), LampExactID.same(key, incoming.id) else { return nil }
         return try openUserDatabase().write { db in
             guard let payload = try String.fetchOne(
                 db, sql: "SELECT payload_json FROM sync_conflicts WHERE kind = 'note' AND id = ?",
@@ -4028,6 +4028,11 @@ public actor LampLibrary {
             ), case .note(let here, let there) = try conflictCopies(
                 db, kind: kind.rawValue, itemKey: key, payload: payload
             ), Self.sameNoteCopy(here, local), Self.sameNoteCopy(there, incoming) else { return nil }
+            guard !edit.isEmpty else {
+                throw LampLibraryError.invalidPersonalContent(
+                    "A merged note cannot be blank. Delete the note to keep neither copy."
+                )
+            }
             let note = edit.note(id: key, moduleID: here.moduleID, reference: here.reference, existing: here)
             let after = max(Self.wholeSecond(here.lastModified), Self.wholeSecond(there.lastModified))
             let stored = try writeVerseNote(db, note, preserveLastModified: false, datedAfter: after)
@@ -6633,8 +6638,11 @@ public actor LampLibrary {
                     """, arguments: [id, moduleID, reference]).map(makeVerseNote)
                 let note = edit.note(id: id, moduleID: moduleID, reference: reference, existing: existing)
                 saved = try writeVerseNote(db, note, preserveLastModified: false)
-                // A later save can reuse the last deleted note's folder.
-                emptyFolders.remove(Self.noteMediaOwnerID(of: note))
+                // Keep a deleted note's folder only if a later save names a file in it.
+                if !emptyFolders.isEmpty,
+                   let files = try? LampPortableDevotionalMedia.filenames(in: note.mediaJSON), !files.isEmpty {
+                    emptyFolders.remove(Self.noteMediaOwnerID(of: note))
+                }
             }
             for row in revisions {
                 let before: Int64 = row["revision"]

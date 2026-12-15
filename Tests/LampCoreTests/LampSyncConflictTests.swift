@@ -820,6 +820,54 @@ extension LampSyncConflictTests {
         #expect(try await storedConflicts(devices).isEmpty)
     }
 
+    @Test func aBlankMergeLeavesTheNoteAndConflictUntouched() async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let library = devices.a
+        let files = try await handInFiles(devices)
+        _ = try await library.setAsideSyncConflicts(from: files.notes)
+        let id = "note:personal-notes:43003000"
+        let pair = try #require(try await library.syncConflictCopies(id: id))
+        let notes = try await library.verseNotes(reference: 43_003_000)
+        let edit = LampLibrary.VerseNoteEdit(
+            title: " ", content: "\n", footnotes: [.init(id: "a", content: " \t")]
+        )
+        await #expect(throws: LampLibraryError.invalidPersonalContent(
+            "A merged note cannot be blank. Delete the note to keep neither copy."
+        )) {
+            try await library.resolveNoteConflict(id: id, matching: pair, saving: edit)
+        }
+        #expect(try await library.syncConflictCopies(id: id) == pair)
+        #expect(try await library.verseNotes(reference: 43_003_000) == notes)
+    }
+
+    @Test(arguments: [("study", 43_003_000), ("personal-notes", 43_003_016)])
+    func aMergeUsesTheLiveModuleAndVerse(moduleID: String, reference: Int) async throws {
+        let devices = try Devices()
+        defer { devices.remove() }
+        let library = devices.a
+        _ = try await handInFiles(devices)
+        let database = try DatabaseQueue(path: devices.root.appendingPathComponent("A/UserData.sqlite").path)
+        try await database.write { db in
+            try db.execute(sql: """
+                INSERT OR REPLACE INTO sync_conflicts (kind, id, payload_json, detected)
+                VALUES ('note', 'personal-notes:43003000', json_object(
+                    'id', 'personal-notes:43003000', 'moduleID', ?, 'reference', ?,
+                    'content', 'There', 'lastModified', 1700000000), 1700000000)
+                """, arguments: [moduleID, reference])
+        }
+        let id = "note:personal-notes:43003000"
+        let pair = try #require(try await library.syncConflictCopies(id: id))
+        let saved = try #require(try await library.resolveNoteConflict(
+            id: id, matching: pair, saving: .init(content: "Together")
+        ))
+        #expect(saved.moduleID == "personal-notes")
+        #expect(saved.reference == 43_003_000)
+        #expect(saved.content == "Together")
+        #expect(try await library.verseNotes(reference: 43_003_000) == [saved])
+        #expect(try await library.syncConflictCopies(id: id) == nil)
+    }
+
     @Test func aFailedDiscardRollsBackTheMergedNote() async throws {
         let devices = try Devices()
         defer { devices.remove() }
