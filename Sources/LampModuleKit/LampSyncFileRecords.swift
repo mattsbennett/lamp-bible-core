@@ -87,13 +87,18 @@ public struct LampSyncFileRecords: Codable, Equatable, Sendable {
 
     /// Only the bytes can be recognised across sources. Never plan against
     /// a revision from a different provider.
-    package func recordForDatingInstalledModule(_ path: String, in source: String, digest: String) -> Record? {
-        let active = record(path, in: source)
+    /// Outside a pass there is no active source. A record without a
+    /// digest then leaves the change unproven unless we find a match.
+    package func recordForDatingInstalledModule(_ path: String, in source: String?, digest: String) -> Record? {
+        let active = source.flatMap { record(path, in: $0) }
         if active?.uploadedDigest == digest { return active }
+        var unknown: Record?
         for other in sources.values {
-            if let match = other.files[path], match.uploadedDigest == digest { return match }
+            guard let candidate = other.files[path] else { continue }
+            if candidate.uploadedDigest == digest { return candidate }
+            if candidate.uploadedDigest == nil { unknown = candidate }
         }
-        return active
+        return source == nil ? unknown : active
     }
 
     /// Whether a file whose current digest is `digest` differs from what this

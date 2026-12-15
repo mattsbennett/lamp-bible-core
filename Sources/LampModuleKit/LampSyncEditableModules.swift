@@ -71,6 +71,14 @@ public enum LampSyncEditableModules {
         adopts && !readOnly && !repeatedVerse && !itemHeldElsewhere && !idRefused
     }
 
+    /// Only a first adoption can carry the choice into the ledger.
+    package static func adoptionKeeps(
+        first: Bool, pickedAt: Int64?, ledgerDeletes: Bool
+    ) -> (keeps: Bool, recordsPresence: Bool) {
+        let picked = first && pickedAt != nil
+        return (picked || !ledgerDeletes, picked)
+    }
+
     public enum ArrivalRoute: Equatable, Sendable {
         case mergeCollection, mergeModule, install
     }

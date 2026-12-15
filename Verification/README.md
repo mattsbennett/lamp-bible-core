@@ -31,7 +31,7 @@ the code it describes:
   any error or warning.
 - **The model and Swift answer alike.** The model's last section prints a table
   for each decision that has a Swift counterpart: its inputs and the model's
-  answer, 13,021 cases across 103 decisions. `SyncModelConformanceTests` asks the
+  answer, 13,107 cases across 105 decisions. `SyncModelConformanceTests` asks the
   shipped Swift decision every one of those questions. A decision changed on one
   side and not the other fails the suite and names the case that differs. So
   does a table with no Swift check, or a check with no table.
@@ -228,15 +228,17 @@ So each client must report a save time for every copy that holds a person's
 own writing — notes, writing, highlights and decks — and each app's coverage
 entry for its gather says which kinds it reports. Media has no save time.
 
-Core compares an installed archive with the agreed digest at its path on
-every source. A match anywhere makes it undated, even after a source
-switch or another pick of the same bytes. Otherwise the active record
-applies. A record without a digest cannot establish a change. Missing,
-unreadable or newer records leave all installed archives undated for that
-pass. Swift selects the record and clears old arrival dates on agreed
-copies once. Removing the local module forgets its path across all sources,
-so choosing the same bytes after removal counts as a new install. The phone
-still checks its active source independently.
+The gather and adoption share `installedChoice`. The epoch never counts,
+even on a path queued for removal here. On such a path the old copy is
+gone, so a hand pick counts even before the pass forgets the records
+at every source. Otherwise missing, unreadable or newer records leave
+the archive undated. With readable records a matching digest at this
+path on any source makes the copy undated, even after a source switch.
+Failing a match, a record without a digest on the active source cannot
+establish a change. Outside a pass, with no active source, any such
+record leaves the copy undated. Swift selects the record and clears
+old arrival dates on agreed copies once. The phone still checks its
+active source independently.
 
 A hand install takes the time of the choice. Downloads and portable restores
 take the epoch, which reports no save (`installedModuleSavedAt`). Under a
@@ -410,10 +412,23 @@ editable from any starting holding (`adoptionEndsADisagreement`). Without
 conversion, an editable and an installed copy stay that way
 (`aDisagreementWithoutAdoptionIsStable`). Swift tests cover the transaction
 and retry. The library commits the record and items before removing the
-install. The first conversion keeps every item in the installed file.
-It records presence only for items the ledger would delete, and the pass
-publishes that presence with the module. A retry sees the editable record
-and applies the ledger, as later syncs do.
+install. The `adoptedItem` table checks what survives.
+A first adoption of a dated choice keeps every item and records each
+present at the later of the pick and the item's stored second. The
+ledger raises that time past any deletion already received, even one
+made elsewhere after the pick. This presence travels with the module
+and counts toward its save time. An undated install or a retry with
+a held editable record applies the ledger and records nothing. A client
+converting its own collections, editable modules and highlights still
+keeps every item and records presence only where the ledger would
+otherwise remove it.
+
+A writing's ledger key is its ID wherever it is held. The bounded
+`ModuleLife` world has one place per key. The Swift tests
+`aRefusedWritingRetriesAfterDeletionElsewhere` and
+`anUndatedRefusedWritingRetriesAfterDeletionElsewhere` cover a second
+place. Deleting the My Writing copy lets adoption retry. A dated pick
+revives the writing in the module and an undated copy loses it.
 
 A device holding a later record cannot agree its own export with an
 older writer's undated file (`aRecordTheFileLacksGoesBackUp`).
@@ -856,7 +871,7 @@ and writes a literal leading U+FEFF behind one so it survives reopening.
 | Per-file library and settings bundle | `LampSyncFolderLayout`, `LampSyncLibraryManifest`, `LampSyncFilePlan`, `LampSyncSettingsBundle`, `LampSyncSettingsStore`, conditional `delete(path:condition:)` | `mergeManifestEntry`, `recordWrite`, `adoptFile`, `pruneTombstone`, `filePlanAction`, `listedRevision`, `settingsUpdate` and `bundlePathHolds` (conformance), `bundleRead`, `mayClaim` and `settingsWrite` (conformance), `deletingNeedsATombstone`, `anUnknownFileIsAdopted`, `noRecordNeverOverwrites`, `aRecordedMemberIsNeverRead`, `tombstoneLifetimeCost` | Revisions are compared within one provider; a value-equal import must not mark content changed, which each app's importer keeps |
 | Pass engine | `LampSyncBundlePass`, `LampSyncFileRecords`, `LampSyncLocalFile`, `LampSyncLibraryLayout`, `LampSyncBundleLedgers` | `passTrace` (conformance), `aPassKeepsTheOrder`, `aPassStartsByClaimingTheBundle`, `oneBundleWriteAtMost`, `aReapComesWithItsBundleWrite` | What each app gathers, imports and applies is the app's |
 | Deleting a copy here | `LampSyncLocalDeletion`, the plan's `deletable` | `deleteTarget` (conformance), `mayRecordRemoval`, `everyRecordedRemovalIsCarriedOut`, `aCollectionIsNeverDeletedWhole`, `aModuleRemovalNamesItsPathsID`, `thePlanNeverAsksForARefusedDeletion`, `aRefusedDeletionGoesBackUp`, `aRefusedTombstoneHidesNothing`, `aWriteSupersedesATombstoneFromAFastClock` | Each app must call it on both sides; its library carries the deletion out |
-| Save times and quiet passes | `LampSyncSavedAt`, `LampSyncFilePlan`, `LampSyncFileRecords`, each app's gather | `installedModuleSavedAt` and `prefersLocalInstall` (conformance), `aSaveAfterTheDeletionSurvives`, `anUnreportedSaveLosesToADeletion`, `aSettledFileNeedsNothing`, `aSettledDeletionNeedsNothing` | Which kinds report a save time is each app's, held by its own tests |
+| Save times and quiet passes | `LampSyncSavedAt`, `LampSyncFilePlan`, `LampSyncFileRecords`, each app's gather | `installedChoice`, `installedModuleSavedAt` and `prefersLocalInstall` (conformance), `aSaveAfterTheDeletionSurvives`, `anUnreportedSaveLosesToADeletion`, `aSettledFileNeedsNothing`, `aSettledDeletionNeedsNothing` | Which kinds report a save time is each app's, held by its own tests |
 | Moving an earlier library | `LampSyncSettingsStore.earlierLibrary`, `migratePhoneLibrary`, `LampSyncLibraryMigration`, `LampSyncArchiveRemote.read`, `LampSyncFolderPublisher.capture` | `earlierLibrary`, `archiveKeeper`, `entryFate` and `macMigrationStep` (conformance), `onlyAnEmptyLibraryIsNew`, `anEntryThePhoneNeverWritesSettlesIt`, `everySettingAndLedgerIsCarried`, `onlyBookkeepingIsDropped`, `theMigrationWritesOnlyOverTheArchiveItImported`, `aMigratedLibraryIsLeftAlone` | Reading the old files is format conversion, tested against captured fixtures |
 | Writes and revisions | `LampSyncConditionalWrite`, `LampWebDAVStorage`, `LampSyncRemoteDirectories`, `LampSyncContentRevision` | `conditionalWrite`, `landing` (conformance), `landingIsSound`, `settleByBytes`, `confirmWrite`, `writeOutcome` (conformance), `namesSameRevision` (conformance), `collectionConfirmed`, `combinedETagsCannotAuthorizeWrite`, `forbiddenWebDAVHeadIsNotAbsence` | The server must honour strong ETag preconditions; transport behaviour is Swift-tested |
 | Folder provider | `LampSyncDirectoryStore`, `LampSyncSettingsBundle.merge(version:)`, `LampSharedPreferenceLedger` | `directoryWrite`, `directoryDelete`, `versionMerges` and `versionMerge` (conformance), `directoryWriteIsTheCoordinatedCheck`, `unresolvedVersionsStopTheFile`, `aVersionIsMergedOrStops`, `versionMergeIgnoresWhichCopyIsCurrent`, `aLaterEditSurvivesEitherWay` | No server-side precondition against a later remote upload; file coordination and `NSFileVersion` are the OS's |
@@ -874,6 +889,7 @@ and writes a literal leading U+FEFF behind one so it survives reopening.
 | Conflicts set aside and resolved | `LampSyncMerge.importOutcome`, `LampSyncConflict`, `LampLibrary.resolveSyncConflict` | `portableImportOutcome` (conformance: `importOutcome`), `syncImportNeverStops`, `resolvedChoiceWinsWhereItWasMade`, `resolvedChoiceWinsOnTheOtherDevice`, `sameColumn` | Choosing in the UI and the stored payload are Swift; JSON classification is JSONSerialization's |
 | Two devices exchanging whole content (system model) | the per-item orders of `LampSyncMerge` and the deletion ledgers, over `LampSyncConditionalWrite` | `serverNeverLosesAlongRun`, `agreesAlongRun`, `publishedContentIsNeverLost`, `refusedPublishChangesNothing`, `pullThenPublishIsAccepted`, `aQuietRoundConverges`, `conditionalPublishKeepsTheOtherEdit`, `unconditionalPublishLosesTheOtherEdit` | The server honours conditions and issues new revisions; steps are atomic; storage is durable; equal-time record disagreements and baseless settings merges are not joins |
 | Two devices running the per-file pass (system model, checked to a bound) | `filePlanAction`, `recordWrite`, `adoptFile` and `removeFile` as `LampSyncFilePlan`, `LampSyncLibraryManifest` and `LampSyncBundlePass` run them | `converges`, `quiet`, `noLostEdit`, `deletionSticks`, `neverDeleted` (system checks), `anEditDuringAPassSurvives`, `aCopyMadeDuringAPassCanBeOverwritten`, `recordingTheDownloadedBytesNeverSettles`, `anUnreportedSaveLosesAnEditMadeAfterTheDeletion` | One path; up to five steps from three starts; a copy made during a pass at a path it planned to take while holding none is installed over |
+| Two devices merging an editable module (`ModuleLife`, checked to a bound) | `LampSyncLibrarySide`, `LampSyncBundlePass`, `LampSyncFileRecords` | `settles` and `aNamedDeletionSticks` for all rows, `aLaterPickIsKept` and `quietMeansTheSame` for rows both devices accept, `aRefusedRowIsOfferedOnce`, `aSecondRevivalIsSentAgain` | Two keys, atomic passes, up to four steps from four starts, 88,707 runs. A row some device refuses is outside sync's guarantee: the devices that accept it converge, and the refusing device keeps its own copy. For three devices the argument relies on remembering every offered key across changing omissions. Swift tests a three-library schedule. Above 32 rows a single set digest weakens that bound. |
 
 The listed Lean rules prove properties of models that correspond to shared
 Swift decisions. Swift tests exercise each shared implementation with the

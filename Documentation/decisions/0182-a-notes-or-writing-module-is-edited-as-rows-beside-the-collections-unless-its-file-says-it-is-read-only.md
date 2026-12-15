@@ -1,4 +1,4 @@
-# 0176. A notes or writing module is edited as rows beside the collections, unless its file says it is read-only
+# 0182. A notes or writing module is edited as rows beside the collections, unless its file says it is read-only
 
 The phone has always let readers write in notes and writing modules of
 their own, and the Mac held every one read-only. A library now keeps an
@@ -20,6 +20,9 @@ needs translating and no new marker has to reach files already published.
   editing would replace each other's file whole.
 - Fold the module into My Notes or My Writing. This sent entries back to
   the phone a second time under the collection's identity.
+- First conversion kept every item for every installed copy. The owner
+  narrowed this to dated hand picks on 2026-12-14 because a download
+  could otherwise bring back items the reader had deleted.
 
 ## Consequences
 
@@ -33,18 +36,26 @@ needs translating and no new marker has to reach files already published.
   elsewhere, an ID creation would refuse or an unreadable file leaves the
   module installed. The pass says why. A file arriving during a pass waits
   until the next one.
-- When the library first makes an installed module editable, it keeps
-  every item in the file, even one the deletion ledger marks as deleted.
-  The same rule covers a client's first conversion of its personal
-  collections, editable modules and highlights, including sets and themes.
-  This preserves everything the reader can see, including a writing whose
-  folded copy in My Writing was deleted. For each item the ledger would
-  remove, the library records it present after the deletion in the same
-  write. That presence syncs too, so the item can reappear on the device
-  that deleted it and the reader may have to delete it again. A writing's
-  presence is keyed by its ID alone, so a folded copy in My Writing that
-  was deleted can also come back on other devices still holding it. Once the
-  library holds the editable record, retries and later syncs apply the ledger.
+- The first time the library makes an installed module editable, it goes
+  by the [copy's date](0181-an-installed-copys-date-is-kept-when-the-copy-is-made-editable.md).
+  A dated hand pick keeps every item, even one the deletion ledger marks
+  as deleted, and records each present in the same write. That presence
+  syncs, so an item can reappear on the device that deleted it. A downloaded
+  or restored copy is merged under the ledger and records nothing, so a
+  deleted module whose file comes back holds only what survived, sometimes
+  nothing. A client's first conversion of its own collections, editable
+  modules and highlights is a separate call and still keeps every item.
+  Once the library holds the editable record, retries and later syncs
+  apply the ledger.
+- A writing's ledger entry is keyed by its ID alone. Deleting the My Writing
+  copy also names a same-ID writing in an installed module. A dated hand
+  pick keeps it when made editable. A downloaded or restored module loses
+  it and then publishes the module without it. Deleting the copy in My
+  Writing to let a downloaded module become editable therefore deletes
+  the writing in the module too.
+- After a merge, a library still holding a row the file lacks, or a later
+  copy of one, offers its export back in that pass, subject to the
+  [once-per-save bound](0180-a-merge-that-kept-something-the-arriving-file-lacks-sends-its-export-back.md).
 - Removing the install first would lose a hand-installed file on a crash.
   Instead the record and items commit together before the install goes.
   If cleanup fails, the pass reports that the module is editable and the

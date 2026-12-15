@@ -387,13 +387,6 @@ question 12).
 never had, and otherwise waits) covers how the phone's stage 4 converts its
 read-only modules into core's library.
 
-0176 (a notes or writing module is edited as rows beside the collections,
-unless its file says it is read-only) covers making installed modules
-editable, who holds each item, and how edits and deletions travel.
-
-0177 (an installed module’s file dates only a choice no source has agreed)
-covers which installs can outlive a deletion after a source switch or restore.
-
 0178 (a client settings part owns plan progress) keeps a removal in the
 phone’s library from unfollowing a plan on every device.
 
@@ -402,3 +395,11 @@ covers which whole archive survives when both copies changed.
 
 0180 (a merge that kept something the arriving file lacks sends its export
 back) covers when a download must also publish the merged rows.
+
+0181 (an installed copy's date is set when it arrives, counts only as a
+choice no source has agreed, and is kept when the copy is made editable)
+covers when a pick outlives a path or item deletion.
+
+0182 (a notes or writing module is edited as rows beside the collections,
+unless its file says it is read-only) covers making installed modules
+editable, who holds each item, and how edits and deletions travel.

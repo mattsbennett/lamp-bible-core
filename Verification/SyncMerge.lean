@@ -3244,6 +3244,36 @@ def holdingAfterArrival (held : Holding) : Holding :=
 def adoptsInstalled (adopts readOnly repeatedVerse itemHeldElsewhere idRefused : Bool) : Bool :=
   adopts && !readOnly && !repeatedVerse && !itemHeldElsewhere && !idRefused
 
+-- A missing result drops the row. A kept row carries its resulting ledger
+-- entry, unchanged unless a first adoption records the reader's choice.
+-- The stored row is in seconds, the choice and the ledger in milliseconds.
+def adoptedItem (first : Bool) (picked : Option Nat) (own : Nat) (t : Tombstone) :
+    Option Tombstone :=
+  match first, picked with
+  | true, some p => some (stampSet (max p (own * 1000)) t)
+  | _, _ => if tombstoneDeletesSecondsCopy t (some own) then none else some t
+
+theorem aPickedInstallKeepsEveryItem (p own : Nat) (t : Tombstone) :
+    ∃ kept, adoptedItem true (some p) own t = some kept ∧
+      tombstoneDeletesSecondsCopy kept (some own) = false ∧
+      ∃ s, kept.presentSince = some s ∧ p ≤ s ∧ own * 1000 ≤ s := by
+  refine ⟨stampSet (max p (own * 1000)) t, rfl, ?_⟩
+  obtain ⟨hd, s, hs, hle, hlt⟩ := stampSet_fields (max p (own * 1000)) t
+  generalize stampSet (max p (own * 1000)) t = kept at hd hs ⊢
+  rcases kept with ⟨tp, td⟩
+  simp only at hd hs
+  subst hs hd
+  exact ⟨aRecordedSaveOutlivesAnEarlierDeletion s _ _ (by omega) hlt, s, rfl, by omega, by omega⟩
+
+theorem anUndatedInstallRecordsNothing (first : Bool) (own : Nat) (t : Tombstone) :
+    adoptedItem first none own t =
+      if tombstoneDeletesSecondsCopy t (some own) then none else some t := by
+  cases first <;> rfl
+
+theorem aRetryAppliesTheLedger (picked : Option Nat) (own : Nat) (t : Tombstone) :
+    adoptedItem false picked own t =
+      if tombstoneDeletesSecondsCopy t (some own) then none else some t := rfl
+
 def holdingAfterAdoption (adopts : Bool) (flag : Option Nat)
     (repeated heldElsewhere idRefused : Bool) : Holding → Holding
   | .installed =>
@@ -3828,6 +3858,32 @@ def installedModuleSavedAt (digest : Nat) (record : Option (Option Nat)) (modifi
     | some none => none
     | some (some agreed) => if agreed = digest then none else some modified
 
+def installedChoice (removedHere readable : Bool) (digest : Nat)
+    (record : Option (Option Nat)) (modified : Nat) : Option Nat :=
+  if modified = 0 then none
+  else if removedHere then some modified
+  else if readable then installedModuleSavedAt digest record modified else none
+
+theorem aFetchedCopyIsNeverAChoice (removedHere readable : Bool) (digest : Nat)
+    (record : Option (Option Nat)) :
+    installedChoice removedHere readable digest record 0 = none := rfl
+
+theorem aPathRemovedHereIsAChoiceWithoutRecords (readable : Bool) (digest modified : Nat)
+    (record : Option (Option Nat)) (dated : modified ≠ 0) :
+    installedChoice true readable digest record modified = some modified := by
+  simp [installedChoice, dated]
+
+theorem unreadableRecordsDateNothingElse (digest modified : Nat) (record : Option (Option Nat)) :
+    installedChoice false false digest record modified = none := by
+  simp [installedChoice]
+
+theorem aFetchedCopyNeverRevivesADeletion (removedHere readable first : Bool) (digest own : Nat)
+    (record : Option (Option Nat)) (t : Tombstone)
+    (deleted : tombstoneDeletesSecondsCopy t (some own) = true) :
+    adoptedItem first (installedChoice removedHere readable digest record 0) own t = none := by
+  rw [aFetchedCopyIsNeverAChoice, anUndatedInstallRecordsNothing, deleted]
+  rfl
+
 theorem anAgreedInstallIsNeverDated (digest modified : Nat) :
     installedModuleSavedAt digest (some (some digest)) modified = none := by
   simp [installedModuleSavedAt]
@@ -3882,6 +3938,25 @@ theorem aLaterChoiceSupersedesATombstone (changed : Bool) (last listed : Option 
       none listed).supersede = some d := by
   rw [dated]
   cases listed <;> simp [filePlanAction, entryIsMember, deletesRevision, savedAfter, later]
+
+-- One adopted item suffices. Other surviving items and the module's
+-- rename can only raise the save time the gather reports.
+theorem aPickedModuleOutlivesAnEarlierTombstone (removedHere readable changed : Bool)
+    (digest modified own d : Nat) (record : Option (Option Nat)) (t : Tombstone)
+    (last listed other : Option Nat)
+    (picked : installedChoice removedHere readable digest record modified = some modified)
+    (earlier : d < modified) :
+    let kept := adoptedItem true (installedChoice removedHere readable digest record modified) own t
+    (filePlanAction .listed (some ⟨none, none, some d, listed⟩)
+      (some ⟨changed, last, later (kept.bind (·.presentSince)) other⟩) none listed).supersede = some d := by
+  obtain ⟨kept, h, _, s, hs, hle, _⟩ := aPickedInstallKeepsEveryItem modified own t
+  simp only [picked, h, Option.bind_some, hs]
+  obtain ⟨u, hu, hsu⟩ : ∃ u, later (some s) other = some u ∧ s ≤ u := by
+    cases other <;> simp [later] <;> omega
+  have dated := anUnrecordedInstallIsDated digest u (by omega)
+  have upload := aLaterChoiceSupersedesATombstone changed last listed digest u d none dated (by omega)
+  rw [hu, ← dated]
+  exact upload
 
 theorem anUnreportedSaveLosesToADeletion (changed : Bool) (last : Option Nat) (r d : Nat) :
     (filePlanAction .listed (some ⟨some 0, some r, some d, some r⟩)
@@ -6239,6 +6314,333 @@ def bound : Nat := 5
 
 end FilePasses
 
+/-! ## Devices making installed modules editable
+
+One listed module with a fixed, undated name and two independent item keys.
+A row is its stored second. Equal rows encode alike, including when the
+reader picks an export of the original two rows. Passes are atomic here.
+Each action gets a new second on a common clock. -/
+namespace ModuleLife
+
+abbrev Items := Option Nat × Option Nat
+abbrev Ledger := Tombstone × Tombstone
+
+def original : Items := (some 1, some 2)
+def empty : Items := (none, none)
+
+-- Only equality of digests matters. Encode the two optional seconds
+-- injectively by pairing them along successive diagonals.
+def digest (rows : Items) : Nat :=
+  let a := optKey rows.1
+  let b := optKey rows.2
+  (a + b) * (a + b + 1) / 2 + b
+
+abbrev Offers := List (Nat × (Nat × Option Nat))
+
+structure Device where
+  refuses : Bool × Bool := (false, false)
+  offered : Offers := []
+  editable : Option Items := none
+  installed : Option (Items × Nat) := none
+  ledger : Ledger
+  readable : Bool := true
+  record : Option (Nat × Nat) := none  -- revision, digest
+  removal : Option Nat := none
+  deriving DecidableEq, Repr
+
+structure Server where
+  file : Option Items
+  manifest : ManifestEntry
+  ledger : Ledger
+  deriving DecidableEq, Repr
+
+-- History is for the assertions only. Track named deletions separately
+-- for each key and the last reader action that could displace a choice.
+structure History where
+  named : Bool × Bool := (false, false)
+  removed : Nat := 0
+  erased : Nat := 0
+  picked : Nat := 0
+  deriving DecidableEq, Repr
+
+structure World where
+  a : Device
+  b : Device
+  server : Server
+  history : History := {}
+  now : Nat := 4000
+  deriving DecidableEq, Repr
+
+def joinLedger (a b : Ledger) : Ledger :=
+  (mergeTombstone a.1 b.1, mergeTombstone a.2 b.2)
+
+def takeRow (row : Option Nat) (picked : Option Nat) (t : Tombstone) : Option Nat × Tombstone :=
+  match row with
+  | none => (none, t)
+  | some s => match adoptedItem true picked s t with
+    | none => (none, t)
+    | some kept => (some s, kept)
+
+def takeRows (rows : Items) (picked : Option Nat) (l : Ledger) : Items × Ledger :=
+  let x := takeRow rows.1 picked l.1
+  let y := takeRow rows.2 picked l.2
+  ((x.1, y.1), (x.2, y.2))
+
+def applyLedger (l : Ledger) (rows : Items) : Items :=
+  (if tombstoneDeletesSecondsCopy l.1 rows.1 then none else rows.1,
+   if tombstoneDeletesSecondsCopy l.2 rows.2 then none else rows.2)
+
+def prepare (d : Device) (s : Server) (h : History) : Device × History :=
+  let l := joinLedger d.ledger s.ledger
+  let d := { d with ledger := l, editable := d.editable.map (applyLedger l) }
+  match d.installed with
+  | none => (d, h)
+  | some (rows, modified) =>
+    let picked := installedChoice d.removal.isSome d.readable (digest rows)
+      (d.record.map fun r => some r.2) modified
+    let (items, ledger) := takeRows rows picked l
+    -- Only a choice can intentionally undo named deletions, even ones
+    -- that arrived between the pick and the conversion.
+    let h := match picked with
+      | none => h
+      | some p => { h with named := (false, false), picked := max h.picked p }
+    ({ d with editable := some items, installed := none, ledger, removal := none }, h)
+
+def savedAt (rows : Items) (l : Ledger) : Option Nat :=
+  later (rows.1.bind fun _ => l.1.presentSince) (rows.2.bind fun _ => l.2.presentSince)
+
+def plan (d : Device) (s : Server) : PlanAction :=
+  let m := s.manifest
+  let listed := s.file.bind fun _ => m.revision
+  let last := d.record.map Prod.fst
+  let held := d.editable.map fun rows =>
+    HeldFile.mk (d.record.map Prod.snd != some (digest rows)) last (savedAt rows d.ledger)
+  let member := if entryIsMember m then Prod.mk <$> m.presentSince <*> m.revision else none
+  -- A queued removal without a record at this source is dropped.
+  let queued := if last.isNone then none else d.removal.map fun t =>
+    queuedDeletionStamp .notes held.isSome t member last listed
+  filePlanAction .listed (some m) held queued listed true last
+
+def mergeRows (localRows incoming : Items) (l : Ledger) (refuses : Bool × Bool) : Items :=
+  let rows := applyLedger l incoming
+  (if refuses.1 then localRows.1 else later localRows.1 rows.1,
+   if refuses.2 then localRows.2 else later localRows.2 rows.2)
+
+def rowOffer (key : Nat) (row file : Option Nat) (t : Tombstone) : Offers :=
+  match row with
+  | some second =>
+    if optKey row > optKey file then [(key, (second, t.presentSince))] else []
+  | none => []
+
+def rememberOffers (remembered offers : Offers) : Offers :=
+  offers ++ remembered.filter fun row => (offers.lookup row.1).isNone
+
+def upload (d : Device) (s : Server) (rows : Items) (now : Nat) : Device × Server :=
+  let m := recordWrite s.manifest (some now) s.manifest.revision now
+  ({ d with editable := some rows, record := some (now, digest rows) },
+   { s with manifest := m, file := some rows })
+
+def act (d : Device) (s : Server) (now : Nat) : Device × Server :=
+  let action := plan d s
+  let d := { d with readable := true, removal := none }
+  let m := match action.tombstone with
+    | none => s.manifest
+    | some t => removeFile s.manifest t (s.file.bind fun _ => s.manifest.revision)
+  let s := { s with manifest := m, ledger := d.ledger }
+  if action.deleteLocally || action.reap.isSome ||
+      (action.tombstone.isSome && !entryIsMember m) then
+    ({ d with editable := none, record := none, offered := [] }, { s with file := none })
+  else if action.upload.isSome then upload d s (d.editable.getD empty) now
+  else if action.download || action.merge.isSome then
+    let file := s.file.getD empty
+    let revision := m.revision.getD 0
+    match d.editable with
+    | none =>
+      -- An arriving install waits until the next pass.
+      ({ d with installed := some (file, 0), record := some (revision, digest file) }, s)
+    | some rows =>
+      let joined := mergeRows rows file d.ledger d.refuses
+      let offers := rowOffer 1 joined.1 file.1 d.ledger.1 ++ rowOffer 2 joined.2 file.2 d.ledger.2
+      if action.merge.isSome && file != rows then
+        -- If the server still has our last export only our side changed.
+        upload d s (if d.record.map Prod.snd == some (digest file) then rows else joined) now
+      else if exportAnswersTheFile true (!offers.isEmpty) ||
+          !offersSomethingNew d.offered offers then
+        ({ d with editable := some joined, record := some (revision, digest joined) }, s)
+      else upload { d with offered := rememberOffers d.offered offers } s joined now
+  else (d, s)
+
+def save (row : Option Nat) (t : Tombstone) (now : Nat) : Option Nat × Tombstone :=
+  let stamp := saveStamp now row t.deletedAt
+  (some (stamp / 1000), stampSet stamp t)
+
+def nameDeletion (row : Option Nat) (t : Tombstone) (now : Nat) : Tombstone :=
+  if row.isSome then stampCleared (deletionStamp now t.presentSince row) t else t
+
+inductive Step where
+  | saveFirst | saveSecond | deleteNamed | deletePath | pick | pass | loseRecords | erase | eraseKeeping
+  deriving DecidableEq, Repr
+
+def allowed (d : Device) : Step → Bool
+  | .saveFirst | .saveSecond | .deleteNamed | .erase | .eraseKeeping => d.editable.isSome
+  | .pick => d.editable.isNone
+  | .deletePath => d.editable.isSome || d.installed.isSome
+  | .loseRecords => d.readable
+  | .pass => true
+
+def step (w : World) (onB : Bool) (op : Step) : World :=
+  let d := if onB then w.b else w.a
+  let rows := d.editable.getD empty
+  let l := d.ledger
+  let h := w.history
+  let t := w.now
+  let put := fun (next : Device) (hist : History) (server : Server) =>
+    { w with a := if onB then w.a else next, b := if onB then next else w.b,
+             history := hist, server, now := t + 1000 }
+  match op with
+  | .saveFirst =>
+    let (r, e) := save rows.1 l.1 t
+    put { d with editable := some (r, rows.2), ledger := (e, l.2) }
+      { h with named := (false, h.named.2) } w.server
+  | .saveSecond =>
+    let (r, e) := save rows.2 l.2 t
+    put { d with editable := some (rows.1, r), ledger := (l.1, e) }
+      { h with named := (h.named.1, false) } w.server
+  | .deleteNamed | .deletePath =>
+    let named := if op == .deleteNamed then rows else empty
+    let deleted := (nameDeletion named.1 l.1 t, nameDeletion named.2 l.2 t)
+    put { d with editable := none, installed := none, ledger := deleted, removal := some t }
+      { h with removed := t, named := (h.named.1 || named.1.isSome, h.named.2 || named.2.isSome) } w.server
+  | .pick => put { d with installed := some (original, t) } h w.server
+  | .pass =>
+    let (ready, hist) := prepare d w.server h
+    let (next, server) := act ready w.server t
+    put next hist server
+  | .loseRecords => put { d with readable := false, record := none, offered := [] } h w.server
+  | .erase | .eraseKeeping =>
+    -- Erasure leaves the records and ledger in place.
+    put { d with editable := if op == .erase then none else some empty } { h with erased := t } w.server
+
+def round (w : World) : World := step (step w false .pass) true .pass
+
+-- After four complete rounds, check another two for any further work.
+def settle (w : World) : World := round (round (round (round w)))
+
+def settles (w : World) : Bool :=
+  let next := round w
+  let last := round next
+  w.a.removal.isNone && w.b.removal.isNone && w.a.installed.isNone && w.b.installed.isNone &&
+    { next with now := w.now } == w && { last with now := w.now } == w
+
+-- A named item stays gone unless saved or deliberately restored. A path
+-- may be back and empty, including after a device lost its records.
+def aNamedDeletionSticks (w : World) : Bool :=
+  [w.a.editable, w.b.editable, w.server.file].all fun copy =>
+    let rows := copy.getD empty
+    (!w.history.named.1 || rows.1.isNone) && (!w.history.named.2 || rows.2.isNone)
+
+-- A refusal on either device puts just that key outside the agreement.
+def onAcceptedRows (w : World) (first second : Bool) : Bool :=
+  (w.a.refuses.1 || w.b.refuses.1 || first) &&
+  (w.a.refuses.2 || w.b.refuses.2 || second)
+
+-- After a removal, a dated choice restores each accepted key unless
+-- another deletion or erasure intervenes. A later edit may change the row.
+def aLaterPickIsKept (w : World) : Bool :=
+  let h := w.history
+  h.removed == 0 || h.picked ≤ max h.removed h.erased ||
+    [w.a.editable, w.b.editable, w.server.file].all fun copy =>
+      let rows := copy.getD empty
+      onAcceptedRows w rows.1.isSome rows.2.isSome
+
+-- The separate settles check establishes quiet at this same bound.
+def quietMeansTheSame (w : World) : Bool :=
+  [w.a, w.b].all fun d =>
+    d.editable.all fun rows => w.server.file.any fun file =>
+      onAcceptedRows w (rows.1 == file.1) (rows.2 == file.2)
+
+def held : World :=
+  let l : Ledger := (⟨some 1000, none⟩, ⟨some 2000, none⟩)
+  let d : Device := { editable := some original, ledger := l, record := some (3000, digest original) }
+  ⟨d, d, ⟨some original, ⟨some 3000, some 3000, none, none⟩, l⟩, {}, 4000⟩
+
+-- Both recorded their own exports against the same complete file.
+def crossed : World :=
+  let a : Items := (some 1, none)
+  let b : Items := (none, some 2)
+  { held with
+    a := { held.a with refuses := (false, true), editable := some a, record := some (3000, digest a) }
+    b := { held.b with refuses := (true, false), editable := some b, record := some (3000, digest b) } }
+
+-- A edits, B offers its missing row, A offers its own. B now sees the
+-- same omission again. Neither side should send a second time.
+theorem aRefusedRowIsOfferedOnce :
+    let first := round (step crossed false .saveFirst)
+    let second := round first
+    first.server.file = some (none, some 2) ∧
+      second.server.file = some (some 4, none) ∧
+      second.server.manifest.revision = some 7000 ∧ settles second = true := by
+  decide +kernel
+
+-- A names both deletions, loses the record and publishes the empty
+-- module. B re-picks the same bytes before its removal goes out.
+def revive (w : World) : World :=
+  let removed := step (step w false .deleteNamed) false .loseRecords
+  let emptied := step (step removed false .pass) false .pass
+  let picked := step (step emptied true .deletePath) true .pick
+  step picked true .pass
+
+theorem aSecondRevivalIsSentAgain :
+    let first := revive held
+    let second := revive (step first false .pass)
+    first.server.file = some original ∧ first.server.manifest.revision = some 10000 ∧
+      second.server.file = some original ∧ second.server.manifest.revision = some 18000 := by
+  decide +kernel
+
+def starts : List (String × World) :=
+  [("agreed", held), ("crossed", crossed),
+   ("tombstone", round (step held false .deletePath)),
+   ("returned", step (step (step held false .deleteNamed) false .loseRecords) false .pass)]
+
+def steps : List Step :=
+  [.saveFirst, .saveSecond, .deleteNamed, .deletePath, .pick, .pass, .loseRecords, .erase, .eraseKeeping]
+
+abbrev Trace := List (Bool × Step)
+
+def runsOf (start : World) : Nat → List (World × Trace)
+  | 0 => [(start, [])]
+  | n + 1 => (runsOf start n).flatMap fun (w, trace) =>
+    [false, true].flatMap fun onB =>
+      (steps.filter (allowed (if onB then w.b else w.a))).map fun op =>
+        (step w onB op, (onB, op) :: trace)
+
+def bound : Nat := 4
+
+#eval show IO Unit from do
+  let checks : List (String × (World → Bool)) :=
+    [("aNamedDeletionSticks", aNamedDeletionSticks), ("aLaterPickIsKept", aLaterPickIsKept),
+     ("settles", settles), ("quietMeansTheSame", quietMeansTheSame)]
+  let mut made := 0
+  let mut failed := checks.map fun _ => 0
+  for n in List.range (bound + 1) do
+    for (name, start) in starts do
+      for (w, trace) in runsOf start n do
+        let final := settle w
+        made := made + 1
+        let mut counts := []
+        for ((rule, check), count) in checks.zip failed do
+          let ok := check final
+          if !ok && count == 0 then
+            IO.println s!"{rule} failed from {name} (false = A, true = B): {repr trace.reverse}"
+            IO.println s!"Before settling: {repr w}\nAfter settling: {repr final}"
+          counts := (if ok then count else count + 1) :: counts
+        failed := counts.reverse
+  for ((rule, _), count) in checks.zip failed do
+    IO.println s!"SYSTEMCHECK {rule} {made} {count}"
+
+end ModuleLife
+
+
 /-! ## Conformance tables
 
 Each line below names a model decision, its inputs and its answer. Swift's
@@ -6787,6 +7189,20 @@ def manifestEntries : List ManifestEntry :=
       IO.println <| conformanceLine "installedModuleSavedAt"
         ["1", toString record.isSome, optNat record.join, toString modified,
          optNat (installedModuleSavedAt 1 record modified)]
+      for removed in [false, true] do
+        for readable in [false, true] do
+          IO.println <| conformanceLine "installedChoice"
+            [toString removed, toString readable, "1", toString record.isSome,
+             optNat record.join, toString modified, optNat (installedChoice removed readable 1 record modified)]
+  for first in [false, true] do
+    for picked in [none, some 1250, some 2500] do
+      for present in [none, some 2000, some 3200] do
+        for deleted in [none, some 2000, some 3100] do
+          let t : Tombstone := ⟨present, deleted⟩
+          let kept := adoptedItem first picked 2 t
+          IO.println <| conformanceLine "adoptedItem"
+            [toString first, optNat picked, "2", optNat present, optNat deleted,
+             toString kept.isSome, optNat (kept.getD t).presentSince]
   let entries : List (Option ManifestEntry) :=
     [none, some ⟨some 5, some 1, none, none⟩, some ⟨some 5, some 1, some 7, some 2⟩,
      some ⟨some 5, some 1, some 7, none⟩, some ⟨none, none, some 7, none⟩,

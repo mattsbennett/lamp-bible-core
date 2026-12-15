@@ -444,7 +444,9 @@ public struct LampSyncLibraryPass {
         ).run(
             gathering: {
                 if adoptsEditableModules {
-                    adoption = try await library.makeInstalledModulesEditable()
+                    adoption = try await library.makeInstalledModulesEditable(
+                        records: loaded == nil ? nil : agreedAtStart, source: source
+                    )
                     adoption.forEach(logAdoption)
                 }
                 let gathered = try await self.gather(
@@ -939,16 +941,16 @@ public struct LampSyncLibraryPass {
             let described = LampSyncLocalFiles.describe(gatheredSoFar + workspaces, digests: digests) { file, identity in
                 guard case .module = file.kind, installedArchives.contains(file.url) else { return }
                 passLibrary.gathered.observedArchive(file.path, identity: identity)
-                // Losing the records cannot turn old arrival dates into choices.
+                let modified = LampFileModification.date(of: identity)
+                times[file.path] = LampSyncSavedAt.installedChoice(
+                    path: file.path, digest: file.digest, modified: modified,
+                    records: canDateInstalls ? agreed : nil, source: source, removedHere: inspected[file.path] != nil
+                )
                 guard canDateInstalls else { return }
                 observed += 1
-                let record = agreed.recordForDatingInstalledModule(file.path, in: source, digest: file.digest)
-                let modified = LampFileModification.date(of: identity)
-                times[file.path] = LampSyncSavedAt.installedModuleSavedAt(
-                    digest: file.digest, record: record, modified: modified
-                )
-                if agreed.migratedInstalledModuleDates != true, record?.uploadedDigest == file.digest,
-                   modified.timeIntervalSince1970 != 0 {
+                if agreed.migratedInstalledModuleDates != true, modified.timeIntervalSince1970 != 0,
+                   times[file.path] == nil,
+                   agreed.recordForDatingInstalledModule(file.path, in: source, digest: file.digest)?.uploadedDigest == file.digest {
                     arrivals.append((file, identity))
                 }
             }

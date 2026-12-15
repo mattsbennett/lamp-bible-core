@@ -1532,12 +1532,32 @@ extension LampSyncEditableModulePassTests {
     }
 
     @Test func aRefusedWritingRetriesAfterDeletionElsewhere() async throws {
+        try await retryAfterDeletionElsewhere(picked: true)
+    }
+
+    @Test func anUndatedRefusedWritingRetriesAfterDeletionElsewhere() async throws {
+        try await retryAfterDeletionElsewhere(picked: false)
+    }
+
+    private func retryAfterDeletionElsewhere(picked: Bool) async throws {
         try await withClients { a, _ in
+            if picked { try LampSyncFileRecords().save(toLibraryAt: a.library.rootURL) }
             try await refuseWriting(in: a)
             let other = LampLibrary(rootURL: a.library.rootURL)
-            try await other.deletePersonalDevotional(id: "b")
+            try await LampLibrary.$fixedMilliseconds.withValue(deletion) {
+                try await other.deletePersonalDevotional(id: "b")
+            }
+            let before = try #require(try await other.writingDeletion(id: "b"))
+            try #require(before.deletedAt == deletion)
             try await checkAdoption(a.library, imports: 1, verdict: .adopted)
-            #expect(try await items(.devotional, in: a.library) == ["b"])
+            let after = try await a.library.personalDeletionLedger().entry(.devotional, "b")
+            if picked {
+                #expect(try await items(.devotional, in: a.library) == ["b"])
+                #expect(after?.presentSince == deletion + 1)
+            } else {
+                #expect(try await items(.devotional, in: a.library).isEmpty)
+                #expect(after == before)
+            }
         }
     }
 
@@ -1776,6 +1796,30 @@ extension LampSyncEditableModulePassTests {
         }
     }
 
+    @Test(arguments: [LampModuleKind.notes, .devotional], [-10_000, 10_000] as [Int64])
+    func aPickRecordsEveryItemAtTheLaterOfThePickAndItsOwnSecond(kind: LampModuleKind, offset: Int64) async throws {
+        try await withClients { a, b in
+            try await create(kind, in: a)
+            try await add("a", kind: kind, in: a)
+            try await add("b", kind: kind, in: a)
+            let bytes = try await a.library.editableModuleArchive(id: "study")
+            let own = LampSyncSavedAt.milliseconds(modified)
+            let pick = own + offset
+            try LampSyncFileRecords().save(toLibraryAt: b.library.rootURL)
+            try await LampLibrary.$fixedMilliseconds.withValue(pick) {
+                try await install(bytes, in: b)
+            }
+            // Conversion runs on the later clock supplied by withClients.
+            try await checkAdoption(b.library, imports: 1, verdict: .adopted)
+            let ledger = try await b.library.personalDeletionLedger()
+            let keys = kind == .notes ? ["study:\(first)", "study:\(first + 1)"] : ["a", "b"]
+            for key in keys {
+                let entry = ledger.entry(kind == .notes ? .note : .devotional, key)
+                #expect(entry?.presentSince == max(pick, own))
+            }
+        }
+    }
+
     private func publishDeletion(_ kind: LampModuleKind, from client: Client) async throws {
         var ledger = LampPersonalDeletionLedger()
         if kind == .notes { ledger.recordDeletion(.note, "study:1001001", at: deletion) }
@@ -1786,6 +1830,15 @@ extension LampSyncEditableModulePassTests {
 
     @Test(arguments: [LampModuleKind.notes, .devotional])
     func firstConversionKeepsItemsDespiteTheIncomingLedger(kind: LampModuleKind) async throws {
+        try await convertUnderIncomingLedger(kind, picked: true)
+    }
+
+    @Test(arguments: [LampModuleKind.notes, .devotional])
+    func anUndatedConversionAppliesTheIncomingLedger(kind: LampModuleKind) async throws {
+        try await convertUnderIncomingLedger(kind, picked: false)
+    }
+
+    private func convertUnderIncomingLedger(_ kind: LampModuleKind, picked: Bool) async throws {
         try await withClients { a, b in
             // The device that deleted "a" must receive its presence through
             // sync. Making the file there would record a save of its own.
@@ -1797,40 +1850,59 @@ extension LampSyncEditableModulePassTests {
             try await add("b", kind: kind, in: maker)
             try await publishDeletion(kind, from: a)
             try await create(kind, in: a)
+            if picked { try LampSyncFileRecords().save(toLibraryAt: b.library.rootURL) }
             try await install(maker.library.editableModuleArchive(id: "study"), in: b)
             try placePicture(kind, in: b)
+            let expected = picked ? ["a", "b"] : ["b"]
+            let presence = picked ? deletion + 1 : nil
             _ = try await b.pass(adoptsEditableModules: true)
             #expect(b.lastResult?.adoption.first?.verdict == .adopted)
-            #expect(try await items(kind, in: b.library) == ["a", "b"])
-            #expect(try await items(kind, in: b.reading(kind == .notes ? notes : writing)) == ["a", "b"])
+            #expect(try await items(kind, in: b.library) == expected)
+            #expect(try await items(kind, in: b.reading(kind == .notes ? notes : writing)) == expected)
             let item: LampPersonalItemKind = kind == .notes ? .note : .devotional
             let key = kind == .notes ? "study:\(first)" : "a"
             let local = try await b.library.personalDeletionLedger()
-            #expect(local.entry(item, key)?.presentSince == deletion + 1)
-            #expect(local.entry(item, kind == .notes ? "study:\(first + 1)" : "b") == nil)
+            #expect(local.entry(item, key)?.deletedAt == deletion)
+            #expect(local.entry(item, key)?.presentSince == presence)
+            let other = local.entry(item, kind == .notes ? "study:\(first + 1)" : "b")
+            if picked {
+                #expect(other?.presentSince == deletion - 10_000)
+            } else {
+                #expect(other == nil)
+            }
             let bundle = try #require(b.lastOutcome?.written?.bundle)
             let ledger = try #require(LampSyncBundleLedgers.personalDeletions(in: bundle))
-            #expect(ledger.entry(item, key)?.presentSince == deletion + 1)
+            #expect(ledger.entry(item, key)?.deletedAt == deletion)
+            #expect(ledger.entry(item, key)?.presentSince == presence)
 
             for _ in 0..<2 {
                 _ = try await b.pass(adoptsEditableModules: true)
                 #expect(b.lastOutcome?.failures == [])
-                #expect(try await items(kind, in: b.library) == ["a", "b"])
+                #expect(try await items(kind, in: b.library) == expected)
                 #expect(try Data(contentsOf: picture(kind, in: b)) == Data([42]))
             }
             _ = try await a.pass()
             #expect(a.lastOutcome?.failures == [])
-            #expect(try await a.library.personalDeletionLedger().entry(item, key)?.presentSince == deletion + 1)
-            #expect(try await items(kind, in: a.library) == ["a", "b"])
-            #expect(try Data(contentsOf: picture(kind, in: a)) == Data([42]))
+            #expect(try await a.library.personalDeletionLedger().entry(item, key)?.presentSince == presence)
+            #expect(try await items(kind, in: a.library) == expected)
+            if picked { #expect(try Data(contentsOf: picture(kind, in: a)) == Data([42])) }
         }
     }
 
     @Test func deletingAFoldedWritingDoesNotHideTheInstalledCopy() async throws {
+        try await convertAfterDeletingFoldedWriting(picked: true)
+    }
+
+    @Test func deletingAFoldedWritingAlsoDeletesTheUndatedCopy() async throws {
+        try await convertAfterDeletingFoldedWriting(picked: false)
+    }
+
+    private func convertAfterDeletingFoldedWriting(picked: Bool) async throws {
         try await withClients { a, b in
             try await create(.devotional, in: a)
             try placePicture(.devotional, in: a)
             try await add("a", kind: .devotional, in: a, picture: true)
+            if picked { try LampSyncFileRecords().save(toLibraryAt: b.library.rootURL) }
             try await install(a.library.editableModuleArchive(id: "study"), in: b)
             try placePicture(.devotional, in: b)
             try await b.library.savePersonalDevotional(LampDevotional(
@@ -1838,13 +1910,21 @@ extension LampSyncEditableModulePassTests {
                 title: "Folded", content: "Folded", created: modified, lastModified: modified
             ), preserveLastModified: true)
             try await b.library.deletePersonalDevotional(id: "a")
-            try #require(try await b.library.writingDeletion(id: "a")?.deletedAt != nil)
+            let before = try #require(try await b.library.writingDeletion(id: "a"))
+            let deletedAt = try #require(before.deletedAt)
+            let expected = picked ? ["a"] : []
             #expect(try await b.library.makeInstalledModulesEditable().map(\.verdict) == [.adopted])
-            #expect(try await items(.devotional, in: b.library) == ["a"])
+            #expect(try await items(.devotional, in: b.library) == expected)
+            let after = try await b.library.personalDeletionLedger().entry(.devotional, "a")
+            if picked {
+                #expect(after?.presentSince == deletedAt + 1)
+            } else {
+                #expect(after == before)
+            }
             for _ in 0..<2 {
                 _ = try await b.pass(adoptsEditableModules: true)
                 #expect(b.lastOutcome?.failures == [])
-                #expect(try await items(.devotional, in: b.library) == ["a"])
+                #expect(try await items(.devotional, in: b.library) == expected)
                 #expect(try await b.library.personalDevotionals().isEmpty)
                 #expect(try Data(contentsOf: picture(.devotional, in: b)) == Data([42]))
             }

@@ -3153,6 +3153,7 @@ public actor LampLibrary {
         mustBeStored: Bool = false,
         datedAfter: Int? = nil,
         recordingPresence: Bool = false,
+        presenceAt: Int64? = nil,
         importingIn importDB: Database? = nil
     ) throws -> PersonalDevotionalWrite {
         let title = devotional.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3312,7 +3313,7 @@ public actor LampLibrary {
                     // read as the record of this save.
                     let own = saved.lastModified.map(LampPersonalSaveStamp.stamp(of:)) ?? 0
                     try LampPersonalLedgerStore.recordSave(
-                        db, .devotional, saved.id, at: max(Self.nowMilliseconds(), own)
+                        db, .devotional, saved.id, at: max(presenceAt ?? Self.nowMilliseconds(), own)
                     )
                 }
                 return .written(saved: saved, stored: try readBack(db, saved.id, moduleName: name))
@@ -3613,7 +3614,7 @@ public actor LampLibrary {
 
     private func mergeImportedWritings(
         _ devotionals: [LampDevotional], destination: String, forSync: Bool, firstConversion: Bool,
-        refusedIDs: Set<LampExactID> = [], in db: Database
+        presentAt: Int64? = nil, refusedIDs: Set<LampExactID> = [], in db: Database
     ) throws -> (result: WritingImportResult, offers: [String: String]) {
         var answered = refusedIDs
         var skipped: [(id: String, title: String)] = []
@@ -3630,7 +3631,7 @@ public actor LampLibrary {
             func saveImported(_ writing: LampDevotional) throws -> LampDevotional? {
                 guard case .written(let saved, _) = try writePersonalDevotional(
                     writing, preserveLastModified: true, condition: nil,
-                    recordingPresence: !forSync || deleted, importingIn: db
+                    recordingPresence: !forSync || deleted || presentAt != nil, presenceAt: presentAt, importingIn: db
                 ) else {
                     skipped.append((writing.id, writing.title))
                     return nil
@@ -4981,12 +4982,51 @@ public actor LampLibrary {
     /// Preview the same ordered imports, including competition between two
     /// installed modules for a writing. Even schema preparation runs on a copy.
     public func editableModuleAdoptionCandidates() throws -> [AdoptionCandidate] {
-        try installedModuleAdoption(preview: true)
+        try installedModuleAdoption(preview: true, records: localAdoptionRecords(), source: nil)
+    }
+
+    public func editableModuleAdoptionCandidates(pickedAt: [LampExactID: Int64]) throws -> [AdoptionCandidate] {
+        try installedModuleAdoption(preview: true) { pickedAt[LampExactID($0.module.id)] }
     }
 
     @discardableResult
     public func makeInstalledModulesEditable() throws -> [AdoptionCandidate] {
-        try installedModuleAdoption(preview: false)
+        try installedModuleAdoption(preview: false, records: localAdoptionRecords(), source: nil)
+    }
+
+    /// For a client keeping its own records. Supply the time of each hand
+    /// choice in milliseconds by module ID. Omit undated copies.
+    @discardableResult
+    public func makeInstalledModulesEditable(pickedAt: [LampExactID: Int64]) throws -> [AdoptionCandidate] {
+        try installedModuleAdoption(preview: false) { pickedAt[LampExactID($0.module.id)] }
+    }
+
+    func makeInstalledModulesEditable(records: LampSyncFileRecords?, source: String) throws -> [AdoptionCandidate] {
+        try installedModuleAdoption(preview: false, records: records, source: source)
+    }
+
+    private func localAdoptionRecords() -> LampSyncFileRecords? {
+        LampSyncFileRecords.readIfAvailable(fromLibraryAt: rootURL, fileManager: fileManager)
+    }
+
+    private func installedModuleAdoption(
+        preview: Bool, records: LampSyncFileRecords?, source: String?
+    ) throws -> [AdoptionCandidate] {
+        // Read the queue under the same lock as the install, before
+        // committing the rows cancels this path's removal.
+        var removals: [String: Int64]?
+        return try installedModuleAdoption(preview: preview) { file in
+            if removals == nil {
+                removals = LampSyncRemovedModules.load(fromLibraryAt: rootURL, fileManager: fileManager).removedAt
+            }
+            let path = try file.syncPath()
+            let identity = try LampFileIdentity(regularFileAt: file.fileURL)
+            return try LampSyncSavedAt.installedChoice(
+                path: path, digest: LampSyncContentRevision.digest(forFileAt: file.fileURL),
+                modified: LampFileModification.date(of: identity), records: records,
+                source: source, removedHere: removals?[path] != nil
+            )
+        }
     }
 
     @TaskLocal static var beforeReadingInstalledArchive: (@Sendable () throws -> Void)?
@@ -5034,7 +5074,9 @@ public actor LampLibrary {
         )
     }
 
-    private func installedModuleAdoption(preview: Bool) throws -> [AdoptionCandidate] {
+    private typealias InstalledChoice = (LampInstalledModuleFile) throws -> Int64?
+
+    private func installedModuleAdoption(preview: Bool, choice: InstalledChoice) throws -> [AdoptionCandidate] {
         let lock = preview ? nil : try lockModuleIDs()
         defer { lock?.unlock() }
         let files = try installedModuleFiles().filter { $0.module.kind == .notes || $0.module.kind == .devotional }
@@ -5054,7 +5096,7 @@ public actor LampLibrary {
                 let module = file.module
                 let otherIDs = bundled + local.filter { !LampExactID.same($0, module.id) }
                 do {
-                    try takeInstalledModule(file, otherIDs: otherIDs, preview: preview, in: db)
+                    try takeInstalledModule(file, otherIDs: otherIDs, preview: preview, choice: choice, in: db)
                 } catch let reason as EditableModuleAdoption.Reason {
                     return (module, .leftInstalled(reason))
                 } catch {
@@ -5096,7 +5138,7 @@ public actor LampLibrary {
     }
 
     private func takeInstalledModule(
-        _ file: LampInstalledModuleFile, otherIDs: [String], preview: Bool, in db: Database
+        _ file: LampInstalledModuleFile, otherIDs: [String], preview: Bool, choice: InstalledChoice, in db: Database
     ) throws {
         typealias Reason = EditableModuleAdoption.Reason
         let module = file.module
@@ -5138,6 +5180,7 @@ public actor LampLibrary {
             throw Reason.itemsHeldElsewhere(refusal.ids)
         }
         if !preview { adoptionRefusals[key] = nil }
+        let pickedAt = try choice(file)
         try Self.beforeReadingInstalledArchive?()
         let archive = try readEditableArchive(
             from: file.fileURL, honoursReadOnly: true, expectedID: id, expectedKind: module.kind,
@@ -5147,7 +5190,7 @@ public actor LampLibrary {
         do {
             try db.inSavepoint {
                 let imported = try mergeEditableArchive(
-                    archive, in: db, installed: otherIDs, creates: true, forSync: true, adopting: true
+                    archive, in: db, installed: otherIDs, creates: true, forSync: true, adopting: true, pickedAt: pickedAt
                 )
                 try eligible(skipped: imported.skippedIDs)
                 try Task.checkCancellation()
@@ -5602,7 +5645,7 @@ public actor LampLibrary {
 
     private func mergeEditableArchive(
         _ archive: EditableArchive, in db: Database, installed: [String], creates: Bool,
-        forSync: Bool, adopting: Bool = false, firstConversion: Bool = false
+        forSync: Bool, adopting: Bool = false, pickedAt: Int64? = nil, firstConversion: Bool = false
     ) throws -> EditableModuleImportResult {
         let id = archive.id
         let kind = archive.kind
@@ -5613,12 +5656,13 @@ public actor LampLibrary {
         )
         // A held record means a retry only for adoption. A client converting
         // its own store can create the record before bringing in the items.
-        let keepDeleted = firstConversion || (adopting && held == nil)
+        let picked = adopting && held == nil ? pickedAt : nil
+        let keepDeleted = firstConversion || picked != nil
         switch archive.items {
         case .notes(let notes, let media):
             let result = try mergeImportedNotes(
                 notes, destination: id, forSync: forSync, firstConversion: keepDeleted,
-                carriesMedia: media, refusedVerses: archive.refusedVerses, in: db
+                presentAt: picked, carriesMedia: media, refusedVerses: archive.refusedVerses, in: db
             )
             return EditableModuleImportResult(
                 module: module, heldRecord: held, arrivedRecord: record,
@@ -5629,7 +5673,7 @@ public actor LampLibrary {
         case .writings(let writings):
             let (result, beyond) = try mergeImportedWritings(
                 writings, destination: id, forSync: forSync, firstConversion: keepDeleted,
-                refusedIDs: archive.refusedWritingIDs, in: db
+                presentAt: picked, refusedIDs: archive.refusedWritingIDs, in: db
             )
             return EditableModuleImportResult(
                 module: module, heldRecord: held, arrivedRecord: record,
@@ -7837,7 +7881,7 @@ public actor LampLibrary {
 
     private func mergeImportedNotes(
         _ notes: [LampVerseNote], destination: String, forSync: Bool, firstConversion: Bool,
-        carriesMedia: Bool, refusedVerses: Set<Int> = [], in db: Database
+        presentAt: Int64? = nil, carriesMedia: Bool, refusedVerses: Set<Int> = [], in db: Database
     ) throws -> (importedCount: Int, skippedCount: Int, skipped: [(id: String, title: String)], offers: [String: String]) {
         var answered = refusedVerses
         var skipped: [(id: String, title: String)] = []
@@ -7916,9 +7960,9 @@ public actor LampLibrary {
                 ])
             // At its own time, where that is ahead of the clock: a presence
             // behind the second it is stored as isn't read as its record.
-            if !forSync || deleted {
+            if !forSync || deleted || presentAt != nil {
                 let own = LampPersonalSaveStamp.stamp(of: Date(timeIntervalSince1970: Double(storedSecond)))
-                try Self.recordPresence(db, .note, id, at: max(Self.nowMilliseconds(), own))
+                try Self.recordPresence(db, .note, id, at: max(presentAt ?? Self.nowMilliseconds(), own))
             }
             importedCount += 1
         }

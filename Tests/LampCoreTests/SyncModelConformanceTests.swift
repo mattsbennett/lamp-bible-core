@@ -95,6 +95,7 @@ enum SyncModel {
 struct SyncModelConformanceTests {
     /// Every rule the model prints, with the Swift decision it describes.
     static let checkedRules: Set<String> = [
+        "installedChoice", "adoptedItem",
         "moduleRecord", "moduleRecordStamp", "moduleFileReadOnly", "adoptsInstalled", "arrivalRoute", "moduleExportAgreed", "moduleRemoval",
         "fileAnswers", "exportAnswersTheFile", "offersSomethingNew", "decide", "importOutcome", "landing", "tombstone", "tombstoneSecondsCopy", "tombstoneMerge", "baselessReading",
         "namesSameRevision", "needsImport", "preferenceMerge", "replaceFile", "deckPull",
@@ -140,7 +141,10 @@ struct SyncModelConformanceTests {
         let run = SyncModel.run
         if let problem = run.problem { Issue.record("\(problem)"); return }
         let checks = run.lines.filter { $0.hasPrefix("SYSTEMCHECK ") }.map { $0.split(separator: " ").map(String.init) }
-        #expect(Set(checks.map { $0[1] }) == ["converges", "quiet", "noLostEdit", "deletionSticks", "neverDeleted"])
+        #expect(Set(checks.map { $0[1] }) == [
+            "converges", "quiet", "noLostEdit", "deletionSticks", "neverDeleted",
+            "aNamedDeletionSticks", "aLaterPickIsKept", "settles", "quietMeansTheSame",
+        ])
         for check in checks {
             #expect(check.count == 4 && (Int(check[2]) ?? 0) > 0 && check[3] == "0", "\(check.joined(separator: " "))")
         }
@@ -1076,6 +1080,39 @@ struct SyncModelConformanceTests {
                 digest: f[0], record: record, modified: Date(timeIntervalSince1970: Double(f[3])! / 1_000)
             )
             return saved == Int64(f[4])
+        }
+    }
+
+    @Test func installedChoice() throws {
+        try conform("installedChoice") { f in
+            var records = LampSyncFileRecords()
+            if f[3] == "true" {
+                records.sources["server", default: .init()].files["Notes/study.lamp"] =
+                    .init(uploadedDigest: f[4] == "-" ? nil : f[4])
+            }
+            let saved = LampSyncSavedAt.installedChoice(
+                path: "Notes/study.lamp", digest: f[2], modified: Date(timeIntervalSince1970: Double(f[5])! / 1_000),
+                records: f[1] == "true" ? records : nil, source: "server", removedHere: f[0] == "true"
+            )
+            return saved == Int64(f[6])
+        }
+    }
+
+    @Test func adoptedItem() throws {
+        try conform("adoptedItem") { f in
+            let picked = Int64(f[1])
+            let own = Int(f[2])!
+            var ledger = LampPersonalDeletionLedger()
+            ledger.set(.init(presentSince: Int64(f[3]), deletedAt: Int64(f[4])), kind: .note, key: "a")
+            let decision = LampSyncEditableModules.adoptionKeeps(
+                first: f[0] == "true", pickedAt: picked,
+                ledgerDeletes: ledger.isDeleted(.note, "a", itemModified: own)
+            )
+            if decision.recordsPresence {
+                guard let picked else { return false }
+                ledger.recordPresence(.note, "a", at: max(picked, Int64(own) * 1_000))
+            }
+            return decision.keeps == (f[5] == "true") && ledger.entry(.note, "a")?.presentSince == Int64(f[6])
         }
     }
 
