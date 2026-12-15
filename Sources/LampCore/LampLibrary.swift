@@ -4493,13 +4493,7 @@ public actor LampLibrary {
         let queue = try openUserDatabase()
         for set in try highlightSets() where setIDs == nil || setIDs?.contains(set.id) == true {
             let highlights = try queue.read { db in
-                try Row.fetchAll(db, sql: """
-                    SELECT h.id, h.set_id, s.translation_id, h.ref,
-                           h.sc, h.ec, h.style, h.color
-                    FROM highlights h
-                    JOIN highlight_sets s ON s.id = h.set_id
-                    WHERE h.set_id = ?
-                    """, arguments: [set.id]).map(makeVerseHighlight)
+                try personalHighlights(in: db, matching: "h.set_id = ?", arguments: [set.id], ordered: false)
             }
             sets.append((set.id, set.name, highlights))
         }
@@ -6379,17 +6373,19 @@ public actor LampLibrary {
 
     public func highlightSets(translationID: String? = nil) throws -> [LampHighlightSet] {
         let queue = try openUserDatabase()
-        return try queue.read { db in
-            var sql = "SELECT * FROM highlight_sets"
-            var arguments = StatementArguments()
-            if let translationID {
-                let ids = Self.translationIDs(translationID)
-                sql += " WHERE translation_id IN (\(ids.placeholders))"
-                arguments = ids.arguments
-            }
-            sql += " ORDER BY name COLLATE NOCASE, created"
-            return try Row.fetchAll(db, sql: sql, arguments: arguments).map(makeHighlightSet)
+        return try queue.read { db in try highlightSets(in: db, translationID: translationID) }
+    }
+
+    private func highlightSets(in db: Database, translationID: String?) throws -> [LampHighlightSet] {
+        var sql = "SELECT * FROM highlight_sets"
+        var arguments = StatementArguments()
+        if let translationID {
+            let ids = Self.translationIDs(translationID)
+            sql += " WHERE translation_id IN (\(ids.placeholders))"
+            arguments = ids.arguments
         }
+        sql += " ORDER BY name COLLATE NOCASE, created"
+        return try Row.fetchAll(db, sql: sql, arguments: arguments).map(makeHighlightSet)
     }
 
     private func makeHighlightSet(_ row: Row) -> LampHighlightSet {
@@ -6542,13 +6538,15 @@ public actor LampLibrary {
 
     public func highlightThemes(setID: String) throws -> [LampHighlightTheme] {
         let queue = try openUserDatabase()
-        return try queue.read { db in
-            try Row.fetchAll(db, sql: """
-                SELECT set_id, color, style, name, description
-                FROM highlight_themes WHERE set_id = ?
-                ORDER BY name COLLATE NOCASE, color, style
-                """, arguments: [setID]).compactMap(makeHighlightTheme)
-        }
+        return try queue.read { db in try highlightThemes(in: db, setID: setID) }
+    }
+
+    private func highlightThemes(in db: Database, setID: String) throws -> [LampHighlightTheme] {
+        try Row.fetchAll(db, sql: """
+            SELECT set_id, color, style, name, description
+            FROM highlight_themes WHERE set_id = ?
+            ORDER BY name COLLATE NOCASE, color, style
+            """, arguments: [setID]).compactMap(makeHighlightTheme)
     }
 
     @discardableResult
@@ -6640,21 +6638,81 @@ public actor LampLibrary {
         bookNumber: Int,
         chapterNumber: Int
     ) throws -> [LampVerseHighlight] {
-        let startReference = bookNumber * 1_000_000 + chapterNumber * 1_000 + 1
-        let endReference = bookNumber * 1_000_000 + chapterNumber * 1_000 + 999
+        let base = bookNumber * 1_000_000 + chapterNumber * 1_000
         let queue = try openUserDatabase()
         return try queue.read { db in
-            try Row.fetchAll(db, sql: """
-                SELECT h.id, h.set_id, s.translation_id, h.ref,
-                       h.sc, h.ec, h.style, h.color
-                FROM highlights h
-                JOIN highlight_sets s ON s.id = h.set_id
-                WHERE s.translation_id IN (\(Self.translationIDs(translationID).placeholders))
-                  AND h.ref BETWEEN ? AND ?
-                ORDER BY h.ref, h.sc, h.ec, h.id
-                """, arguments: Self.translationIDs(translationID).arguments + [startReference, endReference])
-                .map(makeVerseHighlight)
+            try chapterHighlights(in: db, translationID: translationID, base: base)
         }
+    }
+
+    private func chapterHighlights(in db: Database, translationID: String, base: Int) throws -> [LampVerseHighlight] {
+        let ids = Self.translationIDs(translationID)
+        return try personalHighlights(
+            in: db, matching: "s.translation_id IN (\(ids.placeholders)) AND h.ref BETWEEN ? AND ?",
+            arguments: ids.arguments + [base + 1, base + 999]
+        )
+    }
+
+    /// One snapshot of all personal sets for the translation, including sets without marks.
+    /// Sets follow highlightSets (case-insensitive name, then creation time) and themes
+    /// follow highlightThemes (case-insensitive name, then color and style).
+    /// Each requested chapter contributes verses 1...999 once. Highlights across all sets
+    /// ascend by reference, start offset, end offset, then row ID.
+    public func highlightPassage(
+        translationID: String, chapters: [(book: Int, chapter: Int)]
+    ) throws -> LampHighlightPassage {
+        let bases = Set(chapters.map { $0.book * 1_000_000 + $0.chapter * 1_000 })
+        let queue = try openUserDatabase()
+        return try queue.read { db in
+            let sets = try highlightSets(in: db, translationID: translationID).map { set in
+                LampHighlightPassage.ThemedSet(set: set, themes: try highlightThemes(in: db, setID: set.id))
+            }
+            let highlights = try bases.sorted().flatMap { base in
+                try chapterHighlights(in: db, translationID: translationID, base: base)
+            }
+            return LampHighlightPassage(sets: sets, highlights: highlights)
+        }
+    }
+
+    /// Personal highlights across translations, ascending by reference, start offset,
+    /// end offset, then row ID. Each nil filter is unrestricted. An empty filter
+    /// matches nothing. Set IDs are compared byte for byte.
+    public func verseHighlights(
+        setIDs: [String]? = nil, references: Set<Int>? = nil
+    ) throws -> [LampVerseHighlight] {
+        let queue = try openUserDatabase()
+        return try queue.read { db in
+            // Bind each list once so a Bible-wide selection fits SQLite's variable limit.
+            var filters: [String] = []
+            var arguments = StatementArguments()
+            if let setIDs {
+                filters.append("h.set_id IN (SELECT value FROM json_each(?))")
+                arguments += [String(decoding: try JSONEncoder().encode(setIDs), as: UTF8.self)]
+            }
+            if let references {
+                filters.append("h.ref IN (SELECT value FROM json_each(?))")
+                arguments += [String(decoding: try JSONEncoder().encode(references), as: UTF8.self)]
+            }
+            return try personalHighlights(
+                in: db, matching: filters.isEmpty ? "1" : filters.joined(separator: " AND "),
+                arguments: arguments
+            )
+        }
+    }
+
+    private func personalHighlights(
+        in db: Database, matching condition: String, arguments: StatementArguments, ordered: Bool = true
+    ) throws -> [LampVerseHighlight] {
+        // Search keeps its original input order for ranking.
+        let order = ordered ? "ORDER BY h.ref, h.sc, h.ec, h.id" : ""
+        return try Row.fetchAll(db, sql: """
+            SELECT h.id, h.set_id, s.translation_id, h.ref,
+                   h.sc, h.ec, h.style, h.color
+            FROM highlights h
+            JOIN highlight_sets s ON s.id = h.set_id
+            WHERE \(condition)
+            \(order)
+            """, arguments: arguments).map(makeVerseHighlight)
     }
 
     @discardableResult

@@ -1637,6 +1637,17 @@ public struct LampHighlightSet: Identifiable, Equatable, Sendable {
     }
 }
 
+/// A translation's personal highlight sets and the marks in the requested chapters.
+public struct LampHighlightPassage: Equatable, Sendable {
+    public struct ThemedSet: Equatable, Sendable {
+        public let set: LampHighlightSet
+        public let themes: [LampHighlightTheme]
+    }
+
+    public let sets: [ThemedSet]
+    public let highlights: [LampVerseHighlight]
+}
+
 public struct LampHighlightTheme: Identifiable, Equatable, Sendable {
     public var id: String { "\(setID):\(color):\(style.rawValue)" }
     public let setID: String
