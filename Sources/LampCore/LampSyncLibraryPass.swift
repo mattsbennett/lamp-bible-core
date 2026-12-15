@@ -958,16 +958,14 @@ public struct LampSyncLibraryPass {
             var observed = 0
             let described = LampSyncLocalFiles.describe(gatheredSoFar + workspaces, digests: digests) { file, identity in
                 guard case .module = file.kind, installedArchives.contains(file.url) else { return }
-                passLibrary.noteInstalledArchive(file, identity: identity)
-                let modified = LampFileModification.date(of: identity)
-                times[file.path] = LampSyncSavedAt.installedChoice(
-                    path: file.path, digest: file.digest, modified: modified,
+                times[file.path] = passLibrary.noteInstalledArchive(
+                    file, identity: identity,
                     records: canDateInstalls ? agreed : nil, source: source, removedHere: inspected[file.path] != nil
                 )
                 guard canDateInstalls else { return }
                 observed += 1
-                if agreed.migratedInstalledModuleDates != true, modified.timeIntervalSince1970 != 0,
-                   times[file.path] == nil,
+                if agreed.migratedInstalledModuleDates != true, times[file.path] == nil,
+                   LampFileModification.date(of: identity).timeIntervalSince1970 != 0,
                    agreed.recordForDatingInstalledModule(file.path, in: source, digest: file.digest)?.uploadedDigest == file.digest {
                     arrivals.append((file, identity))
                 }

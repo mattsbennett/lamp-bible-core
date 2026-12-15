@@ -1165,6 +1165,7 @@ extension LampSyncEditableModulePassTests {
         let library = client.library
         let pending = try await library.pendingErasure()
         var records = LampSyncFileRecords.load(fromLibraryAt: library.rootURL)
+        let agreed = records
         try #require(pending.paths.isEmpty)
         let side = LampSyncLibrarySide(
             library: library, workspace: client.root.appendingPathComponent("foreign"), pendingErasure: pending
@@ -1178,12 +1179,14 @@ extension LampSyncEditableModulePassTests {
             let collections = try await side.editableCollections(
                 kinds: kinds, installed: installed.candidates + additionalArchives, manifest: manifest
             ) { _ in "kjv-highlights" }
-            let archives = LampSyncLocalFiles.describe(collections.keptInstalled, digests: nil) { file, identity in
-                side.noteInstalledArchive(file, identity: identity)
-            }
             var gathered = LampSyncBundlePass.Gathered()
-            gathered.local = archives.files + LampSyncLocalFiles.describe(collections.candidates).files
             gathered.savedAt = collections.savedAt
+            let archives = LampSyncLocalFiles.describe(collections.keptInstalled, digests: nil) { file, identity in
+                gathered.savedAt[file.path] = side.noteInstalledArchive(
+                    file, identity: identity, records: agreed, source: client.source, removedHere: removals[file.path] != nil
+                )
+            }
+            gathered.local = archives.files + LampSyncLocalFiles.describe(collections.candidates).files
             gathered.refused = collections.refused
             gathered.heldWithoutAFile = collections.heldWithoutAFile
             gathered.withheld = collections.withheld
@@ -1200,6 +1203,122 @@ extension LampSyncEditableModulePassTests {
             }
             try await receiving(side)
         })
+    }
+
+    private func foreignArchive(
+        in client: Client
+    ) async throws -> (LampSyncLibrarySide, LampSyncLocalFile, LampFileIdentity) {
+        let side = LampSyncLibrarySide(library: client.library, workspace: client.root) { _ in
+            throw CocoaError(.fileNoSuchFile)
+        }
+        let installed = LampSyncLocalFiles.installedModules(try await client.library.installedModuleFiles())
+        var observed: (LampSyncLocalFile, LampFileIdentity)?
+        _ = LampSyncLocalFiles.describe(installed.candidates, digests: nil) { observed = ($0, $1) }
+        let (file, identity) = try #require(observed)
+        return (side, file, identity)
+    }
+
+    @Test(arguments: [false, true])
+    func aForeignRemovalDatesOnlyAHandPick(picked: Bool) async throws {
+        try await withClients { a, b in
+            let note = LampVerseNote(id: "study:\(first)", reference: first, content: "a", lastModified: modified)
+            let url = b.root.appendingPathComponent("study.lamp")
+            try LampPersonalNotesFile.archive([note], moduleID: "study").write(to: url)
+            let pick = deletion + 1_000
+            let date = Date(timeIntervalSince1970: picked ? Double(pick) / 1_000 : 0)
+            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+            try await b.library.installReporting(from: url, dating: .keepSourceDate)
+            let (side, file, identity) = try await foreignArchive(in: b)
+            var records = LampSyncFileRecords()
+            records.recordInstall(notes, in: b.source, revision: "old", digest: file.digest)
+            try await publishDeletion(.notes, from: a)
+            let bundle = try #require(a.lastOutcome?.written?.bundle)
+            let incoming = try #require(LampSyncBundleLedgers.personalDeletions(in: bundle))
+            try await side.applyPersonalDeletionLedger(incoming)
+            #expect(side.noteInstalledArchive(
+                file, identity: identity, records: records, source: b.source, removedHere: true
+            ) == (picked ? pick : nil))
+            let result = try await b.library.makeInstalledModulesEditable(
+                kinds: [.notes], records: records, source: b.source, removedHere: [notes: deletion]
+            )
+            #expect(result.map(\.verdict) == [.adopted])
+            #expect(try await items(.notes, in: b.library) == (picked ? ["a"] : []))
+            let ledger = try await b.library.personalDeletionLedger()
+            #expect(ledger.entry(.note, note.id)?.presentSince == (picked ? pick : nil))
+        }
+    }
+
+    @Test func aForeignGatherRecognisesAgreementAtAnotherSource() async throws {
+        try await withClients { a, _ in
+            try await install(writingFile("b"), in: a)
+            let (side, file, identity) = try await foreignArchive(in: a)
+            var records = LampSyncFileRecords()
+            records.recordInstall(writing, in: "other", revision: "old", digest: file.digest)
+            records.recordInstall(writing, in: a.source, revision: "new", digest: "different")
+            #expect(side.noteInstalledArchive(
+                file, identity: identity, records: records, source: a.source, removedHere: false
+            ) == nil)
+            let result = try await a.library.makeInstalledModulesEditable(
+                records: records, source: a.source, removedHere: [notes: deletion]
+            )
+            #expect(result.map(\.verdict) == [.adopted])
+            #expect(try await a.library.personalDeletionLedger().entry(.devotional, "b") == nil)
+        }
+    }
+
+    @Test func aForeignGatherDatesTheIdentityBeforeALaterTouch() async throws {
+        try await withClients { a, _ in
+            try await install(olderFile(), in: a)
+            let (side, file, identity) = try await foreignArchive(in: a)
+            let later = Date(timeIntervalSince1970: Double(deletion) / 1_000)
+            try FileManager.default.setAttributes([.modificationDate: later], ofItemAtPath: file.url.path)
+            #expect(side.noteInstalledArchive(
+                file, identity: identity, records: LampSyncFileRecords(), source: a.source, removedHere: false
+            ) == deletion - 10_000)
+        }
+    }
+
+    @Test func aForeignGatherRemovesAnArchiveDeletedElsewhere() async throws {
+        try await withClients { a, _ in
+            let bytes = try olderFile()
+            try await install(bytes, in: a)
+            var records = LampSyncFileRecords()
+            records.recordInstall(notes, in: a.source, revision: "r", digest: LampSyncContentRevision.digest(for: bytes))
+            try records.save(toLibraryAt: a.library.rootURL)
+            let manifest = try LampSyncLibraryManifest().removing(notes, at: deletion, revision: "r")
+            try await a.store.seed(.init(manifest: manifest))
+            let outcome = try await foreignPass(a)
+            #expect(outcome.deletedLocally == [notes])
+            #expect(try await a.library.installedModuleFiles().isEmpty)
+        }
+    }
+
+    @Test func aForeignNotesAdoptionLeavesWritingInstalled() async throws {
+        try await withClients { a, _ in
+            try await install(writingFile("b"), in: a)
+            let writing = try #require(try await a.library.installedModuleFiles().first)
+            let bytes = try Data(contentsOf: writing.fileURL)
+            try await install(LampPersonalNotesFile.archive([], moduleID: "other"), id: "other", in: a)
+            let result = try await a.library.makeInstalledModulesEditable(
+                kinds: [.notes], records: LampSyncFileRecords(), source: a.source, removedHere: [:]
+            )
+            #expect(result.map(\.module.id) == ["other"])
+            #expect(result.map(\.verdict) == [.adopted])
+            #expect(try await a.library.editableModule(id: "study") == nil)
+            #expect(try await a.library.installedModuleFiles().map(\.module.id) == ["study"])
+            #expect(try Data(contentsOf: writing.fileURL) == bytes)
+        }
+    }
+
+    @Test func aForeignNotesAdoptionKeepsAWritingRefusal() async throws {
+        try await withClients { a, _ in
+            try await refuseWriting(in: a)
+            let result = try await a.library.makeInstalledModulesEditable(
+                kinds: [.notes], records: LampSyncFileRecords(), source: a.source, removedHere: [:]
+            )
+            #expect(result.isEmpty)
+            try await checkAdoption(a.library, imports: 0)
+        }
     }
 
     @Test func aForeignGatherKeepsAnEditAfterATombstone() async throws {

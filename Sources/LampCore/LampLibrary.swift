@@ -5076,40 +5076,61 @@ public actor LampLibrary {
 
     /// Preview the same ordered imports, including competition between two
     /// installed modules for a writing. Even schema preparation runs on a copy.
-    public func editableModuleAdoptionCandidates() throws -> [AdoptionCandidate] {
-        try installedModuleAdoption(preview: true, records: localAdoptionRecords(), source: nil)
+    public func editableModuleAdoptionCandidates(
+        kinds: Set<LampModuleKind> = [.notes, .devotional]
+    ) throws -> [AdoptionCandidate] {
+        try installedModuleAdoption(kinds: kinds, preview: true, records: localAdoptionRecords(), source: nil)
     }
 
     /// Preview using the exact ID installedModuleFiles reports for each pick.
     /// Omitted or nonpositive times in milliseconds mean undated copies.
-    public func editableModuleAdoptionCandidates(pickedAt: [LampExactID: Int64]) throws -> [AdoptionCandidate] {
-        try installedModuleAdoption(preview: true, pickedAt: pickedAt)
+    public func editableModuleAdoptionCandidates(
+        kinds: Set<LampModuleKind> = [.notes, .devotional], pickedAt: [LampExactID: Int64]
+    ) throws -> [AdoptionCandidate] {
+        try installedModuleAdoption(kinds: kinds, preview: true, pickedAt: pickedAt)
     }
 
     @discardableResult
-    public func makeInstalledModulesEditable() throws -> [AdoptionCandidate] {
-        try installedModuleAdoption(preview: false, records: localAdoptionRecords(), source: nil)
+    public func makeInstalledModulesEditable(
+        kinds: Set<LampModuleKind> = [.notes, .devotional]
+    ) throws -> [AdoptionCandidate] {
+        try installedModuleAdoption(kinds: kinds, preview: false, records: localAdoptionRecords(), source: nil)
     }
 
-    /// For a client keeping its own records. Supply the time of each hand
-    /// choice in milliseconds keyed by the exact ID installedModuleFiles reports.
+    /// Supply the time of each hand choice in milliseconds keyed by the
+    /// exact ID installedModuleFiles reports.
     /// Omitted or nonpositive times mean undated copies.
     @discardableResult
-    public func makeInstalledModulesEditable(pickedAt: [LampExactID: Int64]) throws -> [AdoptionCandidate] {
-        try installedModuleAdoption(preview: false, pickedAt: pickedAt)
+    public func makeInstalledModulesEditable(
+        kinds: Set<LampModuleKind> = [.notes, .devotional], pickedAt: [LampExactID: Int64]
+    ) throws -> [AdoptionCandidate] {
+        try installedModuleAdoption(kinds: kinds, preview: false, pickedAt: pickedAt)
     }
 
     private func installedModuleAdoption(
-        preview: Bool, pickedAt: [LampExactID: Int64]
+        kinds: Set<LampModuleKind>, preview: Bool, pickedAt: [LampExactID: Int64]
     ) throws -> [AdoptionCandidate] {
-        try installedModuleAdoption(preview: preview) { file in
+        try installedModuleAdoption(kinds: kinds, preview: preview) { file in
             guard let time = pickedAt[LampExactID(file.module.id)], time > 0 else { return nil }
             return min(time, LampPersonalSaveStamp.latest)
         }
     }
 
+    /// After applying the ledger, pass the gather's records across all sources
+    /// (nil if unavailable) and your queued removals by sync path. Cancel the
+    /// removal in your own queue for each module adopted, even if cleanup is pending.
+    @discardableResult
+    public func makeInstalledModulesEditable(
+        kinds: Set<LampModuleKind> = [.notes, .devotional], records: LampSyncFileRecords?,
+        source: String, removedHere: [String: Int64]
+    ) throws -> [AdoptionCandidate] {
+        try installedModuleAdoption(
+            kinds: kinds, preview: false, records: records, source: source, removedHere: removedHere
+        )
+    }
+
     func makeInstalledModulesEditable(records: LampSyncFileRecords?, source: String) throws -> [AdoptionCandidate] {
-        try installedModuleAdoption(preview: false, records: records, source: source)
+        try installedModuleAdoption(kinds: [.notes, .devotional], preview: false, records: records, source: source)
     }
 
     private func localAdoptionRecords() throws -> LampSyncFileRecords? {
@@ -5120,12 +5141,13 @@ public actor LampLibrary {
     }
 
     private func installedModuleAdoption(
-        preview: Bool, records: LampSyncFileRecords?, source: String?
+        kinds: Set<LampModuleKind>, preview: Bool, records: LampSyncFileRecords?, source: String?,
+        removedHere: [String: Int64]? = nil
     ) throws -> [AdoptionCandidate] {
-        // Read the queue under the same lock as the install, before
+        // Read core's own queue under the same lock as the install, before
         // committing the rows cancels this path's removal.
-        var removals: [String: Int64]?
-        return try installedModuleAdoption(preview: preview) { file in
+        var removals = removedHere
+        return try installedModuleAdoption(kinds: kinds, preview: preview) { file in
             if removals == nil {
                 removals = LampSyncRemovedModules.load(fromLibraryAt: rootURL, fileManager: fileManager).removedAt
             }
@@ -5186,14 +5208,17 @@ public actor LampLibrary {
 
     private typealias InstalledChoice = (LampInstalledModuleFile) throws -> Int64?
 
-    private func installedModuleAdoption(preview: Bool, choice: InstalledChoice) throws -> [AdoptionCandidate] {
+    private func installedModuleAdoption(
+        kinds: Set<LampModuleKind>, preview: Bool, choice: InstalledChoice
+    ) throws -> [AdoptionCandidate] {
         let lock = preview ? nil : try lockModuleIDs()
         defer { lock?.unlock() }
-        let files = try installedModuleFiles().filter { $0.module.kind == .notes || $0.module.kind == .devotional }
+        let personal = try installedModuleFiles().filter { $0.module.kind == .notes || $0.module.kind == .devotional }
         if !preview && !adoptionRefusals.isEmpty {
-            let installed = Set(files.map { LampExactID($0.module.id) })
+            let installed = Set(personal.map { LampExactID($0.module.id) })
             adoptionRefusals = adoptionRefusals.filter { installed.contains($0.key) }
         }
+        let files = personal.filter { kinds.contains($0.module.kind) }
         guard !files.isEmpty else { return [] }
         // The public catalog hides a bundled copy behind a local one.
         // Exempt only this file, keeping every other claim on the key.

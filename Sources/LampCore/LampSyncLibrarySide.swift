@@ -30,7 +30,8 @@ public typealias LampSyncLog = @Sendable (
 /// as `pendingErasure` so exports and merges can detect a later erase. Call
 /// `clearPendingErasure(_:)` with that snapshot once the records are saved.
 /// Apply the incoming personal ledger only through `applyPersonalDeletionLedger(_:)`
-/// and record each installed archive with `noteInstalledArchive(_:identity:)`.
+/// and record each installed archive with `noteInstalledArchive`, passing
+/// your records and removal status for its save time.
 /// Call `noteAgreed(path:digest:)` when saving records for editable modules.
 /// Let `LampSyncBundlePass.ChangedDuringPass` propagate unwrapped from
 /// `deleteLocally` so the pass defers the deletion and keeps the file record.
@@ -438,6 +439,20 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// can have identical bytes.
     public func noteInstalledArchive(_ file: LampSyncLocalFile, identity: LampFileIdentity) {
         gathered.observedArchive(file.path, identity: identity)
+    }
+
+    /// In the same observer, record the archive for deletion and return its
+    /// choice time for `Gathered.savedAt`. Supply records across all sources
+    /// (nil if unavailable) and whether this path is queued for removal here.
+    public func noteInstalledArchive(
+        _ file: LampSyncLocalFile, identity: LampFileIdentity, records: LampSyncFileRecords?,
+        source: String, removedHere: Bool
+    ) -> Int64? {
+        noteInstalledArchive(file, identity: identity)
+        return LampSyncSavedAt.installedChoice(
+            path: file.path, digest: file.digest, modified: LampFileModification.date(of: identity),
+            records: records, source: source, removedHere: removedHere
+        )
     }
 
     /// If you drive your own pass, call this after saving a record for an
