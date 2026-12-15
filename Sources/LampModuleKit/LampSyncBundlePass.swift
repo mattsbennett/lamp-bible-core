@@ -106,9 +106,11 @@ public struct LampSyncSourceAttachment: Equatable, Sendable {
 }
 
 /// Workspace owners need the gathered copy as well as the last agreement.
+/// Module rescue also counts agreements at other sources.
 package protocol LampSyncSourceLibrary: LampSyncPassLibrary {
     func deleteLocally(
-        _ path: String, agreedDigest: String?, gatheredDigest: String?, attachment: LampSyncSourceAttachment?
+        _ path: String, agreedDigest: String?, gatheredDigest: String?, attachment: LampSyncSourceAttachment?,
+        moduleExportAgreed: Bool
     ) async throws
 }
 
@@ -572,6 +574,14 @@ public struct LampSyncBundlePass {
             listedFolders: listed.folders
         ).filter { isPlanned($0.key) }
 
+        // Compare only bytes for the same path, before this pass changes
+        // the records. Both installs and uploads leave their digest here.
+        let agreedModules = Set(plan.deleteLocally.filter { path in
+            guard case .module = LampSyncLocalDeletion.target(of: path),
+                  let digest = filesByPath[path]?.digest else { return false }
+            return records.sources.values.contains { $0.files[path]?.uploadedDigest == digest }
+        })
+
         // Read before anything is fetched, since fetching is what records the
         // revision that would hide it — and before anything is reaped, which
         // is what forgets the record a deletion left behind.
@@ -915,7 +925,8 @@ public struct LampSyncBundlePass {
                     }
                     try await sourceLibrary.deleteLocally(
                         path, agreedDigest: agreed, gatheredDigest: filesByPath[path]?.digest,
-                        attachment: gathered.sourceAttachments?[path]
+                        attachment: gathered.sourceAttachments?[path],
+                        moduleExportAgreed: agreedModules.contains(path)
                     )
                 } else {
                     try await library.deleteLocally(path, agreedDigest: agreed)

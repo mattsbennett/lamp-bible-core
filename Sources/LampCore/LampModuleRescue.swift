@@ -17,9 +17,19 @@ public struct LampRescueNotice: Identifiable, Codable, Equatable, Sendable {
     public let appended: Bool
     /// Tell the reader that some pictures could not be kept.
     public let droppedPictures: Bool
-    /// For writings, explain that documents, review marks, sources and chats
-    /// remain under the original ID. Only text and pictures follow the new ID.
-    public var workspaceStayedUnderOldID: Bool { kind == .devotional }
+    /// Verse keys to open in My Notes. Older notices have no destinations.
+    public var noteReferences: [Int] { destinations?.noteReferences ?? [] }
+    /// New My Writing IDs, in title order. Older notices have no destinations.
+    public var writingIDs: [String] { destinations?.writingIDs ?? [] }
+    /// At least one original writing still has documents, reviews, sources or chats.
+    public var workspaceStayedUnderOldID: Bool { destinations?.workspaceStayedUnderOldID ?? false }
+
+    struct Destinations: Codable, Equatable, Sendable {
+        let noteReferences: [Int]
+        let writingIDs: [String]
+        let workspaceStayedUnderOldID: Bool
+    }
+    let destinations: Destinations?
 }
 
 /// The original module still owns its files while this prepares copies.
@@ -29,6 +39,7 @@ struct LampModuleRescue {
     var notes: [LampVerseNote] = []
     var writings: [LampDevotional] = []
     var droppedPictures = false
+    var workspaceStayedUnderOldID = false
 
     mutating func copyPictures(using files: LampRescueFiles) throws {
         for index in notes.indices {
@@ -71,22 +82,34 @@ struct LampModuleRescue {
         var note = draft
         var json = existing.mediaJSON
         if let incoming = draft.mediaJSON {
-            var combined = try Media.entries(existing.mediaJSON)
-            var refused = Set<LampExactID>()
-            for entry in try Media.entries(incoming) {
-                if let key = entry["id"] as? String,
-                   let held = combined.first(where: { LampExactID.same($0["id"] as? String, key) }) {
-                    if !LampExactID.same(held["filename"] as? String, entry["filename"] as? String) {
-                        refused.insert(LampExactID(key))
+            let entries = try Media.entries(incoming)
+            if var combined = try? Media.entries(existing.mediaJSON) {
+                var renamed: [LampExactID: String] = [:]
+                for var entry in entries {
+                    if let key = entry["id"] as? String,
+                       let held = combined.first(where: { LampExactID.same($0["id"] as? String, key) }) {
+                        if LampExactID.same(held["filename"] as? String, entry["filename"] as? String) { continue }
+                        let fresh = UUID().uuidString
+                        renamed[LampExactID(key)] = fresh
+                        entry["id"] = fresh
                     }
-                } else {
                     combined.append(entry)
                 }
-            }
-            json = try Media.encode(combined)
-            if !refused.isEmpty {
+                json = try Media.encode(combined)
+                if !renamed.isEmpty {
+                    note = Media.mapText(draft, json: json) { text in
+                        text.replacing(#/(!?\[[^\]\n]*\]\(media/)([^)]+)\)/#) { match in
+                            guard let id = renamed[LampExactID(String(match.2))] else { return String(match.0) }
+                            return "\(match.1)\(id))"
+                        }
+                    }
+                }
+            } else if !entries.isEmpty {
+                // Preserve the existing payload verbatim. Incoming IDs cannot
+                // safely refer to entries in an unreadable table.
                 dropped = true
-                note = Media.mapText(draft, json: json) { Media.removing(refused, from: $0) }
+                let ids = Set(entries.compactMap { ($0["id"] as? String).map(LampExactID.init) })
+                note = Media.mapText(draft, json: json) { Media.removing(ids, from: $0) }
             }
         }
 
@@ -117,16 +140,16 @@ struct LampModuleRescue {
         let scope: LampMediaScope
         let old: String
         let new: String
-        var copied: [LampExactID: Bool] = [:]
+        var copied: [LampExactID: LampRescueFiles.Copy] = [:]
         var missing = Set<LampExactID>()
         var dropped = false
 
-        mutating func copy(_ filename: String) -> Bool {
+        mutating func copy(_ filename: String) -> LampRescueFiles.Copy {
             let key = LampExactID(filename)
             if let kept = copied[key] { return kept }
             let kept = files.place(filename, scope: scope, from: old, to: new)
             copied[key] = kept
-            if !kept { dropped = true }
+            if kept != .placed { dropped = true }
             return kept
         }
 
@@ -149,12 +172,15 @@ struct LampModuleRescue {
             guard let entries = try? Self.entries(json) else { dropped = true; return nil }
             var kept: [[String: Any]] = []
             for var entry in entries {
-                guard let filename = entry["filename"] as? String, copy(filename) else {
+                let filename = entry["filename"] as? String
+                let result = filename.map { copy($0) } ?? .refused
+                guard let filename, result != .refused else {
                     dropped = true
                     if let id = entry["id"] as? String { missing.insert(LampExactID(id)) }
                     continue
                 }
-                if scope == .devotional, LampExactID.same(entry["id"] as? String, "lamp-media://\(old)/\(filename)") {
+                if scope == .devotional, result == .placed,
+                   LampExactID.same(entry["id"] as? String, "lamp-media://\(old)/\(filename)") {
                     entry["id"] = "lamp-media://\(new)/\(filename)"
                 }
                 kept.append(entry)
@@ -194,12 +220,14 @@ struct LampModuleRescue {
             if text.utf8.starts(with: prefix.utf8) {
                 let filename = String(decoding: text.utf8.dropFirst(prefix.utf8.count), as: UTF8.self)
                 if LampPortableDevotionalMedia.isSafePathComponent(filename) {
-                    return copy(filename) ? "lamp-media://\(new)/\(filename)" : "[Picture unavailable]"
+                    // No server inventory here. A missing file may still
+                    // arrive under the original owner. Keep its address.
+                    return copy(filename) == .placed ? "lamp-media://\(new)/\(filename)" : text
                 }
             }
             return text.replacing(#/(!?)\[([^\]]*)\]\((media/)?lamp-media://([^/)]+)/([^)]+)\)/#) { match in
                 guard LampExactID.same(String(match.4), old) else { return String(match.0) }
-                guard copy(String(match.5)) else { return Self.fallback(match.2) }
+                guard copy(String(match.5)) == .placed else { return String(match.0) }
                 return "\(match.1)[\(match.2)](\(match.3 ?? "")lamp-media://\(new)/\(match.5))"
             }
         }
@@ -227,35 +255,73 @@ final class LampRescueFiles {
     private let placement: LampExclusivePlacement
     private var placed: [(URL, LampExclusivePlacement.FileIdentity)] = []
 
-    init(root: URL, staging: URL) {
+    init(root: URL, staging: URL, beforeMoving: (@Sendable (URL) -> Void)? = nil) {
         self.root = root.standardizedFileURL
         var moves = LampExclusivePlacement.Moves.system
         moves.plainRename = { _, _ in ENOTSUP }
-        placement = LampExclusivePlacement(stagingFolder: staging, moves: moves)
+        placement = LampExclusivePlacement(stagingFolder: staging, moves: moves, beforeMoving: beforeMoving)
     }
 
-    func place(_ filename: String, scope: LampMediaScope, from old: String, to new: String) -> Bool {
+    func hasWorkspace(for ids: Set<LampExactID>) -> Bool {
+        let fm = FileManager.default
+        func local(_ url: URL) -> Bool {
+            LampSyncLocalWork.isReachedWithoutALink(url, from: root, fileManager: fm)
+        }
+        func regular(_ file: URL) -> Bool {
+            (try? fm.attributesOfItem(atPath: file.path)[.type] as? FileAttributeType) == .typeRegular
+        }
+        // The review file can outlive its last mark.
+        let reviews = LampWritingReviewStore(rootURL: root)
+        if local(reviews.directoryURL), let records = try? reviews.reviewed() {
+            for (id, key) in records where ids.contains(LampExactID(id)) {
+                guard let path = try? LampSyncFolderLayout.writingReviewPath(writingID: id, documentKey: key),
+                      regular(root.appendingPathComponent(path)),
+                      let review = try? reviews.review(writingID: id, documentKey: key) else { continue }
+                if !review.isEmpty { return true }
+            }
+        }
+        for id in ids {
+            let workspace = LampWritingWorkspace.url(libraryRootURL: root, writingID: id.string)
+            guard local(workspace) else { continue }
+            if (try? LampWorkspaceSources.workspaceFiles(in: workspace, fileManager: fm).isEmpty) == false {
+                return true
+            }
+            let chats = LampAgentChatTranscriptStore.directory(in: workspace)
+            guard local(chats), let names = try? fm.contentsOfDirectory(atPath: chats.path) else { continue }
+            for name in names where LampAgentChatTranscriptStore.isTranscriptFilename(name) {
+                if regular(chats.appendingPathComponent(name)) { return true }
+            }
+        }
+        return false
+    }
+
+    enum Copy { case placed, absent, refused }
+
+    func place(_ filename: String, scope: LampMediaScope, from old: String, to new: String) -> Copy {
         let fm = FileManager.default
         guard LampPortableDevotionalMedia.isSafePathComponent(filename),
               let source = LampPortableDevotionalMedia.folderURL(rootURL: root, scope: scope, ownerID: old),
               let folder = LampPortableDevotionalMedia.folderURL(rootURL: root, scope: scope, ownerID: new),
               LampSyncLocalWork.isReachedWithoutALink(source, from: root, fileManager: fm),
               LampSyncLocalWork.isReachedWithoutALink(folder, from: root, fileManager: fm)
-        else { return false }
+        else { return .refused }
         let file = source.appendingPathComponent(filename)
         let destination = folder.appendingPathComponent(filename)
         let staging = placement.stagingFolder
         let staged = staging.appendingPathComponent(UUID().uuidString)
         do {
             guard try fm.attributesOfItem(atPath: file.path)[.type] as? FileAttributeType == .typeRegular else {
-                return false
+                return .refused
             }
+        } catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile { return .absent }
+        catch { return .refused }
+        do {
             try fm.createDirectory(at: staging, withIntermediateDirectories: true)
             try fm.copyItem(at: file, to: staged)
             let result = try placement.placeIdentifying(staged: staged, at: destination)
             if let identity = result.moved { placed.append((destination, identity)) }
-            return result.outcome == .placed || result.outcome == .alreadyHere
-        } catch { return false }
+            return result.outcome == .placed || result.outcome == .alreadyHere ? .placed : .refused
+        } catch { return .refused }
     }
 
     func commit() { placed.removeAll() }

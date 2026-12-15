@@ -68,6 +68,8 @@ struct LampModuleRescueTests {
             let notice = try #require(a.lastResult?.rescued.first)
             #expect(notice.moduleName == "Study" && notice.kind == .notes && notice.noteCount == 2)
             #expect(!notice.appended && !notice.droppedPictures)
+            #expect(notice.noteReferences == [first + 1, first + 2])
+            #expect(notice.writingIDs.isEmpty)
         }
     }
 
@@ -111,6 +113,8 @@ struct LampModuleRescueTests {
             let notice = try #require(try await a.library.pendingRescueNotices().first)
             #expect(notice.kind == .devotional && notice.writingTitles == ["Dawn"])
             #expect(notice.workspaceStayedUnderOldID && !notice.droppedPictures)
+            #expect(notice.writingIDs == [saved.id] && notice.noteReferences.isEmpty)
+            #expect(!FileManager.default.fileExists(atPath: folder.path))
             #expect(a.lastResult?.rescued == [notice])
         }
     }
@@ -205,6 +209,32 @@ struct LampModuleRescueTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func recordedExportWithoutItemListNeedsNoRescue(otherSource: Bool) async throws {
+        try await withClients { b, a in
+            try await note(b, 0, "A")
+            try await note(b, 1, "B")
+            _ = try await b.pass()
+            try await deleteElsewhere(a)
+            let root = b.library.rootURL
+            let db = try DatabaseQueue(path: root.appendingPathComponent("UserData.sqlite").path)
+            try await db.write { try $0.execute(sql: "DELETE FROM agreed_module_exports") }
+            try #require(try await b.library.agreedItems(moduleID: "study") == nil)
+            let digest = try #require(b.record(path)?.uploadedDigest)
+            if otherSource {
+                var records = LampSyncFileRecords.load(fromLibraryAt: root)
+                records.recordInstall(path, in: "other", revision: "peer", digest: digest)
+                records.recordInstall(path, in: b.source, revision: "earlier", digest: "different")
+                try records.save(toLibraryAt: root)
+            }
+            _ = try await b.pass()
+            #expect(b.lastOutcome?.deletedLocally == [path])
+            #expect(try await b.library.verseNotes().isEmpty)
+            #expect(try await b.library.pendingRescueNotices().isEmpty)
+            #expect(b.lastResult?.rescued.isEmpty == true)
+        }
+    }
+
     @Test func missingAgreementKeepsEveryRow() async throws {
         try await withClients { a, b in
             try await note(a, 0, "A")
@@ -214,8 +244,10 @@ struct LampModuleRescueTests {
             let db = try DatabaseQueue(path: a.library.rootURL.appendingPathComponent("UserData.sqlite").path)
             try await db.write { try $0.execute(sql: "DELETE FROM agreed_module_exports") }
             try #require(try await a.library.agreedItems(moduleID: "study") == nil)
+            try await note(a, 1, "B edited")
             _ = try await a.pass()
-            #expect(try await a.library.verseNotes().map(\.content).sorted() == ["A", "B"])
+            #expect(a.lastOutcome?.deletedLocally == [path])
+            #expect(try await a.library.verseNotes().map(\.content).sorted() == ["A", "B edited"])
             #expect(a.lastResult?.rescued.first?.noteCount == 2)
         }
     }
@@ -296,6 +328,217 @@ struct LampModuleRescueTests {
             #expect(try await a.library.personalDeletionLedger() == before)
             #expect(try await a.library.pendingRescueNotices().isEmpty)
             #expect(a.lastResult?.rescued.isEmpty == true)
+        }
+    }
+
+    @Test func conflictAfterAgreementOverridesTheListedSecond() async throws {
+        try await withClients { a, b in
+            try await note(a, 0, "Here")
+            _ = try await a.pass()
+            let agreed = try #require(try await a.library.agreedItems(moduleID: "study"))
+            let peer = try Client()
+            defer { peer.remove() }
+            try await peer.library.createEditableModule(kind: .notes, name: "Study", id: "study", renamedAt: 1_000)
+            try await note(peer, 0, "Other")
+            let file = a.root.appendingPathComponent("study.lamp")
+            try await peer.library.editableModuleArchive(id: "study").write(to: file)
+            _ = try await a.library.mergeEditableModuleForSync(from: file, expectedID: "study", expectedKind: .notes)
+            try #require(try await a.library.pendingSyncConflicts().count == 1)
+            let here = try #require(try await a.library.verseNotes(reference: first, moduleID: "study").first)
+            try #require(agreed.seconds[LampExactID(here.id)] == Int(here.lastModified.timeIntervalSince1970))
+            try #require(try await a.library.agreedItems(moduleID: "study") == agreed)
+            // Another verse rules out the whole-file shortcut.
+            try await note(a, 1, "Later")
+            try await deleteElsewhere(b)
+            _ = try await a.pass()
+            #expect(try await a.library.verseNotes(reference: first).map(\.content) == ["Here"])
+            #expect(a.lastResult?.rescued.first?.noteReferences == [first, first + 1])
+        }
+    }
+
+    private func addPicture(_ client: Client) async throws {
+        let module = client.library.rootURL.appendingPathComponent("Media/Notes/module-study")
+        try FileManager.default.createDirectory(at: module, withIntermediateDirectories: true)
+        try Data([2]).write(to: module.appendingPathComponent("new.png"))
+        try await client.library.setPersonalVerseNote(reference: first, moduleID: "study",
+            content: "After ![New](media/p)", footnotes: [.init(id: "1", content: "[See](media/p)")],
+            mediaJSON: #"[{"id":"p","filename":"new.png","future":"kept"}]"#)
+    }
+
+    private func remove(_ client: Client, kind: LampModuleKind = .notes) async throws {
+        let removed = try await client.library.removeEditableModuleDeletedElsewhere(
+            id: "study", kind: kind, ifUnchangedSince: nil)
+        try #require(removed)
+    }
+
+    @Test func agreementChangedDuringCopyDefersRemoval() async throws {
+        try await withClients { a, _ in
+            try await note(a, 1, "Agreed")
+            _ = try await a.pass()
+            try #require(try await a.library.agreedItems(moduleID: "study") != nil)
+            try await addPicture(a)
+            let root = a.library.rootURL
+            let db = try DatabaseQueue(path: root.appendingPathComponent("UserData.sqlite").path)
+            let revision = try #require(try await a.library.editableModuleSaveTimes().first?.revision)
+            let removed = try await a.library.removeEditableModuleDeletedElsewhere(
+                id: "study", kind: .notes, ifUnchangedSince: revision, beforeMoving: { _ in
+                    do { try db.write { try $0.execute(sql: "DELETE FROM agreed_module_exports") } }
+                    catch { Issue.record(error) }
+                })
+            #expect(!removed)
+            #expect(try await a.library.agreedItems(moduleID: "study") == nil)
+            #expect(try await a.library.verseNotes(moduleID: "study").count == 2)
+            #expect(try await a.library.pendingRescueNotices().isEmpty)
+            let destination = try #require(LampLibrary.noteMediaFolderURL(rootURL: root, reference: first))
+            #expect(!FileManager.default.fileExists(atPath: destination.appendingPathComponent("new.png").path))
+        }
+    }
+
+    @Test func collidingPictureIDRewritesOnlyIncomingLinks() async throws {
+        try await withClients { a, _ in
+            let folder = try #require(LampLibrary.noteMediaFolderURL(rootURL: a.library.rootURL, reference: first))
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data([1]).write(to: folder.appendingPathComponent("old.png"))
+            try await a.library.setPersonalVerseNote(reference: first, content: "![Old](media/p)",
+                mediaJSON: #"[{"id":"p","filename":"old.png"}]"#)
+            try await addPicture(a)
+            try await remove(a)
+            let saved = try #require(try await a.library.verseNotes().first)
+            let data = try #require(saved.mediaJSON?.data(using: .utf8))
+            let entries = try JSONDecoder().decode([[String: String]].self, from: data)
+            #expect(entries.first == ["id": "p", "filename": "old.png"])
+            let incoming = try #require(entries.first { $0["filename"] == "new.png" })
+            let fresh = try #require(incoming["id"])
+            #expect(UUID(uuidString: fresh) != nil && incoming["future"] == "kept")
+            #expect(saved.content == "![Old](media/p)\n\n---\n\nAfter ![New](media/\(fresh))")
+            #expect(saved.footnotes.first?.content == "[See](media/\(fresh))")
+            #expect(try Data(contentsOf: folder.appendingPathComponent("new.png")) == Data([2]))
+            #expect(try await a.library.pendingRescueNotices().first?.droppedPictures == false)
+        }
+    }
+
+    @Test func unreadableMediaDoesNotBlockAppending() async throws {
+        try await withClients { a, _ in
+            let raw = #"{ "unknown": 1 }"#
+            try await a.library.setPersonalVerseNote(reference: first, content: "Before", mediaJSON: raw)
+            try await addPicture(a)
+            try await remove(a)
+            let saved = try #require(try await a.library.verseNotes().first)
+            #expect(saved.mediaJSON == raw)
+            #expect(saved.content == "Before\n\n---\n\nAfter New")
+            #expect(try await a.library.pendingRescueNotices().first?.droppedPictures == true)
+        }
+    }
+
+    @Test func emptyWritingGoesWithoutNotice() async throws {
+        try await withClients(.devotional) { a, b in
+            _ = try await a.pass()
+            try await saveWriting(a, "Placeholder")
+            let db = try DatabaseQueue(path: a.library.rootURL.appendingPathComponent("UserData.sqlite").path)
+            try await db.write { try $0.execute(sql: "UPDATE personal_devotionals SET title = ' ', content = ''") }
+            try await deleteElsewhere(b, path: "Writing/study.lamp")
+            _ = try await a.pass()
+            #expect(a.lastOutcome?.deletedLocally == ["Writing/study.lamp"])
+            #expect(try await a.library.personalDevotionals().isEmpty)
+            #expect(try await a.library.pendingRescueNotices().isEmpty)
+        }
+    }
+
+    @Test(arguments: ["draft", "document", "review", "cleared", "source", "chat"])
+    func noticeOnlyReportsWorkLeftBehind(item: String) async throws {
+        try await withClients(.devotional) { a, _ in
+            try await saveWriting(a, "Text")
+            let root = a.library.rootURL
+            let workspace = LampWritingWorkspace.url(libraryRootURL: root, writingID: "original")
+            let file: URL
+            switch item {
+            case "document": file = workspace.appendingPathComponent("Outline.md")
+            case "review", "cleared":
+                let store = LampWritingReviewStore(rootURL: root)
+                let review = LampWritingReview(writingID: "original")
+                try store.save(item == "review" ? review.markingAssistantChange(
+                    from: "Old", to: "Text", at: Date(timeIntervalSince1970: 1_000)
+                ) : review)
+                file = try store.url(writingID: "original")
+            case "source": file = workspace.appendingPathComponent("context/notes/Source.txt")
+            case "chat": file = LampAgentChatTranscriptStore.directory(in: workspace)
+                .appendingPathComponent("native-chat-test.json")
+            default: file = workspace.appendingPathComponent(LampWritingWorkspace.draftFilename)
+            }
+            if item != "review" && item != "cleared" {
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data([1]).write(to: file)
+            }
+            let prior = try Data(contentsOf: file)
+            try await remove(a, kind: .devotional)
+            let notice = try #require(try await a.library.pendingRescueNotices().first)
+            #expect(notice.workspaceStayedUnderOldID == (item != "draft" && item != "cleared"))
+            #expect(try Data(contentsOf: file) == prior)
+        }
+    }
+
+    @Test func erasureClearsOnlyItsOwnNoticesInTheWrite() async throws {
+        try await withClients { a, _ in
+            try await note(a, 0, "Note")
+            try await remove(a)
+            try await a.library.createEditableModule(kind: .devotional, name: "Study", id: "study", renamedAt: 2)
+            try await saveWriting(a, "Writing")
+            try await remove(a, kind: .devotional)
+            let both = try await a.library.pendingRescueNotices()
+            try #require(both.map(\.kind) == [.notes, .devotional])
+            let db = try DatabaseQueue(path: a.library.rootURL.appendingPathComponent("UserData.sqlite").path)
+            try await db.write { db in
+                try db.execute(sql: """
+                    CREATE TRIGGER reject_clear BEFORE DELETE ON rescue_notices
+                    BEGIN SELECT RAISE(ABORT, 'erase interrupted'); END
+                    """)
+            }
+            do {
+                _ = try await a.library.erasePersonalData(kinds: [.notes])
+                Issue.record("Expected the notice deletion to abort the erase")
+            } catch is DatabaseError {}
+            #expect(try await a.library.verseNotes().count == 1)
+            #expect(try await a.library.pendingRescueNotices() == both)
+            try await db.write { try $0.execute(sql: "DROP TRIGGER reject_clear") }
+            _ = try await a.library.erasePersonalData(kinds: [.notes])
+            #expect(try await a.library.pendingRescueNotices() == [both[1]])
+            _ = try await a.library.erasePersonalData(kinds: [.writing])
+            #expect(try await a.library.pendingRescueNotices().isEmpty)
+        }
+    }
+
+    @Test func unreadableNoticeIsLoggedAndSkipped() async throws {
+        try await withClients { a, _ in
+            try await note(a, 0, "Note")
+            let db = try DatabaseQueue(path: a.library.rootURL.appendingPathComponent("UserData.sqlite").path)
+            try await db.write { try $0.execute(sql: "INSERT INTO rescue_notices VALUES ('bad', x'FF')") }
+            try await remove(a)
+            try await confirmation { logged in
+                try await LampLibrary.$logUnreadableRescueNotice.withValue({ _ in logged() }) {
+                    let notices = try await a.library.pendingRescueNotices()
+                    #expect(notices.map(\.noteReferences) == [[first]])
+                }
+            }
+        }
+    }
+
+    @Test func unfetchedLegacyBlockKeepsItsAddress() async throws {
+        try await withClients(.devotional) { a, _ in
+            let url = "lamp-media://original/away.png"
+            let text = "View ![Away](\(url)) ![Other](media/other)"
+            let blocks = try JSONSerialization.data(withJSONObject: [["type": "image", "mediaId": url]])
+            try await a.library.savePersonalDevotional(LampDevotional(
+                id: "original", moduleID: "study", moduleName: "Study", title: "Dawn", content: text,
+                contentJSON: String(decoding: blocks, as: UTF8.self),
+                mediaJSON: #"[{"id":"other","filename":"other.png"}]"#))
+            try await remove(a, kind: .devotional)
+            let saved = try #require(try await a.library.personalDevotionals().first)
+            let data = try #require(saved.contentJSON?.data(using: .utf8))
+            let kept = try JSONDecoder().decode([[String: String]].self, from: data)
+            #expect(kept.first?["mediaId"] == url)
+            #expect(saved.content == text)
+            #expect(saved.mediaJSON?.contains("other.png") == true)
+            #expect(try await a.library.pendingRescueNotices().first?.droppedPictures == true)
         }
     }
 }

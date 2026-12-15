@@ -1427,6 +1427,10 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// somewhere else rather than an instruction. Items are deleted through
     /// their own ledger, which is a different thing from the file.
     public func deleteLocally(_ path: String) async throws {
+        try await deleteLocally(path, moduleExportAgreed: false)
+    }
+
+    private func deleteLocally(_ path: String, moduleExportAgreed: Bool) async throws {
         // What a path means for deletion is core's rule, so the send side and
         // the receive side cannot drift: a removal this device records is one
         // every client will carry out, and vice versa.
@@ -1466,8 +1470,12 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
                       folder == .module(.notes) || folder == .module(.devotionals),
                       let module = try await library.editableModule(id: moduleID),
                       folder == .module(LampSyncContentKind(module.kind)) {
+                // An installed archive gathered before conversion cannot
+                // answer for the editable rows held now.
+                let revision = gathered.revision(of: moduleID, kind: module.kind)
                 guard try await library.removeEditableModuleDeletedElsewhere(
-                    id: moduleID, kind: module.kind, ifUnchangedSince: gathered.revision(of: moduleID, kind: module.kind),
+                    id: moduleID, kind: module.kind, ifUnchangedSince: revision,
+                    moduleExportAgreed: revision != nil && moduleExportAgreed,
                     writingsRemovedByLedger: gathered.writingsRemovedByLedger(in: moduleID),
                     onRescue: { [learned] in learned.note(rescue: $0) }
                 ) else { throw LampSyncBundlePass.ChangedDuringPass() }
@@ -1501,11 +1509,13 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
     /// with the server on: a document edited here since is kept as a copy
     /// rather than removed (`LampWritingDocumentStore.remove`).
     public func deleteLocally(_ path: String, agreedDigest: String?) async throws {
-        try await deleteLocally(path, agreedDigest: agreedDigest, gatheredDigest: nil, attachment: nil)
+        try await deleteLocally(path, agreedDigest: agreedDigest, gatheredDigest: nil,
+                                attachment: nil, moduleExportAgreed: false)
     }
 
     package func deleteLocally(
-        _ path: String, agreedDigest: String?, gatheredDigest: String?, attachment: LampSyncSourceAttachment?
+        _ path: String, agreedDigest: String?, gatheredDigest: String?, attachment: LampSyncSourceAttachment?,
+        moduleExportAgreed: Bool
     ) async throws {
         if case .contextFile(let folder, let relativePath) = LampSyncLocalDeletion.target(of: path) {
             guard syncsWorkspaceFiles else { throw PassError.unsupported(path) }
@@ -1525,7 +1535,7 @@ public struct LampSyncLibrarySide: LampSyncSourceLibrary {
             return
         }
         guard case .writingDocument = LampSyncLocalDeletion.target(of: path) else {
-            return try await deleteLocally(path)
+            return try await deleteLocally(path, moduleExportAgreed: moduleExportAgreed)
         }
         try await removeDocument(path, agreedDigest: agreedDigest)
     }

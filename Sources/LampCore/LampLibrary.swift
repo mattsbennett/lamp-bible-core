@@ -3177,19 +3177,8 @@ public actor LampLibrary {
         case notStored
     }
 
-    private func writePersonalDevotional(
-        _ devotional: LampDevotional,
-        preserveLastModified: Bool,
-        condition: LampDevotional??,
-        notNewerThan: Date? = nil,
-        mustBeStored: Bool = false,
-        datedAfter: Int? = nil,
-        recordingPresence: Bool = false,
-        presenceAt: Int64? = nil,
-        importingIn importDB: Database? = nil
-    ) throws -> PersonalDevotionalWrite {
-        let title = devotional.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let hasAuthoredContent = [
+    private static func hasAuthoredContent(_ devotional: LampDevotional) -> Bool {
+        [
             devotional.title,
             devotional.subtitle,
             devotional.author,
@@ -3202,7 +3191,21 @@ public actor LampLibrary {
             .compactMap { $0 }
             .contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             || !devotional.keyScriptures.isEmpty
-        guard hasAuthoredContent else {
+    }
+
+    private func writePersonalDevotional(
+        _ devotional: LampDevotional,
+        preserveLastModified: Bool,
+        condition: LampDevotional??,
+        notNewerThan: Date? = nil,
+        mustBeStored: Bool = false,
+        datedAfter: Int? = nil,
+        recordingPresence: Bool = false,
+        presenceAt: Int64? = nil,
+        importingIn importDB: Database? = nil
+    ) throws -> PersonalDevotionalWrite {
+        let title = devotional.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Self.hasAuthoredContent(devotional) else {
             throw LampLibraryError.invalidPersonalContent("Add devotional content before saving.")
         }
         let identifier = devotional.id.isEmpty ? UUID().uuidString : devotional.id
@@ -6066,12 +6069,19 @@ public actor LampLibrary {
         try LampSyncRemovedModules.record(module, inLibraryAt: rootURL, at: time, fileManager: fileManager)
     }
 
-    /// Rescues on this device, oldest first. Reading leaves the notices
-    /// pending across launches. Show each one until the reader acknowledges it.
+    @TaskLocal static var logUnreadableRescueNotice: @Sendable (String) -> Void = { NSLog("%@", $0) }
+
+    /// Rescues on this device, oldest first. Unreadable notices are logged and skipped.
+    /// Reading leaves the notices pending across launches. Show each one until the reader acknowledges it.
     public func pendingRescueNotices() throws -> [LampRescueNotice] {
         try openUserDatabase().read { db in
-            try Data.fetchAll(db, sql: "SELECT notice FROM rescue_notices ORDER BY rowid").map {
-                try JSONDecoder().decode(LampRescueNotice.self, from: $0)
+            let decoder = JSONDecoder()
+            return try Row.fetchAll(db, sql: "SELECT rowid, notice FROM rescue_notices ORDER BY rowid").compactMap { row in
+                if let data = Data.fromDatabaseValue(row["notice"]),
+                   let notice = try? decoder.decode(LampRescueNotice.self, from: data) { return notice }
+                let number: Int64 = row["rowid"]
+                Self.logUnreadableRescueNotice("Could not read rescue notice in row \(number)")
+                return nil
             }
         }
     }
@@ -6087,19 +6097,23 @@ public actor LampLibrary {
     // Agreement and conflicts can change without moving the export revision.
     private struct RescueState: Equatable {
         let revision: PersonalRevision
+        let moduleExportAgreed: Bool
         let agreed: AgreedItems?
         let pending: Set<LampExactID>
 
         func needsRescue(_ row: Row) -> Bool {
             let key = LampExactID(row["id"])
             let second: Int = row["last_modified"]
-            return pending.contains(key) || agreed?.seconds[key] != second
+            return pending.contains(key) || (!moduleExportAgreed && agreed?.seconds[key] != second)
         }
     }
 
-    private func rescueState(_ db: Database, id: String, kind: LampModuleKind) throws -> RescueState {
+    private func rescueState(
+        _ db: Database, id: String, kind: LampModuleKind, moduleExportAgreed: Bool
+    ) throws -> RescueState {
         try RescueState(revision: editableRevision(db, id: id, kind: kind),
-                        agreed: Self.agreedItems(db, moduleID: id),
+                        moduleExportAgreed: moduleExportAgreed,
+                        agreed: moduleExportAgreed ? nil : Self.agreedItems(db, moduleID: id),
                         pending: Self.pendingKeys(db, id: id, kind: kind))
     }
 
@@ -6112,6 +6126,7 @@ public actor LampLibrary {
         _ db: Database, module: LampEditableModule, state: RescueState
     ) throws -> LampModuleRescue {
         var rescue = LampModuleRescue(module: module)
+        if state.moduleExportAgreed && state.pending.isEmpty { return rescue }
         let sql = module.kind == .notes ? """
             SELECT * FROM personal_notes WHERE module_id = ? AND \(Self.moduleNoteKeyMatches) ORDER BY verse_id
             """ : """
@@ -6123,7 +6138,8 @@ public actor LampLibrary {
             if module.kind == .notes {
                 rescue.notes.append(makeVerseNote(row))
             } else {
-                rescue.writings.append(makePersonalDevotional(row, moduleName: module.name))
+                let writing = makePersonalDevotional(row, moduleName: module.name)
+                if Self.hasAuthoredContent(writing) { rescue.writings.append(writing) }
             }
         }
         return rescue
@@ -6150,7 +6166,9 @@ public actor LampLibrary {
         let notice = LampRescueNotice(
             id: UUID(), moduleName: rescue.module.name, kind: rescue.module.kind,
             noteCount: rescue.notes.count, writingTitles: rescue.writings.map(\.title),
-            appended: appended, droppedPictures: dropped
+            appended: appended, droppedPictures: dropped,
+            destinations: .init(noteReferences: rescue.notes.map(\.reference), writingIDs: rescue.writings.map(\.id),
+                                workspaceStayedUnderOldID: rescue.workspaceStayedUnderOldID)
         )
         try db.execute(sql: "INSERT INTO rescue_notices (id, notice) VALUES (?, ?)",
                        arguments: [notice.id.uuidString, try JSONEncoder().encode(notice)])
@@ -6162,7 +6180,8 @@ public actor LampLibrary {
     /// Check this module's record and items inside the write that removes them.
     func removeEditableModuleDeletedElsewhere(
         id: String, kind: LampModuleKind, ifUnchangedSince gathered: PersonalRevision?,
-        writingsRemovedByLedger: [String] = [],
+        moduleExportAgreed: Bool = false, writingsRemovedByLedger: [String] = [],
+        beforeMoving: (@Sendable (URL) -> Void)? = nil,
         onRescue: @Sendable (LampRescueNotice) -> Void = { _ in }
     ) throws -> Bool {
         let lock = try lockModuleIDs()
@@ -6171,7 +6190,7 @@ public actor LampLibrary {
         let prepared = try queue.read { db -> RemovalPreparation in
             guard let row = try Row.fetchOne(db, sql: "SELECT * FROM editable_modules WHERE id = ? AND kind = ?",
                                              arguments: [id, kind.rawValue]) else { return .absent }
-            let state = try rescueState(db, id: id, kind: kind)
+            let state = try rescueState(db, id: id, kind: kind, moduleExportAgreed: moduleExportAgreed)
             guard LampSyncEditableModules.removal(held: true, gathered: gathered, current: state.revision) == .remove
             else { return .changed }
             return .remove(state, try prepareRescue(db, module: Self.editableModule(row), state: state))
@@ -6179,13 +6198,14 @@ public actor LampLibrary {
         if case .absent = prepared { return true }
         guard case .remove(let state, var rescue) = prepared else { return false }
         let rescued = Set(rescue.writings.map { LampExactID($0.id) })
-        let files = LampRescueFiles(root: rootURL, staging: importStagingURL)
+        let files = LampRescueFiles(root: rootURL, staging: importStagingURL, beforeMoving: beforeMoving)
+        if !rescued.isEmpty { rescue.workspaceStayedUnderOldID = files.hasWorkspace(for: rescued) }
         defer { files.discardUncommittedCopies() }
         try rescue.copyPictures(using: files)
         let result = try queue.write { db -> (writings: [String]?, notice: LampRescueNotice?)? in
             guard try String.fetchOne(db, sql: "SELECT kind FROM editable_modules WHERE id = ?",
                                       arguments: [id]) == kind.rawValue,
-                  try rescueState(db, id: id, kind: kind) == state else { return nil }
+                  try rescueState(db, id: id, kind: kind, moduleExportAgreed: moduleExportAgreed) == state else { return nil }
             try removeInterruptedInstall(id: id, kind: kind)
             var ids = try Self.deleteEditableRows(db, id: id, kind: kind, deletedHereAt: nil)
             let notice = try saveRescue(db, rescue)
@@ -6196,13 +6216,11 @@ public actor LampLibrary {
                 let keys = Set(held.map(LampBookMediaFiles.fileSystemKey))
                 ids?.append(contentsOf: writingsRemovedByLedger.filter { !keys.contains(LampBookMediaFiles.fileSystemKey($0)) })
             }
-            // A rescued writing's workspace stays under its original ID.
-            ids?.removeAll { rescued.contains(LampExactID($0)) }
             return (ids, notice)
         }
         guard let result else { return false }
         files.commit()
-        finishModuleRemoval(id: id, writings: result.writings)
+        finishModuleRemoval(id: id, writings: result.writings, keepingWorkspaces: rescued)
         if let notice = result.notice { onRescue(notice) }
         return true
     }
@@ -6236,11 +6254,13 @@ public actor LampLibrary {
         return writings
     }
 
-    private func finishModuleRemoval(id: String, writings: [String]?) {
+    private func finishModuleRemoval(
+        id: String, writings: [String]?, keepingWorkspaces: Set<LampExactID> = []
+    ) {
         personalArchives["editable:\(id)"] = nil
         try? removeFromIndex(id, index: writings == nil ? Self.noteIndex : Self.writingIndex)
         if let writings {
-            removeDeletedWritingFiles(writings)
+            removeDeletedWritingFiles(writings, keepingWorkspaces: keepingWorkspaces)
         } else if let folder = LampPortableDevotionalMedia.folderURL(
             rootURL: rootURL, scope: .note, ownerID: Self.noteModuleMediaOwnerID(id)
         ) {
@@ -6275,7 +6295,9 @@ public actor LampLibrary {
 
     /// Run the same local sweeps as the next sync pass, after commit and
     /// before another writer can claim these IDs. Leave sources and chats alone.
-    private func removeDeletedWritingFiles(_ ids: [String], keepingSharedFiles: Bool = false) {
+    private func removeDeletedWritingFiles(
+        _ ids: [String], keepingSharedFiles: Bool = false, keepingWorkspaces: Set<LampExactID> = []
+    ) {
         guard !ids.isEmpty else { return }
         let now = Self.nowMilliseconds()
         let reviews = LampWritingReviewStore(rootURL: rootURL)
@@ -6289,16 +6311,17 @@ public actor LampLibrary {
                 Self.logWritingCleanupFailure("Could not remove writing \(kind) (\(failure.domain) \(failure.code))")
             }
         }
-        if !keepingSharedFiles, local(reviews.directoryURL) {
+        let discarded = ids.filter { !keepingWorkspaces.contains(LampExactID($0)) }
+        if !keepingSharedFiles, !discarded.isEmpty, local(reviews.directoryURL) {
             sweep("review marks") {
-                _ = try reviews.deletions(deleted: Set(ids), held: [], members: [:], now: now)
+                _ = try reviews.deletions(deleted: Set(discarded), held: [], members: [:], now: now)
             }
         }
         let documents = LampWritingDocumentStore(rootURL: LampWritingWorkspace.root(libraryRootURL: rootURL))
         // Workspace folders use the ID's bytes. A Set would collapse equivalent spellings.
         let installed = installedWritingFolders(among: ids)
         for id in ids {
-            if local(documents.folderURL(writingID: id)) {
+            if !keepingWorkspaces.contains(LampExactID(id)), local(documents.folderURL(writingID: id)) {
                 sweep("documents") {
                     _ = try documents.deletions(deleted: [id], held: [], members: [:], now: now)
                 }
@@ -6446,6 +6469,11 @@ public actor LampLibrary {
             let notes = kind == .notes
             let module: LampModuleKind = notes ? .notes : .devotional
             let item: LampPersonalItemKind = notes ? .note : .devotional
+            try db.execute(sql: """
+                DELETE FROM rescue_notices
+                WHERE CASE WHEN json_valid(CAST(notice AS TEXT))
+                      THEN json_extract(CAST(notice AS TEXT), '$.kind') END = ?
+                """, arguments: [module.rawValue])
             change.collection = item
             ledgerKinds = [item]
             change.modules = try String.fetchAll(db, sql: "SELECT id FROM editable_modules WHERE kind = ?",
