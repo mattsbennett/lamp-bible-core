@@ -1,16 +1,17 @@
 import Foundation
+import LampTestSupport
 import Testing
 @testable import LampModuleKit
 
 struct LampPortableSettingsCodecTests {
     @Test func roundTripsAllowedPreferencesAndIgnoresUnknownKeys() throws {
-        let sourceName = "portable-settings-source-\(UUID().uuidString)"
-        let destinationName = "portable-settings-destination-\(UUID().uuidString)"
-        let source = try #require(UserDefaults(suiteName: sourceName))
-        let destination = try #require(UserDefaults(suiteName: destinationName))
+        let sourceDomain = TemporaryDefaults("portable-settings-source-")
+        let destinationDomain = TemporaryDefaults("portable-settings-destination-")
+        let source = sourceDomain.defaults
+        let destination = destinationDomain.defaults
         defer {
-            source.removePersistentDomain(forName: sourceName)
-            destination.removePersistentDomain(forName: destinationName)
+            sourceDomain.remove()
+            destinationDomain.remove()
         }
         source.set(19.5, forKey: "reader.fontSize")
         source.set(["hidden-module"], forKey: "modules.hiddenIDs")

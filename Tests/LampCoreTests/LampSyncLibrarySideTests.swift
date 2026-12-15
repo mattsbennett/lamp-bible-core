@@ -1,5 +1,6 @@
 import Foundation
 import LampModuleKit
+import LampTestSupport
 import Testing
 @testable import LampCore
 
@@ -867,8 +868,9 @@ extension LampSyncLibrarySideTests {
     func aSkillFileIsDeletedOnlyWhenTheClientSyncsWorkspaceFiles(syncsWorkspaceFiles: Bool) async throws {
         let (library, root, workspace) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }
-        let defaults = try #require(UserDefaults(suiteName: root.lastPathComponent))
-        defer { defaults.removePersistentDomain(forName: root.lastPathComponent) }
+        let temporary = TemporaryDefaults("LampSyncLibrarySideTests.")
+        let defaults = temporary.defaults
+        defer { temporary.remove() }
         let pass = LampSyncLibrarySide(
             library: library, workspace: workspace, defaults: defaults, syncsWorkspaceFiles: syncsWorkspaceFiles
         ) { _ in Data() }

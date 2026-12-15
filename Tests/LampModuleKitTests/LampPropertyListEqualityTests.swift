@@ -1,5 +1,6 @@
 import Foundation
 @testable import LampModuleKit
+import LampTestSupport
 import Testing
 
 /// The portable comparison of property-list values, held to Apple's
@@ -83,9 +84,10 @@ struct LampPropertyListEqualityTests {
     /// What a pass compares: settings read back from `UserDefaults` against
     /// the same settings as they were planned.
     @Test func settingsReadBackFromUserDefaultsAreTheSameAsTheyWereWritten() throws {
-        let name = "lamp-plist-equality-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let temporary = TemporaryDefaults("lamp-plist-equality-")
+        let defaults = temporary.defaults
+        let name = temporary.name
+        defer { temporary.remove() }
         let settings: [String: Any] = [
             "size": 17, "scale": 1.25, "on": true, "face": "Charter",
             "tags": ["a", "b"], "nested": ["k": 1],

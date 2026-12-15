@@ -1,5 +1,6 @@
 import Foundation
 import LampModuleKit
+import LampTestSupport
 import Testing
 @testable import LampCore
 
@@ -391,9 +392,10 @@ struct LampSyncLocalWorkTests {
     @Test func apassThatTakesNoNewSettingsInLeavesNoWorkBehind() throws {
         let root = try makeLibrary()
         defer { try? fileManager.removeItem(at: root) }
-        let suiteName = "LampSyncLocalWorkTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let temporary = TemporaryDefaults("LampSyncLocalWorkTests.")
+        let defaults = temporary.defaults
+        let suiteName = temporary.name
+        defer { temporary.remove() }
         // One of each route: a shared preference, which travels in the
         // bundle's own ledger, and a Mac-only one, which travels in the
         // plist of `macSettings`. Setting only a shared key would leave the

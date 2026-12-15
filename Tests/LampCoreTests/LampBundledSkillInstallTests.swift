@@ -1,5 +1,6 @@
 import Foundation
 import LampModuleKit
+import LampTestSupport
 import Testing
 @testable import LampCore
 
@@ -344,8 +345,9 @@ struct LampBundledSkillInstallTests {
             intoSkillDirectoriesOf: workspace
         )
 
-        let defaults = UserDefaults(suiteName: library.lastPathComponent)!
-        defer { defaults.removePersistentDomain(forName: library.lastPathComponent) }
+        let temporary = TemporaryDefaults("LampBundledSkillInstallTests.")
+        let defaults = temporary.defaults
+        defer { temporary.remove() }
         try await LampWorkspaceSkillStore.synchronizeWorkspace(workspace, libraryRootURL: library, defaults: defaults)
 
         for provider in [
@@ -397,8 +399,9 @@ struct LampBundledSkillInstallTests {
             named: names, from: catalog, intoSkillDirectoriesOf: workspace
         )
 
-        let defaults = UserDefaults(suiteName: library.lastPathComponent)!
-        defer { defaults.removePersistentDomain(forName: library.lastPathComponent) }
+        let temporary = TemporaryDefaults("LampBundledSkillInstallTests.")
+        let defaults = temporary.defaults
+        defer { temporary.remove() }
         LampSkillChoices.set(.off, for: "sola-scriptura", defaults: defaults)
         try await LampWorkspaceSkillStore.synchronizeWorkspace(workspace, libraryRootURL: library, defaults: defaults)
 

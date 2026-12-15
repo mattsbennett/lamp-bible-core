@@ -1,6 +1,7 @@
 import Foundation
 import GRDB
 import LampModuleKit
+import LampTestSupport
 import Testing
 @testable import LampCore
 
@@ -1446,8 +1447,9 @@ struct LampSyncLibraryPassInstallChecksTests {
         let root: URL
         let library: LampLibrary
         let store: MemoryStore
-        let suiteName = "LampSyncLibraryPassInstallChecksTests.\(UUID().uuidString)"
-        let defaults: UserDefaults
+        private let temporary = TemporaryDefaults("LampSyncLibraryPassInstallChecksTests.")
+        var suiteName: String { temporary.name }
+        var defaults: UserDefaults { temporary.defaults }
         /// What the last pass did.
         private(set) var lastResult: LampSyncLibraryPass.Result?
         var lastOutcome: LampSyncBundlePass.Outcome? { lastResult?.outcome }
@@ -1459,11 +1461,10 @@ struct LampSyncLibraryPassInstallChecksTests {
                 .appendingPathComponent("lamp-library-pass-checks-\(UUID().uuidString)", isDirectory: true)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             library = LampLibrary(rootURL: root.appendingPathComponent("Library", isDirectory: true))
-            defaults = try #require(UserDefaults(suiteName: suiteName))
         }
 
         func remove() {
-            defaults.removePersistentDomain(forName: suiteName)
+            temporary.remove()
             try? FileManager.default.removeItem(at: root)
         }
 

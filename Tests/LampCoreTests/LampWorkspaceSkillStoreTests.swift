@@ -1,5 +1,6 @@
 import Foundation
 import LampModuleKit
+import LampTestSupport
 import Testing
 @testable import LampCore
 #if canImport(Darwin)
@@ -295,9 +296,9 @@ struct LampWorkspaceSkillStoreTests {
     /// Taking a skill out of reader chats that was never in them writes
     /// nothing, so no empty list goes out over another Mac's choice.
     @Test func anUnchangedReaderChatListIsNotWritten() {
-        let name = "lamp-reader-list-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let temporary = TemporaryDefaults("lamp-reader-list-")
+        let defaults = temporary.defaults
+        defer { temporary.remove() }
         LampSkillChoices.setInReaderChats(false, yourSkill: "series-planner", defaults: defaults)
         #expect(defaults.object(forKey: LampSkillChoices.readerNamesKey) == nil)
         LampSkillChoices.setInReaderChats(true, yourSkill: "series-planner", defaults: defaults)
@@ -974,12 +975,12 @@ struct LampWorkspaceSkillStoreTests {
         let libraryRoot: URL
         let firstWorkspace: URL
         let secondWorkspace: URL
-        let defaults: UserDefaults
+        private let temporary = TemporaryDefaults("lamp-skills-")
+        var defaults: UserDefaults { temporary.defaults }
 
         init() throws {
             root = FileManager.default.temporaryDirectory
                 .appendingPathComponent("lamp-skills-\(UUID().uuidString)", isDirectory: true)
-            defaults = UserDefaults(suiteName: root.lastPathComponent)!
             libraryRoot = root.appendingPathComponent("Library", isDirectory: true)
             firstWorkspace = libraryRoot.appendingPathComponent(
                 "AgentWorkspaces/Writing/first",
@@ -1003,7 +1004,7 @@ struct LampWorkspaceSkillStoreTests {
         }
 
         func remove() {
-            defaults.removePersistentDomain(forName: root.lastPathComponent)
+            temporary.remove()
             try? FileManager.default.removeItem(at: root)
         }
     }

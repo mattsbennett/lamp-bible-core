@@ -1,13 +1,14 @@
 import Foundation
+import LampTestSupport
 import Testing
 @testable import LampCore
 @testable import LampModuleKit
 
 struct LampSyncBookReadingTests {
     private func withStore(_ body: (LampBookReadingStateStore, UserDefaults) throws -> Void) throws {
-        let suiteName = "LampSyncBookReadingTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let temporary = TemporaryDefaults("LampSyncBookReadingTests.")
+        let defaults = temporary.defaults
+        defer { temporary.remove() }
         try body(LampBookReadingStateStore(defaults: defaults), defaults)
     }
 

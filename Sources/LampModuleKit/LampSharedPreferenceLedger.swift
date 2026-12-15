@@ -127,11 +127,16 @@ public struct LampSharedPreferenceLedger: Codable, Equatable, Sendable {
         from defaults: UserDefaults,
         storedIn domainName: String? = nil
     ) throws -> [String: Value] {
-        var values: [String: Value] = [:]
         let stored = domainName.flatMap { defaults.persistentDomain(forName: $0) }
+        return try explicitValues { key in
+            domainName == nil ? defaults.object(forKey: key) : stored?[key]
+        }
+    }
+
+    package static func explicitValues(read: (String) -> Any?) throws -> [String: Value] {
+        var values: [String: Value] = [:]
         for (key, kind) in kinds {
-            let raw = domainName == nil ? defaults.object(forKey: key) : stored?[key]
-            guard let raw else { continue }
+            guard let raw = read(key) else { continue }
             guard let number = raw as? NSNumber else {
                 if kind == .string, let string = raw as? String {
                     values[key] = .string(string)
@@ -298,15 +303,26 @@ public struct LampSharedPreferenceLedger: Codable, Equatable, Sendable {
     }
 
     public func apply(to defaults: UserDefaults) throws {
+        try apply { key, value in
+            if let value {
+                defaults.set(value, forKey: key)
+            } else {
+                defaults.removeObject(forKey: key)
+            }
+        }
+    }
+
+    /// A missing field leaves the key alone. A field with no value removes it.
+    package func apply(write: (String, Any?) -> Void) throws {
         try validate()
         for key in Self.sharedKeys {
             guard let field = fields[key] else { continue }
             switch field.value {
-            case .string(let value): defaults.set(value, forKey: key)
-            case .number(let value): defaults.set(value, forKey: key)
-            case .integer(let value): defaults.set(value, forKey: key)
-            case .boolean(let value): defaults.set(value, forKey: key)
-            case nil: defaults.removeObject(forKey: key)
+            case .string(let value): write(key, value)
+            case .number(let value): write(key, value)
+            case .integer(let value): write(key, value)
+            case .boolean(let value): write(key, value)
+            case nil: write(key, nil)
             }
         }
     }

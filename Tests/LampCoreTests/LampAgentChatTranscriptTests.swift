@@ -1,5 +1,6 @@
 import Foundation
 import LampModuleKit
+import LampTestSupport
 import Testing
 @testable import LampCore
 
@@ -184,9 +185,9 @@ struct LampAgentChatTranscriptMergeTests {
 
 struct LampInstallIdentityTests {
     @Test func theIdentityIsCreatedOnceAndKept() throws {
-        let suite = "lamp-install-identity-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let temporary = TemporaryDefaults("lamp-install-identity-")
+        let defaults = temporary.defaults
+        defer { temporary.remove() }
 
         let first = LampInstallIdentity.current(in: defaults)
         #expect(!first.isEmpty)

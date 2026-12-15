@@ -1,6 +1,7 @@
 import Foundation
 import LampCore
 import LampModuleKit
+import LampTestSupport
 import Testing
 
 /// Settings are the part of a sync a person notices going wrong: a font size
@@ -13,9 +14,8 @@ struct LampSyncBundleSettingsTests {
         URL(string: "https://dav.example.com/sync/")!
     )
 
-    private func makeDefaults() -> (defaults: UserDefaults, domain: String) {
-        let domain = "lamp-bundle-settings-test-\(UUID().uuidString)"
-        return (UserDefaults(suiteName: domain)!, domain)
+    private func makeDefaults() -> TemporaryDefaults {
+        TemporaryDefaults("lamp-bundle-settings-test-")
     }
 
     private func makeLibrary() throws -> URL {
@@ -26,16 +26,54 @@ struct LampSyncBundleSettingsTests {
     }
 
     private func settings(_ values: [String: Any]) throws -> Data {
-        let scratchName = "lamp-settings-source-\(UUID().uuidString)"
-        let scratch = UserDefaults(suiteName: scratchName)!
-        defer { scratch.removePersistentDomain(forName: scratchName) }
+        let scratchDomain = TemporaryDefaults("lamp-settings-source-")
+        let scratch = scratchDomain.defaults
+        defer { scratchDomain.remove() }
         for (key, value) in values { scratch.set(value, forKey: key) }
         return try LampPortableSettingsCodec.encode(from: scratch)
     }
 
+    #if os(macOS)
+    @Test func planningAndReceivingLeaveNoScratchPlists() throws {
+        let live = TemporaryDefaults("lamp-settings-live-")
+        defer { live.remove() }
+        let library = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: library) }
+        let client = LampSyncBundleSettings(
+            defaults: live.defaults, libraryRoot: library, source: source, domainName: live.name
+        )
+        live.defaults.set("Charter", forKey: "reader.typeface")
+        var bundle = LampSyncSettingsBundle()
+        bundle.macSettings = try settings(["reader.typeface": "Palatino"])
+
+        func scratchCount() throws -> Int {
+            let preferences = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Preferences")
+            let prefix = "lamp-bundle-settings-"
+            return try FileManager.default.contentsOfDirectory(atPath: preferences.path).filter {
+                // Exclude the test fixtures named lamp-bundle-settings-test-<UUID>.
+                $0.hasPrefix(prefix) && $0.hasSuffix(".plist")
+                    && UUID(uuidString: String($0.dropFirst(prefix.count).dropLast(6))) != nil
+            }.count
+        }
+
+        let before = try scratchCount()
+        _ = try client.plan(bundle)
+        #expect(try scratchCount() == before)
+        #expect(live.defaults.string(forKey: "reader.typeface") == "Charter")
+
+        let beforeReceive = try scratchCount()
+        try client.receive(bundle)
+        #expect(try scratchCount() == beforeReceive)
+        #expect(live.defaults.string(forKey: "reader.typeface") == "Palatino")
+    }
+    #endif
+
     @Test func aPlainSettingArrivesFromTheBundle() throws {
-        let (defaults, domain) = makeDefaults()
-        defer { defaults.removePersistentDomain(forName: domain) }
+        let temporary = makeDefaults()
+        let defaults = temporary.defaults
+        let domain = temporary.name
+        defer { temporary.remove() }
         let library = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: library) }
         defaults.set("Charter", forKey: "reader.typeface")
@@ -60,8 +98,10 @@ struct LampSyncBundleSettingsTests {
     /// to what it was a few seconds after they made it, and `contribute` then
     /// finds nothing to publish — so the old value is pinned for good.
     @Test func aSettingChosenHereSurvivesThisMacsOwnOlderCopy() throws {
-        let (defaults, domain) = makeDefaults()
-        defer { defaults.removePersistentDomain(forName: domain) }
+        let temporary = makeDefaults()
+        let defaults = temporary.defaults
+        let domain = temporary.name
+        defer { temporary.remove() }
         let library = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: library) }
         let key = "studyInspector.hebrewDictionaryModuleID"
@@ -101,8 +141,10 @@ struct LampSyncBundleSettingsTests {
     /// Mac has not touched since it last published still takes the bundle's
     /// copy, which is how another device's change arrives.
     @Test func anotherDevicesChangeStillArrivesOnceABaseIsKept() throws {
-        let (defaults, domain) = makeDefaults()
-        defer { defaults.removePersistentDomain(forName: domain) }
+        let temporary = makeDefaults()
+        let defaults = temporary.defaults
+        let domain = temporary.name
+        defer { temporary.remove() }
         let library = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: library) }
         let settings = LampSyncBundleSettings(
@@ -133,8 +175,10 @@ struct LampSyncBundleSettingsTests {
     /// Two Macs changing the same setting between passes: the one the person
     /// is sitting at keeps what they chose, rather than the file winning.
     @Test func bothChangedLeavesTheChoiceMadeHere() throws {
-        let (defaults, domain) = makeDefaults()
-        defer { defaults.removePersistentDomain(forName: domain) }
+        let temporary = makeDefaults()
+        let defaults = temporary.defaults
+        let domain = temporary.name
+        defer { temporary.remove() }
         let library = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: library) }
         let key = "studyInspector.commentaryModuleID"
@@ -171,8 +215,10 @@ struct LampSyncBundleSettingsTests {
     /// applied as it is for any other key. The exclusion begins once the
     /// shared mechanism is in use.
     @Test func onceTheLedgerIsInUseThePlistCannotOverrideASharedKey() throws {
-        let (defaults, domain) = makeDefaults()
-        defer { defaults.removePersistentDomain(forName: domain) }
+        let temporary = makeDefaults()
+        let defaults = temporary.defaults
+        let domain = temporary.name
+        defer { temporary.remove() }
         let library = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: library) }
         let settings = LampSyncBundleSettings(
@@ -197,8 +243,10 @@ struct LampSyncBundleSettingsTests {
     }
 
     @Test func whatThisMacHoldsGoesBackIntoTheBundle() throws {
-        let (defaults, domain) = makeDefaults()
-        defer { defaults.removePersistentDomain(forName: domain) }
+        let temporary = makeDefaults()
+        let defaults = temporary.defaults
+        let domain = temporary.name
+        defer { temporary.remove() }
         let library = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: library) }
         defaults.set(21.0, forKey: "devotional.fontSize")
@@ -222,8 +270,10 @@ struct LampSyncBundleSettingsTests {
     /// Silence here would leave someone wondering why one device never
     /// catches up.
     @Test func aValueChangedOnBothDevicesIsReportedAndLeftAlone() throws {
-        let (defaults, domain) = makeDefaults()
-        defer { defaults.removePersistentDomain(forName: domain) }
+        let temporary = makeDefaults()
+        let defaults = temporary.defaults
+        let domain = temporary.name
+        defer { temporary.remove() }
         let library = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: library) }
 
@@ -263,8 +313,10 @@ struct LampSyncBundleSettingsTests {
     /// applied, so an interruption leaves the journal to finish rather than
     /// half a person's preferences.
     @Test func theJournalIsWhatAppliesTheSettings() throws {
-        let (defaults, domain) = makeDefaults()
-        defer { defaults.removePersistentDomain(forName: domain) }
+        let temporary = makeDefaults()
+        let defaults = temporary.defaults
+        let domain = temporary.name
+        defer { temporary.remove() }
         let library = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: library) }
         defaults.set("Charter", forKey: "reader.typeface")
@@ -287,8 +339,10 @@ struct LampSyncBundleSettingsTests {
     /// change the bundle on every launch and hand every other device a
     /// revision to fetch for a file whose meaning had not moved.
     @Test func unchangedSettingsLeaveTheBundleAloneEvenThoughTheBytesDiffer() throws {
-        let (defaults, domain) = makeDefaults()
-        defer { defaults.removePersistentDomain(forName: domain) }
+        let temporary = makeDefaults()
+        let defaults = temporary.defaults
+        let domain = temporary.name
+        defer { temporary.remove() }
         let library = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: library) }
         defaults.set(18.0, forKey: "reader.fontSize")
@@ -322,9 +376,9 @@ struct LampSyncBundleSettingsTests {
     /// The same values encoded by a separate `UserDefaults`, which is as
     /// close as one process gets to another process's dictionary order.
     private func reorderedEncoding(of values: [String: Any]) throws -> Data {
-        let domain = "lamp-settings-other-\(UUID().uuidString)"
-        let other = UserDefaults(suiteName: domain)!
-        defer { other.removePersistentDomain(forName: domain) }
+        let otherDomain = TemporaryDefaults("lamp-settings-other-")
+        let other = otherDomain.defaults
+        defer { otherDomain.remove() }
         for (key, value) in values.sorted(by: { $0.key > $1.key }) {
             other.set(value, forKey: key)
         }
@@ -335,8 +389,10 @@ struct LampSyncBundleSettingsTests {
     /// silently reverted by a plan built before they did. Testable because
     /// planning and writing are separate steps.
     @Test func aSettingChangedWhileThePassRanStopsTheWriteRatherThanLosing() throws {
-        let (defaults, domain) = makeDefaults()
-        defer { defaults.removePersistentDomain(forName: domain) }
+        let temporary = makeDefaults()
+        let defaults = temporary.defaults
+        let domain = temporary.name
+        defer { temporary.remove() }
         let library = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: library) }
         defaults.set("Charter", forKey: "reader.typeface")

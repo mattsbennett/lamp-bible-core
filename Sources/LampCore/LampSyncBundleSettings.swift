@@ -109,12 +109,7 @@ public struct LampSyncBundleSettings {
         let baseline = LampSyncSettingsCommit.explicitSettings(
             from: defaults, storedIn: domainName
         )
-        let scratchName = "lamp-bundle-settings-\(UUID().uuidString)"
-        guard let scratch = UserDefaults(suiteName: scratchName) else {
-            throw SettingsError.couldNotStage
-        }
-        defer { scratch.removePersistentDomain(forName: scratchName) }
-        scratch.setPersistentDomain(baseline, forName: scratchName)
+        var planned = baseline
 
         let base = cachedLedger()
         let sharedInUse = !bundle.preferences.fields.isEmpty || base != nil
@@ -123,74 +118,34 @@ public struct LampSyncBundleSettings {
             let excluded: Set<String> = sharedInUse
                 ? LampSharedPreferenceLedger.sharedKeys
                 : []
-            if let settingsBase {
-                // No one but a Mac writes `macSettings`, so a copy that
-                // differs from the live settings is as likely to be this Mac's
-                // own — published before the person changed something — as it
-                // is another device's news. The base tells the two apart: where
-                // the live value has moved away from it the change was made
-                // here, and stands, for `contribute` to publish; where it has
-                // not, the bundle's copy is the newer one and arrives.
-                //
-                // Both moved, differently, leaves the person's own choice where
-                // they made it: this Mac publishes it, and the other device
-                // takes it as news on its next pass, as it would any change.
-                //
-                // A key the bundle does not carry is no news either way. An
-                // older Mac publishes only the keys its build knew, so absence
-                // must never read as a deletion.
-                for (key, value) in try LampPortableSettingsCodec.decode(macSettings)
-                where !excluded.contains(key) {
-                    guard LampPropertyListEquality.same(baseline[key], settingsBase[key]) else { continue }
-                    scratch.set(value, forKey: key)
+            // Without a base the library's copy stands. A value held here
+            // may just be a default, or one replayed by journal recovery.
+            // Once we have published, keep any change made here since then,
+            // even if the other Mac also changed that key. An absent key is
+            // never a deletion: older Macs publish only the keys they know.
+            for (key, value) in try LampPortableSettingsCodec.decode(macSettings)
+            where !excluded.contains(key) {
+                if let settingsBase,
+                   !LampPropertyListEquality.same(baseline[key], settingsBase[key]) {
+                    continue
                 }
-            } else {
-                // No base, so "who changed it" has no meaning yet: these two
-                // have never agreed on anything. The library's copy stands,
-                // which is deliberate and is the same rule core's ledger
-                // takes for the shared keys — a value held here may be
-                // nothing more than this Mac's default, and one of them has
-                // to give way or a joining Mac could never take up the
-                // settings of the library it is joining.
-                //
-                // Keeping what this Mac holds instead is a worse trade than
-                // it looks. "Chosen here" cannot be told from "written here
-                // by machinery": `recover` writes settings back into this
-                // domain after a pass. A key that arrived that way would
-                // then stand against the library's for ever, and two Macs
-                // would silently never agree on it — where taking the
-                // library's copy costs at most one setting, recovered by
-                // setting it again, which publishes it.
-                //
-                // The phone had a real fault of this shape and fixed it in
-                // its 7cf224d, by comparing against the values a fresh
-                // install holds. It needed to: it took the newer settings
-                // *row whole*, so a fresh install, whose row is stamped at
-                // install, reset every other device. Nothing here compares
-                // rows or times, and the base this branch lacks lives in the
-                // same defaults as the settings it would protect — so losing
-                // it without losing them takes a reset aimed at one key.
-                try LampPortableSettingsCodec.apply(
-                    macSettings, to: scratch, excluding: excluded
-                )
+                planned[key] = value
             }
         }
 
         let merge = try LampSharedPreferenceLedger.merge(
-            local: try LampSharedPreferenceLedger.explicitValues(
-                from: scratch, storedIn: scratchName
-            ),
+            local: try LampSharedPreferenceLedger.explicitValues { planned[$0] },
             base: base,
             remote: bundle.preferences.fields.isEmpty ? nil : bundle.preferences
         )
         // A disputed field is left out of `applicable`, so this Mac keeps what
         // its user set rather than having it replaced.
-        try merge.applicable.apply(to: scratch)
+        try merge.applicable.apply { key, value in planned[key] = value }
 
         return Planned(
             merge: merge,
             baseline: baseline,
-            planned: scratch.persistentDomain(forName: scratchName) ?? [:],
+            planned: planned,
             base: settingsBase
         )
     }

@@ -1,4 +1,5 @@
 import Foundation
+import LampTestSupport
 import Testing
 @testable import LampModuleKit
 
@@ -13,9 +14,9 @@ struct LampAIFeaturesPreferenceTests {
         #expect(LampSharedPreferenceLedger.sharedKeys.contains(LampPreferenceDefaults.aiFeaturesKey))
         #expect(LampPortableSettingsCodec.syncedKeys.contains(LampPreferenceDefaults.aiFeaturesKey))
 
-        let suite = "LampAIFeaturesPreferenceTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let temporary = TemporaryDefaults("LampAIFeaturesPreferenceTests.")
+        let defaults = temporary.defaults
+        defer { temporary.remove() }
         defaults.set(true, forKey: LampPreferenceDefaults.aiFeaturesKey)
         let values = try LampSharedPreferenceLedger.explicitValues(from: defaults)
         #expect(values[LampPreferenceDefaults.aiFeaturesKey] == .boolean(true))
@@ -24,9 +25,9 @@ struct LampAIFeaturesPreferenceTests {
     @Test func anUnsetSwitchIsNotSent() throws {
         // Only a choice someone made travels: a device that has never been
         // asked must not switch another device off by default.
-        let suite = "LampAIFeaturesPreferenceTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let temporary = TemporaryDefaults("LampAIFeaturesPreferenceTests.")
+        let defaults = temporary.defaults
+        defer { temporary.remove() }
         let values = try LampSharedPreferenceLedger.explicitValues(from: defaults)
         #expect(values[LampPreferenceDefaults.aiFeaturesKey] == nil)
     }

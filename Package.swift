@@ -94,6 +94,7 @@ let package = Package(
                 "LampModuleKit",
             ]
         ),
+        .target(name: "LampTestSupport"),
         .testTarget(
             name: "LampModuleKitTests",
             dependencies: [
@@ -103,6 +104,7 @@ let package = Package(
                 // build neither built nor linked it.
                 "LampDeflate",
                 "LampModuleKit",
+                "LampTestSupport",
                 .product(name: "GRDB", package: "GRDB.swift"),
                 crypto,
             ]
@@ -123,6 +125,7 @@ let package = Package(
             dependencies: [
                 "LampCore",
                 "LampModuleKit",
+                "LampTestSupport",
                 .product(name: "GRDB", package: "GRDB.swift"),
                 crypto,
             ]

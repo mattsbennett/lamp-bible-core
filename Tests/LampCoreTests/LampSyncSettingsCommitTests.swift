@@ -1,12 +1,14 @@
 import Foundation
 import LampCore
+import LampTestSupport
 import Testing
 
 @Suite struct LampSyncSettingsCommitTests {
     @Test func registeredDefaultsAreNotExplicitLocalSettings() throws {
-        let domain = "lamp-settings-registered-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: domain))
-        defer { defaults.removePersistentDomain(forName: domain) }
+        let temporary = TemporaryDefaults("lamp-settings-registered-")
+        let defaults = temporary.defaults
+        let domain = temporary.name
+        defer { temporary.remove() }
         defaults.register(defaults: ["reader.fontSize": 18.0])
         #expect(defaults.double(forKey: "reader.fontSize") == 18.0)
         #expect(LampSyncSettingsCommit.explicitSettings(
@@ -18,9 +20,10 @@ import Testing
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("lamp-settings-recovery-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let domain = "lamp-settings-recovery-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: domain))
-        defer { defaults.removePersistentDomain(forName: domain) }
+        let temporary = TemporaryDefaults("lamp-settings-recovery-")
+        let defaults = temporary.defaults
+        let domain = temporary.name
+        defer { temporary.remove() }
         defaults.set(16.0, forKey: "reader.fontSize")
         defaults.set(1.2, forKey: "reader.lineSpacing")
         defaults.set("serif", forKey: "reader.typeface")
@@ -67,9 +70,10 @@ import Testing
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("lamp-settings-conflict-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let domain = "lamp-settings-conflict-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: domain))
-        defer { defaults.removePersistentDomain(forName: domain) }
+        let temporary = TemporaryDefaults("lamp-settings-conflict-")
+        let defaults = temporary.defaults
+        let domain = temporary.name
+        defer { temporary.remove() }
         defaults.set(16.0, forKey: "reader.fontSize")
         let library = LampLibrary(rootURL: root.appendingPathComponent("Library"))
         try FileManager.default.createDirectory(

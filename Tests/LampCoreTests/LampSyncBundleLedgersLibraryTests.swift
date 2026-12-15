@@ -1,6 +1,7 @@
 import Foundation
 import LampCore
 import LampModuleKit
+import LampTestSupport
 import Testing
 
 /// The deletion records a pass carries in the bundle. Without them sync is a
@@ -44,9 +45,9 @@ struct LampSyncBundleLedgersLibraryTests {
     @Test func apassCarriesWhereThisMacLeftItsBooks() async throws {
         let (library, root) = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }
-        let suiteName = "LampSyncBundleLedgersTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let temporary = TemporaryDefaults("LampSyncBundleLedgersTests.")
+        let defaults = temporary.defaults
+        defer { temporary.remove() }
 
         let readingState = LampBookReadingStateStore(defaults: defaults)
         readingState.save(

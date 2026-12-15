@@ -1,12 +1,13 @@
 import Foundation
+import LampTestSupport
 import Testing
 @testable import LampModuleKit
 
 struct LampSharedPreferenceLedgerTests {
     @Test func sharedStateKeepsSourceBasesSeparateAndRejectsInvalidCache() throws {
-        let suite = "preference-state-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let temporary = TemporaryDefaults("preference-state-")
+        let defaults = temporary.defaults
+        defer { temporary.remove() }
         let key = "shared-preference-bases"
         let first = LampSharedPreferenceLedger(fields: [
             "reader.fontSize": .init(value: .number(18))
@@ -109,9 +110,9 @@ struct LampSharedPreferenceLedgerTests {
     }
 
     @Test func recordsAndAppliesAResetAsATombstone() throws {
-        let suite = "preference-ledger-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let temporary = TemporaryDefaults("preference-ledger-")
+        let defaults = temporary.defaults
+        defer { temporary.remove() }
         let base = LampSharedPreferenceLedger(fields: [
             "reader.defaultTranslationID": .init(
                 value: .string("BSBs"),
@@ -128,9 +129,9 @@ struct LampSharedPreferenceLedgerTests {
     }
 
     @Test func projectsOnlySupportedPreferenceTypes() throws {
-        let suite = "preference-projection-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let temporary = TemporaryDefaults("preference-projection-")
+        let defaults = temporary.defaults
+        defer { temporary.remove() }
         defaults.set(19.5, forKey: "reader.fontSize")
         defaults.set(true, forKey: "reader.showStrongsHints")
         defaults.set(8, forKey: "plans.reminder.hour")
@@ -142,9 +143,10 @@ struct LampSharedPreferenceLedgerTests {
         #expect(values["plans.reminder.hour"] == .integer(8))
         #expect(values["sync.webdav.password"] == nil)
 
-        let registeredSuite = "preference-registered-\(UUID().uuidString)"
-        let registered = try #require(UserDefaults(suiteName: registeredSuite))
-        defer { registered.removePersistentDomain(forName: registeredSuite) }
+        let registeredDomain = TemporaryDefaults("preference-registered-")
+        let registered = registeredDomain.defaults
+        let registeredSuite = registeredDomain.name
+        defer { registeredDomain.remove() }
         registered.register(defaults: ["reader.fontSize": 20.0])
         #expect(try LampSharedPreferenceLedger.explicitValues(
             from: registered,

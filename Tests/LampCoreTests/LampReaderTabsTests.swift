@@ -1,5 +1,6 @@
 import Foundation
 import LampModuleKit
+import LampTestSupport
 import Testing
 @testable import LampCore
 
@@ -257,9 +258,9 @@ struct LampReaderTabsTests {
     /// A place that cannot be read costs that tab, not the window's tabs: the
     /// store would otherwise fall back to a fresh session and lose them all.
     @Test func atabWhosePlaceCannotBeReadCostsOnlyThatTab() throws {
-        let suite = "reader-tabs-tests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let temporary = TemporaryDefaults("reader-tabs-tests-")
+        let defaults = temporary.defaults
+        defer { temporary.remove() }
         let session = UUID()
         let json = Data(#"""
             {"tabs":[
@@ -283,9 +284,9 @@ struct LampReaderTabsTests {
     }
 
     @Test func readerTabSessionSurvivesRelaunchAndSavesClosedTabs() throws {
-        let suite = "reader-tabs-tests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let temporary = TemporaryDefaults("reader-tabs-tests-")
+        let defaults = temporary.defaults
+        defer { temporary.remove() }
         let genesis = LampReaderLocation(translationID: "WEB", bookNumber: 1, chapterNumber: 1)
         let john = LampReaderLocation(translationID: "KJV", bookNumber: 43, chapterNumber: 3)
         var tabs = LampReaderTabCollection(initialLocation: genesis)
@@ -295,7 +296,7 @@ struct LampReaderTabsTests {
         let session = UUID()
         LampReaderTabSessionStore.save(tabs, session: session, defaults: defaults)
 
-        let relaunchedDefaults = try #require(UserDefaults(suiteName: suite))
+        let relaunchedDefaults = try #require(temporary.reopen())
         let restored = LampReaderTabSessionStore.load(
             session: session, resumingLastSession: true, defaults: relaunchedDefaults,
             translationIDs: ["WEB", "KJV"], fallbackLocation: genesis
@@ -306,13 +307,13 @@ struct LampReaderTabsTests {
     }
 
     @Test func tabsSavedByAnEarlierLampAreTakenUpOnce() throws {
-        let oldSuite = "reader-tabs-old-\(UUID().uuidString)"
-        let newSuite = "reader-tabs-new-\(UUID().uuidString)"
-        let old = try #require(UserDefaults(suiteName: oldSuite))
-        let new = try #require(UserDefaults(suiteName: newSuite))
+        let oldDomain = TemporaryDefaults("reader-tabs-old-")
+        let newDomain = TemporaryDefaults("reader-tabs-new-")
+        let old = oldDomain.defaults
+        let new = newDomain.defaults
         defer {
-            old.removePersistentDomain(forName: oldSuite)
-            new.removePersistentDomain(forName: newSuite)
+            oldDomain.remove()
+            newDomain.remove()
         }
         let john = LampReaderLocation(translationID: "WEB", bookNumber: 43, chapterNumber: 3)
         let tabs = LampReaderTabCollection(initialLocation: john)
@@ -493,9 +494,9 @@ struct LampReaderTabsTests {
     }
 
     @Test func twoWindowsKeepTheirOwnTabsAcrossARelaunch() throws {
-        let suite = "reader-tabs-tests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let temporary = TemporaryDefaults("reader-tabs-tests-")
+        let defaults = temporary.defaults
+        defer { temporary.remove() }
         let genesis = LampReaderLocation(translationID: "WEB", bookNumber: 1, chapterNumber: 1)
         let john = LampReaderLocation(translationID: "WEB", bookNumber: 43, chapterNumber: 3)
         let window = UUID()
@@ -518,9 +519,9 @@ struct LampReaderTabsTests {
     }
 
     @Test func aWindowOpenedBesideAnotherStartsAtWhatIsBeingReadAndNotOnItsTabs() throws {
-        let suite = "reader-tabs-tests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let temporary = TemporaryDefaults("reader-tabs-tests-")
+        let defaults = temporary.defaults
+        defer { temporary.remove() }
         let genesis = LampReaderLocation(translationID: "WEB", bookNumber: 1, chapterNumber: 1)
         let john = LampReaderLocation(translationID: "WEB", bookNumber: 43, chapterNumber: 3)
         var open = LampReaderTabCollection(initialLocation: genesis)
@@ -544,9 +545,9 @@ struct LampReaderTabsTests {
     }
 
     @Test func oldSessionsTabsAreForgottenRatherThanKeptForEver() throws {
-        let suite = "reader-tabs-tests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let temporary = TemporaryDefaults("reader-tabs-tests-")
+        let defaults = temporary.defaults
+        defer { temporary.remove() }
         let genesis = LampReaderLocation(translationID: "WEB", bookNumber: 1, chapterNumber: 1)
         let oldest = UUID()
         LampReaderTabSessionStore.save(
@@ -607,9 +608,9 @@ struct LampReaderTabsTests {
     }
 
     @Test func unreadableTabSessionFallsBackToThePreviousReadingLocation() throws {
-        let suite = "reader-tabs-tests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let temporary = TemporaryDefaults("reader-tabs-tests-")
+        let defaults = temporary.defaults
+        defer { temporary.remove() }
         let previousLocation = LampReaderLocation(translationID: "WEB", bookNumber: 19, chapterNumber: 23)
         let session = UUID()
         defaults.set(Data("not JSON".utf8), forKey: LampReaderTabSessionStore.key(for: session))

@@ -2,6 +2,7 @@
 #if canImport(Darwin)
 import Foundation
 import LampModuleKit
+import LampTestSupport
 import Testing
 
 @testable import LampCore
@@ -161,8 +162,9 @@ struct LampWorkspaceSourceOffloadTests {
     /// The setting is this Mac's own, and has to survive a build that has
     /// never heard of what was saved.
     @Test func anUnknownChoiceReadsAsNever() {
-        let defaults = UserDefaults(suiteName: "LampWorkspaceSourceOffloadTests.unknown")!
-        defaults.removePersistentDomain(forName: "LampWorkspaceSourceOffloadTests.unknown")
+        let temporary = TemporaryDefaults("LampWorkspaceSourceOffloadTests.")
+        defer { temporary.remove() }
+        let defaults = temporary.defaults
         #expect(LampWorkspaceSourceOffload.After.chosen(in: defaults) == .never)
 
         defaults.set("everyFortnight", forKey: LampWorkspaceSourceOffload.After.settingKey)
@@ -176,7 +178,6 @@ struct LampWorkspaceSourceOffloadTests {
 
         defaults.set("sixMonths", forKey: LampWorkspaceSourceOffload.After.settingKey)
         #expect(LampWorkspaceSourceOffload.After.chosen(in: defaults) == .sixMonths)
-        defaults.removePersistentDomain(forName: "LampWorkspaceSourceOffloadTests.unknown")
     }
 
     /// A look at the server goes stale, and belongs to one server.

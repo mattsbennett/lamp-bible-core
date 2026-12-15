@@ -1,6 +1,7 @@
 import Foundation
 import LampCore
 import LampModuleKit
+import LampTestSupport
 import Testing
 
 /// Pack the real library and workspace exports with the entries the
@@ -134,9 +135,9 @@ struct LampWorkspaceMigrationTests {
     // MARK: - The two the controller writes directly
 
     private func writeSettingsAndPreferences(to outgoing: URL) throws {
-        let suite = "com.neus.lamp.migration-cover-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let temporary = TemporaryDefaults("com.neus.lamp.migration-cover-")
+        let defaults = temporary.defaults
+        defer { temporary.remove() }
         defaults.set(18.0, forKey: "reader.fontSize")
         try LampPortableSettingsCodec.encode(from: defaults).write(
             to: outgoing.appendingPathComponent(LampPortableBackupLayout.settingsPath)
